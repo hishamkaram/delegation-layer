@@ -6,8 +6,6 @@ startup. Provider CLIs and their native logins remain yours to install and manag
 These repository docs describe current main. The
 [latest published release](https://github.com/hishamkaram/delegation-layer/releases/latest)
 can lag main; repository instructions do not prove a change is in your installed build.
-Native 0.9.0 and Gateway 0.2.0 are prepared candidates, not published releases;
-this guide does not assert their npm/Homebrew/GitHub availability.
 
 ## Recommended standalone setup
 
