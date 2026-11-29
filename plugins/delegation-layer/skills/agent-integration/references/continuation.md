@@ -218,7 +218,9 @@ Native `codex:review` tasks cannot be continued.
 
 ## Execution budgets
 
-An unlimited turn has no execution-expiry timer or default silence limit.
+An unlimited turn has no Delegate execution-expiry timer. Output silence follows
+its independent [policy](#output-silence-policy); an explicitly configured
+positive silence timeout still applies.
 The supervisor and guardian retain cancellation and native closure ownership.
 Control calls remain bounded to 10 seconds and startup to 30 seconds through
 worker hello; durable cleanup retains custody until its existing proofs settle.
