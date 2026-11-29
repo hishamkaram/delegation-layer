@@ -141,11 +141,26 @@ To fork current uncommitted content, the Lead follows
 [checkpoint before fork](references/workspaces.md#checkpoint-before-fork).
 A worker must not checkpoint a workspace its own turn holds.
 
-### 4. Dispatch one bounded turn
+### 4. Dispatch one supervised turn
 
 Use the [read-only task example](examples/read-only-task.md), or its
 [authorized write variation](examples/workspace-write-task.md). The
 [command reference](references/command-reference.md#dispatch) owns flags and defaults.
+
+**A time limit is optional; choosing a budget is mandatory.** Every `dispatch`,
+`continue`, `preflight`, and `schedule create` requires the lead to supply one:
+
+- `--budget 20m` sets a 20-minute execution deadline; the duration is the lead's choice.
+- `--budget unlimited` runs without a Delegate execution deadline.
+
+There is no default. Omitting `--budget`, leaving it empty, or passing `0` does
+not mean unlimited. Each new turn needs its own choice, including `continue`;
+the predecessor's budget is not inherited.
+
+Unlimited work stays supervised and cancellable, and ends when the provider
+finishes its turn. Provider token, cost and quota limits remain independent.
+See [execution budgets](references/continuation.md#execution-budgets) for
+control/startup bounds, output-silence policy and historical finite-only profiles.
 
 Capture each response and exit status once in the original invocation.
 Never dispatch again to recover output or discover the prior exit code.
@@ -186,8 +201,11 @@ inspect each summary and collect results through the normal result rules.
 ### 6. Continue a timed out or interrupted turn
 
 Read [continuation](references/continuation.md) for eligibility, cancellation
-precedence, and exact-session follow-up. Preserve the root and finite budget,
-then apply [task creation](references/result-handling.md#task-creation) to the
+precedence, and exact-session follow-up. Preserve the root and choose a new
+budget on every `continue`, for example `--budget 20m` or `--budget unlimited`.
+Replace the `BUDGET`
+placeholder in returned `continue_command` guidance with that choice before
+running it. Then apply [task creation](references/result-handling.md#task-creation) to the
 successor response. Never replace an uncertain or failed continuation with a
 fresh dispatch.
 
