@@ -29,8 +29,8 @@ destination replacement still need authorization covering that action.
 
 ## Gateway upgrade and scope errors
 
-The prepared Native 0.9.0 / Gateway 0.2.0 candidate is not a published release.
-Check installed help before using its new surface. Native owns execution choices
+This section describes Native 0.10.0 / Gateway 0.3.0. Check installed help
+before using these commands. Native owns execution choices
 and defaults; connection/workspace commands no longer accept provider/model/
 effort/permission/budget policy flags. Do not reconstruct an old ceiling as a
 client-side execution rule. New Native budgets are explicit positive durations

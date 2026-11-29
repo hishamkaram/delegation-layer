@@ -5,7 +5,9 @@ to reach this device from an MCP client. Delegate remains the task execution,
 supervision and result owner. Gateway authenticates callers and routes requests;
 it does not replace Delegate's task engine.
 
-This guide describes the prepared Native 0.9.0 / Gateway 0.2.0 candidate, not a published release. Check the installed `delegate help gateway` before using these commands.
+This guide describes Native 0.10.0 / Gateway 0.3.0, including explicit duration
+or `unlimited` execution budgets. Check the installed `delegate help gateway`
+before using these commands.
 
 Install a compatible Delegate build on the device. The Gateway operator first
 deploys HTTPS and device connectivity, configures identity and owner policy, and

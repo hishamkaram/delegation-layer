@@ -1,6 +1,6 @@
 {
   "name": "delegation-layer",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Consult external AI harnesses and CCR-configured models for reviews, research, implementation, and debate through the resumable Delegate CLI.",
   "author": {
     "name": "Hesham Karam",
@@ -20,12 +20,12 @@
   "interface": {
     "displayName": "Delegation Layer",
     "shortDescription": "Consult external AI harnesses",
-    "longDescription": "Routes external agent work through a bounded, resumable CLI with durable evidence and provider-neutral capability handling.",
+    "longDescription": "Routes external agent work through a supervised, resumable CLI with durable evidence and provider-neutral capability handling.",
     "developerName": "Hesham Karam",
     "category": "Productivity",
     "capabilities": [
       "Agent delegation",
-      "Bounded execution",
+      "Supervised execution",
       "Resumable tasks"
     ],
     "defaultPrompt": "Use $agent-integration to consult another harness or model for review, research, implementation, testing, or debate."
