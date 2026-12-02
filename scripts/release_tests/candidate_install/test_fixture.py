@@ -37,7 +37,7 @@ def refuse_bad_checksum(case: support.CandidateCase) -> None:
 
 
 def unresolved_termination(case: support.CandidateCase) -> None:
-    def execute(receipt, name, argv, env, *, capture, timeout, cwd):
+    def execute(receipt, name, argv, env, *, capture, capture_stderr=False, timeout, cwd):
         raise VerificationError("command_termination_failed", name)
 
     case.recording.execute = execute

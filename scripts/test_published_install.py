@@ -107,12 +107,13 @@ class FakeWorld:
             rows.append(f"skills/agent-integration/{path}\tblob\t100644\t{git_blob(data)}\t{len(data)}")
         return ("\n".join(rows) + "\n").encode()
 
-    def run(self, receipt, name, argv, env, *, capture=False, timeout=30, cwd=None):
+    def run(self, receipt, name, argv, env, *, capture=False, capture_stderr=False, timeout=30, cwd=None):
         configs = [env.get("npm_config_userconfig"), env.get("npm_config_globalconfig")]
         self.calls.append({"name": name, "argv": list(argv), "env": dict(env), "cwd": cwd,
                            "npmrc_sizes": [os.stat(item).st_size for item in configs if item]})
         if not (argv[0] == "gh" or argv[0].endswith(("/npm", "/brew"))):
-            return command(receipt, name, argv, env, capture=capture, timeout=timeout, cwd=cwd)
+            return command(receipt, name, argv, env, capture=capture, capture_stderr=capture_stderr,
+                           timeout=timeout, cwd=cwd)
         receipt["commands"].append({"name": name, "argv": list(argv), "exit_code": 0})
         if name in self.raise_on:
             raise self.raise_on[name]

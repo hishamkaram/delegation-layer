@@ -32,6 +32,23 @@ class VerificationError(Exception):
         self.code, self.stage = code, stage
 
 
+class CommandExitError(VerificationError):
+    """One normally joined positive exit; bounded stderr is private classifier input."""
+
+    def __init__(self, stage: str, exit_code: int, stderr: bytes):
+        super().__init__("command_failed", stage)
+        self._exit_code = exit_code
+        self._stderr = stderr
+
+    @property
+    def exit_code(self) -> int:
+        return self._exit_code
+
+    @property
+    def stderr(self) -> bytes:
+        return self._stderr
+
+
 def text(value: object, pattern: re.Pattern[str], stage: str) -> str:
     if not isinstance(value, str) or pattern.fullmatch(value) is None:
         raise VerificationError("candidate_field_invalid", stage)
@@ -71,8 +88,12 @@ def git(receipt: dict, environment: Mapping[str, str], name: str, arguments: lis
 
 
 def command(receipt: dict, name: str, argv: list[str], env: dict[str, str], *,
-            capture=False, timeout=30, cwd: Path | None = None, max_output: int = MAX_OUTPUT) -> bytes:
-    """Run one recorded release control child; ``max_output`` bounds its captured output."""
+            capture=False, capture_stderr: bool = False, timeout=30,
+            cwd: Path | None = None, max_output: int = MAX_OUTPUT) -> bytes:
+    """Run one recorded control child; ``max_output`` bounds both captured streams.
+
+    Opt-in stderr stays on normal-exit errors only, never in the command receipt.
+    """
     record = {"name": name, "argv": argv, "exit_code": None}
     if cwd is not None:
         record["cwd"] = str(cwd)
@@ -82,13 +103,16 @@ def command(receipt: dict, name: str, argv: list[str], env: dict[str, str], *,
     commands.append(record)
     try:
         result = run_bounded_command(
-            argv, env, capture=capture, timeout=timeout, max_output=max_output, cwd=cwd,
+            argv, env, capture=capture, capture_stderr=capture_stderr,
+            timeout=timeout, max_output=max_output, cwd=cwd,
         )
     except BoundedCommandError as error:
         if capture:
             record["exit_code"] = error.exit_code
         raise VerificationError(error.reason.value, name) from None
     record["exit_code"] = result.exit_code
+    if result.exit_code > 0:
+        raise CommandExitError(name, result.exit_code, result.stderr)
     if result.exit_code:
         raise VerificationError("command_failed", name)
     return result.output

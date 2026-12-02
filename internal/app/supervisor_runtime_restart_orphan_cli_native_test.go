@@ -22,6 +22,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/resultread"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
+	supervisorfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -1146,31 +1147,73 @@ func (f *runtimeRestartCLIOrphanFault) observe(t *testing.T, ctx context.Context
 	if live, observeErr := lifetime.ProcessPresent(daemon); observeErr != nil || !live {
 		t.Fatalf("managed successor's exact daemon did not survive reparenting: live=%t err=%v", live, observeErr)
 	}
-	observed, err := pueue.ObservePrivateRuntimeRestart(ctx, f.fixture.root, pueue.RuntimeRestartReference(token))
+	from := pueue.RuntimeRestartReference(token)
+	observed, err := pueue.ObservePrivateRuntimeRestart(ctx, f.fixture.root, from)
 	if err != nil || observed.Phase != pueue.RuntimeRestartSuccessorAccepted || string(observed.Successor) != f.witness.Successor {
 		t.Fatalf("managed fault missed canonical successor_accepted birth: phase=%s err=%v", observed.Phase, err)
 	}
 	if err = f.fixture.rememberStartup(f.witness.Successor); err != nil {
 		t.Fatal(err)
 	}
-	f.observeOrphanQueue(t, ctx)
+	f.observeOrphanQueue(t, ctx, from)
 }
 
-func (f *runtimeRestartCLIOrphanFault) observeOrphanQueue(t *testing.T, ctx context.Context) {
+func (f *runtimeRestartCLIOrphanFault) observeOrphanQueue(t *testing.T, ctx context.Context, from pueue.RuntimeRestartReference) {
 	t.Helper()
 	binding, found, err := pueue.ReadPrivateSupervisorBinding(f.fixture.root)
 	if err != nil || !found {
 		t.Fatalf("managed orphan binding unavailable: found=%t err=%v", found, err)
 	}
-	client, err := pueue.NewClient(binding, pueue.Options{Environment: f.fixture.environment})
+	snapshot, err := supervisorfixture.WaitForEmptySnapshot(ctx, func(attempt context.Context) (pueue.QueueSnapshot, error, error) {
+		return f.readOrphanSnapshot(attempt, binding, from)
+	})
+	if err != nil || len(snapshot.Jobs) != 0 {
+		t.Fatalf("managed orphan did not answer complete empty status: jobs=%d err=%v", len(snapshot.Jobs), err)
+	}
+}
+
+func (f *runtimeRestartCLIOrphanFault) readOrphanSnapshot(ctx context.Context, binding task.SupervisorRef, from pueue.RuntimeRestartReference) (pueue.QueueSnapshot, error, error) {
+	if err := f.validateOrphanSnapshot(ctx, binding, from); err != nil {
+		return pueue.QueueSnapshot{}, err, nil
+	}
+	client, err := pueue.NewClient(binding, pueue.Options{Environment: f.fixture.environment, WaitForPendingClose: true})
 	if err != nil {
-		t.Fatal(err)
+		return pueue.QueueSnapshot{}, err, nil
 	}
 	snapshot, readErr := client.Snapshot(ctx)
-	closeErr := client.CloseAfterPending(readErr)
-	if readErr != nil || closeErr != nil || len(snapshot.Jobs) != 0 {
-		t.Fatalf("managed orphan did not answer complete empty status: jobs=%d err=%v", len(snapshot.Jobs), errors.Join(readErr, closeErr))
+	if readErr == nil {
+		readErr = f.validateOrphanSnapshot(ctx, binding, from)
 	}
+	return snapshot, readErr, client.CloseAfterPending(readErr)
+}
+
+func (f *runtimeRestartCLIOrphanFault) validateOrphanSnapshot(ctx context.Context, binding task.SupervisorRef, from pueue.RuntimeRestartReference) error {
+	if err := f.fixture.requireDeletionIdentity(); err != nil {
+		return err
+	}
+	for _, process := range []struct {
+		pid     int
+		start   string
+		present bool
+	}{{f.witness.OwnerPID, f.witness.OwnerStart, false}, {f.witness.DaemonPID, f.witness.DaemonStart, true}} {
+		reference, err := lifetime.NewProcessRef(process.pid, process.start)
+		if err != nil {
+			return err
+		}
+		present, err := lifetime.ProcessPresent(reference)
+		if err != nil || present != process.present {
+			return errors.Join(task.ErrIdentityMismatch, err)
+		}
+	}
+	observed, err := pueue.ObservePrivateRuntimeRestart(ctx, f.fixture.root, from)
+	if err != nil || observed.From != from || observed.Binding != binding || observed.Phase != pueue.RuntimeRestartSuccessorAccepted || string(observed.Successor) != f.witness.Successor || !observed.SuccessorBirthRecorded {
+		return errors.Join(task.ErrIdentityMismatch, err)
+	}
+	pending, err := pueue.PrivateRuntimeRestartPending(ctx, f.fixture.root)
+	if err != nil || !pending {
+		return errors.Join(task.ErrIdentityMismatch, err)
+	}
+	return ctx.Err()
 }
 
 func (f *runtimeRestartCLIOrphanFault) cleanup(t *testing.T) {

@@ -75,12 +75,13 @@ class BrewPorts:
         self.overrides: dict = {}
         self.execute = command
 
-    def run(self, receipt, name, argv, env, *, capture=False, timeout=30, cwd=None):
+    def run(self, receipt, name, argv, env, *, capture=False, capture_stderr=False, timeout=30, cwd=None):
         self.calls.append((name, list(argv), dict(env)))
 
         def child() -> bytes:
             if not name.startswith(("homebrew-", "candidate-brew-")):
-                return self.execute(receipt, name, argv, env, capture=capture, timeout=timeout, cwd=cwd)
+                return self.execute(receipt, name, argv, env, capture=capture, capture_stderr=capture_stderr,
+                                    timeout=timeout, cwd=cwd)
             receipt["commands"].append({"name": name, "argv": argv, "exit_code": 0})
             handler = self.overrides.get(name) or getattr(self.case, "brew_" + name.replace("-", "_"), None)
             if handler is None:
