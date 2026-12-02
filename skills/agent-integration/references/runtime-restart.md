@@ -114,4 +114,3 @@ clean restart or another supported completed-receipt lifecycle operation.
 Never strip witnesses, restore stale live-root state or replace the root to
 bypass this restriction. Existing tasks and accepted results keep their
 original authority.
-
