@@ -191,6 +191,32 @@ Compare performance with matching toolchain, cache, race options and concurrency
 Changes to shared fixtures require their consumers as well as the fixture tests;
 these focused commands do not replace the required final gates above.
 
+The native orphan-restart regression uses an owned candidate installation and
+the selected Pueue pair. It exits a fixture resident after the real daemon birth,
+then checks same-token recovery, the retained retirement witness, actual Wait
+custody, replay and a subsequent restart. To additionally verify admission and a
+result through the user's installed Codex account, explicitly opt in:
+
+```sh
+DELEGATE_TEST_LIVE_CODEX=1 \
+DELEGATE_TEST_PUEUE=/absolute/installed/pueue \
+DELEGATE_TEST_PUEUED=/absolute/installed/pueued \
+go test -race -count=1 -timeout=30m ./internal/app -run '^TestSupervisorRuntimeRestartOrphanPublicCLINative$'
+```
+
+Run outside a supervised task on native Linux or macOS with the pinned compiler
+and Codex on the original `PATH`. This mode uses the original native provider
+configuration and account, without copying credentials. It submits one read-only
+Codex task with an explicit two-minute budget after recovery and before receipt
+supersession. It requires the fixed result and canonical worker/scope closure;
+missing prerequisites fail the explicit opt-in. The default test does not launch
+a provider. Live mode allocates a short owned directory under native `HOME` so
+the state stays outside provider runtime write areas such as `/tmp`. Uncertain
+task creation or closure retains the owned fixture paths.
+The test bounds setup and work together and reserves time for cleanup before
+the outer watchdog. The Codex task's scope includes its required help capability
+probe and one provider turn; both launches must have canonical closure.
+
 ### Terminal workbench acceptance
 
 TUI changes need a real terminal check on native Linux and macOS; cross-builds

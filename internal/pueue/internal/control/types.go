@@ -166,6 +166,13 @@ type Options struct {
 	// original owner closure. It runs before successor acceptance, separately
 	// from the real observed Start guard, which repeats those checks at Start.
 	PrivateRuntimeRestartSuccessorAuthorizer func(context.Context, string, RuntimeRestartReference, RuntimeRestartReference, task.SupervisorRef) error
+	// PrivateRuntimeRestartRetirementAuthorizer proves exact closure of the
+	// retained failed successor before its daemon may be retired. Under the
+	// actual bootstrap EX and current generation guard, infrastructure validates
+	// original, retiring and replacement startup identities, context and boot.
+	// This grants no queue/quiescence authority; the ordinary restart authorizer
+	// must separately approve the fresh complete snapshot. Nil refuses retirement.
+	PrivateRuntimeRestartRetirementAuthorizer func(context.Context, string, RuntimeRestartReference, RuntimeRestartReference, RuntimeRestartReference, task.SupervisorRef) error
 	// Observer is an optional finite, concurrency-safe acceptance recorder.
 	// It receives copied values and must not block process ownership.
 	Observer func(CommandEvent)

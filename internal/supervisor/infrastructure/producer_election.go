@@ -135,7 +135,10 @@ func (a *StartupAttempt) prepareSuccessor(ctx context.Context, request Establish
 	if err != nil {
 		return false, err
 	}
-	if _, readErr := a.journal.readSettlement(ctx, reference); readErr == nil {
+	if settled, readErr := a.journal.readSettlement(ctx, reference); readErr == nil {
+		if err = requireReleasedRestartSuccessorClosed(ctx, request.Initial, evidence, settled); err != nil {
+			return false, err
+		}
 		_, _, settleErr := a.journal.settleStartup(ctx, a.lease, reference)
 		return false, settleErr
 	} else if !task.RecordAbsent(readErr) {
@@ -156,6 +159,54 @@ func (a *StartupAttempt) prepareSuccessor(ctx context.Context, request Establish
 	}
 	_, _, err = a.journal.settleStartup(ctx, a.lease, reference)
 	return false, err
+}
+
+// The producer already owns the actual instance lease here. A serving-release
+// fence permits ordinary replacement, but cannot abandon a live resident of
+// this same explicit restart. Observe its canonical native birth directly;
+// the public closure observer would try to reacquire the lease we hold.
+func requireReleasedRestartSuccessorClosed(ctx context.Context, requested InitialOperation, evidence settlementEvidence, settled startupSettlement) error {
+	previous := evidence.intent.Inputs.Initial
+	if requested.Kind != InitialRuntimeRestart || previous.Kind != InitialRuntimeRestart || requested.RestartFrom != previous.RestartFrom || settled.Reason != settlementServingReleased {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	boot, err := lifetime.BootID()
+	if err != nil {
+		return err
+	}
+	if err = evidence.reobserve(settled, boot); err != nil {
+		return err
+	}
+	switch lifetime.CompareBootIDs(evidence.intent.Inputs.BootID, boot) {
+	case lifetime.BootDifferent:
+		return nil
+	case lifetime.BootUnknown:
+		return ErrIdentity
+	case lifetime.BootSame:
+		return requireReleasedRestartProcessAbsent(evidence.assumption)
+	}
+	return ErrIdentity
+}
+
+func requireReleasedRestartProcessAbsent(assumption *StartupAssumption) error {
+	if assumption == nil {
+		return ErrIdentity
+	}
+	birth, err := assumption.Process.Reference()
+	if err != nil {
+		return err
+	}
+	present, err := lifetime.ProcessPresent(birth)
+	if err != nil {
+		return err
+	}
+	if present {
+		return ErrOwnerBusy
+	}
+	return nil
 }
 
 // Prior immutable attempts must already have canonical settlements. Only the

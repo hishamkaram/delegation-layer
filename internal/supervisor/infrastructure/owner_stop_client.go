@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
@@ -229,7 +230,7 @@ func reobserveSelectedOwnerStopLocator(ctx context.Context, reader *taskdir.Read
 }
 
 func matchSelectedOwnerStopLocator(ctx context.Context, current, selected ownerStopLocator) (ownerStopLocator, error) {
-	if current.pin != selected.pin || current.reference != selected.reference || current.assumption != selected.assumption || current.publication != selected.publication || current.publicationSHA256 != selected.publicationSHA256 || current.bootID != selected.bootID || (selected.servingReleased && !current.servingReleased) {
+	if current.pin != selected.pin || current.reference != selected.reference || current.assumption != selected.assumption || current.publication != selected.publication || current.publicationSHA256 != selected.publicationSHA256 || current.bootID != selected.bootID || (selected.servingReleased && !current.servingReleased) || (selected.settledAbsent && !current.settledAbsent) {
 		return current, ErrIdentity
 	}
 	return current, validateOwnerStopBoot(ctx, current)
@@ -280,13 +281,27 @@ func observeOwnerStopClosure(ctx context.Context, reader *taskdir.ReadOnlyStore,
 
 // The selected resident's immutable fence or exact process absence proves its
 // serving release after another accepted birth holds the shared instance lease.
-// Native endpoint absence remains an independent current observation.
+// A canonically settled, exactly absent owner may leave its original inert
+// socket behind. A live released owner still requires endpoint absence.
 func observeReleasedOwnerStop(ctx context.Context, reader *taskdir.ReadOnlyStore, selected ownerStopLocator, result OwnerStopResult) (OwnerStopResult, error) {
-	_, err := observeEndpointSocket(selected.publication.Endpoint.Path)
-	if !errors.Is(err, os.ErrNotExist) {
+	socket, err := observeEndpointSocket(selected.publication.Endpoint.Path)
+	if err == nil {
+		if result.ProcessClosure == OwnerProcessPending || !selected.servingReleased && !selected.settledAbsent {
+			return result, ErrIdentity
+		}
+		if err = matchContactSocket(socket, selected.publication.Endpoint); err != nil {
+			return result, err
+		}
+		if err = requireInertOwnerStopEndpoint(ctx, selected.publication.Endpoint.Path); err != nil {
+			return result, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return result, errors.Join(ErrIdentity, err)
 	}
 	if _, err = reobserveSelectedOwnerStopLocator(ctx, reader, selected); err != nil {
+		return result, err
+	}
+	if err = checkClosedOwnerContactEndpoint(ctx, reader, selected.pin, selected.publication.Endpoint); err != nil {
 		return result, err
 	}
 	result.State = OwnerServingReleased
@@ -294,6 +309,19 @@ func observeReleasedOwnerStop(ctx context.Context, reader *taskdir.ReadOnlyStore
 		result.ProcessClosure = OwnerProcessClosed
 	}
 	return result, nil
+}
+
+func requireInertOwnerStopEndpoint(ctx context.Context, path string) error {
+	connection, err := dialOwnerContact(ctx, path)
+	if err == nil {
+		return errors.Join(ErrIdentity, connection.Close())
+	}
+	if !task.AllErrorCauses(err, func(cause error) bool {
+		return errors.Is(cause, os.ErrNotExist) || errors.Is(cause, syscall.ECONNREFUSED)
+	}) {
+		return errors.Join(ErrIdentity, err)
+	}
+	return ctx.Err()
 }
 
 func observeOwnerStopUnderLease(ctx context.Context, reader *taskdir.ReadOnlyStore, selected ownerStopLocator) (OwnerStopResult, error) {
@@ -315,11 +343,19 @@ func observeOwnerStopUnderLease(ctx context.Context, reader *taskdir.ReadOnlySto
 		if err = matchContactSocket(socket, current.publication.Endpoint); err != nil {
 			return result, err
 		}
+		if !present {
+			if err = requireInertOwnerStopEndpoint(ctx, current.publication.Endpoint.Path); err != nil {
+				return result, err
+			}
+		}
 	}
 	if _, err = reobserveSelectedOwnerStopLocator(ctx, reader, current); err != nil {
 		return result, err
 	}
 	if !present {
+		if err = checkClosedOwnerContactEndpoint(ctx, reader, current.pin, current.publication.Endpoint); err != nil {
+			return result, err
+		}
 		result.State, result.ProcessClosure = OwnerServingReleased, OwnerProcessClosed
 	} else {
 		result.ProcessClosure = OwnerProcessPending

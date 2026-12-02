@@ -102,13 +102,53 @@ func (r runtimeRestartRoute) run(ctx context.Context) (infrastructure.Preparatio
 		return outcome, nil
 	}
 	if report.Successor != (infrastructure.StartupReference{}) {
-		prepared, contactErr := r.contact(ctx, report.Successor)
-		if prepared.RuntimeRestart == (infrastructure.RuntimeRestartReport{}) {
-			prepared = outcome
-		}
-		return prepared, contactErr
+		return r.resumeSuccessor(ctx, outcome, observed.SuccessorBirthRecorded)
 	}
 	return r.resumeOriginal(ctx, outcome)
+}
+
+func (r runtimeRestartRoute) resumeSuccessor(ctx context.Context, outcome infrastructure.PreparationOutcome, birthRecorded bool) (infrastructure.PreparationOutcome, error) {
+	successor := outcome.RuntimeRestart.Successor
+	selected, err := infrastructure.ReadRuntimeRestartSuccessorContext(ctx, r.resources.reader, r.from, infrastructure.RuntimeRestartReference{RootID: r.from.RootID, Startup: successor})
+	if err != nil || selected != r.selection.reference {
+		return outcome, errors.Join(infrastructure.ErrIdentity, err)
+	}
+	closed, err := infrastructure.ObserveOwnerProcessClosed(ctx, r.resources.reader, successor)
+	if err != nil && !task.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, task.ErrLockBusy) }) {
+		return outcome, err
+	}
+	if err == nil && closed.State == infrastructure.OwnerServingReleased && closed.Startup == successor {
+		if closed.ProcessClosure == infrastructure.OwnerProcessPending {
+			closed, err = r.waitReleasedSuccessor(ctx, successor)
+			if err != nil {
+				return outcome, err
+			}
+		}
+		if closed.ProcessClosure == infrastructure.OwnerProcessClosed {
+			if !birthRecorded {
+				return outcome, &pueue.PrivateRuntimeRestartError{ReasonCode: "successor_birth_unknown", Err: errors.Join(pueue.ErrPrivateRuntimeRestartPending, pueue.ErrUnknown)}
+			}
+			return r.establishSuccessor(ctx, outcome)
+		}
+	}
+	prepared, contactErr := r.contact(ctx, successor)
+	if prepared.RuntimeRestart == (infrastructure.RuntimeRestartReport{}) {
+		prepared = outcome
+	}
+	return prepared, contactErr
+}
+
+func (r runtimeRestartRoute) waitReleasedSuccessor(ctx context.Context, successor infrastructure.StartupReference) (infrastructure.OwnerStopResult, error) {
+	closed, err := infrastructure.WaitOwnerProcessClosed(ctx, r.resources.reader, successor)
+	if err == nil {
+		return closed, nil
+	}
+	if task.AllErrorCauses(err, func(cause error) bool {
+		return errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, context.Canceled)
+	}) {
+		return closed, &pueue.PrivateRuntimeRestartError{ReasonCode: "successor_owner_pending", Err: errors.Join(pueue.ErrPrivateRuntimeRestartPending, err)}
+	}
+	return closed, err
 }
 
 func (r runtimeRestartRoute) begin(ctx context.Context, missing error) (infrastructure.PreparationOutcome, error) {

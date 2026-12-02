@@ -76,6 +76,38 @@ func TestRuntimeRestartPendingPreparationKeepsExactCauseAcrossWire(t *testing.T)
 	assertRuntimeRestartObservationFaults(t)
 }
 
+func TestRuntimeRestartPreparationDiagnosticsPreserveCauseContract(t *testing.T) {
+	for _, fixture := range []struct {
+		reason      string
+		cause       error
+		bits        infrastructure.PreparationCauses
+		independent bool
+	}{
+		{"runtime_restart_pending", pueue.ErrPrivateRuntimeRestartPending, infrastructure.PreparationCauseRuntimeRestartPending, false},
+		{"successor_owner_pending", pueue.ErrPrivateRuntimeRestartPending, infrastructure.PreparationCauseRuntimeRestartPending, false},
+		{"successor_retirement_limit", errors.New("private retirement refusal"), 0, true},
+		{"successor_birth_unknown", errors.Join(pueue.ErrPrivateRuntimeRestartPending, pueue.ErrUnknown), infrastructure.PreparationCauseRuntimeRestartPending | infrastructure.PreparationCauseUnknown, false},
+		{"successor_not_ready", errors.Join(pueue.ErrPrivateRuntimeRestartPending, context.DeadlineExceeded), infrastructure.PreparationCauseRuntimeRestartPending | infrastructure.PreparationCauseDeadline, false},
+		{"successor_wait_custody_unknown", infrastructure.ErrDaemonWaitCustody, 0, true},
+	} {
+		t.Run(fixture.reason, func(t *testing.T) {
+			original := &pueue.PrivateRuntimeRestartError{ReasonCode: fixture.reason, Err: fixture.cause}
+			failure := (Host{}).ClassifyPreparation(original)
+			want := infrastructure.PreparationFailure{Causes: fixture.bits, Reason: infrastructure.PreparationReason(fixture.reason), IndependentFault: fixture.independent}
+			if failure != want {
+				t.Fatalf("runtime diagnostic changed cause policy: got=%+v want=%+v", failure, want)
+			}
+			projected := infrastructurePreparationFailureError(roundTripRuntimeRestartFailure(t, failure))
+			if supervisor.FailureReason(projected) != fixture.reason || errors.Is(projected, infrastructure.ErrOwnerRequest) != fixture.independent {
+				t.Fatalf("runtime diagnostic changed across the consumer boundary: reason=%q cause=%v", supervisor.FailureReason(projected), projected)
+			}
+			if errors.Is(projected, pueue.ErrPrivateRuntimeRestartPending) != errors.Is(original, pueue.ErrPrivateRuntimeRestartPending) {
+				t.Fatalf("runtime diagnostic supplied or erased restart authority: %v", projected)
+			}
+		})
+	}
+}
+
 func assertRuntimeRestartMarkerWire(t *testing.T) {
 	t.Helper()
 	failure := (Host{}).ClassifyPreparation(pueue.ErrPrivateRuntimeRestartPending)
@@ -109,7 +141,7 @@ func assertRuntimeRestartMarkerWire(t *testing.T) {
 func assertRuntimeRestartObservationWire(t *testing.T, original error, observation infrastructure.PreparationCauses) {
 	t.Helper()
 	failure := (Host{}).ClassifyPreparation(original)
-	want := infrastructure.PreparationFailure{Causes: infrastructure.PreparationCauseRuntimeRestartPending | observation, Reason: infrastructure.PreparationReasonObservationFailed}
+	want := infrastructure.PreparationFailure{Causes: infrastructure.PreparationCauseRuntimeRestartPending | observation, Reason: infrastructure.PreparationReasonSuccessorNotReady}
 	if failure != want {
 		t.Fatalf("typed known-born observation lost exact causes/reason or gained Binding/fault: got=%+v want=%+v", failure, want)
 	}
@@ -117,7 +149,7 @@ func assertRuntimeRestartObservationWire(t *testing.T, original error, observati
 	// This isolates the app's classification/reconstruction bridge. The
 	// server's actual timeout selection has its own component/native coverage.
 	projected := infrastructurePreparationOutcomeError(infrastructure.PreparationOutcome{Condition: infrastructure.PreparationPending, Failure: decoded})
-	if !errors.Is(projected, infrastructure.ErrOwnerPending) || !errors.Is(projected, pueue.ErrPrivateRuntimeRestartPending) || errors.Is(projected, pueue.ErrBinding) || errors.Is(projected, infrastructure.ErrOwnerRequest) || supervisor.FailureReason(projected) != "observation_failed" {
+	if !errors.Is(projected, infrastructure.ErrOwnerPending) || !errors.Is(projected, pueue.ErrPrivateRuntimeRestartPending) || errors.Is(projected, pueue.ErrBinding) || errors.Is(projected, infrastructure.ErrOwnerRequest) || supervisor.FailureReason(projected) != "successor_not_ready" {
 		t.Fatalf("typed known-born observation became an independent setup fault: %v", projected)
 	}
 }
@@ -131,12 +163,13 @@ func assertRuntimeRestartObservationFaults(t *testing.T) {
 		independent bool
 	}{
 		{"binding", pueue.ErrBinding, infrastructure.PreparationCauseBinding, false},
+		{"permission", os.ErrPermission, 0, true},
 		{"retained cleanup", &retainedPreparationFixtureError{cause: pueue.ErrPrivateRuntimeRestartPending}, 0, true},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			original := &pueue.PrivateRuntimeRestartError{ReasonCode: "successor_not_ready", Err: errors.Join(pueue.ErrPrivateRuntimeRestartPending, context.DeadlineExceeded, fixture.extra)}
 			failure := (Host{}).ClassifyPreparation(original)
-			want := infrastructure.PreparationFailure{Causes: infrastructure.PreparationCauseRuntimeRestartPending | infrastructure.PreparationCauseDeadline | fixture.bits, Reason: infrastructure.PreparationReasonObservationFailed, IndependentFault: fixture.independent}
+			want := infrastructure.PreparationFailure{Causes: infrastructure.PreparationCauseRuntimeRestartPending | infrastructure.PreparationCauseDeadline | fixture.bits, Reason: infrastructure.PreparationReasonSuccessorNotReady, IndependentFault: fixture.independent}
 			if failure != want {
 				t.Fatalf("typed observation concealed a binding/cleanup fault: got=%+v want=%+v", failure, want)
 			}

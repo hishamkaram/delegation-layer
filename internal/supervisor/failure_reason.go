@@ -29,12 +29,35 @@ func FailureReason(err error) string {
 			return recovery.ReasonCode
 		}
 	}
+	if reason := runtimeRestartFailureReason(err); reason != "" {
+		return reason
+	}
 	switch {
 	case queueBusy && (errors.Is(err, pueue.ErrPrivateSupervisorMigrationBusy) || errors.Is(err, inspection.ErrGroupMigrationBusy)):
 		return "active_work"
 	case errors.Is(err, pueue.ErrInFlight), errors.Is(err, pueue.ErrStatusOperational), errors.Is(err, pueue.ErrControlLimit),
 		errors.Is(err, pueue.ErrUnknown), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return "observation_failed"
+	case errors.Is(err, pueue.ErrPrivateRuntimeRestartPending):
+		return string(infrastructure.PreparationReasonRuntimeRestartPending)
+	default:
+		return ""
+	}
+}
+
+// Runtime owners may supply only their closed, path-free diagnostic subset.
+// Reasons neither classify the underlying causes nor authorize another attempt.
+func runtimeRestartFailureReason(err error) string {
+	var restart *pueue.PrivateRuntimeRestartError
+	if !errors.As(err, &restart) {
+		return ""
+	}
+	reason := restart.ReasonCode
+	switch reason {
+	case string(infrastructure.PreparationReasonRuntimeRestartPending), string(infrastructure.PreparationReasonSuccessorOwnerPending),
+		string(infrastructure.PreparationReasonSuccessorRetirementLimit), string(infrastructure.PreparationReasonSuccessorBirthUnknown),
+		string(infrastructure.PreparationReasonSuccessorNotReady), string(infrastructure.PreparationReasonSuccessorWaitCustodyUnknown):
+		return reason
 	default:
 		return ""
 	}

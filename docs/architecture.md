@@ -375,6 +375,34 @@ capability. Missing birth never authorizes another Start. The
 [operator contract](../skills/agent-integration/references/command-reference.md#supervisor-runtime-restart)
 defines the bounded retained receipt and compatibility limits.
 
+When an accepted successor is canonically closed, a recovery resident can finish
+the same original restart. The existing accepted successor/daemon tuple remains
+the durable intent while qualified shutdown is pending. A live orphan daemon
+requires a fresh complete queue snapshot and canonical root-wide authorization;
+an already-absent daemon is reconciled from exact native absence instead of an
+unavailable live snapshot. After exact daemon/endpoint absence, one guarded CAS
+appends its closed-successor witness and clears only the current successor tuple.
+The ordinary acceptance, Start, recorded birth, actual resident Wait and native
+readiness path then creates the replacement. Original and retired daemon births
+remain independently absent before Start. Matching inert owner sockets require
+same-boot canonical closure and immutable socket identity; foreign sockets and
+live owners remain fenced.
+
+Closed witnesses belong to that same control-owned receipt, including `ready`,
+until existing supported supersession; no cross-operation history store is
+added. The chain is capped at 32 entries. Before shutdown and Start, capacity is
+reserved for the prospective native birth; canonical writes remain within the
+existing 1 MiB reader bound. Historical token validity is unchanged. The small
+comparable birth-recorded observation is read knowledge, never native authority.
+Safe empty-report pending, busy and timeout outcomes keep only the validated
+same-From reconciliation callable; successful replies still name their replying
+owner as successor.
+Fixed diagnostic reasons preserve cause bits, pending/fault classification and
+independent cleanup/storage faults. Old 0.10 records remain accepted, but released
+0.10 rejects nonempty new witness fields until supported receipt supersession.
+The original live-owner stall cause is not established by the owner-exit fault
+model, and no automatic termination of an unresponsive owner is introduced.
+
 One completed-generation record owns the active private supervisor. Startup and
 migration take its exclusive lock; ordinary controls hold a shared generation
 lease until their in-flight commands settle. A healthy endpoint can be reused

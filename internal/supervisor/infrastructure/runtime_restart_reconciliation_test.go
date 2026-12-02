@@ -115,3 +115,124 @@ func TestRuntimeRestartDaemonClosedWithoutActiveWaitCanRetire(t *testing.T) {
 		t.Fatalf("closed predecessor without active Wait could not release serving: %s", stop)
 	}
 }
+
+func TestRuntimeRestartEmptyPendingUsesValidatedInitialPurpose(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		condition PreparationCondition
+		failure   PreparationFailure
+		cause     error
+	}{
+		{"pending", PreparationPending, PreparationFailure{Causes: PreparationCauseRuntimeRestartPending}, ErrOwnerPending},
+		{"busy", PreparationBusy, PreparationFailure{Causes: PreparationCauseRuntimeQuiescenceBusy}, ErrOwnerBusy},
+		{"timeout", PreparationTimeout, PreparationFailure{Causes: PreparationCauseDeadline}, context.DeadlineExceeded},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			checkRuntimeRestartEmptyPending(t, test.condition, test.failure, test.cause)
+		})
+	}
+}
+
+func checkRuntimeRestartEmptyPending(t *testing.T, condition PreparationCondition, failure PreparationFailure, cause error) {
+	t.Helper()
+	var calls, ordinary atomic.Int32
+	host := &ownerServerTestHost{
+		restart: func(_ context.Context, operation Operation, _ LaunchContext, from StartupReference, _ ResidentGuards, _ DaemonWaitOwner) (Disposition, RuntimeRestartReport, error) {
+			calls.Add(1)
+			current, err := ReferenceStartup(operation.Intent())
+			return Disposition{Kind: DispositionWarmReuse}, RuntimeRestartReport{From: from, Phase: RuntimeRestartReady, Successor: current}, err
+		},
+		ensure: func(context.Context, Operation, LaunchContext, DaemonStartGuard, DaemonWaitOwner) (Disposition, error) {
+			ordinary.Add(1)
+			return Disposition{Kind: DispositionWarmReuse}, nil
+		},
+	}
+	f := newOwnerServerFixtureWithSelection(t, host, ownerServerFixtureSelection{initial: InitialRuntimeRestart})
+	from := f.entry.operation.Intent().Inputs.Initial.RestartFrom
+	f.server.observeRuntimePreparation(from, PreparationOutcome{Condition: condition, Failure: failure}, cause)
+	if !f.server.keepsRuntimeReconciliation() {
+		t.Fatal("safe empty-report result lost the validated restart purpose")
+	}
+	f.start()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	owner := f.request(t, ownerStatus).Owner
+	reader := contextPassiveReader(t, f.entry.journal)
+	blocked, err := RequestBoundPreparation(ctx, reader, owner, PreparationRequest{})
+	if err != nil || blocked.Condition != PreparationBusy || ordinary.Load() != 0 {
+		t.Fatalf("ordinary mutation crossed the empty-report restart fence: %+v calls=%d err=%v", blocked, ordinary.Load(), err)
+	}
+	wrong := f.entry.operation.Intent().Inputs.Initial
+	wrong.RestartFrom = differentRuntimeRestartReference(t, wrong.RestartFrom)
+	refused, wrongErr := RequestBoundPreparation(ctx, reader, owner, PreparationRequest{Operation: wrong})
+	if wrongErr != nil || refused.Condition == PreparationOK || calls.Load() != 0 {
+		t.Fatalf("unmatched restart reached the host: %+v calls=%d err=%v", refused, calls.Load(), wrongErr)
+	}
+	prepared, err := RequestBoundPreparation(ctx, reader, owner, PreparationRequest{Operation: f.entry.operation.Intent().Inputs.Initial})
+	if err != nil || prepared.RuntimeRestart.Phase != RuntimeRestartReady || calls.Load() != 1 || f.server.keepsRuntimeReconciliation() {
+		t.Fatalf("matching purpose did not reconcile to ready: %+v calls=%d err=%v", prepared, calls.Load(), err)
+	}
+}
+
+func TestRuntimeRestartEmptyFaultClosesWithoutPriorFence(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		condition PreparationCondition
+		failure   PreparationFailure
+		retained  bool
+	}{
+		{"fault with observation leaf", PreparationFault, PreparationFailure{Causes: PreparationCauseDeadline}, false},
+		{"independent timeout", PreparationTimeout, PreparationFailure{Causes: PreparationCauseDeadline, IndependentFault: true}, false},
+		{"independent pending", PreparationPending, PreparationFailure{Causes: PreparationCauseRuntimeRestartPending, IndependentFault: true}, false},
+		{"retained pending", PreparationPending, PreparationFailure{Causes: PreparationCauseRuntimeRestartPending}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newOwnerServerFixtureWithSelection(t, &ownerServerTestHost{}, ownerServerFixtureSelection{initial: InitialRuntimeRestart})
+			from := f.entry.operation.Intent().Inputs.Initial.RestartFrom
+			cause := context.DeadlineExceeded
+			if test.failure.IndependentFault {
+				cause = errors.Join(cause, os.ErrPermission)
+			}
+			if test.retained {
+				cause = newRetainedPreparationTestError(t, f.root)
+			}
+			f.server.observeRuntimePreparation(from, PreparationOutcome{Condition: test.condition, Failure: test.failure}, cause)
+			if !f.server.isClosing() || f.server.keepsRuntimeReconciliation() {
+				t.Fatal("empty-report independent fault retained resident retry authority")
+			}
+		})
+	}
+}
+
+func TestRuntimeRestartEmptyPendingDoesNotInventAnotherPurpose(t *testing.T) {
+	for _, wrongFrom := range []bool{false, true} {
+		t.Run(map[bool]string{false: "original ordinary owner", true: "different restart"}[wrongFrom], func(t *testing.T) {
+			selection := ownerServerFixtureSelection{}
+			if wrongFrom {
+				selection.initial = InitialRuntimeRestart
+			}
+			f := newOwnerServerFixtureWithSelection(t, &ownerServerTestHost{}, selection)
+			from := f.request(t, ownerStatus).Owner
+			if wrongFrom {
+				from = differentRuntimeRestartReference(t, f.entry.operation.Intent().Inputs.Initial.RestartFrom)
+			}
+			f.server.observeRuntimePreparation(from, PreparationOutcome{Condition: PreparationPending, Failure: PreparationFailure{Causes: PreparationCauseRuntimeRestartPending}}, ErrOwnerPending)
+			if f.server.keepsRuntimeReconciliation() || f.server.isClosing() {
+				t.Fatal("empty pending result changed an unrelated original purpose")
+			}
+		})
+	}
+}
+
+func differentRuntimeRestartReference(t *testing.T, from StartupReference) StartupReference {
+	t.Helper()
+	if err := from.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	first := "a"
+	if from.Epoch[0] == 'a' {
+		first = "b"
+	}
+	from.Epoch = first + from.Epoch[1:]
+	return from
+}

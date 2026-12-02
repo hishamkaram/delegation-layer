@@ -711,6 +711,21 @@ actually close before an outside-born successor can start the daemon. Ready
 requires the successor's recorded native birth, original Wait custody and
 readiness; it is a completed handoff fact, not a provider result.
 
+If the recorded successor is canonically proven closed and its daemon birth
+was recorded, the same original token can recover that handoff. A recovery
+resident rechecks canonical root-wide quiescence and the complete live daemon
+queue before qualified shutdown. It proves the exact daemon and endpoint absent
+before starting a replacement with its own real Wait custody. A live or
+unresponsive owner, unknown birth, identity conflict or unreadable evidence does
+not authorize replacement. A timeout is not proof of process closure.
+
+The retained receipt keeps closed-successor witnesses through `ready`, until
+ordinary supported receipt supersession. It allows at most 32 failed-successor
+retirements per retained restart; record-capacity exhaustion also refuses before
+shutdown or Start. These are recovery-state bounds, separate from task execution
+budgets. Refusal preserves the original token and evidence; it does not evict
+witnesses, choose a new token or invite an endless retry loop.
+
 Exit `0` with `state: "restarted"` reports that completed handoff. Exit `3`
 reports blocked/pending work: `retry_later` does not change the selected subject;
 `repeat_same_restart` reconciles only the saved original token. Public errors
@@ -719,6 +734,22 @@ of the external control owner's actual Start keeps the operation pending. The
 handled diagnostic remains local to the control error; public responses do not
 include it. Missing installations and mixed storage, identity, configuration or
 cleanup faults remain exit `1` with `stop_and_report`.
+
+`supervisor_control.reason_code` can provide these fixed, path-free details:
+
+| Reason | Meaning |
+| --- | --- |
+| `runtime_restart_pending` | A retained unfinished restart is fencing admission. |
+| `successor_owner_pending` | Closure of the recorded successor owner is not yet proven. |
+| `successor_birth_unknown` | The successor daemon birth is unknown; another Start is forbidden. |
+| `successor_wait_custody_unknown` | Exact daemon Wait custody could not be established. |
+| `successor_not_ready` | Successor daemon readiness could not be established. |
+| `successor_retirement_limit` | The retained operation reached a recovery-state bound. |
+
+A reason explains the observation; it grants no closure or mutation authority.
+Keep the original token and follow `next_action`. Hard limits and independent
+storage, identity or cleanup faults remain hard failures even when joined with
+a pending observation. Raw private causes are not included in public output.
 
 Each newly acquired bootstrap scope permits one graceful shutdown attempt for
 the exact recorded old process. A fresh scope cannot acquire EX while an older
@@ -741,7 +772,18 @@ restart-history ledger. Preserve such refusals and the existing state.
 
 New runtime records/publications are not supported by older strict readers.
 Use a compatible installation for that state; no downgrade or state-file edit
-repairs it. Existing tasks and accepted results keep their original authority.
+repairs unreadable records. Other persisted records retain their own
+compatibility requirements.
+
+Existing 0.10 restart records remain readable. Ordinary restarts without retired
+successors omit the new `retired_successors` field. Once a receipt contains that
+field, released 0.10 strict readers refuse it, including after `ready`. Stay on a
+compatible fixed version. Before a planned downgrade, that version must finish
+the retained operation and safely supersede its receipt through a subsequent
+clean restart or another supported completed-receipt lifecycle operation.
+Never strip witnesses, restore stale live-root state or replace the root to
+bypass this restriction. Existing tasks and accepted results keep their
+original authority.
 
 ## Scheduler runtime
 

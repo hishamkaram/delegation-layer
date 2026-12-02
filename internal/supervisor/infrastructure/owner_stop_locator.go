@@ -23,6 +23,7 @@ type ownerStopLocator struct {
 	publicationSHA256 string
 	bootID            string
 	servingReleased   bool
+	settledAbsent     bool
 }
 
 type stopIntentRecord struct {
@@ -190,7 +191,10 @@ func ownerStopProjection(pin taskdir.RootPin, sequence uint64, records [4][]byte
 	}
 	locator := ownerStopLocator{pin: pin, reference: reference, assumption: assumption, publication: publication, publicationSHA256: task.ComputeSHA256(records[2]), bootID: bootID}
 	if len(records[3]) != 0 {
-		locator.servingReleased, err = ownerStopReleased(records[3], locator)
+		var reason startupSettlementReason
+		reason, err = ownerStopSettlementReason(records[3], locator)
+		locator.servingReleased = reason == settlementServingReleased
+		locator.settledAbsent = reason == settlementAssumedAbsent
 	}
 	return locator, err
 }
@@ -296,28 +300,28 @@ func ownerStopRecordProtocol(data json.RawMessage) (int, error) {
 	return protocol, nil
 }
 
-func ownerStopReleased(data []byte, locator ownerStopLocator) (bool, error) {
+func ownerStopSettlementReason(data []byte, locator ownerStopLocator) (startupSettlementReason, error) {
 	record, err := decodeOwnerStopObject[stopSettlementRecord](data, "startup", "assumption_sha256", "publication_sha256", "observed_boot_id", "settled_at", "reason")
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if _, err = ownerStopRecordProtocol(record.Protocol); err != nil {
-		return false, err
+		return "", err
 	}
 	if err = ownerStopReference(record.Startup, locator.reference); err != nil || record.AssumptionSHA256 != locator.publication.AssumptionSHA256 || record.PublicationSHA256 != locator.publicationSHA256 {
-		return false, errors.Join(ErrIdentity, err)
+		return "", errors.Join(ErrIdentity, err)
 	}
 	if _, err = canonicalStartupTime(record.SettledAt); err != nil {
-		return false, err
+		return "", err
 	}
 	relation := lifetime.CompareBootIDs(locator.bootID, record.ObservedBootID)
 	if record.Reason == settlementPreviousBoot && relation == lifetime.BootDifferent || record.Reason == settlementAssumedAbsent && relation == lifetime.BootSame {
-		return false, nil
+		return record.Reason, nil
 	}
 	if record.Reason != settlementServingReleased || relation != lifetime.BootSame {
-		return false, ErrIdentity
+		return "", ErrIdentity
 	}
-	return true, nil
+	return record.Reason, nil
 }
 
 func verifyOwnerStopSnapshot(ctx context.Context, reader *taskdir.ReadOnlyStore, locator ownerStopLocator, names [4]string, records [4][]byte) error {
@@ -351,9 +355,8 @@ func verifySelectedOwnerStopSnapshot(ctx context.Context, reader *taskdir.ReadOn
 			if readErr != nil {
 				return ownerStopSnapshotReadError(readErr)
 			}
-			released, releaseErr := ownerStopReleased(current, locator)
-			if releaseErr != nil || !released {
-				return errors.Join(ErrIdentity, releaseErr)
+			if releaseErr := validateAddedOwnerStopSettlement(current, locator); releaseErr != nil {
+				return releaseErr
 			}
 			continue
 		}
@@ -372,6 +375,14 @@ func verifySelectedOwnerStopSnapshot(ctx context.Context, reader *taskdir.ReadOn
 		return ErrIdentity
 	}
 	return ctx.Err()
+}
+
+func validateAddedOwnerStopSettlement(data []byte, locator ownerStopLocator) error {
+	reason, err := ownerStopSettlementReason(data, locator)
+	if err != nil || reason != settlementServingReleased && reason != settlementAssumedAbsent {
+		return errors.Join(ErrIdentity, err)
+	}
+	return nil
 }
 
 // Interrupted reads cannot prove identity change. Preserve any independently

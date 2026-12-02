@@ -57,6 +57,11 @@ func producerFixture(t *testing.T) producerDataFixture {
 	t.Helper()
 	requireComponentEntryTestHost(t)
 	j, lease := journalFixture(t)
+	return producerFixtureWithJournal(t, j, lease)
+}
+
+func producerFixtureWithJournal(t *testing.T, j *intentJournal, lease *Lease) producerDataFixture {
+	t.Helper()
 	artifacts := Artifacts{Runner: filepath.Join(j.pin.Root(), "runner")}
 	record := contextForJournal(t, j)
 	record.OS = runtime.GOOS

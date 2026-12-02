@@ -469,8 +469,8 @@ func TestOwnerStopSnapshotAcceptsSameOwnerServingReleasePublishedAfterCapture(t 
 	}
 }
 
-func TestOwnerStopSnapshotRejectsLateSettlementWithoutBoundServingRelease(t *testing.T) {
-	for _, kind := range []string{"truncated", "zero byte", "wrong reference", "wrong assumption", "wrong publication", "wrong boot", "assumed absent", "previous boot"} {
+func TestOwnerStopSnapshotRejectsLateSettlementWithoutBoundClosure(t *testing.T) {
+	for _, kind := range []string{"truncated", "zero byte", "wrong reference", "wrong assumption", "wrong publication", "wrong boot", "previous boot"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newStopLocatorFixture(t, true)
 			snapshot, err := readOwnerStopSnapshot(t.Context(), f.reader, f.owner.journal.pin, 1)
@@ -493,6 +493,30 @@ func TestOwnerStopSnapshotRejectsLateSettlementWithoutBoundServingRelease(t *tes
 				}
 			}
 		})
+	}
+}
+
+func TestOwnerStopSnapshotAcceptsExactSameBootAbsencePublishedAfterCapture(t *testing.T) {
+	f := newStopLocatorFixture(t, true)
+	snapshot, err := readOwnerStopSnapshot(t.Context(), f.reader, f.owner.journal.pin, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.records[3]) != 0 {
+		t.Fatal("fixture already had a settlement before capture")
+	}
+	data, _ := nonServingStopFenceBytes(t, snapshot.locator, "assumed absent")
+	f.write(t, 3, data)
+	if err = verifySelectedOwnerStopSnapshot(t.Context(), f.reader, snapshot.locator, snapshot.names, snapshot.records); err != nil {
+		t.Fatalf("exact same-boot absence was not a monotonic snapshot addition: %v", err)
+	}
+	current, err := readOwnerStopSequence(t.Context(), f.reader, snapshot.locator.pin, snapshot.locator.reference.Sequence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err = matchSelectedOwnerStopLocator(t.Context(), current, snapshot.locator)
+	if err != nil || !current.settledAbsent || current.servingReleased {
+		t.Fatalf("absence changed identity or invented serving-release evidence: %+v error=%v", current, err)
 	}
 }
 
@@ -580,9 +604,9 @@ func requireOwnerStopReleaseEvidence(t *testing.T, ctx context.Context, reader *
 	if err != nil {
 		t.Fatal(err)
 	}
-	fenced, err := ownerStopReleased(settlement, snapshot.locator)
-	if err != nil || !fenced {
-		t.Fatalf("new settlement is not the selected owner's bound release: fenced=%t error=%v", fenced, err)
+	reason, err := ownerStopSettlementReason(settlement, snapshot.locator)
+	if err != nil || reason != settlementServingReleased {
+		t.Fatalf("new settlement is not the selected owner's bound release: reason=%s error=%v", reason, err)
 	}
 }
 
