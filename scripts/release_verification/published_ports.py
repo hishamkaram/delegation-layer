@@ -18,7 +18,7 @@ SYSTEM_PATH = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
 
 class ConsumerRun(Protocol):
     def __call__(self, receipt: dict, name: str, argv: list[str], env: dict[str, str], *,
-                 capture: bool = False, timeout: float = 30,
+                 capture: bool = False, capture_stderr: bool = False, timeout: float = 30,
                  cwd: Path | None = None) -> bytes: ...
 
 

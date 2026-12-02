@@ -175,11 +175,13 @@ class RecordingPorts:
         return None if name in self.missing else shutil.which(name)
 
     def run(self, receipt: dict, name: str, argv: list[str], env: dict[str, str], *,
-            capture: bool = False, timeout: float = 30, cwd: Path | None = None) -> bytes:
+            capture: bool = False, capture_stderr: bool = False, timeout: float = 30,
+            cwd: Path | None = None) -> bytes:
         self.calls.append(Call(name, tuple(argv), dict(env), cwd))
         try:
             return self.tree.observe_operation(
-                partial(self.execute, receipt, name, argv, env, capture=capture, timeout=timeout, cwd=cwd),
+                partial(self.execute, receipt, name, argv, env, capture=capture, capture_stderr=capture_stderr,
+                        timeout=timeout, cwd=cwd),
                 dependencies=self.dependencies)
         finally:
             if self.after is not None and all(tree.unresolved is None for tree in (self.tree, *self.dependencies)):

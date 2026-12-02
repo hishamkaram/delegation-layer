@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import tempfile
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -21,6 +22,86 @@ from scripts.acceptance.hermetic.cli import main as hermetic_main
 from scripts.acceptance.processes.contracts import BoundedCommandError
 from scripts.acceptance.processes.contracts import BoundedCommandResult
 from scripts.acceptance.processes.contracts import CommandFailure
+from scripts.acceptance.evidence import source as source_commands
+
+
+class EvidenceCommandTests(unittest.TestCase):
+    def run_child(self, *, stderr=b"private-command-secret", stdout=b"OUT", maximum=128,
+                  capture_stderr=False):
+        receipt = {"commands": []}
+        program = ("import os, sys; "
+                   "sys.stdout.buffer.write(bytes.fromhex(os.environ['FIXTURE_STDOUT'])); "
+                   "sys.stderr.buffer.write(bytes.fromhex(os.environ['FIXTURE_STDERR'])); sys.exit(7)")
+        environment = {"FIXTURE_STDOUT": stdout.hex(), "FIXTURE_STDERR": stderr.hex()}
+        with self.assertRaises(source_commands.VerificationError) as caught:
+            if capture_stderr:
+                source_commands.command(receipt, "finite-fixture", [sys.executable, "-c", program],
+                                        environment, capture=True, capture_stderr=True,
+                                        timeout=5, max_output=maximum)
+            else:
+                source_commands.command(receipt, "finite-fixture", [sys.executable, "-c", program],
+                                        environment, capture=True, timeout=5, max_output=maximum)
+        return receipt, caught.exception
+
+    def test_normal_exit_retains_opt_in_stderr_without_public_disclosure(self):
+        private = b"private-command-secret"
+        receipt, error = self.run_child(stderr=private, capture_stderr=True)
+        if not isinstance(error, source_commands.CommandExitError):
+            self.fail("normal nonzero exit did not retain its typed observation")
+        self.assertEqual((error.code, error.stage, error.exit_code, error.stderr),
+                         ("command_failed", "finite-fixture", 7, private))
+        self.assertEqual(receipt["commands"][0]["exit_code"], 7)
+        self.assertEqual(str(error), "command_failed")
+        self.assertNotIn(private.decode(), repr(error))
+        self.assertNotIn(private.decode(), json.dumps(receipt))
+
+    def test_default_discards_stderr_without_charging_the_stdout_bound(self):
+        _, error = self.run_child(stdout=b"x", stderr=b"e" * 1024, maximum=1)
+        if not isinstance(error, source_commands.CommandExitError):
+            self.fail("normal nonzero exit did not retain its typed observation")
+        self.assertEqual((error.exit_code, error.stderr), (7, b""))
+
+    def test_opt_in_streams_keep_the_existing_combined_output_bound(self):
+        _, exact = self.run_child(stdout=b"o" * 100, stderr=b"e" * 28, capture_stderr=True)
+        if not isinstance(exact, source_commands.CommandExitError):
+            self.fail("complete streams at the shared bound were refused")
+        self.assertEqual(exact.stderr, b"e" * 28)
+        receipt, overflow = self.run_child(stdout=b"o" * 100, stderr=b"e" * 29, capture_stderr=True)
+        self.assertIs(type(overflow), source_commands.VerificationError)
+        self.assertEqual((overflow.code, overflow.stage), ("command_output_exceeded", "finite-fixture"))
+        self.assertIsInstance(receipt["commands"][0]["exit_code"], int)
+
+    def test_lifecycle_faults_preserve_their_canonical_failure(self):
+        for reason, exit_code in ((CommandFailure.START_FAILED, None), (CommandFailure.TIMEOUT, 7),
+                                  (CommandFailure.TERMINATION_TIMEOUT, None),
+                                  (CommandFailure.TERMINATION_FAILED, None),
+                                  (CommandFailure.CAPTURE_UNAVAILABLE, 7), (CommandFailure.OUTPUT_EXCEEDED, 7)):
+            with self.subTest(reason=reason):
+                receipt = {"commands": []}
+                failure = BoundedCommandError(reason, exit_code)
+                with patch.object(source_commands, "run_bounded_command", side_effect=failure) as run, \
+                        self.assertRaises(source_commands.VerificationError) as caught:
+                    source_commands.command(receipt, "finite-fixture", ["never-launched"], {},
+                                            capture=True, capture_stderr=True)
+                self.assertIs(type(caught.exception), source_commands.VerificationError)
+                self.assertEqual((caught.exception.code, caught.exception.stage), (reason.value, "finite-fixture"))
+                self.assertEqual(receipt["commands"][0]["exit_code"], exit_code)
+                run.assert_called_once()
+
+    def test_signal_exit_does_not_gain_normal_exit_authority_from_http_stderr(self):
+        receipt = {"commands": []}
+        stderr = b"gh: Service Unavailable (HTTP 503) private-command-secret"
+        with patch.object(source_commands, "run_bounded_command",
+                          return_value=BoundedCommandResult(-15, b"", stderr)) as run, \
+                self.assertRaises(source_commands.VerificationError) as caught:
+            source_commands.command(receipt, "finite-fixture", ["never-launched"], {},
+                                    capture=True, capture_stderr=True)
+        self.assertIs(type(caught.exception), source_commands.VerificationError)
+        self.assertEqual((caught.exception.code, caught.exception.stage), ("command_failed", "finite-fixture"))
+        self.assertEqual(receipt["commands"][0]["exit_code"], -15)
+        self.assertNotIn("private-command-secret", repr(caught.exception))
+        self.assertNotIn("private-command-secret", json.dumps(receipt))
+        run.assert_called_once()
 
 
 class SourceCommandTests(unittest.TestCase):

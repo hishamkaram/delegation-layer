@@ -353,6 +353,14 @@ EOF. Existing bounded stdout capture can be combined with this input port.
 `scripts/release_verification/` separately owns release build, installation and
 gate policy, with tests in `scripts/release_tests/`. It may consume shared bounded
 source evidence from acceptance; acceptance does not import release verification.
+Published-skill verification retries only recognized transient HTTP server errors
+on immutable GitHub tree/blob reads. Each request keeps one 60-second execution
+budget, including backoff, across at most three CLI attempts. The receipt's
+`github_source_reads` records safe status, category and attempt facts without
+private stderr. Permanent, rate-limit, unknown and process-lifecycle failures
+stop; source completeness, size and Git-blob checks still apply. Installer
+mutations and provider tasks are not replayed by this policy.
+
 The repository-wide `scripts/verify_acceptance_ownership.py` and its root test
 remain governance tools: their owner is the repository inventory, not a scenario.
 Unrelated release, toolchain, static-analysis and skill checks also keep their
