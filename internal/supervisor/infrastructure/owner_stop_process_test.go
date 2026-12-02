@@ -3,6 +3,7 @@ package infrastructure
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -51,22 +52,39 @@ func TestOwnerStopProcessProjectionIdentifiesReleasedWaiter(t *testing.T) {
 }
 
 func TestOwnerStopProcessProjectionPreservesHistoricalIncarnation(t *testing.T) {
-	f := newOwnerContactFixture(t)
-	selectAbsentOwnerStopIncarnation(t, f)
-	if err := f.lease.Close(); err != nil {
-		t.Fatal(err)
+	for _, inert := range []bool{false, true} {
+		t.Run(map[bool]string{false: "responsive", true: "inert"}[inert], func(t *testing.T) {
+			checkOwnerStopHistoricalProcessProjection(t, inert)
+		})
 	}
+}
+
+func checkOwnerStopHistoricalProcessProjection(t *testing.T, inert bool) {
+	t.Helper()
+	f := newOwnerContactFixture(t)
+	self := prepareAbsentOwnerStopEndpoint(t, f, inert)
+	before := stopRecordSnapshot(t, f.reader)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	result, err := StopOwnerServing(ctx, f.reader)
-	if err != nil || result.State != OwnerServingReleased || result.ProcessClosure != OwnerProcessClosed {
-		t.Fatalf("absent historical incarnation: %+v %v", result, err)
+	if inert {
+		if err != nil || result.State != OwnerServingReleased || result.ProcessClosure != OwnerProcessClosed {
+			t.Fatalf("absent historical incarnation with inert endpoint: %+v %v", result, err)
+		}
+	} else {
+		if !errors.Is(err, ErrIdentity) || result.State != OwnerStopUnknown || result.ProcessClosure != OwnerProcessUnknown {
+			t.Fatalf("responsive endpoint granted historical closure: %+v %v", result, err)
+		}
+		requireOwnerStopInertnessProbeOnly(t, f.auth.listener)
 	}
 	process := ownerStopJSONProcess(t, result)
 	if process == nil || *process != f.auth.assumption.Process {
 		t.Fatalf("historical token replaced by current PID occupant: got=%v want=%+v", process, f.auth.assumption.Process)
 	}
-	requireNoOwnerContactConnection(t, f.auth.listener)
+	if result.Startup != f.auth.request.Owner {
+		t.Fatalf("historical startup replaced: got=%+v want=%+v", result.Startup, f.auth.request.Owner)
+	}
+	requireOwnerStopHistoryUnchanged(t, f, before, self)
 }
 
 func TestOwnerStopProcessProjectionOmitsUnselectedOwner(t *testing.T) {

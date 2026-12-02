@@ -79,6 +79,7 @@ func finishRuntimeRestart(response Response, from infrastructure.RuntimeRestartR
 
 func finishRuntimeRestartFailure(response Response, report infrastructure.RuntimeRestartReport, cause error) commandResult {
 	control := response.SupervisorControl
+	control.ReasonCode = supervisor.FailureReason(cause)
 	public := publicSupervisorError("runtime restart did not complete; retain the original startup token and inspect this operation", cause)
 	var retained interface{ RetainsResidentCleanup() }
 	if errors.As(cause, &retained) || taskdir.CleanupHasRetainedStore(cause) {
@@ -154,6 +155,7 @@ func supervisorRuntimeRestartPreflight(a Arguments, deps Dependencies) (result c
 		response.SupervisorControl.RuntimeRestart = &SupervisorRuntimeRestartResponse{FromStartup: token, Custody: observed.Custody, ObservedAt: observed.ObservedAt, OperationPending: pending}
 	}
 	if cause != nil {
+		response.SupervisorControl.ReasonCode = supervisor.FailureReason(cause)
 		return failed(response, publicSupervisorError("restart custody could not be established; no restart was requested", cause), 1)
 	}
 	response.SupervisorControl.State = "restart_preflight"

@@ -511,6 +511,15 @@ class PublishedAuthTests(PublishedBase):
 
 
 class PublishedRulesTests(unittest.TestCase):
+    def test_repository_skill_files_fit_published_source_capture_bound(self):
+        skill_root = Path(__file__).resolve().parent.parent / "skills" / "agent-integration"
+        files = sorted(path for path in skill_root.rglob("*") if path.is_file())
+        self.assertTrue(files, "published skill source is missing")
+        for path in files:
+            with self.subTest(path=path.relative_to(skill_root).as_posix()):
+                self.assertLessEqual(path.stat().st_size, commands.MAX_OUTPUT,
+                                     "published source capture cannot retrieve this skill file")
+
     def test_decide_latest_requires_both_channels_to_equal_target(self):
         self.assertTrue(rules.decide_latest("1.2.3", "v1.2.3", TAG).run_default)
         self.assertFalse(rules.decide_latest("1.2.3", "v1.2.4", TAG).run_default)

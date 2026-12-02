@@ -80,6 +80,25 @@ func supervisorFailureDetail(reason string) string {
 	case "endpoint_refused_live":
 		return "The supervisor endpoint refuses connections while its recorded process is present; state was preserved."
 	default:
+		return runtimeRestartFailureDetail(reason)
+	}
+}
+
+func runtimeRestartFailureDetail(reason string) string {
+	switch reason {
+	case "runtime_restart_pending":
+		return "An unfinished runtime restart is blocking admission; retain the original startup token."
+	case "successor_owner_pending":
+		return "Closure of the recorded successor owner is not yet proven; state was preserved."
+	case "successor_retirement_limit":
+		return "This runtime restart reached its recovery limit; state was preserved."
+	case "successor_birth_unknown":
+		return "The successor daemon birth is unknown; state was preserved."
+	case "successor_not_ready":
+		return "Successor daemon readiness could not be established; state was preserved."
+	case "successor_wait_custody_unknown":
+		return "Daemon Wait custody could not be established; state was preserved."
+	default:
 		return ""
 	}
 }

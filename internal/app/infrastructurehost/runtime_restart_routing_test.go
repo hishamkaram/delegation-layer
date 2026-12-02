@@ -8,11 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
+	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
 	supervisorfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport"
@@ -184,5 +187,104 @@ func TestRuntimeRestartRoutingMissingReferencePreservesRoot(t *testing.T) {
 	}
 	if _, err := os.Lstat(pueue.PrivateConfigPath(store.Root)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing reference provisioned private config: %v", err)
+	}
+}
+
+func TestRuntimeRestartRoutingWaitsForReleasedLiveSuccessor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newInfrastructureSavedBindingFixture(t, infrastructure.SavedBindingTaskMetadata, true)
+		selected, from, successor := seedRuntimeRoutingHistory(t, fixture.store)
+		seedReleasedLiveRoutingSuccessor(t, fixture.store, successor)
+		reader, err := taskdir.OpenReadOnlyStoreContext(t.Context(), fixture.store.Root, predicate.Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if closeErr := reader.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		})
+		reference, err := infrastructure.StageLaunchContext(t.Context(), fixture.store, selected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		route := runtimeRestartRoute{from: from, resources: &infrastructureRoutingResources{target: fixture.store, reader: reader}, selection: infrastructureRoutingSelection{reference: reference}}
+		before := supervisorfixture.SnapshotStore(t, fixture.store.Root)
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+		defer cancel()
+		previous := infrastructure.PreparationOutcome{Condition: infrastructure.PreparationPending, RuntimeRestart: infrastructure.RuntimeRestartReport{From: from.Startup, Phase: infrastructure.RuntimeRestartSuccessorAccepted, Successor: successor.Startup}}
+		observed, err := route.resumeSuccessor(ctx, previous, true)
+		var pending *pueue.PrivateRuntimeRestartError
+		if !errors.As(err, &pending) || pending.ReasonCode != "successor_owner_pending" || !errors.Is(err, context.DeadlineExceeded) || observed != previous {
+			t.Fatalf("released live successor became a dial failure or election: %+v %v", observed, err)
+		}
+		if !maps.Equal(before, supervisorfixture.SnapshotStore(t, fixture.store.Root)) {
+			t.Fatal("waiting for released live successor changed the root")
+		}
+	})
+}
+
+func seedReleasedLiveRoutingSuccessor(t *testing.T, store *taskdir.Store, successor infrastructure.RuntimeRestartReference) {
+	t.Helper()
+	lease, acquired, err := infrastructure.TryAcquireLease(t.Context(), filepath.Join(store.Root, ".infrastructure-owner.lock"))
+	if err != nil || !acquired {
+		t.Fatalf("fixture instance lease: %t %v", acquired, err)
+	}
+	if err = lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	control, err := store.OpenInfrastructureContext(t.Context(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := control.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	data, err := os.ReadFile(filepath.Join(store.Root, "infrastructure", fmt.Sprintf("intent-%020d.json", successor.Startup.Sequence)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var intent infrastructure.StartupIntent
+	if err = task.DecodeStrict(data, &intent); err != nil {
+		t.Fatal(err)
+	}
+	self, err := lifetime.ObserveProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assumption := infrastructure.StartupAssumption{Startup: successor.Startup, Process: infrastructure.ProcessIdentity{PID: self.PID(), StartToken: self.StartToken()}, UID: os.Geteuid(), AssumedAt: intent.AcceptedAt}
+	assumptionDigest, err := assumption.Digest(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, err := store.PinRootContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := strconv.FormatUint(successor.Startup.Sequence, 36)
+	publication := infrastructure.OwnerPublication{Protocol: infrastructure.RecordProtocolVersion, Startup: successor.Startup, AssumptionSHA256: assumptionDigest, Endpoint: infrastructure.EndpointIdentity{Path: filepath.Join(store.Root, strings.Repeat("0", 13-len(leaf))+leaf), DirectoryDev: pin.Device(), DirectoryInode: pin.Inode(), SocketDev: pin.Device(), SocketInode: 1}}
+	publicationDigest, err := publication.Digest(intent, assumption)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settled := struct {
+		Protocol          int                             `json:"protocol"`
+		Startup           infrastructure.StartupReference `json:"startup"`
+		AssumptionSHA256  string                          `json:"assumption_sha256"`
+		PublicationSHA256 string                          `json:"publication_sha256"`
+		ObservedBootID    string                          `json:"observed_boot_id"`
+		SettledAt         string                          `json:"settled_at"`
+		Reason            string                          `json:"reason"`
+	}{infrastructure.RecordProtocolVersion, successor.Startup, assumptionDigest, publicationDigest, intent.Inputs.BootID, time.Now().UTC().Format(time.RFC3339Nano), "serving-released"}
+	if _, err = control.PutContext(t.Context(), fmt.Sprintf("assumption-%020d.json", successor.Startup.Sequence), assumption); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = control.PutContext(t.Context(), fmt.Sprintf("publication-%020d.json", successor.Startup.Sequence), publication); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = control.PutContext(t.Context(), fmt.Sprintf("settlement-%020d.json", successor.Startup.Sequence), settled); err != nil {
+		t.Fatal(err)
 	}
 }

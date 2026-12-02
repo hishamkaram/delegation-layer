@@ -336,13 +336,13 @@ func (s *ownerServer) observeRuntimePreparation(from StartupReference, outcome P
 	if outcome == (PreparationOutcome{}) && cause != nil {
 		failure = s.host.ClassifyPreparation(cause)
 	}
-	safe := runtimeObservationFailure(failure) && !retainsResidentCleanup(cause)
+	safe := runtimeObservationFailure(failure) && !retainsResidentCleanup(cause) && outcome.Condition != PreparationFault
 	s.mu.Lock()
 	stop := false
-	if !safe && (s.runtimeFrom != (StartupReference{}) || outcome.RuntimeRestart != (RuntimeRestartReport{})) {
+	if !safe && (s.runtimeFrom != (StartupReference{}) || outcome.RuntimeRestart != (RuntimeRestartReport{}) || s.matchesRuntimePurpose(from)) {
 		s.closing, stop = true, true
-	} else if safe && outcome.RuntimeRestart != (RuntimeRestartReport{}) {
-		if outcome.RuntimeRestart.From != from || s.runtimeFrom != (StartupReference{}) && s.runtimeFrom != from {
+	} else if safe && (outcome.RuntimeRestart != (RuntimeRestartReport{}) || s.pendingRuntimePurpose(from, outcome.Condition)) {
+		if !runtimePreparationMatchesFrom(from, outcome.RuntimeRestart, s.runtimeFrom) {
 			s.closing, stop = true, true
 		} else if outcome.RuntimeRestart.Phase == RuntimeRestartReady {
 			s.runtimeFrom = StartupReference{}
@@ -354,6 +354,28 @@ func (s *ownerServer) observeRuntimePreparation(from StartupReference, outcome P
 	if stop {
 		s.stopAccepting()
 	}
+}
+
+func runtimePreparationMatchesFrom(from StartupReference, report RuntimeRestartReport, current StartupReference) bool {
+	if report != (RuntimeRestartReport{}) && report.From != from {
+		return false
+	}
+	return current == (StartupReference{}) || current == from
+}
+
+// A safe replacement pending reply may omit the report while the control
+// journal still names the failed resident. Its already-validated immutable
+// purpose keeps same-From RPCs callable without inventing phase or ownership.
+func (s *ownerServer) matchesRuntimePurpose(from StartupReference) bool {
+	if s.entry == nil {
+		return false
+	}
+	initial := s.entry.operation.Intent().Inputs.Initial
+	return initial.Kind == InitialRuntimeRestart && initial.RestartFrom == from && from != (StartupReference{})
+}
+
+func (s *ownerServer) pendingRuntimePurpose(from StartupReference, condition PreparationCondition) bool {
+	return (condition == PreparationPending || condition == PreparationBusy || condition == PreparationTimeout) && s.matchesRuntimePurpose(from)
 }
 
 func runtimeObservationFailure(failure PreparationFailure) bool {

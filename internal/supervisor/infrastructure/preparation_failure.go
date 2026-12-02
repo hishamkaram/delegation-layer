@@ -62,6 +62,12 @@ const (
 	PreparationReasonEndpointOwnerUnknown         PreparationReason = "endpoint_owner_unknown"
 	PreparationReasonEndpointRefusedLive          PreparationReason = "endpoint_refused_live"
 	PreparationReasonHistoricalTargetNotReady     PreparationReason = "historical_target_not_ready"
+	PreparationReasonRuntimeRestartPending        PreparationReason = "runtime_restart_pending"
+	PreparationReasonSuccessorOwnerPending        PreparationReason = "successor_owner_pending"
+	PreparationReasonSuccessorRetirementLimit     PreparationReason = "successor_retirement_limit"
+	PreparationReasonSuccessorBirthUnknown        PreparationReason = "successor_birth_unknown"
+	PreparationReasonSuccessorNotReady            PreparationReason = "successor_not_ready"
+	PreparationReasonSuccessorWaitCustodyUnknown  PreparationReason = "successor_wait_custody_unknown"
 )
 
 func (r PreparationReason) Validate() error {
@@ -70,7 +76,10 @@ func (r PreparationReason) Validate() error {
 		PreparationReasonPublishedPairUnavailableLive, PreparationReasonActiveWork,
 		PreparationReasonStateUnreadable, PreparationReasonPredecessorPairUnavailable,
 		PreparationReasonObservationFailed, PreparationReasonEndpointOwnerUnknown,
-		PreparationReasonEndpointRefusedLive, PreparationReasonHistoricalTargetNotReady:
+		PreparationReasonEndpointRefusedLive, PreparationReasonHistoricalTargetNotReady,
+		PreparationReasonRuntimeRestartPending, PreparationReasonSuccessorOwnerPending,
+		PreparationReasonSuccessorRetirementLimit, PreparationReasonSuccessorBirthUnknown,
+		PreparationReasonSuccessorNotReady, PreparationReasonSuccessorWaitCustodyUnknown:
 		return nil
 	default:
 		return ErrIdentity

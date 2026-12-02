@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -52,10 +54,26 @@ func (e *PrivateRuntimeRestartError) DiagnosticCause() error { return e.diagnost
 // PrivateRuntimeRestartObservation is a copy of one retained lifecycle record.
 // Ready records describe completed handoffs, not current provider authentication.
 type PrivateRuntimeRestartObservation struct {
-	From      RuntimeRestartReference `json:"from"`
-	Binding   task.SupervisorRef      `json:"binding"`
-	Phase     RuntimeRestartPhase     `json:"phase"`
-	Successor RuntimeRestartReference `json:"successor,omitempty"`
+	From                   RuntimeRestartReference `json:"from"`
+	Binding                task.SupervisorRef      `json:"binding"`
+	Phase                  RuntimeRestartPhase     `json:"phase"`
+	Successor              RuntimeRestartReference `json:"successor,omitempty"`
+	SuccessorBirthRecorded bool                    `json:"successor_birth_recorded,omitempty"`
+}
+
+const maxRuntimeRestartRetirements = 32
+
+// Fresh native births are bounded by Linux's uint64 start ticks or Darwin's
+// two int64 timestamp fields and uint64 uniqueid. Historical readers retain
+// their existing token validity; this bound reserves only a future native birth.
+const maxRuntimeRestartBirthTokenBytes = 72
+
+// A retained entry records verified owner closure and exact daemon/endpoint
+// absence. It is appended only with the accepted-to-closed retirement commit.
+type privateRuntimeRestartRetirement struct {
+	Successor       RuntimeRestartReference `json:"successor"`
+	NewPID          int                     `json:"new_pid"`
+	NewProcessStart string                  `json:"new_process_start"`
 }
 
 // The existing bootstrap journal owns this record. All mutations require the
@@ -63,18 +81,26 @@ type PrivateRuntimeRestartObservation struct {
 // Original owner closure stays with infrastructure; successor acceptance is
 // permitted only after its operation-specific start guard verifies that fact.
 type privateRuntimeRestartRecord struct {
-	From            RuntimeRestartReference `json:"from"`
-	Binding         task.SupervisorRef      `json:"binding"`
-	Phase           RuntimeRestartPhase     `json:"phase"`
-	OldPID          int                     `json:"old_pid"`
-	OldProcessStart string                  `json:"old_process_start"`
-	Successor       RuntimeRestartReference `json:"successor,omitempty"`
-	NewPID          int                     `json:"new_pid,omitempty"`
-	NewProcessStart string                  `json:"new_process_start,omitempty"`
+	From              RuntimeRestartReference           `json:"from"`
+	Binding           task.SupervisorRef                `json:"binding"`
+	Phase             RuntimeRestartPhase               `json:"phase"`
+	OldPID            int                               `json:"old_pid"`
+	OldProcessStart   string                            `json:"old_process_start"`
+	Successor         RuntimeRestartReference           `json:"successor,omitempty"`
+	NewPID            int                               `json:"new_pid,omitempty"`
+	NewProcessStart   string                            `json:"new_process_start,omitempty"`
+	RetiredSuccessors []privateRuntimeRestartRetirement `json:"retired_successors,omitempty"`
 }
 
 func (record privateRuntimeRestartRecord) observation() PrivateRuntimeRestartObservation {
-	return PrivateRuntimeRestartObservation{From: record.From, Binding: record.Binding, Phase: record.Phase, Successor: record.Successor}
+	return PrivateRuntimeRestartObservation{From: record.From, Binding: record.Binding, Phase: record.Phase, Successor: record.Successor, SuccessorBirthRecorded: record.NewPID != 0 && record.NewProcessStart != ""}
+}
+
+func sameRuntimeRestartRecord(left, right privateRuntimeRestartRecord) bool {
+	return left.From == right.From && left.Binding == right.Binding && left.Phase == right.Phase &&
+		left.OldPID == right.OldPID && left.OldProcessStart == right.OldProcessStart &&
+		left.Successor == right.Successor && left.NewPID == right.NewPID && left.NewProcessStart == right.NewProcessStart &&
+		slices.Equal(left.RetiredSuccessors, right.RetiredSuccessors)
 }
 
 func validateRuntimeRestartReference(reference RuntimeRestartReference) error {
@@ -82,6 +108,46 @@ func validateRuntimeRestartReference(reference RuntimeRestartReference) error {
 	if len(reference) == 0 || len(reference) > maxReferenceBytes || !utf8.ValidString(string(reference)) ||
 		strings.IndexFunc(string(reference), func(r rune) bool { return r <= ' ' || r > '~' }) >= 0 {
 		return fmt.Errorf("%w: invalid runtime restart correlation", ErrBinding)
+	}
+	return nil
+}
+
+func validateRuntimeRestartRetirements(record privateRuntimeRestartRecord) error {
+	if len(record.RetiredSuccessors) > maxRuntimeRestartRetirements {
+		return ErrBinding
+	}
+	old, err := lifetime.NewProcessRef(record.OldPID, record.OldProcessStart)
+	if err != nil {
+		return errors.Join(ErrBinding, err)
+	}
+	births := []lifetime.ProcessRef{old}
+	if record.NewPID != 0 {
+		current, currentErr := lifetime.NewProcessRef(record.NewPID, record.NewProcessStart)
+		if currentErr != nil {
+			return errors.Join(ErrBinding, currentErr)
+		}
+		births = append(births, current)
+	}
+	references := map[RuntimeRestartReference]bool{record.From: true}
+	if record.Successor != "" {
+		references[record.Successor] = true
+	}
+	for _, retired := range record.RetiredSuccessors {
+		if err = validateRuntimeRestartReference(retired.Successor); err != nil || references[retired.Successor] {
+			return errors.Join(ErrBinding, err)
+		}
+		references[retired.Successor] = true
+		birth, birthErr := lifetime.NewProcessRef(retired.NewPID, retired.NewProcessStart)
+		if birthErr != nil {
+			return errors.Join(ErrBinding, birthErr)
+		}
+		for _, previous := range births {
+			same, compareErr := lifetime.SameProcess(previous, birth)
+			if compareErr != nil || same {
+				return errors.Join(ErrBinding, compareErr)
+			}
+		}
+		births = append(births, birth)
 	}
 	return nil
 }
@@ -98,6 +164,9 @@ func validatePrivateRuntimeRestartRecord(root string, record privateRuntimeResta
 	}
 	switch record.Phase {
 	case RuntimeRestartRequested, RuntimeRestartShutdownPending, RuntimeRestartDaemonClosed:
+		if record.Phase != RuntimeRestartDaemonClosed && len(record.RetiredSuccessors) != 0 {
+			return ErrBinding
+		}
 		if record.Successor != "" || record.NewPID != 0 || record.NewProcessStart != "" {
 			return ErrBinding
 		}
@@ -111,7 +180,7 @@ func validatePrivateRuntimeRestartRecord(root string, record privateRuntimeResta
 	default:
 		return fmt.Errorf("%w: invalid runtime restart phase", ErrBinding)
 	}
-	return nil
+	return validateRuntimeRestartRetirements(record)
 }
 
 func validateRuntimeRestartSuccessor(record privateRuntimeRestartRecord) error {
@@ -246,7 +315,7 @@ func acceptPrivateRuntimeRestartRecord(ctx context.Context, root string, candida
 	if found {
 		return replaceRuntimeRestartAcceptance(root, current, candidate)
 	}
-	data, err := task.MarshalCanonical(privateBootstrapRecord{SchemaVersion: task.SchemaVersion, RuntimeRestart: &candidate})
+	data, err := marshalRuntimeRestartRecord(candidate)
 	if err == nil {
 		err = publishPrivateRecord(filepath.Join(root, privateSupervisorDirectory), privateBootstrapRecordPath(root), data)
 	}
@@ -322,12 +391,38 @@ func replaceRuntimeRestartAcceptance(root string, current privateBootstrapRecord
 }
 
 func writeRuntimeRestartReplacement(root string, candidate privateRuntimeRestartRecord) error {
-	data, err := task.MarshalCanonical(privateBootstrapRecord{SchemaVersion: task.SchemaVersion, RuntimeRestart: &candidate})
+	data, err := marshalRuntimeRestartRecord(candidate)
 	if err != nil {
 		return err
 	}
 	return replacePrivateRecordAtomic(filepath.Join(root, privateSupervisorDirectory), privateBootstrapRecordPath(root),
 		".private-runtime-restart-", "private runtime restart journal", data, true)
+}
+
+func marshalRuntimeRestartRecord(record privateRuntimeRestartRecord) ([]byte, error) {
+	data, err := task.MarshalCanonical(privateBootstrapRecord{SchemaVersion: task.SchemaVersion, RuntimeRestart: &record})
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > MaxControlBytes {
+		return nil, runtimeRestartRetirementLimit(ErrControlLimit)
+	}
+	return data, nil
+}
+
+func runtimeRestartRetirementLimit(cause error) error {
+	return &PrivateRuntimeRestartError{ReasonCode: "successor_retirement_limit", Err: errors.Join(ErrBinding, cause)}
+}
+
+// Reserve the complete future record before destructive shutdown or native
+// Start. This copy is capacity data only; its placeholder birth is never
+// persisted, observed as a process or used to grant lifecycle authority.
+func reserveRuntimeRestartBirth(record privateRuntimeRestartRecord) error {
+	reserved := record
+	reserved.NewPID = math.MaxInt
+	reserved.NewProcessStart = strings.Repeat("9", maxRuntimeRestartBirthTokenBytes)
+	_, err := marshalRuntimeRestartRecord(reserved)
+	return err
 }
 
 // RequireRuntimeRestartBootstrap validates the borrowed live bootstrap EX.
@@ -617,12 +712,15 @@ func (c *Client) replaceRuntimeRestartRecord(ctx context.Context, root string, e
 	if err := validatePrivateRuntimeRestartRecord(root, replacement); err != nil {
 		return err
 	}
+	if err := validateRuntimeRestartRetirementTransition(expected, replacement); err != nil {
+		return err
+	}
 	return guardPrivateGeneration(ctx, root, c.options.PrivateGenerationGuard, func() error {
 		if err := requireRuntimeRestartBootstrapEX(ctx, root); err != nil {
 			return err
 		}
 		current, found, err := readPrivateBootstrapRecord(root)
-		if err != nil || !found || current.RuntimeRestart == nil || *current.RuntimeRestart != expected {
+		if err != nil || !found || current.RuntimeRestart == nil || !sameRuntimeRestartRecord(*current.RuntimeRestart, expected) {
 			return errors.Join(ErrBinding, err)
 		}
 		published, found, err := loadPrivateSupervisorBinding(root)
@@ -631,6 +729,23 @@ func (c *Client) replaceRuntimeRestartRecord(ctx context.Context, root string, e
 		}
 		return writeRuntimeRestartReplacement(root, replacement)
 	})
+}
+
+func validateRuntimeRestartRetirementTransition(previous, next privateRuntimeRestartRecord) error {
+	if previous.From != next.From || previous.Binding != next.Binding || previous.OldPID != next.OldPID || previous.OldProcessStart != next.OldProcessStart {
+		return ErrBinding
+	}
+	if slices.Equal(previous.RetiredSuccessors, next.RetiredSuccessors) {
+		if previous.NewPID != 0 && (next.Successor != previous.Successor || next.NewPID != previous.NewPID || next.NewProcessStart != previous.NewProcessStart) {
+			return ErrBinding
+		}
+		return nil
+	}
+	expected, err := retiredRuntimeRestartSuccessor(previous)
+	if err != nil || !sameRuntimeRestartRecord(expected, next) {
+		return errors.Join(ErrBinding, err)
+	}
+	return nil
 }
 
 // StartRuntimeRestartSuccessor completes only this accepted handoff. Required
@@ -642,6 +757,12 @@ func (c *Client) StartRuntimeRestartSuccessor(ctx context.Context, root string, 
 	if err != nil {
 		return record.observation(), err
 	}
+	if record.Phase == RuntimeRestartSuccessorAccepted && record.Successor != successor {
+		record, err = c.retireRuntimeRestartSuccessor(ctx, root, record, successor)
+		if err != nil {
+			return record.observation(), err
+		}
+	}
 	if record.Phase == RuntimeRestartReady {
 		return record.observation(), nil
 	}
@@ -651,29 +772,39 @@ func (c *Client) StartRuntimeRestartSuccessor(ctx context.Context, root string, 
 	if err = c.authorizeRuntimeRestartSuccessor(ctx, root, record, successor); err != nil {
 		return record.observation(), err
 	}
-	scope := &privateRuntimeRestartStart{root: root, record: record}
 	if record.Phase == RuntimeRestartSuccessorAccepted {
 		if record.NewPID == 0 {
 			// Acceptance/Start ambiguity survives a caller or owner crash. A
 			// fresh PID-file read cannot recover canonical birth/Wait custody.
 			return record.observation(), runtimeRestartPendingError("successor_birth_unknown", ErrUnknown)
 		}
+		scope := &privateRuntimeRestartStart{root: root, record: record}
 		err = c.completeRuntimeRestartReady(ctx, root, scope)
 		return scope.record.observation(), err
 	}
-	if err = c.requireRuntimeRestartSuccessorPorts(); err != nil {
+	return c.startRuntimeRestartSuccessor(ctx, root, record, successor)
+}
+
+func (c *Client) startRuntimeRestartSuccessor(ctx context.Context, root string, record privateRuntimeRestartRecord, successor RuntimeRestartReference) (PrivateRuntimeRestartObservation, error) {
+	if err := c.requireRuntimeRestartSuccessorPorts(); err != nil {
 		return record.observation(), err
 	}
-	if err = c.requireRuntimeRestartOldClosed(ctx, record); err != nil {
+	if err := c.requireRuntimeRestartRetiredClosed(ctx, record); err != nil {
+		return record.observation(), err
+	}
+	if err := c.requireRuntimeRestartOldClosed(ctx, record); err != nil {
 		return record.observation(), err
 	}
 	accepted := record
 	accepted.Phase, accepted.Successor = RuntimeRestartSuccessorAccepted, successor
-	if err = c.replaceRuntimeRestartRecord(ctx, root, record, accepted); err != nil {
+	if err := reserveRuntimeRestartBirth(accepted); err != nil {
 		return record.observation(), err
 	}
-	scope.record = accepted
-	err = c.startPrivateForRuntime(ctx, root, scope)
+	if err := c.replaceRuntimeRestartRecord(ctx, root, record, accepted); err != nil {
+		return record.observation(), err
+	}
+	scope := &privateRuntimeRestartStart{root: root, record: accepted}
+	err := c.startPrivateForRuntime(ctx, root, scope)
 	return scope.record.observation(), err
 }
 
@@ -695,10 +826,139 @@ func (c *Client) runtimeRestartSuccessorRecord(ctx context.Context, root string,
 	if record.Binding != c.binding {
 		return record, ErrBinding
 	}
-	if record.Successor != "" && record.Successor != successor {
+	if record.Successor != "" && record.Successor != successor && record.Phase != RuntimeRestartSuccessorAccepted {
 		return record, runtimeRestartReferenceNotRetained()
 	}
 	return record, nil
+}
+
+func retiredRuntimeRestartSuccessor(record privateRuntimeRestartRecord) (privateRuntimeRestartRecord, error) {
+	if record.Phase != RuntimeRestartSuccessorAccepted || record.NewPID == 0 || record.NewProcessStart == "" {
+		return record, runtimeRestartPendingError("successor_birth_unknown", ErrUnknown)
+	}
+	if len(record.RetiredSuccessors) >= maxRuntimeRestartRetirements {
+		return record, runtimeRestartRetirementLimit(nil)
+	}
+	retired := record
+	retired.RetiredSuccessors = append(slices.Clone(record.RetiredSuccessors), privateRuntimeRestartRetirement{
+		Successor: record.Successor, NewPID: record.NewPID, NewProcessStart: record.NewProcessStart,
+	})
+	retired.Phase, retired.Successor = RuntimeRestartDaemonClosed, ""
+	retired.NewPID, retired.NewProcessStart = 0, ""
+	return retired, nil
+}
+
+// The accepted record is the durable intent throughout shutdown. Only after
+// exact daemon/endpoint absence is its birth moved into the closed witness chain.
+func (c *Client) retireRuntimeRestartSuccessor(ctx context.Context, root string, record privateRuntimeRestartRecord, successor RuntimeRestartReference) (privateRuntimeRestartRecord, error) {
+	if c.options.PrivateRuntimeRestartRetirementAuthorizer == nil {
+		return record, ErrPrivateRuntimeRestartAuthorization
+	}
+	if err := c.requireRuntimeRestartSuccessorPorts(); err != nil {
+		return record, err
+	}
+	retired, err := retiredRuntimeRestartSuccessor(record)
+	if err != nil {
+		return record, err
+	}
+	future := retired
+	future.Phase, future.Successor = RuntimeRestartSuccessorAccepted, successor
+	if err = reserveRuntimeRestartBirth(future); err != nil {
+		return record, err
+	}
+	if err = c.options.PrivateRuntimeRestartRetirementAuthorizer(ctx, root, record.From, record.Successor, successor, record.Binding); err != nil {
+		return record, err
+	}
+	if err = c.requireRuntimeRestartOldProcessClosed(ctx, record); err != nil {
+		return record, err
+	}
+	if err = c.requireRuntimeRestartRetiredClosed(ctx, record); err != nil {
+		return record, err
+	}
+	process := privateProcessIdentity{PID: record.NewPID, StartToken: record.NewProcessStart}
+	absent, err := c.privateProcessUnavailable(process)
+	if err != nil {
+		return record, err
+	}
+	var jobs []Job
+	reachable := false
+	if !absent {
+		snapshot, observation, observeErr := privateClientObserveSnapshot(ctx, c, false)
+		if observeErr != nil {
+			return record, observeErr
+		}
+		if !observation.ready() {
+			return record, &PrivateRuntimeRestartError{
+				ReasonCode: "daemon_shutdown_pending", Err: ErrPrivateRuntimeRestartPending,
+				diagnostic: observation.projectedError(),
+			}
+		}
+		jobs, reachable = snapshot.Jobs, observation.ready()
+	}
+	// An exact already-absent birth is the only justification for an empty
+	// queue observation here. The full root authorizer still reconciles tasks,
+	// inspections and workspaces, including a retry after shutdown-before-CAS.
+	if err = c.authorizeRuntimeRestartRetirementQuiescence(ctx, root, record, jobs); err != nil {
+		return record, err
+	}
+	if err = c.closeRuntimeRestartRetiredDaemon(ctx, root, process, reachable); err != nil {
+		return record, err
+	}
+	if err = c.replaceRuntimeRestartRecord(ctx, root, record, retired); err != nil {
+		return record, err
+	}
+	return retired, nil
+}
+
+func (c *Client) authorizeRuntimeRestartRetirementQuiescence(ctx context.Context, root string, record privateRuntimeRestartRecord, jobs []Job) error {
+	if err := c.options.PrivateRuntimeRestartAuthorizer(ctx, root, record.From, record.Binding, append([]Job(nil), jobs...)); err != nil {
+		return err
+	}
+	return runtimeRestartAcceptanceAvailable(ctx, root, record.From, record.Binding)
+}
+
+func (c *Client) closeRuntimeRestartRetiredDaemon(ctx context.Context, root string, process privateProcessIdentity, reachable bool) error {
+	absent, err := c.privateProcessUnavailable(process)
+	if err != nil {
+		return err
+	}
+	if !absent {
+		if !reachable {
+			return runtimeRestartPendingError("daemon_shutdown_pending", nil)
+		}
+		if err = c.requireRuntimeRestartPredecessor(process); err != nil {
+			return err
+		}
+		if err = guardPrivateGeneration(ctx, root, c.options.PrivateGenerationGuard, func() error {
+			return claimRuntimeRestartShutdown(ctx, root)
+		}); err != nil {
+			return err
+		}
+		command, shutdownErr := c.runtimeRestartShutdown(ctx)
+		if shutdownErr != nil {
+			return shutdownErr
+		}
+		if !command.dispatched {
+			return errors.Join(ErrUnknown, ErrPrivateRuntimeRestartPending)
+		}
+	}
+	if err = c.waitUnavailableWithProcess(ctx, process); err != nil {
+		return runtimeRestartPendingError("daemon_shutdown_pending", err)
+	}
+	return nil
+}
+
+func (c *Client) requireRuntimeRestartRetiredClosed(ctx context.Context, record privateRuntimeRestartRecord) error {
+	for _, retired := range record.RetiredSuccessors {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		absent, err := c.privateProcessUnavailable(privateProcessIdentity{PID: retired.NewPID, StartToken: retired.NewProcessStart})
+		if err != nil || !absent {
+			return errors.Join(ErrBinding, err)
+		}
+	}
+	return nil
 }
 
 func (c *Client) authorizeRuntimeRestartSuccessor(ctx context.Context, root string, record privateRuntimeRestartRecord, successor RuntimeRestartReference) error {
@@ -732,10 +992,10 @@ func (scope *privateRuntimeRestartStart) authorizeStart(ctx context.Context, roo
 		return err
 	}
 	bootstrap, found, err := readPrivateBootstrapRecord(root)
-	if err != nil || !found || bootstrap.RuntimeRestart == nil || *bootstrap.RuntimeRestart != scope.record {
+	if err != nil || !found || bootstrap.RuntimeRestart == nil || !sameRuntimeRestartRecord(*bootstrap.RuntimeRestart, scope.record) {
 		return errors.Join(ErrBinding, err)
 	}
-	return nil
+	return reserveRuntimeRestartBirth(scope.record)
 }
 
 func (scope *privateRuntimeRestartStart) recordBirth(ctx context.Context, client *Client, started privateDaemonStart) error {
@@ -761,14 +1021,10 @@ func (scope *privateRuntimeRestartStart) recordBirth(ctx context.Context, client
 }
 
 func (c *Client) requireRuntimeRestartOldClosed(ctx context.Context, record privateRuntimeRestartRecord) error {
-	process := privateProcessIdentity{PID: record.OldPID, StartToken: record.OldProcessStart}
-	absent, err := c.privateProcessUnavailable(process)
-	if err != nil {
+	if err := c.requireRuntimeRestartOldProcessClosed(ctx, record); err != nil {
 		return err
 	}
-	if !absent {
-		return runtimeRestartPendingError("daemon_shutdown_pending", nil)
-	}
+	process := privateProcessIdentity{PID: record.OldPID, StartToken: record.OldProcessStart}
 	path, err := privateEndpointSocketPath(c.runtimeBinding.Endpoint)
 	if err != nil {
 		return err
@@ -781,6 +1037,18 @@ func (c *Client) requireRuntimeRestartOldClosed(ctx context.Context, record priv
 		return runtimeRestartPendingError("endpoint_still_available", nil)
 	}
 	return nil
+}
+
+func (c *Client) requireRuntimeRestartOldProcessClosed(ctx context.Context, record privateRuntimeRestartRecord) error {
+	process := privateProcessIdentity{PID: record.OldPID, StartToken: record.OldProcessStart}
+	absent, err := c.privateProcessUnavailable(process)
+	if err != nil {
+		return err
+	}
+	if !absent {
+		return runtimeRestartPendingError("daemon_shutdown_pending", nil)
+	}
+	return ctx.Err()
 }
 
 func (c *Client) completeRuntimeRestartReady(ctx context.Context, root string, scope *privateRuntimeRestartStart) error {
@@ -800,7 +1068,7 @@ func (c *Client) completeRuntimeRestartReady(ctx context.Context, root string, s
 		return ErrInfrastructureOwnerRequired
 	}
 	if err = owner.RequireDaemonWaitCustody(ctx, root, birth); err != nil {
-		return err
+		return &PrivateRuntimeRestartError{ReasonCode: "successor_wait_custody_unknown", Err: err}
 	}
 	present, err := lifetime.ProcessPresent(birth)
 	if err != nil || !present {

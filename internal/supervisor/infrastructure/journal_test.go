@@ -32,7 +32,12 @@ func journalStore(t *testing.T) *taskdir.Store {
 
 func journalFixture(t *testing.T) (*intentJournal, *Lease) {
 	t.Helper()
-	journal, err := openIntentJournal(t.Context(), journalStore(t), true)
+	return journalFixtureWithStore(t, journalStore(t))
+}
+
+func journalFixtureWithStore(t *testing.T, store *taskdir.Store) (*intentJournal, *Lease) {
+	t.Helper()
+	journal, err := openIntentJournal(t.Context(), store, true)
 	if err != nil {
 		t.Fatal(err)
 	}

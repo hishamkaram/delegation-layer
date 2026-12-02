@@ -43,6 +43,60 @@ func TestSupervisorRuntimeRestartAcceptedPendingPreservesCause(t *testing.T) {
 	}
 }
 
+func TestSupervisorRuntimeRestartReasonSurvivesPublicJSON(t *testing.T) {
+	from := infrastructure.RuntimeRestartReference{RootID: strings.Repeat("a", 32), Startup: infrastructure.StartupReference{
+		Sequence: 1, Epoch: strings.Repeat("b", 32), IntentSHA256: strings.Repeat("c", 64),
+	}}
+	report := infrastructure.RuntimeRestartReport{From: from.Startup, Phase: infrastructure.RuntimeRestartShutdownPending}
+	const private = "/private/runtime-detail"
+	pending := &pueue.PrivateRuntimeRestartError{ReasonCode: "successor_owner_pending", Err: fmt.Errorf("%s: %w", private, pueue.ErrPrivateRuntimeRestartPending)}
+	for _, test := range []struct {
+		name, reason string
+		cause        error
+		code         int
+	}{
+		{"bare fence", "runtime_restart_pending", pueue.ErrPrivateRuntimeRestartPending, 3},
+		{"owner pending", "successor_owner_pending", pending, 3},
+		{"retirement limit", "successor_retirement_limit", &pueue.PrivateRuntimeRestartError{ReasonCode: "successor_retirement_limit", Err: pueue.ErrBinding}, 1},
+		{"custody unknown", "successor_wait_custody_unknown", &pueue.PrivateRuntimeRestartError{ReasonCode: "successor_wait_custody_unknown", Err: infrastructure.ErrDaemonWaitCustody}, 1},
+		{"joined permission fault", "successor_owner_pending", errors.Join(pending, os.ErrPermission), 1},
+		{"retained cleanup", "successor_owner_pending", &runtimeRestartRetainedTestError{cause: pending}, 1},
+		{"unvalidated detail", "runtime_restart_pending", &pueue.PrivateRuntimeRestartError{ReasonCode: private, Err: pueue.ErrPrivateRuntimeRestartPending}, 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := newSupervisorCommandResponse("restart")
+			response.SupervisorControl.RuntimeRestart = &SupervisorRuntimeRestartResponse{}
+			result := finishRuntimeRestart(response, from, report, test.cause)
+			if result.code != test.code || result.response.SupervisorControl.ReasonCode != test.reason {
+				t.Fatalf("public reason or exit policy changed: exit%d %+v", result.code, result.response.SupervisorControl)
+			}
+			if test.code == 1 && result.response.SupervisorControl.NextAction != "stop_and_report" {
+				t.Fatal("hard failure offered a retry")
+			}
+			if !errors.Is(result.err, test.cause) {
+				t.Fatal("public projection discarded the original cause")
+			}
+			result.response.setError(result.err)
+			assertRuntimeRestartReasonJSON(t, result.response, test.reason, private)
+		})
+	}
+}
+
+func assertRuntimeRestartReasonJSON(t *testing.T, response Response, reason, private string) {
+	t.Helper()
+	var encoded bytes.Buffer
+	if err := writeJSON(&encoded, response); err != nil {
+		t.Fatal(err)
+	}
+	var decoded Response
+	if err := json.Unmarshal(encoded.Bytes(), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.SupervisorControl.ReasonCode != reason || bytes.Contains(encoded.Bytes(), []byte(private)) {
+		t.Fatalf("public JSON lost the validated reason or leaked a private detail: %s", encoded.Bytes())
+	}
+}
+
 type runtimeRestartRetainedTestError struct{ cause error }
 
 func (e *runtimeRestartRetainedTestError) Error() string         { return e.cause.Error() }

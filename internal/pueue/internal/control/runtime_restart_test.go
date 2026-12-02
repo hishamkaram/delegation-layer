@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
@@ -449,6 +450,263 @@ func runtimeRestartRecordFault(t *testing.T, root string, record privateRuntimeR
 		t.Fatalf("unknown runtime record fault %q", fault)
 	}
 	return bootstrap
+}
+
+// Frozen from the released 0.10.0 runtime record at 24876d26. These types do
+// not embed the candidate record: adding a field to it must not update this
+// compatibility oracle or silently grant that field to the old strict reader.
+type runtimeRestartV010Record struct {
+	From            RuntimeRestartReference `json:"from"`
+	Binding         task.SupervisorRef      `json:"binding"`
+	Phase           string                  `json:"phase"`
+	OldPID          int                     `json:"old_pid"`
+	OldProcessStart string                  `json:"old_process_start"`
+	Successor       RuntimeRestartReference `json:"successor,omitempty"`
+	NewPID          int                     `json:"new_pid,omitempty"`
+	NewProcessStart string                  `json:"new_process_start,omitempty"`
+}
+
+type runtimeRestartV010Bootstrap struct {
+	SchemaVersion  int                       `json:"schema_version"`
+	RuntimeRestart *runtimeRestartV010Record `json:"runtime_restart,omitempty"`
+}
+
+func TestRuntimeRestartVersion010RecordsRemainReadable(t *testing.T) {
+	for _, test := range []struct {
+		name, phase string
+		successor   bool
+		birth       bool
+		birthToken  string
+	}{
+		{name: "requested", phase: "requested"},
+		{name: "shutdown pending", phase: "shutdown_pending"},
+		{name: "daemon closed", phase: "daemon_closed"},
+		{name: "accepted unknown birth", phase: "successor_accepted", successor: true},
+		{name: "accepted recorded birth", phase: "successor_accepted", successor: true, birth: true},
+		{name: "ready", phase: "ready", successor: true, birth: true},
+		{name: "long historical token", phase: "ready", successor: true, birth: true, birthToken: strings.Repeat("historical-token-", 8)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture, from := runtimeRestartJournalFixture(t)
+			legacy := runtimeRestartV010Record{From: from, Binding: fixture.client.Binding(), Phase: test.phase, OldPID: 101, OldProcessStart: "recorded-old"}
+			if test.successor {
+				legacy.Successor = runtimeRestartTestReference(t, fixture.root, 2)
+			}
+			if test.birth {
+				legacy.NewPID, legacy.NewProcessStart = 102, "recorded-new"
+				if test.birthToken != "" {
+					legacy.NewProcessStart = test.birthToken
+				}
+			}
+			assertRuntimeRestartV010Compatibility(t, fixture, legacy, test.birth)
+		})
+	}
+}
+
+func assertRuntimeRestartV010Compatibility(t *testing.T, fixture generationGuardFixture, legacy runtimeRestartV010Record, wantBirth bool) {
+	t.Helper()
+	data, err := task.MarshalCanonical(runtimeRestartV010Bootstrap{SchemaVersion: 1, RuntimeRestart: &legacy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := privateBootstrapRecordPath(fixture.root)
+	if err = os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := ObservePrivateRuntimeRestart(t.Context(), fixture.root, legacy.From)
+	want := PrivateRuntimeRestartObservation{From: legacy.From, Binding: legacy.Binding, Phase: RuntimeRestartPhase(legacy.Phase), Successor: legacy.Successor, SuccessorBirthRecorded: wantBirth}
+	if err != nil || observed != want {
+		t.Fatalf("released record changed meaning: %+v, %v", observed, err)
+	}
+	pending, err := PrivateRuntimeRestartPending(t.Context(), fixture.root)
+	if err != nil || pending != (legacy.Phase != "ready") || !bytes.Equal(data, readPrivateSupervisorFile(t, path)) {
+		t.Fatalf("released record observation mutated evidence or its fence: pending=%t err=%v", pending, err)
+	}
+	current, found, err := readPrivateBootstrapRecord(fixture.root)
+	if err != nil || !found || current.RuntimeRestart == nil {
+		t.Fatalf("released record unavailable: found=%t err=%v", found, err)
+	}
+	if err = writeRuntimeRestartReplacement(fixture.root, *current.RuntimeRestart); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, readPrivateSupervisorFile(t, path)) {
+		t.Fatal("ordinary record acquired a new wire field on candidate rewrite")
+	}
+}
+
+func runtimeRestartRetainedRecord(t *testing.T, fixture generationGuardFixture, from RuntimeRestartReference) privateRuntimeRestartRecord {
+	t.Helper()
+	record := runtimeRestartCompletedRecord(t, fixture, from)
+	record.Successor = runtimeRestartTestReference(t, fixture.root, 3)
+	record.NewPID, record.NewProcessStart = 103, "recorded-current"
+	record.RetiredSuccessors = []privateRuntimeRestartRetirement{{Successor: runtimeRestartTestReference(t, fixture.root, 2), NewPID: 102, NewProcessStart: "recorded-retired"}}
+	return record
+}
+
+func TestRuntimeRestartRetirementRejectsPreclosurePhases(t *testing.T) {
+	for _, phase := range []RuntimeRestartPhase{RuntimeRestartRequested, RuntimeRestartShutdownPending} {
+		t.Run(string(phase), func(t *testing.T) {
+			fixture, from := runtimeRestartJournalFixture(t)
+			record := runtimeRestartRetainedRecord(t, fixture, from)
+			record.Phase = RuntimeRestartDaemonClosed
+			record.Successor, record.NewPID, record.NewProcessStart = "", 0, ""
+			if err := writeRuntimeRestartReplacement(fixture.root, record); err != nil {
+				t.Fatal(err)
+			}
+			before := readPrivateSupervisorFile(t, privateBootstrapRecordPath(fixture.root))
+			invalid := record
+			invalid.Phase = phase
+			commits := 0
+			fixture.client.options.PrivateGenerationGuard = generationGuardFunc(func(_ context.Context, _ string, commit func() error) error {
+				commits++
+				return commit()
+			})
+			err := WithExistingBootstrapLockContext(t.Context(), fixture.root, func(ctx context.Context) error {
+				return fixture.client.replaceRuntimeRestartRecord(ctx, fixture.root, record, invalid)
+			})
+			if !errors.Is(err, ErrBinding) || commits != 0 {
+				t.Errorf("impossible retirement phase reached publication: commits=%d err=%v", commits, err)
+			}
+			if !bytes.Equal(before, readPrivateSupervisorFile(t, privateBootstrapRecordPath(fixture.root))) {
+				t.Error("refused preclosure publication changed the retained witness")
+			}
+			// Write malformed record DATA through the fixture, bypassing the
+			// producer, to exercise strict readers independently of its refusal.
+			writeRuntimeRestartFixtureRecord(t, fixture.root, privateBootstrapRecord{SchemaVersion: task.SchemaVersion, RuntimeRestart: &invalid})
+			assertRuntimeRestartPreclosureReadRefused(t, fixture, from)
+		})
+	}
+}
+
+func assertRuntimeRestartPreclosureReadRefused(t *testing.T, fixture generationGuardFixture, from RuntimeRestartReference) {
+	t.Helper()
+	before := readPrivateSupervisorFile(t, privateBootstrapRecordPath(fixture.root))
+	if _, found, err := readPrivateBootstrapRecord(fixture.root); !errors.Is(err, ErrBinding) || found {
+		t.Errorf("strict reader accepted impossible retirement history: found=%t err=%v", found, err)
+	}
+	if observed, err := ObservePrivateRuntimeRestart(t.Context(), fixture.root, from); !errors.Is(err, ErrBinding) || observed != (PrivateRuntimeRestartObservation{}) {
+		t.Errorf("corrupt history granted a public restart projection: zero=%t err=%v", observed == (PrivateRuntimeRestartObservation{}), err)
+	}
+	if pending, err := PrivateRuntimeRestartPending(t.Context(), fixture.root); !errors.Is(err, ErrBinding) || pending {
+		t.Errorf("corrupt history became an ordinary pending state: pending=%t err=%v", pending, err)
+	}
+	if !bytes.Equal(before, readPrivateSupervisorFile(t, privateBootstrapRecordPath(fixture.root))) {
+		t.Fatal("refused reads changed the malformed journal evidence")
+	}
+}
+
+func TestRuntimeRestartVersion010ReaderRefusesRetirementReceipts(t *testing.T) {
+	for _, phase := range []RuntimeRestartPhase{RuntimeRestartDaemonClosed, RuntimeRestartSuccessorAccepted, RuntimeRestartReady} {
+		t.Run(string(phase), func(t *testing.T) {
+			fixture, from := runtimeRestartJournalFixture(t)
+			record := runtimeRestartRetainedRecord(t, fixture, from)
+			record.Phase = phase
+			if phase == RuntimeRestartDaemonClosed {
+				record.Successor, record.NewPID, record.NewProcessStart = "", 0, ""
+			}
+			if err := validatePrivateRuntimeRestartRecord(fixture.root, record); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeRuntimeRestartReplacement(fixture.root, record); err != nil {
+				t.Fatal(err)
+			}
+			data := readPrivateSupervisorFile(t, privateBootstrapRecordPath(fixture.root))
+			var legacy runtimeRestartV010Bootstrap
+			if err := task.DecodeStrict(data, &legacy); err == nil || !strings.Contains(err.Error(), "retired_successors") {
+				t.Fatalf("released strict shape accepted or misclassified retirement evidence: %v", err)
+			}
+			current, found, err := readPrivateBootstrapRecord(fixture.root)
+			if err != nil || !found || current.RuntimeRestart == nil || !reflect.DeepEqual(*current.RuntimeRestart, record) {
+				t.Fatalf("candidate lost its retained receipt: %+v, found=%t err=%v", current, found, err)
+			}
+		})
+	}
+}
+
+func TestRuntimeRestartRetirementReceiptUsesExistingSupersessionBoundary(t *testing.T) {
+	fixture, from := runtimeRestartJournalFixture(t)
+	record := runtimeRestartRetainedRecord(t, fixture, from)
+	if err := writeRuntimeRestartReplacement(fixture.root, record); err != nil {
+		t.Fatal(err)
+	}
+	before := readPrivateSupervisorFile(t, privateBootstrapRecordPath(fixture.root))
+	if err := clearPrivateBootstrapPending(fixture.root); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, readPrivateSupervisorFile(t, privateBootstrapRecordPath(fixture.root))) {
+		t.Fatal("generic clear discarded the completed retirement witness")
+	}
+	next := record.Successor
+	fixture.client.options.PrivateRuntimeRestartAuthorizer = func(_ context.Context, _ string, got RuntimeRestartReference, _ task.SupervisorRef, _ []Job) error {
+		if got != next {
+			return ErrPrivateRuntimeRestartAuthorization
+		}
+		return nil
+	}
+	acceptRuntimeRestartTest(t, fixture, next)
+	if _, err := ObservePrivateRuntimeRestart(t.Context(), fixture.root, from); !errors.Is(err, ErrPrivateRuntimeRestartReferenceNotRetained) {
+		t.Fatalf("supported supersession retained an obsolete operation: %v", err)
+	}
+	data := readPrivateSupervisorFile(t, privateBootstrapRecordPath(fixture.root))
+	var legacy runtimeRestartV010Bootstrap
+	if err := task.DecodeStrict(data, &legacy); err != nil || legacy.RuntimeRestart == nil || legacy.RuntimeRestart.From != next {
+		t.Fatalf("ordinary supported supersession remained new-format-only: %v", err)
+	}
+}
+
+func TestRuntimeRestartRetirementRejectsDarwinIncarnationAliases(t *testing.T) {
+	fixture, from := runtimeRestartJournalFixture(t)
+	for _, test := range []struct {
+		name string
+		edit func(*privateRuntimeRestartRecord)
+	}{
+		{name: "original daemon", edit: func(record *privateRuntimeRestartRecord) { record.OldPID, record.OldProcessStart = 102, "darwin:12:34" }},
+		{name: "active daemon", edit: func(record *privateRuntimeRestartRecord) { record.NewPID, record.NewProcessStart = 102, "darwin:12:34" }},
+		{name: "earlier retirement", edit: func(record *privateRuntimeRestartRecord) {
+			record.RetiredSuccessors = append(record.RetiredSuccessors, privateRuntimeRestartRetirement{Successor: runtimeRestartTestReference(t, fixture.root, 4), NewPID: 102, NewProcessStart: "darwin:12:34"})
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			record := runtimeRestartRetainedRecord(t, fixture, from)
+			record.RetiredSuccessors[0].NewProcessStart = "darwin-v2:12:34:99"
+			test.edit(&record)
+			if err := validatePrivateRuntimeRestartRecord(fixture.root, record); !errors.Is(err, ErrBinding) {
+				t.Fatalf("retirement reused a canonically identical daemon incarnation: %v", err)
+			}
+		})
+	}
+	old, err := lifetime.NewProcessRef(102, "darwin:12:34")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := lifetime.NewProcessRef(102, "darwin-v2:12:35:99")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same, err := lifetime.SameProcess(old, next); err != nil || same {
+		t.Fatalf("distinct Darwin births were collapsed by fixture assumptions: same=%t err=%v", same, err)
+	}
+}
+
+func TestRuntimeRestartRetirementWriterPreservesReadableRecordOnSizeRefusal(t *testing.T) {
+	fixture, from := runtimeRestartJournalFixture(t)
+	record := runtimeRestartRetainedRecord(t, fixture, from)
+	if err := writeRuntimeRestartReplacement(fixture.root, record); err != nil {
+		t.Fatal(err)
+	}
+	before := readPrivateSupervisorFile(t, privateBootstrapRecordPath(fixture.root))
+	oversized := record
+	oversized.OldProcessStart += strings.Repeat("x", MaxControlBytes-len(before)+1)
+	err := writeRuntimeRestartReplacement(fixture.root, oversized)
+	if !errors.Is(err, ErrBinding) || !errors.Is(err, ErrControlLimit) || errors.Is(err, ErrPrivateRuntimeRestartPending) {
+		t.Fatalf("oversized record publication was not a hard refusal: %v", err)
+	}
+	if !bytes.Equal(before, readPrivateSupervisorFile(t, privateBootstrapRecordPath(fixture.root))) {
+		t.Fatal("oversized publication destroyed the previously readable receipt")
+	}
+	if _, found, readErr := readPrivateBootstrapRecord(fixture.root); readErr != nil || !found {
+		t.Fatalf("size refusal left an unreadable journal: found=%t err=%v", found, readErr)
+	}
 }
 
 func TestRuntimeRestartObservationNeverCreatesState(t *testing.T) {

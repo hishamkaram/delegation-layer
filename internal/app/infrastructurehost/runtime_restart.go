@@ -68,6 +68,9 @@ func validatePendingRuntimeReference(ctx context.Context, target *taskdir.Store,
 	if observed.Phase == pueue.RuntimeRestartReady {
 		return infrastructure.ErrOwnerBusy
 	}
+	if observed.Phase == pueue.RuntimeRestartSuccessorAccepted && !observed.SuccessorBirthRecorded {
+		return &pueue.PrivateRuntimeRestartError{ReasonCode: "successor_birth_unknown", Err: errors.Join(pueue.ErrPrivateRuntimeRestartPending, pueue.ErrUnknown)}
+	}
 	return ctx.Err()
 }
 
@@ -116,6 +119,14 @@ func (h Host) prepareRuntimeRestart(ctx context.Context, operation infrastructur
 		observed, callErr = preparation.runtimeRestartLocked(locked, pueue.RuntimeRestartReference(token), pueue.RuntimeRestartReference(successor), original)
 		return callErr
 	})
+	if observed.Successor != "" && observed.Successor != pueue.RuntimeRestartReference(successor) {
+		// A replacement may still be reconciling the failed resident's accepted
+		// daemon. Its non-OK reply cannot claim that historical owner as itself.
+		if resultErr == nil {
+			resultErr = infrastructure.ErrIdentity
+		}
+		return disposition, infrastructure.RuntimeRestartReport{}, resultErr
+	}
 	report, err = runtimeRestartReport(observed, reference)
 	return disposition, report, errors.Join(resultErr, err)
 }
@@ -182,6 +193,11 @@ func (o *infrastructurePreparationOwner) bindRuntimeRestart(operation infrastruc
 	o.options.PrivateRuntimeRestartSuccessorAuthorizer = func(ctx context.Context, root string, previous, successor pueue.RuntimeRestartReference, binding task.SupervisorRef) error {
 		return guards.GuardPrivateGenerationCommit(ctx, root, func() error { return check(ctx, root, previous, successor, binding) })
 	}
+	o.options.PrivateRuntimeRestartRetirementAuthorizer = func(ctx context.Context, root string, previous, retiring, replacement pueue.RuntimeRestartReference, binding task.SupervisorRef) error {
+		return guards.GuardPrivateGenerationCommit(ctx, root, func() error {
+			return purpose.authorizeRetirement(ctx, root, previous, retiring, replacement, binding)
+		})
+	}
 	fromToken, err := infrastructure.FormatRuntimeRestartReference(from)
 	if err != nil {
 		return err
@@ -231,6 +247,53 @@ func (p runtimeRestartPurpose) authorizeSuccessor(ctx context.Context, root stri
 		return err
 	}
 	return p.requireOriginalClosed(ctx, root)
+}
+
+func (p runtimeRestartPurpose) authorizeRetirement(ctx context.Context, root string, previous, retiring, replacement pueue.RuntimeRestartReference, binding task.SupervisorRef) (resultErr error) {
+	if err := p.validateSuccessorSubject(root, previous, replacement); err != nil {
+		return err
+	}
+	if err := pueue.RequireRuntimeRestartBootstrap(ctx, root); err != nil {
+		return err
+	}
+	observed, err := pueue.ObservePrivateRuntimeRestart(ctx, root, previous)
+	if err != nil {
+		return err
+	}
+	if observed.Phase != pueue.RuntimeRestartSuccessorAccepted || observed.Successor != retiring || !observed.SuccessorBirthRecorded {
+		return infrastructure.ErrIdentity
+	}
+	if err = validateRuntimeRestartSuccessorBinding(ctx, root, previous, retiring, binding); err != nil {
+		return err
+	}
+	reader, err := taskdir.OpenReadOnlyStoreContext(ctx, root, predicate.Default())
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, reader.Close()) }()
+	if err = p.requireRetiringOwnerClosed(ctx, reader, retiring); err != nil {
+		return err
+	}
+	return p.requireOriginalClosed(ctx, root)
+}
+
+func (p runtimeRestartPurpose) requireRetiringOwnerClosed(ctx context.Context, reader *taskdir.ReadOnlyStore, token pueue.RuntimeRestartReference) error {
+	retiring, err := infrastructure.ParseRuntimeRestartReference(string(token))
+	if err != nil || retiring.RootID != p.from.RootID || retiring.Startup.Sequence <= p.from.Startup.Sequence || retiring.Startup.Sequence >= p.current.Startup.Sequence {
+		return errors.Join(infrastructure.ErrIdentity, err)
+	}
+	selected, err := infrastructure.ReadRuntimeRestartSuccessorContext(ctx, reader, p.from, retiring)
+	if err != nil || selected != p.operation.Intent().Inputs.Context {
+		return errors.Join(infrastructure.ErrIdentity, err)
+	}
+	closed, err := infrastructure.ObserveOwnerProcessClosed(ctx, reader, retiring.Startup)
+	if err != nil {
+		return err
+	}
+	if closed.State != infrastructure.OwnerServingReleased || closed.ProcessClosure != infrastructure.OwnerProcessClosed || closed.Startup != retiring.Startup {
+		return &pueue.PrivateRuntimeRestartError{ReasonCode: "successor_owner_pending", Err: pueue.ErrPrivateRuntimeRestartPending}
+	}
+	return ctx.Err()
 }
 
 func (p runtimeRestartPurpose) validateSuccessorSubject(root string, previous, successor pueue.RuntimeRestartReference) error {

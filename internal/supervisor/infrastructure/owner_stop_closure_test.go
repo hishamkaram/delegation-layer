@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -237,17 +238,75 @@ func TestOwnerStopClientAuthenticatesAndObservesActualServerRelease(t *testing.T
 
 func TestOwnerStopClientProvesExactProcessAbsenceUnderFreeLease(t *testing.T) {
 	f := newOwnerContactFixture(t)
-	selectAbsentOwnerStopIncarnation(t, f)
-	if err := f.lease.Close(); err != nil {
-		t.Fatal(err)
-	}
+	self := prepareAbsentOwnerStopEndpoint(t, f, true)
+	before := stopRecordSnapshot(t, f.reader)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	result, err := StopOwnerServing(ctx, f.reader)
-	if err != nil || result.State != OwnerServingReleased || result.ProcessClosure != OwnerProcessClosed {
+	if err != nil || result.State != OwnerServingReleased || result.ProcessClosure != OwnerProcessClosed || result.Process != f.auth.assumption.Process || result.Startup != f.auth.request.Owner {
 		t.Fatalf("exact absent incarnation was not observed: %+v %v", result, err)
 	}
-	requireNoOwnerContactConnection(t, f.auth.listener)
+	requireOwnerStopHistoryUnchanged(t, f, before, self)
+}
+
+func prepareAbsentOwnerStopEndpoint(t *testing.T, f ownerContactFixture, inert bool) lifetime.ProcessRef {
+	t.Helper()
+	self, err := lifetime.ObserveProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	selectAbsentOwnerStopIncarnation(t, f)
+	// Retain the selected socket inode while closing only this fixture's
+	// listener. The current native process still owns its original incarnation.
+	f.auth.listener.SetUnlinkOnClose(false)
+	if inert {
+		if err = f.auth.listener.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = f.lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return self
+}
+
+func requireOwnerStopHistoryUnchanged(t *testing.T, f ownerContactFixture, before map[string]string, self lifetime.ProcessRef) {
+	t.Helper()
+	if present, err := lifetime.ProcessPresent(self); err != nil || !present {
+		t.Fatalf("historical absence changed the current native incarnation: present=%t err=%v", present, err)
+	}
+	if !maps.Equal(before, stopRecordSnapshot(t, f.reader)) {
+		t.Fatal("historical closure observation changed canonical records")
+	}
+	socket, err := observeEndpointSocket(f.auth.publication.Endpoint.Path)
+	if err != nil || matchContactSocket(socket, f.auth.publication.Endpoint) != nil {
+		t.Fatalf("historical closure observation removed or replaced the selected socket: %v", err)
+	}
+}
+
+func requireOwnerStopInertnessProbeOnly(t *testing.T, listener *net.UnixListener) {
+	t.Helper()
+	if err := listener.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	connection, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := connection.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	if err = connection.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var data [1]byte
+	if n, readErr := connection.Read(data[:]); n != 0 || !errors.Is(readErr, io.EOF) {
+		t.Fatalf("inertness probe sent a request to the current PID's listener: bytes=%d err=%v", n, readErr)
+	}
+	// The bounded probe is allowed; a subsequent stop request is not.
+	requireNoOwnerContactConnection(t, listener)
 }
 
 func selectAbsentOwnerStopIncarnation(t *testing.T, f ownerContactFixture) {

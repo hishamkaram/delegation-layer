@@ -60,6 +60,9 @@ func preparationReasonFixtures() []PreparationReason {
 		PreparationReasonStateUnreadable, PreparationReasonPredecessorPairUnavailable,
 		PreparationReasonObservationFailed, PreparationReasonEndpointOwnerUnknown,
 		PreparationReasonEndpointRefusedLive, PreparationReasonHistoricalTargetNotReady,
+		PreparationReasonRuntimeRestartPending, PreparationReasonSuccessorOwnerPending,
+		PreparationReasonSuccessorRetirementLimit, PreparationReasonSuccessorBirthUnknown,
+		PreparationReasonSuccessorNotReady, PreparationReasonSuccessorWaitCustodyUnknown,
 	}
 }
 
