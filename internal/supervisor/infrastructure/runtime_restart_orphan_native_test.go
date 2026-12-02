@@ -14,6 +14,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	supervisorfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
@@ -125,24 +126,6 @@ func (f *runtimeOrphanNative) observe(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	owner, err := lifetime.NewProcessRef(f.record.OwnerPID, f.record.OwnerStart)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if present, observeErr := lifetime.ProcessPresent(owner); observeErr != nil || present {
-		t.Fatalf("joined fixture owner is not exactly absent: present=%t err=%v", present, observeErr)
-	}
-	daemon, err := lifetime.NewProcessRef(f.record.DaemonPID, f.record.DaemonStart)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if present, observeErr := lifetime.ProcessPresent(daemon); observeErr != nil || !present {
-		t.Fatalf("orphan daemon did not survive exact owner exit: present=%t err=%v", present, observeErr)
-	}
-	observed, err := pueue.ObservePrivateRuntimeRestart(ctx, f.record.Root, f.record.From)
-	if err != nil || observed.Phase != pueue.RuntimeRestartSuccessorAccepted || observed.From != f.record.From || observed.Successor != f.record.Successor {
-		t.Fatalf("canonical original restart was not retained at birth: %+v err=%v", observed, err)
-	}
 	f.observeQueue(t, ctx)
 }
 
@@ -156,11 +139,9 @@ func (f *runtimeOrphanNative) observeQueue(t *testing.T, ctx context.Context) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.client, err = pueue.NewClient(binding, pueue.Options{ControlOwnerExecutable: self, WaitForPendingClose: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := f.client.Snapshot(ctx)
+	snapshot, err := supervisorfixture.WaitForEmptySnapshot(ctx, func(attempt context.Context) (pueue.QueueSnapshot, error, error) {
+		return f.readOrphanSnapshot(attempt, binding, self)
+	})
 	if err != nil || len(snapshot.Jobs) != 0 {
 		t.Fatalf("orphan daemon did not answer an empty complete status: jobs=%d err=%v", len(snapshot.Jobs), err)
 	}
@@ -168,6 +149,52 @@ func (f *runtimeOrphanNative) observeQueue(t *testing.T, ctx context.Context) {
 	if err != nil || !pending {
 		t.Fatalf("orphan restart silently lost admission fence: pending=%t err=%v", pending, err)
 	}
+}
+
+func (f *runtimeOrphanNative) readOrphanSnapshot(ctx context.Context, binding task.SupervisorRef, executable string) (pueue.QueueSnapshot, error, error) {
+	if err := f.validateOrphanSnapshot(ctx, binding); err != nil {
+		return pueue.QueueSnapshot{}, err, nil
+	}
+	client, err := pueue.NewClient(binding, pueue.Options{ControlOwnerExecutable: executable, WaitForPendingClose: true})
+	if err != nil {
+		return pueue.QueueSnapshot{}, err, nil
+	}
+	f.client = client // The failed attempt's owner remains reachable by cleanup.
+	snapshot, readErr := client.Snapshot(ctx)
+	if readErr == nil {
+		readErr = f.validateOrphanSnapshot(ctx, binding)
+	}
+	return snapshot, readErr, client.CloseAfterPending(readErr)
+}
+
+func (f *runtimeOrphanNative) validateOrphanSnapshot(ctx context.Context, binding task.SupervisorRef) error {
+	if err := f.verifyOwnedPaths(); err != nil {
+		return err
+	}
+	for _, process := range []struct {
+		pid     int
+		start   string
+		present bool
+	}{{f.record.OwnerPID, f.record.OwnerStart, false}, {f.record.DaemonPID, f.record.DaemonStart, true}} {
+		reference, err := lifetime.NewProcessRef(process.pid, process.start)
+		if err != nil {
+			return err
+		}
+		present, err := lifetime.ProcessPresent(reference)
+		if err != nil || present != process.present {
+			return errors.Join(ErrIdentity, err)
+		}
+	}
+	observed, err := pueue.ObservePrivateRuntimeRestart(ctx, f.record.Root, f.record.From)
+	want := pueue.PrivateRuntimeRestartObservation{From: f.record.From, Binding: binding, Phase: pueue.RuntimeRestartSuccessorAccepted, Successor: f.record.Successor, SuccessorBirthRecorded: true}
+	if err != nil || observed != want {
+		return errors.Join(ErrIdentity, err)
+	}
+	pending, err := pueue.PrivateRuntimeRestartPending(ctx, f.record.Root)
+	if err != nil || !pending {
+		return errors.Join(ErrIdentity, err)
+	}
+	return ctx.Err()
 }
 
 func (f *runtimeOrphanNative) cleanup(t *testing.T) {
