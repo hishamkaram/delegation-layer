@@ -898,21 +898,24 @@ class PrimaryFinalizationTests(ObservedReadinessFixture):
         lifetime = self.lifetime(None)
         args = unittest.mock.Mock(pueue=Path(__file__))
         errors = []
-        with patch.object(finalization, "shutdown_terminal_private_supervisor") as shutdown:
+        clock = SupervisorClock()
+        clock.now = 1023.9  # Adding 20 crosses a floating-point precision boundary.
+        with patch.object(supervisor, "time", clock), \
+                patch.object(finalization, "shutdown_terminal_private_supervisor") as shutdown:
             finalization.shutdown_primary_supervisor(
                 args, errors, None, lifetime, True, False, predecessor_roots=frozenset(),
-                deadline=time.monotonic() - 1)
+                deadline=clock.now - 1)
             shutdown.assert_not_called()
+            self.assertEqual(len(errors), 1)
             self.assertRegex(str(errors[0]), "shutdown remained unverified: .*expired")
             errors.clear()
-            started = time.monotonic()
-            deadline = started + 20
+            deadline = clock.now + 20
+            clock.now += 1  # Rebuilding a fresh budget must not replace the original deadline.
             finalization.shutdown_primary_supervisor(
                 args, errors, None, lifetime, True, False, predecessor_roots=frozenset(),
                 deadline=deadline)
+        shutdown.assert_called_once()
         self.assertEqual(shutdown.call_args.kwargs["deadline"], deadline)
-        timeout = shutdown.call_args.kwargs["deadline"] - started
-        self.assertTrue(0 < timeout <= 20)
         self.assertEqual(errors, [])
 
 
