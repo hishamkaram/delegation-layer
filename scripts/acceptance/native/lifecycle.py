@@ -33,6 +33,7 @@ from scripts.acceptance.native_evidence.lifetime_closure import LIFETIME_CLOSURE
 from scripts.acceptance.native_evidence.lifetime_closure import lifetime_closure_error
 from scripts.acceptance.native.task_ops import ModelDiscoveryCleanupOps
 from scripts.acceptance.native.timeouts import TimeoutLeaseOwner
+from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
 from scripts.acceptance.supervisor.configuration import pueue_command
 from scripts.acceptance.tasks.operations import NativeTaskOps
 
@@ -113,13 +114,15 @@ def finalize(owner, success: bool, *, blocked: bool = False,
         except BaseException:
             pass
     leases_clean = True
-    if acceptance.closed:
+    preparation_unresolved = getattr(acceptance, "native_preparation_unresolved", False)
+    if acceptance.closed and not preparation_unresolved:
         leases_clean = acceptance._cleanup_timeout_leases()
     # Commit only where cleanup could delete: an unclosed supervisor retains everything.
     candidate_committed = commit_success_candidate(acceptance) if success and acceptance.closed else True
     candidate = acceptance.success_candidate
     # A candidate that was attempted but never confirmed keeps every source.
-    retain_all = not candidate_committed or (candidate is not None and not candidate.confirmed)
+    retain_all = (not candidate_committed or (candidate is not None and not candidate.confirmed) or
+                  preparation_unresolved)
     success = success and candidate_committed
     # Genuine failures keep the authoritative inventory, not a selection: an
     # owned child is deleted even under a retained parent.
@@ -235,7 +238,10 @@ def record_lifetime_closure(owner) -> None:
     }
     # Only the timeout source is expected to close by its own budget.
     budget = [acceptance.tasks["timeout-source"]] if "timeout-source" in acceptance.tasks else []
+    requested = ([acceptance.tasks["cancel"]]
+                 if getattr(acceptance, "scenario", None) in CANCELLATION_SCENARIOS else [])
     error = lifetime_closure_error(proof, task_ids=sorted(task_ids), budget_task_ids=budget,
+                                   requested_task_ids=requested,
                                    model_discovery_required=discovery_required)
     require(error is None, f"managed lifetime closure is not proven: {error}")
     discovery = proof["model_discovery"]

@@ -2,12 +2,20 @@
 
 from dataclasses import dataclass
 from collections import Counter
+from collections.abc import Mapping
+import base64
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+
+from scripts.acceptance.evidence.bounded_files import BoundedReadError
+from scripts.acceptance.evidence.bounded_files import read_bounded_regular_file
+from scripts.acceptance.evidence.files import digest as evidence_digest
+from scripts.acceptance.evidence.files import write_json
+from scripts.acceptance.skill_routing import plugin_startup
 
 
 @dataclass(frozen=True)
@@ -19,6 +27,41 @@ class PreparedContext:
 
 class PreparedSkillConfigurationChanged(ValueError):
     """The opt-in context would change an unrelated visible skill selection."""
+
+
+class FirstFetchProfileUnverified(ValueError):
+    """The selected native context has not proven its plugin-free prerequisite."""
+
+
+MAX_PLUGIN_INVENTORY_BYTES = 128 * 1024
+MAX_FIRST_FETCH_SNAPSHOT_METADATA_BYTES = 64 * 1024
+
+
+def require_empty_plugin_inventory(path: Path) -> str:
+    """The native list owns this observation; do not infer cleanliness from paths or IDs."""
+    try:
+        data = read_bounded_regular_file(path, MAX_PLUGIN_INVENTORY_BYTES)
+        inventory = json.loads(data)
+    except (BoundedReadError, UnicodeError, ValueError) as error:
+        raise FirstFetchProfileUnverified("native plugin inventory is unavailable or malformed") from error
+    # Marketplace IDs can differ from manifest names. Only an empty native list
+    # excludes every competing installed, skills-directory, or synced plugin.
+    if not isinstance(inventory, list) or inventory:
+        raise FirstFetchProfileUnverified("first-fetch requires an empty native plugin inventory")
+    return hashlib.sha256(data).hexdigest()
+
+
+def prepare_first_fetch(owner, executable: str) -> dict[str, object]:
+    """Check this invocation's profile/cwd before serving a ZIP or starting a model."""
+    try:
+        help_path = owner.capture("prepared-plugin-list-help", [executable, "plugin", "list", "--help"])
+        help_text = read_bounded_regular_file(help_path, MAX_PLUGIN_INVENTORY_BYTES).decode("utf-8")
+        if "--json" not in help_text:
+            raise FirstFetchProfileUnverified("installed Claude lacks native JSON plugin inventory")
+        inventory = owner.capture("prepared-plugin-inventory", [executable, "plugin", "list", "--json"])
+        return {"first_fetch_inventory_sha256": require_empty_plugin_inventory(inventory)}
+    except (BoundedReadError, OSError, UnicodeError, ValueError, RuntimeError) as error:
+        raise FirstFetchProfileUnverified("native plugin-free first-fetch profile was not verified") from error
 
 
 PREPARED_CODEX_SHELL_CONTROLS = (
@@ -127,21 +170,26 @@ def _claude_bootstrap(owner, source: Path, delegate: Path):
 
 
 def prepare(owner, executable: str, harness: str, workspace: Path, source: Path,
-            delegate: Path, *, model: str | None = None, routing_arguments: tuple[str, ...] = ()) -> PreparedContext:
+            delegate: Path, *, model: str | None = None, routing_arguments: tuple[str, ...] = (),
+            plugin_url: str | None = None) -> PreparedContext:
     """Only validated native observations permit the opt-in path to bypass a shadow."""
     if harness == "claude":
         skill = source / "plugins/delegation-layer/skills/agent-integration/SKILL.md"
         require_source(skill, source)
         help_path = owner.capture("prepared-native-help", [executable, "--help"])
         help_text = help_path.read_text()
-        if any(flag not in help_text for flag in ("--plugin-dir", "--settings", "--include-hook-events")):
+        plugin_flag = "--plugin-url" if plugin_url is not None else "--plugin-dir"
+        if any(flag not in help_text for flag in (plugin_flag, "--settings", "--include-hook-events")):
             raise ValueError("installed Claude lacks prepared candidate controls")
-        arguments = ("--plugin-dir", str(source / "plugins/delegation-layer"), "--settings",
+        arguments = (plugin_flag, plugin_url or str(source / "plugins/delegation-layer"), "--settings",
                      json.dumps({"skillOverrides": {"agent-integration": "off"}}), "--include-hook-events")
         return PreparedContext(arguments, skill, {
             "harness": harness, "candidate_skill": str(skill), "skill_sha256": _digest(skill),
-            "selection": "invocation-plugin", **_claude_bootstrap(owner, source, delegate),
+            "selection": "invocation-plugin-url" if plugin_url is not None else "invocation-plugin",
+            **_claude_bootstrap(owner, source, delegate),
         })
+    if plugin_url is not None:
+        raise ValueError("native first-fetch plugin acceptance supports only Claude")
     if harness != "codex":
         raise ValueError("prepared native context supports only Claude and Codex")
     skill = workspace / ".agents/skills/agent-integration/SKILL.md"
@@ -345,3 +393,149 @@ def verify_run(harness: str, controls: dict, transcript: Path, *, source_skill: 
         raise ValueError("actual successful candidate skill read was not observed")
     return {"candidate_read": read, "read_required": require_read, "native_context_verified": True,
             "native_hook_observed": harness == "claude"}
+
+
+@dataclass(frozen=True)
+class _FirstFetchContext:
+    source: bytes
+    plugin: Path | None
+    marker: bytes
+
+
+def _first_fetch_context(controls: Mapping[str, object], transcript: Path, *, source_skill: Path,
+                         fetch: Mapping[str, object], inventory: Path,
+                         expected_state: str) -> _FirstFetchContext:
+    """Derive the native origin and current source from bound controls and transcript."""
+    count, length, digest = fetch.get("request_count"), fetch.get("length"), fetch.get("sha256")
+    if (controls.get("selection") != "invocation-plugin-url" or fetch.get("status") != "served"
+            or type(count) is not int or count < 1 or type(length) is not int or length < 1
+            or not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None):
+        raise ValueError("first-fetch acceptance lacks a completed native archive fetch")
+    if expected_state not in {"loaded", "not-loaded", "either"}:
+        raise ValueError("invalid expected first-fetch startup state")
+    if require_empty_plugin_inventory(inventory) != controls.get("first_fetch_inventory_sha256"):
+        raise ValueError("first-fetch native plugin inventory evidence changed")
+    origin = controls.get("first_fetch_origin")
+    if not isinstance(origin, str):
+        raise ValueError("first-fetch archive origin is unavailable")
+    expected_marker = plugin_startup.origin_bytes(origin)
+    try:
+        source = read_bounded_regular_file(source_skill, source_skill.stat().st_size)
+    except BoundedReadError as error:
+        raise ValueError("first-fetch source skill is not a bounded regular file") from error
+    if hashlib.sha256(source).hexdigest() != controls.get("skill_sha256"):
+        raise ValueError("first-fetch candidate no longer matches current source")
+    initializations = [event for event in _events(transcript)
+                       if event.get("type") == "system" and event.get("subtype") == "init"]
+    if not initializations:
+        raise ValueError("first-fetch native initialization was not observed")
+    session_ids = [event.get("session_id") for event in initializations]
+    if any(not isinstance(value, str) or not value for value in session_ids):
+        raise ValueError("first-fetch native initialization identity is ambiguous")
+    if len(set(session_ids)) != 1:
+        raise ValueError("first-fetch native initialization identity is ambiguous")
+    loaded_paths = set()
+    for event in initializations:
+        plugins = event.get("plugins")
+        errors = event.get("plugin_errors", [])
+        if not isinstance(plugins, list) or not isinstance(errors, list) or errors:
+            raise ValueError("first-fetch plugin readiness is unknown or failed")
+        for plugin in plugins:
+            if not isinstance(plugin, dict):
+                raise ValueError("first-fetch native plugin inventory is malformed")
+            if plugin.get("name") == "delegation-layer":
+                path = plugin.get("path")
+                if not isinstance(path, str) or not Path(path).is_absolute():
+                    raise ValueError("first-fetch native candidate path is unavailable")
+                loaded_paths.add(path)
+    if len(loaded_paths) > 1:
+        raise ValueError("first-fetch native candidate identity is ambiguous")
+    state = "loaded" if loaded_paths else "not-loaded"
+    if expected_state not in {state, "either"}:
+        raise ValueError("first-fetch startup did not match the selected expected state")
+    plugin = Path(next(iter(loaded_paths))) if loaded_paths else None
+    return _FirstFetchContext(source, plugin, expected_marker)
+
+
+def _first_fetch_observation(context: _FirstFetchContext, controls: Mapping[str, object], transcript: Path,
+                             source_skill: Path, require_read: bool,
+                             marker: bytes, skill: bytes) -> dict[str, object]:
+    if context.plugin is None:
+        return {"startup_state": "not-loaded", "fetch_observed": True,
+                "candidate_read": False, "read_required": require_read,
+                "native_context_verified": False, "native_hook_observed": False,
+                "native_fetched_origin_verified": False, "loading_reason": "unverified"}
+    if marker != context.marker:
+        raise ValueError("first-fetch loaded plugin origin does not match the served archive")
+    if skill != context.source:
+        raise ValueError("first-fetched native candidate does not match current source")
+    observation = verify_run(
+        "claude", {**controls, "candidate_skill": str(context.plugin / "skills/agent-integration/SKILL.md")},
+        transcript, source_skill=source_skill, require_read=require_read,
+    )
+    return {"startup_state": "loaded", "fetch_observed": True,
+            "native_fetched_origin_verified": True, **observation}
+
+
+def verify_first_fetch(controls: Mapping[str, object], transcript: Path, *, source_skill: Path,
+                       fetch: Mapping[str, object], inventory: Path, require_read: bool,
+                       expected_state: str, snapshot: Path | None = None) -> dict[str, object]:
+    """Verify actual native files once, optionally preserving only measured data."""
+    context = _first_fetch_context(controls, transcript, source_skill=source_skill, fetch=fetch,
+                                   inventory=inventory, expected_state=expected_state)
+    if context.plugin is None:
+        return _first_fetch_observation(context, controls, transcript, source_skill, require_read, b"", b"")
+    try:
+        marker = read_bounded_regular_file(context.plugin / plugin_startup.ORIGIN_FILENAME, len(context.marker))
+    except BoundedReadError as error:
+        raise ValueError("first-fetch loaded plugin origin is unverified") from error
+    try:
+        skill = read_bounded_regular_file(context.plugin / "skills/agent-integration/SKILL.md", len(context.source))
+    except BoundedReadError as error:
+        raise ValueError("first-fetched native candidate does not match current source") from error
+    observation = _first_fetch_observation(context, controls, transcript, source_skill, require_read, marker, skill)
+    if snapshot is not None:
+        write_json(snapshot, {
+            "plugin_path": str(context.plugin), "source_skill_sha256": controls["skill_sha256"],
+            "transcript_sha256": evidence_digest(transcript),
+            "origin_marker_base64": base64.b64encode(marker).decode("ascii"),
+            "candidate_skill_base64": base64.b64encode(skill).decode("ascii"),
+        })
+    return observation
+
+
+def read_first_fetch_snapshot(snapshot: Path, source_size: int) -> bytes:
+    """Use one data bound for both receipt hashing and later observation replay."""
+    # Actual source bytes have exactly this base64 size; allow 64 KiB for the
+    # native path, fixed marker, hashes and JSON framing, never an unbounded copy.
+    bound = 4 * ((source_size + 2) // 3) + MAX_FIRST_FETCH_SNAPSHOT_METADATA_BYTES
+    try:
+        return read_bounded_regular_file(snapshot, bound)
+    except BoundedReadError as error:
+        raise ValueError("first-fetch observed data snapshot is unavailable or malformed") from error
+
+
+def replay_first_fetch(controls: Mapping[str, object], transcript: Path, *, source_skill: Path,
+                       fetch: Mapping[str, object], inventory: Path, require_read: bool,
+                       expected_state: str, snapshot: Path) -> dict[str, object]:
+    """Recheck retained measured bytes without requiring a live native temp directory."""
+    context = _first_fetch_context(controls, transcript, source_skill=source_skill, fetch=fetch,
+                                   inventory=inventory, expected_state=expected_state)
+    try:
+        saved = json.loads(read_first_fetch_snapshot(snapshot, len(context.source)))
+    except (UnicodeError, ValueError) as error:
+        raise ValueError("first-fetch observed data snapshot is unavailable or malformed") from error
+    fields = {"plugin_path", "source_skill_sha256", "transcript_sha256",
+              "origin_marker_base64", "candidate_skill_base64"}
+    if (context.plugin is None or not isinstance(saved, dict) or set(saved) != fields
+            or any(not isinstance(value, str) for value in saved.values())
+            or saved["plugin_path"] != str(context.plugin)
+            or saved["source_skill_sha256"] != controls.get("skill_sha256")
+            or saved["transcript_sha256"] != evidence_digest(transcript)):
+        raise ValueError("first-fetch observed data snapshot does not bind this native observation")
+    try:
+        marker = base64.b64decode(saved["origin_marker_base64"], validate=True)
+        skill = base64.b64decode(saved["candidate_skill_base64"], validate=True)
+    except ValueError as error:
+        raise ValueError("first-fetch observed data snapshot has invalid byte encoding") from error
+    return _first_fetch_observation(context, controls, transcript, source_skill, require_read, marker, skill)

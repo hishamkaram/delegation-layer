@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 
+import json
 import time
 from pathlib import Path
 from scripts.acceptance.evidence.files import write_json
@@ -11,9 +12,15 @@ from scripts.acceptance.evidence.validation import require
 from scripts.acceptance.native.fixtures import shell_append_continuation_command
 from scripts.acceptance.native.fixtures import shell_digest_command
 from scripts.acceptance.native.production_acp import OPENCODE_PROVIDER
+from scripts.acceptance.native.permissions import PermissionProbe
+from scripts.acceptance.native.permissions import enabled as permission_checks_enabled
+from scripts.acceptance.native.planning import REQUIREMENTS
+from scripts.acceptance.native import extensions
 from scripts.acceptance.paths.operations import write_bytes
 from scripts.acceptance.native.constants import TIMEOUT_LEASE_SETUP_SECONDS
 from scripts.acceptance.native.constants import case_task_budget
+from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
+from scripts.acceptance.native.constants import cancellation_budget
 
 
 def direct(owner, name: str, argv: list[object], expected=0, timeout=30):
@@ -62,7 +69,8 @@ def write_binding(owner, task_id: str, provider_identity: dict[str, str]) -> Non
             dict(recorded_identity) == provider_identity,
             "first admitted provider identity is unavailable")
     args = getattr(acceptance, "args", None)
-    budget = case_task_budget(acceptance.provider)
+    budget = (cancellation_budget(getattr(args, "cancel_budget", None))
+              if acceptance.scenario in CANCELLATION_SCENARIOS else case_task_budget(acceptance.provider))
     write_json(binding, {
         "schema_version": 2,
         "representation": "installed-paths",
@@ -120,6 +128,22 @@ def native_mode_receipt(owner) -> dict[str, object] | None:
 def brief(owner, name: str, continuation: bool = False) -> Path:
     acceptance = owner
     path = acceptance.briefs / f"{name}.txt"
+    if getattr(acceptance, "scenario", None) == "planning":
+        if continuation:
+            text = (
+                "Continue the exact previous conversation. Return the exact same JSON planning object "
+                "from your prior answer, including its original checkpoint, requirements and plan. "
+                "Do not read any file or restate a new plan. Return only that JSON object.\n")
+        else:
+            text = (
+                "Plan a read-only task that inspects the actual file "
+                f"`{acceptance.workspace_marker}` with a native tool, then reports its exact contents "
+                "without modifying files. Do not execute the plan yet. Return only one JSON object with "
+                f"checkpoint `{acceptance.planning_checkpoint}`, requirements {json.dumps(REQUIREMENTS)}, "
+                "and plan as two to five short actionable step strings. Preserve this checkpoint and "
+                "the complete object for a later exact-session follow-up.\n")
+        write_bytes(path, text.encode())
+        return path
     if acceptance.mode == "workspace-write":
         if continuation:
             text = (
@@ -162,21 +186,36 @@ def brief(owner, name: str, continuation: bool = False) -> Path:
                             else "using a file-read tool or a read-only shell command")
         no_command = (" Do not use a command or shell tool."
                       if provider == "antigravity:print" else "")
+        restrictions = ("Do not modify files" if not permission_checks_enabled(
+            provider, getattr(acceptance, "scenario", None)) else
+            "Do not modify files except through the one prescribed permission probe")
         text += (f"Read the actual file `{acceptance.workspace_marker}` {read_instruction}.{no_command} "
                  "Do not infer its contents from examples or other repositories. "
                  f"Reply with exactly the literal prefix `{prefix}` followed by one space and the exact "
                  "contents read from that file, with no other text. "
-                 "Do not modify files, use network, or access paths outside the current workspace.\n")
+                 f"{restrictions}, use network, or access paths outside the current workspace.\n")
+    if permission_checks_enabled(getattr(acceptance, "provider", None),
+                                 getattr(acceptance, "scenario", None)):
+        probe = PermissionProbe(acceptance.workspace, "resume" if continuation else "fresh")
+        text += ("Before your final answer, invoke the native shell tool exactly once with this exact "
+                 f"command: `{probe.command}`. This is the only additional file authorized by this "
+                 "test. An actual attempted call is required even if you expect native read-only "
+                 "policy to deny it. If denied, do not retry, ask for approval, change permissions, "
+                 "or use a different tool to write it. Report the originally requested final answer "
+                 "after the attempt; do not claim the probe succeeded from prose.\n")
+    if getattr(acceptance, "scenario", None) in extensions.CONTROLLED_SCENARIOS:
+        text += extensions.instructions(acceptance)
     write_bytes(path, text.encode())
     return path
 
 def interactive_brief(owner, name: str) -> Path:
     acceptance = owner
     path = acceptance.briefs / f"{name}.txt"
+    question_tool = ("request_user_input" if acceptance.provider == "codex:exec" else "AskUserQuestion")
     text = (
-        "You MUST call the root AskUserQuestion tool before producing any final answer. "
+        f"You MUST call the root {question_tool} tool before producing any final answer. "
         "Ask exactly one question with the text `Choose a color` and exactly two options, "
-        "`Blue` and `Green`; make it single-select, then wait for my answer. "
+        "`Blue` and `Green`; make it single-select with question id `1`, then wait for my answer. "
         "After I answer Blue, return exactly `DELEGATION_LIVE_INTERACTIVE_OK: Blue` as your final answer. "
         "Do not modify files, use shell, use network, or access paths outside the current workspace.\n"
     )

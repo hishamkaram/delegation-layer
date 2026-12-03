@@ -576,6 +576,24 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             self.assertEqual(receipt["status"], "removed")
             self.assertEqual(receipt["raw_process_captures"], "removed")
 
+    def test_uncertain_operator_preparation_retains_owned_inputs_on_block(self):
+        with tempfile.TemporaryDirectory(prefix="native-preparation-retain-unit-") as directory:
+            operation, _task, _task_id = self._failure_operation(Path(directory))
+            operation.native_preparation_unresolved = True
+            operation.timeout_state = gate.TimeoutLeaseOwner(
+                operation.workspace, False, directories_operations.DirectoryOwner())
+            operator_file = operation.timeout_state.marker_file
+            operator_file.write_bytes(b"operator preparation input must be retained\n")
+
+            self.assertTrue(operation.finalize(False, blocked=True))
+
+            self.assertTrue(operation.base.exists())
+            self.assertEqual(operator_file.read_bytes(), b"operator preparation input must be retained\n")
+            self.assertTrue((operation.output / "processes").is_dir())
+            receipt = gate.read_json(operation.output / "cleanup.json")
+            self.assertEqual(set(receipt["retained"]), {entry.label for entry in operation.owned_directories})
+            self.assertEqual(receipt["raw_process_captures"], "retained")
+
     def test_main_finalizes_the_owned_acceptance_root_before_passing(self):
         # The entry names the expected gate; the Pi control publishes only its own named gate.
         for scenario, gate_name in (([], "acceptance-native"),
@@ -897,6 +915,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
 
             operation = object.__new__(gate.NativeAcceptance)
             operation.provider = "codex:exec"
+            operation.scenario = "write"
             operation.workspace = workspace
             operation.workspace_marker = marker
             operation.marker_bytes = marker.read_bytes()

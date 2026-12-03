@@ -67,6 +67,10 @@ from scripts.acceptance.native.constants import CANONICAL_TIMEOUT_RESUME_SOURCE_
 from scripts.acceptance.native.constants import TIMEOUT_RESUME_SOURCE_BUDGET_NANOS as TIMEOUT_RESUME_SOURCE_BUDGET_NANOS
 from scripts.acceptance.native.constants import CODEX_TIMEOUT_BASELINE_DIRECTORIES as CODEX_TIMEOUT_BASELINE_DIRECTORIES
 from scripts.acceptance.native.constants import TIMEOUT_LEASE_SETUP_SECONDS
+from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
+from scripts.acceptance.native.constants import cancellation_budget
+from scripts.acceptance.native import extensions
+from scripts.acceptance.native import hooks
 from scripts.acceptance.native.constants import MODEL_DISCOVERY_TASK_BUDGET as MODEL_DISCOVERY_TASK_BUDGET
 from scripts.acceptance.native.constants import MODEL_DISCOVERY_TASK_BUDGET_NANOS as MODEL_DISCOVERY_TASK_BUDGET_NANOS
 from scripts.acceptance.native.constants import MODEL_DISCOVERY_TIMEOUT_SECONDS as MODEL_DISCOVERY_TIMEOUT_SECONDS
@@ -121,7 +125,9 @@ def _scenario(provider: str, mode: str, requested: str | None) -> str:
     scenario = requested
     if scenario is None:
         scenario = "write" if mode == "workspace-write" else "read-only"
-    if scenario not in {"read-only", "write", "timeout-resume", "interactive", "non-git",
+    if scenario not in {"read-only", "write", "permissions", "planning", "cancel-output", "cancel-question",
+                        "mcp", "mcp-interactive", "hooks", "hooks-interactive",
+                        "timeout-resume", "interactive", "non-git",
                         PI_SESSION_MISS_SCENARIO}:
         raise AcceptanceFailure(f"unsupported native acceptance scenario: {scenario}")
     if scenario == "read-only" and mode != "read-only":
@@ -133,8 +139,23 @@ def _scenario(provider: str, mode: str, requested: str | None) -> str:
     if scenario == "timeout-resume" and (provider not in TIMEOUT_RESUME_PROVIDERS or
                                          mode != "workspace-write"):
         raise AcceptanceFailure("timeout-resume scenario requires codex:exec or opencode:run workspace-write")
-    if scenario == "interactive" and (provider != "claude:print" or mode != "read-only"):
-        raise AcceptanceFailure("interactive scenario requires claude:print read-only")
+    if scenario == "permissions" and provider not in {"claude:print", "codex:exec"}:
+        raise AcceptanceFailure("permissions scenario requires claude:print or codex:exec")
+    if scenario == "planning" and (provider not in {"claude:print", "codex:exec"} or mode != "read-only"):
+        raise AcceptanceFailure("planning scenario requires claude:print or codex:exec read-only")
+    if scenario in CANCELLATION_SCENARIOS:
+        required_mode = "workspace-write" if scenario == "cancel-output" else "read-only"
+        if provider not in {"claude:print", "codex:exec"} or mode != required_mode:
+            raise AcceptanceFailure(f"{scenario} requires claude:print or codex:exec {required_mode}")
+    if scenario == "mcp" and provider not in {"claude:print", "codex:exec"}:
+        raise AcceptanceFailure("mcp scenario requires claude:print or codex:exec")
+    if scenario == "mcp-interactive" and provider != "codex:exec":
+        raise AcceptanceFailure("mcp-interactive scenario requires codex:exec")
+    if scenario in hooks.SCENARIOS and (provider != "codex:exec" or mode != "workspace-write"):
+        raise AcceptanceFailure("hook scenarios require codex:exec workspace-write")
+    if scenario == "interactive" and not (provider == "codex:exec" or
+                                          (provider == "claude:print" and mode == "read-only")):
+        raise AcceptanceFailure("interactive scenario requires codex:exec or claude:print read-only")
     if scenario == PI_SESSION_MISS_SCENARIO and (provider != "pi:json" or mode != "read-only"):
         raise AcceptanceFailure("Pi session-miss scenario requires pi:json read-only")
     return scenario
@@ -164,9 +185,33 @@ class NativeAcceptance:
             supported = ", ".join(profile["modes"])
             raise AcceptanceFailure(f"{args.provider} does not support {requested_mode}; supports {supported}")
         scenario = _scenario(args.provider, requested_mode, getattr(args, "scenario", None))
+        cancel_budget = getattr(args, "cancel_budget", None)
+        if scenario in CANCELLATION_SCENARIOS:
+            try:
+                cancellation_budget(cancel_budget)
+            except ValueError as error:
+                raise AcceptanceFailure(str(error)) from error
+        elif cancel_budget is not None:
+            raise AcceptanceFailure("--cancel-budget requires a cancellation scenario")
+        if scenario not in extensions.MCP_SCENARIOS and (
+                getattr(args, "mcp_era", None) is not None or getattr(args, "mcp_behavior", None) is not None):
+            raise AcceptanceFailure("--mcp-era and --mcp-behavior require an MCP scenario")
+        if (args.provider == "codex:exec" and scenario == "mcp" and
+                getattr(args, "mcp_behavior", None) == "initialize-failure"):
+            raise BlockedFailure("Codex exec JSONL omits root MCP startup status; use mcp-interactive "
+                                 "for a structured initialization-failure check")
+        if scenario in hooks.SCENARIOS:
+            hooks.selection(args)
+            if scenario == "hooks":
+                raise BlockedFailure("Codex exec JSONL omits hook lifecycle; use hooks-interactive for "
+                                     "structured native hook proof")
+        elif any(getattr(args, name, None) is not None for name in (
+                "hook_kind", "hook_phase", "hook_result", "hook_control")):
+            raise AcceptanceFailure("--hook options require a hook scenario")
         continuation_command = _continuation_command(args.provider, scenario,
                                                      getattr(args, "continuation_command", None))
         discover_models = bool(getattr(args, "discover_models", False))
+        extensions.preparation_wait(args, args.provider, scenario, discovery_only=discover_models)
         self.args = args
         self.provider = args.provider
         self.profile = profile
@@ -186,6 +231,7 @@ class NativeAcceptance:
         self.pueued = resolve_executable(args.pueued, Path(shutil.which("pueued", path=self.environment.get("PATH")) or "pueued"), "pueued")
         self.provider_executable = _resolve_provider_executable(args, profile, self.environment)
         require_discovery(profile["executable"], self.provider_executable, self.environment)
+        self.hook_control = hooks.control(self) if scenario in hooks.SCENARIOS else None
         self.harness_observation: supplemental.HarnessObservation | None = None
         self.canonical_aggregate_sha256: str | None = None
         if continuation_command == "continue" and not discover_models:
@@ -251,7 +297,7 @@ class NativeAcceptance:
             self._constructor_ownership.create(label, path, parent)
         # The timeout owner holds FIFO identity and readiness until closure.
         self.timeout_state = TimeoutLeaseOwner(
-            self.workspace, self.scenario == "timeout-resume", self._constructor_ownership)
+            self.workspace, self.scenario in {"timeout-resume", "cancel-output"}, self._constructor_ownership)
         self.config = self.pueue_base / "pueue.yml"
         write_json(self.config, config_for(self.pueue_base))
         self.launch_scopes = continuation_scope.create_launch_scopes(
@@ -279,10 +325,13 @@ class NativeAcceptance:
         self.numeric_ids: dict[str, int] = {}
         self.records: dict[str, dict[str, object]] = {}
         self.workspace_baseline: dict[str, dict[str, object]] | None = None
+        self.native_preparation_unresolved = False
+        self.extension_preparation_baseline: tuple[extensions.FixtureEvent, ...] = ()
         self.workspace_marker = self.workspace / "acceptance-marker.txt"
         self.marker_bytes = random_marker()
         write_bytes(self.workspace_marker, self.marker_bytes)
         self.marker_text = bounded_text(self.workspace_marker, "acceptance marker").removesuffix("\n")
+        self.planning_checkpoint = secrets.token_hex(24)
         require(self.marker_bytes == (self.marker_text + "\n").encode(),
                 "acceptance marker has an unexpected value")
         self.nonce: str | None = None
@@ -295,6 +344,7 @@ class NativeAcceptance:
             self.nonce = secrets.token_hex(24)
             write_bytes(self.nonce_file, (self.nonce + "\n").encode())
             write_bytes(self.fixture_file, (f"preexisting:{self.nonce}\n").encode())
+        self.extension_fixture = extensions.prepare(self) if self.scenario in extensions.CONTROLLED_SCENARIOS else None
 
     def _discovery_state(self) -> ModelDiscoveryState:
         state = getattr(self, "model_discovery_state", None)
@@ -623,13 +673,17 @@ class NativeAcceptance:
 
     def _read_bound_provider_evidence(
             self, task_id: str, directory: Path, name: str,
-            meta_digest: str, spec_digest: object) -> dict[str, object]:
-        return acceptance_collection._read_bound_provider_evidence(self, task_id, directory, name, meta_digest, spec_digest)
+            meta_digest: str, spec_digest: object, *,
+            expected_budget_nanos: int | None = None) -> dict[str, object]:
+        return acceptance_collection._read_bound_provider_evidence(self, task_id, directory, name, meta_digest, spec_digest,
+            expected_budget_nanos=expected_budget_nanos)
 
     def _read_bound_provider_started_evidence(
             self, task_id: str, directory: Path,
-            meta_digest: str, spec_digest: object) -> dict[str, object]:
-        return acceptance_collection._read_bound_provider_started_evidence(self, task_id, directory, meta_digest, spec_digest)
+            meta_digest: str, spec_digest: object, *,
+            expected_budget_nanos: int | None = None) -> dict[str, object]:
+        return acceptance_collection._read_bound_provider_started_evidence(self, task_id, directory, meta_digest, spec_digest,
+            expected_budget_nanos=expected_budget_nanos)
 
     def _validate_provider_metadata_binding(
             self, task_id: str, directory: Path,

@@ -127,6 +127,41 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             })
             self.assertFalse((task / "provider.exit").exists())
 
+    def test_request_binding_rejects_a_foreign_finite_started_budget(self):
+        for launch in (False, True):
+            with self.subTest(launch=launch), tempfile.TemporaryDirectory(prefix="native-start-budget-binding-") as directory:
+                operation, task_id, task = self._timeout_source_binding_operation(Path(directory))
+                start = gate.read_json(task / "provider.start")
+                start["budget_nanos"] = 1_000_000_000
+                gate.write_json(task / "provider.start", start, replace=True)
+                with self.assertRaisesRegex(gate.AcceptanceFailure, "provider.start.*budget"):
+                    operation._request_binding(task_id, require_started_evidence=not launch,
+                        require_launch_evidence=launch, budget="3m0s", budget_nanos=180_000_000_000)
+
+    def test_request_binding_accepts_unlimited_and_binds_the_start_to_that_task(self):
+        with tempfile.TemporaryDirectory(prefix="native-unlimited-start-binding-") as directory:
+            operation, task_id, task = self._timeout_source_binding_operation(Path(directory))
+            record = gate.read_json(task / "task.json")
+            record["requested_config"]["budget"], record["budget_nanos"] = "unlimited", 0
+            gate.write_json(task / "task.json", record, replace=True)
+            spec = gate.digest(task / "task.json")
+            meta = gate.read_json(task / "meta.json")
+            meta["spec_sha256"] = spec
+            gate.write_json(task / "meta.json", meta, replace=True)
+            for name in ("provider.start", "provider.started.json"):
+                bound = gate.read_json(task / name)
+                bound.update(spec_sha256=spec, meta_sha256=gate.digest(task / "meta.json"))
+                if name == "provider.start":
+                    bound.update(budget_nanos=0, budget_unlimited=True)
+                gate.write_json(task / name, bound, replace=True)
+            operation._request_binding(task_id, require_started_evidence=True, budget="unlimited", budget_nanos=0)
+            start = gate.read_json(task / "provider.start")
+            start.pop("budget_unlimited")
+            start["budget_nanos"] = 300_000_000_000
+            gate.write_json(task / "provider.start", start, replace=True)
+            with self.assertRaisesRegex(gate.AcceptanceFailure, "provider.start.*budget"):
+                operation._request_binding(task_id, require_started_evidence=True, budget="unlimited", budget_nanos=0)
+
     def test_timeout_source_binding_writes_refreshed_runtime_identity(self):
         with tempfile.TemporaryDirectory(prefix="native-timeout-binding-receipt-") as directory:
             operation, task_id, task = self._timeout_source_binding_operation(Path(directory))

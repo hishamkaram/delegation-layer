@@ -57,6 +57,31 @@ class OptionalRuntimeDiagnosticsTests(unittest.TestCase):
                 _validate_bound_provider_record(dict(record, **{field: value}),
                     "provider.started.json", "b" * 32, self.task_id, "d" * 64, "c" * 64)
 
+    def test_start_accepts_current_finite_and_explicit_unlimited_budget_records(self):
+        # Handwritten from task.ProviderStartRecord and ExecutionBudget in
+        # internal/task/types.go; zero alone is never an unlimited marker.
+        base = {"schema_version": 1, "root_id": "b" * 32, "task_id": self.task_id,
+                "spec_sha256": "c" * 64, "meta_sha256": "d" * 64,
+                "created_at": "2026-10-15T08:21:52Z"}
+        for fields in ({"budget_nanos": 60_000_000_000},
+                       {"budget_nanos": 60_000_000_000, "budget_unlimited": False},
+                       {"budget_nanos": 0, "budget_unlimited": True}):
+            record = {**base, **fields}
+            with self.subTest(fields=fields):
+                self.assertEqual(_validate_bound_provider_record(record, "provider.start", "b" * 32,
+                    self.task_id, "d" * 64, "c" * 64), record)
+        for fields in ({"budget_nanos": 0}, {"budget_nanos": 0, "budget_unlimited": False},
+                       {"budget_nanos": 1, "budget_unlimited": True},
+                       {"budget_nanos": False, "budget_unlimited": True},
+                       {"budget_nanos": 0.0, "budget_unlimited": True},
+                       {"budget_nanos": -1}, {"budget_nanos": 2 ** 63},
+                       *({"budget_nanos": 0, "budget_unlimited": marker}
+                         for marker in (0, 1, "true", None)),
+                       {"budget_nanos": 1, "unexpected": True}):
+            with self.subTest(fields=fields), self.assertRaises(gate.AcceptanceFailure):
+                _validate_bound_provider_record({**base, **fields}, "provider.start", "b" * 32,
+                    self.task_id, "d" * 64, "c" * 64)
+
     def test_start_exit_mismatch_and_task_coverage_stay_strict(self):
         for field, value in (("provider_executable", "/another/provider"),
                              ("provider_version", "upgraded")):

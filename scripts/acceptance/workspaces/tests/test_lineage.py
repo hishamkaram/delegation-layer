@@ -717,9 +717,14 @@ class CommitAndDirtyScriptTests(unittest.TestCase):
                 for name in (lineage.FIXTURE_FILE, lineage.REUSED_FILE):
                     (checkout / name).write_bytes(lineage.FINAL_TREE[name])
                 run("intent", [git, "add", "-N", "--", lineage.FIXTURE_FILE, lineage.REUSED_FILE])
+                run("clean", ["/bin/sh", "-c", lineage.clean_checkpoint_script(str(git))])
+                clean_head = run("clean-head", [git, "rev-parse", "HEAD"]).decode().strip()
+                self.assertNotEqual(clean_head, base)
+                self.assertEqual(run("clean-status", [git, "status", "--porcelain=v1",
+                                                       "--untracked-files=all"]), b"")
                 run("script", ["/bin/sh", "-c", lineage.commit_and_dirty_script(str(git))])
 
-                self.assertEqual(run("parent", [git, "rev-parse", "HEAD^"]).decode().strip(), base)
+                self.assertEqual(run("parent", [git, "rev-parse", "HEAD^"]).decode().strip(), clean_head)
                 committed = run("committed", [git, "ls-tree", "-r", "--name-only", "HEAD"]).decode().split()
                 self.assertIn(lineage.INTERMEDIATE_FILE, committed)
                 self.assertNotIn(lineage.UNTRACKED_FILE, committed)
@@ -734,6 +739,51 @@ class CommitAndDirtyScriptTests(unittest.TestCase):
                 self.assertEqual(processes.pending(), [])
             finally:
                 owner.rollback()
+
+
+class LateWorkContinuationTests(unittest.TestCase):
+    def test_exact_continuation_rejects_lost_commit_before_accepting_capture(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary)
+            context = mock.Mock(spec=WorkspaceContext)
+            context.source = path
+            context.brief_success_reuse = path / "brief.md"
+            first_task = _task_fixture(CHILD_ID)
+            second_task = _task_fixture("c" * 32)
+            second_task["workspace_id"] = CHILD_ID
+            second_task["workspace"] = {"workspace": {"id": CHILD_ID}}
+            facts = lineage.CheckoutFacts(CHILD_ID, str(path), BASE_OID, "refs/delegate/base")
+            first = lineage.TurnEvidence(first_task, {}, _capture_evidence(FIRST_OPERATION),
+                                          {"conversation_id": "fixture-session"}, {})
+            successor = lineage.TurnEvidence(second_task, {}, _capture_evidence(SECOND_OPERATION), {}, {})
+            for observed_head in (HEAD_OID, BASE_OID):
+                record: dict[str, object] = {}
+                with (
+                    self.subTest(head=observed_head),
+                    mock.patch.object(lineage, "_immutable_task_snapshot", return_value={}),
+                    mock.patch.object(lineage, "_continue", return_value=second_task) as continued,
+                    mock.patch.object(lineage, "_settle_turn", return_value=successor),
+                    mock.patch.object(lineage, "_validate_continuation_binding", return_value={}),
+                    mock.patch.object(lineage, "_git_ok", return_value=(observed_head + "\n").encode()),
+                    mock.patch.object(lineage, "_verify_snapshot_tree") as tree,
+                    mock.patch.object(lineage, "_assert_immutable_task_snapshot"),
+                ):
+                    if observed_head != HEAD_OID:
+                        with self.assertRaisesRegex(RuntimeError, "lost the unpushed worker commit"):
+                            lineage._continue_late_work(context, record, first, facts, HEAD_OID)
+                        self.assertNotIn("exact_continuation", record)
+                        tree.assert_not_called()
+                    else:
+                        result = lineage._continue_late_work(context, record, first, facts, HEAD_OID)
+                        self.assertIs(result, successor)
+                        self.assertEqual(object_at(record, "exact_continuation")["worker_head"], HEAD_OID)
+                        tree.assert_called_once_with(context, successor.capture["snapshot_ref"],
+                                                      lineage.CONTINUED_TREE)
+                    continued.assert_called_once_with(
+                        context, first_task, brief=context.brief_success_reuse,
+                        task_budget=lineage.SUCCESS_TASK_BUDGET,
+                    )
+                    self.assertEqual((path / lineage.EXTERNAL_FILE).read_bytes(), lineage.EXTERNAL_CONTENT)
 
 
 class LineageStageRecordTests(unittest.TestCase):

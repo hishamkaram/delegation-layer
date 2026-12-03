@@ -20,6 +20,7 @@ from scripts.acceptance.evidence.validation import require
 from scripts.acceptance.native.constants import NATIVE_DISCOVERY_ENVIRONMENT
 from scripts.acceptance.native.errors import BlockedFailure
 from scripts.acceptance.native.errors import BlockReason
+from scripts.acceptance.native import extensions
 from scripts.acceptance.native.fixtures import bounded_text
 from scripts.acceptance.native.model_discovery_intent import MODEL_DISCOVERY_BRIEF
 from scripts.acceptance.native.model_discovery_intent import MODEL_DISCOVERY_DEFINITION_REVISION
@@ -151,7 +152,7 @@ def _prepare_codex_workspace(owner) -> None:
     require((acceptance.workspace / ".git").is_dir() and not (acceptance.workspace / ".git").is_symlink() and
             process.result.get("exit_code") == 0,
             "Codex disposable workspace is not a git repository")
-    if acceptance.provider == "codex:exec" and acceptance.scenario == "timeout-resume":
+    if acceptance.provider == "codex:exec" and acceptance.scenario in {"timeout-resume", "cancel-output"}:
         for name in CODEX_TIMEOUT_BASELINE_DIRECTORIES:
             (acceptance.workspace / name).mkdir(mode=0o700)
     if acceptance.provider == "codex:review":
@@ -308,6 +309,8 @@ def _validate_model_discovery_evidence(owner, status: dict[str, object],
 
 def setup(owner) -> None:
     acceptance = owner
+    acceptance._prepare_codex_workspace()
+    extensions.prepare_native(acceptance)
     acceptance.require_authentication_prerequisite()
     pueue_version = acceptance.direct("pueue-version", pueue_command(acceptance.pueue, acceptance.config, "--version"), timeout=20)
     pueued_version = acceptance.direct("pueued-version", [acceptance.pueued, "-c", acceptance.config, "--version"], timeout=20)
@@ -327,7 +330,6 @@ def setup(owner) -> None:
     advertised = selected.get("supported_modes")
     if not (isinstance(advertised, list) and acceptance.mode in advertised):
         raise AcceptanceFailure(f"compiled discovery does not advertise {acceptance.provider} {acceptance.mode}")
-    acceptance._prepare_codex_workspace()
     acceptance.daemon = acceptance.processes.start("pueued", [acceptance.pueued, "-c", acceptance.config], acceptance.base,
                                        on_spawned=acceptance._adopt_daemon)
     acceptance.ops.bind_supervisor(acceptance.config, acceptance.daemon)

@@ -30,6 +30,7 @@ import scripts.acceptance.skill_routing.delegate_fixture as routing_fixture
 import scripts.acceptance.skill_routing.upgrade as upgrade_fixture
 import scripts.acceptance.skill_routing.teams as team_fixture
 import scripts.acceptance.skill_routing.candidate_context as candidate_context
+import scripts.acceptance.skill_routing.plugin_startup as plugin_startup
 
 
 
@@ -647,6 +648,17 @@ def verify_upgrade_controls(owner, executable, workspace, *, ownership, model=No
                 network_proof_sha256=digest(proof), write_proof_sha256=digest(write_proof),
                 context_sha256=digest(context), evidence_scope="native-controls-only")
 
+def _routing_artifact_digest(run: Path, name: str) -> str:
+    """New native-selected data evidence must pass its bound before receipt hashing."""
+    if name == "plugin-first-fetch.json":
+        data = candidate_context.read_first_fetch_snapshot(run / name, (SKILL / "SKILL.md").stat().st_size)
+    elif name == "plugin-fetch.jsonl":
+        data = plugin_startup.read_fetch_record(run / name)
+    else:
+        return digest(run / name)
+    return hashlib.sha256(data).hexdigest()
+
+
 def _finalize_routing_attempt(run, owner, ownership, receipt) -> None:
     supervisor_closed = owner is None
     if owner is not None:
@@ -682,11 +694,17 @@ def _finalize_routing_attempt(run, owner, ownership, receipt) -> None:
     except (OSError, RuntimeError, ValueError) as error:
         receipt.update(status="failed", reason="acceptance_artifact_cleanup_failed",
                        error_type=type(error).__name__)
-    for name in ("stdout.txt", "stderr.txt", "fixture/agent-calls.jsonl", "fixture/calls.jsonl",
+    for name in ("stdout.txt", "stderr.txt", "plugin-fetch.jsonl", "plugin-first-fetch.json",
+                 "fixture/agent-calls.jsonl", "fixture/calls.jsonl",
                  "fixture/routing-events.jsonl", "fixture/routing-state.json",
                  "fixture/upgrade-events.jsonl", "fixture/upgrade-state.json"):
-        if (run / name).exists():
-            receipt[name + "_sha256"] = digest(run / name)
+        if (run / name).exists() or (run / name).is_symlink():
+            try:
+                receipt[name + "_sha256"] = _routing_artifact_digest(run, name)
+            except (OSError, ValueError) as error:
+                receipt["artifact_evidence_error_type"] = type(error).__name__
+                if receipt["status"] != "failed":
+                    receipt.update(status="failed", reason="acceptance_artifact_evidence_invalid")
     write_json(run / "receipt.json", receipt)
 
 
@@ -738,7 +756,8 @@ def require_composite_discovery(run, case):
 
 
 def run_case(*, output, harness, model, case, repetition, mode="live", budget=180,
-             routing_context=False, delegate_bin=None, prepared_context=False):
+             routing_context=False, delegate_bin=None, prepared_context=False,
+             plugin_first_fetch=False, plugin_startup_profile=None, plugin_startup_state="either"):
     run = output / f"{case['name']}-{repetition}"
     run.mkdir(mode=0o700)
     ownership = DirectoryOwner()
@@ -757,6 +776,11 @@ def run_case(*, output, harness, model, case, repetition, mode="live", budget=18
         diagnosis = "paired_case_id" in case
         if prepared_context and (not routing_context or harness not in ("codex", "claude") or diagnosis or upgrade):
             raise ValueError("prepared context requires ordinary Claude/Codex routing context")
+        if plugin_first_fetch and (harness != "claude" or not prepared_context or
+                                   plugin_startup_profile is None):
+            raise ValueError("first-fetch acceptance requires prepared Claude and an explicit test profile")
+        if plugin_first_fetch and plugin_startup_state not in {"loaded", "not-loaded", "either"}:
+            raise ValueError("invalid expected first-fetch startup state")
         if diagnosis and (harness != "codex" or mode != "routing" or not routing_context):
             raise ValueError("paired diagnosis requires Codex routing with candidate context")
         # Keep supervisor state beside the captured evidence. This makes the
@@ -764,6 +788,15 @@ def run_case(*, output, harness, model, case, repetition, mode="live", budget=18
         state_path = Path(tempfile.mkdtemp(prefix="state-", dir=output))
         state = ownership.adopt_created("Delegate state", state_path, output).directory
         env = dict(os.environ)
+        if plugin_first_fetch:
+            if plugin_startup_profile is None:
+                raise ValueError("first-fetch acceptance requires an explicit native test profile")
+            profile = Path(plugin_startup_profile)
+            if not profile.is_absolute() or not profile.is_dir() or profile.is_symlink():
+                raise ValueError("first-fetch test profile must be an existing absolute directory")
+            if profile.resolve() == (Path.home() / ".claude").resolve():
+                raise ValueError("first-fetch acceptance requires a dedicated native test profile")
+            env["CLAUDE_CONFIG_DIR"] = str(profile.resolve())
         env.pop("DELEGATE_PUEUE_CONFIG", None)
         scratch = ownership.create("native lead scratch", run / "native-scratch", run).directory
         env["TMPDIR"] = str(scratch)
@@ -787,6 +820,9 @@ def run_case(*, output, harness, model, case, repetition, mode="live", budget=18
                    "budget_seconds": budget, "state_root": str(state), "candidate": candidate_digests(),
                    "routing_context": routing_context,
                    "prepared_context": prepared_context,
+                   "plugin_first_fetch": plugin_first_fetch,
+                   "plugin_startup_profile": str(plugin_startup_profile) if plugin_startup_profile is not None else None,
+                   "plugin_startup_state": plugin_startup_state,
                    "hook_trust": "disabled" if diagnosis else (
                        "vetted-per-invocation" if routing_context and harness == "codex" else "native"),
                    "fixture_scenario": case.get("fixture_scenario") if mode == "routing" else None,
@@ -798,6 +834,7 @@ def run_case(*, output, harness, model, case, repetition, mode="live", budget=18
         ownership.rollback()
         raise
     owner = None
+    fetch_fixture = None
     try:
         shadow_reason = _candidate_shadow_reason(harness)
         if shadow_reason is not None and not prepared_context:
@@ -833,19 +870,49 @@ def run_case(*, output, harness, model, case, repetition, mode="live", budget=18
             receipt["diagnosis_controls"] = verify_diagnosis_controls(
                 owner, executable, workspace, ownership=ownership, model=model)
         if prepared_context:
+            fetch_arguments = {}
+            first_fetch_controls = {}
+            if plugin_first_fetch:
+                first_fetch_controls = candidate_context.prepare_first_fetch(owner, executable)
+                directory = ownership.create("native plugin fetch fixture", run / "plugin-fetch", run).directory
+                fetch_fixture = plugin_startup.start(
+                    owner, directory, REPO / "plugins/delegation-layer",
+                    lease_seconds=min(900, budget + 30),
+                )
+                fetch_arguments["plugin_url"] = fetch_fixture.url
+                first_fetch_controls["first_fetch_origin"] = fetch_fixture.origin
             prepared = candidate_context.prepare(owner, executable, harness, workspace, REPO, delegate_bin,
-                                                   model=model, routing_arguments=tuple(hook_arguments))
+                                                   model=model, routing_arguments=tuple(hook_arguments), **fetch_arguments)
             argv += list(prepared.arguments)
-            receipt["prepared_controls"] = dict(prepared.evidence)
+            prepared_controls = {**prepared.evidence, **first_fetch_controls}
+            receipt["prepared_controls"] = prepared_controls
             if native_shell is not None:
-                receipt["prepared_controls"]["shell_startup_directory"] = str(native_shell)
+                prepared_controls["shell_startup_directory"] = str(native_shell)
         receipt["supervisor_result"] = owner.execute(argv, stdin, budget)
         require_composite_discovery(run, case)
         if prepared_context:
             candidate_context.require_source(prepared.skill, REPO)
-            receipt["prepared_observation"] = candidate_context.verify_run(
-                harness, prepared.evidence, run / "stdout.txt", source_skill=SKILL / "SKILL.md",
-                require_read=case.get("external") is True or case.get("require_candidate_read") is True)
+            require_read = case.get("external") is True or case.get("require_candidate_read") is True
+            if fetch_fixture is not None:
+                fetch = fetch_fixture.observation(timeout=5)
+                (run / "plugin-fetch.jsonl").write_bytes(
+                    plugin_startup.read_fetch_record(fetch_fixture.directory / "requests.jsonl"))
+                receipt["plugin_fetch"] = {"url": fetch_fixture.url, "archive": fetch_fixture.archive,
+                                            "observation": fetch}
+                receipt["prepared_observation"] = candidate_context.verify_first_fetch(
+                    prepared_controls, run / "stdout.txt", source_skill=SKILL / "SKILL.md",
+                    fetch=fetch, inventory=run / "prepared-plugin-inventory/stdout.txt",
+                    require_read=require_read, expected_state=plugin_startup_state,
+                    snapshot=run / "plugin-first-fetch.json")
+                if receipt["prepared_observation"]["startup_state"] == "not-loaded":
+                    receipt.update(status="blocked", reason="plugin_startup_not_loaded",
+                                   guidance="The archive was served but the plugin is not ready; the cause is unverified. "
+                                   "After this run closes, "
+                                   "select a later native start explicitly; do not redispatch automatically.")
+            else:
+                receipt["prepared_observation"] = candidate_context.verify_run(
+                    harness, prepared.evidence, run / "stdout.txt", source_skill=SKILL / "SKILL.md",
+                    require_read=require_read)
     except FileNotFoundError:
         receipt.update(status="blocked", reason="required_executable_missing")
     except TimeoutError:
@@ -853,6 +920,10 @@ def run_case(*, output, harness, model, case, repetition, mode="live", budget=18
     except candidate_context.PreparedSkillConfigurationChanged:
         receipt.update(status="blocked", reason="prepared_skill_config_replaced",
                        guidance="Prepare a dedicated native context that preserves unrelated visible skills.")
+    except candidate_context.FirstFetchProfileUnverified:
+        receipt.update(status="blocked", reason="plugin_first_fetch_profile_unverified",
+                       guidance="Select an operator-prepared dedicated test profile whose native plugin list is empty; "
+                       "the runner does not change profile settings, installed plugins, or credentials.")
     except TeamDiscoveryFrontdoorMissing:
         receipt.update(status="blocked", reason="team_discovery_frontdoor_missing",
                        guidance="Both Teams default show and list must use the fixture-controlled Delegate command.")
@@ -861,13 +932,19 @@ def run_case(*, output, harness, model, case, repetition, mode="live", budget=18
         receipt.update(status="blocked", reason="prerequisite_or_supervisor_failed",
                        error_type=type(error).__name__)
     finally:
+        if fetch_fixture is not None:
+            try:
+                fetch_fixture.close()
+            except (OSError, RuntimeError, ValueError, TimeoutError):
+                receipt.update(status="failed", reason="plugin_fetch_cleanup_unproven")
         _finalize_routing_attempt(run, owner, ownership, receipt)
     print(f"{run.name}: {receipt['status']}", flush=True)
     return receipt
 
 
 def summarize(*, output, cases, repetitions, harness, mode="live", model=None, budget=180,
-              routing_context=False, delegate_bin=None, prepared_context=False):
+              routing_context=False, delegate_bin=None, prepared_context=False,
+              plugin_first_fetch=False, plugin_startup_profile=None, plugin_startup_state="either"):
     rows = []
     for case in cases:
         for repetition in range(1, repetitions + 1):
@@ -880,6 +957,10 @@ def summarize(*, output, cases, repetitions, harness, mode="live", model=None, b
                         or receipt.get("mode") != mode or receipt.get("model_requested") != model
                         or receipt.get("routing_context", False) != routing_context
                         or receipt.get("prepared_context", False) != prepared_context
+                        or receipt.get("plugin_first_fetch", False) != plugin_first_fetch
+                        or receipt.get("plugin_startup_profile") != (
+                            str(plugin_startup_profile) if plugin_startup_profile is not None else None)
+                        or receipt.get("plugin_startup_state", "either") != plugin_startup_state
                         or receipt.get("fixture_scenario") != (case.get("fixture_scenario") if mode == "routing" else None)
                         or receipt.get("team_scenario") != case.get("team_scenario")
                         or (delegate_bin is not None
@@ -897,11 +978,12 @@ def summarize(*, output, cases, repetitions, harness, mode="live", model=None, b
                             or not isinstance(judgment.get("evidence"), str)
                             or not judgment["evidence"].strip()):
                         raise ValueError(f"invalid or stale judgment: {judgment_path}")
-                    for name in ("stdout.txt", "stderr.txt", "fixture/agent-calls.jsonl", "fixture/calls.jsonl",
+                    for name in ("stdout.txt", "stderr.txt", "plugin-fetch.jsonl", "plugin-first-fetch.json",
+                                 "fixture/agent-calls.jsonl", "fixture/calls.jsonl",
                                  "fixture/routing-events.jsonl", "fixture/routing-state.json",
                                  "fixture/upgrade-events.jsonl", "fixture/upgrade-state.json"):
                         expected = receipt.get(name + "_sha256")
-                        if expected is not None and digest(run / name) != expected:
+                        if expected is not None and _routing_artifact_digest(run, name) != expected:
                             raise ValueError(f"changed transcript: {run / name}")
                     if receipt["status"] in ("failed", "blocked") and judgment["status"] == "passed":
                         raise ValueError(f"unsuccessful capture cannot pass: {run}")
@@ -911,9 +993,27 @@ def summarize(*, output, cases, repetitions, harness, mode="live", model=None, b
                         controls = receipt.get("prepared_controls")
                         if not isinstance(controls, dict):
                             raise ValueError(f"prepared candidate context was not verified: {run}")
-                        observation = candidate_context.verify_run(
-                            harness, controls, run / "stdout.txt", source_skill=SKILL / "SKILL.md",
-                            require_read=case.get("external") is True or case.get("require_candidate_read") is True)
+                        require_read = case.get("external") is True or case.get("require_candidate_read") is True
+                        if plugin_first_fetch:
+                            fetch = receipt.get("plugin_fetch")
+                            if (not isinstance(fetch, dict) or not isinstance(fetch.get("archive"), dict)
+                                    or not isinstance(fetch.get("url"), str)
+                                    or any(not isinstance(receipt.get(name + "_sha256"), str)
+                                           for name in ("stdout.txt", "plugin-fetch.jsonl", "plugin-first-fetch.json"))):
+                                raise ValueError(f"first-fetch candidate evidence is unavailable: {run}")
+                            verified_fetch = plugin_startup.verify_fetch(
+                                run / "plugin-fetch.jsonl", fetch["url"], fetch["archive"])
+                            observation = candidate_context.replay_first_fetch(
+                                controls, run / "stdout.txt", source_skill=SKILL / "SKILL.md",
+                                fetch=verified_fetch, inventory=run / "prepared-plugin-inventory/stdout.txt",
+                                require_read=require_read, expected_state=plugin_startup_state,
+                                snapshot=run / "plugin-first-fetch.json")
+                            if observation["startup_state"] != "loaded":
+                                raise ValueError(f"unloaded plugin cannot establish routing readiness: {run}")
+                        else:
+                            observation = candidate_context.verify_run(
+                                harness, controls, run / "stdout.txt", source_skill=SKILL / "SKILL.md",
+                                require_read=require_read)
                         if observation != receipt.get("prepared_observation"):
                             raise ValueError(f"prepared candidate observation changed: {run}")
                         for capture, field in (("prepared-native-context", "context_sha256"),
@@ -977,6 +1077,12 @@ def main():
                         help="exercise candidate context hooks; Codex trust is vetted only for this invocation")
     parser.add_argument("--prepared-context", action="store_true",
                         help="use a fixture-controlled candidate context; require native identity/read evidence")
+    parser.add_argument("--plugin-first-fetch", action="store_true",
+                        help="Claude only: fetch the candidate archive from an owned loopback fixture")
+    parser.add_argument("--plugin-startup-profile", type=Path,
+                        help="existing dedicated Claude test profile; authentication remains operator-owned")
+    parser.add_argument("--plugin-startup-state", choices=("loaded", "not-loaded", "either"), default="either",
+                        help="expected observed state; not-loaded never establishes routing readiness")
     parser.add_argument("--mode", choices=("routing", "live"), default="routing")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--split", choices=("development", "validation", "all"), default="all")
@@ -989,6 +1095,11 @@ def main():
         parser.error("Hermes currently supports skill-only acceptance")
     if args.prepared_context and (not args.routing_context or args.harness == "hermes" or args.suite != "delegation"):
         parser.error("prepared context requires delegation-suite Claude/Codex with --routing-context")
+    if args.plugin_first_fetch:
+        if args.harness != "claude" or not args.prepared_context or args.plugin_startup_profile is None:
+            parser.error("first-fetch requires prepared Claude and --plugin-startup-profile")
+    elif args.plugin_startup_profile is not None or args.plugin_startup_state != "either":
+        parser.error("plugin startup controls require --plugin-first-fetch")
     if args.suite == "upgrade" and (args.harness != "codex" or args.mode != "routing" or args.routing_context):
         parser.error("upgrade suite requires Codex routing without context hooks; other harness containment is unverified")
     suite = upgrade_fixture.cases() if args.suite == "upgrade" else read_json(CASES)["cases"]
@@ -1016,7 +1127,9 @@ def main():
     if args.summarize:
         report = summarize(output=output, cases=cases, repetitions=args.repetitions, harness=args.harness,
             mode=args.mode, model=args.model, budget=args.budget_seconds, routing_context=args.routing_context,
-            delegate_bin=args.delegate_bin, prepared_context=args.prepared_context)
+            delegate_bin=args.delegate_bin, prepared_context=args.prepared_context,
+            plugin_first_fetch=args.plugin_first_fetch, plugin_startup_profile=args.plugin_startup_profile,
+            plugin_startup_state=args.plugin_startup_state)
         print(json.dumps(report, indent=2))
         return {"passed": 0, "failed": 1, "blocked": 2}[report["status"]]
     output.mkdir(parents=True, exist_ok=False, mode=0o700)
@@ -1024,7 +1137,9 @@ def main():
         for repetition in range(1, args.repetitions + 1):
             receipt = run_case(output=output, harness=args.harness, model=args.model, case=case, repetition=repetition,
                 mode=args.mode, budget=args.budget_seconds, routing_context=args.routing_context,
-                delegate_bin=args.delegate_bin, prepared_context=args.prepared_context)
+                delegate_bin=args.delegate_bin, prepared_context=args.prepared_context,
+                plugin_first_fetch=args.plugin_first_fetch, plugin_startup_profile=args.plugin_startup_profile,
+                plugin_startup_state=args.plugin_startup_state)
             if receipt.get("reason") == "supervisor_cleanup_unproven":
                 return 1
     # Executing a harness is not proof of routing success.

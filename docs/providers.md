@@ -37,6 +37,12 @@ uses the calling environment and must preserve the exact session.
 Use the [continuation guide](../skills/agent-integration/references/continuation.md)
 for eligibility and recovery.
 
+Native MCP connections, hooks and enterprise policy stay provider-owned. A
+refused tool can be a valid native result; it need not reject the entire task.
+Check the actual tool decision and side effects. A synchronous pre-tool hook
+can prevent an action; a post-tool failure cannot undo an action already taken.
+Local task-scope closure does not establish cancellation of a remote MCP job.
+
 ## Antigravity
 
 Setup: [official CLI guide](https://antigravity.google/docs/getting-started?tab=cli).
@@ -92,6 +98,24 @@ native order. Read the complete payload, including every attributed section;
 a progress update is not completion. Native background-agent follow-ups are
 part of that invocation, separate from recurring background-task scheduling.
 Earlier tasks retain their recorded interpretation.
+
+Verify required plugins actually loaded before relying on them. A completed
+download or startup fetch alone does not establish readiness. If a headless
+first start defers loading, close that invocation before explicitly starting
+another; Delegate does not automatically redispatch it.
+
+Claude's [headless stop behavior](https://code.claude.com/docs/en/headless#stop-a-run-with-sigterm)
+can preserve native transcript state without returning a final result. That
+transcript is separate from Delegate's captured output, terminal outcome and
+continuation eligibility. Do not treat transcript retention as a successful
+cancelled task or as proof that an unfinished tool's output was captured.
+
+A provider-created worktree is separate from a Delegate-managed workspace.
+The launch directory does not prove a command's later working directory.
+Preserve native worktrees through the provider's workflow. Managed capture
+records content from its registered checkout; it does not back up every native
+worktree or the complete commit history. See
+[managed workspace capture](../skills/agent-integration/references/workspaces.md).
 
 ## Pi
 

@@ -39,13 +39,14 @@ def _digest(value: object) -> bool:
     return isinstance(value, str) and _HEX_DIGEST.fullmatch(value) is not None
 
 
-def _fact_error(fact: object, keys: frozenset[str], *, budget_allowed: bool) -> str | None:
+def _fact_error(fact: object, keys: frozenset[str], *, budget_allowed: bool,
+                requested: bool = False) -> str | None:
     if not isinstance(fact, dict) or set(fact) != keys:
         return "lifetime_closure_invalid"
     if not all(_digest(fact[key]) for key in keys if key.endswith("_sha256")):
         return "lifetime_closure_invalid"
     launch_count = fact["launch_count"]
-    causes = {"completed", "budget"} if budget_allowed else {"completed"}
+    causes = {"requested"} if requested else {"completed", "budget"} if budget_allowed else {"completed"}
     if (fact["recovered"] is not False or fact["scope_empty"] is not True
             or not isinstance(fact["wait_result"], str)
             or fact["wait_result"] not in POSITIVE_WAIT_RESULTS
@@ -56,18 +57,19 @@ def _fact_error(fact: object, keys: frozenset[str], *, budget_allowed: bool) -> 
 
 
 def _facts_error(facts: dict[object, object], keys: frozenset[str],
-                 budget_ids: frozenset[str]) -> str | None:
+                 budget_ids: frozenset[str], requested_ids: frozenset[str] = frozenset()) -> str | None:
     for identity, fact in sorted(facts.items(), key=lambda item: str(item[0])):
         if not _identity(identity):
             return "lifetime_closure_invalid"
-        error = _fact_error(fact, keys, budget_allowed=identity in budget_ids)
+        error = _fact_error(fact, keys, budget_allowed=identity in budget_ids,
+                            requested=identity in requested_ids)
         if error is not None:
             return error
     return None
 
 
 def _root_error(root: object, *, task_ids: frozenset[str], budget_ids: frozenset[str],
-                inspection_count: int | None) -> str | None:
+                inspection_count: int | None, requested_ids: frozenset[str] = frozenset()) -> str | None:
     if not isinstance(root, dict) or set(root) != _ROOT_KEYS:
         return "lifetime_closure_invalid"
     tasks, inspections = root["tasks"], root["inspections"]
@@ -85,27 +87,32 @@ def _root_error(root: object, *, task_ids: frozenset[str], budget_ids: frozenset
     if inspection_count is None and not tasks:
         # An admitted ordinary root always owns at least one ordinary task.
         return "lifetime_closure_incomplete"
-    return (_facts_error(tasks, TASK_FACT_KEYS, budget_ids)
+    return (_facts_error(tasks, TASK_FACT_KEYS, budget_ids, requested_ids)
             or _facts_error(inspections, INSPECTION_FACT_KEYS, frozenset()))
 
 
 def lifetime_closure_error(
         proof: object, *, task_ids: Iterable[object], budget_task_ids: Iterable[object] = (),
+        requested_task_ids: Iterable[object] = (),
         model_discovery_required: bool | None = None) -> str | None:
     """Return why a compact closure cannot support a PASS, or None.
 
     ``task_ids`` are the exact ordinary tasks the case admitted; only
-    ``budget_task_ids`` may close by budget. ``model_discovery_required`` is
+    ``budget_task_ids`` may close by budget. An explicit ``requested_task_ids``
+    set is only for a cancellation control and must close by requested stop;
+    ordinary positive callers retain the empty default. ``model_discovery_required`` is
     None when the caller cannot observe whether discovery ran; a present
     discovery root is then still validated.
     """
     expected = tuple(task_ids)
     budget = tuple(budget_task_ids)
-    if not all(_identity(task) for task in (*expected, *budget)) or len(set(expected)) != len(expected):
+    requested = tuple(requested_task_ids)
+    if not all(_identity(task) for task in (*expected, *budget, *requested)) or len(set(expected)) != len(expected):
         return "lifetime_closure_identity_invalid"
     expected_ids = frozenset(str(task) for task in expected)
     budget_ids = frozenset(str(task) for task in budget)
-    if not budget_ids <= expected_ids:
+    requested_ids = frozenset(str(task) for task in requested)
+    if not budget_ids <= expected_ids or not requested_ids <= expected_ids or requested_ids & budget_ids:
         return "lifetime_closure_identity_invalid"
     if proof is None:
         return "lifetime_closure_missing"
@@ -118,7 +125,7 @@ def lifetime_closure_error(
     if model_discovery_required is not None and (discovery is not None) != model_discovery_required:
         return "lifetime_closure_incomplete"
     ordinary_error = _root_error(proof["ordinary"], task_ids=expected_ids, budget_ids=budget_ids,
-                                 inspection_count=None)
+                                 inspection_count=None, requested_ids=requested_ids)
     if ordinary_error is not None or discovery is None:
         return ordinary_error
     # Model discovery owns one separate root with exactly its one inspection.

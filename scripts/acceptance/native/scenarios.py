@@ -29,10 +29,15 @@ from scripts.acceptance.native.constants import case_task_budget
 from scripts.acceptance.native.continuation_scope import admit_successor
 from scripts.acceptance.native.continuation_scope import require_session_directory
 from scripts.acceptance.native.continuation_scope import require_session_miss
+from scripts.acceptance.native import cancellation
+from scripts.acceptance.native import extensions
+from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
 
 
 def run_interactive(owner) -> int:
     acceptance = owner
+    if acceptance.provider == "codex:exec":
+        return _run_resumable(acceptance)
     before = workspace_snapshot(acceptance.workspace)
     task_id = acceptance.dispatch("interactive", acceptance.interactive_brief("interactive"))
     pending_state, cursor, pending_events = acceptance.wait_for_interaction(task_id, pending=True)
@@ -168,6 +173,8 @@ def run(owner) -> int:
     if acceptance.discover_models_only:
         return acceptance._run_model_discovery()
     acceptance.require_default_model_prerequisite()
+    if acceptance.scenario in CANCELLATION_SCENARIOS:
+        return cancellation.run(acceptance)
     if acceptance.scenario == "timeout-resume":
         return acceptance.run_timeout_resume()
     if acceptance.scenario == "interactive":
@@ -303,6 +310,7 @@ def _run_resumable(owner) -> int:
         "scenario": acceptance.scenario, "provider_launches": 2, "replay_launches": 0,
         "continuation_command": acceptance.continuation_command,
         "continuation_scope": scope,
+        **extensions.receipt(acceptance),
         "credentials_in_receipt": False,
         **acceptance.lifecycle_receipt(),
     }

@@ -75,6 +75,20 @@ def case_task_budget(provider: str) -> CaseTaskBudget:
     """Return the one budget contract every fresh task of a provider's case uses."""
     return _PROVIDER_TASK_BUDGETS.get(provider, ORDINARY_TASK_BUDGET)
 
+
+CANCELLATION_SCENARIOS = frozenset({"cancel-output", "cancel-question"})
+CANCELLATION_GATE = "acceptance-native-cancellation"
+# Zero is only the derived unlimited projection; the canonical text is the authority.
+UNLIMITED_CANCEL_BUDGET = CaseTaskBudget("unlimited", "unlimited", 0, WATCH_SECONDS)
+
+
+def cancellation_budget(choice: str | None) -> CaseTaskBudget:
+    if choice == "finite":
+        return ORDINARY_TASK_BUDGET
+    if choice == "unlimited":
+        return UNLIMITED_CANCEL_BUDGET
+    raise ValueError("cancellation scenarios require explicit --cancel-budget finite or unlimited")
+
 # Every native runner-status call is a retained private process capture.
 # Poll slowly so a full WATCH_SECONDS wait stays a small, bounded inventory.
 RUNNER_STATUS_POLL_SECONDS = 5

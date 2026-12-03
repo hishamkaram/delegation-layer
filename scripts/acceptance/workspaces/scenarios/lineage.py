@@ -1,4 +1,4 @@
-"""Managed-workspace lineage: a sibling child of a managed checkout, two turns, one cumulative capture."""
+"""Managed-workspace lineage, late edits, and exact-session continuation."""
 
 from __future__ import annotations
 
@@ -27,12 +27,16 @@ from scripts.acceptance.workspaces.scenarios.operations import _adopt_workspace_
 from scripts.acceptance.workspaces.scenarios.operations import _await_task
 from scripts.acceptance.workspaces.scenarios.operations import _collect_task
 from scripts.acceptance.workspaces.scenarios.operations import _control
+from scripts.acceptance.workspaces.scenarios.operations import _continue
 from scripts.acceptance.workspaces.scenarios.operations import _dispatch
+from scripts.acceptance.workspaces.scenarios.operations import _assert_immutable_task_snapshot
+from scripts.acceptance.workspaces.scenarios.operations import _immutable_task_snapshot
 from scripts.acceptance.workspaces.scenarios.operations import _prove_lifetimes_closed
 from scripts.acceptance.workspaces.scenarios.operations import _provider_session
 from scripts.acceptance.workspaces.scenarios.operations import _wait_capture
 from scripts.acceptance.workspaces.scenarios.operations import _wait_workspace
 from scripts.acceptance.workspaces.scenarios.operations import _workspace_from
+from scripts.acceptance.workspaces.scenarios.operations import _validate_continuation_binding
 from scripts.acceptance.workspaces.scenarios.policy import _validate_hex
 from scripts.acceptance.workspaces.scenarios.policy import classify_task_verdict
 from scripts.acceptance.workspaces.scenarios.source import _git_executable
@@ -50,6 +54,8 @@ REUSED_FILE = "managed-workspace-reused.txt"
 TRACKED_FILE = "tracked.txt"
 INTERMEDIATE_FILE = "lineage-intermediate.txt"
 UNTRACKED_FILE = "lineage-final-untracked.txt"
+EXTERNAL_FILE = "lineage-external-edit.txt"
+EXTERNAL_CONTENT = b"lineage external edit after clean observation\n"
 FINAL_TREE = {
     FIXTURE_FILE: b"fixture workspace edit\n",
     REUSED_FILE: b"fixture workspace reused edit\n",
@@ -57,6 +63,7 @@ FINAL_TREE = {
     INTERMEDIATE_FILE: b"lineage-intermediate\n",
     UNTRACKED_FILE: b"lineage-final-untracked\n",
 }
+CONTINUED_TREE = {**FINAL_TREE, EXTERNAL_FILE: EXTERNAL_CONTENT}
 
 
 @dataclass(frozen=True)
@@ -119,6 +126,17 @@ def commit_and_dirty_script(git: str) -> str:
         executable + " " + identity + " commit --quiet -m 'lineage intermediate'",
         "printf '%s\\n' lineage-final-dirty >> " + TRACKED_FILE,
         "printf '%s\\n' lineage-final-untracked > " + UNTRACKED_FILE,
+    ))
+
+
+def clean_checkpoint_script(git: str) -> str:
+    """Make the owned checkout clean before observing later, unpushed work."""
+    executable = shlex.quote(git)
+    return "\n".join((
+        "set -eu",
+        executable + " add --all",
+        executable + " -c user.name=Lineage -c user.email=lineage@example.invalid"
+        + " -c commit.gpgsign=false commit --quiet -m 'lineage clean observation'",
     ))
 
 
@@ -301,8 +319,10 @@ def _run_second_turn(
     return second
 
 
-def _verify_snapshot_tree(context: WorkspaceContext, snapshot: str) -> None:
-    for name, expected in FINAL_TREE.items():
+def _verify_snapshot_tree(
+    context: WorkspaceContext, snapshot: str, expected_tree: Mapping[str, bytes] = FINAL_TREE,
+) -> None:
+    for name, expected in expected_tree.items():
         content = _git_ok(
             context, ["-C", str(context.source), "cat-file", "blob", snapshot + ":" + name],
             context.source, label="lineage-final-blob",
@@ -310,9 +330,27 @@ def _verify_snapshot_tree(context: WorkspaceContext, snapshot: str) -> None:
         require(content == expected, "cumulative snapshot has wrong content for " + name)
 
 
+def _observe_clean_checkout(
+    context: WorkspaceContext, record: dict[str, object], second: TurnEvidence,
+    child: CheckoutFacts,
+) -> CaptureEvidence:
+    executed = _workspace_exec(
+        context, second.task,
+        command=("/bin/sh", "-c", clean_checkpoint_script(str(_git_executable()))),
+        label="workspace-exec-lineage-clean",
+    )
+    _workspace, capture = _wait_capture(context, second.task, subject_id=str(executed["operation_id"]))
+    observed = _capture_roundtrip(context, capture, label="lineage-clean-capture")
+    status = _git_ok(context, ["-C", child.path, "status", "--porcelain=v1", "--untracked-files=all"],
+                     context.source, label="lineage-earlier-clean-status")
+    require(not status, "lineage earlier-clean observation is not clean")
+    record["earlier_clean"] = {"exec": executed, "capture": observed, "status_empty": True}
+    return observed
+
+
 def _commit_and_capture(
     context: WorkspaceContext, record: dict[str, object], first: TurnEvidence,
-    second: TurnEvidence, child: CheckoutFacts,
+    second: TurnEvidence, child: CheckoutFacts, clean_head: str,
 ) -> CaptureEvidence:
     script = commit_and_dirty_script(str(_git_executable()))
     executed = _workspace_exec(
@@ -325,8 +363,8 @@ def _commit_and_capture(
                    context.source, label="lineage-worker-head").decode("ascii").strip()
     parent_head = _git_ok(context, ["-C", child.path, "rev-parse", "--verify", "HEAD^"],
                           context.source, label="lineage-worker-parent").decode("ascii").strip()
-    require(final["base_oid"] == child.base_oid and parent_head == child.base_oid,
-            "cumulative capture is not relative to the original base")
+    require(final["base_oid"] == child.base_oid and parent_head == clean_head,
+            "late commit does not follow the observed clean checkout over the original base")
     require(final["observed_head"] == head and head != child.base_oid,
             "capture did not observe the worker commit")
     require(final["tree_oid"] != second.capture["tree_oid"], "final edits did not change the tree")
@@ -338,6 +376,30 @@ def _commit_and_capture(
             context, turn.task, turn.capture, label="lineage-post-exec",
         )
     return final
+
+
+def _continue_late_work(
+    context: WorkspaceContext, record: dict[str, object], second: TurnEvidence,
+    child: CheckoutFacts, expected_head: str,
+) -> TurnEvidence:
+    """An outside edit made while retained must survive exact native continuation."""
+    (Path(child.path) / EXTERNAL_FILE).write_bytes(EXTERNAL_CONTENT)
+    immutable = _immutable_task_snapshot(context, second.task["task_id"])
+    task = _continue(context, second.task, brief=context.brief_success_reuse,
+                     task_budget=SUCCESS_TASK_BUDGET)
+    continued = _settle_turn(context, task, label="lineage-exact-continuation",
+                             expected_files=frozenset())
+    binding = _validate_continuation_binding(
+        context, second.task, task, str(second.session["conversation_id"]),
+    )
+    head = _git_ok(context, ["-C", child.path, "rev-parse", "--verify", "HEAD^{commit}"],
+                   context.source, label="lineage-continued-head").decode("ascii").strip()
+    require(head == expected_head, "exact continuation lost the unpushed worker commit")
+    _verify_snapshot_tree(context, str(continued.capture["snapshot_ref"]), CONTINUED_TREE)
+    _assert_immutable_task_snapshot(context, second.task["task_id"], immutable)
+    record["exact_continuation"] = {"binding": binding, "capture": continued.capture,
+                                    "worker_head": head, "external_file": EXTERNAL_FILE}
+    return continued
 
 
 def _finish_child(
@@ -353,6 +415,7 @@ def _finish_child(
     require(not os.path.lexists(child.path), "released child checkout directory remains")
     for reference in (*snapshots, child.base_ref):
         _verify_ref(context, reference, "lineage-after-child-release", (0,))
+    _verify_snapshot_tree(context, snapshots[-1], CONTINUED_TREE)
     forget = _forget_workspace(context, handle)
     for reference in (*snapshots, child.base_ref):
         require(_verify_ref(context, reference, "lineage-after-child-forget", (1,)) == 1,
@@ -368,10 +431,15 @@ def _run_lineage(context: WorkspaceContext, record: dict[str, object]) -> None:
     with _stage(record, "child-first-turn"):
         first, child = _run_child_first_turn(context, record, parent_facts)
     second = _run_second_turn(context, record, parent, parent_facts, first, child)
+    with _stage(record, "earlier-clean-observed"):
+        clean = _observe_clean_checkout(context, record, second, child)
     with _stage(record, "commit-and-dirty-capture"):
-        final = _commit_and_capture(context, record, first, second, child)
+        final = _commit_and_capture(context, record, first, second, child, str(clean["observed_head"]))
+    with _stage(record, "late-work-exact-continuation"):
+        continued = _continue_late_work(context, record, second, child, str(final["observed_head"]))
     with _stage(record, "child-released"):
-        task_ids = [parent.task["task_id"], first.task["task_id"], second.task["task_id"]]
+        task_ids = [parent.task["task_id"], first.task["task_id"], second.task["task_id"],
+                    continued.task["task_id"]]
         _finish_child(context, record, task_ids, child,
-                      [first.capture, second.capture, final])
+                      [first.capture, second.capture, clean, final, continued.capture])
     record["current_stage"] = None
