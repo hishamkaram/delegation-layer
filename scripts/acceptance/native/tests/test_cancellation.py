@@ -174,7 +174,7 @@ class CancellationControlTests(unittest.TestCase):
 
     def test_terminal_cancelled_collect_reply_is_valid_but_other_exit_one_replies_are_not(self):
         valid = self.collected_interruption()
-        cancellation.validate_collection(valid, ROOT, TASK)
+        cancellation.validate_collection(valid, ROOT, TASK, exit_code=1)
         mutations = (
             {"root_id": "d" * 32}, {"task_id": "d" * 32}, {"command": "status"}, {"schema_version": True},
             {"publication": "committed"}, {"outcome": {"verdict": "committed"}}, {"payload": {"text": "success"}},
@@ -191,17 +191,17 @@ class CancellationControlTests(unittest.TestCase):
         )
         for mutation in mutations:
             with self.subTest(mutation=mutation), self.assertRaises(AcceptanceFailure):
-                cancellation.validate_collection(dict(valid, **mutation), ROOT, TASK)
+                cancellation.validate_collection(dict(valid, **mutation), ROOT, TASK, exit_code=1)
 
     def test_rejected_collection_requires_clean_rejected_publication_and_keeps_outcome_validation(self):
         rejected = {"schema_version": 1, "command": "collect", "root_id": ROOT, "task_id": TASK,
                     "publication": "rejected", "outcome": {"verdict": "rejected"}}
-        cancellation.validate_collection(rejected, ROOT, TASK)
+        cancellation.validate_collection(rejected, ROOT, TASK, exit_code=4)
         # Content, immutable binding and seal proof remain verify_collected_outcome's job.
         for mutation in ({"publication": "unknown"}, {"error": "outcome release failed"},
                          {"outcome": {"verdict": "committed"}}):
             with self.subTest(mutation=mutation), self.assertRaises(AcceptanceFailure):
-                cancellation.validate_collection(dict(rejected, **mutation), ROOT, TASK)
+                cancellation.validate_collection(dict(rejected, **mutation), ROOT, TASK, exit_code=4)
 
     def test_driver_accepts_the_terminal_exit_one_wire_and_keeps_captured_output_unsealed(self):
         with tempfile.TemporaryDirectory(prefix="native-cancel-terminal-wire-") as temporary:
@@ -219,21 +219,115 @@ class CancellationControlTests(unittest.TestCase):
             owner.wait_done = Mock(return_value={"status": {"Done": {"result": {"Failed": 1}}}})
             owner.ops.expect_terminal_result = Mock()
 
-            def collect(_name, _task, *, expected):
-                # The public producer returns 1 for this terminal wire, 3 only while waiting.
-                self.assertIn(1, expected)
-                self.assertNotIn(3, expected)
-                return self.collected_interruption()
-
-            owner.ops.collect = collect
+            collected_capture = root / "collect-control"
+            collected_capture.mkdir()
+            (collected_capture / "stdout").write_text(json.dumps(self.collected_interruption()))
+            cancel_control = owner.direct.return_value
+            owner.direct.side_effect = lambda name, *_args, **_kwargs: (
+                SimpleNamespace(directory=collected_capture, result={"exit_code": 1, "natural_wait": True})
+                if name == "cancel-collect" else cancel_control)
             owner.shutdown = Mock()
             owner.model_discovery_summary = None
             owner.native_mode_receipt = owner.provider_runtime_receipt = owner.lifecycle_receipt = lambda: {}
             self.assertEqual(cancellation.run(owner), 0)
-            owner.direct.assert_called_once()
+            self.assertEqual(owner.direct.call_count, 2)
+            self.assertEqual(owner.direct.call_args.args[1][-5:], ["collect", TASK, "--watch", "0s", "--json"])
+            self.assertEqual(owner.direct.call_args.kwargs["expected"], {1, 4})
             owner.shutdown.assert_called_once()
             self.assertFalse(owner.success_receipt["captured_output"]["sealed"])
             self.assertFalse((taskdir / "provider.exit").exists())
+
+    def rejected_diagnostic(self):
+        diagnostic = {"code": "provider_failed", "message": "Codex reported a failed or interrupted turn."}
+        return {"schema_version": 1, "command": "collect", "root_id": ROOT, "task_id": TASK,
+            "publication": "rejected", "liveness": "undetermined",
+            "outcome": {"verdict": "rejected", "diagnostics": [diagnostic]},
+            "diagnostics": [dict(diagnostic)],
+            "error": "provider_failed: Codex reported a failed or interrupted turn."}
+
+    def test_terminal_rejection_without_stop_projection_fails_promptly_without_claiming_causality(self):
+        owner = SimpleNamespace(root_id=ROOT, ops=SimpleNamespace(status=Mock(return_value=self.rejected_diagnostic())))
+        clock = [0.0]
+        sleep = Mock(side_effect=lambda delay: clock.__setitem__(0, clock[0] + delay))
+        with self.assertRaisesRegex(AcceptanceFailure, "terminal rejected outcome"):
+            cancellation.wait_requested_stop(owner, TASK, REQUEST, timeout=2,
+                monotonic_fn=lambda: clock[0], sleep_fn=sleep)
+        owner.ops.status.assert_called_once()
+        sleep.assert_not_called()
+        self.assertFalse(cancellation.stopped_by_request(self.rejected_diagnostic(), ROOT, TASK, REQUEST))
+
+    def test_failure_unwind_delegates_terminal_outcome_scope_proof_without_rewaiting_or_ended_claim(self):
+        with tempfile.TemporaryDirectory(prefix="native-cancel-terminal-unwind-") as temporary:
+            primary = AcceptanceFailure("requested stop causality remains unverified")
+            owner = self.failure_owner(Path(temporary), primary)
+            owner.ops.status.return_value = self.rejected_diagnostic()
+            with patch.object(cancellation, "wait_requested_stop", side_effect=AssertionError("must not rewait")) as wait:
+                with self.assertRaises(AcceptanceFailure) as caught:
+                    cancellation.run(owner)
+            self.assertIs(caught.exception, primary)
+            wait.assert_not_called()
+            owner.direct.assert_called_once()
+            owner.wait_timeout_leases_closed.assert_not_called()
+            observation = json.loads((owner.output / "cancel-failure-stop.json").read_bytes())
+            self.assertEqual(observation["status"], "terminal-outcome-observed")
+            self.assertEqual(observation["canonical_closure"], "existing failure finalizer must still verify closure")
+            self.assertFalse(hasattr(owner, "success_receipt"))
+
+    def test_rejected_collection_accepts_only_the_exact_normal_diagnostic_projection(self):
+        valid = self.rejected_diagnostic()
+        cancellation.validate_collection(valid, ROOT, TASK, exit_code=4)
+        normal_failure = {"code": "provider_output_rejected", "stage": "collect", "next_action": "stop_and_report"}
+        cancellation.validate_collection(dict(valid, failure=normal_failure), ROOT, TASK, exit_code=4)
+        for mutation in ({"error": "outcome release failed"}, {"error": ""},
+                         {"root_id": "d" * 32}, {"task_id": "d" * 32}, {"publication": "committed"},
+                         {"outcome": {"verdict": "committed"}}, {"diagnostics": []},
+                         {"failure": dict(normal_failure, code="operational_failure")},
+                         {"failure": dict(normal_failure, stage="status")},
+                         {"failure": dict(normal_failure, next_action="continue_task")}):
+            with self.subTest(mutation=mutation), self.assertRaises(AcceptanceFailure):
+                cancellation.validate_collection(dict(valid, **mutation), ROOT, TASK, exit_code=4)
+        for exit_code in (0, 1, 3, True):
+            with self.subTest(exit_code=exit_code), self.assertRaises(AcceptanceFailure):
+                cancellation.validate_collection(valid, ROOT, TASK, exit_code=exit_code)
+        with self.assertRaises(AcceptanceFailure):
+            cancellation.validate_collection(self.collected_interruption(), ROOT, TASK, exit_code=4)
+
+    def test_collection_uses_the_owned_control_exit_not_just_a_diagnostic_json_reply(self):
+        with tempfile.TemporaryDirectory(prefix="native-cancel-collect-exit-") as temporary:
+            root = Path(temporary)
+            captured = root / "capture"
+            captured.mkdir()
+            (captured / "stdout").write_text(json.dumps(self.rejected_diagnostic()))
+            process = SimpleNamespace(directory=captured, result={"natural_wait": True, "exit_code": 4})
+            owner = SimpleNamespace(root_id=ROOT, output=root, direct=Mock(return_value=process),
+                                    task_command_prefix=lambda: ["delegate", "--root", "owned-root"])
+            for metadata in ({"natural_wait": True, "exit_code": 1},
+                             {"natural_wait": False, "exit_code": 4},
+                             {"natural_wait": True, "exit_code": True}, None):
+                process.result = metadata
+                with self.subTest(metadata=metadata), self.assertRaises(AcceptanceFailure):
+                    cancellation.collect_cancelled(owner, TASK)
+                # Every test retains its existing process capture and no native task is launched.
+                receipt = root / "cancel-collect.json"
+                if receipt.exists():
+                    receipt.unlink()
+            process.result = {"natural_wait": True, "exit_code": 4}
+            self.assertEqual(cancellation.collect_cancelled(owner, TASK), self.rejected_diagnostic())
+
+    def test_failure_unwind_also_delegates_when_rejection_settles_during_its_observation(self):
+        with tempfile.TemporaryDirectory(prefix="native-cancel-terminal-transition-") as temporary:
+            primary = AcceptanceFailure("original cancellation assertion")
+            owner = self.failure_owner(Path(temporary), primary)
+            owner.ops.status.side_effect = [dict(self.status(False), liveness="running"), self.rejected_diagnostic()]
+            with self.assertRaises(AcceptanceFailure) as caught:
+                cancellation.run(owner)
+            self.assertIs(caught.exception, primary)
+            self.assertEqual(owner.ops.status.call_count, 2)
+            owner.direct.assert_called_once()
+            owner.wait_timeout_leases_closed.assert_not_called()
+            observation = json.loads((owner.output / "cancel-failure-stop.json").read_bytes())
+            self.assertEqual(observation["status"], "terminal-outcome-observed")
+            self.assertFalse(hasattr(owner, "success_receipt"))
 
     def test_exact_live_user_stop_is_required(self):
         self.assertEqual(cancellation.requested_stop(self.request(), ROOT, TASK), REQUEST)

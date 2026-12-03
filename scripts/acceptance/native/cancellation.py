@@ -54,7 +54,16 @@ def stopped_by_request(status: Mapping[str, object], root_id: str,
     return row.get("terminated") is True
 
 
-def validate_collection(response: Mapping[str, object], root_id: str, task_id: str) -> None:
+def _terminal_rejection(response: Mapping[str, object]) -> bool:
+    outcome = response.get("outcome")
+    return response.get("publication") == "rejected" and isinstance(outcome, dict) and outcome.get("verdict") == "rejected"
+
+
+class _TerminalStopObservationUnavailable(AcceptanceFailure):
+    """The outcome settled before the exact requested-stop proof was exposed."""
+
+
+def validate_collection(response: Mapping[str, object], root_id: str, task_id: str, *, exit_code: int) -> None:
     """Accept only the public terminal stop reply or a clean rejected outcome.
 
     CLI collect owns the wire state. This scenario checks its cancellation
@@ -65,11 +74,30 @@ def validate_collection(response: Mapping[str, object], root_id: str, task_id: s
             response.get("task_id") == task_id, "cancelled collection changed its wire or task binding")
     outcome = response.get("outcome")
     if outcome is not None:
-        require(isinstance(outcome, dict) and outcome.get("verdict") == "rejected" and
-                response.get("publication") == "rejected" and response.get("error") in (None, ""),
-                "cancelled collection did not return a clean rejected outcome")
+        require(type(exit_code) is int and exit_code == 4 and _terminal_rejection(response),
+                "cancelled collection did not return a normal rejected outcome")
+        if not isinstance(outcome, dict):
+            raise AcceptanceFailure("cancelled rejected outcome is malformed")
+        diagnostics = outcome.get("diagnostics")
+        if diagnostics:
+            first = diagnostics[0] if isinstance(diagnostics, list) else None
+            require(isinstance(first, dict) and isinstance(first.get("code"), str) and bool(first["code"]) and
+                    isinstance(first.get("message"), str) and bool(first["message"]) and
+                    response.get("diagnostics") == diagnostics and
+                    response.get("error") == f"{first['code']}: {first['message']}",
+                    "cancelled collection changed its rejected diagnostic projection")
+        else:
+            require(diagnostics in (None, []) and response.get("diagnostics") in (None, []) and
+                    response.get("error") in (None, ""),
+                    "cancelled collection has an ancillary rejection error")
+        failure = response.get("failure")
+        require(failure is None or any(failure == {
+                    "code": "provider_output_rejected", "stage": "collect", "next_action": action}
+                    for action in ("stop_and_report", "recheck", "run_native_provider_login")),
+                "cancelled collection has an ancillary rejection failure")
         return
-    require(response.get("publication") == "unknown" and response.get("payload") is None and
+    require(type(exit_code) is int and exit_code == 1 and
+            response.get("publication") == "unknown" and response.get("payload") is None and
             response.get("status") == "interrupted" and response.get("pending") is None and
             response.get("error") == "task was interrupted before it published an outcome",
             "cancelled collection has no terminal interrupted observation")
@@ -84,6 +112,24 @@ def validate_collection(response: Mapping[str, object], root_id: str, task_id: s
             "cancelled collection has no exact non-resumable user-stop decision")
 
 
+def collect_cancelled(owner, task_id: str) -> dict[str, object]:
+    # The shared collection convenience returns only JSON. Borrow the existing
+    # control owner directly here because cancellation must also check its exit.
+    process = owner.direct("cancel-collect", [*owner.task_command_prefix(), "collect", task_id,
+        "--watch", "0s", "--json"], expected={1, 4}, timeout=45)
+    result = process.result
+    if not (isinstance(result, Mapping) and result.get("natural_wait") is True and
+            type(result.get("exit_code")) is int):
+        raise AcceptanceFailure("cancelled collection has no naturally observed control exit")
+    code = result["exit_code"]
+    if type(code) is not int:
+        raise AcceptanceFailure("cancelled collection control exit is malformed")
+    response = parse_json_output(process, "cancel-collect")
+    write_json(owner.output / "cancel-collect.json", response)
+    validate_collection(response, owner.root_id, task_id, exit_code=code)
+    return response
+
+
 def wait_requested_stop(owner, task_id: str, request_id: str, *, timeout: float = WATCH_SECONDS,
                         monotonic_fn=time.monotonic, sleep_fn=time.sleep,
                         name_prefix: str = "cancel-status") -> dict[str, object]:
@@ -96,6 +142,9 @@ def wait_requested_stop(owner, task_id: str, request_id: str, *, timeout: float 
                                   expected={0, 1}, timeout=min(45, remaining))
         if stopped_by_request(status, owner.root_id, task_id, request_id):
             return status
+        if _terminal_rejection(status):
+            raise _TerminalStopObservationUnavailable(
+                "terminal rejected outcome has no exact requested-stop observation; cancellation causality is unverified")
         attempt += 1
         sleep_fn(min(1, max(0, deadline - monotonic_fn())))
 
@@ -165,17 +214,22 @@ def _close_after_failure(owner, attempt: _StopAttempt, primary: BaseException) -
         status = owner.ops.status("cancel-failure-status", task, expected={0, 1}, timeout=45)
         require(status.get("root_id") == root and status.get("task_id") == task,
                 "failure cleanup changed task or root")
-        if status.get("liveness") != "ended":
+        terminal = _terminal_rejection(status)
+        if not terminal and status.get("liveness") != "ended":
             if attempt.request_id is None:
                 raise AcceptanceFailure("cancellation response is ambiguous; no replay was attempted")
-            wait_requested_stop(owner, task, attempt.request_id, name_prefix="cancel-failure-stop-status")
+            try:
+                wait_requested_stop(owner, task, attempt.request_id, name_prefix="cancel-failure-stop-status")
+            except _TerminalStopObservationUnavailable:
+                terminal = True
         # A recorded ready lease needs EOF before its paths can be released.
         # Failure before readiness leaves that observation to the finalizer.
         state = getattr(owner, "timeout_state", None)
-        if owner.scenario == "cancel-output" and getattr(state, "liveness", None) is not None:
+        if not terminal and owner.scenario == "cancel-output" and getattr(state, "liveness", None) is not None:
             owner.wait_timeout_leases_closed()
         write_json(owner.output / "cancel-failure-stop.json", {
-            "root_id": root, "task_id": task, "status": "task-ended-observed",
+            "root_id": root, "task_id": task,
+            "status": "terminal-outcome-observed" if terminal else "task-ended-observed",
             "request_id": attempt.request_id, "cancel_attempted": attempt.attempted,
             "control_error_type": type(control_error).__name__ if control_error is not None else None,
             "canonical_closure": "existing failure finalizer must still verify closure",
@@ -241,8 +295,7 @@ def _run(owner, attempt: _StopAttempt) -> int:
         owner.wait_timeout_leases_closed()
     # Exit 1 is valid only for the exact interrupted-without-outcome wire
     # partition below. Exit 3 is still waiting, not terminal cancellation.
-    collected = owner.ops.collect("cancel-collect", task, expected={1, 4})
-    validate_collection(collected, owner.root_id, task)
+    collected = collect_cancelled(owner, task)
     require(collected.get("publication") != "committed" and not path_present(directory / "result.txt"),
             "cancelled task published a successful answer")
     if collected.get("outcome") is not None:
