@@ -15,6 +15,44 @@ from scripts.acceptance.native.bindings import ProviderRuntimeBindings
 from scripts.acceptance.native.constants import case_task_budget
 
 
+class InteractiveRequestContractTests(unittest.TestCase):
+    def question(self):
+        return {"pending_requests": [{"id": "a" * 32, "turn_id": "recorded-turn",
+            "blocking": False, "questions": [{"id": "1", "text": "Choose a color",
+                "options": ["Blue", "Green"], "multiple": False, "free_text": True}]}]}
+
+    def test_native_pending_question_supports_codex_default_false_and_claude_true(self):
+        # Codex rust-v0.173.0 request_user_input.rs:83 sets blocking only in
+        # Plan mode. The observed Default-mode request was pending with false.
+        for blocking in (False, True):
+            state = self.question()
+            state["pending_requests"][0]["blocking"] = blocking
+            with self.subTest(blocking=blocking):
+                self.assertEqual(gate.NativeAcceptance.interactive_request(state), ("a" * 32, "recorded-turn"))
+
+    def test_pending_question_still_rejects_missing_nonboolean_and_changed_identity(self):
+        for blocking in (None, "false", "true", 0, 1, [], {}):
+            state = self.question()
+            state["pending_requests"][0]["blocking"] = blocking
+            with self.subTest(blocking=blocking), self.assertRaises(gate.AcceptanceFailure):
+                gate.NativeAcceptance.interactive_request(state)
+        state = self.question()
+        del state["pending_requests"][0]["blocking"]
+        with self.assertRaises(gate.AcceptanceFailure):
+            gate.NativeAcceptance.interactive_request(state)
+        for field, value in (("id", "invalid"), ("turn_id", ""), ("turn_id", None)):
+            state = self.question()
+            state["pending_requests"][0][field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(gate.AcceptanceFailure):
+                gate.NativeAcceptance.interactive_request(state)
+        for field, value in (("id", "other"), ("text", "Different question"),
+                             ("options", ["Green", "Blue"]), ("multiple", True)):
+            state = self.question()
+            state["pending_requests"][0]["questions"][0][field] = value
+            with self.subTest(field=field), self.assertRaises(gate.AcceptanceFailure):
+                gate.NativeAcceptance.interactive_request(state)
+
+
 class OptionalRuntimeDiagnosticsTests(unittest.TestCase):
     def setUp(self):
         self.task_id = "a" * 32

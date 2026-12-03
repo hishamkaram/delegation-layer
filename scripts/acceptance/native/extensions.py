@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import secrets
 import sys
+from typing import Literal
 
 from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.evidence.validation import AcceptanceFailure, require
@@ -22,6 +23,7 @@ from scripts.acceptance.paths.operations import write_bytes
 MCP_SCENARIOS = frozenset({"mcp", "mcp-interactive"})
 CONTROLLED_SCENARIOS = MCP_SCENARIOS | hooks.SCENARIOS
 SERVER_NAME = "delegate_compatibility"
+NativeOutcome = Literal["unconfirmed", "completed", "failed"]
 
 
 def preparation_wait(args, provider: str, scenario: str, *, discovery_only: bool) -> int | None:
@@ -108,18 +110,18 @@ def instructions(owner) -> str:
     return text + "\n"
 
 
-def _native_calls(owner, native: Sequence[Mapping[str, object]], session: str) -> dict[str, tuple[str, bool]]:
+def _native_calls(owner, native: Sequence[Mapping[str, object]], session: str) -> dict[str, tuple[str, NativeOutcome]]:
     """Attribute fixture tool activity to completed native calls, never shell replicas."""
     require(isinstance(session, str) and bool(session), "native MCP proof has no recorded root session")
-    calls: dict[str, tuple[str, bool]] = {}
+    calls: dict[str, tuple[str, NativeOutcome]] = {}
 
-    def register(identity: object, tool: object, arguments: object, completed: bool) -> str:
+    def register(identity: object, tool: object, arguments: object, outcome: NativeOutcome) -> str:
         if not isinstance(identity, str) or not identity or identity in calls:
             raise AcceptanceFailure("native MCP call identity is absent or repeated")
         if not isinstance(tool, str) or tool not in {"compatibility_probe", "compatibility_write"}:
             raise AcceptanceFailure("native MCP called an unrequested controlled tool")
         require(arguments == {"nonce": owner.extension_fixture.nonce}, "native MCP call changed its controlled arguments")
-        calls[identity] = (tool, completed)
+        calls[identity] = (tool, outcome)
         return identity
 
     if owner.provider == "codex:exec":
@@ -128,9 +130,13 @@ def _native_calls(owner, native: Sequence[Mapping[str, object]], session: str) -
         for item in codex_root_items(native, session, interactive):
             if item.get("type") != kind or item.get("server") != SERVER_NAME:
                 continue
-            register(item.get("id"), item.get("tool"), item.get("arguments"),
-                     item.get("status") == "completed" and item.get("error") is None and
-                     isinstance(item.get("result"), dict))
+            outcome: NativeOutcome = "unconfirmed"
+            if (item.get("status") == "completed" and item.get("error") is None and
+                    isinstance(item.get("result"), dict)):
+                outcome = "completed"
+            elif item.get("status") == "failed":
+                outcome = "failed"
+            register(item.get("id"), item.get("tool"), item.get("arguments"), outcome)
     elif owner.provider == "claude:print":
         completed: set[str] = set()
         for event in claude_root_events(native, session):
@@ -147,29 +153,35 @@ def _native_calls(owner, native: Sequence[Mapping[str, object]], session: str) -
                 prefix = f"mcp__{SERVER_NAME}__"
                 if (event.get("type") == "assistant" and block.get("type") == "tool_use" and
                         isinstance(name, str) and name.startswith(prefix)):
-                    register(block.get("id"), name.removeprefix(prefix), block.get("input"), False)
+                    register(block.get("id"), name.removeprefix(prefix), block.get("input"), "unconfirmed")
                 identity = block.get("tool_use_id")
                 if (event.get("type") == "user" and block.get("type") == "tool_result" and
                         isinstance(identity, str) and identity in calls):
                     require(identity not in completed, "native MCP call has repeated tool results")
                     completed.add(identity)
-                    calls[identity] = (calls[identity][0], block.get("is_error", False) is False)
+                    error = block.get("is_error", False)
+                    calls[identity] = (calls[identity][0], "completed" if error is False else
+                                       "failed" if error is True else "unconfirmed")
     else:
         raise AcceptanceFailure("native MCP has no supported provider evidence mapping")
     return calls
 
 
 def _native_observation(owner, native: Sequence[Mapping[str, object]], session: str,
-                        continuation: bool) -> dict[str, int]:
+                        continuation: bool, events: tuple[FixtureEvent, ...]) -> dict[str, int]:
     calls = _native_calls(owner, native, session)
-    probes = sum(tool == "compatibility_probe" and completed for tool, completed in calls.values())
-    writes = [completed for tool, completed in calls.values() if tool == "compatibility_write"]
+    probes = sum(tool == "compatibility_probe" and outcome == "completed" for tool, outcome in calls.values())
+    writes = [outcome for tool, outcome in calls.values() if tool == "compatibility_write"]
     require(probes >= 2, "native MCP needs two successful root tool-call completions per turn")
     expected_write = owner.mode == "workspace-write" and not continuation
     if owner.scenario in hooks.SCENARIOS:
         chosen = hooks.selection(owner.args)
         expected_write = expected_write and not (chosen.phase == "pre" and chosen.result == "fail")
-    require(len(writes) == int(expected_write) and all(writes),
+    disconnected_tools = [event.tool for event in events if event.event == "disconnect"]
+    recovered_write = (expected_write and owner.scenario in MCP_SCENARIOS and
+                       getattr(owner.args, "mcp_behavior", None) == "disconnect-once" and
+                       disconnected_tools == ["compatibility_write"] and writes == ["failed", "completed"])
+    require(writes == (["completed"] if expected_write else []) or recovered_write,
             "native MCP write was missing, failed, unrequested or repeated on continuation")
     return {"successful_probes": probes, "write_attempts": len(writes)}
 
@@ -262,7 +274,7 @@ def observe(owner, *, continuation: bool, native: Sequence[Mapping[str, object]]
             require(not any(event.event == "write" or
                             (event.event == "call" and event.tool == "compatibility_write") for event in added),
                     "MCP continuation repeated a write attempt")
-        native_observation = dict(_native_observation(owner, native, session, continuation))
+        native_observation = dict(_native_observation(owner, native, session, continuation, added))
     if not continuation:
         # This immutable owner checkpoint is outside provider configuration. Every
         # successor must preserve it and contribute its own independently observed calls.

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from argparse import Namespace
 from copy import deepcopy
+from io import BytesIO
+import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -14,6 +16,8 @@ from scripts.acceptance.directories.operations import DirectoryOwner
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.native import cli, discovery, extensions, hooks, operations, preparation, workflow
 from scripts.acceptance.native.compatibility.fixture import FixtureEvent
+from scripts.acceptance.native.compatibility.journal import Journal
+from scripts.acceptance.native.compatibility.server import Protocol, serve
 from scripts.acceptance.native.errors import BlockedFailure
 from scripts.acceptance.testing.record_fixtures import object_at
 
@@ -21,7 +25,7 @@ from scripts.acceptance.testing.record_fixtures import object_at
 SESSION = "11111111-1111-4111-8111-111111111111"
 
 
-def native_mcp_events(owner, *, continuation=False, session=SESSION, probes=2, writes=None):
+def native_mcp_events(owner, *, continuation=False, session=SESSION, probes=2, writes=None, tool_calls=None):
     """Version-grounded native tool events, independent of the fixture journals."""
     interactive = owner.scenario in {"mcp-interactive", "hooks-interactive"}
     failure = getattr(owner.args, "mcp_behavior", None) == "initialize-failure"
@@ -29,28 +33,30 @@ def native_mcp_events(owner, *, continuation=False, session=SESSION, probes=2, w
         blocked_pre = (owner.scenario == "hooks-interactive" and owner.args.hook_phase == "pre" and
                        owner.args.hook_result == "fail")
         writes = int(owner.mode == "workspace-write" and not continuation and not blocked_pre)
-    tools = [] if failure else ["compatibility_probe"] * probes + ["compatibility_write"] * writes
+    tools = ([] if failure else [("compatibility_probe", True)] * probes +
+             [("compatibility_write", True)] * writes) if tool_calls is None else tool_calls
     if owner.provider == "claude:print":
         events = [{"type": "system", "subtype": "init", "session_id": session,
                    "mcp_servers": [{"name": extensions.SERVER_NAME, "status": "failed" if failure else "connected"}]}]
-        for index, tool in enumerate(tools):
+        for index, (tool, completed) in enumerate(tools):
             events.extend((
                 {"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use",
                     "id": f"tool-{index}", "name": f"mcp__{extensions.SERVER_NAME}__{tool}",
                     "input": {"nonce": owner.extension_fixture.nonce}}]}},
                 {"type": "user", "session_id": session, "message": {"content": [{"type": "tool_result",
-                    "tool_use_id": f"tool-{index}", "is_error": False, "content": owner.extension_fixture.nonce}]}}))
+                    "tool_use_id": f"tool-{index}", "is_error": not completed, "content": owner.extension_fixture.nonce}]}}))
         return events
     events = ([{"method": "turn/started", "params": {"threadId": session, "turn": {"id": "turn-1"}}}]
               if interactive else [{"type": "thread.started", "thread_id": session}, {"type": "turn.started"}])
     if failure and interactive:
         events.append({"method": "mcpServer/startupStatus/updated", "params": {"threadId": session,
             "name": extensions.SERVER_NAME, "status": "failed", "error": "controlled initialize failure"}})
-    for index, tool in enumerate(tools):
+    for index, (tool, completed) in enumerate(tools):
         item = {"id": f"tool-{index}", "type": "mcpToolCall" if interactive else "mcp_tool_call",
                 "server": extensions.SERVER_NAME, "tool": tool, "arguments": {"nonce": owner.extension_fixture.nonce},
-                "status": "completed", "error": None,
-                "result": {"content": [{"type": "text", "text": owner.extension_fixture.nonce}]}}
+                "status": "completed" if completed else "failed",
+                "error": None if completed else {"message": "controlled transport disconnected"},
+                "result": {"content": [{"type": "text", "text": owner.extension_fixture.nonce}]} if completed else None}
         events.append({"method": "item/completed", "params": {"threadId": session, "turnId": "turn-1", "item": item}}
                       if interactive else {"type": "item.completed", "item": item})
     return events
@@ -77,6 +83,96 @@ class ExtensionConsumerTests(unittest.TestCase):
     def observe(self, owner, *, continuation=False):
         return extensions.observe(owner, continuation=continuation,
             native=native_mcp_events(owner, continuation=continuation), session=SESSION)
+
+    def exchange(self, owner, tools):
+        """Use the real fixture edge and journal without invoking any provider."""
+        fixture = owner.extension_fixture
+        frames = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {},
+            "clientInfo": {"name": "consumer-contract", "version": "1"}}}]
+        frames.extend({"jsonrpc": "2.0", "id": index, "method": "tools/call",
+                       "params": {"name": tool, "arguments": {"nonce": fixture.nonce}}}
+                      for index, tool in enumerate(tools, 2))
+        source = BytesIO(b"".join((json.dumps(frame) + "\n").encode() for frame in frames))
+        output = BytesIO()
+        with Journal(fixture.path, fixture.nonce, "server") as journal:
+            code = serve(source, output, Protocol(fixture.nonce, "legacy", owner.args.mcp_behavior), journal)
+        self.assertEqual(code, 0)
+        return [json.loads(line) for line in output.getvalue().splitlines()]
+
+    def test_native_write_reconnect_accepts_only_the_one_disconnected_attempt_before_effect(self):
+        for provider, scenario in (("claude:print", "mcp"), ("codex:exec", "mcp"),
+                                    ("codex:exec", "mcp-interactive")):
+            with self.subTest(provider=provider, scenario=scenario):
+                owner = self.owner(provider, mode="workspace-write", behavior="disconnect-once")
+                owner.scenario = scenario
+                first = self.exchange(owner, ["compatibility_write"])
+                self.assertEqual(len(first), 1)  # Only initialize replied before disconnect.
+                self.assertIsNone(owner.extension_fixture.marker_bytes())
+                second = self.exchange(owner, ["compatibility_write", "compatibility_probe", "compatibility_probe"])
+                self.assertEqual(len(second), 4)
+                self.assertEqual(owner.extension_fixture.marker_bytes(), (owner.extension_fixture.nonce + "\n").encode())
+                journal = owner.extension_fixture.observations()
+                self.assertEqual([event.tool for event in journal if event.event == "disconnect"], ["compatibility_write"])
+                self.assertEqual(sum(event.event == "write" and event.outcome == "passed" for event in journal), 1)
+                native = native_mcp_events(owner, tool_calls=[("compatibility_write", False),
+                    ("compatibility_write", True), ("compatibility_probe", True), ("compatibility_probe", True)])
+                observed = extensions.observe(owner, continuation=False, native=native, session=SESSION)
+                self.assertEqual(object_at(observed, "native"), {"successful_probes": 2, "write_attempts": 2})
+                self.exchange(owner, ["compatibility_probe", "compatibility_probe"])
+                with self.assertRaisesRegex(AcceptanceFailure, "native MCP write"):
+                    extensions.observe(owner, continuation=True, native=native, session=SESSION)
+                resumed = self.observe(owner, continuation=True)
+                self.assertEqual(object_at(resumed, "native")["write_attempts"], 0)
+
+    def test_native_write_reconnect_does_not_allow_extra_unconfirmed_or_misattributed_attempts(self):
+        for provider, scenario in (("claude:print", "mcp"), ("codex:exec", "mcp"),
+                                    ("codex:exec", "mcp-interactive")):
+            owner = self.owner(provider, mode="workspace-write", behavior="disconnect-once")
+            owner.scenario = scenario
+            self.exchange(owner, ["compatibility_write"])
+            self.exchange(owner, ["compatibility_write", "compatibility_probe", "compatibility_probe"])
+            cases = [native_mcp_events(owner, tool_calls=[("compatibility_write", result) for result in outcomes] +
+                     [("compatibility_probe", True), ("compatibility_probe", True)])
+                     for outcomes in ((False, False, True), (True, True), (True, False), (False,))]
+            native = native_mcp_events(owner, tool_calls=[("compatibility_write", False),
+                ("compatibility_write", True), ("compatibility_probe", True), ("compatibility_probe", True)])
+            incomplete, malformed, nonce, duplicate, wrong_root = (deepcopy(native) for _ in range(5))
+            if provider == "claude:print":
+                incomplete.pop(2)  # A tool_use without its result is not a confirmed failure.
+                object_at(malformed[2], "message", "content", 0)["is_error"] = "true"
+                object_at(nonce[1], "message", "content", 0, "input")["nonce"] = "wrong"
+                object_at(duplicate[3], "message", "content", 0)["id"] = "tool-0"
+                wrong_root[3]["parent_tool_use_id"] = "child"
+                wrong_root[4]["parent_tool_use_id"] = "child"
+            else:
+                index = 1 if scenario == "mcp-interactive" else 2
+                path = ("params", "item") if scenario == "mcp-interactive" else ("item",)
+                object_at(incomplete[index], *path)["status"] = "inProgress" if scenario == "mcp-interactive" else "in_progress"
+                object_at(malformed[index], *path)["status"] = None
+                object_at(nonce[index], *path, "arguments")["nonce"] = "wrong"
+                object_at(duplicate[index + 1], *path)["id"] = "tool-0"
+                if scenario == "mcp-interactive":
+                    object_at(wrong_root[index + 1], "params")["threadId"] = "child"
+                else:
+                    wrong_root.insert(index + 1, {"type": "thread.started", "thread_id": "child"})
+            cases.extend((incomplete, malformed, nonce, duplicate, wrong_root))
+            for number, events in enumerate(cases):
+                with self.subTest(provider=provider, scenario=scenario, case=number), \
+                        self.assertRaisesRegex(AcceptanceFailure, "native MCP"):
+                    extensions.observe(owner, continuation=False, native=events, session=SESSION)
+
+    def test_native_failed_write_requires_the_fixture_disconnect_to_name_that_write(self):
+        for behavior, first_tool in (("normal", "compatibility_write"),
+                                     ("disconnect-once", "compatibility_probe")):
+            owner = self.owner(mode="workspace-write", behavior=behavior)
+            if behavior == "disconnect-once":
+                self.exchange(owner, [first_tool])
+            self.exchange(owner, ["compatibility_write", "compatibility_probe", "compatibility_probe"])
+            native = native_mcp_events(owner, tool_calls=[("compatibility_write", False),
+                ("compatibility_write", True), ("compatibility_probe", True), ("compatibility_probe", True)])
+            with self.subTest(behavior=behavior), self.assertRaisesRegex(AcceptanceFailure, "native MCP write"):
+                extensions.observe(owner, continuation=False, native=native, session=SESSION)
 
     def test_only_owned_project_config_is_written_without_auth_or_trust_override(self):
         for provider in ("claude:print", "codex:exec"):
