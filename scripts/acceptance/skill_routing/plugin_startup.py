@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import selectors
+from socketserver import TCPServer
 import sys
 import time
 import uuid
@@ -30,6 +31,18 @@ MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
 MAX_FETCHES = 4
 MAX_FETCH_RECORD_BYTES = 32768
 ORIGIN_FILENAME = ".delegate-first-fetch-origin"
+
+
+class _LoopbackHTTPServer(HTTPServer):
+    """Keep numeric loopback binding independent of host-name resolution."""
+
+    def server_bind(self) -> None:
+        TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        if not isinstance(host, str):
+            raise TypeError("loopback server returned a non-text bound address")
+        self.server_name = host
+        self.server_port = port
 
 
 def origin_bytes(origin: str) -> bytes:
@@ -109,6 +122,7 @@ def start(owner, directory: Path, plugin: Path, *, lease_seconds: int) -> FetchF
     reader, writer = os.pipe()
     process = None
     fixture = None
+    startup_error: BaseException | None = None
     try:
         process = owner.processes.start(
             "plugin-fetch-server",
@@ -133,12 +147,20 @@ def start(owner, directory: Path, plugin: Path, *, lease_seconds: int) -> FetchF
             raise ValueError("first-fetch server returned an invalid owned URL")
         fixture = FetchFixture(process, writer, directory, url, archive, origin)
         return fixture
+    except BaseException as error:
+        startup_error = error
+        raise
     finally:
         os.close(reader)
         if fixture is None:
             os.close(writer)
             if process is not None:
-                process.wait(timeout=10)
+                try:
+                    process.wait(timeout=10)
+                except BaseException as cleanup_error:
+                    if startup_error is None:
+                        raise
+                    startup_error.add_note("first-fetch helper cleanup remains unresolved: " + str(cleanup_error))
 
 
 def read_fetch_record(record: Path) -> bytes:
@@ -212,7 +234,7 @@ def serve(archive: Path, directory: Path, nonce: str, lease_seconds: int) -> int
             # Requests contain no credentials, and unrelated HTTP detail is not evidence.
             return
 
-    with HTTPServer(("127.0.0.1", 0), Handler) as server, selectors.DefaultSelector() as selector:
+    with _LoopbackHTTPServer(("127.0.0.1", 0), Handler) as server, selectors.DefaultSelector() as selector:
         url = f"http://127.0.0.1:{server.server_port}" + path
         _write_json(directory / "ready.json", {"url": url})
         selector.register(server, selectors.EVENT_READ)
