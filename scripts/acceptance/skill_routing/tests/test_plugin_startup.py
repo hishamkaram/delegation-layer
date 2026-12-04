@@ -4,7 +4,9 @@ import base64
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import shutil
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -184,8 +186,45 @@ class FetchFixtureTests(unittest.TestCase):
                 plugin_startup.read_fetch_record(path)
 
 
+def native_builtin_inventory():
+    """Public native 2.1.335 fields observed in the fresh unauthenticated inventory."""
+    return [
+        {"id": "cc-plugin-agents-md@builtin", "version": "unknown", "scope": "user", "enabled": True,
+         "hasUserConfig": True, "displayName": "AGENTS.md", "summary": "AGENTS.md as project instructions",
+         "category": "model-input", "defaultEnabled": True},
+        {"id": "cc-plugin-plugin-authoring@builtin", "version": "unknown", "scope": "user", "enabled": True,
+         "displayName": "Plugin authoring", "summary": "How to write and debug plugins",
+         "category": "skills-and-agents", "defaultEnabled": True},
+        {"id": "cc-plugin-privacy@builtin", "version": "unknown", "scope": "user", "enabled": True,
+         "hasUserConfig": True, "displayName": "Privacy", "summary": "Blocks your email as a client ID",
+         "category": "security", "defaultEnabled": True},
+        {"id": "cc-plugin-telemetry@builtin", "version": "unknown", "scope": "user", "enabled": True,
+         "displayName": "Plugin telemetry", "summary": "Lets plugins log analytics events",
+         "category": "background", "defaultEnabled": True},
+        {"id": "cc-plugin-verbs@builtin", "version": "unknown", "scope": "user", "enabled": True,
+         "displayName": "Spinner verbs", "summary": "The words beside the spinner",
+         "category": "interface", "defaultEnabled": True},
+    ]
+
+
 class FirstFetchPreflightTests(unittest.TestCase):
-    def test_native_plugin_inventory_is_model_free_and_must_be_empty(self):
+    def test_native_five_and_six_builtin_baselines_are_accepted_and_recorded(self):
+        five = native_builtin_inventory()
+        six = five + [{"id": "cc-plugin-you-should-know@builtin", "version": "unknown",
+                       "scope": "user", "enabled": True}]
+        for value in (five, six):
+            with self.subTest(count=len(value)), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                inventory, help_path = root / "inventory.json", root / "help.txt"
+                inventory.write_text(json.dumps(value))
+                help_path.write_text("List installed plugins. --json Output as JSON")
+                owner = SimpleNamespace(capture=lambda name, argv:
+                    help_path if name == "prepared-plugin-list-help" else inventory)
+                observed = candidate.prepare_first_fetch(owner, "/installed/claude")
+                self.assertEqual(observed["first_fetch_inventory_sha256"], hashlib.sha256(inventory.read_bytes()).hexdigest())
+                self.assertEqual(observed["first_fetch_builtin_ids"], sorted(item["id"] for item in value))
+
+    def test_empty_native_plugin_inventory_is_model_free_and_remains_supported(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             calls = []
@@ -201,6 +240,7 @@ class FirstFetchPreflightTests(unittest.TestCase):
             owner = SimpleNamespace(capture=capture)
             self.assertEqual(candidate.prepare_first_fetch(owner, "/installed/claude"), {
                 "first_fetch_inventory_sha256": hashlib.sha256(b"[]\n").hexdigest(),
+                "first_fetch_builtin_ids": [],
             })
             self.assertEqual(calls, [
                 ("prepared-plugin-list-help", ["/installed/claude", "plugin", "list", "--help"]),
@@ -217,6 +257,47 @@ class FirstFetchPreflightTests(unittest.TestCase):
                 candidate.prepare_first_fetch(owner, "/installed/claude")
             self.assertEqual(len(calls), 1)
 
+    def test_inventory_accepts_native_choices_without_catalogue_or_enablement_pins(self):
+        value = [{"id": "Future-native.feature@builtin", "scope": "native-scope", "version": "next",
+                  "enabled": False, "defaultEnabled": False, "extraNativeMetadata": {"available": True}}]
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "inventory.json"
+            path.write_text(json.dumps(value))
+            baseline = candidate.require_native_plugin_baseline(path)
+            self.assertEqual(baseline.builtin_ids, ("Future-native.feature@builtin",))
+            self.assertEqual(baseline.sha256, hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_inventory_rejects_external_ambiguous_malformed_and_duplicate_records(self):
+        builtin = {"id": "native@builtin", "scope": "user", "version": "unknown", "enabled": True}
+        cases = [None, {}, ["native@builtin"], [builtin, builtin]]
+        for identity in ("private@market", "private@claude-plugins-official", "native@inline",
+                         "native@skills-dir", "native@synced", "a@b@builtin", "@builtin", "x@@builtin",
+                         "x@builtin.extra", "x@BUILTIN", "../native@builtin", "native@builtin\n"):
+            cases.append([{**builtin, "id": identity, "defaultEnabled": True}])
+        for field in ("id", "scope", "version", "enabled"):
+            cases.extend(([{key: item for key, item in builtin.items() if key != field}],
+                          [{**builtin, field: None}], [{**builtin, field: 1}]))
+        cases.extend(([{**builtin, "installPath": "/private/installed"}],
+                      [{**builtin, "installPath": None}], [{**builtin, "mcpServers": {}}]))
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "inventory.json"
+            for value in cases:
+                path.write_text(json.dumps(value))
+                with self.subTest(value=value), self.assertRaises(candidate.FirstFetchProfileUnverified) as failure:
+                    candidate.require_native_plugin_baseline(path)
+                self.assertNotIn("private", str(failure.exception))
+
+    def test_inventory_rejects_duplicate_json_fields_before_provenance_classification(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "inventory.json"
+            for data in (
+                '[{"id":"private@market","id":"native@builtin","version":"unknown","scope":"user","enabled":true}]',
+                '[{"id":"native@builtin","version":"unknown","scope":"user","enabled":false,"enabled":true}]',
+            ):
+                path.write_text(data)
+                with self.subTest(data=data), self.assertRaises(candidate.FirstFetchProfileUnverified):
+                    candidate.require_native_plugin_baseline(path)
+
     def test_inventory_rejects_malformed_oversized_symlink_and_nonregular_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -224,17 +305,17 @@ class FirstFetchPreflightTests(unittest.TestCase):
             for data in (b"not json", b"[]" + b" " * candidate.MAX_PLUGIN_INVENTORY_BYTES):
                 inventory.write_bytes(data)
                 with self.subTest(data_length=len(data)), self.assertRaises(candidate.FirstFetchProfileUnverified):
-                    candidate.require_empty_plugin_inventory(inventory)
+                    candidate.require_native_plugin_baseline(inventory)
             inventory.unlink()
             target = root / "target.json"
             target.write_text("[]")
             inventory.symlink_to(target)
             with self.assertRaises(candidate.FirstFetchProfileUnverified):
-                candidate.require_empty_plugin_inventory(inventory)
+                candidate.require_native_plugin_baseline(inventory)
             inventory.unlink()
             inventory.mkdir()
             with self.assertRaises(candidate.FirstFetchProfileUnverified):
-                candidate.require_empty_plugin_inventory(inventory)
+                candidate.require_native_plugin_baseline(inventory)
 
     def test_unknown_profile_blocks_before_url_fixture_candidate_preparation_or_model_start(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -285,6 +366,295 @@ class FirstFetchPreflightTests(unittest.TestCase):
             self.assertEqual(target.read_text(), "unrelated data")
 
 
+class FirstFetchLiveObservationTests(unittest.TestCase):
+    def setUp(self):
+        fixture = FirstFetchObservationTests("test_historical_empty_inventory_receipt_replays_without_a_new_observation_field")
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.fixture = fixture
+        self.scratch = fixture.root / "fresh-scratch"
+        self.scratch.mkdir()
+        self.observer = candidate.FirstFetchObserver(fixture.transcript, self.scratch, fixture.source, fixture.controls)
+        plugin = self.scratch / "native-plugin"
+        fixture.plugin.rename(plugin)
+        fixture.plugin = plugin
+        fixture.skill = plugin / "skills/agent-integration/SKILL.md"
+        fixture.marker = plugin / plugin_startup.ORIGIN_FILENAME
+        self.emit(fixture.loaded_events())
+
+    def emit(self, events, tail=b""):
+        self.fixture.transcript.write_bytes(b"".join((json.dumps(event) + "\n").encode() for event in events) + tail)
+
+    def verify(self, *, snapshot=None):
+        fixture = self.fixture
+        return candidate.verify_first_fetch(fixture.controls, fixture.transcript, source_skill=fixture.source,
+            fetch=fixture.fetch, inventory=fixture.inventory, require_read=True, expected_state="loaded",
+            snapshot=snapshot, observer=self.observer)
+
+    def capture(self):
+        self.observer.sample()
+        self.observer.sample()
+
+    def test_actual_native_files_can_vanish_after_stable_capture_without_weakening_final_proof(self):
+        self.observer.sample()
+        with self.assertRaises(candidate.FirstFetchObservationUnverified):
+            self.verify()
+        self.observer.sample()
+        shutil.rmtree(self.fixture.plugin)
+        # The old post-exit path really fails for this same filesystem/input state.
+        with self.assertRaisesRegex(ValueError, "origin is unverified"):
+            self.fixture.observe(self.fixture.loaded_events())
+        snapshot = self.fixture.root / "first-fetch.json"
+        observed = self.verify(snapshot=snapshot)
+        self.assertTrue(observed["native_fetched_origin_verified"])
+        self.assertTrue(observed["candidate_read"])
+        self.assertEqual(self.fixture.replay(snapshot), observed)
+
+    def test_two_samples_require_identical_bytes_file_identity_and_mtime(self):
+        self.observer.sample()
+        before = self.fixture.skill.stat()
+        os.utime(self.fixture.skill, ns=(before.st_atime_ns, before.st_mtime_ns + 1))
+        self.observer.sample()
+        self.assertEqual(self.observer.observation.state, "pending")
+        with self.assertRaises(candidate.FirstFetchObservationUnverified):
+            self.verify()
+        self.observer.sample()
+        self.assertTrue(self.verify()["native_fetched_origin_verified"])
+
+    def test_equal_metadata_cannot_hide_replaced_inode_or_changed_bytes(self):
+        for change in ("inode", "bytes"):
+            helper = FirstFetchLiveObservationTests("test_missing_window_and_vanishing_unstable_files_are_never_reconstructed")
+            helper.setUp()
+            try:
+                fixture = helper.fixture
+                helper.observer.sample()
+                original = fixture.skill.stat()
+                if change == "inode":
+                    replacement = fixture.skill.with_name("replacement.md")
+                    replacement.write_bytes(fixture.source.read_bytes())
+                    os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+                    replacement.replace(fixture.skill)
+                    self.assertNotEqual(fixture.skill.stat().st_ino, original.st_ino)
+                else:
+                    fixture.skill.write_bytes(b"!" + fixture.source.read_bytes()[1:])
+                    os.utime(fixture.skill, ns=(original.st_atime_ns, original.st_mtime_ns))
+                    self.assertEqual(fixture.skill.stat().st_ino, original.st_ino)
+                helper.observer.sample()
+                with self.subTest(change=change):
+                    self.assertEqual(helper.observer.observation.state, "pending")
+                    with self.assertRaises(candidate.FirstFetchObservationUnverified):
+                        helper.verify()
+            finally:
+                helper.doCleanups()
+
+    def test_fresh_scratch_and_source_bounds_are_checked_before_enqueue(self):
+        dirty = self.fixture.root / "nonempty-scratch"
+        dirty.mkdir()
+        existing = dirty / "existing.txt"
+        existing.write_text("preserve")
+        with self.assertRaises(candidate.FirstFetchObservationUnverified) as failure:
+            candidate.FirstFetchObserver(self.fixture.transcript, dirty, self.fixture.source, self.fixture.controls)
+        self.assertEqual(failure.exception.reason, "launch_scratch_unverified")
+        self.assertEqual(existing.read_text(), "preserve")
+        empty = self.fixture.root / "empty-scratch"
+        empty.mkdir()
+        with self.fixture.source.open("r+b") as stream:
+            stream.truncate(plugin_startup.MAX_ARCHIVE_BYTES + 1)
+        with self.assertRaises(candidate.FirstFetchObservationUnverified) as failure:
+            candidate.FirstFetchObserver(self.fixture.transcript, empty, self.fixture.source, self.fixture.controls)
+        self.assertEqual(failure.exception.reason, "source_changed")
+
+    def test_loaded_final_files_cannot_substitute_for_a_missed_measurement_window(self):
+        with self.assertRaises(candidate.FirstFetchObservationUnverified) as failure:
+            self.verify()
+        self.assertEqual(failure.exception.reason, "window_unobserved")
+
+    def test_missing_window_and_vanishing_unstable_files_are_never_reconstructed(self):
+        self.observer.sample()
+        shutil.rmtree(self.fixture.plugin)
+        self.observer.sample()
+        self.assertEqual(self.observer.observation.state, "invalid")
+        with self.assertRaises(candidate.FirstFetchObservationUnverified) as failure:
+            self.verify()
+        self.assertEqual(failure.exception.reason, "window_unobserved")
+
+    def test_missing_marker_with_present_or_unsafe_root_is_invalid_evidence(self):
+        self.fixture.marker.unlink()
+        self.observer.sample()
+        with self.assertRaises(candidate.FirstFetchObservationUnverified) as failure:
+            self.verify()
+        self.assertEqual(failure.exception.reason, "native_evidence_invalid")
+        helper = FirstFetchLiveObservationTests("test_missing_window_and_vanishing_unstable_files_are_never_reconstructed")
+        helper.setUp()
+        try:
+            shutil.rmtree(helper.fixture.plugin)
+            helper.fixture.plugin.symlink_to(helper.fixture.root / "absent-target", target_is_directory=True)
+            helper.observer.sample()
+            self.assertEqual(helper.observer.observation.reason, "native_evidence_invalid")
+        finally:
+            helper.doCleanups()
+
+        helper = FirstFetchLiveObservationTests("test_missing_window_and_vanishing_unstable_files_are_never_reconstructed")
+        helper.setUp()
+        try:
+            helper.fixture.marker.unlink()
+            original_lstat = Path.lstat
+
+            def unavailable_root_metadata(path):
+                if path == helper.fixture.plugin:
+                    raise PermissionError("controlled unreadable root metadata")
+                return original_lstat(path)
+
+            with mock.patch.object(Path, "lstat", unavailable_root_metadata):
+                helper.observer.sample()
+            self.assertEqual(helper.observer.observation.reason, "native_evidence_invalid")
+        finally:
+            helper.doCleanups()
+
+    def test_missing_or_unreadable_launch_scratch_is_not_a_missing_executable(self):
+        absent = self.fixture.root / "absent-scratch"
+        with self.assertRaises(candidate.FirstFetchObservationUnverified) as failure:
+            candidate.FirstFetchObserver(self.fixture.transcript, absent, self.fixture.source, self.fixture.controls)
+        self.assertEqual(failure.exception.reason, "launch_scratch_unverified")
+
+        empty = self.fixture.root / "unreadable-scratch"
+        empty.mkdir()
+        with mock.patch.object(Path, "iterdir", side_effect=PermissionError("controlled unreadable scratch")), \
+                self.assertRaises(candidate.FirstFetchObservationUnverified) as failure:
+            candidate.FirstFetchObserver(self.fixture.transcript, empty, self.fixture.source, self.fixture.controls)
+        self.assertEqual(failure.exception.reason, "launch_scratch_unverified")
+
+    def test_missing_prepared_source_is_reported_before_enqueue(self):
+        empty = self.fixture.root / "fresh-enqueue-scratch"
+        empty.mkdir()
+        self.fixture.source.unlink()
+        with self.assertRaises(candidate.FirstFetchObservationUnverified) as failure:
+            candidate.FirstFetchObserver(self.fixture.transcript, empty, self.fixture.source, self.fixture.controls)
+        self.assertEqual(failure.exception.reason, "source_changed")
+
+    def test_existing_execute_poll_captures_before_done_removes_the_native_files(self):
+        owner = object.__new__(cli.AttemptSupervisor)
+        owner.run = self.fixture.root
+        queued = self.fixture.root / "queued"
+        queued.mkdir()
+        (queued / "stdout").write_text("7")
+        owner.control = mock.Mock(return_value=SimpleNamespace(directory=queued))
+        polls = 0
+
+        def task_status():
+            nonlocal polls
+            polls += 1
+            if polls == 3:
+                shutil.rmtree(self.fixture.plugin)
+                return {"Done": {"result": "Success"}}
+            return "Running"
+
+        owner.task_status = mock.Mock(side_effect=task_status)
+        with mock.patch.object(cli.time, "sleep"):
+            result = owner.execute(["/installed/claude"], "controlled prompt", 10, on_progress=self.observer.sample)
+        self.assertEqual(polls, 3)
+        self.assertEqual(result, {"result": "Success"})
+        self.assertFalse(self.fixture.plugin.exists())
+        self.assertTrue(self.verify()["native_fetched_origin_verified"])
+
+    def test_source_change_or_unsafe_outside_and_oversized_native_files_are_recorded(self):
+        for unsafe in ("outside", "parent-symlink", "leaf-symlink", "directory", "oversized", "source"):
+            helper = FirstFetchLiveObservationTests("test_missing_window_and_vanishing_unstable_files_are_never_reconstructed")
+            helper.setUp()
+            try:
+                fixture = helper.fixture
+                if unsafe in {"outside", "parent-symlink"}:
+                    outside = fixture.root / "outside-plugin"
+                    fixture.plugin.rename(outside)
+                    if unsafe == "outside":
+                        fixture.plugin = outside
+                        helper.emit(fixture.loaded_events())
+                    else:
+                        fixture.plugin.symlink_to(outside, target_is_directory=True)
+                elif unsafe == "leaf-symlink":
+                    fixture.skill.unlink()
+                    fixture.skill.symlink_to(fixture.source)
+                elif unsafe == "directory":
+                    fixture.marker.unlink()
+                    fixture.marker.mkdir()
+                elif unsafe == "oversized":
+                    fixture.skill.write_bytes(fixture.source.read_bytes() + b"x")
+                else:
+                    fixture.source.write_bytes(b"changed reviewed source")
+                with self.subTest(unsafe=unsafe):
+                    helper.capture()
+                    self.assertEqual(helper.observer.observation.state, "invalid")
+                    if unsafe == "source":
+                        with self.assertRaises(candidate.FirstFetchObservationUnverified) as failure:
+                            helper.verify()
+                        self.assertEqual(failure.exception.reason, "source_changed")
+                    else:
+                        with self.assertRaises(candidate.FirstFetchObservationUnverified):
+                            helper.verify()
+            finally:
+                helper.doCleanups()
+
+    def test_partial_tail_is_pending_but_malformed_completed_records_and_bounds_are_invalid(self):
+        first = self.fixture.events(loaded=True)[0]
+        self.fixture.transcript.write_bytes(json.dumps(first).encode())
+        self.capture()
+        self.assertEqual(self.observer.observation.state, "pending")
+        self.assertIsNone(self.observer.observation.sample)
+        self.emit([first], b'{"type":')
+        self.capture()
+        self.assertEqual(self.observer.observation.state, "captured")
+        self.emit(self.fixture.loaded_events())
+        self.assertTrue(self.verify()["candidate_read"])
+        for malformed in (b'{"broken":}\n', b"x" * (candidate.MAX_FIRST_FETCH_PROGRESS_BYTES + 1)):
+            fresh = self.fixture.root / ("empty-" + str(len(malformed)))
+            fresh.mkdir()
+            observer = candidate.FirstFetchObserver(self.fixture.transcript, fresh, self.fixture.source,
+                                                    self.fixture.controls)
+            self.fixture.transcript.write_bytes(malformed)
+            observer.sample()
+            self.assertEqual(observer.observation.state, "invalid")
+
+    def test_ambiguous_or_replaced_initialization_and_terminal_prefix_are_invalid(self):
+        initial = self.fixture.loaded_events()
+        self.observer.sample()
+        changed = json.loads(json.dumps(initial))
+        changed[0]["session_id"] = "different-root"
+        self.emit(changed)
+        self.observer.sample()
+        self.assertEqual(self.observer.observation.state, "invalid")
+        fresh = self.fixture.root / "another-empty"
+        fresh.mkdir()
+        observer = candidate.FirstFetchObserver(self.fixture.transcript, fresh, self.fixture.source, self.fixture.controls)
+        self.emit(initial + [initial[0]])
+        observer.sample()
+        self.assertEqual(observer.observation.state, "invalid")
+    def test_terminal_prefix_cannot_be_replaced_even_when_identity_values_match(self):
+        self.capture()
+        self.fixture.transcript.write_bytes(b"\n" + self.fixture.transcript.read_bytes())
+        with self.assertRaises(candidate.FirstFetchObservationUnverified):
+            self.verify()
+
+    def test_stable_capture_does_not_replace_the_fresh_origin_check(self):
+        self.fixture.marker.write_bytes(plugin_startup.origin_bytes("d" * 32))
+        self.capture()
+        with self.assertRaisesRegex(ValueError, "origin does not match"):
+            self.verify()
+
+    def test_stable_capture_does_not_replace_exact_skill_bytes(self):
+        self.fixture.skill.write_bytes(b"different actual native bytes")
+        self.capture()
+        with self.assertRaisesRegex(ValueError, "match current source"):
+            self.verify()
+
+    def test_stable_capture_does_not_replace_hook_or_full_read_checks(self):
+        self.capture()
+        for events, error in ((self.fixture.events(loaded=True), "routing hook"),
+                              (self.fixture.loaded_events()[:2], "successful candidate skill read")):
+            self.emit(events)
+            with self.assertRaisesRegex(ValueError, error):
+                self.verify()
+
+
 class FirstFetchObservationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -298,8 +668,9 @@ class FirstFetchObservationTests(unittest.TestCase):
         self.skill.parent.mkdir(parents=True)
         self.skill.write_bytes(self.source.read_bytes())
         self.transcript = self.root / "stdout.txt"
-        self.controls = {"selection": "invocation-plugin-url", "candidate_skill": str(self.source),
-                         "skill_sha256": hashlib.sha256(self.source.read_bytes()).hexdigest()}
+        self.controls: dict[str, object] = {
+            "selection": "invocation-plugin-url", "candidate_skill": str(self.source),
+            "skill_sha256": hashlib.sha256(self.source.read_bytes()).hexdigest()}
         self.fetch = {"status": "served", "request_count": 1, "length": 12, "sha256": "a" * 64}
         self.inventory = self.root / "plugin-inventory.json"
         self.inventory.write_text("[]\n")
@@ -406,6 +777,40 @@ class FirstFetchObservationTests(unittest.TestCase):
         self.assertTrue(observed["native_context_verified"])
         self.assertFalse(observed["candidate_read"])
         self.assertFalse(observed["read_required"])
+
+    def test_builtin_baseline_is_recorded_and_rederived_for_observation_and_replay(self):
+        value = native_builtin_inventory()
+        self.inventory.write_text(json.dumps(value))
+        expected = sorted(item["id"] for item in value)
+        self.controls.update(first_fetch_inventory_sha256=hashlib.sha256(self.inventory.read_bytes()).hexdigest(),
+                             first_fetch_builtin_ids=expected)
+        deferred = self.observe(self.events(loaded=False), expected_state="not-loaded")
+        self.assertEqual(deferred["native_builtin_ids"], expected)
+        self.assertFalse(deferred["native_context_verified"])
+        snapshot = self.root / "first-fetch.json"
+        observed = self.observe(self.loaded_events(), snapshot=snapshot)
+        self.assertEqual(observed["native_builtin_ids"], expected)
+        self.assertEqual(self.replay(snapshot), observed)
+        for identities in (None, [], list(reversed(expected)), expected + ["extra@builtin"]):
+            self.controls["first_fetch_builtin_ids"] = identities
+            with self.subTest(identities=identities), self.assertRaisesRegex(ValueError, "built-in inventory evidence"):
+                self.replay(snapshot)
+        self.controls.pop("first_fetch_builtin_ids")
+        with self.assertRaisesRegex(ValueError, "built-in inventory evidence"):
+            self.replay(snapshot)
+        self.controls["first_fetch_builtin_ids"] = expected
+        self.inventory.write_text(self.inventory.read_text() + "\n")
+        with self.assertRaisesRegex(ValueError, "native plugin inventory evidence changed"):
+            self.replay(snapshot)
+
+    def test_historical_empty_inventory_receipt_replays_without_a_new_observation_field(self):
+        self.assertNotIn("first_fetch_builtin_ids", self.controls)
+        snapshot = self.root / "first-fetch.json"
+        observed = self.observe(self.loaded_events(), snapshot=snapshot)
+        self.assertNotIn("native_builtin_ids", observed)
+        self.assertEqual(self.replay(snapshot), observed)
+        self.controls["first_fetch_builtin_ids"] = []
+        self.assertEqual(self.replay(snapshot), observed)
 
     def test_verified_data_snapshot_allows_summary_after_native_cache_deletion(self):
         case = {"name": "summary", "prompt": "Inspect this ordinary request.",

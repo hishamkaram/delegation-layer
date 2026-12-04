@@ -1,8 +1,8 @@
 """Finite-observation MCP stdio fixture, started by the selected provider.
 
 Wire references: MCP 2025-11-25 lifecycle/tools and 2026-07-28 stdio/discover.
-Legacy mode intentionally requires initialize as the first request. Modern mode
-advertises per-request-metadata support; the two modes must not be conflated in
+Legacy mode rejects modern discovery and requires initialize before legacy work.
+Modern mode advertises per-request-metadata support; the modes must not be conflated in
 compatibility evidence. EOF closes this helper; Delegate owns task cancellation.
 """
 
@@ -96,15 +96,22 @@ class Protocol:
             return Action(_error(None, -32600, "Invalid controlled fixture request id"))
         if identifier is None:
             return self._notification(method)
+        try:
+            params = object_record(record.get("params", {}))
+        except FixtureError:
+            return Action(_error(identifier, -32602, "Invalid controlled request parameters"))
+        if method == "ping":
+            return Action(_result(identifier, {}))
+        if self.era == "legacy" and method == "server/discover":
+            # Dual-era clients probe before the legacy initialize handshake.
+            # Reject the modern method without admitting tools or closing stdio.
+            return Action(_error(identifier, -32601, "Controlled fixture method not found"),
+                          effect="discovery-rejected", failed=True)
         first = not self.seen_request
         self.seen_request = True
         if first and self.era == "legacy" and method != "initialize":
             return Action(_error(identifier, -32002, "initialize must be the first request"),
                           effect="protocol-error", failed=True, close=True)
-        try:
-            params = object_record(record.get("params", {}))
-        except FixtureError:
-            return Action(_error(identifier, -32602, "Invalid controlled request parameters"))
         if method == "server/discover" and self.era == "modern":
             if self.behavior == "initialize-failure":
                 return Action(_error(identifier, -32603, "Controlled discovery failure"),
@@ -132,8 +139,6 @@ class Protocol:
                 self.initialized = True
         if not self.initialized:
             return Action(_error(identifier, -32002, "Server is not initialized"))
-        if method == "ping":
-            return Action(_result(identifier, {}))
         if method == "tools/list":
             return Action(_result(identifier, {"resultType": "complete", "tools": _tools()}), effect="list")
         if method == "tools/call":
@@ -179,7 +184,12 @@ def _write(output: BinaryIO, record: dict[str, object]) -> None:
 
 
 def serve(source: BinaryIO, output: BinaryIO, protocol: Protocol, journal: Journal) -> int:
+    # Read once before publishing startup: an already-serving parallel instance
+    # cannot later become evidence of recovery from another instance's fault.
+    reconnected = protocol.behavior == "disconnect-once" and journal.disconnect_claimed()
     journal.record("started")
+    if reconnected:
+        journal.record("reconnected")
     for _ in range(MAX_EVENTS - 2):
         line = source.readline(MAX_MESSAGE_BYTES + 1)
         if not line:

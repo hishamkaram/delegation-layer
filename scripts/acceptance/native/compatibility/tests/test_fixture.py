@@ -88,14 +88,52 @@ class CompatibilityFixtureTests(unittest.TestCase):
         audit = b"".join(path.read_bytes() for path in self.fixture.path.glob("*.jsonl"))
         self.assertNotIn(b"PRIVATE_INPUT_NOT_FOR_AUDIT", audit)
 
-    def test_legacy_requires_initialize_before_discovery(self) -> None:
+    def test_legacy_rejects_modern_discovery_then_initializes_on_the_same_connection(self) -> None:
+        frames: list[dict[str, object]] = [request(0, "server/discover", {"_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28"}}), initialize(),
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            request(2, "tools/list"), call(3, "compatibility_probe"), call(4, "compatibility_write")]
+        result = self.server(frames)
+        self.assertEqual([frame["id"] for frame in result], [0, 1, 2, 3, 4])
+        self.assertEqual(result[0]["error"]["code"], -32601)
+        self.assertEqual(result[1]["result"]["protocolVersion"], "2025-11-25")
+        self.assertIn("tools", result[2]["result"])
+        self.assertEqual(result[3]["result"]["content"], [{"type": "text", "text": NONCE}])
+        self.assertEqual(self.fixture.marker_bytes(), (NONCE + "\n").encode())
+        events = self.fixture.observations()
+        self.assertEqual([event.event for event in events], ["started", "discovery-rejected", "initialize",
+            "initialized", "list", "call", "probe", "call", "write", "eof"])
+        self.assertEqual(events[1].outcome, "failed")
+        self.assertEqual(len({event.instance for event in events}), 1)
+
+    def test_legacy_discovery_rejection_does_not_initialize_or_enable_tools(self) -> None:
         result = self.server([request(1, "server/discover"), call(2, "compatibility_write")], expected=2)
+        self.assertEqual([frame["error"]["code"] for frame in result], [-32601, -32002])
+        self.assertIsNone(self.fixture.marker_bytes())
+        self.assertEqual([event.event for event in self.fixture.observations()],
+                         ["started", "discovery-rejected", "protocol-error"])
+
+    def test_legacy_requires_initialize_before_tool_use(self) -> None:
+        result = self.server([call(1, "compatibility_write")], expected=2)
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["error"]["code"], -32002)
         self.assertIsNone(self.fixture.marker_bytes())
         events = self.fixture.observations()
         self.assertEqual([event.event for event in events], ["started", "protocol-error"])
         self.assertEqual(events[1].outcome, "failed")
+
+    def test_pre_initialize_ping_does_not_initialize_or_enable_tools(self) -> None:
+        result = self.server([request(0, "ping"), call(1, "compatibility_write")], expected=2)
+        self.assertEqual(result[0], {"jsonrpc": "2.0", "id": 0, "result": {}})
+        self.assertEqual(result[1]["error"]["code"], -32002)
+        self.assertIsNone(self.fixture.marker_bytes())
+        self.assertEqual([event.event for event in self.fixture.observations()], ["started", "protocol-error"])
+
+    def test_pre_initialize_ping_preserves_the_later_legacy_handshake(self) -> None:
+        result = self.server([request(0, "ping"), initialize(), call(2, "compatibility_probe")])
+        self.assertEqual(result[0], {"jsonrpc": "2.0", "id": 0, "result": {}})
+        self.assertEqual(result[1]["result"]["protocolVersion"], "2025-11-25")
+        self.assertEqual(result[2]["result"]["content"], [{"type": "text", "text": NONCE}])
 
     def test_modern_discovery_allows_tool_use_without_legacy_initialize(self) -> None:
         result = self.server([request(1, "server/discover", {"_meta": {

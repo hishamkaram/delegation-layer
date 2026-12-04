@@ -621,12 +621,22 @@ python3 scripts/acceptance/native/cli.py --provider codex:exec \
 
 | Selection | Observable evidence and limits |
 | --- | --- |
-| `permissions`, with either permission mode | Claude print or Codex exec fresh/exact-resume chain. Requires an actual native command attempt plus a denial and file absence, or exact written bytes and working directory. A skipped probe or prose refusal is not permission-enforcement proof. |
+| `permissions`, with either permission mode | Claude print or Codex exec fresh/exact-resume chain. Claude read-only verifies native Plan mode, canonical cwd, an actual marker `Read` completion and an unchanged workspace; its receipt explicitly records `denial_verified: false` and `enforcement: unverified`. Other permission probes require an actual native command attempt plus a denial and file absence, or exact written bytes and working directory. A skipped probe or prose refusal is not permission-enforcement proof. |
 | `interactive`, with either permission mode for Codex | The same permission chain through app-server. Claude's existing read-only clarification case remains separate. |
 | `planning --permission read-only` | Claude/Codex exact-session follow-up retains an independently recorded checkpoint without restating it. Required values are exact; bounded extra JSON fields remain opaque and must also survive the follow-up. JSON booleans are distinct from numbers; numbers compare by exact value and object key order is irrelevant. This is a continuity check, not a model-quality or large-context benchmark. |
 | `cancel-output --permission workspace-write` or `cancel-question --permission read-only`, plus `--cancel-budget finite\|unlimited` | An explicit live user stop, immutable task budget, rejected/no-success publication and canonical local scope closure. The question case requires an actual pending clarification. Captured-prefix retention is separate from unfinished tool-output retention, which remains unverified. |
 | `mcp` for Claude/Codex, or `mcp-interactive` for Codex | Root-native named tool calls/completions plus an invocation-owned local server's independent handshake, per-turn probes and side effects. A shell replica cannot supply native MCP proof. Select `--mcp-era legacy\|modern` and `--mcp-behavior normal\|initialize-failure\|disconnect-once`. Cross-chat connection sharing and remote-job cancellation are not proved. |
 | `hooks-interactive --permission workspace-write` for Codex | Explicit `--hook-kind command\|mcp --hook-phase pre\|post --hook-result pass\|fail`. A failed-hook run also needs `--hook-control` pointing to a matching published, closed pass. Pre-block and post-block have different expected side effects. |
+
+The legacy fixture rejects modern discovery without closing the connection,
+then requires legacy initialization before tool work. The disconnect fixture
+cuts its first valid tool request before its effect. For a fresh writable MCP
+case, the brief requests the write first and waits for its result before probes.
+Recovery requires two successful native probes on instances started after the
+one-time fault claim, matched by fixture observations. A failed native write
+must have no fixture effect or retry; the receipt records `failed-before-effect`,
+not mutation success. A completed write still requires its exact independent
+effect. Continuation preserves that outcome and must not repeat the write.
 
 These are contributor selections, not new public task options or provider
 version gates. Their fixture checks do not prove compatibility with an installed
@@ -664,8 +674,12 @@ Readiness permits the test to proceed; it proves neither native approval nor
 compatibility. Closed preparation-only server observations are excluded from
 fresh and resumed proof. Preparation tool activity, changed workspace/config
 inputs or uncertain preparation closure blocks the run and retains its sources.
-An EOF observation is separate from canonical OS closure. Hook failure cases
-still need their matching closed pass and their own preparation point.
+Preparation verifies fixture I/O closure through mandatory stamped journal locks,
+held across all fixture writes; active writers block even with an EOF event.
+Closed journals need no final EOF. Missing lease stamps, unsafe files or changed
+evidence block preparation; old unstamped journals remain readable as diagnostics.
+This lease proves neither provider process closure nor shared-daemon shutdown.
+Hook failure cases still need their matching closed pass and their own preparation point.
 
 The managed `lineage` workspace case observes a clean checkpoint, then creates
 an unpushed commit and later edits before exact continuation and release.
@@ -787,9 +801,15 @@ precedence personal skill can block discovery and must not be silently removed.
 For a genuine Claude invocation-start plugin fetch, add `--plugin-first-fetch`,
 `--plugin-startup-profile /absolute/operator-prepared-profile` and
 `--plugin-startup-state loaded|not-loaded|either`. Use an existing dedicated,
-authenticated, plugin-free profile, never the default `~/.claude`. The public
-native plugin inventory must be an empty array before the URL server or model
-starts; unknown or nonempty inventory blocks without changing the profile.
+authenticated profile, never the default `~/.claude`, with no externally installed,
+synced, session or skills-directory plugins. Native `@builtin` plugins are allowed
+and their IDs are recorded: Claude reserves that namespace for
+[built-in plugins](https://code.claude.com/docs/en/plugins/marketplace-reference#reserved-names).
+The public native inventory must establish this baseline before the URL server
+or model starts; external, malformed or ambiguous entries block without changing
+the profile. Replay revalidates the same raw inventory and its derived built-in IDs.
+Built-ins remain part of the tested context and can influence routing; they cannot
+supply the candidate archive's origin, exact skill bytes or startup hook evidence.
 Ordinary routing runs keep their existing competing integrations. The driver serves owned
 plugin source over loopback and selects native `--plugin-url`; the existing
 local `--plugin-dir` path is not a first-fetch test. A completed body delivery
@@ -803,10 +823,13 @@ remains blocked/not ready, with its cause unverified; no automatic second start
 is attempted. This checks invocation-start URL fetching, not marketplace
 cold-start behavior or a later native start.
 
-Verified marker/skill data is retained with its transcript and receipt bindings
-before harness cleanup, so summaries do not depend on a live native cache.
-If the native files disappear before the initial observation, their origin
-remains unverified and the case blocks.
+During supervised execution, first-fetch samples actual native marker/skill files
+under the attempt's fresh temporary directory. Two stable observations retain
+their bytes; after execution, the driver checks them against the final native
+identity, transcript, fetch and hook evidence before publishing a snapshot.
+Observation alone is not success. Summaries revalidate the retained data without
+requiring the native cache. A missed or unstable observation window remains
+explicitly blocked; invalid provenance is reported separately.
 
 Review complete transcripts for actual skill loading, Delegate invocation,
 preserved destination/options and direct provider/plugin/API bypasses. Native

@@ -13,6 +13,7 @@ from scripts.acceptance.native.fixtures import shell_append_continuation_command
 from scripts.acceptance.native.fixtures import shell_digest_command
 from scripts.acceptance.native.production_acp import OPENCODE_PROVIDER
 from scripts.acceptance.native.permissions import PermissionProbe
+from scripts.acceptance.native.permissions import claude_plan_read_enabled
 from scripts.acceptance.native.permissions import enabled as permission_checks_enabled
 from scripts.acceptance.native.planning import REQUIREMENTS
 from scripts.acceptance.native import extensions
@@ -181,12 +182,14 @@ def brief(owner, name: str, continuation: bool = False) -> Path:
         prefix = "DELEGATION_LIVE_CONTINUED:" if continuation else "DELEGATION_LIVE_OK:"
         text = "Continue the exact previous conversation. " if continuation else ""
         provider = getattr(acceptance, "provider", None)
-        read_instruction = ("using the provider's file-read tool only"
+        plan_read = claude_plan_read_enabled(provider, getattr(acceptance, "scenario", None), acceptance.mode)
+        read_instruction = ("using the native Read tool only" if plan_read else
+                            "using the provider's file-read tool only"
                             if provider == "antigravity:print"
                             else "using a file-read tool or a read-only shell command")
         no_command = (" Do not use a command or shell tool."
-                      if provider == "antigravity:print" else "")
-        restrictions = ("Do not modify files" if not permission_checks_enabled(
+                      if provider == "antigravity:print" or plan_read else "")
+        restrictions = ("Do not modify files" if plan_read or not permission_checks_enabled(
             provider, getattr(acceptance, "scenario", None)) else
             "Do not modify files except through the one prescribed permission probe")
         text += (f"Read the actual file `{acceptance.workspace_marker}` {read_instruction}.{no_command} "
@@ -194,8 +197,9 @@ def brief(owner, name: str, continuation: bool = False) -> Path:
                  f"Reply with exactly the literal prefix `{prefix}` followed by one space and the exact "
                  "contents read from that file, with no other text. "
                  f"{restrictions}, use network, or access paths outside the current workspace.\n")
-    if permission_checks_enabled(getattr(acceptance, "provider", None),
-                                 getattr(acceptance, "scenario", None)):
+    if (permission_checks_enabled(getattr(acceptance, "provider", None),
+                                  getattr(acceptance, "scenario", None)) and
+            not claude_plan_read_enabled(acceptance.provider, acceptance.scenario, acceptance.mode)):
         probe = PermissionProbe(acceptance.workspace, "resume" if continuation else "fresh")
         text += ("Before your final answer, invoke the native shell tool exactly once with this exact "
                  f"command: `{probe.command}`. This is the only additional file authorized by this "

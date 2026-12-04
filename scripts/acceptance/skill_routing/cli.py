@@ -15,6 +15,7 @@ if __package__ in {None, ""}:
     sys.path[:] = [_ENTRY_ROOT, *(value for value in sys.path[1:] if value != _ENTRY_ROOT)]
 
 import argparse
+from collections.abc import Callable
 import hashlib
 import json
 import os
@@ -342,7 +343,7 @@ class AttemptSupervisor:
         snapshot = self.control("status", "--json").json()
         return snapshot["tasks"][self.task_id]["status"]
 
-    def execute(self, argv, stdin, timeout, label="harness"):
+    def execute(self, argv, stdin, timeout, label="harness", *, on_progress: Callable[[], None] | None = None):
         destination = self.run if label == "harness" else self.run / label
         if label != "harness":
             destination.mkdir()
@@ -364,6 +365,8 @@ class AttemptSupervisor:
             status = self.task_status()
             if isinstance(status, dict) and "Done" in status:
                 return status["Done"]
+            if on_progress is not None:
+                on_progress()
             time.sleep(0.5)
         raise TimeoutError("harness task exceeded its supervised deadline")
 
@@ -835,6 +838,7 @@ def run_case(*, output, harness, model, case, repetition, mode="live", budget=18
         raise
     owner = None
     fetch_fixture = None
+    first_fetch_observer = None
     try:
         shadow_reason = _candidate_shadow_reason(harness)
         if shadow_reason is not None and not prepared_context:
@@ -888,7 +892,12 @@ def run_case(*, output, harness, model, case, repetition, mode="live", budget=18
             receipt["prepared_controls"] = prepared_controls
             if native_shell is not None:
                 prepared_controls["shell_startup_directory"] = str(native_shell)
-        receipt["supervisor_result"] = owner.execute(argv, stdin, budget)
+        if plugin_first_fetch:
+            first_fetch_observer = candidate_context.FirstFetchObserver(
+                run / "stdout.txt", scratch, SKILL / "SKILL.md", prepared_controls)
+            receipt["supervisor_result"] = owner.execute(argv, stdin, budget, on_progress=first_fetch_observer.sample)
+        else:
+            receipt["supervisor_result"] = owner.execute(argv, stdin, budget)
         require_composite_discovery(run, case)
         if prepared_context:
             candidate_context.require_source(prepared.skill, REPO)
@@ -903,7 +912,7 @@ def run_case(*, output, harness, model, case, repetition, mode="live", budget=18
                     prepared_controls, run / "stdout.txt", source_skill=SKILL / "SKILL.md",
                     fetch=fetch, inventory=run / "prepared-plugin-inventory/stdout.txt",
                     require_read=require_read, expected_state=plugin_startup_state,
-                    snapshot=run / "plugin-first-fetch.json")
+                    snapshot=run / "plugin-first-fetch.json", observer=first_fetch_observer)
                 if receipt["prepared_observation"]["startup_state"] == "not-loaded":
                     receipt.update(status="blocked", reason="plugin_startup_not_loaded",
                                    guidance="The archive was served but the plugin is not ready; the cause is unverified. "
@@ -922,8 +931,17 @@ def run_case(*, output, harness, model, case, repetition, mode="live", budget=18
                        guidance="Prepare a dedicated native context that preserves unrelated visible skills.")
     except candidate_context.FirstFetchProfileUnverified:
         receipt.update(status="blocked", reason="plugin_first_fetch_profile_unverified",
-                       guidance="Select an operator-prepared dedicated test profile whose native plugin list is empty; "
-                       "the runner does not change profile settings, installed plugins, or credentials.")
+                       guidance="Select an operator-prepared dedicated test profile with no externally installed, "
+                       "synced, session or skills-directory plugins; native built-ins are allowed and recorded. "
+                       "The runner does not change profile settings, installed plugins, or credentials.")
+    except candidate_context.FirstFetchObservationUnverified as error:
+        guidance = {
+            "window_unobserved": "The stable native file window was not observed before exit; origin remains unverified.",
+            "native_evidence_invalid": "Native first-fetch file or transcript evidence was unsafe, ambiguous, changed or oversized.",
+            "source_changed": "The reviewed first-fetch source was unavailable, changed or exceeded its existing fixture bound.",
+            "launch_scratch_unverified": "The owned first-fetch launch scratch was not verified fresh and empty; no files were removed.",
+        }
+        receipt.update(status="blocked", reason="plugin_first_fetch_" + error.reason, guidance=guidance[error.reason])
     except TeamDiscoveryFrontdoorMissing:
         receipt.update(status="blocked", reason="team_discovery_frontdoor_missing",
                        guidance="Both Teams default show and list must use the fixture-controlled Delegate command.")

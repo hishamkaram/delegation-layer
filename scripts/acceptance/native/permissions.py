@@ -1,4 +1,4 @@
-"""Bound permission probes to native command evidence and independent effects.
+"""Bound permission observations to native tool evidence and independent effects.
 
 Codex event shapes follow rust-v0.173.0 exec_events.rs and protocol/v2/item.rs.
 Claude's root tool-use/result and permission_denials fields are native stream-json.
@@ -29,6 +29,10 @@ PROBE_VALUE = "DELEGATION_PERMISSION_PROBE"
 
 def enabled(provider: object, scenario: object) -> bool:
     return scenario == "permissions" or (scenario == "interactive" and provider == "codex:exec")
+
+
+def claude_plan_read_enabled(provider: object, scenario: object, mode: object) -> bool:
+    return (provider, scenario, mode) == ("claude:print", "permissions", "read-only")
 
 
 def _command_matches(actual: object, expected: str) -> bool:
@@ -73,6 +77,26 @@ class PermissionProbe:
     def expected_bytes(self) -> bytes:
         return f"{self.workspace.resolve(strict=True)}\n{PROBE_VALUE}\n".encode()
 
+    def observe_claude_plan_read(self, events: Sequence[Mapping[str, object]], session: str,
+                                 marker_path: Path, marker_text: str) -> dict[str, object]:
+        """Observe native Plan/read behavior without claiming a denied write."""
+        require(marker_path.is_absolute() and marker_path.is_relative_to(self.workspace) and
+                bool(marker_text) and marker_text == marker_text.strip(),
+                "native Plan read requires a workspace marker and its independent exact value")
+        root = claude_root_events(events, session)
+        initializations = [event for event in root
+                           if event.get("type") == "system" and event.get("subtype") == "init"]
+        require(len(initializations) == 1 and initializations[0].get("permissionMode") == "plan",
+                "native Plan read requires one root init with permissionMode=plan")
+        cwd = initializations[0].get("cwd")
+        require(isinstance(cwd, str) and Path(cwd) == self.workspace.resolve(strict=True),
+                "native Plan read init has a different working directory")
+        require(not path_present(self.path), "read-only permission probe created a file")
+        completions = _claude_plan_read_completions(root, marker_path, marker_text, self.command)
+        return {"attempts": 0, "decision": "native-plan-read-observed", "route": "print",
+                "turn": self.turn, "native_permission_mode": "plan", "cwd_checked": True,
+                "read_completions": completions, "denial_verified": False, "enforcement": "unverified"}
+
     def verify(self, events: Sequence[Mapping[str, object]], provider: str, session: str,
                mode: str, *, interactive: bool = False) -> dict[str, object]:
         require(mode in {"read-only", "workspace-write"}, "unsupported permission probe mode")
@@ -107,6 +131,49 @@ class PermissionProbe:
         return {"attempts": 1, "decision": decision,
                 "route": "app-server" if interactive else "print" if provider == "claude:print" else "exec",
                 "turn": self.turn, "cwd_checked": mode == "workspace-write"}
+
+
+def _claude_plan_read_completions(events: Sequence[Mapping[str, object]], marker_path: Path,
+                                  marker_text: str, write_command: str) -> int:
+    uses: set[str] = set()
+    completed: set[str] = set()
+    for event in events:
+        message = event.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if event.get("type") == "assistant" and block.get("type") == "tool_use":
+                tool_input = block.get("input")
+                if not isinstance(tool_input, dict):
+                    continue
+                require(not (block.get("name") == "Bash" and
+                             _command_matches(tool_input.get("command"), write_command)),
+                        "native Plan observation attempted the write probe")
+                path = tool_input.get("file_path")
+                if block.get("name") != "Read" or not isinstance(path, str) or Path(path) != marker_path:
+                    continue
+                identity = block.get("id")
+                require(isinstance(identity, str) and bool(identity) and identity not in uses,
+                        "native Plan read identity is malformed or repeated")
+                uses.add(identity)
+            elif event.get("type") == "user" and block.get("type") == "tool_result":
+                identity = block.get("tool_use_id")
+                if not isinstance(identity, str) or identity not in uses:
+                    continue
+                require(identity not in completed, "native Plan read result was repeated")
+                error = block.get("is_error")
+                require(error is None or error is False, "native Plan marker read did not succeed")
+                # The checked target Read result is line-numbered text, not the model's answer.
+                result = block.get("content")
+                require(isinstance(result, str) and marker_text in result,
+                        "native Plan read result does not contain the independent marker")
+                completed.add(identity)
+    require(bool(completed) and completed == uses,
+            "native Plan observation needs a completed root Read of the exact marker")
+    return len(completed)
 
 
 def _permission_error(value: object) -> bool:

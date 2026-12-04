@@ -32,6 +32,8 @@ optional diagnostic.
 Permissions select native controls. Workspace-write requests unattended
 commands and edits, and native access may extend beyond the workspace.
 The [security guide](security.md) describes assurance limits.
+Claude's read-only acceptance observes native Plan mode and actual reads;
+its receipt keeps write-denial enforcement explicitly unverified.
 Previously admitted tasks keep their recorded contracts; a new continuation
 uses the calling environment and must preserve the exact session.
 Use the [continuation guide](../skills/agent-integration/references/continuation.md)

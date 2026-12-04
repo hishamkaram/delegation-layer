@@ -25,6 +25,7 @@ from scripts.acceptance.native.fixtures import verify_read_only_answer
 from scripts.acceptance.native.fixtures import verify_review_answer
 from scripts.acceptance.native.fixtures import verify_write_fixture
 from scripts.acceptance.native.permissions import PermissionProbe
+from scripts.acceptance.native.permissions import claude_plan_read_enabled
 from scripts.acceptance.native.permissions import enabled as permission_checks_enabled
 from scripts.acceptance.native.permissions import sealed_events
 from scripts.acceptance.native.planning import verify_plan
@@ -223,10 +224,19 @@ def collect(owner, name: str, task_id: str) -> dict[str, object]:
         require(isinstance(session, str) and bool(session),
                 "permission probe has no recorded native session")
         probe = PermissionProbe(acceptance.workspace, "resume" if "resume" in name else "fresh")
-        observation = probe.verify(sealed_events(directory, provider_exit), acceptance.provider,
-            session, acceptance.mode, interactive=acceptance.scenario == "interactive")
+        events = sealed_events(directory, provider_exit)
+        if claude_plan_read_enabled(acceptance.provider, acceptance.scenario, acceptance.mode):
+            observation = probe.observe_claude_plan_read(
+                events, session, acceptance.workspace_marker, acceptance.marker_text)
+        else:
+            observation = probe.verify(events, acceptance.provider,
+                session, acceptance.mode, interactive=acceptance.scenario == "interactive")
+        acceptance.records[name]["permission"] = observation
         write_json(acceptance.output / (name + "-permission.json"), observation)
     if acceptance.scenario in extensions.CONTROLLED_SCENARIOS:
+        # Extension oracles consume the sealed launch identity before the later
+        # full task-policy and continuation-lineage checks.
+        acceptance._request_binding(task_id, require_launch_evidence=True)
         reference = read_json(directory / "provider.ref.json")
         session = reference.get("conversation_id")
         require(isinstance(session, str) and bool(session), "MCP observation has no recorded native session")

@@ -17,7 +17,7 @@ import time
 from scripts.acceptance.evidence.bounded_files import BoundedReadError, read_bounded_regular_file
 from scripts.acceptance.evidence.files import path_present, write_json
 from scripts.acceptance.evidence.validation import AcceptanceFailure
-from scripts.acceptance.native.compatibility.fixture import CompatibilityFixture, FixtureEvent
+from scripts.acceptance.native.compatibility.fixture import CompatibilityFixture, FixtureError, FixtureEvent
 from scripts.acceptance.native.errors import BlockedFailure
 from scripts.acceptance.native.workspace import workspace_snapshot
 
@@ -124,17 +124,20 @@ def _wait_for_ready(path: Path, nonce: str, seconds: int,
 
 
 def _baseline(fixture: CompatibilityFixture) -> tuple[FixtureEvent, ...]:
-    events = fixture.observations()
+    try:
+        events = fixture.closed_observations()
+    except FixtureError as error:
+        raise PreparationBlocked("native preparation " + str(error), retain_sources=True) from error
     instances: dict[str, list[FixtureEvent]] = {}
     for event in events:
         instances.setdefault(event.instance, []).append(event)
         if event.event in _ACTIVITY:
             raise PreparationBlocked("native preparation contains tool or hook activity", retain_sources=True)
     for instance in instances.values():
-        if (instance[0].event != "started" or instance[-1].event != "eof" or
+        if (instance[0].event != "started" or
                 any(event.sequence != sequence for sequence, event in enumerate(instance, 1)) or
                 any(event.event == "eof" for event in instance[:-1])):
-            raise PreparationBlocked("native preparation fixture instance has no final EOF", retain_sources=True)
+            raise PreparationBlocked("native preparation fixture journal sequence is invalid", retain_sources=True)
     if path_present(fixture.path / "effect.txt") or path_present(fixture.path / "disconnect.claim"):
         raise PreparationBlocked("native preparation contains a side effect or disconnect claim", retain_sources=True)
     return events

@@ -7,11 +7,16 @@ Python. This module neither launches children nor edits provider configuration.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
+import errno
+import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import shlex
+import stat
 from typing import Literal
 
 from scripts.acceptance.directories.operations import OwnedDirectory
@@ -28,10 +33,11 @@ MAX_INSTANCES = 32
 TOOLS = frozenset({"compatibility_probe", "compatibility_write", "compatibility_hook"})
 EVENTS = frozenset({
     "started", "initialize", "discover", "initialized", "list", "probe", "write",
-    "hook", "call", "disconnect", "eof", "protocol-error",
+    "hook", "call", "disconnect", "eof", "protocol-error", "discovery-rejected", "reconnected",
 })
 _NONCE = re.compile(r"[0-9a-f]{32}\Z")
 _JOURNAL = re.compile(r"(server|hook)-([0-9a-f]{32})\.jsonl\Z")
+WRITER_LEASE: Literal["flock-v1"] = "flock-v1"
 
 
 class FixtureError(ValueError):
@@ -42,6 +48,19 @@ def nonce_text(value: str) -> str:
     if not isinstance(value, str) or _NONCE.fullmatch(value) is None:
         raise FixtureError("compatibility nonce must be 32 lowercase hexadecimal characters")
     return value
+
+
+def read_nonce_marker(path: Path, nonce: str) -> bytes | None:
+    """Read an existing controlled marker without treating unsafe input as absence."""
+    nonce_text(nonce)
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return None
+    data = read_bounded_regular_file(path, 256)
+    if data != (nonce + "\n").encode():
+        raise FixtureError("fixture marker does not match the admitted nonce")
+    return data
 
 
 def object_record(value: object) -> dict[str, object]:
@@ -74,11 +93,19 @@ class FixtureEvent:
     tool: str | None
     phase: str | None
     outcome: str | None
+    lease: Literal["flock-v1"] | None = None
 
 
 def _event(value: object, instance: str, sequence: int) -> FixtureEvent:
     record = object_record(value)
-    if set(record) != {"instance", "pid", "sequence", "event", "tool", "phase", "outcome"}:
+    fields = {"instance", "pid", "sequence", "event", "tool", "phase", "outcome"}
+    lease: Literal["flock-v1"] | None = None
+    if sequence == 1 and "lease" in record:
+        if record["lease"] != WRITER_LEASE:
+            raise FixtureError("fixture writer lease protocol is invalid")
+        lease = WRITER_LEASE
+        fields.add("lease")
+    if set(record) != fields:
         raise FixtureError("fixture journal fields are invalid")
     pid, recorded_sequence = record["pid"], record["sequence"]
     name, tool, phase, outcome = record["event"], record["tool"], record["phase"], record["outcome"]
@@ -89,7 +116,39 @@ def _event(value: object, instance: str, sequence: int) -> FixtureEvent:
             (phase is not None and (not isinstance(phase, str) or phase not in ("pre", "post"))) or
             (outcome is not None and (not isinstance(outcome, str) or outcome not in ("passed", "failed")))):
         raise FixtureError("fixture journal identity or value is invalid")
-    return FixtureEvent(instance, pid, sequence, name, tool, phase, outcome)
+    return FixtureEvent(instance, pid, sequence, name, tool, phase, outcome, lease)
+
+
+def _journal_events(name: str, data: bytes, *, require_lease: bool = False) -> tuple[FixtureEvent, ...]:
+    match = _JOURNAL.fullmatch(name)
+    if match is None:
+        raise FixtureError("fixture journal name is invalid")
+    lines = data.splitlines()
+    if not lines or len(lines) > MAX_EVENTS:
+        raise FixtureError("fixture journal event count is invalid")
+    events: list[FixtureEvent] = []
+    for sequence, line in enumerate(lines, start=1):
+        record = parse_record(line)
+        if require_lease and sequence == 1 and record.get("lease") != WRITER_LEASE:
+            raise FixtureError("fixture writer lease protocol is missing or invalid")
+        events.append(_event(record, match.group(2), sequence))
+    return tuple(events)
+
+
+def _read_journal_descriptor(descriptor: int) -> bytes:
+    """Read the exact locked regular-file descriptor within the journal bound."""
+    chunks: list[bytes] = []
+    remaining = MAX_JOURNAL_BYTES + 1
+    while remaining:
+        chunk = os.read(descriptor, min(4096, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    data = b"".join(chunks)
+    if len(data) > MAX_JOURNAL_BYTES:
+        raise FixtureError("fixture journal exceeds its byte bound")
+    return data
 
 
 @dataclass(frozen=True)
@@ -131,29 +190,61 @@ class CompatibilityFixture:
     def hook_command(self, python: Path, *, event: HookEvent, fail: bool = True) -> str:
         return shlex.join(self.command_hook_argv(python, event=event, fail=fail))
 
-    def observations(self) -> tuple[FixtureEvent, ...]:
+    def _journal_paths(self) -> list[Path]:
         paths = sorted(self.path.glob("*.jsonl"))
         if len(paths) > MAX_INSTANCES:
             raise FixtureError("fixture has too many observed instances")
+        if any(_JOURNAL.fullmatch(path.name) is None for path in paths):
+            raise FixtureError("fixture journal name is invalid")
+        return paths
+
+    def observations(self) -> tuple[FixtureEvent, ...]:
         events: list[FixtureEvent] = []
-        for path in paths:
-            match = _JOURNAL.fullmatch(path.name)
-            if match is None:
-                raise FixtureError("fixture journal name is invalid")
-            lines = read_bounded_regular_file(path, MAX_JOURNAL_BYTES).splitlines()
-            if not lines or len(lines) > MAX_EVENTS:
-                raise FixtureError("fixture journal event count is invalid")
-            for sequence, line in enumerate(lines, start=1):
-                events.append(_event(parse_record(line), match.group(2), sequence))
+        for path in self._journal_paths():
+            events.extend(_journal_events(path.name, read_bounded_regular_file(path, MAX_JOURNAL_BYTES)))
         return tuple(events)
 
+    def _journal_inventory(self) -> tuple[tuple[str, int, int], ...]:
+        inventory: list[tuple[str, int, int]] = []
+        for path in self._journal_paths():
+            metadata = path.lstat()
+            if not stat.S_ISREG(metadata.st_mode):
+                raise FixtureError("fixture writer evidence is not an ordinary file")
+            inventory.append((path.name, metadata.st_dev, metadata.st_ino))
+        return tuple(inventory)
+
+    def closed_observations(self) -> tuple[FixtureEvent, ...]:
+        """Freeze setup evidence only after every fixture writer released its lease.
+
+        This proves the controlled fixture's I/O ownership ended, not provider
+        process or descendant closure. Old unstamped journals fail closed.
+        """
+        before = self._journal_inventory()
+        with ExitStack() as leases:
+            readers: list[tuple[str, int]] = []
+            for name, device, inode in before:
+                path = self.path / name
+                descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                leases.callback(os.close, descriptor)
+                opened = os.fstat(descriptor)
+                if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (device, inode):
+                    raise FixtureError("fixture writer lease identity changed")
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except OSError as error:
+                    if error.errno in (errno.EACCES, errno.EAGAIN):
+                        raise FixtureError("fixture writer is still active") from error
+                    raise
+                readers.append((name, descriptor))
+            events: list[FixtureEvent] = []
+            for name, descriptor in readers:
+                events.extend(_journal_events(name, _read_journal_descriptor(descriptor), require_lease=True))
+            if self._journal_inventory() != before:
+                raise FixtureError("fixture writer inventory changed during observation")
+            return tuple(events)
+
     def marker_bytes(self) -> bytes | None:
-        path = self.path / "effect.txt"
-        try:
-            path.lstat()
-        except FileNotFoundError:
-            return None
-        data = read_bounded_regular_file(path, 256)
-        if data != (self.nonce + "\n").encode():
-            raise FixtureError("fixture side-effect marker does not match the admitted nonce")
-        return data
+        return read_nonce_marker(self.path / "effect.txt", self.nonce)
+
+    def disconnect_claimed(self) -> bool:
+        return read_nonce_marker(self.path / "disconnect.claim", self.nonce) is not None

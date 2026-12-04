@@ -100,7 +100,30 @@ class ExtensionConsumerTests(unittest.TestCase):
         self.assertEqual(code, 0)
         return [json.loads(line) for line in output.getvalue().splitlines()]
 
-    def test_native_write_reconnect_accepts_only_the_one_disconnected_attempt_before_effect(self):
+    def test_native_reconnect_preserves_a_failed_write_without_replaying_it(self):
+        for provider, scenario in (("claude:print", "mcp"), ("codex:exec", "mcp"),
+                                    ("codex:exec", "mcp-interactive")):
+            for cut_tool in ("compatibility_write", "compatibility_probe"):
+                with self.subTest(provider=provider, scenario=scenario, cut_tool=cut_tool):
+                    owner = self.owner(provider, mode="workspace-write", behavior="disconnect-once")
+                    owner.scenario = scenario
+                    self.exchange(owner, [cut_tool])
+                    self.exchange(owner, ["compatibility_probe", "compatibility_probe"])
+                    # A parallel write may already be sent but unread when the probe cuts stdio.
+                    calls = ([] if cut_tool == "compatibility_write" else [(cut_tool, False)]) + [
+                        ("compatibility_write", False), ("compatibility_probe", True), ("compatibility_probe", True)]
+                    observed = extensions.observe(owner, continuation=False,
+                        native=native_mcp_events(owner, tool_calls=calls), session=SESSION)
+                    self.assertEqual(object_at(observed, "native"), {"successful_probes": 2, "write_attempts": 1})
+                    self.assertEqual(object_at(observed, "interruption"), {
+                        "tool": cut_tool, "write_outcome": "failed-before-effect", "mutation_replayed": False})
+                    self.assertIsNone(owner.extension_fixture.marker_bytes())
+                    self.exchange(owner, ["compatibility_probe", "compatibility_probe"])
+                    resumed = self.observe(owner, continuation=True)
+                    self.assertEqual(object_at(resumed, "native")["write_attempts"], 0)
+                    self.assertEqual(object_at(resumed, "interruption")["write_outcome"], "failed-before-effect")
+
+    def test_native_write_reconnect_rejects_replay_even_when_the_second_attempt_completes(self):
         for provider, scenario in (("claude:print", "mcp"), ("codex:exec", "mcp"),
                                     ("codex:exec", "mcp-interactive")):
             with self.subTest(provider=provider, scenario=scenario):
@@ -117,13 +140,83 @@ class ExtensionConsumerTests(unittest.TestCase):
                 self.assertEqual(sum(event.event == "write" and event.outcome == "passed" for event in journal), 1)
                 native = native_mcp_events(owner, tool_calls=[("compatibility_write", False),
                     ("compatibility_write", True), ("compatibility_probe", True), ("compatibility_probe", True)])
-                observed = extensions.observe(owner, continuation=False, native=native, session=SESSION)
-                self.assertEqual(object_at(observed, "native"), {"successful_probes": 2, "write_attempts": 2})
+                with self.assertRaisesRegex(AcceptanceFailure, "one confirmed outcome without replay"):
+                    extensions.observe(owner, continuation=False, native=native, session=SESSION)
+
+    def test_native_probe_reconnect_keeps_ordinary_write_success_or_read_only_controls(self):
+        for provider, scenario in (("claude:print", "mcp"), ("codex:exec", "mcp"),
+                                    ("codex:exec", "mcp-interactive")):
+            for mode in ("workspace-write", "read-only"):
+                with self.subTest(provider=provider, scenario=scenario, mode=mode):
+                    owner = self.owner(provider, mode=mode, behavior="disconnect-once")
+                    owner.scenario = scenario
+                    self.exchange(owner, ["compatibility_probe"])
+                    tools = (["compatibility_write"] if mode == "workspace-write" else []) + [
+                        "compatibility_probe", "compatibility_probe"]
+                    self.exchange(owner, tools)
+                    native = native_mcp_events(owner, tool_calls=[("compatibility_probe", False)] + [
+                        (tool, True) for tool in tools])
+                    observed = extensions.observe(owner, continuation=False, native=native, session=SESSION)
+                    self.assertEqual(object_at(observed, "interruption"), {"tool": "compatibility_probe",
+                        "write_outcome": "completed" if mode == "workspace-write" else "not-requested",
+                        "mutation_replayed": False})
+
+    def test_recovery_does_not_count_an_already_started_parallel_instance(self):
+        owner = self.owner(mode="workspace-write", behavior="disconnect-once")
+        fixture = owner.extension_fixture
+        frames = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25"}}] + [
+            {"jsonrpc": "2.0", "id": index, "method": "tools/call", "params": {
+                "name": "compatibility_probe", "arguments": {"nonce": fixture.nonce}}} for index in (2, 3)]
+        source = BytesIO(b"".join((json.dumps(frame) + "\n").encode() for frame in frames))
+        original_readline = source.readline
+        first_read = True
+
+        def read_after_parallel_fault(limit):
+            nonlocal first_read
+            if first_read:
+                first_read = False
+                self.exchange(owner, ["compatibility_write"])
+            return original_readline(limit)
+
+        with Journal(fixture.path, fixture.nonce, "server") as journal:
+            preexisting_instance = journal.instance
+            with patch.object(source, "readline", side_effect=read_after_parallel_fault):
+                self.assertEqual(serve(source, BytesIO(), Protocol(fixture.nonce, "legacy", "disconnect-once"),
+                                       journal), 0)
+        self.exchange(owner, [])  # A real post-claim connection with no probes is insufficient.
+        events = fixture.observations()
+        self.assertEqual(sum(event.event == "probe" and event.instance == preexisting_instance for event in events), 2)
+        self.assertFalse(any(event.event == "reconnected" and event.instance == preexisting_instance for event in events))
+        native = native_mcp_events(owner, tool_calls=[("compatibility_write", False),
+            ("compatibility_probe", True), ("compatibility_probe", True)])
+        with self.assertRaisesRegex(AcceptanceFailure, "two successful probes on post-claim instances"):
+            extensions.observe(owner, continuation=False, native=native, session=SESSION)
+
+    def test_recovery_rejects_missing_fault_claim_fabricated_probes_and_unexpected_effects(self):
+        for corrupt in ("claim", "disconnect", "invented-probe", "wrong-session", "marker", "replayed-effect"):
+            with self.subTest(corrupt=corrupt):
+                owner = self.owner("claude:print", mode="workspace-write", behavior="disconnect-once")
+                fixture = owner.extension_fixture
+                self.exchange(owner, ["compatibility_write"])
                 self.exchange(owner, ["compatibility_probe", "compatibility_probe"])
-                with self.assertRaisesRegex(AcceptanceFailure, "native MCP write"):
-                    extensions.observe(owner, continuation=True, native=native, session=SESSION)
-                resumed = self.observe(owner, continuation=True)
-                self.assertEqual(object_at(resumed, "native")["write_attempts"], 0)
+                calls = [("compatibility_write", False), ("compatibility_probe", True), ("compatibility_probe", True)]
+                if corrupt == "claim":
+                    (fixture.path / "disconnect.claim").unlink()
+                elif corrupt == "invented-probe":
+                    calls.append(("compatibility_probe", True))
+                elif corrupt == "marker":
+                    (fixture.path / "effect.txt").write_bytes((fixture.nonce + "\n").encode())
+                elif corrupt == "replayed-effect":
+                    self.exchange(owner, ["compatibility_write"])
+                native = native_mcp_events(owner, tool_calls=calls,
+                    session="22222222-2222-4222-8222-222222222222" if corrupt == "wrong-session" else SESSION)
+                events = fixture.observations()
+                if corrupt == "disconnect":
+                    events = tuple(event for event in events if event.event != "disconnect")
+                with patch.object(type(fixture), "observations", return_value=events), \
+                        self.assertRaisesRegex(AcceptanceFailure, "MCP"):
+                    extensions.observe(owner, continuation=False, native=native, session=SESSION)
 
     def test_native_write_reconnect_does_not_allow_extra_unconfirmed_or_misattributed_attempts(self):
         for provider, scenario in (("claude:print", "mcp"), ("codex:exec", "mcp"),
@@ -131,20 +224,20 @@ class ExtensionConsumerTests(unittest.TestCase):
             owner = self.owner(provider, mode="workspace-write", behavior="disconnect-once")
             owner.scenario = scenario
             self.exchange(owner, ["compatibility_write"])
-            self.exchange(owner, ["compatibility_write", "compatibility_probe", "compatibility_probe"])
+            self.exchange(owner, ["compatibility_probe", "compatibility_probe"])
             cases = [native_mcp_events(owner, tool_calls=[("compatibility_write", result) for result in outcomes] +
                      [("compatibility_probe", True), ("compatibility_probe", True)])
-                     for outcomes in ((False, False, True), (True, True), (True, False), (False,))]
+                     for outcomes in ((False, False), (True, True), (True, False), (False, True), (True,))]
             native = native_mcp_events(owner, tool_calls=[("compatibility_write", False),
-                ("compatibility_write", True), ("compatibility_probe", True), ("compatibility_probe", True)])
+                ("compatibility_probe", True), ("compatibility_probe", True)])
             incomplete, malformed, nonce, duplicate, wrong_root = (deepcopy(native) for _ in range(5))
             if provider == "claude:print":
                 incomplete.pop(2)  # A tool_use without its result is not a confirmed failure.
                 object_at(malformed[2], "message", "content", 0)["is_error"] = "true"
                 object_at(nonce[1], "message", "content", 0, "input")["nonce"] = "wrong"
                 object_at(duplicate[3], "message", "content", 0)["id"] = "tool-0"
-                wrong_root[3]["parent_tool_use_id"] = "child"
-                wrong_root[4]["parent_tool_use_id"] = "child"
+                wrong_root[1]["parent_tool_use_id"] = "child"
+                wrong_root[2]["parent_tool_use_id"] = "child"
             else:
                 index = 1 if scenario == "mcp-interactive" else 2
                 path = ("params", "item") if scenario == "mcp-interactive" else ("item",)
@@ -153,9 +246,9 @@ class ExtensionConsumerTests(unittest.TestCase):
                 object_at(nonce[index], *path, "arguments")["nonce"] = "wrong"
                 object_at(duplicate[index + 1], *path)["id"] = "tool-0"
                 if scenario == "mcp-interactive":
-                    object_at(wrong_root[index + 1], "params")["threadId"] = "child"
+                    object_at(wrong_root[index], "params")["threadId"] = "child"
                 else:
-                    wrong_root.insert(index + 1, {"type": "thread.started", "thread_id": "child"})
+                    wrong_root.insert(index, {"type": "thread.started", "thread_id": "child"})
             cases.extend((incomplete, malformed, nonce, duplicate, wrong_root))
             for number, events in enumerate(cases):
                 with self.subTest(provider=provider, scenario=scenario, case=number), \
@@ -382,6 +475,29 @@ class ExtensionConsumerTests(unittest.TestCase):
             self.assertIn("compatibility_probe exactly twice", text)
             self.assertIn("On continuation do not repeat the write", text)
             self.assertIn(owner.extension_fixture.nonce, text)
+
+    def test_only_disconnect_write_mcp_briefs_sequence_the_write_before_probes(self):
+        for scenario in ("mcp", "mcp-interactive"):
+            owner = self.owner(mode="workspace-write", behavior="disconnect-once")
+            owner.scenario = scenario
+            for name, resumed in (("fresh", False), ("resume", True)):
+                with self.subTest(scenario=scenario, turn=name):
+                    text = operations.brief(owner, name, resumed).read_text()
+                    self.assertIn("On the fresh turn, compatibility_write must be the first tool call on this MCP server", text)
+                    self.assertIn("Wait for its native result or failure before calling compatibility_probe", text)
+                    self.assertIn("Do not retry compatibility_write after a failure", text)
+                    self.assertIn("On continuation do not repeat the write", text)
+        for scenario, mode, behavior in (("mcp", "workspace-write", "normal"),
+                ("mcp", "read-only", "disconnect-once"), ("hooks-interactive", "workspace-write", "normal")):
+            owner = self.owner(mode=mode, behavior=behavior)
+            owner.scenario = scenario
+            owner.args.hook_kind, owner.args.hook_phase, owner.args.hook_result = "mcp", "pre", "fail"
+            with self.subTest(scenario=scenario, mode=mode, behavior=behavior):
+                text = extensions.instructions(owner)
+                self.assertNotIn("must be the first tool call", text)
+                self.assertNotIn("Wait for its native result or failure", text)
+                if mode == "workspace-write":
+                    self.assertIn("On the fresh turn only, also call compatibility_write once", text)
 
     def test_mcp_app_server_selection_is_codex_only(self):
         for mode in ("read-only", "workspace-write"):

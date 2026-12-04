@@ -31,6 +31,7 @@ from scripts.acceptance.native.continuation_scope import require_session_directo
 from scripts.acceptance.native.continuation_scope import require_session_miss
 from scripts.acceptance.native import cancellation
 from scripts.acceptance.native import extensions
+from scripts.acceptance.native.permissions import enabled as permission_checks_enabled
 from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
 
 
@@ -264,6 +265,9 @@ def _run_resumable(owner) -> int:
         verify_write_artifacts(acceptance.nonce, acceptance.target_file, acceptance.check_file)
         acceptance._workspace_write_snapshot(continuation=False)
         first_check = acceptance.check_file.read_bytes()
+    else:
+        require(workspace_snapshot(acceptance.workspace) == before,
+                "fresh read-only live acceptance changed the workspace")
     second = admit_successor(acceptance, "resume", acceptance.brief("resume", continuation=True), first,
                              acceptance.launch_environment("successor"))
     acceptance.wait_done("resume", second)
@@ -314,6 +318,11 @@ def _run_resumable(owner) -> int:
         "credentials_in_receipt": False,
         **acceptance.lifecycle_receipt(),
     }
+    if permission_checks_enabled(acceptance.provider, acceptance.scenario):
+        acceptance.success_receipt["permission"] = {
+            "fresh": acceptance.records["fresh-collect"]["permission"],
+            "resume": acceptance.records["resume-collect"]["permission"],
+        }
     if acceptance.continuation_command == "continue":
         # Canonical dispatch receipts stay unchanged; supplemental validation binds this.
         acceptance.success_receipt["harness"] = acceptance.harness_observation

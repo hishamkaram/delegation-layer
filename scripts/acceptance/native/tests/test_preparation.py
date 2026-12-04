@@ -224,19 +224,84 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(baseline[1].outcome, "failed")
         self.assertEqual(workspace_snapshot(inputs.fixture.path), before)
 
-    def test_each_preparation_instance_must_end_eof_not_only_the_last_instance(self) -> None:
+    def test_closed_native_setup_without_eof_is_preserved_without_inventing_events(self) -> None:
+        for observed in (("started", "protocol-error"), ("started", "initialize", "initialized", "list")):
+            with self.subTest(observed=observed):
+                inputs = self.inputs()
+                with Journal(inputs.fixture.path, NONCE, "server") as journal:
+                    for event in observed:
+                        journal.record(event)
+                before = workspace_snapshot(inputs.fixture.path)
+                clock = self.accept(inputs)
+                baseline = run(inputs, 1, clock=clock.clock, sleep=clock.sleep)
+                self.assertEqual(tuple(event.event for event in baseline), observed)
+                self.assertEqual(workspace_snapshot(inputs.fixture.path), before)
+
+    def test_live_writer_cannot_supply_closure_by_recording_eof(self) -> None:
         inputs = self.inputs()
-        for closed in (True, False):
-            with Journal(inputs.fixture.path, NONCE, "server") as journal:
-                journal.record("started")
-                journal.record("initialize", outcome="passed")
-                if closed:
-                    journal.record("eof")
-        clock = self.accept(inputs)
-        with self.assertRaisesRegex(PreparationBlocked, "EOF") as caught:
-            run(inputs, 1, clock=clock.clock, sleep=clock.sleep)
+        with Journal(inputs.fixture.path, NONCE, "server") as journal:
+            journal.record("started")
+            journal.record("eof")
+            clock = self.accept(inputs)
+            with self.assertRaisesRegex(PreparationBlocked, "writer") as caught:
+                run(inputs, 1, clock=clock.clock, sleep=clock.sleep)
         self.assertTrue(caught.exception.retain_sources)
-        self.assertEqual(len(list(inputs.fixture.path.glob("*.jsonl"))), 2)
+
+    def test_one_live_writer_among_closed_instances_blocks_the_whole_baseline(self) -> None:
+        inputs = self.inputs()
+        with Journal(inputs.fixture.path, NONCE, "server") as closed:
+            closed.record("started")
+            closed.record("eof")
+        with Journal(inputs.fixture.path, NONCE, "server") as live:
+            live.record("started")
+            live.record("eof")
+            clock = self.accept(inputs)
+            with self.assertRaisesRegex(PreparationBlocked, "writer"):
+                run(inputs, 1, clock=clock.clock, sleep=clock.sleep)
+
+    def test_unstamped_empty_or_unsafe_journals_cannot_prove_writer_closure(self) -> None:
+        for kind in ("unstamped", "wrong-stamp", "empty", "symlink", "directory", "fifo"):
+            with self.subTest(kind=kind):
+                inputs = self.inputs()
+                with Journal(inputs.fixture.path, NONCE, "server") as journal:
+                    journal.record("started")
+                    journal.record("eof")
+                journal_path = next(inputs.fixture.path.glob("*.jsonl"))
+                if kind in ("unstamped", "wrong-stamp"):
+                    lines = journal_path.read_bytes().splitlines()
+                    first = json.loads(lines[0])
+                    first.pop("lease")
+                    if kind == "wrong-stamp":
+                        first["lease"] = "unknown-protocol"
+                    journal_path.write_bytes(json.dumps(first).encode() + b"\n" + b"\n".join(lines[1:]) + b"\n")
+                    if kind == "unstamped":
+                        self.assertEqual([event.event for event in inputs.fixture.observations()], ["started", "eof"])
+                elif kind == "empty":
+                    journal_path.write_bytes(b"")
+                else:
+                    journal_path.unlink()
+                    if kind == "symlink":
+                        journal_path.symlink_to(inputs.configuration)
+                    elif kind == "directory":
+                        journal_path.mkdir()
+                    elif kind == "fifo":
+                        os.mkfifo(journal_path)
+                        self.addCleanup(journal_path.unlink)
+                before = journal_path.read_bytes() if kind in ("unstamped", "wrong-stamp", "empty") else None
+                clock = self.accept(inputs)
+                with self.assertRaises(PreparationBlocked) as caught:
+                    run(inputs, 1, clock=clock.clock, sleep=clock.sleep)
+                self.assertTrue(caught.exception.retain_sources)
+                if before is not None:
+                    self.assertEqual(journal_path.read_bytes(), before)
+
+    def test_published_writer_with_no_first_record_blocks_during_startup(self) -> None:
+        inputs = self.inputs()
+        with Journal(inputs.fixture.path, NONCE, "server"):
+            clock = self.accept(inputs)
+            with self.assertRaisesRegex(PreparationBlocked, "writer") as caught:
+                run(inputs, 1, clock=clock.clock, sleep=clock.sleep)
+        self.assertTrue(caught.exception.retain_sources)
 
     def test_tool_hook_or_disconnect_activity_cannot_be_used_as_preparation(self) -> None:
         for event in ("probe", "write", "hook", "call", "disconnect"):
@@ -264,7 +329,10 @@ class PreparationTests(unittest.TestCase):
 
     def test_uncertain_journal_and_interruption_retain_sources(self) -> None:
         inputs = self.inputs()
-        (inputs.fixture.path / ("server-" + "d" * 32 + ".jsonl")).write_bytes(b"not-json\n")
+        with Journal(inputs.fixture.path, NONCE, "server") as journal:
+            journal.record("started")
+            journal.record("eof")
+        next(inputs.fixture.path.glob("*.jsonl")).write_bytes(b"not-json\n")
         clock = self.accept(inputs)
         with self.assertRaisesRegex(PreparationBlocked, "uncertain") as caught:
             run(inputs, 1, clock=clock.clock, sleep=clock.sleep)

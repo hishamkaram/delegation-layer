@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 from pathlib import Path
 import uuid
 
 from scripts.acceptance.native.compatibility.fixture import (
-    EVENTS, MAX_EVENTS, MAX_JOURNAL_BYTES, TOOLS, FixtureError, nonce_text,
+    EVENTS, MAX_EVENTS, MAX_JOURNAL_BYTES, TOOLS, WRITER_LEASE, FixtureError, nonce_text, read_nonce_marker,
 )
 
 
@@ -22,12 +23,20 @@ class Journal:
         self.sequence = 0
         self.size = 0
         self.nonce = nonce
+        self.path = path
+        self.file = -1
         try:
-            self.file = os.open(kind + "-" + self.instance + ".jsonl",
+            name = kind + "-" + self.instance + ".jsonl"
+            self.file = os.open(name,
                                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                                 0o600, dir_fd=self.root)
+            fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BaseException:
-            os.close(self.root)
+            try:
+                if self.file >= 0:
+                    os.close(self.file)
+            finally:
+                os.close(self.root)
             raise
 
     def __enter__(self) -> Journal:
@@ -35,19 +44,22 @@ class Journal:
 
     def __exit__(self, *_error: object) -> None:
         try:
-            os.close(self.file)
-        finally:
             os.close(self.root)
+        finally:
+            os.close(self.file)
 
     def record(self, event: str, *, tool: str | None = None,
                phase: str | None = None, outcome: str | None = None) -> None:
         if (event not in EVENTS or (tool is not None and tool not in TOOLS) or
                 phase not in (None, "pre", "post") or outcome not in (None, "passed", "failed")):
             raise FixtureError("fixture journal event is invalid")
-        data = (json.dumps({
+        record: dict[str, object] = {
             "instance": self.instance, "pid": os.getpid(), "sequence": self.sequence + 1,
             "event": event, "tool": tool, "phase": phase, "outcome": outcome,
-        }, separators=(",", ":")) + "\n").encode()
+        }
+        if self.sequence == 0:
+            record["lease"] = WRITER_LEASE
+        data = (json.dumps(record, separators=(",", ":")) + "\n").encode()
         if self.sequence >= MAX_EVENTS or self.size + len(data) > MAX_JOURNAL_BYTES:
             raise FixtureError("fixture journal exceeded its bound")
         self._write(self.file, data)
@@ -76,3 +88,7 @@ class Journal:
         finally:
             os.close(descriptor)
         return True
+
+    def disconnect_claimed(self) -> bool:
+        """Derive reconnect evidence from the original validated one-shot claim."""
+        return read_nonce_marker(self.path / "disconnect.claim", self.nonce) is not None
