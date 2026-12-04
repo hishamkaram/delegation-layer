@@ -65,18 +65,11 @@ func refusePrivateAppEndpoint(t *testing.T, owner *componentSupervisorFixture, r
 			t.Fatal(err)
 		}
 	}
-	listener, err := net.Listen("unix", fixture.socketPath)
-	if err != nil {
+	socket := bindRefusedAppSocket(t, fixture.socketPath)
+	if err := socket.Close(); err != nil {
 		t.Fatal(err)
 	}
-	unixListener, ok := listener.(*net.UnixListener)
-	if !ok {
-		t.Fatalf("listener type = %T, want *net.UnixListener", listener)
-	}
-	unixListener.SetUnlinkOnClose(false)
-	if err = listener.Close(); err != nil {
-		t.Fatal(err)
-	}
+	var err error
 	if fixture.socket, err = os.Lstat(fixture.socketPath); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +84,77 @@ func refusePrivateAppEndpoint(t *testing.T, owner *componentSupervisorFixture, r
 		t.Fatalf("closed fixture socket is not a proven refusal: %v", dialErr)
 	}
 	return fixture
+}
+
+func bindRefusedAppSocket(t *testing.T, path string) *os.File {
+	t.Helper()
+	// Never listen: a descriptor retained across another fork must not keep
+	// this fixture endpoint accepting connections after its creator closes it.
+	// Darwin needs the fork gate while installing close-on-exec.
+	syscall.ForkLock.RLock()
+	descriptor, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err == nil {
+		syscall.CloseOnExec(descriptor)
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := os.NewFile(uintptr(descriptor), "refused-endpoint")
+	t.Cleanup(func() {
+		if closeErr := socket.Close(); closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {
+			t.Error(closeErr)
+		}
+	})
+	if err = syscall.Bind(descriptor, &syscall.SockaddrUnix{Name: path}); err != nil {
+		t.Fatal(err)
+	}
+	return socket
+}
+
+func TestRefusedAppSocketStaysRefusedWithRetainedDescriptor(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(testsupport.CanonicalTempDir(t), "refused.sock")
+	socket := bindRefusedAppSocket(t, path)
+	before, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Mode()&os.ModeSocket == 0 {
+		t.Fatal("refused endpoint is not a native socket")
+	}
+	syscall.ForkLock.RLock()
+	descriptor, err := syscall.Dup(int(socket.Fd()))
+	if err == nil {
+		syscall.CloseOnExec(descriptor)
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	duplicate := os.NewFile(uintptr(descriptor), "retained-refused-endpoint")
+	t.Cleanup(func() {
+		if closeErr := duplicate.Close(); closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {
+			t.Error(closeErr)
+		}
+	})
+	if err = socket.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dialer := net.Dialer{Timeout: 10 * time.Second}
+	connection, dialErr := dialer.DialContext(t.Context(), "unix", path)
+	if connection != nil {
+		if closeErr := connection.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}
+	after, err := os.Lstat(path)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("refusal observation changed socket inode: info=%v err=%v", after, err)
+	}
+	if !errors.Is(dialErr, syscall.ECONNREFUSED) {
+		t.Fatalf("socket with retained descriptor is not a proven refusal: %v", dialErr)
+	}
 }
 
 func (f *componentSupervisorFixture) closeEndpointForRefusal(t *testing.T, path string) {
