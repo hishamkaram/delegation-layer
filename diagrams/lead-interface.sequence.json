@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "git@github.com:hishamkaram/delegation-layer.git",
-      "revision": "034ba2c0cb63f5fb3906ad301a52c04b6d2145d0",
+      "revision": "e414c741a62f1c899ee2a49e5d5a0101372fffbc",
       "link_mode": "local-only"
     }
   },
@@ -143,20 +143,20 @@
         {
           "path": "internal/execution/run.go",
           "line": 88,
-          "end_line": 165,
-          "label": "Fresh preflight and closure before seal"
+          "end_line": 209,
+          "label": "Fresh preflight and provider-scope closure"
         },
         {
           "path": "internal/execution/run.go",
-          "line": 327,
-          "end_line": 373,
-          "label": "Provider Start, Wait and lifetime finish"
+          "line": 377,
+          "end_line": 445,
+          "label": "Provider Start, Wait and capture joins"
         },
         {
           "path": "internal/guardian/finalization.go",
-          "line": 168,
-          "end_line": 215,
-          "label": "Close native scope and record termination"
+          "line": 69,
+          "end_line": 106,
+          "label": "Full closure requires exact worker Wait"
         }
       ]
     },
@@ -174,8 +174,8 @@
         },
         {
           "path": "internal/execution/run.go",
-          "line": 226,
-          "end_line": 250,
+          "line": 218,
+          "end_line": 253,
           "label": "Installed executable and selected cwd"
         }
       ]
@@ -350,9 +350,9 @@
       "from": "execution",
       "to": "task-records",
       "y": 1036,
-      "label": "after closure: seal + finalize",
+      "label": "provider scope closed: seal + finalize",
       "variant": "emphasis",
-      "note": "TaskDir evaluates sealed output and commits outcome.json."
+      "note": "TaskDir evaluates sealed output and commits outcome.json. Full worker closure can follow publication."
     },
     {
       "id": "collect-request",
@@ -599,7 +599,7 @@
       "y": 3410,
       "label": "typed current facts / control error",
       "variant": "return",
-      "note": "A probe fault preserves independently validated dated outcome facts; it does not turn provider success into task failure."
+      "note": "A queue refresh fault may retain dated accepted facts only while final authority remains valid; cancellation, total expiry, root change or cleanup failure suppresses them."
     },
     {
       "id": "local-read-page",
@@ -707,7 +707,7 @@
       "dot": "emerald",
       "title": "The result has one owner",
       "items": [
-        "The runner joins provider output and native closure, then seals output and asks TaskDir to finalize. TaskDir interprets sealed evidence and commits outcome.json (internal/execution/run.go:131\u2013165).",
+        "The runner joins provider output and closes its scope before sealing and TaskDir publication. Full worker closure is separate and can follow publication (internal/execution/run.go:176\u2013209; internal/guardian/finalization.go:69\u2013106).",
         "A response carrying a task id alone does not establish task creation. Observe only a task_record: created response and follow its failure guidance.",
         "Collection may reconcile existing saved evidence; it does not launch another provider turn (internal/tasklifecycle/collection.go:13\u201363)."
       ]

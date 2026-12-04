@@ -1174,13 +1174,13 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
         </g>
         </g>
 
-        <g data-edge-from="execution" data-edge-to="task-records" data-edge-label="after closure: seal + finalize" data-edge-key="13" data-edge-id="seal-finalize">
+        <g data-edge-from="execution" data-edge-to="task-records" data-edge-label="provider scope closed: seal + finalize" data-edge-key="13" data-edge-id="seal-finalize">
           <path data-composition-edge-from="execution" data-composition-edge-to="task-records" data-composition-edge-id="seal-finalize" data-composition-points="634.8571428571429,1036;830,1036" d="M 634.8571428571429 1036 L 830 1036" class="a-emphasis" data-animate="edge" style="--step: 12;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <g>
-          <rect x="627.4285714285714" y="1016" width="210" height="18" rx="3" class="c-mask"/>
-          <text x="732.4285714285714" y="1026" class="t-edge-emphasis" font-size="11" text-anchor="middle">after closure: seal + finalize</text>
+          <rect x="601.0285714285715" y="1016" width="262.79999999999995" height="18" rx="3" class="c-mask"/>
+          <text x="732.4285714285714" y="1026" class="t-edge-emphasis" font-size="11" text-anchor="middle">provider scope closed: seal + finalize</text>
         </g>
-        <text x="646.8571428571429" y="1054" class="t-muted" font-size="7"><tspan x="646.8571428571429" dy="0">TaskDir evaluates</tspan><tspan x="646.8571428571429" dy="11">sealed output and</tspan><tspan x="646.8571428571429" dy="11">commits</tspan><tspan x="646.8571428571429" dy="11">outcome.json.</tspan></text>
+        <text x="646.8571428571429" y="1054" class="t-muted" font-size="7"><tspan x="646.8571428571429" dy="0">TaskDir evaluates</tspan><tspan x="646.8571428571429" dy="11">sealed output and</tspan><tspan x="646.8571428571429" dy="11">commits</tspan><tspan x="646.8571428571429" dy="11">outcome.json.</tspan><tspan x="646.8571428571429" dy="11">Full worker</tspan><tspan x="646.8571428571429" dy="11">closure can</tspan><tspan x="646.8571428571429" dy="11">follow</tspan><tspan x="646.8571428571429" dy="11">publication.</tspan></text>
         </g>
 
         <g data-edge-from="lead" data-edge-to="control" data-edge-label="collect TASK_ID" data-edge-key="14" data-edge-id="collect-request">
@@ -1432,7 +1432,7 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
           <rect x="35.78571428571428" y="3390" width="243" height="18" rx="3" class="c-mask"/>
           <text x="157.28571428571428" y="3400" class="t-muted" font-size="11" text-anchor="middle">typed current facts / control error</text>
         </g>
-        <text x="124" y="3428" class="t-muted" font-size="7"><tspan x="124" dy="0">A probe fault</tspan><tspan x="124" dy="11">preserves</tspan><tspan x="124" dy="11">independently</tspan><tspan x="124" dy="11">validated dated</tspan><tspan x="124" dy="11">outcome facts; it</tspan><tspan x="124" dy="11">does not turn</tspan><tspan x="124" dy="11">provider success</tspan><tspan x="124" dy="11">into task</tspan><tspan x="124" dy="11">failure.</tspan></text>
+        <text x="124" y="3428" class="t-muted" font-size="7"><tspan x="124" dy="0">A queue refresh</tspan><tspan x="124" dy="11">fault may retain</tspan><tspan x="124" dy="11">dated accepted</tspan><tspan x="124" dy="11">facts only while</tspan><tspan x="124" dy="11">final authority</tspan><tspan x="124" dy="11">remains valid;</tspan><tspan x="124" dy="11">cancellation,</tspan><tspan x="124" dy="11">total expiry,</tspan><tspan x="124" dy="11">root change or</tspan><tspan x="124" dy="11">cleanup failure</tspan><tspan x="124" dy="11">suppresses them.</tspan></text>
         </g>
 
         <g data-edge-from="lead" data-edge-to="control" data-edge-label="history / events / log / result page" data-edge-key="44" data-edge-id="local-read-page">

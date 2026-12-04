@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "git@github.com:hishamkaram/delegation-layer.git",
-      "revision": "034ba2c0cb63f5fb3906ad301a52c04b6d2145d0",
+      "revision": "e414c741a62f1c899ee2a49e5d5a0101372fffbc",
       "link_mode": "local-only"
     }
   },
@@ -127,20 +127,20 @@
         {
           "path": "internal/execution/run.go",
           "line": 88,
-          "end_line": 165,
-          "label": "Fresh preflight; closure before publication"
+          "end_line": 209,
+          "label": "Fresh preflight and provider-scope closure"
         },
         {
           "path": "internal/execution/run.go",
-          "line": 327,
-          "end_line": 373,
-          "label": "Provider Start, Wait and lifetime finish"
+          "line": 377,
+          "end_line": 445,
+          "label": "Provider Start, Wait and capture joins"
         },
         {
           "path": "internal/guardian/finalization.go",
-          "line": 168,
-          "end_line": 215,
-          "label": "Guardian closes scope and records termination"
+          "line": 69,
+          "end_line": 106,
+          "label": "Full closure requires exact worker Wait"
         }
       ],
       "tag": "wall budget · optional silence"
@@ -167,8 +167,8 @@
         },
         {
           "path": "internal/execution/run.go",
-          "line": 226,
-          "end_line": 250,
+          "line": 218,
+          "end_line": 253,
           "label": "Installed executable and selected cwd"
         }
       ]
@@ -652,7 +652,7 @@
       "dot": "emerald",
       "title": "One task path and result owner",
       "items": [
-        "Pueue queues worker starts, not calendar recurrence. The guardian owns the task lifetime; delegate-run performs fresh preflight, starts the selected provider and captures output. Receipt precedes enqueue; closure precedes sealing and publication.",
+        "Pueue queues worker starts, not calendar recurrence. The guardian owns the task lifetime; delegate-run performs fresh preflight, starts the selected provider and captures output. Receipt precedes enqueue. Provider output is joined and its scope closes before sealing/publication; full worker closure can follow publication.",
         "TaskDir evaluates sealed evidence and commits outcome.json. Status, logs and collect observe that task; collection can reconcile saved evidence without launching a provider turn (internal/tasklifecycle/collection.go:13–63).",
         "Enabled CPU/memory guards are on by default and can be disabled separately for one dispatch/continue. Confirmed enabled pressure refuses fresh work; unavailable metrics only warn. Overrides do not become nested or scheduled task policy (internal/tasklifecycle/resource_admission.go; internal/resourceadmission/assessment.go).",
         "Passive any/all wait reads canonical evidence without publication. Opt-in output silence shares the existing budget/guardian owner; native Wait disarms silence before capture joins (internal/app/wait.go; internal/execution/budget.go)."

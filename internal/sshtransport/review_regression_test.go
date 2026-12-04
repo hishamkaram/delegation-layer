@@ -212,6 +212,21 @@ func (a *stalledSigningAgent) Sign(_ ssh.PublicKey, _ []byte) (*ssh.Signature, e
 	return nil, a.ctx.Err()
 }
 
+func signingHandshakeFailureState(err error, requested <-chan struct{}) (string, bool) {
+	var transportFailure *Error
+	transportCode := ""
+	if errors.As(err, &transportFailure) {
+		transportCode = transportFailure.Code
+	}
+	signatureRequested := false
+	select {
+	case <-requested:
+		signatureRequested = true
+	default:
+	}
+	return transportCode, signatureRequested
+}
+
 func TestAgentSigningHonorsHandshakeContext(t *testing.T) {
 	host := key(t)
 	connection, dir := server(t, host)
@@ -271,17 +286,7 @@ func TestAgentSigningHonorsHandshakeContext(t *testing.T) {
 		}
 	}
 	logHandshakeFailure := func() {
-		var transportFailure *Error
-		transportCode := ""
-		if errors.As(err, &transportFailure) {
-			transportCode = transportFailure.Code
-		}
-		signatureRequested := false
-		select {
-		case <-stalled.requested:
-			signatureRequested = true
-		default:
-		}
+		transportCode, signatureRequested := signingHandshakeFailureState(err, stalled.requested)
 		t.Logf("handshake failure: setup_elapsed=%s dial_elapsed=%s error_type=%T code=%s before_dial_deadline=%t deadline=%t canceled=%t context_deadline=%t signature_requested=%t fixture_directory=%s agent_socket=%s", started.Sub(deadlineStarted), dialElapsed, err, transportCode, errors.Is(beforeDialErr, context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled), errors.Is(ctx.Err(), context.DeadlineExceeded), signatureRequested, dir, path)
 	}
 	if err == nil {
