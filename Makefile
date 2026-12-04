@@ -343,7 +343,7 @@ acceptance-workspaces: tool-versions
 			--output "$$receipt_dir/receipt.json" || exit $$?; \
 	done
 
-acceptance-agy: build test-native-harness
+acceptance-agy: build test-native-harness nested-survival-fixture task-inventory-fixture
 	./scripts/acceptance/native/run.sh antigravity:print
 
 codex-acceptance-tools: tool-versions
@@ -351,13 +351,13 @@ codex-acceptance-tools: tool-versions
 	CGO_ENABLED=0 go build -buildvcs=false -o bin/codex-acceptance/delegate ./internal/testutil/codexacceptance/cmd/delegate
 	CGO_ENABLED=0 go build -buildvcs=false -o bin/codex-acceptance/delegate-run ./internal/testutil/codexacceptance/cmd/delegate-run
 
-acceptance-codex: build test-native-harness
+acceptance-codex: build test-native-harness nested-survival-fixture task-inventory-fixture
 	./scripts/acceptance/native/run.sh codex:exec
 
-acceptance-codex-timeout-resume: build test-native-harness
+acceptance-codex-timeout-resume: build test-native-harness nested-survival-fixture task-inventory-fixture
 	./scripts/acceptance/native/run.sh codex:exec --permission workspace-write --scenario timeout-resume
 
-acceptance-codex-review: build test-native-harness
+acceptance-codex-review: build test-native-harness nested-survival-fixture task-inventory-fixture
 	./scripts/acceptance/native/run.sh codex:review
 
 claude-acceptance-tools: tool-versions
@@ -365,16 +365,16 @@ claude-acceptance-tools: tool-versions
 	CGO_ENABLED=0 go build -buildvcs=false -o bin/claude-acceptance/delegate ./internal/testutil/claudeacceptance/cmd/delegate
 	CGO_ENABLED=0 go build -buildvcs=false -o bin/claude-acceptance/delegate-run ./internal/testutil/claudeacceptance/cmd/delegate-run
 
-acceptance-claude: build test-native-harness
+acceptance-claude: build test-native-harness nested-survival-fixture task-inventory-fixture
 	./scripts/acceptance/native/run.sh claude:print
 
-acceptance-claude-interactive: build test-native-harness
+acceptance-claude-interactive: build test-native-harness nested-survival-fixture task-inventory-fixture
 	./scripts/acceptance/native/run.sh claude:print --permission read-only --scenario interactive
 
-acceptance-pi: build test-native-harness
+acceptance-pi: build test-native-harness nested-survival-fixture task-inventory-fixture
 	./scripts/acceptance/native/run.sh pi:json
 
-acceptance-opencode: build test-native-harness
+acceptance-opencode: build test-native-harness nested-survival-fixture task-inventory-fixture
 	./scripts/acceptance/native/run.sh opencode:run
 
 # Individual native gates return 2 when the executable, supervisor, or native

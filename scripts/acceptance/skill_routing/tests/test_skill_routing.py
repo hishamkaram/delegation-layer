@@ -632,6 +632,54 @@ class RoutingTests(unittest.TestCase):
         owner.daemon.wait.assert_not_called()
         self.assertFalse((self.root / "supervisor-closed.json").exists())
 
+    def test_expected_observation_failure_stays_recorded_until_normal_done(self):
+        owner = object.__new__(gate.AttemptSupervisor)
+        owner.run = self.root
+        queued = self.root / "queued"
+        queued.mkdir()
+        (queued / "stdout").write_text("7")
+        owner.control = Mock(return_value=Mock(directory=queued))
+        owner.task_status = Mock(side_effect=["Running", "Running", {"Done": {"result": "Success"}}])
+        source, scratch = self.root / "SKILL.md", self.root / "scratch"
+        source.write_text("reviewed source")
+        scratch.mkdir()
+        transcript = self.root / "stdout.txt"
+        transcript.write_text("malformed completed JSON\n")
+        observer = gate.candidate_context.FirstFetchObserver(transcript, scratch, source, {
+            "skill_sha256": gate.digest(source), "first_fetch_origin": "c" * 32})
+        with patch.object(gate.time, "sleep"):
+            result = owner.execute(["/installed/claude"], "controlled prompt", 10, on_progress=observer.sample)
+        self.assertEqual(result, {"result": "Success"})
+        self.assertEqual(owner.task_status.call_count, 3)
+        self.assertEqual(observer.observation.state, "invalid")
+        with self.assertRaises(gate.candidate_context.FirstFetchObservationUnverified) as failure:
+            observer.require_valid_state()
+        self.assertEqual(failure.exception.reason, "native_evidence_invalid")
+        self.assertEqual(owner.control.call_args.args[0], "add")
+
+    def test_progress_callback_does_not_extend_the_supervised_deadline(self):
+        owner = object.__new__(gate.AttemptSupervisor)
+        owner.run = self.root
+        queued = self.root / "queued"
+        queued.mkdir()
+        (queued / "stdout").write_text("7")
+        owner.control = Mock(return_value=Mock(directory=queued))
+        owner.task_status = Mock(return_value="Running")
+        progress = Mock()
+        with patch.object(gate.time, "sleep"), \
+                patch.object(gate.time, "monotonic", side_effect=[0, 0, 4]), \
+                self.assertRaises(TimeoutError):
+            owner.execute(["/installed/claude"], "controlled prompt", 3, on_progress=progress)
+        progress.assert_called_once_with()
+        owner.task_status.assert_called_once_with()
+
+    def test_ordinary_capture_keeps_the_existing_execute_contract(self):
+        owner = object.__new__(gate.AttemptSupervisor)
+        owner.run = self.root
+        owner.execute = Mock(return_value={"result": "Success"})
+        self.assertEqual(owner.capture("help", ["/installed/claude", "--help"]), self.root / "help/stdout.txt")
+        owner.execute.assert_called_once_with(["/installed/claude", "--help"], "", 20, label="help")
+
     def test_supervisor_config_uses_canonical_temporary_directory(self):
         actual = self.root / "actual"
         actual.mkdir()

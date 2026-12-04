@@ -306,7 +306,7 @@ def _task_identifier_values(value: object, *, limit: int = 64) -> list[str]:
 
 def _expected_task_aliases(provider: object, scenario: object) -> tuple[str, ...]:
     """Return the authoritative task turns required by one passing case."""
-    if scenario == "interactive":
+    if scenario == "interactive" and provider == "claude:print":
         return ("interactive",)
     if scenario == "timeout-resume":
         return ("timeout_source", "timeout_resume")

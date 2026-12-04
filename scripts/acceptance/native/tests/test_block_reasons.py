@@ -18,6 +18,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from scripts.acceptance.directories.operations import rollback_owned_directories
 from scripts.acceptance.native import cli as entry
 from scripts.acceptance.native.tests.support import invoke_with_invalid_arguments
 from scripts.acceptance.native import workflow as gate
@@ -281,6 +282,7 @@ class ExecutableSiteTests(unittest.TestCase):
     """The NativeAcceptance constructor resolves each executable before any directory exists."""
 
     def _construct(self, root: Path, *, provider: str = "pi:json", omit: str | None = None,
+                   nonexecutable: str | None = None, managed_runner: bool = True,
                    provider_executable: str | None = None, **extra: str):
         tools = root / "tools"
         tools.mkdir(exist_ok=True)
@@ -289,10 +291,13 @@ class ExecutableSiteTests(unittest.TestCase):
         arguments = ["--provider", provider, "--permission", "read-only", "--output", str(output)]
         selected = {name: str(tools / name) for name in
                     ("delegate", "delegate-run", "pueue", "pueued", "git",
+                     "task-inventory-fixture", "nested-lifetime-fixture",
                      gate.PROFILES[provider]["executable"])}
         for name, path in selected.items():
             if name != omit:
                 _write_executable(Path(path))
+                if name == nonexecutable:
+                    Path(path).chmod(0o600)
         for flag, name in (("--delegate", "delegate"), ("--runner", "delegate-run"),
                            ("--pueue", "pueue"), ("--pueued", "pueued")):
             arguments.extend([flag, selected[name]])
@@ -304,8 +309,65 @@ class ExecutableSiteTests(unittest.TestCase):
         # The constructor resolves bare names through both the process and the native PATH.
         with patch.dict(os.environ, {"PATH": str(tools)}), \
                 patch.object(gate, "native_environment", return_value={"PATH": str(tools)}), \
+                patch.object(gate.acceptance_lifecycle, "NATIVE_OBSERVER_DIRECTORY", tools), \
                 patch.object(gate, "reject_tmp"):
-            return gate.NativeAcceptance(args)
+            return gate.NativeAcceptance(args, managed_runner=managed_runner)
+
+    def test_missing_cleanup_observer_blocks_before_any_owned_runtime_resources(self):
+        for observer in ("task-inventory-fixture", "nested-lifetime-fixture"):
+            for unavailable in ("missing", "nonexecutable"):
+                with self.subTest(observer=observer, unavailable=unavailable), \
+                        tempfile.TemporaryDirectory(prefix="block-cleanup-prerequisite-") as directory:
+                    root = Path(directory).resolve()
+                    with patch.object(Path, "home", return_value=root), \
+                            patch.object(gate, "DirectoryOwner", side_effect=AssertionError(
+                                "owned runtime resource creation preceded cleanup preflight")) as directories, \
+                            patch.object(gate, "Processes") as processes:
+                        with self.assertRaisesRegex(BlockedFailure, "native cleanup observer is unavailable"):
+                            self._construct(root, omit=observer if unavailable == "missing" else None,
+                                nonexecutable=observer if unavailable == "nonexecutable" else None)
+                    directories.assert_not_called()
+                    processes.assert_not_called()
+                    self.assertFalse((root / "delegation-layer-live").exists())
+
+    def test_available_observers_and_internal_custom_runner_reach_normal_initialization(self):
+        for managed in (True, False):
+            with self.subTest(managed=managed), tempfile.TemporaryDirectory(prefix="cleanup-prerequisite-ready-") as directory:
+                root = Path(directory).resolve()
+                with patch.object(Path, "home", return_value=root):
+                    owner = self._construct(root, managed_runner=managed,
+                        omit=None if managed else "task-inventory-fixture",
+                        nonexecutable=None if managed else "nested-lifetime-fixture")
+                try:
+                    self.assertEqual(owner.ops.managed_runner, managed)
+                    self.assertTrue(owner.state.is_dir())
+                    self.assertTrue(owner.workspace.is_dir())
+                    self.assertIsNone(owner.daemon)
+                finally:
+                    self.assertTrue(rollback_owned_directories(owner.owned_directories))
+
+    def test_entry_records_missing_cleanup_observer_as_a_prework_block(self):
+        with tempfile.TemporaryDirectory(prefix="cleanup-prerequisite-entry-") as directory:
+            root = Path(directory).resolve()
+            output = root / "output"
+            output.mkdir()
+            # Only installed-tool selection is adapted; the real constructor
+            # and its real metadata check produce the public BLOCKED receipt.
+            with patch.object(Path, "home", return_value=root), \
+                    patch.object(entry, "choose_output", return_value=output), \
+                    patch.object(entry, "NativeAcceptance", side_effect=lambda _args:
+                        self._construct(root, omit="task-inventory-fixture")), \
+                    patch.object(gate, "DirectoryOwner", side_effect=AssertionError(
+                        "owned runtime resource creation preceded cleanup preflight")) as directories, \
+                    patch("sys.stdout"), patch("sys.stderr"):
+                code = entry.main(["--provider", "pi:json", "--permission", "read-only", "--output", str(output)])
+            self.assertEqual(code, 2)
+            receipt = gate.read_json(output / "failure.json")
+            self.assertEqual(receipt["status"], "BLOCKED")
+            self.assertIn("native cleanup observer is unavailable", receipt["error"])
+            directories.assert_not_called()
+            self.assertFalse((root / "delegation-layer-live").exists())
+            self.assertEqual({path.name for path in output.iterdir()}, {"failure.json"})
 
     def _reason(self, **keywords) -> BlockReason:
         with tempfile.TemporaryDirectory(prefix="block-reason-executable-") as directory:

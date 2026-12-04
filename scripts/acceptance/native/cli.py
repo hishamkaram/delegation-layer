@@ -29,6 +29,9 @@ from scripts.acceptance.native.constants import MODEL_DISCOVERY_OPERATION_BUDGET
 from scripts.acceptance.native.constants import PI_SESSION_MISS_GATE
 from scripts.acceptance.native.constants import PI_SESSION_MISS_SCENARIO
 from scripts.acceptance.native.constants import case_task_budget
+from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
+from scripts.acceptance.native.constants import CANCELLATION_GATE
+from scripts.acceptance.native.constants import cancellation_budget
 from scripts.acceptance.native.continuation_scope import CONTINUATION_COMMANDS
 from scripts.acceptance.native.output import choose_output as _choose_output
 from scripts.acceptance.native.workspace import has_git_ancestor
@@ -53,7 +56,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--permission", "--mode", dest="mode",
                         choices=("read-only", "workspace-write"), default=None)
     parser.add_argument("--scenario", choices=(
-        "read-only", "write", "timeout-resume", "interactive", "non-git", PI_SESSION_MISS_SCENARIO))
+        "read-only", "write", "permissions", "planning", "cancel-output", "cancel-question",
+        "mcp", "mcp-interactive", "hooks", "hooks-interactive",
+        "timeout-resume", "interactive", "non-git", PI_SESSION_MISS_SCENARIO))
+    parser.add_argument("--cancel-budget", choices=("finite", "unlimited"),
+                        help="required explicit task-budget selection for cancellation scenarios")
+    parser.add_argument("--mcp-era", choices=("legacy", "modern"),
+                        help="controlled server protocol for an MCP scenario (default legacy)")
+    parser.add_argument("--mcp-behavior", choices=("normal", "initialize-failure", "disconnect-once"),
+                        help="controlled MCP behavior (default normal)")
+    parser.add_argument("--hook-kind", choices=("command", "mcp"), help="required controlled hook handler")
+    parser.add_argument("--hook-phase", choices=("pre", "post"), help="required controlled hook phase")
+    parser.add_argument("--hook-result", choices=("pass", "fail"), help="required controlled hook outcome")
+    parser.add_argument("--hook-control", help="matching passed hook case directory, required for --hook-result fail")
+    parser.add_argument("--native-preparation-wait", type=int, metavar="SECONDS",
+                        help="explicit 1..900 second native trust preparation wait for controlled Codex task cases")
     parser.add_argument("--continuation-command", choices=CONTINUATION_COMMANDS,
                         help="contributor-only: admit the resumable successor through this public command "
                              "(default dispatch --resume-task)")
@@ -78,9 +95,21 @@ def _budget_fields(args: argparse.Namespace) -> dict[str, object]:
 
     A discovery-only run admits no task; it records its one bounded inspection.
     """
-    budget = (MODEL_DISCOVERY_OPERATION_BUDGET if args.discover_models
+    if (args.scenario in CANCELLATION_SCENARIOS and
+            getattr(args, "cancel_budget", None) not in {"finite", "unlimited"}):
+        return {"task_budget": None, "canonical_task_budget": None}
+    budget = (MODEL_DISCOVERY_OPERATION_BUDGET if args.discover_models else
+              cancellation_budget(args.cancel_budget) if args.scenario in CANCELLATION_SCENARIOS
               else case_task_budget(args.provider))
     return {"task_budget": budget.requested, "canonical_task_budget": budget.canonical}
+
+
+def _gate(scenario: str | None) -> str:
+    if scenario == PI_SESSION_MISS_SCENARIO:
+        return PI_SESSION_MISS_GATE
+    if scenario in CANCELLATION_SCENARIOS:
+        return CANCELLATION_GATE
+    return "acceptance-native"
 
 
 def _persist_failure_receipt(output: Path | None, value: dict[str, object]) -> bool:
@@ -170,8 +199,8 @@ def main(argv: list[str] | None = None) -> int:
             raise BlockedFailure("OpenCode acceptance requires --model with a tool-capable configured route")
         run = NativeAcceptance(argparse.Namespace(**{**vars(args), "output": str(output)}))
         code = run.run()
-        # The Pi control publishes only its own named gate, outside the positive matrix.
-        gate = PI_SESSION_MISS_GATE if args.scenario == PI_SESSION_MISS_SCENARIO else "acceptance-native"
+        # Negative controls publish their own gate, outside the positive matrix.
+        gate = _gate(args.scenario)
         if not _finalize_run(run, code == 0, blocked=(code == 2)):
             return 1
         if code != 0:
@@ -180,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
                         output, _model_discovery_failure_receipt(args, run, code)):
                     return 1
             elif not _persist_failure_receipt(output, {
-                    "gate": "acceptance-native", "status": "BLOCKED" if code == 2 else "failed",
+                    "gate": gate, "status": "BLOCKED" if code == 2 else "failed",
                     "provider": args.provider, "mode": args.mode, "scenario": args.scenario,
                     **_budget_fields(args), "requested_model": args.model,
                     "requested_effort": args.effort,
@@ -196,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         return code
     except BlockedFailure as error:
         receipt_ok = _persist_failure_receipt(output, {
-            "gate": "acceptance-native", "status": "BLOCKED", "provider": args.provider,
+            "gate": _gate(args.scenario), "status": "BLOCKED", "provider": args.provider,
             "mode": args.mode, "scenario": args.scenario, **_budget_fields(args),
             "requested_model": args.model, "requested_effort": args.effort,
             "discover_models": args.discover_models,
@@ -210,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except (AcceptanceFailure, OSError, ValueError, json.JSONDecodeError) as error:
         _persist_failure_receipt(output, {
-            "gate": "acceptance-native", "status": "failed", "provider": args.provider,
+            "gate": _gate(args.scenario), "status": "failed", "provider": args.provider,
             "mode": args.mode, "scenario": args.scenario, **_budget_fields(args),
             "requested_model": args.model, "requested_effort": args.effort,
             "discover_models": args.discover_models,
@@ -221,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except BaseException as error:
         _persist_failure_receipt(output, {
-            "gate": "acceptance-native", "status": "failed", "provider": args.provider,
+            "gate": _gate(args.scenario), "status": "failed", "provider": args.provider,
             "mode": args.mode, "scenario": args.scenario, **_budget_fields(args),
             "requested_model": args.model, "requested_effort": args.effort,
             "discover_models": args.discover_models,

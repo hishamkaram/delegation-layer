@@ -75,6 +75,11 @@ class NegativeModelCatalogTests(unittest.TestCase):
         self.runner.write_text("#!/bin/sh\nexit 0\n")
         for path in (self.delegate, self.runner):
             path.chmod(0o700)
+        # Availability-only fixtures must fail if mistaken for native cleanup proof.
+        for name in ("task-inventory-fixture", "nested-lifetime-fixture"):
+            observer = bundle / name
+            observer.write_text("#!/bin/sh\nexit 64\n")
+            observer.chmod(0o700)
         RecordingAcceptance.instances = []
 
     def write_state(self, root: object = ROOT, records: dict[str, str] | None = None) -> None:
@@ -89,12 +94,14 @@ class NegativeModelCatalogTests(unittest.TestCase):
     def main(self, response: str, *patches, cli_exit: int = CLI_EXIT) -> tuple[int, RecordingAcceptance]:
         self.response.write_text(response + "\n")
         self.exit_file.write_text(f"{cli_exit}\n")
-        # Only the private supervisor bootstrap is replaced; discovery, shutdown and cleanup are real.
+        # Installed-tool prerequisites and supervisor bootstrap are controlled;
+        # discovery, shutdown and cleanup still execute through their real owners.
         with patch.object(gate.Path, "home", return_value=self.root / "home"), \
                 patch.object(entry, "choose_output", return_value=self.output), \
                 patch.object(entry, "NativeAcceptance", RecordingAcceptance), \
                 patch.object(gate, "reject_tmp"), \
                 patch.object(gate, "require_discovery"), \
+                patch.object(gate.acceptance_lifecycle, "NATIVE_OBSERVER_DIRECTORY", self.delegate.parent), \
                 patch.object(gate.NativeAcceptance, "setup"), \
                 patch.object(gate.NativeAcceptance, "dispatch",
                              side_effect=AssertionError("an ordinary task must not start")):

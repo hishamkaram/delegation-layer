@@ -131,7 +131,7 @@ def _validate_task_record(value: object, root: str, task: str, label: str) -> st
     require(historical_clean_absolute_path(cwd),
             f"{label} canonical_cwd is invalid")
     budget = value.get("budget_nanos")
-    require(type(budget) is int and 0 < budget <= _MAX_INT64,
+    require(type(budget) is int and 0 <= budget <= _MAX_INT64,
             f"{label} budget_nanos is invalid")
     brief_length = value.get("brief_length")
     require(type(brief_length) is int and 0 < brief_length <= 8 * 1024 * 1024,
@@ -149,6 +149,11 @@ def _validate_task_record(value: object, root: str, task: str, label: str) -> st
         else:
             require(isinstance(item, str) and item != "",
                     f"{label} requested_config has invalid fields")
+    # TaskRecord.ExecutionBudget owns this projection: canonical unlimited
+    # text requires zero, and zero without that label is never a finite budget.
+    # The independent workspace-operation budget above remains positive.
+    require((config.get("budget") == "unlimited") == (budget == 0),
+            f"{label} budget_nanos is invalid for its requested budget")
     prior = value.get("prior_session")
     if prior is not None:
         if not isinstance(prior, dict):

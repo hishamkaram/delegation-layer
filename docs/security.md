@@ -16,6 +16,8 @@ Providers load their own settings, MCP servers, plugins, and skills. Delegate
 uses the native controls needed for the requested mode. It reports incompatible
 commands, authentication failures, and invalid results explicitly.
 A startup compatibility check does not prove successful completion.
+Observing Plan mode and an unchanged workspace does not prove that an attempted
+write was denied; that requires an actual native denial and independent effects.
 
 ## State and credentials
 

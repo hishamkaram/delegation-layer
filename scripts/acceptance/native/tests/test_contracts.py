@@ -15,6 +15,44 @@ from scripts.acceptance.native.bindings import ProviderRuntimeBindings
 from scripts.acceptance.native.constants import case_task_budget
 
 
+class InteractiveRequestContractTests(unittest.TestCase):
+    def question(self):
+        return {"pending_requests": [{"id": "a" * 32, "turn_id": "recorded-turn",
+            "blocking": False, "questions": [{"id": "1", "text": "Choose a color",
+                "options": ["Blue", "Green"], "multiple": False, "free_text": True}]}]}
+
+    def test_native_pending_question_supports_codex_default_false_and_claude_true(self):
+        # Codex rust-v0.173.0 request_user_input.rs:83 sets blocking only in
+        # Plan mode. The observed Default-mode request was pending with false.
+        for blocking in (False, True):
+            state = self.question()
+            state["pending_requests"][0]["blocking"] = blocking
+            with self.subTest(blocking=blocking):
+                self.assertEqual(gate.NativeAcceptance.interactive_request(state), ("a" * 32, "recorded-turn"))
+
+    def test_pending_question_still_rejects_missing_nonboolean_and_changed_identity(self):
+        for blocking in (None, "false", "true", 0, 1, [], {}):
+            state = self.question()
+            state["pending_requests"][0]["blocking"] = blocking
+            with self.subTest(blocking=blocking), self.assertRaises(gate.AcceptanceFailure):
+                gate.NativeAcceptance.interactive_request(state)
+        state = self.question()
+        del state["pending_requests"][0]["blocking"]
+        with self.assertRaises(gate.AcceptanceFailure):
+            gate.NativeAcceptance.interactive_request(state)
+        for field, value in (("id", "invalid"), ("turn_id", ""), ("turn_id", None)):
+            state = self.question()
+            state["pending_requests"][0][field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(gate.AcceptanceFailure):
+                gate.NativeAcceptance.interactive_request(state)
+        for field, value in (("id", "other"), ("text", "Different question"),
+                             ("options", ["Green", "Blue"]), ("multiple", True)):
+            state = self.question()
+            state["pending_requests"][0]["questions"][0][field] = value
+            with self.subTest(field=field), self.assertRaises(gate.AcceptanceFailure):
+                gate.NativeAcceptance.interactive_request(state)
+
+
 class OptionalRuntimeDiagnosticsTests(unittest.TestCase):
     def setUp(self):
         self.task_id = "a" * 32
@@ -56,6 +94,31 @@ class OptionalRuntimeDiagnosticsTests(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(gate.AcceptanceFailure):
                 _validate_bound_provider_record(dict(record, **{field: value}),
                     "provider.started.json", "b" * 32, self.task_id, "d" * 64, "c" * 64)
+
+    def test_start_accepts_current_finite_and_explicit_unlimited_budget_records(self):
+        # Handwritten from task.ProviderStartRecord and ExecutionBudget in
+        # internal/task/types.go; zero alone is never an unlimited marker.
+        base = {"schema_version": 1, "root_id": "b" * 32, "task_id": self.task_id,
+                "spec_sha256": "c" * 64, "meta_sha256": "d" * 64,
+                "created_at": "2026-10-15T08:21:52Z"}
+        for fields in ({"budget_nanos": 60_000_000_000},
+                       {"budget_nanos": 60_000_000_000, "budget_unlimited": False},
+                       {"budget_nanos": 0, "budget_unlimited": True}):
+            record = {**base, **fields}
+            with self.subTest(fields=fields):
+                self.assertEqual(_validate_bound_provider_record(record, "provider.start", "b" * 32,
+                    self.task_id, "d" * 64, "c" * 64), record)
+        for fields in ({"budget_nanos": 0}, {"budget_nanos": 0, "budget_unlimited": False},
+                       {"budget_nanos": 1, "budget_unlimited": True},
+                       {"budget_nanos": False, "budget_unlimited": True},
+                       {"budget_nanos": 0.0, "budget_unlimited": True},
+                       {"budget_nanos": -1}, {"budget_nanos": 2 ** 63},
+                       *({"budget_nanos": 0, "budget_unlimited": marker}
+                         for marker in (0, 1, "true", None)),
+                       {"budget_nanos": 1, "unexpected": True}):
+            with self.subTest(fields=fields), self.assertRaises(gate.AcceptanceFailure):
+                _validate_bound_provider_record({**base, **fields}, "provider.start", "b" * 32,
+                    self.task_id, "d" * 64, "c" * 64)
 
     def test_start_exit_mismatch_and_task_coverage_stay_strict(self):
         for field, value in (("provider_executable", "/another/provider"),

@@ -177,6 +177,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             before_descriptors = len(os.listdir("/dev/fd"))
             with patch.object(gate.Path, "home", return_value=home), \
                     patch.object(gate, "reject_tmp"), patch.object(gate, "require_discovery"), \
+                    patch.object(gate.acceptance_lifecycle, "require_native_cleanup_observers", return_value=root), \
                     patch("scripts.acceptance.native.timeouts.TimeoutFifoLease", side_effect=acquire), \
                     patch("scripts.acceptance.native.timeouts.os.close", side_effect=report_after_close), \
                     self.assertRaises(_TimeoutLeaseSetupError) as caught:
@@ -552,7 +553,8 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             )
             with patch.object(gate.Path, "home", return_value=home), \
                     patch.object(gate, "reject_tmp"), \
-                    patch.object(gate, "require_discovery"):
+                    patch.object(gate, "require_discovery"), \
+                    patch.object(gate.acceptance_lifecycle, "require_native_cleanup_observers", return_value=root):
                 operation = gate.NativeAcceptance(args)
             try:
                 self.assertEqual(

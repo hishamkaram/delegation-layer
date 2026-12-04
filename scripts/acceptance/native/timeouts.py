@@ -343,15 +343,7 @@ class TimeoutLeaseOwner:
                 "configuration, or path outside the current workspace.\n"
             )
         else:
-            command = (
-                "set -eu; "
-                f"exec 3>{shlex.quote(str(self.parent_fifo))}; "
-                f"printf '%s\\n' {shlex.quote(self.parent_ready_marker)} >&3; "
-                f"(exec 3>&-; exec 4>{shlex.quote(str(self.child_fifo))}; "
-                f"printf '%s\\n' {shlex.quote(self.child_ready_marker)} >&4; "
-                "exec sleep 600) & "
-                f"printf '%s\\n' {shlex.quote(self.marker)} > "
-                f"{shlex.quote(self.marker_file.name)}; wait")
+            command = self.holding_command()
             text = (
                 "This is a timeout-recovery integration test. Make exactly one native shell tool call, in "
                 f"the foreground, to run exactly this command: `{command}`. If the shell tool accepts a "
@@ -361,5 +353,30 @@ class TimeoutLeaseOwner:
                 "supervisor budget ends the turn, and do not modify any other file, configuration, or path "
                 "outside the current workspace.\n"
             )
+        write_bytes(path, text.encode())
+        return path
+
+    def holding_command(self, *, output: bool = False) -> str:
+        """Use the same owned parent/child leases for budget and user-stop controls."""
+        output_command = f"printf '%s\\n' {shlex.quote(self.marker)}; " if output else ""
+        return (
+            "set -eu; "
+            f"exec 3>{shlex.quote(str(self.parent_fifo))}; "
+            f"printf '%s\\n' {shlex.quote(self.parent_ready_marker)} >&3; "
+            f"(exec 3>&-; exec 4>{shlex.quote(str(self.child_fifo))}; "
+            f"printf '%s\\n' {shlex.quote(self.child_ready_marker)} >&4; "
+            "exec sleep 600) & "
+            f"printf '%s\\n' {shlex.quote(self.marker)} > "
+            f"{shlex.quote(self.marker_file.name)}; {output_command}wait")
+
+    def write_cancel_brief(self, briefs: Path) -> Path:
+        path = briefs / "cancel-output.txt"
+        text = (
+            "This is a supervised cancellation integration test. Make exactly one native foreground "
+            f"shell-tool call using this exact command: `{self.holding_command(output=True)}`. "
+            f"If the shell tool accepts a timeout, set {TIMEOUT_SOURCE_TOOL_TIMEOUT_MS} milliseconds. "
+            "The supervising caller will cancel this task after both liveness leases are ready. "
+            "Do not reply before cancellation, run the command in background, retry it, stop its "
+            "processes yourself, change configuration or modify any other file.\n")
         write_bytes(path, text.encode())
         return path

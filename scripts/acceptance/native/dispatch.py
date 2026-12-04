@@ -53,7 +53,7 @@ def dispatch_argv(owner, task_id: str, brief: Path,
         argv.extend(["--model", model])
     if effort:
         argv.extend(["--effort", effort])
-    if getattr(acceptance, "scenario", None) == "interactive":
+    if getattr(acceptance, "scenario", None) in {"interactive", "cancel-question", "mcp-interactive", "hooks-interactive"}:
         argv.append("--interactive")
     if acceptance.provider == "codex:review":
         argv.extend(["--review-target", "uncommitted"])
@@ -244,6 +244,8 @@ def wait_for_interaction(owner, task_id: str, after: int = 0,
             raise AcceptanceFailure("interactive pending request state is malformed")
         if pending and requests:
             return state, cursor, observed
+        if pending and state.get("closed") is True:
+            raise AcceptanceFailure("native interaction closed without the required pending question")
         if not pending and state.get("closed") is True:
             return state, cursor, observed
 

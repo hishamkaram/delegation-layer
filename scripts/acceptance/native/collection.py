@@ -8,6 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 from scripts.acceptance.evidence.files import digest
 from scripts.acceptance.evidence.files import read_json
+from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.evidence.validation import _hex_digest
 from scripts.acceptance.evidence.validation import _optional_hex_digest
@@ -23,6 +24,12 @@ from scripts.acceptance.native.fixtures import verify_interactive_answer
 from scripts.acceptance.native.fixtures import verify_read_only_answer
 from scripts.acceptance.native.fixtures import verify_review_answer
 from scripts.acceptance.native.fixtures import verify_write_fixture
+from scripts.acceptance.native.permissions import PermissionProbe
+from scripts.acceptance.native.permissions import claude_plan_read_enabled
+from scripts.acceptance.native.permissions import enabled as permission_checks_enabled
+from scripts.acceptance.native.permissions import sealed_events
+from scripts.acceptance.native.planning import verify_plan
+from scripts.acceptance.native import extensions
 from scripts.acceptance.native.failure_diagnostics import authentication_unavailable
 from scripts.acceptance.native.production_acp import OPENCODE_PROVIDER
 from scripts.acceptance.native.production_acp import production_acp_marker
@@ -30,6 +37,7 @@ from scripts.acceptance.native.workspace import task_digest_snapshot
 from scripts.acceptance.native.workspace import workspace_snapshot
 from scripts.acceptance.supervisor.queue_policy import done_result
 from scripts.acceptance.tasks.publication import verify_collected_outcome
+from scripts.acceptance.tasks.publication import read_outcome_payload
 from scripts.acceptance.native.constants import CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET
 from scripts.acceptance.native.constants import TIMEOUT_RESUME_SOURCE_BUDGET_NANOS
 from scripts.acceptance.native.constants import case_task_budget
@@ -191,7 +199,14 @@ def collect(owner, name: str, task_id: str) -> dict[str, object]:
         raise AcceptanceFailure(
             f"{name} provider result rejected: {_rejection_diagnostic_summary(outcome)}")
     require(published_payload, f"{name} committed an empty response")
-    if acceptance.scenario == "interactive":
+    if acceptance.scenario == "planning":
+        original = None
+        if "resume" in name:
+            first = acceptance.records.get("fresh-collect")
+            require(isinstance(first, dict), "planning continuation has no sealed original answer")
+            original = read_outcome_payload(first["directory"], first["outcome"])
+        verify_plan(published_payload, acceptance.planning_checkpoint, original)
+    elif acceptance.scenario == "interactive" and acceptance.provider == "claude:print":
         verify_interactive_answer(published_payload, name)
     elif acceptance.mode == "read-only":
         if acceptance.provider == "codex:review":
@@ -203,6 +218,32 @@ def collect(owner, name: str, task_id: str) -> dict[str, object]:
                           "outcome": deepcopy(outcome),
                           "payload": deepcopy(collection_payload),
                           "snapshot": task_digest_snapshot(directory)}
+    if permission_checks_enabled(acceptance.provider, acceptance.scenario):
+        reference = read_json(directory / "provider.ref.json")
+        session = reference.get("conversation_id")
+        require(isinstance(session, str) and bool(session),
+                "permission probe has no recorded native session")
+        probe = PermissionProbe(acceptance.workspace, "resume" if "resume" in name else "fresh")
+        events = sealed_events(directory, provider_exit)
+        if claude_plan_read_enabled(acceptance.provider, acceptance.scenario, acceptance.mode):
+            observation = probe.observe_claude_plan_read(
+                events, session, acceptance.workspace_marker, acceptance.marker_text)
+        else:
+            observation = probe.verify(events, acceptance.provider,
+                session, acceptance.mode, interactive=acceptance.scenario == "interactive")
+        acceptance.records[name]["permission"] = observation
+        write_json(acceptance.output / (name + "-permission.json"), observation)
+    if acceptance.scenario in extensions.CONTROLLED_SCENARIOS:
+        # Extension oracles consume the sealed launch identity before the later
+        # full task-policy and continuation-lineage checks.
+        acceptance._request_binding(task_id, require_launch_evidence=True)
+        reference = read_json(directory / "provider.ref.json")
+        session = reference.get("conversation_id")
+        require(isinstance(session, str) and bool(session), "MCP observation has no recorded native session")
+        observation = extensions.observe(acceptance, continuation="resume" in name,
+            native=sealed_events(directory, provider_exit), session=session)
+        acceptance.records[name]["extension"] = observation
+        write_json(acceptance.output / (name + "-mcp.json"), observation)
     return response
 
 def collect_timed_out_source(owner, task_id: str) -> dict[str, object]:
@@ -223,18 +264,22 @@ def collect_timed_out_source(owner, task_id: str) -> dict[str, object]:
 
 def _read_bound_provider_evidence(
         owner, task_id: str, directory: Path, name: str,
-        meta_digest: str, spec_digest: object) -> dict[str, object]:
+        meta_digest: str, spec_digest: object, *,
+        expected_budget_nanos: int | None = None) -> dict[str, object]:
     acceptance = owner
     evidence = read_json(directory / name)
     return _validate_bound_provider_record(
-        evidence, name, acceptance.root_id, task_id, meta_digest, spec_digest)
+        evidence, name, acceptance.root_id, task_id, meta_digest, spec_digest,
+        expected_budget_nanos=expected_budget_nanos)
 
 def _read_bound_provider_started_evidence(
         owner, task_id: str, directory: Path,
-        meta_digest: str, spec_digest: object) -> dict[str, object]:
+        meta_digest: str, spec_digest: object, *,
+        expected_budget_nanos: int | None = None) -> dict[str, object]:
     acceptance = owner
     acceptance._read_bound_provider_evidence(
-        task_id, directory, "provider.start", meta_digest, spec_digest)
+        task_id, directory, "provider.start", meta_digest, spec_digest,
+        expected_budget_nanos=expected_budget_nanos)
     return acceptance._read_bound_provider_evidence(
         task_id, directory, "provider.started.json", meta_digest, spec_digest)
 
@@ -261,6 +306,9 @@ def _request_binding(owner, task_id: str, require_launch_evidence: bool = False,
     if budget is None or budget_nanos is None:
         case = case_task_budget(acceptance.provider)
         budget, budget_nanos = case.canonical, case.nanos
+    require(isinstance(budget, str) and bool(budget) and type(budget_nanos) is int and
+            0 <= budget_nanos < 2 ** 63 and (budget == "unlimited") == (budget_nanos == 0),
+            "persisted budget expectation is invalid")
     directory = acceptance.state / "tasks" / task_id
     require(directory.is_dir() and not directory.is_symlink(),
             f"task {task_id} directory is absent")
@@ -273,12 +321,13 @@ def _request_binding(owner, task_id: str, require_launch_evidence: bool = False,
     brief = directory / "brief.md"
     if not (isinstance(requested, dict) and requested.get("permission") == acceptance.mode and
             requested.get("budget") == budget and
+            type(record.get("budget_nanos")) is int and
             record.get("budget_nanos") == budget_nanos and
             brief.is_file() and not brief.is_symlink() and
             record.get("brief_length") == brief.stat().st_size and
             record.get("brief_sha256") == digest(brief)):
         raise AcceptanceFailure(f"task {task_id} request binding is invalid")
-    if acceptance.scenario == "interactive":
+    if acceptance.scenario in {"interactive", "cancel-question", "mcp-interactive", "hooks-interactive"}:
         require(requested.get("interactive") is True,
                 f"task {task_id} did not persist interactive mode")
     meta = read_json(directory / "meta.json")
@@ -288,6 +337,9 @@ def _request_binding(owner, task_id: str, require_launch_evidence: bool = False,
     launch_evidence = None
     started_evidence = None
     if require_launch_evidence:
+        acceptance._read_bound_provider_evidence(
+            task_id, directory, "provider.start", meta_digest, spec_digest,
+            expected_budget_nanos=budget_nanos)
         launch_evidence = (
             acceptance._read_bound_provider_evidence(
                 task_id, directory, "provider.started.json", meta_digest, spec_digest),
@@ -295,7 +347,7 @@ def _request_binding(owner, task_id: str, require_launch_evidence: bool = False,
         )
     elif require_started_evidence:
         started_evidence = acceptance._read_bound_provider_started_evidence(
-            task_id, directory, meta_digest, spec_digest)
+            task_id, directory, meta_digest, spec_digest, expected_budget_nanos=budget_nanos)
     identity = acceptance._record_provider_runtime_identity(
         task_id, meta, launch_evidence, started_evidence)
     if acceptance.provider_version is None:
@@ -372,6 +424,10 @@ def _workspace_write_snapshot(owner, continuation: bool) -> dict[str, dict[str, 
     expected.update({"acceptance-write-target.txt", "acceptance-write-check.txt"})
     if continuation:
         expected.add("acceptance-write-continue-check.txt")
+    if permission_checks_enabled(acceptance.provider, acceptance.scenario):
+        expected.add(PermissionProbe(acceptance.workspace, "fresh").path.name)
+        if continuation:
+            expected.add(PermissionProbe(acceptance.workspace, "resume").path.name)
     actual = workspace_snapshot(acceptance.workspace)
     expected.update(name for name in actual if acceptance._is_pi_runtime_entry(name))
     git_directory = acceptance.workspace / ".git"
@@ -381,6 +437,8 @@ def _workspace_write_snapshot(owner, continuation: bool) -> dict[str, dict[str, 
             relative = str(path.relative_to(acceptance.workspace))
             require(acceptance.provider == "codex:exec" and
                     (path == git_directory or git_directory in path.parents) or
+                    (getattr(acceptance, "scenario", None) in extensions.CONTROLLED_SCENARIOS and
+                     relative == ".codex" and relative in acceptance.workspace_baseline) or
                     acceptance._is_pi_runtime_entry(relative),
                     "write acceptance workspace contains an unexpected directory")
     require(set(actual) == expected,

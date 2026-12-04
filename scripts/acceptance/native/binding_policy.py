@@ -27,7 +27,8 @@ def dispatch_binding(response: dict[str, object], task_id: str, label: str) -> t
 
 def _validate_bound_provider_record(
         evidence: object, name: str, root_id: str, task_id: str,
-        meta_digest: str, spec_digest: object) -> dict[str, object]:
+        meta_digest: str, spec_digest: object, *,
+        expected_budget_nanos: int | None = None) -> dict[str, object]:
     """Validate the durable envelope shared by interrupted provider records."""
     label = f"task {task_id} {name}"
     if not isinstance(evidence, dict):
@@ -36,7 +37,7 @@ def _validate_bound_provider_record(
         _exact_keys(evidence, {
             "schema_version", "root_id", "task_id", "spec_sha256",
             "meta_sha256", "budget_nanos", "created_at",
-        }, label=label)
+        }, optional={"budget_unlimited"}, label=label)
     elif name == "provider.started.json":
         _exact_keys(evidence, {
             "schema_version", "root_id", "task_id", "spec_sha256",
@@ -58,8 +59,16 @@ def _validate_bound_provider_record(
             f"{label} binding is invalid")
     if name == "provider.start":
         budget = evidence.get("budget_nanos")
-        require(type(budget) is int and 0 < budget < 2 ** 63,
+        unlimited = evidence.get("budget_unlimited", False)
+        require(type(unlimited) is bool, f"{label} budget_unlimited is not boolean")
+        # task.ProviderStartRecord: finite positive nanos, or exactly zero
+        # plus the explicit unlimited marker. Zero alone is never unlimited.
+        require(type(budget) is int and 0 <= budget < 2 ** 63 and (budget == 0) == unlimited,
                 f"{label} budget_nanos is invalid")
+        if expected_budget_nanos is not None:
+            require(type(expected_budget_nanos) is int and 0 <= expected_budget_nanos < 2 ** 63 and
+                    budget == expected_budget_nanos,
+                    f"{label} budget differs from its immutable task budget")
         _canonical_timestamp(evidence.get("created_at"), f"{label} created_at")
     else:
         diagnostic = evidence.get("diagnostic_nanos")
