@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
@@ -23,6 +24,33 @@ import (
 type readOnlyQueue struct {
 	calls int
 	err   error
+}
+
+type lateCurrentQueue struct{}
+
+func (lateCurrentQueue) ObserveQueue(ctx context.Context, _ taskdir.TaskReadRecords, _ *task.SupervisorReceipt) (pueue.Observation, error) {
+	<-ctx.Done()
+	return pueue.Observation{Matched: true, State: pueue.StateRunning, NumericTaskID: 7}, nil
+}
+
+func TestCurrentObservationRejectsQueueSuccessAfterPhaseDeadline(t *testing.T) {
+	store, td, request := testsupport.NewAppTestTask(t, false)
+	outcome := prepareAcceptedOutcomeBeforeClosure(t, td)
+	reader, err := taskdir.OpenReadOnlyStoreContext(t.Context(), store.Root, predicate.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := reader.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	observed, err := tasklifecycle.ObserveCurrentTaskContext(ctx, reader, lateCurrentQueue{}, commonprovider.Catalog{}, request.TaskID)
+	if !errors.Is(err, context.DeadlineExceeded) || observed.Queue != nil || observed.Outcome == nil || observed.Outcome.EvidenceSHA256 != outcome.EvidenceSHA256 {
+		t.Fatalf("late queue result became fresh or erased dated facts: queue=%+v outcome=%+v err=%v", observed.Queue, observed.Outcome, err)
+	}
 }
 
 func (q *readOnlyQueue) ObserveQueue(_ context.Context, records taskdir.TaskReadRecords, receipt *task.SupervisorReceipt) (pueue.Observation, error) {
@@ -169,6 +197,114 @@ func TestCurrentObservationAcceptedResultSurvivesQueueRefreshFailureBeforeClosur
 	if !errors.Is(err, failure) || observed.ObservedAt == "" || observed.Publication != "committed" || observed.Outcome == nil || observed.Outcome.EvidenceSHA256 != outcome.EvidenceSHA256 || observed.FailureCode != "" || observed.Closure.State != "unproven" {
 		t.Fatalf("refresh fault erased accepted Native outcome or fabricated closure: %+v %v", observed, err)
 	}
+}
+
+func TestCurrentObservationCompletedContinuationMatchesCanonicalPredecessor(t *testing.T) {
+	for _, collected := range []bool{false, true} {
+		t.Run(fmt.Sprint(collected), func(t *testing.T) { checkCompletedCurrentContinuation(t, collected) })
+	}
+}
+
+func checkCompletedCurrentContinuation(t *testing.T, collected bool) {
+	t.Helper()
+	store, td, request := currentContinuationFixture(t)
+	recordClosedCurrentLifetime(t, td)
+	if collected {
+		if _, err := tasklifecycle.CollectAttemptContext(t.Context(), td, task.FixturePredicateRef()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reader, err := taskdir.OpenReadOnlyStoreContext(t.Context(), store.Root, predicate.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := reader.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	before := observationTree(t, store.Root)
+	if collected {
+		// The actual admission owner accepts this terminal first turn.
+		// It has no prior claim to hand off or mutate.
+		if err = tasklifecycle.PredecessorTerminatedContext(t.Context(), store.Root, td, request, tasklifecycle.SupervisorOptions{}); err != nil {
+			t.Fatalf("canonical terminal predecessor refused: %v", err)
+		}
+	}
+	observed, err := tasklifecycle.ObserveCurrentTaskContext(t.Context(), reader, nil, currentContinuationCatalog(t), request.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if collected {
+		assertCompletedCurrentOffer(t, observed.Continuation, request.TaskID)
+	} else if observed.Continuation != nil || observed.Outcome != nil {
+		t.Fatalf("sealed uncollected turn advertised handoff: %+v", observed)
+	}
+	if after := observationTree(t, store.Root); !reflect.DeepEqual(before, after) {
+		t.Fatal("passive continuation performed collection or session handoff")
+	}
+}
+
+func assertCompletedCurrentOffer(t *testing.T, offer *tasklifecycle.CurrentContinuation, id string) {
+	t.Helper()
+	if offer == nil || !offer.Resumable || offer.Mode != "native" || offer.SessionSource != tasklifecycle.ContinuationSessionObserved || offer.PredecessorTaskID != id {
+		t.Fatalf("accepted completed predecessor lost passive continuation: %+v", offer)
+	}
+}
+
+func currentContinuationFixture(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *task.TaskRecord) {
+	t.Helper()
+	store, template, _ := testsupport.NewAppTestTask(t, false)
+	request, meta, err := template.PreparedRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.TaskID, meta.TaskID = strings.Repeat("d", 32), strings.Repeat("d", 32)
+	meta.RunnerExecutable, meta.EnvironmentRecorded = "/tmp/current-continuation-unused-runner", true
+	meta.Environment = []string{}
+	td, err := store.CreateTask(request.TaskID, request, []byte("brief"), meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := td.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	permit, err := td.PrepareStart(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if releaseErr := permit.Release(); releaseErr != nil {
+			t.Error(releaseErr)
+		}
+	})
+	for _, operation := range []func() error{permit.Consume, func() error { return td.RecordStarted(0) }, func() error {
+		return td.RecordProviderIdentity(task.SessionIdentity{Provider: request.Provider, ConversationID: "completed-session"})
+	}, func() error { return td.WriteRawFiles("completed answer\n", "") }} {
+		if err = operation(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = td.Seal(task.InvocationStarted, 0, "", task.FixturePredicateRef()); err != nil {
+		t.Fatal(err)
+	}
+	if err = permit.Release(); err != nil {
+		t.Fatal(err)
+	}
+	return store, td, request
+}
+
+func currentContinuationCatalog(t *testing.T) commonprovider.Catalog {
+	t.Helper()
+	catalog, err := commonprovider.NewCatalog(commonprovider.Registration{Description: commonprovider.Description{
+		ID: "fixture:test", SupportedOptions: []string{commonprovider.OptionContinuation}, Continuation: commonprovider.ContinuationNative,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog
 }
 
 func prepareAcceptedOutcomeBeforeClosure(t *testing.T, td *taskdir.TaskDir) *task.OutcomeRecord {

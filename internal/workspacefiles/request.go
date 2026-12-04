@@ -90,6 +90,9 @@ func childPath(parent, name string) string {
 	if parent == "." || parent == "" {
 		return name
 	}
+	if strings.HasSuffix(parent, string(filepath.Separator)) {
+		return parent + name
+	}
 	return parent + string(filepath.Separator) + name
 }
 

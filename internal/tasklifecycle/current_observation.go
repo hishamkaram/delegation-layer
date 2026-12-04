@@ -133,7 +133,7 @@ func ObserveCurrentTaskContext(ctx context.Context, reader CurrentTaskReader, qu
 		if queue == nil {
 			return result, ErrCurrentSupervisorUnavailable
 		}
-		observed, observeErr := queue.ObserveQueue(ctx, records, facts.Receipt)
+		observed, observeErr := observeCurrentQueue(ctx, queue, records, facts.Receipt)
 		if observeErr != nil {
 			return result, observeErr
 		}
@@ -152,6 +152,28 @@ func ObserveCurrentTaskContext(ctx context.Context, reader CurrentTaskReader, qu
 	}
 	result.ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	return result, ctx.Err()
+}
+
+func observeCurrentQueue(ctx context.Context, queue CurrentQueueReader, records taskdir.TaskReadRecords, receipt *task.SupervisorReceipt) (pueue.Observation, error) {
+	queueContext, cancelQueue := currentQueueObservationContext(ctx)
+	defer cancelQueue()
+	observed, err := queue.ObserveQueue(queueContext, records, receipt)
+	// Capture expiry before our own cancel and reject even a late nil error.
+	return observed, errors.Join(err, queueContext.Err())
+}
+
+// Current reads must revalidate their root before releasing even dated facts.
+// Reserve at most one second, or a quarter of the remaining total control
+// budget, for that final guard. Only the queue phase gets the earlier deadline;
+// caller cancellation and the original total deadline remain authoritative.
+func currentQueueObservationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if deadline, finite := ctx.Deadline(); finite {
+		if remaining := time.Until(deadline); remaining > 0 {
+			reserve := min(time.Second, remaining/4)
+			return context.WithDeadline(ctx, deadline.Add(-reserve))
+		}
+	}
+	return context.WithCancel(ctx)
 }
 
 func currentStoredObservation(facts taskdir.TaskEvidence, passive PassiveTaskObservation) (CurrentTaskObservation, error) {
@@ -201,12 +223,17 @@ func readCurrentTaskDetails(ctx context.Context, reader CurrentTaskReader, recor
 }
 
 func readCurrentContinuation(ctx context.Context, reader CurrentTaskReader, records taskdir.TaskReadRecords, facts taskdir.TaskEvidence, catalog commonprovider.Catalog) (*CurrentContinuation, error) {
-	if currentContinuationTerminal(facts) {
-		return nil, nil
-	}
-	closure, err := task.ResolveLifetimeClosure(facts.Lifetime)
-	if err != nil || (!closure.Closed() && !HasTerminatedBudgetStop(facts.Stops)) {
-		return nil, err
+	// An accepted outcome is the ordinary predecessor handoff evidence. Only
+	// unpublished turns require interruption/budget closure, and a sealed turn
+	// must be collected first. The offer never releases a session claim.
+	if facts.Inspection == nil || facts.Inspection.Outcome == nil {
+		if facts.Seal != nil {
+			return nil, nil
+		}
+		closure, err := task.ResolveLifetimeClosure(facts.Lifetime)
+		if err != nil || (!closure.Closed() && !HasTerminatedBudgetStop(facts.Stops)) {
+			return nil, err
+		}
 	}
 	identity, absent, err := reader.ReadTaskContinuationSession(ctx, records.Request.TaskID)
 	if err != nil {
@@ -236,10 +263,6 @@ func readCurrentContinuation(ctx context.Context, reader CurrentTaskReader, reco
 		}
 	}
 	return &CurrentContinuation{Resumable: offer.Resumable, Mode: offer.Mode, PredecessorTaskID: offer.PredecessorID, SessionSource: offer.SessionSource, Reason: offer.Reason}, nil
-}
-
-func currentContinuationTerminal(facts taskdir.TaskEvidence) bool {
-	return facts.Seal != nil || (facts.Inspection != nil && facts.Inspection.Outcome != nil)
 }
 
 func readCurrentContinuationLaunch(ctx context.Context, reader CurrentTaskReader, records taskdir.TaskReadRecords) (continuationLaunch, error) {

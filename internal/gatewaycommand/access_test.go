@@ -107,16 +107,7 @@ func TestAccessMigrationAdoptionIsExplicitAndActivationSeparate(t *testing.T) {
 			if err != nil || client.migration.AdoptUnrestricted != adopt || !client.migration.AcceptExecutionPolicyRemoval {
 				t.Fatal("migration acceptance/adoption lost", err)
 			}
-			want := deviceclient.AccessWorkspaces
-			if adopt {
-				want = deviceclient.AccessUnrestricted
-			}
-			if response.Access == nil || response.Access.Mode != want {
-				t.Fatal("wrong migrated access", response.Access)
-			}
-			if adopt && (response.ExecutionReadiness != "device_path_activation_required" || response.NextAction != "run_explicit_device_path_root_cutover") {
-				t.Fatal("missing separate Native prerequisite", response)
-			}
+			assertAccessMigrationResult(t, adopt, response)
 			after, err := os.ReadFile(filepath.Join(root, "root.json"))
 			if err != nil {
 				t.Fatal(err)
@@ -128,7 +119,25 @@ func TestAccessMigrationAdoptionIsExplicitAndActivationSeparate(t *testing.T) {
 	}
 }
 
+func assertAccessMigrationResult(t *testing.T, adopt bool, response Response) {
+	t.Helper()
+	want := deviceclient.AccessWorkspaces
+	if adopt {
+		want = deviceclient.AccessUnrestricted
+	}
+	if response.Access == nil || response.Access.Mode != want {
+		t.Fatal("wrong migrated access", response.Access)
+	}
+	if adopt && (response.ExecutionReadiness != "device_path_activation_required" || response.NextAction != "run_explicit_device_path_root_cutover") {
+		t.Fatal("missing separate Native prerequisite", response)
+	}
+}
+
 func TestConnectAccessUsesSDKProfileAbsenceAndPreservesReconnect(t *testing.T) {
+	_, absent := deviceclient.GetAccessPolicy(t.Context(), filepath.Join(t.TempDir(), "missing-profile"))
+	if !deviceclient.IsProfileAbsent(absent) {
+		t.Fatalf("SDK did not establish genuine profile absence: %v", absent)
+	}
 	for _, tc := range []struct {
 		name, explicit string
 		policy         deviceclient.AccessPolicy
@@ -136,11 +145,11 @@ func TestConnectAccessUsesSDKProfileAbsenceAndPreservesReconnect(t *testing.T) {
 		want           deviceclient.AccessMode
 		wantErr        error
 	}{
-		{name: "new default", cause: errors.Join(deviceclient.ErrProfile, os.ErrNotExist), want: deviceclient.AccessUnrestricted},
-		{name: "new explicit restricted", explicit: "workspaces", cause: errors.Join(deviceclient.ErrProfile, os.ErrNotExist), want: deviceclient.AccessWorkspaces},
+		{name: "new default", cause: absent, want: deviceclient.AccessUnrestricted},
+		{name: "new explicit restricted", explicit: "workspaces", cause: absent, want: deviceclient.AccessWorkspaces},
 		{name: "reconnect preserves", policy: deviceclient.AccessPolicy{Mode: deviceclient.AccessWorkspaces, Revision: 4}, want: deviceclient.AccessWorkspaces},
 		{name: "conflicting reconnect", explicit: "unrestricted", policy: deviceclient.AccessPolicy{Mode: deviceclient.AccessWorkspaces, Revision: 4}, wantErr: deviceclient.ErrConflict},
-		{name: "joined fault is not new", cause: errors.Join(deviceclient.ErrProfile, os.ErrNotExist, os.ErrPermission), wantErr: os.ErrPermission},
+		{name: "joined fault is not new", cause: errors.Join(absent, os.ErrPermission), wantErr: os.ErrPermission},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &accessCommandClient{policy: tc.policy, readErr: tc.cause}

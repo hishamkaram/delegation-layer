@@ -308,6 +308,14 @@ proof of a live provider. Result publication is not full lifetime closure. Known
 task failures are observation data; a refresh failure is a typed control error
 with a safe cause and next action, not an invented task failure.
 
+Current status reserves part of its existing control budget for final root
+validation. If the queue refresh times out first, independently validated accepted
+facts can accompany that error while authority remains valid. Caller cancellation,
+total-budget expiry, root changes and cleanup faults suppress those facts; no
+detached context extends the request deadline. Completed turns can expose passive
+continuation eligibility when their session and runner evidence permit it. The
+continuation admission owner still rechecks eligibility before a successor starts.
+
 Root-guarded `task-read list|show|status|events|logs|result` reads locally created
 and attributed canonical tasks without forging an origin or granting mutation.
 Each call supplies `--root` and `--expected-root`. History pages expose EOF and

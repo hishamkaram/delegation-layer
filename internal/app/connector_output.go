@@ -1,6 +1,9 @@
 package app
 
-import "github.com/hishamkaram/delegation-layer/internal/task"
+import (
+	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/taskread"
+)
 
 // connectorOutputPolicy is invocation-local presentation state. Only a
 // successfully validated Origin load may select the binding projection.
@@ -51,7 +54,9 @@ func projectConnectorOutput(response Response, policy connectorOutputPolicy) Res
 		ResultRange: response.ResultRange, Stop: response.Stop, Failure: response.Failure, Error: response.Error, ErrorTruncated: response.ErrorTruncated,
 		TaskObservation: response.TaskObservation, TaskRead: response.TaskRead, NativeRead: response.NativeRead,
 		Interaction: response.Interaction, Delivery: response.Delivery, Events: response.Events, Cursor: response.Cursor,
-		Raw: response.Raw,
+	}
+	if response.Command == "logs" && response.TaskRead != nil && response.TaskRead.Operation == taskread.Logs {
+		projection.Raw = response.Raw
 	}
 	if response.Connector != nil {
 		connector := *response.Connector

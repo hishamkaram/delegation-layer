@@ -93,6 +93,9 @@ func classifyReadFault(stage string, err error) Code {
 }
 
 func typedReadFailure(err error) *Error {
+	if taskdir.CleanupFault(err) {
+		return nil
+	}
 	var known *Error
 	if errors.As(err, &known) && task.AllErrorCauses(err, func(cause error) bool { return errors.Is(known, cause) }) {
 		copy := *known
@@ -110,9 +113,7 @@ func classifyControlFault(stage string, err error) Code {
 		return EvidenceInvalid
 	case task.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, context.Canceled) }):
 		return Cancelled
-	case task.AllErrorCauses(err, func(cause error) bool {
-		return errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, pueue.ErrInFlight)
-	}):
+	case pureObservationTimeout(err):
 		return ObservationTimeout
 	case errors.Is(err, task.ErrUnsupportedSchema), errors.Is(err, taskdir.ErrConnectorDisabled):
 		return UnsupportedFeature
@@ -124,4 +125,13 @@ func classifyControlFault(stage string, err error) Code {
 		return classifyReadFault(stage, err)
 
 	}
+}
+
+func pureObservationTimeout(err error) bool {
+	deadline := errors.Is(err, context.DeadlineExceeded)
+	return task.AllErrorCauses(err, func(cause error) bool {
+		// A queue's unknown marker is compatible with a timeout only when the
+		// observation actually reached its deadline. Other faults stay faults.
+		return errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, pueue.ErrInFlight) || (deadline && errors.Is(cause, pueue.ErrUnknown))
+	})
 }

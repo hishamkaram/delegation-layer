@@ -15,6 +15,48 @@ func deviceRequest(f fixture, path string) Request {
 	return Request{ExpectedRoot: f.request.ExpectedRoot, Scope: Scope{Kind: DeviceScope}, Path: path}
 }
 
+func TestDeviceChildSelectorsPreserveExistingSeparatorsAndBytes(t *testing.T) {
+	for _, test := range []struct{ parent, name, wanted string }{
+		{"/", "etc", "/etc"},
+		{"//", "etc", "//etc"},
+		{"/tmp/", "name", "/tmp/name"},
+		{"/tmp//", "name", "/tmp//name"},
+		{"/tmp/link/../target/", "name", "/tmp/link/../target/name"},
+		{"/tmp/byte\xff/", "name\xfe", "/tmp/byte\xff/name\xfe"},
+		{"/tmp", "name", "/tmp/name"},
+		{".", "name", "name"},
+		{"", "name", "name"},
+	} {
+		if got := childPath(test.parent, test.name); got != test.wanted {
+			t.Errorf("child selector for %q/%q = %q; wanted %q", test.parent, test.name, got, test.wanted)
+		}
+	}
+}
+
+func TestDeviceListRootAndTrailingSeparatorReturnExactChildSelectors(t *testing.T) {
+	f := newFixture(t)
+	write(t, filepath.Join(f.path, "entry\xff"), []byte("value"))
+	for _, parent := range []string{"/", f.path + "/"} {
+		oracle, err := os.ReadDir(parent)
+		must(t, err)
+		if len(oracle) == 0 {
+			t.Fatal("root/owned directory listing oracle unexpectedly empty")
+		}
+		request := deviceRequest(f, parent)
+		request.Limit = 1
+		result, err := Execute(t.Context(), f.root, List, request)
+		must(t, err)
+		if result.List == nil || len(result.List.Entries) != 1 {
+			t.Fatalf("missing bounded directory page: %+v", result.List)
+		}
+		path, err := base64.StdEncoding.Strict().DecodeString(result.List.Entries[0].PathBase64)
+		must(t, err)
+		if wanted := parent + oracle[0].Name(); string(path) != wanted {
+			t.Errorf("public listing changed selected parent: got %q; wanted %q", path, wanted)
+		}
+	}
+}
+
 func TestDeviceReadAbsoluteSymlinkAndPagedBinary(t *testing.T) {
 	f := newFixture(t)
 	outside := t.TempDir()

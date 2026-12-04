@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
@@ -44,6 +46,106 @@ func nativeReader(t *testing.T) (*taskdir.Store, taskread.Reader, string) {
 		}
 	})
 	return store, taskread.Reader{Store: reader, Registry: predicate.Default(), Environment: []string{"XDG_CACHE_HOME=" + t.TempDir(), "HOME=" + t.TempDir()}}, root
+}
+
+type readDeadlineQueue struct {
+	parent        context.Context
+	exhaustTotal  bool
+	lateSuccess   bool
+	called        bool
+	queueDeadline time.Time
+}
+
+func (q *readDeadlineQueue) ObserveQueue(ctx context.Context, _ taskdir.TaskReadRecords, _ *task.SupervisorReceipt) (pueue.Observation, error) {
+	q.called = true
+	q.queueDeadline, _ = ctx.Deadline()
+	if q.exhaustTotal {
+		<-q.parent.Done()
+	} else {
+		<-ctx.Done()
+	}
+	if q.lateSuccess {
+		return pueue.Observation{Matched: true, State: pueue.StateRunning}, nil
+	}
+	return pueue.Observation{}, ctx.Err()
+}
+
+func TestTaskReadStatusDeadlineRetainsFactsOnlyInsideTotalGuardBudget(t *testing.T) {
+	for _, test := range []struct {
+		name                      string
+		exhaustTotal, lateSuccess bool
+	}{{name: "queue_phase"}, {name: "late_queue_success", lateSuccess: true}, {name: "total_budget", exhaustTotal: true}} {
+		t.Run(test.name, func(t *testing.T) { checkTaskReadStatusDeadline(t, test.exhaustTotal, test.lateSuccess) })
+	}
+}
+
+func checkTaskReadStatusDeadline(t *testing.T, exhaustTotal, lateSuccess bool) {
+	t.Helper()
+	store, reader, root := nativeReader(t)
+	td, request := testsupport.NewAppTaskInStore(t, store, strings.Repeat("a", 32), false, nil)
+	outcome := acceptedReadDeadlineTask(t, td)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	queue := &readDeadlineQueue{parent: ctx, exhaustTotal: exhaustTotal, lateSuccess: lateSuccess}
+	reader.Queue = queue
+	value, observed, err := reader.Read(ctx, taskread.Request{Operation: taskread.Status, ExpectedRoot: root, TaskID: request.TaskID})
+	if !queue.called || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("test did not reach actual queue deadline: called=%t error=%v", queue.called, err)
+	}
+	if exhaustTotal {
+		if observed != nil || value.Version != 0 {
+			t.Fatalf("expired final guard released facts: %+v %+v", value, observed)
+		}
+		return
+	}
+	deadline, _ := ctx.Deadline()
+	reserve := deadline.Sub(queue.queueDeadline)
+	if reserve <= 0 || reserve > time.Second || ctx.Err() != nil {
+		t.Fatalf("queue did not reserve a bounded live guard phase: reserve=%s parent=%v", reserve, ctx.Err())
+	}
+	if observed == nil || observed.Outcome == nil || observed.Outcome.EvidenceSHA256 != outcome.EvidenceSHA256 || observed.Publication != "committed" || observed.Queue != nil {
+		t.Fatalf("validated accepted facts were lost or became current queue facts: %+v", observed)
+	}
+}
+
+func acceptedReadDeadlineTask(t *testing.T, td *taskdir.TaskDir) *task.OutcomeRecord {
+	t.Helper()
+	_, meta, err := td.PreparedRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	submission, err := td.PrepareSubmission(meta.SupervisorConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = errors.Join(submission.Consume(), submission.Release()); err != nil {
+		t.Fatal(err)
+	}
+	permit, err := td.PrepareStart(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if releaseErr := permit.Release(); releaseErr != nil {
+			t.Error(releaseErr)
+		}
+	})
+	for _, operation := range []func() error{permit.Consume, func() error { return td.RecordStarted(0) }, func() error { return td.WriteRawFiles("accepted answer\n", "") }} {
+		if err = operation(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = td.Seal(task.InvocationStarted, 0, "", task.FixturePredicateRef()); err != nil {
+		t.Fatal(err)
+	}
+	if err = permit.Release(); err != nil {
+		t.Fatal(err)
+	}
+	outcome, err := tasklifecycle.CollectAttemptContext(t.Context(), td, task.FixturePredicateRef())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return outcome
 }
 
 func TestTaskReadLocalTaskHasNoForgedOriginAndExactResultBytes(t *testing.T) {
