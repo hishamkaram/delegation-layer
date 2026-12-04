@@ -604,6 +604,13 @@ OPENCODE_LIVE_MODEL must name configured tool-capable routes for their aggregate
 cases. AGY_LIVE_MODEL is optional; absent means the provider's native default.
 Explicit model IDs pass unchanged. A resolved executable does not prove auth.
 
+Managed native runs need both cleanup observers. Per-provider Make targets and
+the aggregate build them; before calling `run.sh` or the Python driver directly,
+run `make nested-survival-fixture task-inventory-fixture`. A missing or
+nonexecutable observer blocks before disposable state or a private supervisor
+is created. Availability does not prove protocol compatibility or task closure;
+cleanup rechecks the observers and their actual results.
+
 Live drivers report pass, failure or blocked prerequisites separately. An
 aggregate with unavailable profiles is not proof they authenticated. Preserve
 task outcomes, real cleanup and diagnostics; no development-proof branch,

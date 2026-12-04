@@ -20,6 +20,18 @@ from scripts.acceptance.native import workflow as gate
 import scripts.acceptance.native_evidence.contract as native_evidence_contract
 
 class NativeAcceptanceOracleTests(unittest.TestCase):
+    def test_native_make_targets_build_refusal_cleanup_observers(self):
+        source = (repository_root() / "Makefile").read_text(encoding="utf-8")
+        targets = {line.split(":", 1)[0]: set(line.split(":", 1)[1].split())
+                   for line in source.splitlines() if line.startswith("acceptance-") and ":" in line}
+        required = {"nested-survival-fixture", "task-inventory-fixture"}
+        for target in ("acceptance-native", "acceptance-agy", "acceptance-codex",
+                       "acceptance-codex-timeout-resume", "acceptance-codex-review",
+                       "acceptance-claude", "acceptance-claude-interactive",
+                       "acceptance-pi", "acceptance-opencode"):
+            with self.subTest(target=target):
+                self.assertLessEqual(required, targets[target])
+
     def test_profiles_and_parser_expose_normal_permission_matrix(self):
         expected = {"antigravity:print", "ccr:print", "claude:print", "codex:exec", "codex:review", "pi:json", "opencode:run"}
         self.assertEqual(set(gate.PROFILES), expected)

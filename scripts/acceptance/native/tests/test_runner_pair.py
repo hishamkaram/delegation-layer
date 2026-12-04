@@ -74,6 +74,7 @@ class ManagedRunnerPairTests(unittest.TestCase):
                 patch.object(entry, "choose_output", return_value=output), \
                 patch.object(gate, "reject_tmp"), \
                 patch.object(gate, "require_discovery"), \
+                patch.object(gate.acceptance_lifecycle, "require_native_cleanup_observers", return_value=self.root), \
                 patch.object(gate, "Processes") as processes:
             code = entry.main(["--provider", "codex:exec", "--permission", "read-only",
                                "--output", str(output), "--delegate", str(self.delegate),

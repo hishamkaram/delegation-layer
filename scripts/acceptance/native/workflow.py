@@ -244,6 +244,12 @@ class NativeAcceptance:
             except BlockedFailure as error:
                 raise BlockedFailure("Codex git prerequisite is unavailable") from error
 
+        if managed_runner:
+            try:
+                acceptance_lifecycle.require_native_cleanup_observers()
+            except AcceptanceFailure as error:
+                raise BlockedFailure(str(error)) from error
+
         self._constructor_ownership = DirectoryOwner()
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(6)
         # Provider identity is recorded in the receipt; keep the disposable path

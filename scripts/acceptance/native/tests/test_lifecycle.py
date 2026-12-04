@@ -259,6 +259,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             with patch.object(gate.Path, "home", return_value=home), \
                     patch.object(gate, "reject_tmp"), \
                     patch.object(gate, "require_discovery"), \
+                    patch.object(lifecycle_impl, "require_native_cleanup_observers", return_value=root), \
                     patch.object(gate.Path, "mkdir", new=fail_workspace):
                 with self.assertRaisesRegex(OSError, "constructor failure"):
                     gate.NativeAcceptance(args)
@@ -281,6 +282,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             with patch.object(gate.Path, "home", return_value=home), \
                     patch.object(gate, "reject_tmp"), \
                     patch.object(gate, "require_discovery"), \
+                    patch.object(lifecycle_impl, "require_native_cleanup_observers", return_value=root), \
                     patch.object(gate.NativeAcceptance, "_initialize_runtime_roots",
                                  side_effect=OSError("injected runtime setup failure")):
                 with self.assertRaisesRegex(OSError, "runtime setup failure"):

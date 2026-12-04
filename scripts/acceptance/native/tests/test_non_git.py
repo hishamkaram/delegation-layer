@@ -102,7 +102,8 @@ class NonGitAcceptanceTests(unittest.TestCase):
             runs = []
             with patch.object(gate.Path, "home", return_value=home), \
                     patch.object(acceptance_impl, "reject_tmp"), \
-                    patch.object(acceptance_impl, "require_discovery"):
+                    patch.object(acceptance_impl, "require_discovery"), \
+                    patch.object(acceptance_impl.acceptance_lifecycle, "require_native_cleanup_observers", return_value=root):
                 for index in range(2):
                     output = root / f"evidence-{index}"
                     output.mkdir()
@@ -158,6 +159,7 @@ class NonGitAcceptanceTests(unittest.TestCase):
                     patch.object(gate, "choose_output", return_value=output), \
                     patch.object(acceptance_impl, "resolve_executable", return_value=Path("/bin/sh")), \
                     patch.object(acceptance_impl, "require_discovery"), \
+                    patch.object(acceptance_impl.acceptance_lifecycle, "require_native_cleanup_observers", return_value=root), \
                     patch.object(acceptance_impl, "Processes") as processes:
                 code = gate.main(["--provider", "codex:exec", "--permission", "read-only",
                                   "--scenario", "non-git", "--output", str(output)])
@@ -183,6 +185,7 @@ class NonGitAcceptanceTests(unittest.TestCase):
                 with patch.object(gate.Path, "home", return_value=home), \
                         patch.object(acceptance_impl, "reject_tmp"), \
                         patch.object(acceptance_impl, "require_discovery"), \
+                        patch.object(acceptance_impl.acceptance_lifecycle, "require_native_cleanup_observers", return_value=root), \
                         isolate_git_ancestors(root):
                     operation = gate.NativeAcceptance(args)
                 try:

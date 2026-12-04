@@ -588,6 +588,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                                      return_value={"PATH": "/fixture"}), \
                         patch.object(gate, "resolve_executable", side_effect=resolve), \
                         patch.object(gate, "require_discovery"), \
+                        patch.object(gate.acceptance_lifecycle, "require_native_cleanup_observers", return_value=root), \
                         patch.object(gate, "reject_tmp"), \
                         patch.object(gate, "DirectoryOwner", return_value=owner), \
                         patch.object(gate.shutil, "which", return_value=None), \

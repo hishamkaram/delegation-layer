@@ -320,6 +320,17 @@ def safe_shutdown(owner) -> bool:
     return retained
 
 
+def require_native_cleanup_observers() -> Path:
+    """Resolve required installed observers without launching or creating resources."""
+    binaries = NATIVE_OBSERVER_DIRECTORY
+    for name in ("task-inventory-fixture", "nested-lifetime-fixture"):
+        executable = binaries / name
+        require(executable.is_file() and os.access(executable, os.X_OK),
+                "native cleanup observer is unavailable; run make "
+                "nested-survival-fixture task-inventory-fixture")
+    return binaries
+
+
 def prove_absent_resource_refusals(owner, tasks: frozenset[str], deadline: float) -> frozenset[str]:
     """Join creator evidence with canonical closure and fresh native store observations."""
     acceptance = owner
@@ -379,12 +390,7 @@ def prove_absent_resource_refusals(owner, tasks: frozenset[str], deadline: float
         except BoundedReadError as error:
             raise AcceptanceFailure("native refusal observation is unreadable: " + error.reason.value) from error
 
-    binaries = NATIVE_OBSERVER_DIRECTORY
-    for name in ("task-inventory-fixture", "nested-lifetime-fixture"):
-        executable = binaries / name
-        require(executable.is_file() and os.access(executable, os.X_OK),
-                "native cleanup observer is unavailable; run make "
-                "nested-survival-fixture task-inventory-fixture")
+    binaries = require_native_cleanup_observers()
     environment = dict(acceptance.environment)
     environment.update(DELEGATE_TASK_INVENTORY_MODE="observe",
                        DELEGATE_TASK_INVENTORY_ROOT=str(acceptance.state),
