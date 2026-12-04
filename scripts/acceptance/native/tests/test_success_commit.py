@@ -39,6 +39,11 @@ class SuccessCommitTests(unittest.TestCase):
         self.output = self.root / "evidence"
         self.output.mkdir()
         self.delegate, self.runner = adjacent_runner_bundle(self.root)
+        # Availability-only fixtures must fail if mistaken for native cleanup proof.
+        for name in ("task-inventory-fixture", "nested-lifetime-fixture"):
+            observer = self.delegate.parent / name
+            observer.write_text("#!/bin/sh\nexit 64\n")
+            observer.chmod(0o700)
         self.launches = 0
         self.after_scenario = None
         self.model_files: dict[Path, bytes] = {}
@@ -77,6 +82,7 @@ class SuccessCommitTests(unittest.TestCase):
                 patch.object(entry, "NativeAcceptance", RecordingAcceptance), \
                 patch.object(gate, "reject_tmp"), \
                 patch.object(gate, "require_discovery"), \
+                patch.object(lifecycle_impl, "NATIVE_OBSERVER_DIRECTORY", self.delegate.parent), \
                 patch.object(gate.acceptance_scenarios, "run", side_effect=self.scenario):
             for active in patches:
                 active.start()
