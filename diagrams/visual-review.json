@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-04T21:33:18.463758+00:00",
+  "repositoryRevision": "034ba2c0cb63f5fb3906ad301a52c04b6d2145d0",
+  "sourceStatus": "Native source checkpoint. SDK module linkage, integrated gates and live acceptance require separate evidence; diagram validation proves none of them.",
+  "reviewer": "Image-capable repository agent",
+  "renderer": {
+    "name": "Archify",
+    "version": "3.2.0",
+    "sourceRevision": "208acba8d412335185b2056fedf54b3405df43fb",
+    "localPatch": "Gateway tools/archify-whitespace.patch; whitespace-only maintained rendering patch"
+  },
+  "method": "Repository-root showcase finalize with strict provenance and real-browser checks. Both-theme HTML endpoint captures and scrolled supporting cards inspected with view_image. Complete canonical SVG and PNG assets inspected in both themes, including every sequence slice. SVG XML parsed. Exports came from the generated HTML canonical export menu; screenshots remain private review evidence.",
+  "captureStorage": "Raw commands, failed and passing receipts, exports, private captures and inspection inventory retained in ignored local archive. No private capture paths are linked from maintained documentation.",
+  "findings": [
+    "Component map preserves all 14 nodes and 20 relationships. Native remains task lifecycle and accepted-outcome authority; remote observations and queue state carry no provider-liveness or closure guarantee.",
+    "The single component submit route has four bends (automated advisory); it is readable, does not cross a node, and has no resolved crossover after the permitted placement repair.",
+    "Sequence preserves eight participants and all 48 messages across alternatives A\u2013F. Current observation has no repair or process effects; outcome, closure and typed control faults remain distinct.",
+    "Full-read cursor and byte-range semantics, independent filesystem/provider permission, explicit device-path root activation and unchanged passive resolve are stated in supporting notes. All seven cards in each HTML and both node indexes are readable in the reviewed themes."
+  ],
+  "limitations": [
+    "HTML requires ordinary vertical scrolling. Complete diagrams and notes are not claimed to fit one viewport.",
+    "This is a visual review of communication artifacts in Chrome at the recorded sizes and themes. No accessibility audit, other-browser, other-platform, live-provider, cloud-client or release-readiness evidence is established.",
+    "Canonical SVG/PNG exports contain the complete diagram and legend; supporting cards and source evidence remain in the HTML/JSON.",
+    "Native source checkpoint does not establish final SDK module linkage, full engineering gates, provider acceptance or platform acceptance. No SDK version or compatibility claim is made.",
+    "Initial direct PNG browser-image captures were affected by image-viewer fitting and were superseded by private HTML image wrappers. Initial region-clipped note captures were superseded by ordinary scrolled viewport captures; those superseded captures are not the inspection basis."
+  ],
+  "unchanged": [
+    {
+      "path": "terminal-workbench",
+      "reason": "Existing passive terminal-view reader and layout contain no changed access/default/current-status labels; no affected behavior or claimed SDK linkage was found."
+    }
+  ],
+  "diagrams": [
+    {
+      "id": "components",
+      "source": {
+        "path": "components.architecture.json",
+        "sha256": "b3dcb931da04ff7ba6e5870198549fba0482e69638af9fd7c2e56821eba7b654",
+        "bytes": 22465
+      },
+      "html": {
+        "path": "components.html",
+        "sha256": "23ba1f92fb083a35b83894140ad395d0f0f09270ff21430b740abd4903cf56ba",
+        "bytes": 859419
+      },
+      "exports": [
+        {
+          "path": "components.light.svg",
+          "sha256": "87594ce7064bffcfd4c99eb9fdbd8a67d0d23a79eea98963dcada3cbe4f8d223",
+          "bytes": 200950
+        },
+        {
+          "path": "components.light.png",
+          "sha256": "ab4dd11c11a322c97a3111f4d6490e0f7a540c45577e00213135d5988df155c0",
+          "bytes": 626303
+        },
+        {
+          "path": "components.dark.svg",
+          "sha256": "e9343c82cfc24fab85983d3a4b1d74c370dc4977139ad47a443bab70608ba798",
+          "bytes": 200969
+        },
+        {
+          "path": "components.dark.png",
+          "sha256": "d288988174f8aa23da4dcda35021744215e94e87d59031b5224b39d4c97ef921",
+          "bytes": 658413
+        }
+      ],
+      "automatedGates": {
+        "validate": "pass",
+        "deliver": "pass",
+        "check": "pass",
+        "browser-check": "pass"
+      },
+      "htmlCaptureGate": {
+        "containment": "pass",
+        "readability": "pass",
+        "viewerChrome": "pass",
+        "themeStates": "pass",
+        "captures": "pass"
+      },
+      "provenance": "current",
+      "perceptualReview": {
+        "status": "reviewed",
+        "themes": [
+          "light",
+          "dark"
+        ],
+        "htmlViewports": [
+          [
+            1440,
+            900
+          ],
+          [
+            2048,
+            1320
+          ]
+        ],
+        "fullCanonicalExports": [
+          "svg",
+          "png"
+        ],
+        "notes": "All seven supporting cards and node index inspected at 2048x1320 using ordinary vertical scrolling in both themes."
+      }
+    },
+    {
+      "id": "lead-interface",
+      "source": {
+        "path": "lead-interface.sequence.json",
+        "sha256": "8a074945ae895dc2e12170edaafc14ec5a320c9b40735f0f68a4bc6786a7788a",
+        "bytes": 23197
+      },
+      "html": {
+        "path": "lead-interface.html",
+        "sha256": "3678f0040430e6c1f5f7a3f0a154331ee2014c60261611bc45c960e4a554708f",
+        "bytes": 871426
+      },
+      "exports": [
+        {
+          "path": "lead-interface.light.svg",
+          "sha256": "70f11a83b88155268c3d8fcdb480131126b80de4bd287674fd3f00e2ab3fa7fd",
+          "bytes": 230417
+        },
+        {
+          "path": "lead-interface.light.png",
+          "sha256": "3bcb2dd73be4d8b4ec0e456322176ef4005de5bef0ea0a3b2a892334b88e55f1",
+          "bytes": 591794
+        },
+        {
+          "path": "lead-interface.dark.svg",
+          "sha256": "7e7a8aeb50e0aefc7a4b5d73e176b1ea939be937616f5d330316942b97e340fd",
+          "bytes": 230436
+        },
+        {
+          "path": "lead-interface.dark.png",
+          "sha256": "5bd0adeb6047217a65e85b4972cbb7f7c1865a68b1e52efdf5d68d6b2f6e3e9f",
+          "bytes": 585588
+        }
+      ],
+      "automatedGates": {
+        "validate": "pass",
+        "deliver": "pass",
+        "check": "pass",
+        "browser-check": "pass"
+      },
+      "htmlCaptureGate": {
+        "containment": "pass",
+        "readability": "pass",
+        "viewerChrome": "pass",
+        "themeStates": "pass",
+        "captures": "pass"
+      },
+      "provenance": "current",
+      "perceptualReview": {
+        "status": "reviewed",
+        "themes": [
+          "light",
+          "dark"
+        ],
+        "htmlViewports": [
+          [
+            1440,
+            900
+          ],
+          [
+            2048,
+            1320
+          ]
+        ],
+        "fullCanonicalExports": [
+          "svg",
+          "png"
+        ],
+        "notes": "All seven supporting cards and node index inspected at 2048x1320 using ordinary vertical scrolling in both themes.",
+        "noteRefresh": "The final normative proof-boundary wording was inspected in new light/dark scrolled HTML captures. Figure geometry/runtime are unchanged; prior figure inspection remains applicable. All four canonical SVG/PNG exports were freshly produced and are byte-identical to the inspected assets."
+      }
+    }
+  ]
+}
