@@ -44,6 +44,15 @@ func registerScopedModelFlags(fs *flag.FlagSet, a *Arguments) {
 }
 
 func validateScopedModelArguments(a Arguments) error {
+	if a.NativeAccess.DevicePath {
+		if err := task.ValidateSHA256(a.Models.ExpectedRoot); err != nil {
+			return errors.New("device models requires --expected-root")
+		}
+		if a.Models.WorkspaceFile != "" || a.Models.RelativePath != "" || !filepath.IsAbs(a.Cwd) {
+			return errors.New("device models requires --cwd ABS without a workspace selection")
+		}
+		return nil
+	}
 	if !a.Models.requested() {
 		return nil
 	}
@@ -57,6 +66,9 @@ func validateScopedModelArguments(a Arguments) error {
 }
 
 func prepareScopedModels(ctx context.Context, a *Arguments, root string, deps Dependencies) (resultErr error) {
+	if a.NativeAccess.DevicePath {
+		return prepareDeviceModels(ctx, a, root, deps)
+	}
 	if !a.Models.requested() {
 		return nil
 	}

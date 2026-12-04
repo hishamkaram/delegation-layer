@@ -18,6 +18,7 @@ func interactionCommand(a Arguments, deps storeDependencies) commandResult {
 }
 
 func interactionCommandContext(ctx context.Context, a Arguments, deps storeDependencies) (result commandResult) {
+	defer func() { result.connectorOutput = a.Connector.outputPolicy }()
 	response := newResponse(a.Command)
 	root, err := tasklifecycle.ResolveRoot(a.Root)
 	if err != nil {
@@ -33,6 +34,18 @@ func interactionCommandContext(ctx context.Context, a Arguments, deps storeDepen
 		return failed(response, err, 1)
 	}
 	defer func() { mergeCommandClose(&result, td.Close) }()
+	guard, err := retainOpenedTaskGuardContext(ctx, a, store, td)
+	if err != nil {
+		return nativeReadFailure(response, err)
+	}
+	if guard != nil {
+		defer func() {
+			if guardErr := guard.Validate(ctx); guardErr != nil {
+				clearNativeReadPayload(&result.response)
+				mergeCommandClose(&result, func() error { return guardErr })
+			}
+		}()
+	}
 	response.RootID, response.TaskID = store.RootID, a.TaskID
 	if a.Command == "events" {
 		return observeInteractionContext(ctx, a, td, response)

@@ -25,6 +25,7 @@ type PolicyDetails struct {
 	ProfileRevision string               `json:"profile_revision"`
 	RuntimeSHA256   string               `json:"runtime_sha256"`
 	Workspace       string               `json:"workspace"`
+	WorkspaceBase64 string               `json:"workspace_base64,omitempty"`
 	WritableRoots   []string             `json:"writable_roots,omitempty"`
 	Sources         []PolicySourceDigest `json:"sources,omitempty"`
 }
@@ -59,8 +60,8 @@ func validatePolicyDetails(policy PolicyDetails) error {
 			return fmt.Errorf("policy runtime SHA-256: %w", err)
 		}
 	}
-	if err := validatePolicyPath(policy.Workspace, "policy workspace"); err != nil {
-		return err
+	if !IsCanonicalCwd(policy.Workspace) || policy.WorkspaceBase64 != "" {
+		return errors.New("policy workspace must be a clean absolute path")
 	}
 	if len(policy.WritableRoots) > MaxPolicyWritableRoots {
 		return errors.New("policy writable_roots exceeds the maximum permitted count")

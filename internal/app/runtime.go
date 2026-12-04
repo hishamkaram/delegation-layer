@@ -205,7 +205,7 @@ func Run(args []string, stdout, stderr io.Writer, deps Dependencies) int {
 		result = runCommand(parsed, normalized)
 	}
 	if parsed.Command == "context" && parsed.Connector.Action == "inspect" && result.code == 0 {
-		projectExecutableContextFeatures(&result.response)
+		projectExecutableContextFeatures(&result.response, parsed.Connector.IncludeNativeFeatures)
 	}
 	return presentCommandResult(parsed, result, stdout, stderr)
 }
@@ -242,6 +242,16 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer, de
 	}
 	if parsed.Command == "filesystem" {
 		return runFilesystem(ctx, parsed, deps, stdout, stderr)
+	}
+	if parsed.Command == "task-read" || parsed.Command == "native-read" {
+		normalized := deps.withCapturedEnvironmentContext(ctx).normalized()
+		var result commandResult
+		if parsed.Command == "task-read" {
+			result = taskReadCommandContext(ctx, parsed, normalized)
+		} else {
+			result = nativeReadCommandContext(ctx, parsed, normalized)
+		}
+		return presentCommandResult(parsed, result, stdout, stderr)
 	}
 	if parsed.Command == "gateway" {
 		return runGatewayCLI(ctx, parsed, deps.withCapturedEnvironmentContext(ctx), stdout, stderr)
@@ -306,6 +316,13 @@ func runCommand(a Arguments, deps Dependencies) commandResult {
 }
 
 func runLegacyCommand(a Arguments, deps Dependencies) commandResult {
+	if a.Command == "task-read" || a.Command == "native-read" {
+		return runNativeReadContext(context.Background(), a, deps)
+	}
+	return runLocalCommand(a, deps)
+}
+
+func runLocalCommand(a Arguments, deps Dependencies) commandResult {
 	switch a.Command {
 	case "dispatch":
 		return dispatch(a, deps)

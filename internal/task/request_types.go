@@ -31,14 +31,15 @@ const (
 
 // TaskConfig captures requested configuration parameters.
 type TaskConfig struct {
-	Interactive          bool          `json:"interactive,omitempty"`
-	Model                string        `json:"model,omitempty"`
-	Effort               string        `json:"effort,omitempty"`
-	Permission           string        `json:"permission,omitempty"`
-	Budget               string        `json:"budget,omitempty"`
-	OutputSilenceTimeout string        `json:"output_silence_timeout,omitempty"`
-	NativeTimeout        string        `json:"native_timeout,omitempty"`
-	ReviewTarget         *ReviewTarget `json:"review_target,omitempty"`
+	Interactive          bool              `json:"interactive,omitempty"`
+	Model                string            `json:"model,omitempty"`
+	Effort               string            `json:"effort,omitempty"`
+	Permission           string            `json:"permission,omitempty"`
+	PermissionIntent     *PermissionIntent `json:"permission_intent,omitempty"`
+	Budget               string            `json:"budget,omitempty"`
+	OutputSilenceTimeout string            `json:"output_silence_timeout,omitempty"`
+	NativeTimeout        string            `json:"native_timeout,omitempty"`
+	ReviewTarget         *ReviewTarget     `json:"review_target,omitempty"`
 }
 
 // EffectiveConfig captures resolved non-secret effective configuration.
@@ -98,22 +99,23 @@ type RootRecord struct {
 
 // TaskRecord is stored in task.json (the immutable task request).
 type TaskRecord struct {
-	Origin           *GatewayOrigin    `json:"origin,omitempty"`
-	ConnectorContext *ConnectorContext `json:"connector_context,omitempty"`
-	SchemaVersion    int               `json:"schema_version"`
-	RootID           string            `json:"root_id"`
-	TaskID           string            `json:"task_id"`
-	Provider         string            `json:"provider"`
-	Mode             string            `json:"mode"`
-	CanonicalCwd     string            `json:"canonical_cwd"`
-	RequestedConfig  TaskConfig        `json:"requested_config"`
-	BudgetNanos      int64             `json:"budget_nanos"`
-	PriorSession     *PriorSession     `json:"prior_session,omitempty"`
-	BriefSHA256      string            `json:"brief_sha256"`
-	BriefLength      int64             `json:"brief_length"`
-	Workspace        *WorkspaceBinding `json:"workspace,omitempty"`
-	Team             *TeamContext      `json:"team,omitempty"`
-	Remote           *RemoteBinding    `json:"remote,omitempty"`
+	Origin             *GatewayOrigin    `json:"origin,omitempty"`
+	ConnectorContext   *ConnectorContext `json:"connector_context,omitempty"`
+	SchemaVersion      int               `json:"schema_version"`
+	RootID             string            `json:"root_id"`
+	TaskID             string            `json:"task_id"`
+	Provider           string            `json:"provider"`
+	Mode               string            `json:"mode"`
+	CanonicalCwd       string            `json:"canonical_cwd"`
+	CanonicalCwdBase64 string            `json:"canonical_cwd_base64,omitempty"`
+	RequestedConfig    TaskConfig        `json:"requested_config"`
+	BudgetNanos        int64             `json:"budget_nanos"`
+	PriorSession       *PriorSession     `json:"prior_session,omitempty"`
+	BriefSHA256        string            `json:"brief_sha256"`
+	BriefLength        int64             `json:"brief_length"`
+	Workspace          *WorkspaceBinding `json:"workspace,omitempty"`
+	Team               *TeamContext      `json:"team,omitempty"`
+	Remote             *RemoteBinding    `json:"remote,omitempty"`
 }
 
 // WorkspaceBinding identifies the resource usage owned by this request. The

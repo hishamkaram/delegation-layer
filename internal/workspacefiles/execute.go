@@ -2,6 +2,7 @@ package workspacefiles
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"time"
@@ -34,7 +35,15 @@ func Execute(ctx context.Context, nativeRoot string, operation Operation, reques
 		}()
 	}
 	result = Result{SchemaVersion: SchemaVersion, Operation: operation, ObservedAt: time.Now().UTC()}
+	if request.Scope.Kind == DeviceScope {
+		result.SchemaVersion = DeviceSchemaVersion
+		result.SelectedPath, result.SelectedPathBase64 = textValue(path), base64.StdEncoding.EncodeToString([]byte(path))
+	}
 	if operation == Scopes {
+		if request.Scope.Kind == DeviceScope {
+			result.Scopes = &ScopesResult{Scopes: []ObservedScope{{ID: digest("device-filesystem-v1"), Kind: DeviceScope, Name: "Device filesystem", Directory: "/"}}}
+			return result, nil
+		}
 		result.Scopes, resultErr = observeScopes(ctx, request.Scope)
 		return result, resultErr
 	}

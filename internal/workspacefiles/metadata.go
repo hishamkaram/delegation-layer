@@ -87,11 +87,11 @@ func (s *selection) inspect(ctx context.Context, path, expectedVersion string) (
 	if err := ctx.Err(); err != nil {
 		return nil, classify("inspect", err)
 	}
-	info, err := s.root.Lstat(path)
+	info, err := s.lstat(path)
 	if err != nil {
 		return nil, classify("inspect", err)
 	}
-	entry, err := makeEntry(path, info)
+	entry, err := s.entry(path, info)
 	if err != nil {
 		return nil, err
 	}

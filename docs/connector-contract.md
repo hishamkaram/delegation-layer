@@ -230,6 +230,99 @@ bare layout and HEAD shape. `candidate` and `partial` do not mean validated;
 external metadata remains partial. This operation runs no Git command and makes
 no definitive repository-validity claim. See [observation results](../skills/agent-integration/references/result-handling.md#filesystem-and-model-observations).
 
+## Device paths and Native permission defaults
+
+Opt in to the additive executable contracts with
+`context inspect --include-native-features --json`. The existing `features`
+array then includes the implemented read, device-filesystem, byte-path and
+Gateway permission contracts. Flagless inspection preserves its older shape.
+An unsupported flag or missing feature is incompatibility, not permission to
+retry without the guard. Executable capabilities do not prove provider login,
+installed-provider execution or current task liveness.
+
+`device-filesystem-v1` adds an account filesystem selection:
+
+```json
+{"expected_root":"ROOT_TOKEN","scope":{"kind":"device"},"path":"/absolute/requested/file","offset":0,"limit":65536}
+```
+
+Use exactly one absolute `path` or padded `path_base64`; the decoded selector is
+at most 4096 bytes and contains no NUL. Base64 preserves arbitrary Unix names.
+Native resolves OS symlinks, including absolute targets and `symlink/..`, without
+lexically selecting another object. Device results use filesystem schema 2 with
+byte-safe selected paths; existing workspace/temp schema-1 requests keep their
+containment. Transfer bounds remain 100 directory entries or 65536 decoded file
+bytes per page. Follow cursors/ranges to EOF with the same selector and version;
+a page is never a whole-file limit. Requested content has no filename or content
+exclusions. Special files remain inspectable metadata, not ordinary finite reads.
+
+Explicit device cwd selection uses `--device-path`. The saved context contains
+`device_path: {"version":1}` instead of a workspace constraint. Native retains
+canonical launch custody. New non-UTF-8 paths use a `path-v2` directory binding
+and project-token version 3 with `path_base64`; UTF-8 token version 2 and older
+records retain their exact encoding. Public path projections omit lossy text and
+include base64 companions. Old readers refuse incompatible records.
+
+Device contexts require the persisted `device-path-context-v1` feature. For an
+absent root, initialization remains create-only. For an existing root, stop old
+writers/frontends and drain their tasks before explicitly attesting cutover:
+
+```sh
+delegate context enable-connector --root ABS --device-path-enabled --offline-cutover-confirmed --json
+```
+
+This uses the existing Native maintenance owner, preserves root/task identities,
+and starts no replacement task. It is separate from changing a Gateway profile's
+access setting. Never reinitialize or delete a populated root to satisfy it.
+
+Fresh guarded Gateway requests can select Native's versioned default policy with
+`--permission-default-policy gateway-v2`. An omitted permission then resolves to
+`unrestricted`; an explicit supported permission remains exact. Ordinary local
+CLI defaults stay `read-only`. The canonical request records optional permission
+intent, effective permission and Native configuration/containment. Historical nil
+intent means its requested/default provenance was not recorded; it does not
+invent an explicit user choice. Old drafts/hashes and saved continuation
+permissions remain unchanged. Each new dispatch/continuation still needs an
+explicit positive duration or `unlimited` execution budget.
+
+The current unrestricted execution contract is implemented for `codex:exec`
+using its native `danger-full-access` mode. Other profiles refuse with
+`unsupported_permission` until they expose an honest full-access contract;
+permission bypass alone does not establish that a provider sandbox is disabled.
+There is no silent narrower-mode or provider fallback. This source contract is
+separate from installed-provider and Cloud acceptance. Provider protocols unable
+to preserve byte cwd reject that request explicitly.
+
+## Current task observation and read inventory
+
+`status TASK --observe-only` retains the attributed root/project/origin/spec
+guards and performs bounded current observation. `resolve` remains passive.
+Observation may update existing observation caches; it never enqueues/resumes,
+repairs a supervisor, signals a process, updates stop intent or publishes an
+outcome. Proven closure remains readable when the supervisor is unavailable.
+
+The optional `task_observation` separates admission, queue, historical provider
+start/output activity, interaction, continuation eligibility, stops, publication,
+accepted outcome, execution configuration and closure. Queue-running is not
+proof of a live provider. Result publication is not full lifetime closure. Known
+task failures are observation data; a refresh failure is a typed control error
+with a safe cause and next action, not an invented task failure.
+
+Root-guarded `task-read list|show|status|events|logs|result` reads locally created
+and attributed canonical tasks without forging an origin or granting mutation.
+Each call supplies `--root` and `--expected-root`. History pages expose EOF and
+indexing completeness separately. Logs retain exact bytes and observed-end
+semantics; committed results require their exact descriptor and complete payload
+verification before each bounded range. Reply/steer remain separately guarded
+mutations with stable message IDs and exact delivery states.
+
+`native-read` exposes a closed typed inventory: context, managed workspaces,
+checkpoints, Teams/defaults and schedules/health/policy/history/executions.
+Requests use `--request FILE|-` plus the root guard. Reads use passive description
+owners; workspace/checkpoint status recovery is not invoked. Existing public
+providers, capabilities and models retain their own typed discovery semantics.
+Native task/capability reads do not become another lifecycle ledger.
+
 ## Scoped model discovery
 
 `scoped-model-discovery-v1` is a separate executable capability. The public form

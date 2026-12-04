@@ -12,14 +12,14 @@ import (
 // FIFO, and checks the held descriptor before reading. Symlink containment is
 // enforced by os.Root; hard links have no additional policy here.
 func (s *selection) openRegular(path string) (_ *os.File, resultErr error) {
-	before, err := s.root.Stat(path)
+	before, err := s.stat(path)
 	if err != nil {
 		return nil, classify("file_stat", err)
 	}
 	if !before.Mode().IsRegular() {
 		return nil, failure(NotRegularFile, "file_kind", nil)
 	}
-	file, err := openContent(s.root, path)
+	file, err := s.content(path)
 	if err != nil {
 		return nil, classify("file_open", err)
 	}
@@ -54,10 +54,16 @@ func (s *selection) read(ctx context.Context, path string, request Request) (_ *
 	if limit == 0 {
 		limit = MaxReadBytes
 	}
-	data := make([]byte, limit)
+	// One lookahead byte distinguishes a full page from actual EOF, even
+	// when an account-readable virtual regular file reports a zero stat size.
+	data := make([]byte, limit+1)
 	n, err := file.ReadAt(data, request.Offset)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, classify("file_read", err)
+	}
+	eof := errors.Is(err, io.EOF) && n <= limit
+	if n > limit {
+		n = limit
 	}
 	after, err := file.Stat()
 	if err != nil {
@@ -74,6 +80,6 @@ func (s *selection) read(ctx context.Context, path string, request Request) (_ *
 	next := request.Offset + int64(n)
 	return &ReadResult{
 		DataBase64: base64.StdEncoding.EncodeToString(data), Text: textValue(string(data)),
-		Offset: request.Offset, NextOffset: next, EOF: next >= after.Size(), Version: version,
+		Offset: request.Offset, NextOffset: next, EOF: eof, Version: version,
 	}, nil
 }

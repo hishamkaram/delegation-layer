@@ -9,6 +9,8 @@ import (
 // Client is the command consumer's SDK boundary. Native root/workspace
 // inspection is deliberately outside this network/profile owner.
 type Client interface {
+	GetAccessPolicy(context.Context, string) (deviceclient.AccessPolicy, error)
+	UpdateAccessPolicy(context.Context, string, uint64, deviceclient.AccessMode) (deviceclient.AccessPolicy, error)
 	Connect(context.Context, deviceclient.ConnectOptions) (deviceclient.ConnectionStatus, error)
 	Status(context.Context, string) (deviceclient.ConnectionStatus, error)
 	LocalContext(context.Context, string) (deviceclient.LocalContextInfo, error)
@@ -33,6 +35,14 @@ type Runtime interface {
 }
 
 type sdkClient struct{}
+
+func (sdkClient) GetAccessPolicy(ctx context.Context, p string) (deviceclient.AccessPolicy, error) {
+	return deviceclient.GetAccessPolicy(ctx, p)
+}
+
+func (sdkClient) UpdateAccessPolicy(ctx context.Context, p string, revision uint64, mode deviceclient.AccessMode) (deviceclient.AccessPolicy, error) {
+	return deviceclient.UpdateAccessPolicy(ctx, p, revision, mode)
+}
 
 func (sdkClient) Connect(ctx context.Context, o deviceclient.ConnectOptions) (deviceclient.ConnectionStatus, error) {
 	return deviceclient.Connect(ctx, o)

@@ -369,7 +369,7 @@ func TestGatewayCurrentProfileWithMissingExecutableGuidesUpgrade(t *testing.T) {
 
 func requireUpgradePreviewMetadata(t *testing.T, f *upgradeFixture, preview *UpgradeObservation) {
 	t.Helper()
-	if preview.Profile.FromVersion != 2 || preview.Profile.ToVersion != 3 || preview.Profile.Workspaces != 1 || preview.Profile.DisabledWorkspaces != 1 || preview.Profile.ExecutionPolicies != 2 {
+	if preview.Profile.FromVersion != 2 || preview.Profile.ToVersion != 4 || preview.Profile.Workspaces != 1 || preview.Profile.DisabledWorkspaces != 1 || preview.Profile.ExecutionPolicies != 2 {
 		t.Fatalf("preview counts changed: %+v", preview.Profile)
 	}
 	if preview.Native.SavedExecutable != f.oldExecutable || preview.Native.SelectedExecutable != f.newExecutable || preview.Native.NativeRoot != f.root {

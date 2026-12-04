@@ -53,6 +53,12 @@ func rootEscape(err error) bool {
 }
 
 func requestPath(request Request) (string, error) {
+	if request.Scope.Kind == DeviceScope {
+		return deviceRequestPath(request)
+	}
+	if request.Path != "" || request.PathBase64 != "" {
+		return "", failure(InvalidRequest, "selector", nil)
+	}
 	path := request.RelativePath
 	if request.RelativePathBase64 != "" {
 		if path != "" || len(request.RelativePathBase64) > base64.StdEncoding.EncodedLen(4096) {
@@ -133,13 +139,27 @@ func validateOptions(operation Operation, request Request, path string) error {
 	default:
 		return failure(Unsupported, "operation", nil)
 	}
-	if operation == Scopes && (path != "." || request.ExpectedVersion != "") {
+	if operation == Scopes {
+		return validateScopesOptions(request, path)
+	}
+	return nil
+}
+
+func validateScopesOptions(request Request, path string) error {
+	want := "."
+	if request.Scope.Kind == DeviceScope {
+		want = "/"
+	}
+	if path != want || request.ExpectedVersion != "" {
 		return failure(InvalidRequest, "scopes_options", nil)
 	}
 	return nil
 }
 
 func validateScopeSelection(scope Scope) error {
+	if scope.Kind == DeviceScope && (scope.Directory != "" || scope.ExpectedWorkspace != "") {
+		return failure(InvalidRequest, "device_scope", nil)
+	}
 	if len(scope.Directory) > 4096 || len(scope.ExpectedWorkspace) > 16384 {
 		return failure(InvalidRequest, "selector", nil)
 	}

@@ -13,16 +13,20 @@ import (
 // native revision must keep this digest.
 const nativeFixtureDigest = "6e67ff23d73f80ee33a21ad5b8d5ea43a6fbbf087e87ecf7eaf037ecfe52fca5"
 
-func TestNativeEffectiveConfigRejectsInvalidUTF8WorkingDirectory(t *testing.T) {
+func TestNativeEffectiveConfigPreservesByteWorkingDirectory(t *testing.T) {
 	request := task.TaskRecord{
 		Mode: "workspace-write", CanonicalCwd: "/workspace/" + string([]byte{0xff}),
 	}
 	effective, err := NativeEffectiveConfig(request, nil, "", "build:auto")
-	if err == nil || !strings.Contains(err.Error(), "policy workspace") || !strings.Contains(err.Error(), "UTF-8") {
-		t.Fatalf("invalid UTF-8 working directory must produce a workspace validation error: %v", err)
+	if err != nil || effective.Policy == nil || effective.Policy.Workspace != request.CanonicalCwd {
+		t.Fatalf("byte cwd changed: %+v err=%v", effective, err)
 	}
-	if effective != (task.EffectiveConfig{}) {
-		t.Fatalf("invalid working directory returned a persistable effective configuration: %+v", effective)
+	encoded, err := task.MarshalCanonical(effective)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"workspace_base64":`) || strings.Contains(string(encoded), `\ufffd`) {
+		t.Fatal("byte cwd policy persistence is lossy", string(encoded))
 	}
 }
 

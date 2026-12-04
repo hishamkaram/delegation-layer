@@ -14,6 +14,9 @@ func present(response Response, operationErr error, jsonOutput bool, stdout, std
 	code := 0
 	if operationErr != nil {
 		response.Failure, response.NextAction, code = publicError(operationErr)
+		if response.Action == "access" && response.Failure == "migration_acceptance_required" {
+			response.NextAction = "run_gateway_access_migrate_with_acceptance"
+		}
 	}
 	if jsonOutput {
 		if err := writeJSON(stdout, response); err != nil {
@@ -56,6 +59,9 @@ func writeHuman(stdout io.Writer, response Response) error {
 		if _, err := fmt.Fprintf(stdout, "credential=%s identity_in_use=%t\n", response.Credential.CredentialState, response.Credential.IdentityInUse); err != nil {
 			return err
 		}
+	}
+	if err := writeAccessHuman(stdout, response); err != nil {
+		return err
 	}
 	if response.Workspaces != nil {
 		for _, workspace := range *response.Workspaces {

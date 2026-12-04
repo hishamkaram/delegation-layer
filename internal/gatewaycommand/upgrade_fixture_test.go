@@ -247,6 +247,8 @@ func makeHistoricalUpgradeProfile(t *testing.T, directory string) {
 		t.Fatal(err)
 	}
 	document["schema_version"] = json.RawMessage(`2`)
+	// Access was introduced in schema 4; real schema 2 never contained it.
+	delete(document, "access")
 	document["providers"] = json.RawMessage(`[{"provider":"private-legacy-policy-canary","permissions":["read-only"],"max_budget_seconds":1}]`)
 	var workspaces []map[string]json.RawMessage
 	if err = json.Unmarshal(document["workspaces"], &workspaces); err != nil {

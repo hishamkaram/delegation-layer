@@ -18,7 +18,7 @@ func ContinuationConnectorContext(predecessor, requested *task.ConnectorContext)
 	if requested == nil {
 		return predecessor.Clone(), nil
 	}
-	if requested.RootToken != predecessor.RootToken || requested.Project != predecessor.Project || !continuationWorkspaceMatches(requested.WorkspaceConstraint, predecessor.WorkspaceConstraint) {
+	if requested.RootToken != predecessor.RootToken || requested.Project != predecessor.Project || !continuationWorkspaceMatches(requested.WorkspaceConstraint, predecessor.WorkspaceConstraint) || !requested.DevicePath.Equal(predecessor.DevicePath) {
 		return nil, fmt.Errorf("continuation must preserve predecessor path binding: %w", task.ErrRequestConflict)
 	}
 	return requested.Clone(), nil

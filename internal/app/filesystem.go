@@ -96,7 +96,7 @@ func pureFilesystemScopeDiscovery(a Arguments, request workspacefiles.Request) b
 
 // Executable capabilities are a public projection, not persisted root format
 // requirements. Only successful public context inspection calls this helper.
-func projectExecutableContextFeatures(response *Response) {
+func projectExecutableContextFeatures(response *Response, includeNative bool) {
 	if response.Connector == nil {
 		return
 	}
@@ -108,6 +108,9 @@ func projectExecutableContextFeatures(response *Response) {
 		}
 	}
 	response.Connector = &projected
+	if includeNative {
+		projectNativeReadFeatures(response)
+	}
 }
 
 func writeFilesystemEnvelope(output io.Writer, value filesystemEnvelope, code int) int {

@@ -13,11 +13,17 @@ import (
 )
 
 type selection struct {
-	root *os.Root
-	id   string
+	root   *os.Root
+	id     string
+	device bool
 }
 
-func (s *selection) Close() error { return s.root.Close() }
+func (s *selection) Close() error {
+	if s.device {
+		return nil
+	}
+	return s.root.Close()
+}
 
 func digest(value string) string {
 	sum := sha256.Sum256([]byte(value))
@@ -25,6 +31,9 @@ func digest(value string) string {
 }
 
 func openScope(ctx context.Context, scope Scope) (*selection, error) {
+	if scope.Kind == DeviceScope {
+		return &selection{device: true, id: digest("device-filesystem-v1")}, nil
+	}
 	path, expected, err := resolveScope(ctx, scope)
 	if err != nil {
 		return nil, err
@@ -60,6 +69,8 @@ func resolveScope(ctx context.Context, scope Scope) (string, task.DirectoryIdent
 			}
 		}
 		return "", task.DirectoryIdentity{}, failure(TempUnavailable, "temp_scope", nil)
+	case DeviceScope:
+		return "", task.DirectoryIdentity{}, failure(InvalidRequest, "scope", nil)
 	default:
 		return "", task.DirectoryIdentity{}, failure(InvalidRequest, "scope", nil)
 	}

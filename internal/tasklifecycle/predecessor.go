@@ -92,7 +92,7 @@ func resolveContinuationSession(td *taskdir.TaskDir, predecessor *task.TaskRecor
 	}
 	identity, absent, err := td.ReadProviderIdentityPresence()
 	if err == nil {
-		return &task.PriorSession{Provider: identity.Provider, ConversationID: identity.ConversationID, PredecessorTaskID: predecessor.TaskID}, ContinuationSessionObserved, nil
+		return continuationSessionFromEvidence(predecessor, identity, false)
 	}
 	if absent {
 		recorded, _, recordErr := td.PreparedRecords()
@@ -102,10 +102,11 @@ func resolveContinuationSession(td *taskdir.TaskDir, predecessor *task.TaskRecor
 		if recorded.TaskID != predecessor.TaskID {
 			return nil, "", task.ErrIdentityMismatch
 		}
-		if requested := recorded.PriorSession; requested != nil {
-			return &task.PriorSession{Provider: requested.Provider, ConversationID: requested.ConversationID, PredecessorTaskID: recorded.TaskID}, ContinuationSessionRecordedInput, nil
+		prior, source, resolveErr := continuationSessionFromEvidence(recorded, nil, true)
+		if resolveErr != nil {
+			return nil, "", fmt.Errorf("%w: %w", resolveErr, err)
 		}
-		return nil, "", fmt.Errorf("%w: %w", errPredecessorSessionAbsent, err)
+		return prior, source, nil
 	}
 	return nil, "", fmt.Errorf("predecessor session is unavailable: %w", err)
 }

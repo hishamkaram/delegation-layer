@@ -10,6 +10,7 @@ import (
 )
 
 func ContinuationConfig(requested, overrides task.TaskConfig) task.TaskConfig {
+	requested.PermissionIntent = requested.ClonePermissionIntent()
 	requested.Interactive = requested.Interactive || overrides.Interactive
 	if overrides.OutputSilenceTimeout != "" {
 		requested.OutputSilenceTimeout = overrides.OutputSilenceTimeout

@@ -20,6 +20,8 @@ func commandTree() commandSpec {
 	return commandSpec{Register: argumentFlags(registerGlobalFlags), Notes: "\nTask results keep admission, liveness and publication independent.\n", Summary: "Manage bounded agent tasks and their evidence", Children: []commandSpec{
 		gatewaySpec(),
 		filesystemSpec(),
+		taskReadSpec(),
+		nativeReadSpec(),
 		withFlags(commandSpec{Name: "tui", Summary: "Open the terminal workbench", Operands: "", Example: []string{"delegate", "tui"}, Notes: "\nRequires terminal stdin and stdout. Closing the workbench does not cancel admitted tasks or stop the independent scheduler host.\n", ExitNotes: "  3 forced exit with unresolved operations; signals use 128 + signal.\n"}, registerGlobalFlags),
 		{Name: "context", Summary: "Inspect or explicitly upgrade connector context", Children: []commandSpec{leaf("inspect", "Passively inspect pinned root and project", ""), leaf("initialize", "Create-only connector state without starting a supervisor", ""), leaf("enable-connector", "Explicit offline one-way root upgrade", "")}},
 		{Name: "resolve", Summary: "Passively resolve an immutable task or explicitly fence/recover it", Operands: "TASK_ID"},
@@ -110,8 +112,8 @@ func argumentsForPath(path []string) Arguments {
 		configureGatewayPath(&a.Gateway, path)
 	case "context", "result", "origin":
 		a.Connector.Action = path[1]
-	case "filesystem":
-		a.Filesystem.Operation = path[1]
+	case "filesystem", "task-read", "native-read":
+		configureReadPath(&a, path)
 	case "supervisor":
 		a.SupervisorAction = path[1]
 	case "scheduler":
@@ -155,6 +157,7 @@ func registerOrdinaryParserFlags(fs *flag.FlagSet, p *argumentParser) error {
 	registerGlobalFlags(fs, &p.arguments)
 	registerCommandFlags(fs, &p.arguments, &p.watch)
 	registerRemoteFlags(fs, &p.arguments)
+	registerNativeAccessFlags(fs, &p.arguments)
 	return nil
 }
 
@@ -196,13 +199,18 @@ func extractExecArguments(a *Arguments, rest []string) ([]string, error) {
 
 func (p *argumentParser) validate(fs *flag.FlagSet) error {
 	a := &p.arguments
+	if err := finalizeNativeAccessArguments(fs, a); err != nil {
+		return err
+	}
+	if err := validateNativeAccessArguments(*a); err != nil {
+		return err
+	}
 	noteControlFlags(fs, a)
 	switch a.Command {
+	case "task-read", "native-read":
+		return validateReadArguments(a, fs)
 	case "gateway":
-		if err := a.validatePaths(); err != nil {
-			return err
-		}
-		return a.Gateway.Validate(fs.Args())
+		return validateParsedGateway(a, fs.Args())
 	case "workspace":
 		return validateWorkspaceArguments(a, fs.Args(), p.watch)
 	case "checkpoint":
@@ -210,10 +218,7 @@ func (p *argumentParser) validate(fs *flag.FlagSet) error {
 	case "schedule":
 		return validateParsedSchedule(a, fs)
 	case "teams":
-		if err := validateNoPositional("teams "+a.TeamAction, fs.Args()); err != nil {
-			return err
-		}
-		return validateTeamsArguments(*a)
+		return validateParsedTeams(a, fs.Args())
 	case "devices", "remote":
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "scope" {
@@ -224,10 +229,7 @@ func (p *argumentParser) validate(fs *flag.FlagSet) error {
 		*a = validated
 		return err
 	case "doctor":
-		if err := validateNoPositional("doctor", fs.Args()); err != nil {
-			return err
-		}
-		return validateDoctorArguments(a, fs)
+		return validateParsedDoctor(a, fs)
 	case "wait":
 		if p.anyMode && a.WaitAll {
 			return errors.New("wait accepts either --any or --all")
@@ -237,6 +239,27 @@ func (p *argumentParser) validate(fs *flag.FlagSet) error {
 	default:
 		return a.validate(fs.Args(), p.watch)
 	}
+}
+
+func validateParsedGateway(a *Arguments, positional []string) error {
+	if err := a.validatePaths(); err != nil {
+		return err
+	}
+	return a.Gateway.Validate(positional)
+}
+
+func validateParsedTeams(a *Arguments, positional []string) error {
+	if err := validateNoPositional("teams "+a.TeamAction, positional); err != nil {
+		return err
+	}
+	return validateTeamsArguments(*a)
+}
+
+func validateParsedDoctor(a *Arguments, fs *flag.FlagSet) error {
+	if err := validateNoPositional("doctor", fs.Args()); err != nil {
+		return err
+	}
+	return validateDoctorArguments(a, fs)
 }
 
 func validateParsedSchedule(a *Arguments, fs *flag.FlagSet) error {

@@ -76,7 +76,7 @@ func (d InspectionDefinition) validate() error {
 func validateInspectionCommand(d InspectionDefinition) error {
 	if !inspectionText(d.Revision) || strings.TrimSpace(d.Revision) == "" ||
 		d.OutputLimit <= 0 || d.OutputLimit > MaxInspectionOutput ||
-		!inspectionPath(d.Executable) || !inspectionPath(d.Directory) ||
+		!inspectionPath(d.Executable) || !inspectionDirectory(d.Directory) ||
 		ValidateOptionalExecutableSHA256(d.ExecutableSHA256) != nil || d.Environment == nil {
 		return fmt.Errorf("%w: invalid inspection command binding", ErrProfileUnavailable)
 	}
@@ -129,7 +129,7 @@ func validateInspectionProjector(d InspectionDefinition) error {
 }
 
 func validateRuntimeProbe(probe RuntimeProbeDefinition) error {
-	if !inspectionPath(probe.Executable) || !inspectionPath(probe.Directory) || ValidateOptionalExecutableSHA256(probe.ExecutableSHA256) != nil || probe.Environment == nil {
+	if !inspectionPath(probe.Executable) || !inspectionDirectory(probe.Directory) || ValidateOptionalExecutableSHA256(probe.ExecutableSHA256) != nil || probe.Environment == nil {
 		return fmt.Errorf("%w: invalid runtime capability binding", ErrProfileUnavailable)
 	}
 	if err := validateInspectionEnvironment(probe.Environment); err != nil {
@@ -218,3 +218,5 @@ func validateModelInspection(d InspectionDefinition) error {
 	}
 	return validateRuntimeCapability(d.Models.Capability)
 }
+
+func inspectionDirectory(value string) bool { return task.IsCanonicalCwd(value) && len(value) <= 4096 }

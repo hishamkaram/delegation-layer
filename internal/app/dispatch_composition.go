@@ -69,7 +69,12 @@ func dispatchContext(ctx context.Context, a Arguments, deps Dependencies) (resul
 			if err != nil {
 				return nil, err
 			}
-			if _, err = store.RequireWorkspaceConnectorContext(ctx, a.Connector.ExpectedRoot, a.Connector.ExpectedProject, a.Cwd, connectorWorkspace(a.Connector)); err != nil {
+			if a.NativeAccess.DevicePath {
+				_, err = store.RequireDevicePathConnectorContext(ctx, a.Connector.ExpectedRoot, a.Connector.ExpectedProject, a.Cwd)
+			} else {
+				_, err = store.RequireWorkspaceConnectorContext(ctx, a.Connector.ExpectedRoot, a.Connector.ExpectedProject, a.Cwd, connectorWorkspace(a.Connector))
+			}
+			if err != nil {
 				return nil, errors.Join(err, store.Close())
 			}
 			return store, nil

@@ -103,6 +103,28 @@ Native continuation inherits the same path constraints without copying Gateway
 correlation. Existing lifecycle and terminal frontend owners in the diagrams
 remain unchanged.
 
+The native-parity candidate adds explicit device-path constraints alongside
+restricted workspaces. Native owns OS path resolution and byte-safe canonical cwd;
+the SDK profile owner owns access mode/revision and checks policy through Start
+and unreleased output. Persisted device/byte-path records require the explicit
+root feature/cutover; advertising executable support cannot activate an old root.
+
+`internal/taskread` composes passive task/history, interaction, log/result and
+closed catalog readers through existing owners. `status --observe-only` adds a
+bounded current supervisor observation without repair, resume, launch, signalling
+or publication. Root-only task read selectors authorize no mutations. Provider
+activity, queue state, accepted publication, stop intent and closure remain
+separate dated facts. Closed tasks do not depend on a live queue. A refresh
+failure can preserve independently validated prior facts as error context;
+missing evidence never becomes a guessed task failure or provider-alive claim.
+
+Native alone resolves `gateway-v2` omitted permission to `unrestricted` before
+admission and records intent/effective configuration. Explicit choices and legacy
+omission semantics remain exact; continuation inherits the saved permission and
+provenance. Ordinary local CLI defaults stay read-only. Unsupported provider modes
+refuse before preparation/launch. The filesystem access policy is independent of
+provider execution containment and explicit execution budget.
+
 ## Remote execution boundary
 
 [Remote delegation](remote-delegation.md) routes origin references over embedded

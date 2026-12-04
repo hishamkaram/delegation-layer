@@ -6,10 +6,11 @@ package workspacefiles
 import "time"
 
 const (
-	SchemaVersion    = 1
-	MaxEntries       = 100
-	MaxReadBytes     = 65536
-	MaxResponseBytes = 1 << 20
+	SchemaVersion       = 1
+	DeviceSchemaVersion = 2
+	MaxEntries          = 100
+	MaxReadBytes        = 65536
+	MaxResponseBytes    = 1 << 20
 )
 
 type Operation string
@@ -25,9 +26,10 @@ const (
 type ScopeKind string
 
 const (
-	Workspace  ScopeKind = "workspace"
-	UserTemp   ScopeKind = "user_temp"
-	SharedTemp ScopeKind = "shared_temp"
+	Workspace   ScopeKind = "workspace"
+	UserTemp    ScopeKind = "user_temp"
+	SharedTemp  ScopeKind = "shared_temp"
+	DeviceScope ScopeKind = "device"
 )
 
 // Scope is a local-only selection. Directory and ExpectedWorkspace must come
@@ -43,6 +45,8 @@ type Request struct {
 	Scope              Scope  `json:"scope,omitempty"`
 	RelativePath       string `json:"relative_path,omitempty"`
 	RelativePathBase64 string `json:"relative_path_base64,omitempty"`
+	Path               string `json:"path,omitempty"`
+	PathBase64         string `json:"path_base64,omitempty"`
 	Cursor             string `json:"cursor,omitempty"`
 	Limit              int    `json:"limit,omitempty"`
 	Offset             int64  `json:"offset,omitempty"`
@@ -53,13 +57,15 @@ type Request struct {
 // Git and Inspect both return Inspect. ObservedAt is a dated observation, not a
 // filesystem snapshot or authority over subsequent path replacement.
 type Result struct {
-	SchemaVersion int            `json:"schema_version"`
-	Operation     Operation      `json:"operation"`
-	ObservedAt    time.Time      `json:"observed_at"`
-	List          *ListResult    `json:"list,omitempty"`
-	Read          *ReadResult    `json:"read,omitempty"`
-	Inspect       *InspectResult `json:"inspect,omitempty"`
-	Scopes        *ScopesResult  `json:"scopes,omitempty"`
+	SchemaVersion      int            `json:"schema_version"`
+	Operation          Operation      `json:"operation"`
+	ObservedAt         time.Time      `json:"observed_at"`
+	List               *ListResult    `json:"list,omitempty"`
+	Read               *ReadResult    `json:"read,omitempty"`
+	Inspect            *InspectResult `json:"inspect,omitempty"`
+	Scopes             *ScopesResult  `json:"scopes,omitempty"`
+	SelectedPath       *string        `json:"selected_path,omitempty"`
+	SelectedPathBase64 string         `json:"selected_path_base64,omitempty"`
 }
 
 type EntryKind string
@@ -80,7 +86,9 @@ type Entry struct {
 	Name               *string    `json:"name,omitempty"`
 	NameBase64         string     `json:"name_base64"`
 	RelativePath       *string    `json:"relative_path,omitempty"`
-	RelativePathBase64 string     `json:"relative_path_base64"`
+	RelativePathBase64 string     `json:"relative_path_base64,omitempty"`
+	Path               *string    `json:"path,omitempty"`
+	PathBase64         string     `json:"path_base64,omitempty"`
 	Kind               EntryKind  `json:"kind"`
 	Size               int64      `json:"size"`
 	ModifiedAt         time.Time  `json:"modified_at"`

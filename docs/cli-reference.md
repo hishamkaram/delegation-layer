@@ -290,8 +290,31 @@ for strict request files, bounded pages/bytes and lossless names. Use
 [guarded Native continuation](connector-contract.md#guarded-native-continuation)
 for successor IDs and fresh origins. Historical project-token SHA guards compare
 saved task bindings; they do not authorize fresh admission. Gateway
-`prepare_continuation` remains unfinished. These candidate contracts do not
-establish cloud or installed-provider acceptance.
+preparation and current-read support are negotiated separately. These source
+contracts do not establish cloud or installed-provider acceptance.
+
+## Native read and Gateway access commands
+
+Use [current observation and the read inventory](connector-contract.md#current-task-observation-and-read-inventory)
+for `status --observe-only`, root-guarded `task-read` and closed `native-read`.
+Their reads preserve Native evidence and never adopt tasks or run repair.
+
+Gateway filesystem/cwd access is managed through the profile owner:
+
+```sh
+delegate gateway access show --json
+delegate gateway access set unrestricted --json
+delegate gateway access set workspaces --json
+delegate gateway access migrate --json
+delegate gateway access migrate --adopt-unrestricted --accept-execution-policy-removal --json
+```
+
+New profiles default to unrestricted; reconnects and ordinary migration preserve
+saved access. Workspace restriction is an explicit routing choice, not an OS
+sandbox or execution-permission ceiling. Profile adoption does not enable Native
+root features or change existing task permissions. See
+[device paths and permission defaults](connector-contract.md#device-paths-and-native-permission-defaults)
+and [Gateway setup](gateway-connect.md).
 
 ## Capabilities
 

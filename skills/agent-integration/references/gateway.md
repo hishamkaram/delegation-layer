@@ -1,7 +1,7 @@
 # Gateway and guarded local connectors
 
 Use the [Gateway connection guide](https://github.com/hishamkaram/delegation-layer/blob/main/docs/gateway-connect.md)
-for browser/headless connection and workspace approvals. Preserve saved root
+for browser/headless connection and access policy. Preserve saved root
 and profile choices under the main skill's [root selection rule](../SKILL.md#3-prepare-separate-paths-and-a-finite-brief).
 Ordinary local, SSH, Teams and scheduler commands remain in the
 [command reference](command-reference.md).
@@ -15,7 +15,46 @@ Native alone validates provider/model/effort/permission/budget choices. Connecti
 and workspace approval save routing, not policy seeds or execution ceilings.
 New preparation requires an explicit positive budget duration or `unlimited`.
 Unlimited requires Native capability `execution-budget-v1`. Other omissions
-retain Native defaults. Model catalogs and capability options are advisory.
+retain Native defaults. The paired native-parity candidate uses Native options
+version 2 with `default_policy: "gateway-v2"`: Native resolves omitted execution
+permission to `unrestricted`, while local CLI defaults remain read-only. Explicit
+per-task permission is exact. Unsupported unrestricted execution refuses before
+launch; never substitute a provider or narrower mode. Legacy version-1 requests
+retain their original meaning. Model catalogs and capability options are advisory.
+
+## Device access and Native reads
+
+New SDK profile schema 4 defaults filesystem/cwd access to `unrestricted`.
+Workspace restriction is explicit. Reconnect preserves mode, and ordinary legacy
+migration preserves `workspaces` even with no approvals. Inspect/change access
+through the profile owner, never private JSON:
+
+```sh
+delegate gateway access show --json
+delegate gateway access set unrestricted --json
+delegate gateway access set workspaces --json
+delegate gateway access migrate --adopt-unrestricted --json
+```
+
+Historical saved execution-policy removal needs its existing acceptance flag.
+Installation upgrade does not adopt broader access. Access mode, provider
+permission and explicit budget are separate choices. No existing task is rewritten.
+
+Use the returned current revision with version-2 device selection:
+`scope_id: "device-filesystem"`, `absolute_path` XOR canonical
+`absolute_path_base64`, and `access_revision`. Native retains normal account OS
+semantics, including absolute symlinks and byte names. Never synthesize a `/`
+workspace approval, strip unsupported flags or guess a root token. Existing root
+device-path use requires supported explicit offline cutover; compiled support
+alone does not establish root readiness.
+
+`task-read` and `native-read` are typed root-guarded passive APIs. Cloud tools
+expose local/attributed task history, request/effective configuration, status,
+events/log/result ranges and the closed Native metadata catalog. A local task
+reference grants no mutation authority; attributed tasks retain their original
+operation checks. Reply/steer retain stable message IDs and full immutable guards.
+No read may adopt a task, launch, repair or publish evidence. Follow the
+[current observation and completeness rules](result-handling.md#current-native-reads).
 
 For historical task controls, `--expected-project-sha256` compares SHA256 of the
 exact saved token bytes instead of requiring the vanished project's raw token.
@@ -39,7 +78,7 @@ and recovery rules in the [command reference](command-reference.md) remain uncha
 
 ## Scoped model discovery
 
-An already selected Gateway connector uses Native's saved path approval. It
+An already selected restricted Gateway connector uses Native's saved path approval. It
 keeps the root/project tokens local and supplies the exact workspace token bytes
 through a private regular file (not JSON, no added newline):
 
@@ -55,10 +94,14 @@ starts through the existing project-aware lifetime; custody/finish errors cannot
 become model facts. Setup and work share the saved absolute inspection deadline.
 Ordinary `models`, task budgets and local/SSH/Scheduler/TUI defaults are unchanged.
 
+For unrestricted device cwd, the connector uses the typed device-path contract
+and current access revision instead of fabricating a workspace token. Native
+alone resolves/validates cwd and retains inspection process custody.
+
 ## Filesystem observations
 
-Use the connector's returned scope ID and a relative selector for new cloud
-browsing; it maps those values to Native's saved local approval. No manual alias
+Use the typed device selector in unrestricted mode, or the connector's returned
+scope ID and relative selector in workspace-restricted mode. No manual alias
 or permanent project pin is needed. Approve an ancestor once; new child projects
 need no new approval. Whole `/tmp` is automatic on Linux. macOS resolves user
 temp through trusted `getconf DARWIN_USER_TEMP_DIR` and includes shared
@@ -81,7 +124,8 @@ guard. Lists have at most 100 entries; reads return at most 65536 requested
 regular-file bytes. Round-trip opaque cursors/versions and base64 names exactly.
 Hidden files, hard links, non-UTF-8 names and binary requested content are not
 filtered or secret-scanned. Special entries can be listed/inspected, but not
-read as content. Symlinks stay within the same selected scope. Git inspection
+read as content. Restricted-scope symlinks stay within that scope; device scope
+uses normal account OS resolution. Git inspection
 reports structural `candidate`/`partial` evidence, never definitive validation.
 See [observation results](result-handling.md#filesystem-and-model-observations)
 and the [local request contract](https://github.com/hishamkaram/delegation-layer/blob/main/docs/connector-contract.md#read-only-filesystem-observations).

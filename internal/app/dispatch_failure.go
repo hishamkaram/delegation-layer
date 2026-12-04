@@ -218,18 +218,16 @@ func dispatchSubmissionFailureCode(err error, stage, taskRecord string) string {
 }
 
 func dispatchCauseFailureCode(err error) string {
-	if errors.Is(err, pueue.ErrPrivateRuntimeRestartPending) {
-		if task.AllErrorCauses(err, func(cause error) bool {
-			return errors.Is(cause, pueue.ErrPrivateRuntimeRestartPending)
-		}) {
-			return "retry_later"
-		}
-		return "supervisor_setup_failed"
+	if code := privateRuntimeFailureCode(err); code != "" {
+		return code
 	}
 	if runnerRequestReason(err) != "" {
 		return "invalid_request"
 	}
 	if code := workspaceFailureCode(err); code != "" {
+		return code
+	}
+	if code := providerRequestFailureCode(err); code != "" {
 		return code
 	}
 	switch {
@@ -253,6 +251,29 @@ func dispatchCauseFailureCode(err error) string {
 		return "supervisor_upgrade_required"
 	case errors.Is(err, ErrProfileUnavailable):
 		return "provider_unavailable"
+	default:
+		return ""
+	}
+}
+
+func privateRuntimeFailureCode(err error) string {
+	if errors.Is(err, pueue.ErrPrivateRuntimeRestartPending) {
+		if task.AllErrorCauses(err, func(cause error) bool {
+			return errors.Is(cause, pueue.ErrPrivateRuntimeRestartPending)
+		}) {
+			return "retry_later"
+		}
+		return "supervisor_setup_failed"
+	}
+	return ""
+}
+
+func providerRequestFailureCode(err error) string {
+	switch {
+	case errors.Is(err, commonprovider.ErrUnsupportedPermission):
+		return "unsupported_permission"
+	case errors.Is(err, commonprovider.ErrUnsupportedCwdEncoding):
+		return "unsupported_cwd_encoding"
 	default:
 		return ""
 	}
@@ -301,6 +322,12 @@ func dispatchFailureStageCode(stage string) string {
 }
 
 func dispatchFailureNextAction(code, taskRecord string) string {
+	if code == "unsupported_permission" {
+		return "choose_supported_permission"
+	}
+	if code == "unsupported_cwd_encoding" {
+		return "choose_provider_with_byte_cwd_support"
+	}
 	if code == "supervisor_owner_incompatible" {
 		return "stop_and_report"
 	}
@@ -335,6 +362,8 @@ var dispatchFailureMessages = map[string]string{
 	"team_catalog_unavailable":           "Delegate could not read the Team catalog or verify its project context. Inspect the catalog and project before retrying; no replacement Member was selected.",
 	"invalid_request":                    "Delegate could not accept the dispatch request.",
 	"unsupported_option":                 "The selected provider does not support one of the requested options.",
+	"unsupported_permission":             "The selected provider cannot honor the requested execution permission. Choose an explicitly supported mode.",
+	"unsupported_cwd_encoding":           "The selected provider protocol cannot preserve the requested cwd bytes. Choose a provider protocol with byte-path support.",
 	"task_request_conflict":              "The dispatch request conflicts with an existing immutable task.",
 	"task_identity_mismatch":             "Delegate could not verify the saved task identity.",
 	"supervisor_migration_blocked":       "Delegate found active work on an older private supervisor and could not migrate it safely.",

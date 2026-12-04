@@ -21,6 +21,9 @@ import (
 
 // Arguments contains requested values only. Parsing grants no external authority.
 type Arguments struct {
+	TaskRead                  TaskReadArguments
+	NativeRead                NativeReadArguments
+	NativeAccess              NativeAccessArguments
 	Filesystem                FilesystemArguments
 	Models                    ScopedModelArguments
 	SettlementKind            string
@@ -361,15 +364,8 @@ func (a *Arguments) validatePreparationCommand(positional []string) error {
 }
 
 func (a *Arguments) validateTaskInteraction(positional []string, watch string) error {
-	if a.Command == "cancel" || a.Command == "status" || a.Command == "collect" {
-		if a.remoteCancelID != "" {
-			if err := task.ValidateTaskID(a.remoteCancelID); err != nil {
-				return err
-			}
-		}
-		if err := validateConnectorArguments(a, nil); err != nil {
-			return err
-		}
+	if err := a.validateInteractionConnectorGuards(); err != nil {
+		return err
 	}
 	if err := a.validateTaskCommand(positional, watch); err != nil {
 		return err
@@ -380,10 +376,27 @@ func (a *Arguments) validateTaskInteraction(positional []string, watch string) e
 	if a.Connector.IncludeExecutionAssurance && strings.HasPrefix(a.TaskID, "remote:") {
 		return errors.New("execution assurance diagnostic requires a local task ID")
 	}
+	if a.Connector.ObserveOnly && a.Connector.ExpectedRoot == "" {
+		return errors.New("observe-only status requires the complete immutable connector guards; use task-read status for a local task")
+	}
 	if err := a.validateInteractionArguments(); err != nil {
 		return err
 	}
 	return a.validateLogArguments()
+}
+
+func (a *Arguments) validateInteractionConnectorGuards() error {
+	if a.Command == "cancel" || a.Command == "status" || a.Command == "collect" || hasConnectorGuards(a.Connector) {
+		if a.remoteCancelID != "" {
+			if err := task.ValidateTaskID(a.remoteCancelID); err != nil {
+				return err
+			}
+		}
+		if err := validateConnectorArguments(a, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *Arguments) validateRecheck(positional []string) error {

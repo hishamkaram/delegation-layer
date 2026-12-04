@@ -25,7 +25,7 @@ type jsonOutputPolicy struct {
 
 func commandJSONOutputPolicy(arguments Arguments, result commandResult) jsonOutputPolicy {
 	limit := ordinaryJSONResponseLimit(result.response)
-	if hasConnectorGuards(arguments.Connector) || result.response.Connector != nil {
+	if hasConnectorGuards(arguments.Connector) || result.response.Connector != nil || result.response.TaskRead != nil || result.response.NativeRead != nil {
 		limit = 4 * task.MaxControlRecordSize
 	}
 	return jsonOutputPolicy{limit: limit, connector: result.connectorOutput}
@@ -49,6 +49,9 @@ func projectConnectorOutput(response Response, policy connectorOutputPolicy) Res
 		TaskRecord: response.TaskRecord, Status: response.Status, Admission: response.Admission, Liveness: response.Liveness, Publication: response.Publication,
 		Connector: response.Connector, ExecutionAssurance: response.ExecutionAssurance, Outcome: response.Outcome, Payload: response.Payload,
 		ResultRange: response.ResultRange, Stop: response.Stop, Failure: response.Failure, Error: response.Error, ErrorTruncated: response.ErrorTruncated,
+		TaskObservation: response.TaskObservation, TaskRead: response.TaskRead, NativeRead: response.NativeRead,
+		Interaction: response.Interaction, Delivery: response.Delivery, Events: response.Events, Cursor: response.Cursor,
+		Raw: response.Raw,
 	}
 	if response.Connector != nil {
 		connector := *response.Connector

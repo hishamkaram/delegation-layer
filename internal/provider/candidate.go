@@ -95,6 +95,7 @@ type InspectionDefinition struct {
 	ExecutableSHA256 string                                       `json:"executable_sha256"`
 	Arguments        []string                                     `json:"arguments"`
 	Directory        string                                       `json:"directory"`
+	DirectoryBase64  string                                       `json:"directory_base64,omitempty"`
 	Environment      []string                                     `json:"environment"`
 	OutputLimit      int64                                        `json:"output_limit"`
 	Runtime          *RuntimeProbeDefinition                      `json:"runtime,omitempty"`

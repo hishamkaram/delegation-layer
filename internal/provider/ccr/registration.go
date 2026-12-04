@@ -244,7 +244,8 @@ func Registration() commonprovider.Registration {
 	interpreters = append(interpreters, projection)
 	return commonprovider.Registration{
 		Description: commonprovider.Description{
-			ID: Provider, Discoverable: true,
+			ByteCwd: true,
+			ID:      Provider, Discoverable: true,
 			SupportedModes:   []string{config.ModeReadOnly, config.ModeWorkspaceWrite},
 			SupportedOptions: []string{commonprovider.OptionModel, commonprovider.OptionEffort, commonprovider.OptionContinuation},
 			RequiredOptions:  []string{commonprovider.OptionModel},

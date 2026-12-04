@@ -13,6 +13,7 @@ const (
 
 	ModeReadOnly       = "read-only"
 	ModeWorkspaceWrite = "workspace-write"
+	ModeUnrestricted   = "unrestricted"
 
 	ProviderAntigravityPrint = "antigravity:print"
 	ProviderCodexExec        = "codex:exec"
@@ -26,7 +27,7 @@ const (
 )
 
 var (
-	ErrInvalidMode          = errors.New("invalid permission mode: must be 'read-only' or 'workspace-write'")
+	ErrInvalidMode          = errors.New("invalid permission mode: must be 'read-only', 'workspace-write' or 'unrestricted'")
 	ErrUnsupportedProvider  = errors.New("unsupported provider")
 	ErrInvalidCwd           = errors.New("working directory must be an absolute path to an existing directory")
 	ErrRootWorkspaceOverlap = errors.New("state root and workspace directory must be disjoint and must not overlap in either direction")
@@ -44,7 +45,7 @@ func ValidateMode(mode string) error {
 		mode = DefaultMode
 	}
 	switch mode {
-	case ModeReadOnly, ModeWorkspaceWrite:
+	case ModeReadOnly, ModeWorkspaceWrite, ModeUnrestricted:
 		return nil
 	default:
 		return fmt.Errorf("%w: %q", ErrInvalidMode, mode)
