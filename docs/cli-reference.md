@@ -394,6 +394,11 @@ queue and canonical maintenance proofs permit it. Active work stays pending;
 it never authorizes another operation. Replaying completed A while B is current
 returns A's history without refreshing B's serving owner. Cancellation,
 transport and cleanup faults remain faults even alongside pending progress.
+When a client error accompanies a validated owner outcome, the response retains
+the owner's nonempty `reason_code`, or the local classification when it is empty,
+and any validated upgrade report alongside the redacted client error.
+The failed command still reports `stop_and_report`; retained progress does not
+authorize another mutation or prove current readiness.
 
 A successfully acknowledged predecessor shutdown is retained separately from
 process closure. Reconciliation observes that same predecessor without sending

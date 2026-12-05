@@ -139,6 +139,85 @@ func TestSupervisorUpgradeProjectionSeparatesHistoryFromReadiness(t *testing.T) 
 	}
 }
 
+type supervisorUpgradeAncillaryFailureCase struct {
+	name          string
+	reason        string
+	cause         error
+	invalidReport bool
+	wantReason    string
+	wantReport    bool
+	wantError     string
+}
+
+func TestSupervisorUpgradeAncillaryFailurePreservesValidatedOwnerReason(t *testing.T) {
+	const ownerReason = "predecessor_wait_pending"
+	const publicFailure = "supervisor upgrade could not be completed"
+	const observationFailure = publicFailure + ". Supervisor observation could not establish a safe recovery action."
+	privateCause := errors.New("PRIVATE-OWNER-PROJECTION-CANARY /private/owner-observation")
+	binding := task.SupervisorRef{ClientExecutable: "/private/pueue", DaemonExecutable: "/private/pueued", ConfigPath: "/private/state/.supervisor/pueue.yml", ConfigDigest: strings.Repeat("b", 64), ResolvedConfigSHA256: strings.Repeat("c", 64), Endpoint: "unix:/private/socket", ObservedVersion: "pueue 4.0.4", ExecutableIdentity: task.ExecutableIdentityInstalledPathV1}
+	operation := infrastructure.UpgradeOperationID("upgrade-v1:" + strings.Repeat("a", 32))
+	for _, fixture := range []supervisorUpgradeAncillaryFailureCase{
+		{"cancelled", ownerReason, context.Canceled, false, ownerReason, true, observationFailure},
+		{"deadline", ownerReason, context.DeadlineExceeded, false, ownerReason, true, observationFailure},
+		{"opaque private fault", ownerReason, privateCause, false, ownerReason, true, publicFailure},
+		{"empty reason fallback", "", context.Canceled, false, "observation_failed", true, observationFailure},
+		{"invalid report", ownerReason, context.Canceled, true, "observation_failed", false, observationFailure},
+		{"invalid reason", "/private/UNTRUSTED", context.Canceled, false, "observation_failed", false, observationFailure},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			assertSupervisorUpgradeAncillaryFailure(t, fixture, binding, operation)
+		})
+	}
+}
+
+func assertSupervisorUpgradeAncillaryFailure(t *testing.T, fixture supervisorUpgradeAncillaryFailureCase, binding task.SupervisorRef, operation infrastructure.UpgradeOperationID) {
+	t.Helper()
+	outcome := infrastructure.UpgradeOutcome{Condition: infrastructure.UpgradePending, Preflight: infrastructure.UpgradePreflight{State: infrastructure.UpgradePreflightPassed}, ReasonCode: fixture.reason, Report: infrastructure.UpgradeReport{OperationID: operation, Mode: infrastructure.UpgradeReactive, Phase: infrastructure.UpgradeAuthorized, Predecessor: binding}}
+	if fixture.invalidReport {
+		outcome.Report.OperationID = "invalid-operation"
+	}
+	if valid := outcome.Validate() == nil; valid != fixture.wantReport {
+		t.Fatalf("fixture validation=%t want %t", valid, fixture.wantReport)
+	}
+	result := finishSupervisorUpgrade(Arguments{}, newSupervisorCommandResponse("ensure-owner"), outcome, fixture.cause)
+	control := result.response.SupervisorControl
+	got := struct {
+		code                               int
+		state, reason, next, status, error string
+	}{result.code, control.State, control.ReasonCode, control.NextAction, result.response.Status, result.err.Error()}
+	want := struct {
+		code                               int
+		state, reason, next, status, error string
+	}{1, "unavailable", fixture.wantReason, "stop_and_report", "", fixture.wantError}
+	if got != want {
+		t.Errorf("failure projection=%+v want %+v", got, want)
+	}
+	var wantReport *SupervisorUpgradeResponse
+	if fixture.wantReport {
+		wantReport = &SupervisorUpgradeResponse{OperationID: string(operation), Mode: "reactive", Phase: "authorized"}
+	}
+	if !reflect.DeepEqual(control.Upgrade, wantReport) {
+		t.Errorf("upgrade report=%+v want %+v", control.Upgrade, wantReport)
+	}
+	if !errors.Is(result.err, fixture.cause) {
+		t.Fatal("public error lost the ancillary cause")
+	}
+	var output strings.Builder
+	if err := writeJSONResponse(&output, "supervisor", &result.response, result.err); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output.String(), "PRIVATE-OWNER-PROJECTION-CANARY") || strings.Contains(output.String(), "/private/") {
+		t.Fatalf("private failure escaped public output: %s", output.String())
+	}
+	var response Response
+	if err := json.Unmarshal([]byte(output.String()), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.SupervisorControl.ReasonCode != fixture.wantReason || response.Error != fixture.wantError {
+		t.Fatalf("serialized failure changed reason or message: %s", output.String())
+	}
+}
+
 func TestSupervisorUpgradePrepareProjectionKeepsExactOperation(t *testing.T) {
 	outcome := infrastructure.UpgradeOutcome{Condition: infrastructure.UpgradeOK, Preflight: infrastructure.UpgradePreflight{State: infrastructure.UpgradePreflightPassed}, Report: infrastructure.UpgradeReport{OperationID: infrastructure.UpgradeOperationID("upgrade-v1:" + strings.Repeat("a", 32)), Mode: infrastructure.UpgradeOperationRequired, Phase: infrastructure.UpgradeAwaitingInstallation, Predecessor: task.SupervisorRef{ClientExecutable: "/pueue", DaemonExecutable: "/pueued", ConfigPath: "/state/.supervisor/pueue.yml", ConfigDigest: strings.Repeat("b", 64), ResolvedConfigSHA256: strings.Repeat("c", 64), Endpoint: "unix:/socket", ObservedVersion: "pueue 4.0.4", ExecutableIdentity: task.ExecutableIdentityInstalledPathV1}}}
 	a := Arguments{SupervisorPrepareUpgrade: true, Root: "/state"}

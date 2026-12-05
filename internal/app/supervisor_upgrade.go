@@ -225,7 +225,9 @@ func finishSupervisorUpgrade(a Arguments, response Response, outcome infrastruct
 		control.MigrationPhase = string(report.Phase)
 	}
 	if err := errors.Join(cause, validationErr); err != nil {
-		return failedSupervisorCause(response, "supervisor upgrade could not be completed", err, 1)
+		result := failedSupervisorCause(response, "supervisor upgrade could not be completed", err, 1)
+		result.response.SupervisorControl.ReasonCode = supervisorUpgradeFailureReason(outcome.ReasonCode, validationErr, result.response.SupervisorControl.ReasonCode)
+		return result
 	}
 	if outcome == (infrastructure.UpgradeOutcome{}) {
 		return failedSupervisorCause(response, "supervisor upgrade returned no verified observation", task.ErrEvidenceFault, 1)
@@ -251,6 +253,13 @@ func finishSupervisorUpgrade(a Arguments, response Response, outcome infrastruct
 	case infrastructure.UpgradeOK:
 	}
 	return finishSuccessfulSupervisorUpgrade(a, response, outcome)
+}
+
+func supervisorUpgradeFailureReason(ownerReason string, validationErr error, fallback string) string {
+	if validationErr == nil && ownerReason != "" {
+		return ownerReason
+	}
+	return fallback
 }
 
 // Accepted-but-uncertain or exhausted native Starts have no replay authority.
