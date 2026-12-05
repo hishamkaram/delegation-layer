@@ -150,7 +150,9 @@ func TestModelsSupervisorRefusalExposesTypedFailure(t *testing.T) {
 				Code: "supervisor_upgrade_required", ReasonCode: "transition_pending", Stage: "prepare-provider", NextAction: "run_supervisor_migrate",
 				RecoveryCommand: "delegate supervisor migrate --root <same-state-root> --json",
 			},
-			wantError: "Delegate found supervisor state that requires safe migration before dispatch. A saved supervisor transition must finish before admission.",
+			wantError: "Delegate found supervisor state that requires safe migration before dispatch. A saved supervisor transition must finish before admission. " +
+				"Inspect delegate supervisor status --json with the same root arguments. " +
+				"If it reports an installation upgrade, keep its operation ID and follow that operation's reported guidance.",
 			forbidden: []string{modelsFailurePrivatePath},
 		},
 	})

@@ -12,6 +12,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/migration"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
 // PrivateSupervisorLogicalDrift reports whether the persisted private
@@ -256,16 +257,17 @@ func preparePublishedPrivate(ctx context.Context, stateRoot string, options Opti
 // and availability observation: the replayed publication, the published
 // binding, and whether every transition of that binding is complete.
 type publishedPrivateHead struct {
-	published task.SupervisorRef
-	found     bool
-	replayed  bool
-	complete  bool
+	published      task.SupervisorRef
+	found          bool
+	replayed       bool
+	complete       bool
+	upgradePending bool
 }
 
 func readPublishedPrivateHead(stateRoot string) (publishedPrivateHead, error) {
 	replayed, err := recoverPrivateIdentityPublication(stateRoot)
 	if err != nil {
-		return publishedPrivateHead{}, privatePublishedRecoveryError(err)
+		return publishedPrivateHead{upgradePending: isOnlyPrivateUpgradePending(err)}, privatePublishedRecoveryError(err)
 	}
 	published, found, err := loadPrivateSupervisorBinding(stateRoot)
 	if err != nil || !found {
@@ -273,7 +275,7 @@ func readPublishedPrivateHead(stateRoot string) (publishedPrivateHead, error) {
 	}
 	complete, err := PrivateSupervisorMigrationComplete(stateRoot, published)
 	if err != nil {
-		return publishedPrivateHead{}, privatePublishedRecoveryError(err)
+		return publishedPrivateHead{upgradePending: isOnlyPrivateUpgradePending(err)}, privatePublishedRecoveryError(err)
 	}
 	return publishedPrivateHead{published: published, found: true, replayed: replayed, complete: complete}, nil
 }
@@ -371,6 +373,12 @@ func settlePublishedPairAvailability(availability PublishedPairAvailability, clo
 	return 0, closeErr
 }
 
+func isOnlyPrivateUpgradePending(err error) bool {
+	return !taskdir.CleanupFault(err) && task.AllErrorCauses(err, func(leaf error) bool {
+		return matchesExactUpgradeCause(leaf, ErrPrivateUpgradePending)
+	})
+}
+
 // ObservePublishedPrivatePairWithLock observes the completed published pair
 // while the caller holds WithBootstrapLock. Completeness is decided before
 // presence: an incomplete generation, such as a launch witness that names a
@@ -381,6 +389,9 @@ func settlePublishedPairAvailability(availability PublishedPairAvailability, clo
 func ObservePublishedPrivatePairWithLock(ctx context.Context, stateRoot string, options Options) (PublishedPairAvailability, error) {
 	head, err := readPublishedPrivateHead(stateRoot)
 	if err != nil {
+		if head.upgradePending {
+			return 0, privateRecoveryFailure("transition_pending", err)
+		}
 		return 0, privateRecoveryFailure("state_unreadable", err)
 	}
 	restart, err := PrivatePairRestartPending(stateRoot)

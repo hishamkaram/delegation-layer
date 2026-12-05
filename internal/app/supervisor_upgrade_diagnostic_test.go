@@ -261,3 +261,22 @@ func TestSupervisorUpgradeDiagnosticUsesInstalledPairAfterOldRemoval(t *testing.
 		t.Fatal("diagnostic recreated predecessor daemon")
 	}
 }
+
+func TestSupervisorUpgradeStatusReportsBoundDiagnosticWithoutMutation(t *testing.T) {
+	fixture := newUnavailableUpgradeDiagnosticFixture(t, "absent")
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--root", fixture.root, "supervisor", "status", "--json"}, &stdout, &stderr, fixture.dependencies())
+	response := decodeHistoricalResponse(t, stdout.Bytes(), stderr.Bytes(), code)
+	assertUnavailableUpgradeDiagnostic(t, response.SupervisorControl)
+	upgrade := response.SupervisorControl.Upgrade
+	if code != 0 || response.RootID != fixture.store.RootID || upgrade.Diagnostic == nil {
+		t.Fatalf("status lost the bounded upgrade diagnostic: code=%d stdout=%s stderr=%s", code, &stdout, &stderr)
+	}
+	diagnostic := upgrade.Diagnostic
+	if diagnostic.Migration != "absent" || diagnostic.Target != "absent" || diagnostic.SelectedPair != "unselected" || diagnostic.PredecessorStart != "none" || diagnostic.ObservedAt == "" {
+		t.Fatalf("unexpected retained upgrade facts: %+v", diagnostic)
+	}
+	if strings.Contains(stdout.String(), fixture.root) || strings.Contains(stdout.String(), fixture.predecessor.ClientExecutable) {
+		t.Fatal("public upgrade diagnostic exposed private paths")
+	}
+}

@@ -58,6 +58,13 @@ Cloud `get_capabilities` is advisory and does not run a model probe. Explicit
 and `eof`; pagination completion differs from provider enumeration completeness.
 Neither a listed model nor successful discovery proves provider execution access.
 
+A failed catalog with `reason_code: native_command_failed` identifies an
+unsuccessful result from the provider's model-discovery command named by
+`source`. Preserve the outer Delegate exit separately. The public catalog does
+not establish the child's numeric exit, authentication failure or underlying
+cause. Report that limit instead of treating the empty catalog as model facts
+or silently changing provider/model.
+
 New cloud preparation uses a stable 32-character lowercase hex `request_id`
 and a typed device or restricted-scope selection from the
 [Gateway reference](gateway.md#device-access-and-native-reads). Preserve request/operation/task IDs
@@ -155,6 +162,14 @@ A `stop_and_report` ends that attempt; it does not prohibit bounded
 commands or use a direct integration. Other independent requests may proceed.
 With an explicit task ID, absence can race another creator; never retry an
 uncertain ID or poll an unknown/uncreated task.
+
+The manual-migration exception above concerns ordinary logical migration. If
+same-root status reports `supervisor_control.upgrade`, preserve that exact
+installation operation and follow the [upgrade workflow](delegate-upgrade.md).
+Manual `supervisor migrate` does not complete that retained installation OP.
+A later status or diagnostic does not clear an earlier `stop_and_report` or
+authorize another admission attempt. Keep the exception's exact creation
+predicate and same-session continuation requirements for ordinary migration.
 
 `resource_admission` is optional: `status` is `clear`, `pressure`, or
 `unknown`, and `warnings` contain bounded `code`, optional `metric`,
@@ -382,6 +397,17 @@ under the guise of diagnosis.
    the worker's underlying cause can still be unknown.
    Ask for a real decision, not permission to perform the bounded diagnosis
    already authorized here.
+
+For supervisor upgrade failures, preserve optional
+`supervisor_control.client_failures` entries individually. Their phase, step
+and cause describe local client observations, including independent cleanup
+faults; they do not name a server-side cause. `outcome_unknown: true` means a
+mutation write was attempted without a validated reply. It proves neither
+acceptance nor no effects. Retain any validated owner report and exact OP
+separately. Do one justified passive same-root diagnostic read when it can
+discriminate the current blocker, then report that evidence; do not replay the
+failed mutation to discover its result. Older builds may expose only the coarse
+`observation_failed` reason, which cannot identify the missing internal edge.
 
 A `continuation_unavailable` refusal may include a fixed, path-free
 `failure.reason_code` naming its failed predecessor check, such as

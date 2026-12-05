@@ -123,9 +123,13 @@ codex execpolicy check --rules /absolute/path/to/delegate.rules --resolve-host-e
   (`reply`, `steer`, `events`) or connector tools (`gateway`, `context`, `resolve`,
   `origin`). Global-flag-first forms also miss the prefix. If normal guidance
   requires one and native policy blocks it, stop and report the operator action.
-  For `supervisor_upgrade_required`, report `run_supervisor_migrate`; after the
-  user migrates outside the lead, the creation table's single exact retry still
-  applies. Do not broaden rules or change permissions automatically.
+  For the creation table's exact not-created logical-migration predicate,
+  report the returned `run_supervisor_migrate`; after the user migrates outside
+  the lead, the single exact retry still applies. If same-root status already
+  reports a retained installation upgrade, preserve its OP and follow the
+  [upgrade workflow](../references/delegate-upgrade.md) instead of manual
+  migration. Preserve a stop action. Do not broaden rules or change permissions
+  automatically.
 - Native environment filtering is unchanged. An environment-only worker login
   may be unavailable in the lead's shell. Diagnose the returned failure;
   do not inject credentials or change the native environment policy.

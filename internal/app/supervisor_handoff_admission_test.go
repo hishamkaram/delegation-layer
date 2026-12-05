@@ -1,16 +1,22 @@
 package app
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	supervisorcore "github.com/hishamkaram/delegation-layer/internal/supervisor"
 
+	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/inspection"
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
@@ -206,4 +212,79 @@ func assertAdmissionExternalHandoff(t *testing.T, store *taskdir.Store, legacy i
 	assertSupervisorProbeTestFile(t, externalLog, externalBefore)
 	requestPath := filepath.Join(store.Root, "inspection-group", "request.json")
 	assertSupervisorProbeTestFile(t, requestPath, requestBefore)
+}
+
+func TestAuthorizedUpgradeAdmissionDoesNotRecommendManualMigration(t *testing.T) {
+	store, deps, current, owner := newOwnedSupervisorProbeTestFixture(t)
+	deps = withSupervisorProbeRouting(t, deps, owner)
+	testsupport.WriteUpgradeDrain(t, store, current.Binding())
+	authorizeAdmissionTestUpgrade(t, store, owner, deps.SupervisorOptions)
+	journalPath := filepath.Join(store.Root, ".supervisor", "bootstrap.pending")
+	journal := readSupervisorProbeTestFile(t, journalPath)
+	t.Cleanup(func() {
+		assertSupervisorProbeTestFile(t, journalPath, journal)
+		assertAppInspectionNoOrdinaryTasks(t, store)
+	})
+
+	cwd := testsupport.CanonicalTempDir(t)
+	runner := filepath.Join(testsupport.CanonicalTempDir(t), "delegate-run")
+	writeRunnerFixture(t, runner, "runner")
+	deps.Catalog, deps.RunnerExecutable = modelsFailureCatalog(t, cwd, nil), runner
+	deps.PrepareCandidate = commonprovider.ReadyCandidate(func(req task.TaskRecord) (commonprovider.PreparedProfile, error) {
+		return appInspectionPreparedProfile(req, cwd, nil), nil
+	})
+	brief := filepath.Join(cwd, "brief.txt")
+	writeAppTestFile(t, brief, []byte("This task must not be admitted."))
+	for _, command := range []struct {
+		name     string
+		args     []string
+		wantExit int
+	}{
+		{name: "dispatch", wantExit: 2, args: []string{"dispatch", "--provider", config.ProviderFixture, "--cwd", cwd, "--brief", brief, "--permission", "read-only", "--budget", "1m", "--root", store.Root}},
+		{name: "models", wantExit: 1, args: modelsFixtureArgs(store.Root, cwd)},
+	} {
+		t.Run(command.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			var response Response
+			exit := Run(append(command.args, "--json"), &stdout, &stderr, deps)
+			if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
+				t.Fatalf("exit=%d stdout=%s stderr=%s: %v", exit, &stdout, &stderr, err)
+			}
+			t.Logf("exit=%d failure=%+v task_record=%q", exit, response.Failure, response.TaskRecord)
+			if exit != command.wantExit || response.Failure == nil || response.Failure.Code != "supervisor_setup_failed" || response.Failure.Stage != "start-supervisor" {
+				t.Fatalf("command did not reach supervisor admission: %s", &stdout)
+			}
+			if command.name == "dispatch" && response.TaskRecord != "not_created" {
+				t.Fatalf("upgrade refusal lost the dispatch creation outcome: %s", &stdout)
+			}
+			if response.Failure.NextAction != "stop_and_report" || response.Failure.RecoveryCommand != "" {
+				t.Fatalf("retained installation upgrade recommended recovery outside the operation: %s", &stdout)
+			}
+		})
+	}
+}
+
+func authorizeAdmissionTestUpgrade(t *testing.T, store *taskdir.Store, owner *componentSupervisorFixture, options pueue.Options) {
+	t.Helper()
+	pin, err := store.PinRootContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := pueue.UpgradeOperationID("upgrade-v1:" + strings.Repeat("9", 32))
+	err = pueue.WithBootstrapLockContext(t.Context(), store.Root, func(ctx context.Context) error {
+		authorizedOptions := componentPublicationOptions(t, store.Root, owner, options)
+		authorizedOptions.PrivateMigrationAuthorizer = authorizePrivateMigrationQueue
+		if _, advanceErr := pueue.AdvancePrivateUpgradeDrainWithLock(ctx, pin, op, authorizedOptions); advanceErr != nil {
+			return advanceErr
+		}
+		_, authorizeErr := pueue.AuthorizePrivateUpgradeCompletionWithLock(ctx, pin, op, authorizedOptions)
+		return authorizeErr
+	})
+	if err != nil {
+		t.Fatalf("authorize fixture upgrade: %v", err)
+	}
+	observation, found, err := pueue.ObservePrivateUpgrade(t.Context(), pin, op)
+	if err != nil || !found || observation.Phase != pueue.UpgradeAuthorized {
+		t.Fatalf("fixture upgrade was not authorized: found=%t observation=%+v err=%v", found, observation, err)
+	}
 }

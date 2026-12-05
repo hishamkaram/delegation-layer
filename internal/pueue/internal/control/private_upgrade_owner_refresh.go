@@ -25,28 +25,67 @@ func ObservePrivateUpgradeAcceptedStartWithLock(ctx context.Context, root taskdi
 	if operation != "" && !found {
 		return observed, false, ErrPrivateUpgradeNotRetained
 	}
+	migration, err := observePrivateUpgradeMigrationWithLock(ctx, root, observed, found)
+	return observed, migration.stage == PrivateUpgradeMigrationSuccessorStartAccepted, err
+}
+
+type privateUpgradeMigrationObservation struct {
+	predecessorShutdown *PrivateUpgradePredecessorShutdown
+	stage               PrivateUpgradeMigrationStage
+	fault               PrivateUpgradeDiagnosticFault
+	birth               bool
+}
+
+// This is the common canonical migration read for refresh eligibility and
+// status. The publication fence remains the only source of recorded completion.
+func observePrivateUpgradeMigrationWithLock(ctx context.Context, root taskdir.RootPin, observed PrivateUpgradeObservation, found bool) (privateUpgradeMigrationObservation, error) {
 	pending, present, err := loadPrivateMigrationRecord(filepath.Join(root.Root(), privateSupervisorDirectory))
 	if err != nil {
-		return observed, false, err
+		// The loader returns the bare binding sentinel for a readable
+		// record whose upgrade subjects disagree, and wraps read faults.
+		if matchesExactUpgradeCause(err, ErrBinding) {
+			return privateUpgradeMigrationObservation{fault: PrivateUpgradeTargetUnverified}, err
+		}
+		return privateUpgradeMigrationObservation{fault: PrivateUpgradeMigrationUnreadable}, err
 	}
 	if !found {
 		// A valid ordinary migration is outside the upgrade fact. The loader
 		// rejects an upgrade migration without its matching canonical drain.
-		return observed, false, nil
+		return privateUpgradeMigrationObservation{}, nil
 	}
 	if !present {
-		if observed.Phase == UpgradeMigrating {
-			return observed, false, requirePrivateUpgradeRecordedCompletion(ctx, root, observed.OperationID)
+		if observed.Phase != UpgradeMigrating {
+			return privateUpgradeMigrationObservation{stage: PrivateUpgradeMigrationAbsent}, nil
 		}
-		return observed, false, nil
+		if err = requirePrivateUpgradeRecordedCompletion(ctx, root, observed.OperationID); err != nil {
+			return privateUpgradeMigrationObservation{fault: PrivateUpgradeCompletionUnverified}, err
+		}
+		return privateUpgradeMigrationObservation{stage: PrivateUpgradeMigrationCompletionRecorded, birth: true}, nil
 	}
-	if err := validatePrivateUpgradeMigration(ctx, root, pending); err != nil {
-		return observed, false, err
+	if err = validatePrivateUpgradeMigration(ctx, root, pending); err != nil {
+		return privateUpgradeMigrationObservation{fault: PrivateUpgradeTargetUnverified}, err
 	}
-	if pending.UpgradeGeneration.Completed {
-		return observed, false, requirePrivateUpgradePublishedCompletion(root, pending)
+	generation := pending.UpgradeGeneration
+	if generation.Completed {
+		if err = requirePrivateUpgradePublishedCompletion(root, pending); err != nil {
+			return privateUpgradeMigrationObservation{fault: PrivateUpgradeCompletionUnverified}, err
+		}
+		return privateUpgradeMigrationObservation{stage: PrivateUpgradeMigrationCompletionRecorded, birth: generation.SuccessorPID > 0}, nil
 	}
-	return observed, pending.UpgradeGeneration.AcceptedStart, nil
+	observedMigration := privateUpgradeMigrationObservation{
+		stage: PrivateUpgradeMigrationTargetPrepared,
+		predecessorShutdown: &PrivateUpgradePredecessorShutdown{
+			Requested:    pending.LegacyShutdownRequested,
+			Dispatched:   pending.LegacyShutdownDispatched,
+			Acknowledged: pending.LegacyShutdownAcknowledged,
+			Stopped:      pending.LegacyStopped,
+		},
+	}
+	if generation.AcceptedStart {
+		observedMigration.stage = PrivateUpgradeMigrationSuccessorStartAccepted
+		observedMigration.birth = generation.SuccessorPID > 0
+	}
+	return observedMigration, nil
 }
 
 // Publication may commit history before removing migration and clearing Drain.

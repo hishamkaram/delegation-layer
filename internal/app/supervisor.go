@@ -58,6 +58,9 @@ func openPrivateMigrationStore(ctx context.Context, stateRoot string, store **ta
 }
 
 func supervisorCommand(a Arguments, deps Dependencies) (result commandResult) {
+	if a.SupervisorAction == "status" && a.SupervisorUpgradePredecessor != "" {
+		return supervisorUpgradePredecessor(context.Background(), a, deps)
+	}
 	if a.SupervisorAction == "restart" {
 		return supervisorRuntimeRestart(a, deps)
 	}

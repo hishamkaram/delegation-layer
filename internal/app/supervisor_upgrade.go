@@ -19,11 +19,20 @@ import (
 // SupervisorUpgradeResponse is bounded control metadata. The canonical journal
 // retains full predecessor/target bindings; public output never exposes them.
 type SupervisorUpgradeResponse struct {
-	OperationID       string   `json:"operation_id"`
-	Mode              string   `json:"mode"`
-	Phase             string   `json:"phase"`
-	Completed         bool     `json:"completed,omitempty"`
-	CompletionCommand []string `json:"completion_command,omitempty"`
+	PredecessorObservation *SupervisorUpgradePredecessorObservation `json:"predecessor_observation,omitempty"`
+	OperationID            string                                   `json:"operation_id"`
+	Mode                   string                                   `json:"mode"`
+	Phase                  string                                   `json:"phase"`
+	Completed              bool                                     `json:"completed,omitempty"`
+	CompletionCommand      []string                                 `json:"completion_command,omitempty"`
+	Diagnostic             *SupervisorUpgradeDiagnostic             `json:"diagnostic,omitempty"`
+}
+
+// SupervisorUpgradeDiagnostic is a dated journal observation, separate from
+// readiness and from any preceding maintenance failure.
+type SupervisorUpgradeDiagnostic struct {
+	pueue.PrivateUpgradeDiagnostic
+	ObservedAt string `json:"observed_at"`
 }
 
 func supervisorEnsureOwner(a Arguments, deps Dependencies) (result commandResult) {
@@ -32,6 +41,13 @@ func supervisorEnsureOwner(a Arguments, deps Dependencies) (result commandResult
 
 func supervisorEnsureOwnerContext(parent context.Context, a Arguments, deps Dependencies, expectedRoot string) (result commandResult) {
 	response := newSupervisorCommandResponse("ensure-owner")
+	precontact := true
+	// Pre-routing failures also describe only work attempted by this client.
+	defer func() {
+		if precontact {
+			attachSupervisorUpgradePrecontactFailure(&result)
+		}
+	}()
 	if parent == nil {
 		return failedSupervisorCause(response, "supervisor upgrade context is unavailable", os.ErrInvalid, 1)
 	}
@@ -51,9 +67,10 @@ func supervisorEnsureOwnerContext(parent context.Context, a Arguments, deps Depe
 		return failedSupervisorCause(response, "upgrade requires a valid existing root", err, 1)
 	}
 	if bootstrap {
+		precontact = false
 		return supervisorBootstrapOwner(ctx, a, deps)
 	}
-	defer func() { mergeCommandClose(&result, store.Close) }()
+	defer func() { finishSupervisorUpgradeStore(&result, precontact, store.Close) }()
 	response.RootID = store.RootID
 	if expectedRoot != "" {
 		observed, tokenErr := store.RootTokenContext(ctx)
@@ -61,6 +78,7 @@ func supervisorEnsureOwnerContext(parent context.Context, a Arguments, deps Depe
 			return failedSupervisorCause(response, "supervisor root identity changed", errors.Join(task.ErrIdentityMismatch, tokenErr), 1)
 		}
 	}
+	precontact = false
 	return supervisorEnsureOpened(ctx, a, deps, store)
 }
 
@@ -88,7 +106,7 @@ func supervisorEnsureRequestOpened(ctx context.Context, a Arguments, deps Depend
 	if request.Action == infrastructure.UpgradeComplete {
 		observed, done, observeErr := observeSupervisorUpgradeCompletion(ctx, store, request.OperationID)
 		if done || observeErr != nil {
-			return finishSupervisorUpgrade(a, response, observed, observeErr)
+			return finishSupervisorUpgrade(a, response, observed, infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientRecords, false, observeErr))
 		}
 	}
 	control := supervisor.ControlRuntime{Options: options, Lookup: deps.supervisorLookup(), Routing: deps.infrastructureRouting()}
@@ -127,7 +145,7 @@ func openSupervisorUpgradeStore(ctx context.Context, root string, deps Dependenc
 	}
 	fresh, err := supervisorBootstrapAbsent(root)
 	if err != nil || fresh {
-		return nil, fresh, errors.Join(err, store.Close())
+		return nil, fresh, errors.Join(infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientRecords, false, err), infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientCleanup, false, store.Close()))
 	}
 	return store, false, nil
 }
@@ -158,12 +176,13 @@ func supervisorMaintenanceClient(ctx context.Context, store *taskdir.Store, bind
 	return client, err
 }
 
-func supervisorUpgradeStatus(ctx context.Context, store *taskdir.Store, deps Dependencies, options pueue.Options, response Response, observed pueue.PrivateUpgradeObservation) commandResult {
+func supervisorUpgradeStatus(ctx context.Context, store *taskdir.Store, deps Dependencies, options pueue.Options, response Response, observed pueue.PrivateUpgradeObservation) (result commandResult) {
 	control := response.SupervisorControl
 	control.State = "blocked"
 	control.MigrationPhase = string(observed.Phase)
 	control.Upgrade = &SupervisorUpgradeResponse{OperationID: string(observed.OperationID), Mode: string(observed.Mode), Phase: string(observed.Phase)}
 	control.NextAction = "run_supervisor_ensure_owner"
+	defer func() { attachRetainedUpgradeDiagnostic(ctx, store, observed, &result) }()
 	control.ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	if observed.Phase == pueue.UpgradeAwaitingInstallation {
 		control.NextAction = "install_then_complete_upgrade"
@@ -179,6 +198,29 @@ func supervisorUpgradeStatus(ctx context.Context, store *taskdir.Store, deps Dep
 	}
 	applyMaintenanceGuidance(control)
 	return commandResult{response: response}
+}
+
+func attachRetainedUpgradeDiagnostic(ctx context.Context, store *taskdir.Store, expected pueue.PrivateUpgradeObservation, result *commandResult) {
+	control := result.response.SupervisorControl
+	if control.Upgrade == nil {
+		return
+	}
+	diagnosticContext, cancel := context.WithTimeout(ctx, pueue.DefaultObservationTimeout)
+	defer cancel()
+	facts := pueue.PrivateUpgradeDiagnostic{
+		Migration: "unknown", Target: "unknown", SelectedPair: "unknown",
+		PredecessorStart: "unknown", SuccessorStart: "unknown", Fault: "root_unverified",
+	}
+	pin, err := store.PinRootContext(diagnosticContext)
+	if err == nil {
+		facts, err = pueue.ReadPrivateUpgradeDiagnostic(diagnosticContext, pin, expected)
+	}
+	control.Upgrade.Diagnostic = &SupervisorUpgradeDiagnostic{PrivateUpgradeDiagnostic: facts, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if err != nil {
+		result.code = 1
+		result.err = publicSupervisorError("retained supervisor upgrade diagnostic could not be completed", errors.Join(result.err, err))
+		control.NextAction = "stop_and_report"
+	}
 }
 
 func supervisorBootstrapAbsent(root string) (bool, error) {
@@ -212,6 +254,7 @@ func observeSupervisorUpgradeCompletion(ctx context.Context, store *taskdir.Stor
 
 func finishSupervisorUpgrade(a Arguments, response Response, outcome infrastructure.UpgradeOutcome, cause error) commandResult {
 	control := response.SupervisorControl
+	control.ClientFailures = supervisorUpgradeClientFailures(cause)
 	control.ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	control.NextAction = "stop_and_report"
 	validationErr := outcome.Validate()
@@ -316,4 +359,15 @@ func supervisorUpgradeCompletionCommand(a Arguments, operation string) []string 
 		argv = append(argv, "--root", a.Root)
 	}
 	return append(argv, "supervisor", "ensure-owner", "--complete-upgrade", operation, "--refresh-owner", "--json")
+}
+
+func finishSupervisorUpgradeStore(result *commandResult, precontact bool, closeStore func() error) {
+	if precontact {
+		attachSupervisorUpgradePrecontactFailure(result)
+	}
+	cleanupErr := infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientCleanup, false, closeStore())
+	mergeCommandClose(result, func() error { return cleanupErr })
+	if cleanupErr != nil && result.response.SupervisorControl != nil {
+		appendSupervisorUpgradeClientFailures(result.response.SupervisorControl, cleanupErr)
+	}
 }

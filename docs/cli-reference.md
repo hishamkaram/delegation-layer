@@ -400,6 +400,116 @@ and any validated upgrade report alongside the redacted client error.
 The failed command still reports `stop_and_report`; retained progress does not
 authorize another mutation or prove current readiness.
 
+Local upgrade failures can also include
+`supervisor_control.client_failures`. Each entry records the local `phase`
+(`prepare`, `handshake` or `mutation`), the executed `step`, a bounded `cause`
+and `outcome_unknown`. Steps identify preparation, routing validation,
+installation selection, launch-context capture/staging, records, local client
+identity, dial, peer authentication, endpoint validation, request write,
+reply read, reply validation or cleanup. Causes are `deadline`, `canceled`, `identity`,
+`protocol`, `transport` or `operational`, derived from retained error types.
+Filesystem errors such as a missing executable stay operational; a network
+operation failure is transport. They do not expose raw errors or identify a
+resident's execution stage.
+Independent cleanup failures remain separate entries.
+
+`outcome_unknown: true` means a mutation transport write was attempted without
+a fully verified reply. It does not prove execution or failure at the owner;
+preserve the same operation and do not replay the request. A validated owner
+reply remains authoritative even if independent client cleanup fails. These
+details supplement the existing reason, exit and next action; they never grant
+a retry or owner replacement.
+
+For a retained operation, `supervisor status --json` also includes a dated
+`supervisor_control.upgrade.diagnostic`. This reads the exact root and operation
+under the existing bootstrap lock. Its `migration` field distinguishes `absent`,
+`target_prepared`, `successor_start_accepted` and `completion_recorded`. The
+derived `target_prepared` stage includes every predecessor-shutdown substep
+before successor Start acceptance; it is not the private journal's narrower
+prepared phase. `target:
+"validated"` means the canonical migration records match that operation; it is
+not a live process observation. `selected_pair` distinguishes `unselected`,
+`recorded_present` and `recorded_missing` using the recorded executable paths'
+metadata, without executing or hashing them.
+
+`predecessor_start` and `successor_start` distinguish `none`, `accepted` and
+`birth_recorded`. These describe retained receipts, not current process liveness
+or Wait closure; `none` is not proof that no process ever started. An accepted
+Start without a recorded birth never authorizes another launch. A diagnostic
+that cannot validate its facts reports `unknown` with a bounded `fault`; status
+retains the operation and reports an error with `stop_and_report`. Its
+`observed_at` dates this read separately from earlier maintenance failures.
+Recorded completion remains history, not current readiness or an explanation
+of a prior timeout. The diagnostic does not change the retained operation or
+authorize recovery.
+
+When a pending migration record is validated, `predecessor_shutdown` reports
+the recorded `requested`, `dispatched`, `acknowledged` and `stopped` Boolean
+values. All four keys are present even when false. Acknowledgement means clean
+shutdown-command completion, not closure; stopped records historical closure,
+not current process or Wait state. These are non-monotone receipt snapshots,
+not a linear state machine. Already-unavailable predecessors can close without
+shutdown dispatch. Missing, invalid, faulted and completion-history-only reads
+omit the object rather than inventing false values. No combination grants
+another shutdown, launch or helper refresh.
+
+`fault: "lease_unavailable"` means the diagnostic's existing bootstrap lease
+could not complete. Concurrent maintenance can cause this, but the code alone
+does not identify contention or prove unreadable records. Preserve the error
+and retained operation; an observation timeout does not establish task closure.
+
+For a narrower current predecessor observation, supported builds provide:
+
+```sh
+delegate supervisor status --upgrade-predecessor OP --json
+```
+
+Use the exact retained OP and the same root. This option is restricted to
+`supervisor status` and cannot combine with `--runtime-restart`. It requires a
+current `migrating` operation with validated `target_prepared` records, a present
+recorded pair, no predecessor or successor Start receipts, and all four
+shutdown receipts explicitly false. Other states are refused without fallback.
+It uses existing metadata and bootstrap exclusion, opens the recorded
+predecessor through Core's alias-aware constructor, reads its queue and assesses
+canonical maintenance evidence. A validated predecessor alias preserves the
+original config when target preparation rewrites the primary callback. The read
+can run bounded client `--version` and status commands; it never starts a daemon,
+repairs config, recovers or shuts down anything.
+
+Read `supervisor_control.upgrade.predecessor_observation` separately from
+readiness. Its dated `stage` is `precondition`, `predecessor_probe`,
+`queue_snapshot`, `maintenance_assessment` or `completed`; `state` is
+`observed`, `blocked` or `failed`. Optional `cause` distinguishes
+`deadline_exceeded`, `cancelled`, `predecessor_unavailable`,
+`operational_fault` and `subject_changed`. The probe itself combines endpoint
+and queue checks; the stage alone does not identify a finer internal edge.
+
+An optional `transport_source` reports the constructor branch for this current
+read: `recorded_primary` or `validated_predecessor_alias`. It does not establish
+config equality, a live endpoint or Wait custody. A ready endpoint is followed
+by a fresh queue snapshot, including canonical binding validation. The observer
+uses Core's constructor rather than the generic maintenance probe's primary
+config comparison; an expected callback rewrite alone does not reject the alias
+route or authorize primary restoration.
+
+A clean unavailable endpoint can include `probe_reason: "endpoint_absent"` or
+`"endpoint_refused"`, from that same observation. Neither establishes process
+absence or closure. Operational faults and failed root/OP/subject attribution,
+cancellation, deadline or cleanup omit source and clean reason. Read both with
+the outer cause and `stop_and_report`; no value grants a Start, selection change,
+record repair or completion retry.
+
+`completed` is published only after exact-subject revalidation and client,
+lease and store cleanup. A safely attributed `maintenance_assessment` can
+report a canonical blocker, including failed or unknown evidence. Subject drift or cleanup faults
+invalidate that assessment. One finite observation deadline bounds the read;
+cleanup remains owned through closure. Even `completed` / `observed` proves
+only this current prefix. It does not cover terminal-evidence preparation,
+normal Store filesystem-support probes, target reopening, recovery-binding
+writes, process capture, Wait custody, historical failure cause or provider
+readiness. The command keeps `stop_and_report`; it never authorizes completion
+or another mutation.
+
 A successfully acknowledged predecessor shutdown is retained separately from
 process closure. Reconciliation observes that same predecessor without sending
 shutdown again just because its endpoint still responds. Successor launch still

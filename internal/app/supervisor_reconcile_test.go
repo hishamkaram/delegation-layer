@@ -71,6 +71,38 @@ func TestSupervisorFailureReasonsPreserveCausesAndRedactPaths(t *testing.T) {
 	}
 }
 
+func TestSupervisorMigrationRefusalGuidesSameRootStatusOnlyForPendingTransition(t *testing.T) {
+	const inspect = "delegate supervisor status --json"
+	const sensitive = "/private/user/config"
+	cause := errors.Join(pueue.ErrBinding, errors.New(sensitive))
+	for _, test := range []struct {
+		reason       string
+		wantGuidance bool
+	}{
+		{reason: "transition_pending", wantGuidance: true},
+		{reason: "state_unreadable"},
+	} {
+		t.Run(test.reason, func(t *testing.T) {
+			failure := &pueue.PrivateRecoveryError{ReasonCode: test.reason, Err: cause}
+			result := supervisorMigrationFailure(newSupervisorCommandResponse("migrate"), failure)
+			control := result.response.SupervisorControl
+			if result.code != 1 || control.ReasonCode != test.reason || control.NextAction != "stop_and_report" || control.Upgrade != nil {
+				t.Fatalf("migration refusal changed action or invented an operation: code=%d control=%+v", result.code, control)
+			}
+			if !errors.Is(result.err, failure) || strings.Contains(result.err.Error(), sensitive) {
+				t.Fatalf("migration refusal lost its cause or revealed a private path: %v", result.err)
+			}
+			message := result.err.Error()
+			if strings.Contains(message, inspect) != test.wantGuidance ||
+				strings.Contains(message, "same root arguments") != test.wantGuidance ||
+				strings.Contains(message, "If it reports an installation upgrade") != test.wantGuidance ||
+				strings.Contains(message, "keep its operation ID") != test.wantGuidance {
+				t.Fatalf("migration refusal guidance = %q, want pending inspection guidance = %t", message, test.wantGuidance)
+			}
+		})
+	}
+}
+
 func TestHealthyPublishedPairIgnoresUnusedRetainedInventory(t *testing.T) {
 	store, deps, current := newSupervisorProbeTestFixture(t)
 	if err := os.WriteFile(filepath.Join(store.Root, ".supervisor", "pueue-pair.json"), []byte("retired inventory"), 0o600); err != nil {

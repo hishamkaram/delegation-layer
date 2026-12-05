@@ -62,7 +62,9 @@ func supervisorFailureDetail(reason string) string {
 	case "identity_conflict":
 		return "Saved supervisor identities conflict; state was preserved."
 	case "transition_pending":
-		return "A saved supervisor transition must finish before admission."
+		return "A saved supervisor transition must finish before admission. " +
+			"Inspect delegate supervisor status --json with the same root arguments. " +
+			"If it reports an installation upgrade, keep its operation ID and follow that operation's reported guidance."
 	case "published_pair_unavailable_live":
 		return "The published executables are unavailable while their daemon is live; run supervisor migrate with the same root."
 	case "predecessor_pair_unavailable":

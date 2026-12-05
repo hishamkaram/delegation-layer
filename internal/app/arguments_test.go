@@ -234,3 +234,24 @@ func TestRecheckArgumentsRequireOneTaskIDAndAllowJSONPlacement(t *testing.T) {
 		}
 	}
 }
+
+func TestSupervisorUpgradePredecessorArguments(t *testing.T) {
+	op := "upgrade-v1:" + strings.Repeat("a", 32)
+	a, err := ParseArguments([]string{"supervisor", "status", "--upgrade-predecessor", op, "--json"})
+	if err != nil || a.SupervisorUpgradePredecessor != op || !a.supervisorUpgradePredecessorSet || !a.JSON {
+		t.Fatalf("exact predecessor selection changed: %+v err=%v", a, err)
+	}
+	for _, argv := range [][]string{
+		{"supervisor", "status", "--upgrade-predecessor="},
+		{"supervisor", "status", "--upgrade-predecessor", "bad"},
+		{"supervisor", "status", "--upgrade-predecessor", strings.ToUpper(op)},
+		{"supervisor", "status", "--upgrade-predecessor", op, "--runtime-restart"},
+		{"supervisor", "status", "--upgrade-predecessor", op, "--runtime-restart=false"},
+		{"supervisor", "migrate", "--upgrade-predecessor", op},
+		{"supervisor", "ensure-owner", "--upgrade-predecessor", op},
+	} {
+		if _, err := ParseArguments(argv); err == nil {
+			t.Errorf("invalid predecessor request accepted: %v", argv)
+		}
+	}
+}

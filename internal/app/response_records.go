@@ -167,6 +167,7 @@ type SupervisorResponse = tasklifecycle.SupervisorObservation
 // SupervisorControlResponse describes Delegate-owned supervisor recovery
 // without exposing executable paths, socket paths, or process diagnostics.
 type SupervisorControlResponse struct {
+	ClientFailures       []SupervisorUpgradeClientFailure  `json:"client_failures,omitempty"`
 	InstallationBinding  *installation.BindingObservation  `json:"installation_binding,omitempty"`
 	MigrationReadiness   string                            `json:"migration_readiness,omitempty"`
 	FirstBlocker         *supervisor.MaintenanceBlocker    `json:"first_blocker,omitempty"`

@@ -22,6 +22,13 @@ const UpgradeOwnerRefreshSuccessorStartAccepted = "owner_refresh_successor_start
 // Any helper replacement precedes v5 contact and requires positive legacy
 // authentication; an EOF or timeout from v5 never grants fallback authority.
 func (r Routing) UpgradeOwn(ctx context.Context, target *taskdir.Store, selected infrastructure.LaunchContext, request infrastructure.UpgradeRequest, refresh bool) (outcome infrastructure.UpgradeOutcome, resultErr error) {
+	step := infrastructure.UpgradeClientRecords
+	preparing := true
+	defer func() {
+		if preparing {
+			resultErr = infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, step, false, resultErr)
+		}
+	}()
 	if err := r.validateUpgradeInvocation(ctx, target); err != nil {
 		return outcome, err
 	}
@@ -45,7 +52,12 @@ func (r Routing) UpgradeOwn(ctx context.Context, target *taskdir.Store, selected
 		return outcome, err
 	}
 	resources := &infrastructureRoutingResources{target: target}
-	defer func() { resultErr = resources.finishPreparation(resultErr, selection.probeErr) }()
+	defer func() {
+		if preparing {
+			resultErr = infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, step, false, resultErr)
+		}
+		resultErr = resources.finishUpgradePreparation(resultErr, selection.probeErr)
+	}()
 	resources.reader, err = taskdir.OpenReadOnlyStoreContext(ctx, target.Root, predicate.Default())
 	if err != nil {
 		return outcome, err
@@ -53,17 +65,20 @@ func (r Routing) UpgradeOwn(ctx context.Context, target *taskdir.Store, selected
 	if err = requireInfrastructureRoutingPin(ctx, resources.reader, pin); err != nil {
 		return outcome, err
 	}
+	step = infrastructure.UpgradeClientOwnerProbe
 	owner, refresh, err := observeUpgradeOwner(ctx, resources.reader, currentRunner, refresh)
 	selection.owner, selection.probeErr = owner.owner, owner.probeErr
 	if err != nil {
 		return outcome, err
 	}
+	step = infrastructure.UpgradeClientContextStage
 	selection.reference, err = infrastructure.StageLaunchContext(ctx, target, selected)
 	if err != nil {
 		return outcome, err
 	}
 	request.Context = selection.reference
 	contact := infrastructurePreparationContact{routing: r, resources: resources, selection: selection}
+	preparing = false
 	return contact.requestUpgrade(ctx, pin, request, refresh)
 }
 
@@ -80,11 +95,11 @@ func (c infrastructurePreparationContact) requestUpgrade(ctx context.Context, pi
 		}
 		observed, terminal, releaseErr := releaseUpgradeOwnerRefreshServing(ctx, c.resources.reader, pin, operation, owner)
 		if terminal {
-			return upgradeOutcome(observed, releaseErr)
+			return upgradeOutcome(observed, infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientServingRelease, false, releaseErr))
 		}
 		if releaseErr != nil {
 			outcome := infrastructure.UpgradeOutcome{Condition: infrastructure.UpgradeBusy, Preflight: infrastructure.UpgradePreflight{State: infrastructure.UpgradePreflightPending}, ReasonCode: "owner_refresh_busy"}
-			return normalizeUpgradeContact(outcome, releaseErr)
+			return normalizeUpgradeContact(outcome, infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientServingRelease, false, releaseErr))
 		}
 		owner = infrastructure.StartupReference{}
 	}
@@ -93,11 +108,11 @@ func (c infrastructurePreparationContact) requestUpgrade(ctx context.Context, pi
 		var err error
 		established, err = c.EstablishReplacement(ctx)
 		if err != nil {
-			return infrastructure.UpgradeOutcome{}, err
+			return infrastructure.UpgradeOutcome{}, infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientEstablishment, false, err)
 		}
 	}
 	if err := established.Validate(); err != nil {
-		return infrastructure.UpgradeOutcome{}, err
+		return infrastructure.UpgradeOutcome{}, infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientEstablishment, false, err)
 	}
 	if request.Action == infrastructure.UpgradeStatus {
 		preflight, err := infrastructure.ProbeBoundUpgrade(ctx, c.resources.reader, established.Owner)
@@ -215,4 +230,14 @@ func releaseUpgradeServing(ctx context.Context, reader *taskdir.ReadOnlyStore, o
 		return infrastructure.ErrOwnerBusy
 	}
 	return nil
+}
+
+// Upgrade cleanup adds observations while retaining the existing resource owner.
+func (r *infrastructureRoutingResources) finishUpgradePreparation(cause, probeErr error) error {
+	cleanupErr := infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientCleanup, false, r.finish(nil))
+	result := errors.Join(cause, cleanupErr)
+	if result != nil && probeErr != nil {
+		return &infrastructureRoutingProbeError{probe: probeErr, cause: result}
+	}
+	return result
 }
