@@ -8,6 +8,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/supervisor"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
+	"github.com/hishamkaram/delegation-layer/internal/taskread"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -45,55 +46,58 @@ type ControlFactResponse struct {
 type SavedResult = resultread.Saved
 
 type Response struct {
-	Saved                  *SavedResult                   `json:"saved,omitempty"`
-	ControlFact            *ControlFactResponse           `json:"control_fact,omitempty"`
-	ResultRange            *resultread.Range              `json:"result_range,omitempty"`
-	Settlement             *SettlementResponse            `json:"settlement,omitempty"`
-	ExecutionAssurance     *ExecutionAssuranceObservation `json:"execution_assurance,omitempty"`
-	Connector              *ConnectorResponse             `json:"connector,omitempty"`
-	LastProviderOutputAt   string                         `json:"last_provider_output_at,omitempty"`
-	ProviderOutputActivity *taskdir.OutputActivity        `json:"provider_output_activity,omitempty"`
-	Wait                   *WaitResponse                  `json:"wait,omitempty"`
-	ScheduleHealth         *schedulercontract.Health      `json:"schedule_health,omitempty"`
-	SchedulePolicy         *schedulercontract.QuotaPolicy `json:"schedule_policy,omitempty"`
-	Interaction            *task.InteractionState         `json:"interaction,omitempty"`
-	Delivery               *task.InteractionDelivery      `json:"delivery,omitempty"`
-	Events                 []task.InteractionEvent        `json:"events,omitempty"`
-	Cursor                 *uint64                        `json:"cursor,omitempty"`
-	SchemaVersion          int                            `json:"schema_version"`
-	Command                string                         `json:"command"`
-	RootID                 string                         `json:"root_id,omitempty"`
-	TaskID                 string                         `json:"task_id,omitempty"`
-	TaskRecord             string                         `json:"task_record,omitempty"`
-	Team                   *task.TeamContext              `json:"team,omitempty"`
-	ParentTaskID           string                         `json:"parent_task_id,omitempty"`
-	Status                 string                         `json:"status,omitempty"`
-	Admission              string                         `json:"admission"`
-	Liveness               string                         `json:"liveness"`
-	Publication            string                         `json:"publication"`
-	Outcome                *task.OutcomeRecord            `json:"outcome,omitempty"`
-	Payload                *task.PayloadDescriptor        `json:"payload,omitempty"`
-	Raw                    []taskdir.LogDescriptor        `json:"raw,omitempty"`
-	EvidenceSHA256         string                         `json:"evidence_sha256,omitempty"`
-	Supervisor             *SupervisorResponse            `json:"supervisor,omitempty"`
-	SupervisorControl      *SupervisorControlResponse     `json:"supervisor_control,omitempty"`
-	SupervisorOwner        *SupervisorOwnerResponse       `json:"supervisor_owner,omitempty"`
-	Stops                  []StopResponse                 `json:"stops,omitempty"`
-	Stop                   *StopResponse                  `json:"stop,omitempty"`
-	Pending                *PendingResponse               `json:"pending,omitempty"`
-	Capability             *CapabilityReport              `json:"capability,omitempty"`
-	Continuation           *ContinuationResponse          `json:"continuation,omitempty"`
-	Failure                *DispatchFailureResponse       `json:"failure,omitempty"`
-	ResourceAdmission      *ResourceAdmissionResponse     `json:"resource_admission,omitempty"`
-	Diagnostics            []task.OutputDiagnostic        `json:"diagnostics,omitempty"`
-	Recheck                *RecheckResponse               `json:"recheck,omitempty"`
-	Error                  string                         `json:"error,omitempty"`
-	ErrorTruncated         bool                           `json:"error_truncated,omitempty"`
-	Workspace              *WorkspaceResponse             `json:"workspace,omitempty"`
-	Workspaces             []WorkspaceResponse            `json:"workspaces,omitempty"`
-	WorkspaceCursor        string                         `json:"workspace_cursor,omitempty"`
-	WorkspaceSupport       *WorkspaceSupportReport        `json:"workspace_support,omitempty"`
-	Checkpoint             *CheckpointResponse            `json:"checkpoint,omitempty"`
+	TaskObservation        *tasklifecycle.CurrentTaskObservation `json:"task_observation,omitempty"`
+	TaskRead               *taskread.Response                    `json:"task_read,omitempty"`
+	NativeRead             *NativeReadResponse                   `json:"native_read,omitempty"`
+	Saved                  *SavedResult                          `json:"saved,omitempty"`
+	ControlFact            *ControlFactResponse                  `json:"control_fact,omitempty"`
+	ResultRange            *resultread.Range                     `json:"result_range,omitempty"`
+	Settlement             *SettlementResponse                   `json:"settlement,omitempty"`
+	ExecutionAssurance     *ExecutionAssuranceObservation        `json:"execution_assurance,omitempty"`
+	Connector              *ConnectorResponse                    `json:"connector,omitempty"`
+	LastProviderOutputAt   string                                `json:"last_provider_output_at,omitempty"`
+	ProviderOutputActivity *taskdir.OutputActivity               `json:"provider_output_activity,omitempty"`
+	Wait                   *WaitResponse                         `json:"wait,omitempty"`
+	ScheduleHealth         *schedulercontract.Health             `json:"schedule_health,omitempty"`
+	SchedulePolicy         *schedulercontract.QuotaPolicy        `json:"schedule_policy,omitempty"`
+	Interaction            *task.InteractionState                `json:"interaction,omitempty"`
+	Delivery               *task.InteractionDelivery             `json:"delivery,omitempty"`
+	Events                 []task.InteractionEvent               `json:"events,omitempty"`
+	Cursor                 *uint64                               `json:"cursor,omitempty"`
+	SchemaVersion          int                                   `json:"schema_version"`
+	Command                string                                `json:"command"`
+	RootID                 string                                `json:"root_id,omitempty"`
+	TaskID                 string                                `json:"task_id,omitempty"`
+	TaskRecord             string                                `json:"task_record,omitempty"`
+	Team                   *task.TeamContext                     `json:"team,omitempty"`
+	ParentTaskID           string                                `json:"parent_task_id,omitempty"`
+	Status                 string                                `json:"status,omitempty"`
+	Admission              string                                `json:"admission"`
+	Liveness               string                                `json:"liveness"`
+	Publication            string                                `json:"publication"`
+	Outcome                *task.OutcomeRecord                   `json:"outcome,omitempty"`
+	Payload                *task.PayloadDescriptor               `json:"payload,omitempty"`
+	Raw                    []taskdir.LogDescriptor               `json:"raw,omitempty"`
+	EvidenceSHA256         string                                `json:"evidence_sha256,omitempty"`
+	Supervisor             *SupervisorResponse                   `json:"supervisor,omitempty"`
+	SupervisorControl      *SupervisorControlResponse            `json:"supervisor_control,omitempty"`
+	SupervisorOwner        *SupervisorOwnerResponse              `json:"supervisor_owner,omitempty"`
+	Stops                  []StopResponse                        `json:"stops,omitempty"`
+	Stop                   *StopResponse                         `json:"stop,omitempty"`
+	Pending                *PendingResponse                      `json:"pending,omitempty"`
+	Capability             *CapabilityReport                     `json:"capability,omitempty"`
+	Continuation           *ContinuationResponse                 `json:"continuation,omitempty"`
+	Failure                *DispatchFailureResponse              `json:"failure,omitempty"`
+	ResourceAdmission      *ResourceAdmissionResponse            `json:"resource_admission,omitempty"`
+	Diagnostics            []task.OutputDiagnostic               `json:"diagnostics,omitempty"`
+	Recheck                *RecheckResponse                      `json:"recheck,omitempty"`
+	Error                  string                                `json:"error,omitempty"`
+	ErrorTruncated         bool                                  `json:"error_truncated,omitempty"`
+	Workspace              *WorkspaceResponse                    `json:"workspace,omitempty"`
+	Workspaces             []WorkspaceResponse                   `json:"workspaces,omitempty"`
+	WorkspaceCursor        string                                `json:"workspace_cursor,omitempty"`
+	WorkspaceSupport       *WorkspaceSupportReport               `json:"workspace_support,omitempty"`
+	Checkpoint             *CheckpointResponse                   `json:"checkpoint,omitempty"`
 	// Checkpoints is set only by a successful list. The pointer keeps an
 	// empty page as [] there while every other command omits the field.
 	Checkpoints        *[]workspacescore.CheckpointDescription `json:"checkpoints,omitempty"`
@@ -163,6 +167,7 @@ type SupervisorResponse = tasklifecycle.SupervisorObservation
 // SupervisorControlResponse describes Delegate-owned supervisor recovery
 // without exposing executable paths, socket paths, or process diagnostics.
 type SupervisorControlResponse struct {
+	ClientFailures       []SupervisorUpgradeClientFailure  `json:"client_failures,omitempty"`
 	InstallationBinding  *installation.BindingObservation  `json:"installation_binding,omitempty"`
 	MigrationReadiness   string                            `json:"migration_readiness,omitempty"`
 	FirstBlocker         *supervisor.MaintenanceBlocker    `json:"first_blocker,omitempty"`

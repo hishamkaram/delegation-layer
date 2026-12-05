@@ -254,7 +254,9 @@ func connectorCommandContext(ctx context.Context, a Arguments, deps Dependencies
 func connectorContextInspection(ctx context.Context, a Arguments, reader *taskdir.ReadOnlyStore, response Response) commandResult {
 	var observation taskdir.ConnectorContextObservation
 	var err error
-	if workspace := connectorWorkspace(a.Connector); workspace != nil {
+	if a.NativeAccess.DevicePath {
+		observation, err = reader.InspectDevicePathConnectorContext(ctx, a.Cwd)
+	} else if workspace := connectorWorkspace(a.Connector); workspace != nil {
 		observation, err = reader.InspectWorkspaceConnectorContext(ctx, workspace)
 	} else {
 		observation, err = reader.InspectConnectorContext(ctx, a.Cwd)
@@ -320,9 +322,14 @@ func connectorPassiveTaskContext(ctx context.Context, a Arguments, deps Dependen
 		result, err = resolveConnectorReaderContext(ctx, a, reader, response)
 		if err != nil {
 			result = connectorFailure(result.response, err)
+		} else if a.Connector.ObserveOnly || a.Command == "events" || a.Command == "logs" {
+			result = connectorObservedTaskContext(ctx, a, deps, reader, result.response)
 		}
 	}
-	mergeConnectorClose(&result, func() error { return guard.Validate(ctx) })
+	if validationErr := guard.Validate(ctx); validationErr != nil {
+		clearNativeReadPayload(&result.response)
+		mergeConnectorClose(&result, func() error { return validationErr })
+	}
 	return result
 }
 
@@ -396,6 +403,7 @@ func connectorTaskSelection(a Arguments) taskdir.ConnectorTaskSelection {
 		RootToken: a.Connector.ExpectedRoot, ProjectToken: a.Connector.ExpectedProject,
 		ProjectSHA256: a.Connector.ExpectedProjectSHA256, SpecSHA256: a.Connector.ExpectedSpecSHA256,
 		Origin: a.Connector.origin, WorkspaceConstraint: connectorWorkspace(a.Connector),
+		DevicePath: connectorDevicePath(a),
 	}
 }
 
@@ -414,7 +422,7 @@ func connectorMutationContext(ctx context.Context, a Arguments, deps Dependencie
 	}
 	response.Connector.Features = features
 	if a.Command == "context" {
-		if err = store.EnableWorkspaceConnectorContext(ctx, a.Connector.OfflineCutoverConfirmed, a.Connector.WorkspaceConstrained); err != nil {
+		if err = store.EnableWorkspaceConnectorContext(ctx, a.Connector.OfflineCutoverConfirmed, a.Connector.WorkspaceConstrained, a.NativeAccess.DevicePathEnabled); err != nil {
 			return connectorFailure(response, err)
 		}
 		token, tokenErr := store.RootTokenContext(ctx)
@@ -456,7 +464,7 @@ func connectorMutationContext(ctx context.Context, a Arguments, deps Dependencie
 }
 
 func connectorResumeGuardedContext(ctx context.Context, a Arguments, deps Dependencies, store *taskdir.Store, response Response) (result commandResult) {
-	guard, err := store.RetainWorkspaceConnectorContext(ctx, a.Connector.ExpectedRoot, a.Connector.ExpectedProject, connectorWorkspace(a.Connector))
+	guard, err := retainSelectedConnectorContext(ctx, a, store)
 	if err != nil {
 		return connectorFailure(response, err)
 	}
@@ -619,7 +627,13 @@ func prepareGuardedDispatchContext(ctx context.Context, a *Arguments, deps Depen
 	if err != nil {
 		return err
 	}
-	binding, readErr := reader.RequireWorkspaceConnectorContext(ctx, a.Connector.ExpectedRoot, a.Connector.ExpectedProject, connectorWorkspace(a.Connector))
+	var binding *task.ConnectorContext
+	var readErr error
+	if a.NativeAccess.DevicePath {
+		binding, readErr = reader.RequireDevicePathConnectorContext(ctx, a.Connector.ExpectedRoot, a.Connector.ExpectedProject)
+	} else {
+		binding, readErr = reader.RequireWorkspaceConnectorContext(ctx, a.Connector.ExpectedRoot, a.Connector.ExpectedProject, connectorWorkspace(a.Connector))
+	}
 	if err = errors.Join(readErr, reader.Close()); err != nil {
 		return err
 	}
@@ -744,7 +758,7 @@ func scrubConnectorFailure(result *commandResult) {
 
 func initializeConnectorContext(ctx context.Context, a Arguments, deps Dependencies) (result commandResult) {
 	response := newResponse("context")
-	store, err := taskdir.InitializeConnectorStoreContext(ctx, a.Root, deps.storeDependencies().registry(), a.Connector.WorkspaceConstrained)
+	store, err := taskdir.InitializeConnectorStoreContext(ctx, a.Root, deps.storeDependencies().registry(), a.Connector.WorkspaceConstrained, a.NativeAccess.DevicePathEnabled)
 	if err != nil {
 		result = connectorFailure(response, err)
 		if errors.Is(err, os.ErrExist) {

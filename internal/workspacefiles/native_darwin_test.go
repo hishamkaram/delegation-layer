@@ -46,6 +46,10 @@ func TestDarwinAutomaticUserAndSharedTempsUseTrustedNativeLookup(t *testing.T) {
 			foundUser = filepath.IsAbs(scope.Directory) && scope.Directory != os.Getenv("TMPDIR")
 		case Workspace:
 			t.Fatal("OS temp discovery invented workspace approval")
+		case DeviceScope:
+			t.Fatal("OS temp discovery invented device filesystem access")
+		default:
+			t.Fatalf("OS temp discovery returned unknown scope kind %q", scope.Kind)
 		}
 	}
 	if !foundShared || !foundUser {

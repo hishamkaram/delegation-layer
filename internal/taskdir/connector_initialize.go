@@ -17,7 +17,7 @@ import (
 // InitializeConnectorStoreContext is create-only. It never adopts an existing
 // directory or upgrades a concurrent initializer's winner, and starts no runtime.
 // A failed publication retains its directory for explicit operator recovery.
-func InitializeConnectorStoreContext(ctx context.Context, path string, registry predicate.Registry, workspace bool) (_ *Store, resultErr error) {
+func InitializeConnectorStoreContext(ctx context.Context, path string, registry predicate.Registry, workspace bool, devicePath ...bool) (_ *Store, resultErr error) {
 	if ctx == nil {
 		return nil, context.Canceled
 	}
@@ -57,14 +57,14 @@ func InitializeConnectorStoreContext(ctx context.Context, path string, registry 
 	if err = store.ProbeFilesystemSupportContext(ctx); err != nil {
 		return nil, err
 	}
-	if err = store.publishInitialConnectorRoot(ctx, workspace); err != nil {
+	if err = store.publishInitialConnectorRoot(ctx, workspace, devicePath...); err != nil {
 		return nil, err
 	}
 	keep = true
 	return store, nil
 }
 
-func (s *Store) publishInitialConnectorRoot(ctx context.Context, workspace bool) error {
+func (s *Store) publishInitialConnectorRoot(ctx context.Context, workspace bool, devicePath ...bool) error {
 	rootID, err := randomid.NewRootID()
 	if err != nil {
 		return err
@@ -73,7 +73,7 @@ func (s *Store) publishInitialConnectorRoot(ctx context.Context, workspace bool)
 	if _, err = s.prepareConnectorFeaturesContext(ctx, &record); err != nil {
 		return err
 	}
-	addWorkspaceConnectorFeatures(&record, workspace)
+	addConnectorSelectionFeatures(&record, workspace, devicePath)
 	data, err := marshalControlRecord(record)
 	if err != nil {
 		return err

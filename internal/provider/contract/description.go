@@ -27,4 +27,5 @@ type Description struct {
 	ReadOnly         ReadOnlyCapability           `json:"read_only"`
 	Runtime          RuntimeCapability            `json:"runtime"`
 	Discoverable     bool                         `json:"-"`
+	ByteCwd          bool                         `json:"byte_cwd,omitempty"`
 }

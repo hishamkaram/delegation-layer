@@ -62,6 +62,54 @@ compatible installed pair. After acceptance the target stays pinned. An unavaila
 accepted target is a fault; retain the OP and report its exact guidance.
 A lost acknowledgement is not permission to replay a task or mutation.
 
+Ordinary logical migration and an installation handoff have different owners.
+If same-root status contains `supervisor_control.upgrade`, keep that OP; manual
+`supervisor migrate` is not its completion route. Read the operation's phase,
+reason and next action together. Where supported, its dated `diagnostic`
+distinguishes target preparation, accepted Start receipts and recorded
+completion. `target_prepared` includes predecessor shutdown work. Optional
+`predecessor_shutdown` flags are non-monotone journal receipts, not current
+process liveness or Wait custody. Missing fields are unavailable evidence,
+never implied false values. A diagnostic does not clear a prior stop or grant
+another mutation.
+
+If installed help advertises `supervisor status --upgrade-predecessor OP`, that
+explicit read can inspect a narrower current predecessor prefix. Use it only
+for the exact same-root `migrating` OP with validated `target_prepared` records,
+recorded pair present, no predecessor/successor Start receipts, and all four
+shutdown flags explicitly false. Do not infer false from omission or change
+state to satisfy these conditions. Preserve `predecessor_observation` stage,
+state, cause and any bounded maintenance blocker. `completed` / `observed`
+means this prefix and its final validation/cleanup completed; it does not prove
+target reopening, recovery writes, process capture, Wait custody, historical
+cause or readiness. The read retains `stop_and_report` and grants no mutation
+or replay. Other phases and receipts remain under their existing guidance.
+
+The read uses Core's alias-aware predecessor constructor. Optional
+`transport_source` is `recorded_primary` or `validated_predecessor_alias`; it
+reports selection, not config equality, endpoint liveness or Wait custody.
+Target callback preparation can legitimately change the primary while a
+validated alias preserves the predecessor. Do not restore primary config from
+that mismatch. Bounded client version/status commands are possible, never a
+daemon Start. A ready endpoint is followed by canonical binding validation and
+a queue snapshot.
+
+An optional `probe_reason` distinguishes a clean `endpoint_absent` from
+`endpoint_refused` in that same read. Neither proves process absence or closure.
+Missing detail supplies no finer fact. Operational errors or failed final
+continuity/cleanup invalidate source and clean reason. Even a completed prefix
+omits terminal preparation, normal Store filesystem-support probes and the
+later completion effects. No value grants cold recovery, another selection,
+record repair or a completion replay.
+
+If ensure/completion reports `observation_failed` or local `client_failures`,
+keep the failure and any validated owner progress separately. Client phase,
+step and cause identify only a local edge; a failed reply after a mutation
+write leaves its outcome unknown. Do not infer rollback, no effects or task
+failure, and do not rerun to recover the reply. A bounded passive status read
+on the same root and OP can show later progress without explaining the earlier
+failure. Follow the actual blocker before another separately authorized action.
+
 A retained drain may recover its stopped predecessor once. It requires the
 exact saved installed pair, verified stopped identity and unchanged restore
 source, settled current/historical daemon Wait custody, and authenticated owner

@@ -58,7 +58,7 @@ func describeResource(ctx context.Context, resource *workspace.Resource, evidenc
 func appendArtifactDescriptions(root, operationID string, artifacts []workspace.Artifact, response *Description) {
 	projected := len(response.Artifacts)
 	for _, artifact := range artifacts {
-		descriptor := ArtifactDescription{Artifact: artifact, OperationID: operationID, EvidenceState: response.EvidenceState}
+		descriptor := ArtifactDescription{Name: artifact.Name, Length: artifact.Length, SHA256: artifact.SHA256, Omitted: artifact.Omitted, Truncated: artifact.Truncated, OperationID: operationID, EvidenceState: response.EvidenceState}
 		if artifact.Omitted != "" {
 			descriptor.EvidenceState = "omitted"
 		} else if response.EvidenceState == "retained" {

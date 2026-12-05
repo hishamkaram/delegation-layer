@@ -33,6 +33,13 @@ func NormalizeRequestedConfig(r *TaskRecord) error {
 }
 
 func normalizeRequestedConfig(r *TaskRecord) error {
+	if r.RequestedConfig.PermissionIntent != nil {
+		resolved, err := ResolveRequestedPermission(r.RequestedConfig)
+		if err != nil {
+			return err
+		}
+		r.RequestedConfig = resolved
+	}
 	if r.Mode == "" {
 		r.Mode = r.RequestedConfig.Permission
 		if r.Mode == "" {
@@ -118,6 +125,15 @@ func validateNativeTimeout(provider string, request TaskConfig, budget policy.Ex
 }
 
 func validateRequestedConfig(request TaskConfig, mode string, budgetNanos int64) (policy.ExecutionBudget, error) {
+	if request.PermissionIntent != nil {
+		resolved, err := request.PermissionIntent.Resolve()
+		if err != nil {
+			return policy.ExecutionBudget{}, err
+		}
+		if resolved != mode || request.Permission != resolved {
+			return policy.ExecutionBudget{}, ErrIdentityMismatch
+		}
+	}
 	if normalized, err := NormalizeOutputSilenceTimeout(request.OutputSilenceTimeout); err != nil {
 		return policy.ExecutionBudget{}, err
 	} else if normalized != request.OutputSilenceTimeout {
@@ -176,6 +192,9 @@ func validReviewTargetValue(value string) bool {
 }
 
 func validateTaskConfiguration(r *TaskRecord) error {
+	if r.CanonicalCwdBase64 != "" {
+		return ErrIdentityMismatch
+	}
 	if err := policy.ValidateProvider(r.Provider); err != nil {
 		return err
 	}

@@ -9,12 +9,22 @@ This document defines the normative requirements for provider adapters
 | Adapter | Capability Profile | Approval Policy | Command Shape & Flags | Deferred Capabilities |
 |---|---|---|---|---|
 | `antigravity:print` | `read-only`, `workspace-write` | native `plan` for read-only; native automatic approval (`always-proceed`) for writes | read-only: `agy --sandbox --mode plan --add-dir <canonical-workspace> ...`; write: `agy --sandbox --mode accept-edits --dangerously-skip-permissions --add-dir <canonical-workspace> ...` | extra writable roots |
-| `codex:exec` | `read-only`, `workspace-write` | native sandbox | `codex exec ... --sandbox <mode> ...` | unrestricted execution, ephemeral sessions |
+| `codex:exec` | `read-only`, `workspace-write`, `unrestricted` | requested native sandbox/full-access contract | `codex exec ... --sandbox read-only|workspace-write|danger-full-access ...` | ephemeral sessions |
 | `codex:review` | `read-only` | native review operation | `codex exec review --uncommitted|--base <branch>|--commit <sha> ...` | no continuation or workspace-write |
 | `claude:print` | `read-only`, `workspace-write` | native `plan` for read-only; `bypassPermissions` for unattended writes | `claude --print ... --permission-mode <mode> ...` | independent containment |
 | `ccr:print` | `read-only`, `workspace-write` | Claude native `plan` for read-only; `bypassPermissions` for unattended writes | `ccr launch --model <alias> --auth-mode provider-only --print --permission-mode <mode> -- ...` | subscription pools, independent containment |
 | `pi:json` | `read-only`, `workspace-write` | read-only uses read,grep,find,ls with extensions disabled; workspace-write uses Pi's built-in read,bash,edit,write tools and provider-native approval | `pi --mode json ...`; read-only adds `--tools read,grep,find,ls --no-extensions`; workspace-write adds `--tools read,bash,edit,write` | independent containment |
 | `opencode:run` | `read-only`, `workspace-write` | native ACP `plan`/`build` mode; native permission requests answered `reject_once` for read-only and `allow_once` for workspace-write | `opencode acp` started in the workspace directory; mode, model, and effort are acknowledged `session/set_config_option` values | interactive clarification and steering, independent containment |
+
+Native owns permission intent/default resolution. Gateway-v2 omission selects
+`unrestricted`; explicit supported modes, historical requests and continuations
+retain their recorded meaning. The local CLI default remains `read-only`.
+Unsupported modes refuse with `unsupported_permission` before provider preparation
+or launch; no provider substitution or narrower-mode fallback is implicit.
+Claude/CCR permission bypass alone is not proof of disabled sandboxing, so their
+current profiles do not advertise unrestricted. Per-mode interactive and byte-cwd
+capabilities remain explicit; fixtures/argv checks do not prove installed-provider
+execution or containment. See [the connector contract](../../docs/connector-contract.md#device-paths-and-native-permission-defaults).
 
 Each native adapter locates its executable during static preparation and records
 the resolved path in the immutable candidate. The

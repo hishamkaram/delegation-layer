@@ -12,7 +12,7 @@ require (
 	github.com/go-co-op/gocron/v2 v2.23.0
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/google/uuid v1.6.0
-	github.com/hishamkaram/delegation-layer-gateway v0.3.0
+	github.com/hishamkaram/delegation-layer-gateway v0.3.1-0.20261205111840-21f0a03b5627
 	github.com/jonboulle/clockwork v0.5.0
 	github.com/shirou/gopsutil/v4 v4.26.9
 	go.uber.org/goleak v1.3.0

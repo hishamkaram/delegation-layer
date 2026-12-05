@@ -5,9 +5,11 @@ to reach this device from an MCP client. Delegate remains the task execution,
 supervision and result owner. Gateway authenticates callers and routes requests;
 it does not replace Delegate's task engine.
 
-This guide describes Native 0.10.0 / Gateway 0.3.0, including explicit duration
-or `unlimited` execution budgets. Check the installed `delegate help gateway`
-before using these commands.
+The released baseline is Native 0.10.0 / Gateway 0.3.0. This source candidate
+adds unrestricted access defaults and Native read parity; it is not evidence of
+a published release or completed Cloud acceptance. Check installed capabilities
+and `delegate help gateway` before using the additive commands. Every new task
+still requires an explicit positive duration or `unlimited` execution budget.
 
 Install a compatible Delegate build on the device. The Gateway operator first
 deploys HTTPS and device connectivity, configures identity and owner policy, and
@@ -21,12 +23,20 @@ local directories; replace them with your own.
 delegate gateway connect https://gateway.example.com --name mac-home
 ```
 
-Connection records identity and routing only. It does not select or save a
-provider, model, effort, permission mode or execution budget. Those choices and
-their defaults belong to Native for each task. `connect` and `workspace` do not
-accept execution-policy flags. New preparations require an explicit positive
-budget duration or `unlimited`; other omitted choices retain Native defaults.
-Unlimited execution requires Native capability `execution-budget-v1`.
+Connection records identity, routing and the local filesystem/cwd access mode.
+It does not select or save a provider, model, effort, execution permission or
+budget. New profiles default to unrestricted account filesystem/cwd access;
+`--access-mode workspaces` selects an explicit restriction. Reconnect preserves
+saved policy. Adding a workspace shortcut does not change the mode.
+
+Native owns task options and versioned defaults. New Gateway preparations select
+Native's Gateway-v2 policy: omitted execution permission means `unrestricted`;
+explicit narrower permission remains exact. Ordinary local CLI defaults and
+saved task/continuation permissions stay unchanged. Unsupported full-access
+profiles refuse explicitly without a silent fallback. The current implemented
+full-access contract is Codex exec; permission bypass alone is not proof of an
+unsandboxed provider. `connect` and `workspace` set no execution ceiling.
+Budgets remain explicit; unlimited requires Native `execution-budget-v1`.
 
 Use `--name mac-home` to give the device a recognizable display name. Otherwise,
 the name defaults to the local hostname. The name can help an MCP client find
@@ -176,7 +186,7 @@ reports `root_cutover_required`, first stop older Delegate writers/frontends and
 drain their tasks. Then explicitly enable the feature on that same selected root:
 
 ```sh
-delegate context enable-connector --root /absolute/delegate/state --workspace-constrained --offline-cutover-confirmed --json
+delegate context enable-connector --root /absolute/delegate/state --device-path-enabled --offline-cutover-confirmed --json
 ```
 
 This is a one-way cutover: older strict Delegate versions refuse the upgraded
@@ -185,9 +195,49 @@ cannot prove their termination. Do not use this flag merely to dismiss an error.
 See the [connector cutover contract](connector-contract.md#context-and-explicit-cutover).
 Retry the original connection after completing the cutover.
 
-## Approve an existing workspace once
+## Choose account access or workspace restriction
 
-Approve an existing ancestor once, such as the parent holding several projects:
+Inspect or explicitly change this profile's filesystem/cwd routing:
+
+```sh
+delegate gateway access show --json
+delegate gateway access set unrestricted --json
+delegate gateway access set workspaces --json
+```
+
+Unrestricted permits account-readable paths and cwd selection without workspace
+registration. Native applies ordinary OS symlink rules, including absolute
+symlink targets, and preserves non-UTF-8 paths through byte-safe selectors.
+Requested hidden/binary/sensitive files have no content exclusions. OS denials
+remain explicit. This grants no rights beyond the current account and does not
+change Native's independent provider execution contract.
+
+Older profile schemas preserve their previous workspace/temp restriction,
+including profiles with zero workspace approvals. Migrate without widening, or
+explicitly adopt unrestricted:
+
+```sh
+delegate gateway access migrate --json
+delegate gateway access migrate --adopt-unrestricted --accept-execution-policy-removal --json
+```
+
+The historical acceptance flag is needed when obsolete execution policy is being
+removed. Profile migration uses the existing profile lease/durable owner and
+preserves identity, credentials, approvals, pins and history. It is separate
+from installation upgrade and from Native root activation. Existing roots still
+need the explicit cutover above before new device-context tasks; changing access
+never silently attests that old writers stopped.
+
+A mode change is checked before fresh launch and each unreleased response page.
+It cannot recall bytes already delivered. Historical tasks keep their frozen
+permissions/context and remain observable, collectable and cancellable under
+current task authority, even after their cwd disappears.
+
+## Optional workspace shortcuts and restrictions
+
+In workspace-restricted mode, approve an existing ancestor once, such as the
+parent holding several projects. In unrestricted mode these approvals remain
+optional shortcuts:
 
 ```sh
 delegate gateway workspace allow /absolute/work
@@ -263,19 +313,24 @@ command success alone is not a provider readiness or task closure claim.
 
 ## Select the device and provider in your cloud client
 
-After connecting and approving a workspace, a prompt can name the device:
+After connecting, a prompt can name the device and an absolute directory:
 
-> On mac-home, browse the approved work scope, select team/service, and ask
-> Claude to summarize it read-only with a 60-second budget.
+> On mac-home, read /absolute/work/team/service, then ask Claude to summarize it
+> read-only with a 60-second budget.
+
+The explicit read-only choice in this example overrides the new unrestricted
+Gateway execution default.
 
 The client calls `list_devices`, finds one unambiguous name and uses its returned
-`device_id`. Workspace inventory supplies scopes; file tools take a scope ID and
-relative path. `get_capabilities` reports actual Native provider contracts;
+`device_id`. Unrestricted device selectors carry an absolute byte-safe path;
+workspace/temp selectors retain scope ID plus relative path. `get_capabilities`
+reports Native provider contracts and dated readiness;
 explicit `list_models` pages advisory model/effort facts and may perform Native
-inspection. It is not run implicitly by capability discovery. Explicit Native
-execution options are forwarded to task preparation; omissions retain Native
-defaults. No cloud-side model list or connector policy supplies execution
-permission.
+inspection. It is not run implicitly by capability discovery. Native resolves
+requested options under the saved request version; Gateway does not implement a
+second permission policy. Local tasks and the closed Native read inventory are
+available through separately authorized read tools. Read pages to EOF and heed
+indexing/observation completeness; a first page is not the whole result.
 
 Names are display metadata. Duplicate names or an offline device require an
 explicit device choice; do not guess or switch destinations. Connection and

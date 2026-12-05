@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hishamkaram/delegation-layer/internal/execution"
+	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
@@ -116,7 +117,7 @@ func (p *appServerProtocol) startThread() (execution.InteractionUpdate, error) {
 		return execution.InteractionUpdate{}, task.ErrInteractionConflict
 	}
 	p.phase = 2
-	params := map[string]any{"cwd": p.request.CanonicalCwd, "approvalPolicy": "never", "sandbox": p.request.Mode}
+	params := map[string]any{"cwd": p.request.CanonicalCwd, "approvalPolicy": "never", "sandbox": nativeSandboxMode(p.request.Mode)}
 	if p.request.RequestedConfig.Model != "" {
 		params["model"] = p.request.RequestedConfig.Model
 	}
@@ -134,6 +135,9 @@ func (p *appServerProtocol) startTurn(result json.RawMessage) (execution.Interac
 		return execution.InteractionUpdate{}, task.ErrInteractionConflict
 	}
 	var response struct {
+		Sandbox struct {
+			Type string `json:"type"`
+		} `json:"sandbox"`
 		Thread struct {
 			ID string `json:"id"`
 		} `json:"thread"`
@@ -143,6 +147,9 @@ func (p *appServerProtocol) startTurn(result json.RawMessage) (execution.Interac
 	}
 	if !identityMatchesExpectation(p.expected, response.Thread.ID) {
 		return execution.InteractionUpdate{}, task.ErrIdentityMismatch
+	}
+	if p.request.Mode == UnrestrictedMode && response.Sandbox.Type != "dangerFullAccess" {
+		return execution.InteractionUpdate{}, fmt.Errorf("codex did not confirm the requested full-access sandbox: %w", &commonprovider.UnsupportedPermissionError{Provider: Provider, Requested: UnrestrictedMode, Supported: []string{Mode, WorkspaceWriteMode}})
 	}
 	p.threadID = response.Thread.ID
 	p.phase = 3

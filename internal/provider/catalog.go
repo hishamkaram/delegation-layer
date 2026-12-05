@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
@@ -404,7 +405,10 @@ func (c Catalog) ValidateRequest(request task.TaskRecord) error {
 		return err
 	}
 	if !slices.Contains(registration.Description.SupportedModes, request.Mode) {
-		return fmt.Errorf("%w: %s does not support permission mode %s", ErrProfileUnavailable, request.Provider, request.Mode)
+		return unsupportedPermission(request.Provider, request.Mode, registration.Description.SupportedModes)
+	}
+	if !utf8.ValidString(request.CanonicalCwd) && (!registration.Description.ByteCwd || request.RequestedConfig.Interactive) {
+		return fmt.Errorf("%w: selected provider protocol requires UTF-8 cwd", ErrUnsupportedCwdEncoding)
 	}
 	if request.RequestedConfig.Interactive && !slices.Contains(registration.Description.Interaction.SupportedModes, request.Mode) {
 		return fmt.Errorf("%w: interaction unavailable for permission mode %s", ErrUnsupportedOption, request.Mode)

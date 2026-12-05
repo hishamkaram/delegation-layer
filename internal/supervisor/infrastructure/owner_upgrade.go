@@ -266,9 +266,9 @@ func readyCurrentReportValid(outcome UpgradeOutcome) bool {
 func ProbeBoundUpgrade(ctx context.Context, store *taskdir.ReadOnlyStore, expected StartupReference) (UpgradePreflight, error) {
 	request, pin, err := boundUpgradeRequest(ctx, store, expected, UpgradeRequest{Action: UpgradeStatus})
 	if err != nil {
-		return UpgradePreflight{}, err
+		return UpgradePreflight{}, WrapUpgradeClientFailure(UpgradeClientHandshake, UpgradeClientRecords, false, err)
 	}
-	reply, err := contactUpgradeOwner(ctx, store, pin, request)
+	reply, err := contactUpgradeOwner(ctx, store, pin, request, UpgradeClientHandshake)
 	if reply == (ownerUpgradeReply{}) {
 		return UpgradePreflight{}, err
 	}
@@ -283,18 +283,18 @@ func RequestBoundUpgrade(ctx context.Context, store *taskdir.ReadOnlyStore, expe
 	}
 	request, pin, err := boundUpgradeRequest(ctx, store, expected, selection)
 	if err != nil {
-		return UpgradeOutcome{}, err
+		return UpgradeOutcome{}, WrapUpgradeClientFailure(UpgradeClientPrepare, UpgradeClientRecords, false, err)
 	}
 	status := request
 	status.Request = UpgradeRequest{Action: UpgradeStatus, Context: request.Request.Context}
-	handshake, err := contactUpgradeOwner(ctx, store, pin, status)
+	handshake, err := contactUpgradeOwner(ctx, store, pin, status, UpgradeClientHandshake)
 	if err != nil || handshake == (ownerUpgradeReply{}) {
 		return UpgradeOutcome{}, err
 	}
 	if handshake.Outcome.Condition != UpgradeOK || handshake.Outcome.Preflight.State != UpgradePreflightPassed {
 		return handshake.Outcome, upgradeOutcomeCause(handshake.Outcome.Condition)
 	}
-	reply, err := contactUpgradeOwner(ctx, store, pin, request)
+	reply, err := contactUpgradeOwner(ctx, store, pin, request, UpgradeClientMutation)
 	if reply == (ownerUpgradeReply{}) {
 		return UpgradeOutcome{}, err
 	}
@@ -341,7 +341,10 @@ func upgradeOutcomeCause(condition UpgradeCondition) error {
 	return ErrIdentity
 }
 
-func contactUpgradeOwner(ctx context.Context, store *taskdir.ReadOnlyStore, pin taskdir.RootPin, request ownerUpgradeRequest) (reply ownerUpgradeReply, resultErr error) {
+func contactUpgradeOwner(ctx context.Context, store *taskdir.ReadOnlyStore, pin taskdir.RootPin, request ownerUpgradeRequest, phase UpgradeClientPhase) (reply ownerUpgradeReply, resultErr error) {
+	step := UpgradeClientRecords
+	attempted, verified := false, false
+	defer func() { resultErr = WrapUpgradeClientFailure(phase, step, attempted && !verified, resultErr) }()
 	if err := request.validate(); err != nil {
 		return reply, err
 	}
@@ -354,44 +357,44 @@ func contactUpgradeOwner(ctx context.Context, store *taskdir.ReadOnlyStore, pin 
 	if err != nil {
 		return reply, err
 	}
+	step = UpgradeClientIdentity
 	if err = validateUpgradeContactClient(request.Client); err != nil {
 		return reply, err
 	}
+	step = UpgradeClientDial
 	connection, err := dialOwnerContact(operation, publication.Endpoint.Path)
 	if err != nil {
 		return reply, err
 	}
-	verified := false
 	finish := watchOwnerContactCancellation(operation, connection)
 	defer func() {
 		cleanupErr := errors.Join(finish(), connection.Close())
 		if resultErr != nil {
 			resultErr = errors.Join(resultErr, ownerContactContextError(operation))
 		}
-		resultErr = errors.Join(resultErr, cleanupErr)
-		if resultErr != nil {
-			if !verified {
-				reply = ownerUpgradeReply{}
-			}
-			resultErr = ownerContactError{cause: resultErr}
-		}
+		reply, resultErr = finishUpgradeContact(reply, phase, step, attempted, verified, resultErr, cleanupErr)
 	}()
+	step = UpgradeClientPeerAuthentication
 	if err = authenticateOwnerPeer(operation, connection, intent, assumption, publication); err != nil {
 		return reply, err
 	}
+	step = UpgradeClientEndpointValidation
 	if err = checkOwnerContactEndpoint(operation, store, pin, publication.Endpoint); err != nil {
 		return reply, err
 	}
-	if err = writeOwnerFrame(connection, request); err != nil {
+	step = UpgradeClientRequestWrite
+	writer := upgradeContactWriter{writer: connection}
+	err = writeOwnerFrame(&writer, request)
+	attempted = phase == UpgradeClientMutation && writer.attempted
+	if err != nil {
 		return reply, err
 	}
-	reply, err = readOwnerFrame[ownerUpgradeReply](bufio.NewReader(connection))
+	step = UpgradeClientReplyRead
+	reply, step, err = readUpgradeContactReply(bufio.NewReader(connection), request)
 	if err != nil {
 		return ownerUpgradeReply{}, err
 	}
-	if reply.subject() != request {
-		return ownerUpgradeReply{}, ErrIdentity
-	}
+	step = UpgradeClientRecords
 	if _, _, _, err = readOwnerContactRecords(operation, store, pin, request.authenticationRequest()); err != nil {
 		return ownerUpgradeReply{}, err
 	}
@@ -408,4 +411,33 @@ func validateUpgradeContactClient(client ProcessIdentity) error {
 		return ErrIdentity
 	}
 	return nil
+}
+
+// finishUpgradeContact keeps cleanup independent of the exchange failure and
+// discards owner data unless the complete subject and records were verified.
+func finishUpgradeContact(reply ownerUpgradeReply, phase UpgradeClientPhase, step UpgradeClientStep, attempted, verified bool, exchangeErr, cleanupErr error) (ownerUpgradeReply, error) {
+	unknown := phase == UpgradeClientMutation && attempted && !verified
+	cause := errors.Join(WrapUpgradeClientFailure(phase, step, unknown, exchangeErr), WrapUpgradeClientFailure(phase, UpgradeClientCleanup, unknown, cleanupErr))
+	if cause == nil {
+		return reply, nil
+	}
+	if !verified {
+		reply = ownerUpgradeReply{}
+	}
+	return reply, ownerContactError{cause: cause}
+}
+
+func readUpgradeContactReply(reader *bufio.Reader, request ownerUpgradeRequest) (ownerUpgradeReply, UpgradeClientStep, error) {
+	data, err := readOwnerFrameBytes(reader)
+	if err != nil {
+		return ownerUpgradeReply{}, UpgradeClientReplyRead, err
+	}
+	reply, err := decodeOwnerFrame[ownerUpgradeReply](data)
+	if err != nil {
+		return ownerUpgradeReply{}, UpgradeClientReplyValidation, err
+	}
+	if reply.subject() != request {
+		return ownerUpgradeReply{}, UpgradeClientReplyValidation, ErrIdentity
+	}
+	return reply, UpgradeClientReplyValidation, nil
 }

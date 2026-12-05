@@ -22,6 +22,10 @@ func openContent(root *os.Root, path string) (*os.File, error) {
 	return root.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 }
 
+func openDeviceContent(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+}
+
 func nativeTempScopes(ctx context.Context) ([]ObservedScope, error) {
 	owner, err := os.Executable()
 	if err != nil {

@@ -469,8 +469,9 @@ func ValidateRootRecord(r *RootRecord) error {
 }
 
 func validateRootRequiredFeatures(features []string) error {
+	knownFeatures := []string{NamespaceAdmissionFeature, NamespaceMutationFeature, WorkspaceConstrainedConnectorFeature, PathProjectConnectorFeature, RootContextBindingFeature, DevicePathContextFeature}
 	for _, feature := range features {
-		if feature != NamespaceAdmissionFeature && feature != NamespaceMutationFeature && feature != WorkspaceConstrainedConnectorFeature && feature != PathProjectConnectorFeature && feature != RootContextBindingFeature {
+		if !slices.Contains(knownFeatures, feature) {
 			return fmt.Errorf("%w: required feature %q", ErrUnsupportedSchema, feature)
 		}
 	}
@@ -479,6 +480,9 @@ func validateRootRequiredFeatures(features []string) error {
 	}
 	if slices.Contains(features, PathProjectConnectorFeature) && (!slices.Contains(features, WorkspaceConstrainedConnectorFeature) || !slices.Contains(features, NamespaceAdmissionFeature) || !slices.Contains(features, NamespaceMutationFeature)) {
 		return fmt.Errorf("%w: path project requires connector namespace and workspace features", ErrUnsupportedSchema)
+	}
+	if slices.Contains(features, DevicePathContextFeature) && !slices.Contains(features, PathProjectConnectorFeature) {
+		return fmt.Errorf("%w: device path context requires path project support", ErrUnsupportedSchema)
 	}
 	return nil
 }

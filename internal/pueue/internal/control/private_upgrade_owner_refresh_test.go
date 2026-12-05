@@ -2,10 +2,12 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -408,5 +410,311 @@ func writeUpgradeRefreshFixture(t *testing.T, path string, data []byte) {
 	t.Helper()
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRetainedUpgradeDiagnosticUsesExactCanonicalFacts(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		accepted  bool
+		wantStage PrivateUpgradeMigrationStage
+		wantBirth string
+	}{
+		{name: "prepared", wantStage: PrivateUpgradeMigrationTargetPrepared, wantBirth: "none"},
+		{name: "successor Start accepted with unknown birth", accepted: true, wantStage: PrivateUpgradeMigrationSuccessorStartAccepted, wantBirth: "accepted"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f, pin, pending := upgradeMigrationStorageFixture(t)
+			if test.accepted {
+				err := WithExistingBootstrapLockContext(t.Context(), f.root, func(ctx context.Context) error {
+					updated := pending
+					updated.UpgradeGeneration.AcceptedStart = true
+					return replacePrivateMigrationRecordContext(ctx, f.base, pending, updated, f.client.options.PrivateGenerationGuard)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			pair := "recorded_missing"
+			if !test.accepted {
+				// This fixture file is metadata only. The diagnostic must not execute it.
+				if err := os.WriteFile(pending.UpgradeGeneration.Target.DaemonExecutable, []byte("not an executable program"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				pair = "recorded_present"
+			}
+			facts, err := readTestUpgradeDiagnostic(t, pin, pending.UpgradeGeneration.OperationID)
+			if err != nil || facts.Migration != test.wantStage || facts.Target != "validated" ||
+				string(facts.SelectedPair) != pair || string(facts.SuccessorStart) != test.wantBirth || facts.Fault != "" {
+				t.Fatalf("unexpected validated migration facts: %+v, %v", facts, err)
+			}
+		})
+	}
+}
+
+func TestRetainedUpgradeDiagnosticWithNoMigrationRecord(t *testing.T) {
+	f, pin, initial := upgradeJournalFixture(t, UpgradeReactive)
+	err := WithExistingBootstrapLockContext(t.Context(), f.root, func(ctx context.Context) error {
+		drain, found, readErr := readPrivateUpgrade(pin, initial.OperationID)
+		if readErr != nil || !found {
+			return errors.Join(ErrBinding, readErr)
+		}
+		authorized := drain
+		authorized.Phase = UpgradeAuthorized
+		return replacePrivateUpgrade(ctx, pin, drain, authorized, f.client.options)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := readTestUpgradeDiagnostic(t, pin, initial.OperationID)
+	if err != nil || facts.PredecessorShutdown != nil || facts.Migration != PrivateUpgradeMigrationAbsent || facts.Target != "absent" ||
+		facts.SelectedPair != "unselected" || facts.PredecessorStart != "none" || facts.SuccessorStart != "none" || facts.Fault != "" {
+		t.Fatalf("unexpected absent migration facts: %+v, %v", facts, err)
+	}
+}
+
+func TestRetainedUpgradeDiagnosticWithRecordedCompletion(t *testing.T) {
+	_, pin, completed := upgradeRefreshCompletedPublicationFixture(t, "migration_removed")
+	operation := completed.UpgradeGeneration.OperationID
+	facts, err := readTestUpgradeDiagnostic(t, pin, operation)
+	if err != nil || facts.PredecessorShutdown != nil || facts.Migration != PrivateUpgradeMigrationCompletionRecorded || facts.Target != "validated" ||
+		facts.SelectedPair != "recorded_missing" || facts.SuccessorStart != "birth_recorded" || facts.Fault != "" {
+		t.Fatalf("retained completion history was lost: %+v, %v", facts, err)
+	}
+}
+
+func TestRetainedUpgradeDiagnosticRefusesChangedAndInvalidFacts(t *testing.T) {
+	for _, test := range []struct {
+		damage string
+		fault  PrivateUpgradeDiagnosticFault
+	}{
+		{damage: "corrupt", fault: PrivateUpgradeMigrationUnreadable},
+		{damage: "different target", fault: PrivateUpgradeTargetUnverified},
+		{damage: "different operation", fault: PrivateUpgradeTargetUnverified},
+		{damage: "missing migrating record", fault: PrivateUpgradeCompletionUnverified},
+	} {
+		t.Run(test.damage, func(t *testing.T) {
+			f, pin, pending := upgradeMigrationStorageFixture(t)
+			damageUpgradeRefreshFixture(t, privateMigrationRecordPath(f.base), pending, test.damage)
+			facts, err := readTestUpgradeDiagnostic(t, pin, pending.UpgradeGeneration.OperationID)
+			if err == nil || facts.PredecessorShutdown != nil || facts.Fault != test.fault || facts.Migration != PrivateUpgradeMigrationUnknown || facts.Target != "unknown" {
+				t.Fatalf("unverified migration became a fact: %+v, %v", facts, err)
+			}
+		})
+	}
+	t.Run("changed operation", func(t *testing.T) {
+		_, pin, pending := upgradeMigrationStorageFixture(t)
+		observed, found, err := ObservePrivateUpgrade(t.Context(), pin, pending.UpgradeGeneration.OperationID)
+		if err != nil || !found {
+			t.Fatalf("could not select operation: found=%t err=%v", found, err)
+		}
+		observed.OperationID = UpgradeOperationID("upgrade-v1:" + strings.Repeat("e", 32))
+		before := snapshotPrivateSuccessorTestState(t, pin.Root())
+		facts, err := ReadPrivateUpgradeDiagnostic(t.Context(), pin, observed)
+		if !errors.Is(err, ErrPrivateUpgradeOperation) || facts.Fault != PrivateUpgradeOperationChanged || facts.Migration != PrivateUpgradeMigrationUnknown {
+			t.Fatalf("different operation became a fact: %+v, %v", facts, err)
+		}
+		assertPrivateSuccessorTestStateUnchanged(t, pin.Root(), before)
+	})
+}
+
+func readTestUpgradeDiagnostic(t *testing.T, pin taskdir.RootPin, operation UpgradeOperationID) (PrivateUpgradeDiagnostic, error) {
+	t.Helper()
+	observed, found, err := ObservePrivateUpgrade(t.Context(), pin, operation)
+	if err != nil || !found {
+		t.Fatalf("could not select operation: found=%t err=%v", found, err)
+	}
+	before := snapshotPrivateSuccessorTestState(t, pin.Root())
+	facts, err := ReadPrivateUpgradeDiagnostic(t.Context(), pin, observed)
+	assertPrivateSuccessorTestStateUnchanged(t, pin.Root(), before)
+	return facts, err
+}
+
+// Expected receipts come from the durable contract, independently of the
+// projection. No fixture executable is launched by this read.
+func TestRetainedUpgradeDiagnosticPredecessorShutdownReceipts(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		want     PrivateUpgradePredecessorShutdown
+		accepted bool
+	}{
+		{name: "all false"},
+		{name: "requested only", want: PrivateUpgradePredecessorShutdown{Requested: true}},
+		{name: "dispatched unacknowledged", want: PrivateUpgradePredecessorShutdown{Requested: true, Dispatched: true}},
+		{name: "acknowledged not stopped", want: PrivateUpgradePredecessorShutdown{Requested: true, Dispatched: true, Acknowledged: true}},
+		{name: "stopped without dispatch", want: PrivateUpgradePredecessorShutdown{Requested: true, Stopped: true}},
+		{name: "accepted Start", want: PrivateUpgradePredecessorShutdown{Requested: true, Dispatched: true, Acknowledged: true, Stopped: true}, accepted: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f, pin, pending := upgradeMigrationStorageFixture(t)
+			updated := pending
+			updated.LegacyShutdownRequested = test.want.Requested
+			updated.LegacyShutdownDispatched = test.want.Dispatched
+			updated.LegacyShutdownAcknowledged = test.want.Acknowledged
+			updated.LegacyStopped = test.want.Stopped
+			updated.UpgradeGeneration.AcceptedStart = test.accepted
+			// Establish each earlier journal snapshot as fixture DATA. The
+			// transition owner correctly forbids regressing the stopped fixture.
+			writePrivateSuccessorTestRecord(t, privateMigrationRecordPath(f.base), updated)
+			facts, err := readTestUpgradeDiagnostic(t, pin, pending.UpgradeGeneration.OperationID)
+			wantStage := "target_prepared"
+			if test.accepted {
+				wantStage = "successor_start_accepted"
+			}
+			if err != nil || facts.Fault != "" || string(facts.Migration) != wantStage || facts.PredecessorShutdown == nil || *facts.PredecessorShutdown != test.want {
+				t.Fatalf("journal receipts changed: facts=%+v shutdown=%+v want=%+v err=%v", facts, facts.PredecessorShutdown, test.want, err)
+			}
+			assertUpgradeDiagnosticShutdownJSON(t, facts, test.want)
+		})
+	}
+}
+
+func TestRetainedUpgradeDiagnosticOmitsRetainedCompletionShutdown(t *testing.T) {
+	_, pin, completed := upgradeRefreshCompletedPublicationFixture(t, "history")
+	facts, err := readTestUpgradeDiagnostic(t, pin, completed.UpgradeGeneration.OperationID)
+	if err != nil || facts.Migration != PrivateUpgradeMigrationCompletionRecorded || facts.PredecessorShutdown != nil {
+		t.Fatalf("completion published pending shutdown receipts: %+v err=%v", facts, err)
+	}
+}
+
+func TestRetainedUpgradeDiagnosticCanceledWhileBootstrapOwned(t *testing.T) {
+	f, pin, pending := upgradeMigrationStorageFixture(t)
+	observed, found, err := ObservePrivateUpgrade(t.Context(), pin, pending.UpgradeGeneration.OperationID)
+	if err != nil || !found {
+		t.Fatalf("operation unavailable: found=%t err=%v", found, err)
+	}
+	before := snapshotPrivateSuccessorTestState(t, f.root)
+	lockPath := filepath.Join(f.base, "bootstrap.lock")
+	lockBefore, err := os.Stat(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holdUpgradeDiagnosticBootstrapLock(t, f.root)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	waiting := make(chan struct{})
+	contended := &upgradeDiagnosticLockWaitContext{Context: ctx, waiting: waiting}
+	readDone := make(chan struct{})
+	var facts PrivateUpgradeDiagnostic
+	var readErr error
+	go func() {
+		facts, readErr = ReadPrivateUpgradeDiagnostic(contended, pin, observed)
+		close(readDone)
+	}()
+	t.Cleanup(func() { cancel(); <-readDone })
+	select {
+	case <-waiting:
+		// Done is first consulted at the native lock's EWOULDBLOCK wait.
+	case <-readDone:
+		t.Fatalf("read did not reach contended lock wait: %+v err=%v", facts, readErr)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	cancel()
+	<-readDone
+	if !errors.Is(readErr, context.Canceled) || facts.Fault != PrivateUpgradeLeaseUnavailable || facts.Migration != PrivateUpgradeMigrationUnknown || facts.PredecessorShutdown != nil {
+		t.Fatalf("contended canceled read published receipts: %+v err=%v", facts, readErr)
+	}
+	lockAfter, err := os.Stat(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(lockBefore, lockAfter) {
+		t.Fatal("diagnostic replaced bootstrap lock")
+	}
+	assertPrivateSuccessorTestStateUnchanged(t, f.root, before)
+}
+
+func TestRetainedUpgradeDiagnosticFaultOmitsValidatedShutdown(t *testing.T) {
+	f, pin, pending := upgradeMigrationStorageFixture(t)
+	// The selected target path exists but cannot be a valid executable file.
+	if err := os.Mkdir(pending.UpgradeGeneration.Target.DaemonExecutable, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	facts, err := readTestUpgradeDiagnostic(t, pin, pending.UpgradeGeneration.OperationID)
+	if err == nil || facts.Fault != PrivateUpgradePairUnverified || facts.PredecessorShutdown != nil {
+		t.Fatalf("pair fault published shutdown receipts: %+v err=%v", facts, err)
+	}
+	lockPath := filepath.Join(f.base, "bootstrap.lock")
+	if removeErr := os.Remove(lockPath); removeErr != nil {
+		t.Fatal(removeErr)
+	}
+	observed, found, err := ObservePrivateUpgrade(t.Context(), pin, pending.UpgradeGeneration.OperationID)
+	if err != nil || !found {
+		t.Fatalf("operation unavailable: found=%t err=%v", found, err)
+	}
+	// Snapshot after the intentional fixture damage, before the observation.
+	before := snapshotPrivateSuccessorTestState(t, f.root)
+	facts, err = ReadPrivateUpgradeDiagnostic(t.Context(), pin, observed)
+	if !errors.Is(err, ErrPrivateSupervisorNotInitialized) || facts.Fault != PrivateUpgradeLeaseUnavailable || facts.PredecessorShutdown != nil {
+		t.Fatalf("missing lease published receipts: %+v err=%v", facts, err)
+	}
+	if _, err := os.Lstat(lockPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("diagnostic created lock: %v", err)
+	}
+	assertPrivateSuccessorTestStateUnchanged(t, f.root, before)
+}
+
+// The production lock first consults Done after Flock reports contention.
+// This context exposes that existing boundary without changing lock behavior.
+type upgradeDiagnosticLockWaitContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (ctx *upgradeDiagnosticLockWaitContext) Done() <-chan struct{} {
+	ctx.once.Do(func() { close(ctx.waiting) })
+	return ctx.Context.Done()
+}
+
+func assertUpgradeDiagnosticShutdownJSON(t *testing.T, facts PrivateUpgradeDiagnostic, want PrivateUpgradePredecessorShutdown) {
+	t.Helper()
+	data, err := json.Marshal(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		PredecessorShutdown map[string]bool `json:"predecessor_shutdown"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if len(wire.PredecessorShutdown) != 4 {
+		t.Fatalf("false receipts omitted from JSON: %s", data)
+	}
+	for field, expected := range map[string]bool{"requested": want.Requested, "dispatched": want.Dispatched, "acknowledged": want.Acknowledged, "stopped": want.Stopped} {
+		got, present := wire.PredecessorShutdown[field]
+		if !present || got != expected {
+			t.Fatalf("wire receipt %s=%t present=%t want=%t", field, got, present, expected)
+		}
+	}
+}
+
+func holdUpgradeDiagnosticBootstrapLock(t *testing.T, root string) {
+	t.Helper()
+	held := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- WithExistingBootstrapLockContext(t.Context(), root, func(context.Context) error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	t.Cleanup(func() {
+		close(release)
+		if ownerErr := <-done; ownerErr != nil {
+			t.Errorf("bootstrap owner cleanup: %v", ownerErr)
+		}
+	})
+	select {
+	case <-held:
+	case ownerErr := <-done:
+		// Return the result for cleanup to join without blocking.
+		done <- ownerErr
+		t.Fatalf("bootstrap owner failed: %v", ownerErr)
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
 	}
 }

@@ -18,6 +18,23 @@ type BootstrapCleanupError = control.BootstrapCleanupError
 
 type CompatiblePairSelector = control.CompatiblePairSelector
 
+type PrivateSavedProbeNotReadyReason = control.PrivateSavedProbeNotReadyReason
+
+const (
+	PrivateSavedProbeNotReady                            = control.PrivateSavedProbeNotReady
+	PrivateSavedProbeGenerationUnobservable              = control.PrivateSavedProbeGenerationUnobservable
+	PrivateSavedProbeDirectoriesAbsent                   = control.PrivateSavedProbeDirectoriesAbsent
+	PrivateSavedProbeConfigBindingChanged                = control.PrivateSavedProbeConfigBindingChanged
+	PrivateSavedProbeBindingChanged                      = control.PrivateSavedProbeBindingChanged
+	PrivateSavedProbeEndpointAbsent                      = control.PrivateSavedProbeEndpointAbsent
+	PrivateSavedProbeEndpointRefused                     = control.PrivateSavedProbeEndpointRefused
+	PrivateSavedProbeGenerationUnconnected               = control.PrivateSavedProbeGenerationUnconnected
+	PrivateSavedProbeObservedGenerationMismatch          = control.PrivateSavedProbeObservedGenerationMismatch
+	PrivateSavedProbeCompatibilityGenerationUnobservable = control.PrivateSavedProbeCompatibilityGenerationUnobservable
+	PrivateSavedProbeCompatibilityGenerationUnconnected  = control.PrivateSavedProbeCompatibilityGenerationUnconnected
+	PrivateSavedProbeCompatiblePairUnavailable           = control.PrivateSavedProbeCompatiblePairUnavailable
+)
+
 var ErrCompatiblePairUnavailable = control.ErrCompatiblePairUnavailable
 
 func ProbeSavedPrivateCompatible(ctx context.Context, stateRoot string, saved task.SupervisorRef, options Options, selectPair CompatiblePairSelector) (*Client, error) {
@@ -32,6 +49,10 @@ func ProbeSavedPrivateMaintenanceWithLock(ctx context.Context, stateRoot string,
 	return control.ProbeSavedPrivateMaintenanceWithLock(ctx, stateRoot, saved, options, selectPair)
 }
 
+func ObserveSavedPrivateMaintenanceWithLock(ctx context.Context, stateRoot string, saved task.SupervisorRef, options Options, selectPair CompatiblePairSelector) (*Client, PrivateSavedProbeNotReadyReason, error) {
+	return control.ObserveSavedPrivateMaintenanceWithLock(ctx, stateRoot, saved, options, selectPair)
+}
+
 func PrivateSupervisorMaintenanceGenerationMatchesWithLock(ctx context.Context, root string, saved, current task.SupervisorRef) (bool, error) {
 	return control.PrivateSupervisorMaintenanceGenerationMatchesWithLock(ctx, root, saved, current)
 }
@@ -41,11 +62,27 @@ func ProbeSavedPrivateUpgradeControl(ctx context.Context, stateRoot string, save
 }
 
 type (
-	UpgradeOperationID        = control.UpgradeOperationID
-	UpgradeMode               = control.UpgradeMode
-	UpgradePhase              = control.UpgradePhase
-	PrivateUpgradeObservation = control.PrivateUpgradeObservation
-	PrivateUpgradeError       = control.PrivateUpgradeError
+	PrivateUpgradePredecessorTransportSource      = control.PrivateUpgradePredecessorTransportSource
+	PrivateUpgradePredecessorTransportObservation = control.PrivateUpgradePredecessorTransportObservation
+)
+
+const (
+	PrivateUpgradePredecessorRecordedPrimary = control.PrivateUpgradePredecessorRecordedPrimary
+	PrivateUpgradePredecessorValidatedAlias  = control.PrivateUpgradePredecessorValidatedAlias
+)
+
+func ObservePrivateUpgradePredecessorTransportWithLock(ctx context.Context, root taskdir.RootPin, subject PrivateUpgradePredecessorSubject, options Options) (*Client, PrivateUpgradePredecessorTransportObservation, error) {
+	return control.ObservePrivateUpgradePredecessorTransportWithLock(ctx, root, subject, options)
+}
+
+type (
+	PrivateUpgradeDiagnostic         = control.PrivateUpgradeDiagnostic
+	PrivateUpgradePredecessorSubject = control.PrivateUpgradePredecessorSubject
+	UpgradeOperationID               = control.UpgradeOperationID
+	UpgradeMode                      = control.UpgradeMode
+	UpgradePhase                     = control.UpgradePhase
+	PrivateUpgradeObservation        = control.PrivateUpgradeObservation
+	PrivateUpgradeError              = control.PrivateUpgradeError
 )
 
 const (
@@ -69,6 +106,18 @@ func ParseUpgradeOperationID(value string) (UpgradeOperationID, error) {
 
 func ObservePrivateUpgrade(ctx context.Context, root taskdir.RootPin, op UpgradeOperationID) (PrivateUpgradeObservation, bool, error) {
 	return control.ObservePrivateUpgrade(ctx, root, op)
+}
+
+func ReadPrivateUpgradeDiagnostic(ctx context.Context, root taskdir.RootPin, expected PrivateUpgradeObservation) (PrivateUpgradeDiagnostic, error) {
+	return control.ReadPrivateUpgradeDiagnostic(ctx, root, expected)
+}
+
+func ReadPrivateUpgradeDiagnosticWithLock(ctx context.Context, root taskdir.RootPin, expected PrivateUpgradeObservation) (PrivateUpgradeDiagnostic, error) {
+	return control.ReadPrivateUpgradeDiagnosticWithLock(ctx, root, expected)
+}
+
+func ReadPrivateUpgradePredecessorSubjectWithLock(ctx context.Context, root taskdir.RootPin, expected PrivateUpgradeObservation) (PrivateUpgradePredecessorSubject, error) {
+	return control.ReadPrivateUpgradePredecessorSubjectWithLock(ctx, root, expected)
 }
 
 func PrivateUpgradeInspectionTargetWithLock(ctx context.Context, root taskdir.RootPin, operation UpgradeOperationID) (task.SupervisorRef, bool, error) {

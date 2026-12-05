@@ -14,7 +14,7 @@ destination replacement still need authorization covering that action.
 | Provider not found or runtime check fails | Compare the exact process PATH and profile's declared capabilities. An inspection-worker failure alone does not prove provider misconfiguration or missing login. [Discovery](../skills/agent-integration/references/command-reference.md#providers-and-capabilities). |
 | Authentication blocked | Use the provider's native setup guidance in [providers](providers.md). Preserve the blocked attempt; keep credentials out of task state. |
 | Mode, model, effort, or review target unsupported | Check the [provider table](providers.md) and [request options](../skills/agent-integration/references/command-reference.md#dispatch). |
-| Model discovery failed | Read both status and exit; use the [model contract](../skills/agent-integration/references/command-reference.md#choosing-models-and-effort). |
+| Model discovery failed | Read both status and exit; `native_command_failed` means the provider model command started and returned an unsuccessful process result. Its child exit and cause are unavailable; do not infer an authentication failure. Use the [model contract](../skills/agent-integration/references/command-reference.md#choosing-models-and-effort). |
 | No task was created or creation is uncertain | Follow [task creation](../skills/agent-integration/references/result-handling.md#task-creation); a returned ID alone is insufficient. |
 | Resource-pressure refusal | Follow the bounded choice in [task creation](../skills/agent-integration/references/result-handling.md#task-creation). |
 | Task still pending, or lifetime finalization pending | Follow [observation](../skills/agent-integration/references/result-handling.md#observe-and-collect) on the same task. |
@@ -138,6 +138,30 @@ Finish the handoff before another installation replacement. A missing candidate
 can be reselected before target acceptance; an unavailable accepted target
 remains a fault. Preserve that operation and report it. See the same upgrade
 procedure for the exact boundary.
+
+A readable active installation upgrade can prevent ordinary supervisor
+migration. A pure upgrade fence reports `transition_pending`; an independent
+state-read or cleanup fault remains a hard failure. Inspect the same operation's
+dated `supervisor_control.upgrade.diagnostic` in `supervisor status --json`
+before choosing another action. This distinguishes recorded migration and Start
+progress without proving current readiness or clearing a previous
+`stop_and_report`. Follow the retained installation-upgrade guidance rather
+than repeating manual migration to diagnose it.
+
+An upgrade's optional `supervisor_control.client_failures` separates local
+preparation, handshake and mutation failures from the owner's reported result.
+Read every entry, including cleanup. `outcome_unknown: true` means a mutation
+write was attempted without a verified reply; it is not permission to resend.
+Keep the exact operation, stop that attempt, and use dated observations to
+diagnose it. A local deadline does not identify which resident step failed.
+
+The diagnostic's `target_prepared` stage covers a validated target record before
+successor Start acceptance, including predecessor shutdown and closure work.
+Read `predecessor_shutdown` as recorded facts: acknowledgement is not closure,
+and recorded closure is not current readiness. An absent object means that
+this read did not publish validated shutdown facts, not that every flag is
+false. Bootstrap `lease_unavailable` can reflect a concurrent maintenance
+holder; it does not by itself mean damaged state.
 
 `owner_refresh_successor_start_accepted` means Native cannot validate completion
 of an accepted target Start. Refresh would detach progress from the resident that

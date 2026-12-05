@@ -25,6 +25,7 @@ type CheckpointDescription struct {
 	Selection   string                        `json:"selection"`
 	WorkspaceID string                        `json:"workspace_id,omitempty"`
 	Cwd         string                        `json:"cwd,omitempty"`
+	CwdBase64   string                        `json:"cwd_base64,omitempty"`
 	State       string                        `json:"state"`
 	ReasonCode  string                        `json:"reason_code,omitempty"`
 	SnapshotRef string                        `json:"snapshot_ref,omitempty"`

@@ -28,6 +28,7 @@ type RuntimeProbeDefinition struct {
 	Executable       string   `json:"executable"`
 	ExecutableSHA256 string   `json:"executable_sha256"`
 	Directory        string   `json:"directory"`
+	DirectoryBase64  string   `json:"directory_base64,omitempty"`
 	Environment      []string `json:"environment"`
 	VersionArgs      []string `json:"version_args,omitempty"`
 	HelpArgs         []string `json:"help_args"`
@@ -35,21 +36,23 @@ type RuntimeProbeDefinition struct {
 }
 
 type runtimeCapabilityContract struct {
-	Revision      string   `json:"revision"`
-	Directory     string   `json:"directory"`
-	Environment   []string `json:"environment"`
-	OutputLimit   int64    `json:"output_limit"`
-	VersionArgs   []string `json:"version_args,omitempty"`
-	HelpArgs      []string `json:"help_args"`
-	RequiredFlags []string `json:"required_flags"`
+	Revision        string   `json:"revision"`
+	Directory       string   `json:"directory"`
+	DirectoryBase64 string   `json:"directory_base64,omitempty"`
+	Environment     []string `json:"environment"`
+	OutputLimit     int64    `json:"output_limit"`
+	VersionArgs     []string `json:"version_args,omitempty"`
+	HelpArgs        []string `json:"help_args"`
+	RequiredFlags   []string `json:"required_flags"`
 }
 
 type runtimeIndependentProbeContract struct {
-	Directory     string   `json:"directory"`
-	Environment   []string `json:"environment"`
-	VersionArgs   []string `json:"version_args,omitempty"`
-	HelpArgs      []string `json:"help_args"`
-	RequiredFlags []string `json:"required_flags"`
+	Directory       string   `json:"directory"`
+	DirectoryBase64 string   `json:"directory_base64,omitempty"`
+	Environment     []string `json:"environment"`
+	VersionArgs     []string `json:"version_args,omitempty"`
+	HelpArgs        []string `json:"help_args"`
+	RequiredFlags   []string `json:"required_flags"`
 }
 
 type runtimeIndependentInspectionContract struct {
@@ -59,6 +62,7 @@ type runtimeIndependentInspectionContract struct {
 	ExecutableSHA256 string                           `json:"executable_sha256"`
 	Arguments        []string                         `json:"arguments"`
 	Directory        string                           `json:"directory"`
+	DirectoryBase64  string                           `json:"directory_base64,omitempty"`
 	Environment      []string                         `json:"environment"`
 	OutputLimit      int64                            `json:"output_limit"`
 	Runtime          *runtimeIndependentProbeContract `json:"runtime,omitempty"`

@@ -58,3 +58,65 @@ func TestGatewayOutputReportsShortWrites(t *testing.T) {
 		t.Fatalf("short output accepted: %v", err)
 	}
 }
+
+func workspaceHumanResponse() Response {
+	workspaces := []deviceclient.Workspace{
+		{Alias: "alpha", ID: "a", Revision: 2, Enabled: true, Directory: "/alpha"},
+		{Alias: "beta", ID: "b", Revision: 3, Directory: "/beta"},
+	}
+	return Response{
+		Action: "workspaces", Profile: "profile", Online: "offline", ExecutionReadiness: "not_checked",
+		Access: &deviceclient.AccessPolicy{Mode: deviceclient.AccessWorkspaces, Revision: 4}, Workspaces: &workspaces,
+		Workspace: &deviceclient.Workspace{Alias: "selected", ID: "s", Revision: 5, Enabled: true, Directory: "/selected"},
+		Service:   &gatewayservice.Status{Name: "connector", Installed: true, State: "ready"},
+	}
+}
+
+const (
+	workspaceHumanPrefix = "gateway workspaces: profile=profile online=offline execution_readiness=not_checked\nfilesystem_access=workspaces revision=4\n"
+	workspaceHumanRows   = "workspace=alpha id=a revision=2 enabled=true directory=/alpha\nworkspace=beta id=b revision=3 enabled=false directory=/beta\n"
+)
+
+func TestGatewayHumanWorkspaceOutputPreservesLiteralOrder(t *testing.T) {
+	var output bytes.Buffer
+	if err := writeHuman(&output, workspaceHumanResponse()); err != nil {
+		t.Fatal(err)
+	}
+	const wanted = workspaceHumanPrefix + workspaceHumanRows + "workspace=selected id=s revision=5 enabled=true directory=/selected\nservice=connector installed=true state=ready stop_requested=false\n"
+	if output.String() != wanted {
+		t.Fatalf("human output changed: got %q; wanted %q", output.String(), wanted)
+	}
+}
+
+type failingWorkspaceHumanWriter struct {
+	bytes.Buffer
+	remaining, failures int
+	cause               error
+}
+
+func (w *failingWorkspaceHumanWriter) Write(data []byte) (int, error) {
+	if w.remaining == 0 {
+		w.failures++
+		return 0, w.cause
+	}
+	w.remaining--
+	return w.Buffer.Write(data)
+}
+
+func TestGatewayHumanWorkspaceWriteFailureStopsBeforeLaterOutput(t *testing.T) {
+	cause := errors.New("workspace output refused")
+	for _, test := range []struct {
+		name, prefix string
+		before       int
+	}{
+		{"list", workspaceHumanPrefix, 2},
+		{"selected", workspaceHumanPrefix + workspaceHumanRows, 4},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			output := &failingWorkspaceHumanWriter{remaining: test.before, cause: cause}
+			if err := writeHuman(output, workspaceHumanResponse()); !errors.Is(err, cause) || output.String() != test.prefix || output.failures != 1 {
+				t.Fatalf("workspace failure changed output/order: err=%v output=%q failed_writes=%d", err, output.String(), output.failures)
+			}
+		})
+	}
+}

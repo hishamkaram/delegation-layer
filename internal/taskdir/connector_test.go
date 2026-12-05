@@ -787,6 +787,10 @@ func TestConnectorExecutionOptionsProjectOnlyCanonicalRequestedValues(t *testing
 	}
 	var fields map[string]json.RawMessage
 	must(t, json.Unmarshal(data, &fields))
+	legacy := `{"provider":"codex:exec","permission":"workspace-write","budget_nanoseconds":1500000001,"model":{"kind":"explicit","value":"chosen-model"},"effort":{"kind":"explicit","value":"high"}}`
+	if string(data) != legacy {
+		t.Fatalf("legacy false execution JSON changed: %s", data)
+	}
 	if len(fields) != 5 {
 		t.Fatalf("unexpected execution metadata fields: %s", data)
 	}
@@ -794,6 +798,12 @@ func TestConnectorExecutionOptionsProjectOnlyCanonicalRequestedValues(t *testing
 	projected = connectorExecutionOptions(request)
 	if projected.Model.Kind != ConnectorSelectionNativeDefault || projected.Model.Value != "" || projected.Effort.Kind != ConnectorSelectionNativeDefault {
 		t.Fatalf("omitted request claimed a resolved default: %+v", projected)
+	}
+	request.RequestedConfig.Interactive = true
+	data, err = json.Marshal(connectorExecutionOptions(request))
+	must(t, err)
+	if !bytes.Contains(data, []byte(`"interactive":true`)) {
+		t.Fatalf("canonical interactive request was omitted: %s", data)
 	}
 }
 

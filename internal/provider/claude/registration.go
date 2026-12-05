@@ -10,6 +10,7 @@ import (
 // availability and flag compatibility are checked when a task is prepared.
 func Description() commonprovider.Description {
 	return commonprovider.Description{
+		ByteCwd:          true,
 		ID:               Provider,
 		Interaction:      task.InteractionCapabilities{SupportedModes: []string{Mode, WorkspaceWriteMode}, Clarification: true},
 		SupportedModes:   []string{Mode, WorkspaceWriteMode},

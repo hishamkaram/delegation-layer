@@ -84,6 +84,9 @@ func (v interpreter) Reference() task.PredicateRef {
 	if v.mode == WorkspaceWriteMode {
 		return WorkspaceWriteReference()
 	}
+	if v.mode == UnrestrictedMode {
+		return ReferenceForMode(v.mode)
+	}
 	return Reference()
 }
 

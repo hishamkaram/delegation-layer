@@ -23,6 +23,9 @@ func sameGuardedContinuationContext(saved, requested task.ConnectorContext) bool
 	if saved.RootToken != requested.RootToken || saved.Project != requested.Project {
 		return false
 	}
+	if !saved.DevicePath.Equal(requested.DevicePath) {
+		return false
+	}
 	if saved.WorkspaceConstraint == nil || requested.WorkspaceConstraint == nil {
 		return saved.WorkspaceConstraint == requested.WorkspaceConstraint
 	}

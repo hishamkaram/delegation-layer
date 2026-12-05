@@ -41,19 +41,19 @@ func (r ControlRuntime) UpgradeOwn(ctx context.Context, store *taskdir.Store, re
 	defer cancel()
 	pin, err := store.PinRootContext(operation)
 	if err != nil {
-		return infrastructure.UpgradeOutcome{}, err
+		return infrastructure.UpgradeOutcome{}, infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientRecords, false, err)
 	}
 	routing, ok := r.Routing.(UpgradeRouting)
 	if !ok {
-		return infrastructure.UpgradeOutcome{}, ErrInfrastructureAuthorityUnavailable
+		return infrastructure.UpgradeOutcome{}, infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientRoutingValidation, false, ErrInfrastructureAuthorityUnavailable)
 	}
 	client, _, err := installation.ResolvePrivateSupervisorExecutables(r.Lookup)
 	if err != nil {
-		return infrastructure.UpgradeOutcome{}, err
+		return infrastructure.UpgradeOutcome{}, infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientInstallationSelection, false, err)
 	}
 	selected, err := captureInfrastructureLaunchContext(pin, r.Options, client)
 	if err != nil {
-		return infrastructure.UpgradeOutcome{}, err
+		return infrastructure.UpgradeOutcome{}, infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientContextCapture, false, err)
 	}
 	outcome, contactErr := routing.UpgradeOwn(operation, store, selected, request, refreshOwner)
 	return outcome, errors.Join(contactErr, outcome.Validate(), checkInfrastructureTarget(operation, store, pin))

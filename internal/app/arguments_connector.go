@@ -13,6 +13,8 @@ import (
 const defaultConnectorControlTimeout = 30 * time.Second
 
 type ConnectorArguments struct {
+	ObserveOnly                bool
+	IncludeNativeFeatures      bool
 	ControlTimeout             time.Duration
 	Action                     string
 	ExpectedRoot               string
@@ -63,6 +65,12 @@ func registerConnectorFlags(fs *flag.FlagSet, a *Arguments) {
 	if a.Command == "status" || a.Command == "context" {
 		fs.BoolVar(&c.IncludeExecutionAssurance, "include-execution-assurance", false, "include task-lifetime-assurance-v1 diagnostics")
 	}
+	if a.Command == "status" {
+		fs.BoolVar(&c.ObserveOnly, "observe-only", false, "observe current Native facts without repair or task process effects")
+	}
+	if a.Command == "context" {
+		fs.BoolVar(&c.IncludeNativeFeatures, "include-native-features", false, "include optional compiled Native read and access contracts")
+	}
 	if a.Command == "dispatch" {
 		fs.StringVar(&c.OriginFile, "origin", "", "strict immutable origin JSON file or - for stdin")
 		return
@@ -72,7 +80,7 @@ func registerConnectorFlags(fs *flag.FlagSet, a *Arguments) {
 		fs.StringVar(&c.SuccessorOriginFile, "origin", "", "fresh successor immutable origin JSON file")
 	}
 	switch a.Command {
-	case "resolve", "status", "collect", "cancel", "result", "continue":
+	case "resolve", "status", "collect", "cancel", "result", "continue", "events", "logs", "reply", "steer":
 		fs.StringVar(&c.ExpectedSpecSHA256, "expected-spec-sha256", "", "expected immutable Delegate spec digest")
 	}
 	switch a.Command {
@@ -104,7 +112,7 @@ func registerConnectorFlags(fs *flag.FlagSet, a *Arguments) {
 
 func registerConnectorCommandFlags(fs *flag.FlagSet, a *Arguments) bool {
 	switch a.Command {
-	case "dispatch", "cancel", "status", "collect", "continue":
+	case "dispatch", "cancel", "status", "collect", "continue", "events", "logs", "reply", "steer":
 		registerConnectorFlags(fs, a)
 		return false
 	case "context", "resolve", "result", "origin":
@@ -203,6 +211,9 @@ func validateConnectorArguments(a *Arguments, positional []string) error {
 }
 
 func validateConnectorContextSelection(a Arguments) error {
+	if a.Connector.IncludeNativeFeatures && a.Connector.Action != "inspect" {
+		return errors.New("native feature projection applies only to context inspect")
+	}
 	if a.Connector.IncludeExecutionAssurance && a.Connector.Action != "inspect" {
 		return errors.New("execution assurance capability applies only to context inspect")
 	}

@@ -12,15 +12,18 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
-func TestNewRuntimeInspectionDefinitionRejectsInvalidUTF8Directory(t *testing.T) {
+func TestNewRuntimeInspectionDefinitionPreservesByteDirectory(t *testing.T) {
 	// Exercise the string boundary without creating a host-specific filename.
 	directory := "/workspace/" + string([]byte{0xff})
-	_, err := NewRuntimeInspectionDefinition(
+	definition, err := NewRuntimeInspectionDefinition(
 		CLIInfo{Path: "/usr/bin/provider"}, directory, []string{"LANG=C"},
 		RuntimeCapability{VersionArgs: []string{"--version"}},
 	)
-	if !errors.Is(err, ErrProfileUnavailable) {
-		t.Fatalf("invalid UTF-8 working directory must refuse the inspection: %v", err)
+	if err != nil || definition.Directory != directory || definition.Runtime == nil || definition.Runtime.Directory != directory {
+		t.Fatalf("byte cwd inspection changed: %+v err=%v", definition, err)
+	}
+	if _, err = NewRuntimeInspectionDefinition(CLIInfo{Path: "/usr/bin/provider"}, "/workspace/\x00", []string{"LANG=C"}, RuntimeCapability{VersionArgs: []string{"--version"}}); !errors.Is(err, ErrProfileUnavailable) {
+		t.Fatal("NUL cwd accepted", err)
 	}
 }
 

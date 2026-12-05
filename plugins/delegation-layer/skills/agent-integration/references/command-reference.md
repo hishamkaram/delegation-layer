@@ -599,6 +599,15 @@ Exit `0` includes preparation, helper refresh and history, not current readiness
 Exit `3` is pending, `1` fault/refusal, `2` invalid input. Follow `stop_and_report`
 even with exit `3`; a repeated completed OP proves only history.
 
+Supported builds also offer `delegate supervisor status --upgrade-predecessor OP --json`
+for the exact retained operation's current predecessor prefix. It does not
+advance the handoff or establish readiness. Its optional `transport_source`
+names Core's primary or validated-alias selection, not config equality or Wait
+custody. Check installed help and the
+[upgrade workflow](delegate-upgrade.md#installation-already-replaced-or-operation-interrupted)
+for its narrow phase/receipt prerequisites and dated result meanings. Preserve
+its `stop_and_report`; a successful observation grants no retry or mutation.
+
 Stop scheduler/connector and quiesce external writers, including endpoint aliases
 from other roots. Drain fences only participating admissions. Follow the
 [upgrade workflow](delegate-upgrade.md) for target pinning, cold recovery and
@@ -926,6 +935,13 @@ discovery is advisory, never an admission allowlist.
 | `blocked` or `unavailable` | `2` | Unresolved prerequisite. |
 | `failed` | `1` | Operational discovery failure. |
 | `failed` | `2` | Invalid or unsupported request, such as invalid cwd or root/workspace overlap; not an authentication block. |
+
+`failed/native_command_failed` means the provider model-discovery command in
+`source` returned an unsuccessful process result. Delegate's exit is not the
+child's exit. The public catalog does not retain the child numeric exit or
+underlying cause; do not infer authentication or installation failure. Preserve
+the failed observation and requested selection, and diagnose through the
+bounded public evidence rather than retrying or substituting a provider.
 
 Validate the whole envelope. Keep optional typed `failure` and fixed `error`
 with the result; follow `failure.next_action`, stopping on `stop_and_report`.

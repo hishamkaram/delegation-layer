@@ -147,6 +147,10 @@ func TestRecoverableInspectionNonCandidatesRemainBusyWithoutSettlement(t *testin
 			err := supervisor.CheckRuntimeQuiescence(t.Context(), store, runtimeTestBinding(store), nil)
 			var fact *task.ControlFactError
 			if !supervisor.MaintenanceBusy(err) || !errors.Is(err, guardian.ErrProofPending) || errors.As(err, &fact) {
+				t.Logf("quiescence failure: root=%s error_type=%T deadline=%t canceled=%t identity=%t evidence=%t proof_pending=%t busy=%t", store.Root, err, errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled), errors.Is(err, task.ErrIdentityMismatch), errors.Is(err, task.ErrEvidenceFault), errors.Is(err, guardian.ErrProofPending), supervisor.MaintenanceBusy(err))
+				if errors.As(err, &fact) {
+					t.Logf("control fact: kind=%s name=%s reason=%s action=%s cause_type=%T", fact.FactKind, fact.Name, fact.ReasonCode, fact.NextAction, fact.Cause)
+				}
 				t.Fatalf("valid tracked inspection became a settlement refusal: %v", err)
 			}
 			if after := testsupport.SnapshotStore(t, store.Root); !reflect.DeepEqual(before, after) {

@@ -13,7 +13,7 @@ import (
 // gitMarker is deliberately structural and performs no Git discovery upward.
 // A malformed marker still remains a candidate for explicit inspection.
 func (s *selection) gitMarker(path string) *GitResult {
-	info, err := s.root.Lstat(childPath(path, ".git"))
+	info, err := s.lstat(childPath(path, ".git"))
 	if err == nil {
 		result := &GitResult{Status: GitCandidate, Kind: GitWorktree, Marker: "dot_git", Reason: "structural_only"}
 		if info.Mode().IsRegular() {
@@ -29,7 +29,7 @@ func (s *selection) gitMarker(path string) *GitResult {
 
 func (s *selection) bareMarker(path string) *GitResult {
 	for _, name := range []string{"HEAD", "objects", "refs"} {
-		info, err := s.root.Stat(childPath(path, name))
+		info, err := s.stat(childPath(path, name))
 		if errors.Is(err, fs.ErrNotExist) {
 			return &GitResult{Status: GitNotRepository}
 		}
@@ -49,7 +49,7 @@ func (s *selection) bareMarker(path string) *GitResult {
 }
 
 func (s *selection) isDirectory(path string) bool {
-	info, err := s.root.Stat(path)
+	info, err := s.stat(path)
 	return err == nil && info.IsDir()
 }
 
@@ -61,7 +61,7 @@ func (s *selection) inspectGit(path string) *GitResult {
 	metadata := path
 	if result.Kind != GitBare {
 		metadata = childPath(path, ".git")
-		info, err := s.root.Stat(metadata)
+		info, err := s.stat(metadata)
 		if err != nil {
 			result.Status, result.Reason = GitPartial, "metadata_unavailable_in_scope"
 			return result
@@ -102,6 +102,12 @@ func (s *selection) metadataPath(base, target string) (string, bool) {
 		return "", false
 	}
 	path := childPath(base, target)
+	if s.device {
+		if filepath.IsAbs(target) {
+			path = target
+		}
+		return path, true
+	}
 	if filepath.IsAbs(target) {
 		prefix := strings.TrimSuffix(s.root.Name(), string(filepath.Separator)) + string(filepath.Separator)
 		if target == s.root.Name() {

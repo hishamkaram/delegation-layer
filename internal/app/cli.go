@@ -20,6 +20,8 @@ func commandTree() commandSpec {
 	return commandSpec{Register: argumentFlags(registerGlobalFlags), Notes: "\nTask results keep admission, liveness and publication independent.\n", Summary: "Manage bounded agent tasks and their evidence", Children: []commandSpec{
 		gatewaySpec(),
 		filesystemSpec(),
+		taskReadSpec(),
+		nativeReadSpec(),
 		withFlags(commandSpec{Name: "tui", Summary: "Open the terminal workbench", Operands: "", Example: []string{"delegate", "tui"}, Notes: "\nRequires terminal stdin and stdout. Closing the workbench does not cancel admitted tasks or stop the independent scheduler host.\n", ExitNotes: "  3 forced exit with unresolved operations; signals use 128 + signal.\n"}, registerGlobalFlags),
 		{Name: "context", Summary: "Inspect or explicitly upgrade connector context", Children: []commandSpec{leaf("inspect", "Passively inspect pinned root and project", ""), leaf("initialize", "Create-only connector state without starting a supervisor", ""), leaf("enable-connector", "Explicit offline one-way root upgrade", "")}},
 		{Name: "resolve", Summary: "Passively resolve an immutable task or explicitly fence/recover it", Operands: "TASK_ID"},
@@ -46,7 +48,7 @@ func commandTree() commandSpec {
 		{Name: "capabilities", Summary: "Inspect provider capabilities", Notes: "\nRequired: --provider ID. This reads the compiled contract without probing the provider.\n", Example: []string{"delegate", "capabilities", "--provider", "codex:exec", "--json"}},
 		{Name: "models", Summary: "Discover advisory provider models and effort levels", Notes: "\nRequired: --provider ID. Optional --cwd ABS selects the native inspection context. Discovery is advisory and creates no task.\n", Example: []string{"delegate", "models", "--provider", "codex:exec", "--json"}},
 		{Name: "supervisor", AllowActionAfterSeparator: true, Summary: "Inspect and explicitly maintain the private supervisor", Children: []commandSpec{
-			leaf("status", "Inspect supervisor state or dated restart custody", ""), leaf("migrate", "Migrate a legacy supervisor explicitly", ""), {Name: "restart", Summary: "Restart a quiescent private runtime from its exact startup", Notes: "\nRequires --from-startup from supervisor status --runtime-restart. Run from a prepared persistent user context. Repeat only the same token to reconcile an accepted handoff.\n", ExitNotes: "  3 restart is blocked or pending; no provider task is launched.\n"}, {Name: "ensure-owner", Summary: "Prepare or hand over the private supervisor", Operands: "", Notes: "\nRun from a persistent user context outside task-owned scope. Plain ensure drains existing work before handing the queue to the installed pair. Before installation use --prepare-upgrade; afterward use --complete-upgrade OP from its response. --refresh-owner alone refreshes only the helper.\n", ExitNotes: "  3 upgrade is draining or pending; preserve its exact operation and follow next_action.\n"}, {Name: "stop-owner", Summary: "Stop infrastructure serving without cancelling tasks", ExitNotes: "  3 owner is busy; stop was refused and tasks were not cancelled.\n"},
+			{Name: "status", Summary: "Inspect supervisor state or dated restart custody", Notes: "\n--upgrade-predecessor OP observes only the retained upgrade predecessor prefix. It never advances the operation or proves readiness.\n"}, leaf("migrate", "Migrate a legacy supervisor explicitly", ""), {Name: "restart", Summary: "Restart a quiescent private runtime from its exact startup", Notes: "\nRequires --from-startup from supervisor status --runtime-restart. Run from a prepared persistent user context. Repeat only the same token to reconcile an accepted handoff.\n", ExitNotes: "  3 restart is blocked or pending; no provider task is launched.\n"}, {Name: "ensure-owner", Summary: "Prepare or hand over the private supervisor", Operands: "", Notes: "\nRun from a persistent user context outside task-owned scope. Plain ensure drains existing work before handing the queue to the installed pair. Before installation use --prepare-upgrade; afterward use --complete-upgrade OP from its response. --refresh-owner alone refreshes only the helper.\n", ExitNotes: "  3 upgrade is draining or pending; preserve its exact operation and follow next_action.\n"}, {Name: "stop-owner", Summary: "Stop infrastructure serving without cancelling tasks", ExitNotes: "  3 owner is busy; stop was refused and tasks were not cancelled.\n"},
 		}},
 		{Name: "workspace", AllowActionAfterSeparator: true, Register: registerWorkspaceParserFlags, Summary: "Inspect and control managed Git workspaces", Children: []commandSpec{
 			leaf("list", "List managed workspaces", ""), {Name: "status", Summary: "Observe a workspace or acknowledged operation", Operands: "WORKSPACE_ID", ExitNotes: "  3 workspace operation/observation pending; inspect the selected workspace and acknowledged operation before retrying.\n"}, {Name: "exec", Summary: "Run explicit argv within a managed workspace", ExitNotes: "  3 workspace operation pending; inspect its acknowledged operation before another exec.\n", Operands: "WORKSPACE_ID -- COMMAND ARGS...", Notes: "\nPass each command argument separately after --. No shell expansion is performed.\n", Example: []string{"delegate", "workspace", "exec", "WORKSPACE_ID", "--budget", "5m", "--", "go", "test", "./..."}}, {Name: "release", Summary: "Release a managed checkout", Operands: "WORKSPACE_ID", ExitNotes: "  3 workspace operation/observation pending; inspect the selected workspace and acknowledged operation before retrying.\n"}, {Name: "forget", Summary: "Forget an eligible managed workspace", Operands: "WORKSPACE_ID", ExitNotes: "  3 workspace operation/observation pending; inspect the selected workspace and acknowledged operation before retrying.\n"},
@@ -110,8 +112,8 @@ func argumentsForPath(path []string) Arguments {
 		configureGatewayPath(&a.Gateway, path)
 	case "context", "result", "origin":
 		a.Connector.Action = path[1]
-	case "filesystem":
-		a.Filesystem.Operation = path[1]
+	case "filesystem", "task-read", "native-read":
+		configureReadPath(&a, path)
 	case "supervisor":
 		a.SupervisorAction = path[1]
 	case "scheduler":
@@ -155,6 +157,7 @@ func registerOrdinaryParserFlags(fs *flag.FlagSet, p *argumentParser) error {
 	registerGlobalFlags(fs, &p.arguments)
 	registerCommandFlags(fs, &p.arguments, &p.watch)
 	registerRemoteFlags(fs, &p.arguments)
+	registerNativeAccessFlags(fs, &p.arguments)
 	return nil
 }
 
@@ -196,13 +199,18 @@ func extractExecArguments(a *Arguments, rest []string) ([]string, error) {
 
 func (p *argumentParser) validate(fs *flag.FlagSet) error {
 	a := &p.arguments
+	if err := finalizeNativeAccessArguments(fs, a); err != nil {
+		return err
+	}
+	if err := validateNativeAccessArguments(*a); err != nil {
+		return err
+	}
 	noteControlFlags(fs, a)
 	switch a.Command {
+	case "task-read", "native-read":
+		return validateReadArguments(a, fs)
 	case "gateway":
-		if err := a.validatePaths(); err != nil {
-			return err
-		}
-		return a.Gateway.Validate(fs.Args())
+		return validateParsedGateway(a, fs.Args())
 	case "workspace":
 		return validateWorkspaceArguments(a, fs.Args(), p.watch)
 	case "checkpoint":
@@ -210,10 +218,7 @@ func (p *argumentParser) validate(fs *flag.FlagSet) error {
 	case "schedule":
 		return validateParsedSchedule(a, fs)
 	case "teams":
-		if err := validateNoPositional("teams "+a.TeamAction, fs.Args()); err != nil {
-			return err
-		}
-		return validateTeamsArguments(*a)
+		return validateParsedTeams(a, fs.Args())
 	case "devices", "remote":
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "scope" {
@@ -224,10 +229,7 @@ func (p *argumentParser) validate(fs *flag.FlagSet) error {
 		*a = validated
 		return err
 	case "doctor":
-		if err := validateNoPositional("doctor", fs.Args()); err != nil {
-			return err
-		}
-		return validateDoctorArguments(a, fs)
+		return validateParsedDoctor(a, fs)
 	case "wait":
 		if p.anyMode && a.WaitAll {
 			return errors.New("wait accepts either --any or --all")
@@ -237,6 +239,27 @@ func (p *argumentParser) validate(fs *flag.FlagSet) error {
 	default:
 		return a.validate(fs.Args(), p.watch)
 	}
+}
+
+func validateParsedGateway(a *Arguments, positional []string) error {
+	if err := a.validatePaths(); err != nil {
+		return err
+	}
+	return a.Gateway.Validate(positional)
+}
+
+func validateParsedTeams(a *Arguments, positional []string) error {
+	if err := validateNoPositional("teams "+a.TeamAction, positional); err != nil {
+		return err
+	}
+	return validateTeamsArguments(*a)
+}
+
+func validateParsedDoctor(a *Arguments, fs *flag.FlagSet) error {
+	if err := validateNoPositional("doctor", fs.Args()); err != nil {
+		return err
+	}
+	return validateDoctorArguments(a, fs)
 }
 
 func validateParsedSchedule(a *Arguments, fs *flag.FlagSet) error {

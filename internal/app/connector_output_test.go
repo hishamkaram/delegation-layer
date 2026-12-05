@@ -20,6 +20,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
+	"github.com/hishamkaram/delegation-layer/internal/taskread"
 )
 
 type connectorOutputUsageInterpreter struct{ model string }
@@ -198,6 +199,32 @@ func TestConnectorOutputBindingProjectionKeepsEvidenceAndCopiesChangedValues(t *
 	}
 	if !bytes.Equal(before, connectorOutputEncode(t, response)) {
 		t.Fatal("JSON presentation mutated the original response")
+	}
+}
+
+func TestConnectorOutputBoundLogsKeepValidatedReadDescriptors(t *testing.T) {
+	f := connectorOutputFixture(t, "opaque-bound-origin")
+	commitConnectorFixtureResult(t, f, "exact bound log bytes")
+	response, code := f.public(t, "logs", f.request.TaskID)
+	if code != 0 || response.TaskRead == nil || response.TaskRead.Operation != taskread.Logs || response.TaskRead.Logs == nil {
+		t.Fatalf("bound log command lost its typed read family: %+v exit=%d", response, code)
+	}
+	if len(response.Raw) != 2 || !reflect.DeepEqual(response.Raw, *response.TaskRead.Logs) {
+		t.Fatalf("bound log descriptors were trimmed or changed: %+v", response)
+	}
+}
+
+func TestConnectorOutputBindingRejectsAuxiliaryRawOutsideTypedLogs(t *testing.T) {
+	for _, response := range []Response{
+		{Command: "logs"},
+		{Command: "logs", TaskRead: &taskread.Response{Version: 1, Operation: taskread.Events}},
+		{Command: "collect", TaskRead: &taskread.Response{Version: 1, Operation: taskread.Logs}},
+	} {
+		response.Raw = []taskdir.LogDescriptor{{Path: "auxiliary descriptor"}}
+		projected := projectConnectorOutput(response, connectorOutputBinding)
+		if projected.Raw != nil || projected.TaskRead != response.TaskRead {
+			t.Fatalf("unrelated raw field survived or typed read was lost: %+v", projected)
+		}
 	}
 }
 

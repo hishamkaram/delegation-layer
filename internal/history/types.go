@@ -31,9 +31,10 @@ const (
 )
 
 type Options struct {
-	Root        string
-	Environment []string
-	Registry    predicate.Registry
+	ExpectedRoot *taskdir.RootPin
+	Root         string
+	Environment  []string
+	Registry     predicate.Registry
 	// Rebuild discards only this root's owned cache under exclusive use lease.
 	// Close existing session handles before requesting it.
 	Rebuild bool
@@ -93,6 +94,7 @@ const (
 
 // Filters apply to dated observations, never a claim of global current state.
 type Query struct {
+	Kind                                             taskdir.IndexKind
 	Search, Admission, Liveness, Publication, Status string
 	After                                            string
 	Limit                                            int

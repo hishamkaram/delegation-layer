@@ -14,6 +14,9 @@ func present(response Response, operationErr error, jsonOutput bool, stdout, std
 	code := 0
 	if operationErr != nil {
 		response.Failure, response.NextAction, code = publicError(operationErr)
+		if response.Action == "access" && response.Failure == "migration_acceptance_required" {
+			response.NextAction = "run_gateway_access_migrate_with_acceptance"
+		}
 	}
 	if jsonOutput {
 		if err := writeJSON(stdout, response); err != nil {
@@ -57,18 +60,11 @@ func writeHuman(stdout io.Writer, response Response) error {
 			return err
 		}
 	}
-	if response.Workspaces != nil {
-		for _, workspace := range *response.Workspaces {
-			if _, err := fmt.Fprintf(stdout, "workspace=%s id=%s revision=%d enabled=%t directory=%s\n", workspace.Alias, workspace.ID, workspace.Revision, workspace.Enabled, workspace.Directory); err != nil {
-				return err
-			}
-		}
+	if err := writeAccessHuman(stdout, response); err != nil {
+		return err
 	}
-	if response.Workspace != nil {
-		w := response.Workspace
-		if _, err := fmt.Fprintf(stdout, "workspace=%s id=%s revision=%d enabled=%t directory=%s\n", w.Alias, w.ID, w.Revision, w.Enabled, w.Directory); err != nil {
-			return err
-		}
+	if err := writeWorkspacesHuman(stdout, response); err != nil {
+		return err
 	}
 	if response.Service != nil {
 		s := response.Service
@@ -85,6 +81,23 @@ func writeHuman(stdout io.Writer, response Response) error {
 		return err
 	}
 	return writeRootContextHuman(stdout, response.RootContext, response.NextAction)
+}
+
+func writeWorkspacesHuman(stdout io.Writer, response Response) error {
+	if response.Workspaces != nil {
+		for _, workspace := range *response.Workspaces {
+			if _, err := fmt.Fprintf(stdout, "workspace=%s id=%s revision=%d enabled=%t directory=%s\n", workspace.Alias, workspace.ID, workspace.Revision, workspace.Enabled, workspace.Directory); err != nil {
+				return err
+			}
+		}
+	}
+	if response.Workspace != nil {
+		w := response.Workspace
+		if _, err := fmt.Fprintf(stdout, "workspace=%s id=%s revision=%d enabled=%t directory=%s\n", w.Alias, w.ID, w.Revision, w.Enabled, w.Directory); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeUpgradeHuman(stdout io.Writer, u *UpgradeObservation) error {

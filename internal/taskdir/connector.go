@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/hishamkaram/delegation-layer/internal/config/policy"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -32,11 +33,12 @@ var (
 
 // ConnectorContextObservation contains opaque identities, never filesystem paths.
 type ConnectorContextObservation struct {
-	ContractVersion     int                       `json:"contract_version"`
-	Features            []string                  `json:"features"`
-	RootToken           string                    `json:"root_token"`
-	ProjectToken        string                    `json:"project_token,omitempty"`
-	WorkspaceConstraint *task.WorkspaceConstraint `json:"workspace_constraint,omitempty"`
+	ContractVersion     int                        `json:"contract_version"`
+	Features            []string                   `json:"features"`
+	RootToken           string                     `json:"root_token"`
+	ProjectToken        string                     `json:"project_token,omitempty"`
+	WorkspaceConstraint *task.WorkspaceConstraint  `json:"workspace_constraint,omitempty"`
+	DevicePath          *task.DevicePathConstraint `json:"device_path,omitempty"`
 }
 
 func identityToken(value any) (string, error) {
@@ -118,6 +120,9 @@ func ObservePathProjectContext(ctx context.Context, path string) (task.Directory
 		return task.DirectoryIdentity{}, err
 	}
 	identity := task.DirectoryIdentity{Kind: task.PathDirectoryBinding, Path: observed.Path}
+	if !utf8.ValidString(observed.Path) {
+		identity.Kind = task.BytePathDirectoryBinding
+	}
 	if err = identity.Validate(); err != nil {
 		return task.DirectoryIdentity{}, err
 	}
@@ -138,6 +143,16 @@ type pathProjectIdentity struct {
 	Path string `json:"path"`
 }
 
+type (
+	bytePathProjectIdentity struct {
+		PathBase64 string `json:"path_base64"`
+	}
+	bytePathProjectContextToken struct {
+		Version int                     `json:"version"`
+		Project bytePathProjectIdentity `json:"project"`
+	}
+)
+
 func ProjectToken(identity task.DirectoryIdentity) (string, error) {
 	if err := identity.Validate(); err != nil {
 		return "", err
@@ -145,6 +160,9 @@ func ProjectToken(identity task.DirectoryIdentity) (string, error) {
 	var value any = projectContextToken{1, identity}
 	if identity.IsPath() {
 		value = pathProjectContextToken{Version: 2, Project: pathProjectIdentity{Path: identity.Path}}
+	}
+	if identity.Kind == task.BytePathDirectoryBinding {
+		value = bytePathProjectContextToken{Version: 3, Project: bytePathProjectIdentity{PathBase64: base64.StdEncoding.EncodeToString([]byte(identity.Path))}}
 	}
 	data, err := task.MarshalCanonical(value)
 	if err != nil {
@@ -215,6 +233,16 @@ func parseProjectTokenIdentity(version int, data []byte) (task.DirectoryIdentity
 			return task.DirectoryIdentity{}, err
 		}
 		project = task.DirectoryIdentity{Kind: task.PathDirectoryBinding, Path: path.Path}
+	case 3:
+		var path bytePathProjectIdentity
+		if err := task.DecodeStrict(data, &path); err != nil {
+			return task.DirectoryIdentity{}, err
+		}
+		decoded, err := task.DecodePathJSON("", path.PathBase64)
+		if err != nil {
+			return task.DirectoryIdentity{}, err
+		}
+		project = task.DirectoryIdentity{Kind: task.BytePathDirectoryBinding, Path: decoded}
 	default:
 		return task.DirectoryIdentity{}, task.ErrIdentityMismatch
 	}
@@ -363,7 +391,7 @@ func (s *Store) EnableConnectorContext(ctx context.Context, offlineCutoverConfir
 	return s.EnableWorkspaceConnectorContext(ctx, offlineCutoverConfirmed, false)
 }
 
-func (s *Store) EnableWorkspaceConnectorContext(ctx context.Context, offlineCutoverConfirmed, workspace bool) (resultErr error) {
+func (s *Store) EnableWorkspaceConnectorContext(ctx context.Context, offlineCutoverConfirmed, workspace bool, devicePath ...bool) (resultErr error) {
 	if !offlineCutoverConfirmed {
 		return errors.New("offline cutover attestation required: stop/drain old writers and frontends first")
 	}
@@ -382,7 +410,7 @@ func (s *Store) EnableWorkspaceConnectorContext(ctx context.Context, offlineCuto
 	if err != nil {
 		return err
 	}
-	if addWorkspaceConnectorFeatures(record, workspace) {
+	if addConnectorSelectionFeatures(record, workspace, devicePath) {
 		changed = true
 	}
 	if !changed {
@@ -432,6 +460,11 @@ func addWorkspaceConnectorFeatures(record *task.RootRecord, workspace bool) bool
 func (s *Store) validateConnectorRecordContext(ctx context.Context, req *task.TaskRecord) error {
 	if req.ConnectorContext == nil {
 		return nil
+	}
+	if req.ConnectorContext.DevicePath != nil {
+		if err := s.requireDevicePathConnectorEnabled(ctx); err != nil {
+			return err
+		}
 	}
 	expected, err := ProjectToken(req.ConnectorContext.Project)
 	if err != nil {
@@ -503,6 +536,11 @@ func (l *ConnectorContextLease) validatePhysical(ctx context.Context) error {
 }
 
 func (l *ConnectorContextLease) validatePath(ctx context.Context) error {
+	if l.binding.DevicePath != nil {
+		if err := l.store.requireDevicePathConnectorEnabled(ctx); err != nil {
+			return err
+		}
+	}
 	if err := l.store.requirePathConnectorEnabled(ctx); err != nil {
 		return err
 	}
@@ -1782,12 +1820,18 @@ func (s *Store) acquireCreationNamespaceContext(ctx context.Context, id string) 
 }
 
 func (s *Store) retainTaskCreationContext(ctx context.Context, req *task.TaskRecord) (*ConnectorContextLease, error) {
+	if err := s.ValidateNewRequestContext(ctx, *req); err != nil {
+		return nil, err
+	}
 	if req.ConnectorContext == nil {
 		return nil, nil
 	}
 	token, err := ProjectToken(req.ConnectorContext.Project)
 	if err != nil {
 		return nil, err
+	}
+	if req.ConnectorContext.DevicePath != nil {
+		return s.RetainDevicePathConnectorContext(ctx, req.ConnectorContext.RootToken, token)
 	}
 	return s.retainConnectorContext(ctx, req.ConnectorContext.RootToken, token, req.ConnectorContext.WorkspaceConstraint)
 }
@@ -1857,14 +1901,15 @@ func (s *Store) validateRefusedTaskFragmentsContext(ctx context.Context, id stri
 
 // ConnectorReceipt derives immutable correlation directly from canonical task.json.
 type ConnectorReceipt struct {
-	ExecutionOptions    ConnectorExecutionOptions `json:"execution_options"`
-	RootToken           string                    `json:"root_token"`
-	ProjectToken        string                    `json:"project_token"`
-	WorkspaceConstraint *task.WorkspaceConstraint `json:"workspace_constraint,omitempty"`
-	TaskID              string                    `json:"task_id"`
-	Origin              task.GatewayOrigin        `json:"origin"`
-	SpecSHA256          string                    `json:"spec_sha256"`
-	BriefSHA256         string                    `json:"brief_sha256"`
+	ExecutionOptions    ConnectorExecutionOptions  `json:"execution_options"`
+	RootToken           string                     `json:"root_token"`
+	ProjectToken        string                     `json:"project_token"`
+	WorkspaceConstraint *task.WorkspaceConstraint  `json:"workspace_constraint,omitempty"`
+	DevicePath          *task.DevicePathConstraint `json:"device_path,omitempty"`
+	TaskID              string                     `json:"task_id"`
+	Origin              task.GatewayOrigin         `json:"origin"`
+	SpecSHA256          string                     `json:"spec_sha256"`
+	BriefSHA256         string                     `json:"brief_sha256"`
 }
 
 func (r *ReadOnlyStore) ReadConnectorReceiptContext(ctx context.Context, id string) (*ConnectorReceipt, error) {
@@ -1906,7 +1951,7 @@ func connectorReceipt(request task.TaskRecord, data []byte) (*ConnectorReceipt, 
 	if err != nil {
 		return nil, err
 	}
-	return &ConnectorReceipt{ExecutionOptions: connectorExecutionOptions(request), RootToken: request.ConnectorContext.RootToken, ProjectToken: project, WorkspaceConstraint: request.ConnectorContext.WorkspaceConstraint.Clone(), TaskID: request.TaskID, Origin: *request.Origin, SpecSHA256: task.ComputeSHA256(data), BriefSHA256: request.BriefSHA256}, nil
+	return &ConnectorReceipt{ExecutionOptions: connectorExecutionOptions(request), RootToken: request.ConnectorContext.RootToken, ProjectToken: project, WorkspaceConstraint: request.ConnectorContext.WorkspaceConstraint.Clone(), DevicePath: request.ConnectorContext.DevicePath.Clone(), TaskID: request.TaskID, Origin: *request.Origin, SpecSHA256: task.ComputeSHA256(data), BriefSHA256: request.BriefSHA256}, nil
 }
 
 func (r *ReadOnlyStore) ConnectorTaskEntryExistsContext(ctx context.Context, id string) (bool, error) {
@@ -2327,6 +2372,8 @@ type ConnectorRequestedSelection struct {
 type ConnectorExecutionOptions struct {
 	Provider          string                      `json:"provider"`
 	Permission        string                      `json:"permission"`
+	Interactive       bool                        `json:"interactive,omitempty"`
+	PermissionIntent  *task.PermissionIntent      `json:"permission_intent,omitempty"`
 	BudgetNanoseconds int64                       `json:"budget_nanoseconds"`
 	BudgetUnlimited   bool                        `json:"budget_unlimited,omitempty"`
 	Model             ConnectorRequestedSelection `json:"model"`
@@ -2341,7 +2388,7 @@ func connectorRequestedSelection(value string) ConnectorRequestedSelection {
 }
 
 func connectorExecutionOptions(request task.TaskRecord) ConnectorExecutionOptions {
-	return ConnectorExecutionOptions{Provider: request.Provider, Permission: request.Mode, BudgetNanoseconds: request.BudgetNanos, BudgetUnlimited: request.RequestedConfig.Budget == policy.UnlimitedBudget, Model: connectorRequestedSelection(request.RequestedConfig.Model), Effort: connectorRequestedSelection(request.RequestedConfig.Effort)}
+	return ConnectorExecutionOptions{Provider: request.Provider, Permission: request.Mode, Interactive: request.RequestedConfig.Interactive, PermissionIntent: request.RequestedConfig.ClonePermissionIntent(), BudgetNanoseconds: request.BudgetNanos, BudgetUnlimited: request.RequestedConfig.Budget == policy.UnlimitedBudget, Model: connectorRequestedSelection(request.RequestedConfig.Model), Effort: connectorRequestedSelection(request.RequestedConfig.Effort)}
 }
 
 // ReadCommittedResultOutcomeContext uses the canonical publication/seal

@@ -25,6 +25,29 @@ func openContent(root *os.Root, path string) (_ *os.File, resultErr error) {
 	return openHeldContent(root, path, 0)
 }
 
+func openDeviceContent(path string) (content *os.File, resultErr error) {
+	held, err := os.OpenFile(path, unix.O_PATH, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		closeErr := held.Close()
+		if closeErr != nil && content != nil {
+			closeErr = errors.Join(closeErr, content.Close())
+			content = nil
+		}
+		resultErr = errors.Join(resultErr, closeErr)
+	}()
+	info, err := held.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, failure(NotRegularFile, "file_kind", nil)
+	}
+	return os.OpenFile("/proc/self/fd/"+strconv.FormatUint(uint64(held.Fd()), 10), os.O_RDONLY|unix.O_NONBLOCK, 0)
+}
+
 func openHeldContent(root *os.Root, path string, followed int) (content *os.File, resultErr error) {
 	if followed > 8 {
 		return nil, failure(Changed, "file_link", syscall.ELOOP)

@@ -166,7 +166,7 @@ func (a *Arguments) validateLogArguments() error {
 	if !a.logOptionsSet {
 		return nil
 	}
-	if !strings.HasPrefix(a.TaskID, "remote:") {
+	if !strings.HasPrefix(a.TaskID, "remote:") && a.Connector.ExpectedRoot == "" {
 		return errors.New("log range options require remote:ID")
 	}
 	if a.LogStream != "stdout" && a.LogStream != "stderr" {

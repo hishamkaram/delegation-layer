@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/config/policy"
 
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
@@ -14,14 +13,17 @@ import (
 )
 
 func SelectAutoProvider(options StaticOptions, root, rootID, taskID, cwd string, requested task.TaskConfig, brief []byte, intent policy.BudgetIntent) (string, error) {
-	if requested.Permission == "" {
-		requested.Permission = config.DefaultMode
+	requested, err := task.ResolveRequestedPermission(requested)
+	if err != nil {
+		return "", err
 	}
 	providers := options.Catalog.Descriptions()
 	var reasons []string
 	considered := 0
 	authenticationBlocked := true
+	var supportedModes []string
 	for _, description := range providers {
+		supportedModes = append(supportedModes, description.SupportedModes...)
 		if requested.Interactive && !slices.Contains(description.SupportedOptions, commonprovider.OptionInteractive) {
 			continue
 		}
@@ -50,7 +52,8 @@ func SelectAutoProvider(options StaticOptions, root, rootID, taskID, cwd string,
 		return description.ID, nil
 	}
 	if len(reasons) == 0 {
-		return "", fmt.Errorf("%w: no provider supports permission %s", errNoReadyProvider, requested.Permission)
+		slices.Sort(supportedModes)
+		return "", errors.Join(errNoReadyProvider, &commonprovider.UnsupportedPermissionError{Provider: "auto", Requested: requested.Permission, Supported: slices.Compact(supportedModes)})
 	}
 	if considered > 0 && authenticationBlocked {
 		return "", fmt.Errorf("%w: %w: %s", commonprovider.ErrAuthenticationBlocked, errNoReadyProvider, strings.Join(reasons, "; "))
