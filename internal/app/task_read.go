@@ -128,7 +128,7 @@ func validateTaskReadDescriptor(a Arguments) error {
 		// The strict descriptor is read at the I/O edge. Validate the remaining
 		// request with a valid value; this does not assert publication authority.
 		copy := r
-		copy.Descriptor = &task.PayloadDescriptor{Basename: "result.txt", Length: 0, SHA256: task.ComputeSHA256(nil)}
+		copy.Descriptor = &task.PayloadDescriptor{Basename: "result.txt", Length: 1, SHA256: task.ComputeSHA256([]byte("x"))}
 		return taskread.Validate(copy)
 	}
 	return taskread.Validate(r)

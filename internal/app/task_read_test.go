@@ -3,7 +3,9 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,7 +13,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -131,33 +135,91 @@ func decodePublicReadResponse(data []byte, response *Response) error {
 }
 
 func TestPublicTaskReadAndHistoryPreserveCanonicalByteCwd(t *testing.T) {
-	f, cwd := newByteCwdConnectorTask(t)
+	for _, test := range []struct{ name, directory string }{{"unicode", "cwd-λ"}, {"bytes", "cwd\xff"}} {
+		t.Run(test.name, func(t *testing.T) {
+			cwd := filepath.Join(t.TempDir(), test.directory)
+			if err := os.Mkdir(cwd, 0o700); err != nil {
+				if test.name != "bytes" || !errors.Is(err, syscall.EILSEQ) {
+					t.Fatal(err)
+				}
+				assertPublicTaskReadCwdOSRefusal(t, cwd)
+				t.Log("filesystem rejected byte cwd creation with EILSEQ; checked Native refusal and unchanged records")
+				return
+			}
+			t.Log("filesystem accepted the cwd; checking public task, history and context projections")
+			f, canonical := newTaskReadCwdFixture(t, cwd)
+			assertPublicTaskReadCwd(t, f, canonical)
+		})
+	}
+}
+
+func assertPublicTaskReadCwd(t *testing.T, f *connectorFixture, cwd string) {
+	t.Helper()
+	before := snapshotRebootTaskFiles(t, f.task.Dir)
 	deps := f.deps
 	deps.Environment = []string{"HOME=" + t.TempDir(), "XDG_CACHE_HOME=" + t.TempDir()}
 	show := readPublicTaskForTest(t, f, "show", []string{f.request.TaskID}, deps)
-	if show.TaskRead == nil || show.TaskRead.Task == nil || show.TaskRead.Task.Request.CanonicalCwd != cwd {
+	assertPublicTaskShowCwd(t, show, f, cwd)
+	page := readPublicTaskForTest(t, f, "list", nil, deps)
+	assertPublicTaskHistoryCwd(t, page, f, cwd)
+	text, encoded, err := task.EncodePathJSON(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	context := runNativeReadForTest(t, f.store.Root, f.rootToken, taskread.Context, taskread.CatalogRequest{Cwd: text, CwdBase64: encoded}, deps)
+	if context.Context == nil || context.Context.RootToken != f.rootToken || context.Context.ProjectToken != f.projectToken || (context.Context.DevicePath != nil) != !utf8.ValidString(cwd) {
+		t.Fatalf("cwd context changed its exact physical/device identity: %+v", context)
+	}
+	if after := snapshotRebootTaskFiles(t, f.task.Dir); !reflect.DeepEqual(before, after) {
+		t.Fatal("public task/history/context read changed canonical task records")
+	}
+}
+
+func assertPublicTaskShowCwd(t *testing.T, show Response, f *connectorFixture, cwd string) {
+	t.Helper()
+	if show.RootID != f.store.RootID || show.TaskRead == nil || show.TaskRead.RootToken != f.rootToken || show.TaskRead.Task == nil || show.TaskRead.Task.Request == nil {
+		t.Fatalf("show lost its root or task identity: %+v", show)
+	}
+	request := show.TaskRead.Task.Request
+	if request.CanonicalCwd != cwd || request.TaskID != f.request.TaskID || request.ConnectorContext == nil || !reflect.DeepEqual(request.ConnectorContext, f.request.ConnectorContext) || !reflect.DeepEqual(request.Origin, f.request.Origin) {
 		t.Fatalf("show changed canonical cwd bytes: %+v", show)
 	}
-	page := readPublicTaskForTest(t, f, "list", nil, deps)
-	encoded := base64.StdEncoding.EncodeToString([]byte(cwd))
-	if page.TaskRead == nil || page.TaskRead.History == nil {
+	for name, published := range map[string]string{"task.json": show.TaskRead.Task.SpecSHA256, "meta.json": show.TaskRead.Task.MetaSHA256} {
+		data, err := os.ReadFile(filepath.Join(f.task.Dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(data)
+		if published != hex.EncodeToString(digest[:]) {
+			t.Fatalf("show changed canonical %s digest", name)
+		}
+	}
+}
+
+func assertPublicTaskHistoryCwd(t *testing.T, page Response, f *connectorFixture, cwd string) {
+	t.Helper()
+	if page.RootID != f.store.RootID || page.TaskRead == nil || page.TaskRead.RootToken != f.rootToken || page.TaskRead.History == nil {
 		t.Fatalf("history missing: %+v", page)
 	}
+	history := page.TaskRead.History
+	if !history.EOF || !history.Complete || history.NextCursor != "" || history.Progress.Incomplete {
+		t.Fatalf("small complete fixture lost truthful history EOF: %+v", history)
+	}
+	wantedText, wantedBytes := cwd, ""
+	if !utf8.ValidString(cwd) {
+		wantedText, wantedBytes = "", base64.StdEncoding.EncodeToString([]byte(cwd))
+	}
 	found := false
-	for _, entry := range page.TaskRead.History.Entries {
+	for _, entry := range history.Entries {
 		if entry.TaskID == f.request.TaskID {
 			found = true
-			if entry.Cwd != "" || entry.CwdBase64 != encoded {
-				t.Fatalf("history emitted lossy path text: %+v", entry)
+			if entry.Cwd != wantedText || entry.CwdBase64 != wantedBytes {
+				t.Fatalf("history changed exact text/byte cwd authority: %+v", entry)
 			}
 		}
 	}
 	if !found {
 		t.Fatal("history omitted canonical byte cwd task")
-	}
-	context := runNativeReadForTest(t, f.store.Root, f.rootToken, taskread.Context, taskread.CatalogRequest{CwdBase64: encoded}, deps)
-	if context.Context == nil || context.Context.ProjectToken != f.projectToken || context.Context.DevicePath == nil {
-		t.Fatalf("byte cwd context changed identity: %+v", context)
 	}
 }
 
@@ -177,21 +239,24 @@ func readPublicTaskForTest(t *testing.T, f *connectorFixture, operation string, 
 	return response
 }
 
-func newByteCwdConnectorTask(t *testing.T) (*connectorFixture, string) {
+func newTaskReadCwdFixture(t *testing.T, cwd string) (*connectorFixture, string) {
 	t.Helper()
 	f := newConnectorFixture(t)
 	if err := f.store.EnableWorkspaceConnectorContext(t.Context(), true, false, true); err != nil {
-		t.Fatal(err)
-	}
-	cwd := filepath.Join(t.TempDir(), "cwd\xff")
-	if err := os.Mkdir(cwd, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	canonical, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
 		t.Fatal(err)
 	}
-	project, err := taskdir.ObservePathProjectContext(t.Context(), canonical)
+	var project task.DirectoryIdentity
+	if utf8.ValidString(canonical) {
+		// The existing UTF-8 native-read context API observes physical identity;
+		// the byte selector API retains its explicit device-path binding.
+		project, err = taskdir.ObserveProjectContext(t.Context(), canonical)
+	} else {
+		project, err = taskdir.ObservePathProjectContext(t.Context(), canonical)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +264,12 @@ func newByteCwdConnectorTask(t *testing.T) (*connectorFixture, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding, err := f.store.RequireDevicePathConnectorContext(t.Context(), f.rootToken, token, canonical)
+	var binding *task.ConnectorContext
+	if utf8.ValidString(canonical) {
+		binding, err = f.store.RequireConnectorContext(t.Context(), f.rootToken, token, canonical)
+	} else {
+		binding, err = f.store.RequireDevicePathConnectorContext(t.Context(), f.rootToken, token, canonical)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,6 +291,59 @@ func newByteCwdConnectorTask(t *testing.T) (*connectorFixture, string) {
 	})
 	f.task, f.request, f.projectToken = td, request, token
 	return f, canonical
+}
+
+func TestPublicNativeReadRejectsUnavailableByteCwd(t *testing.T) {
+	// An actual absent path exercises the same refusal consumer on byte-capable
+	// Linux filesystems; no valid byte directory or provider run is fabricated.
+	assertPublicTaskReadCwdOSRefusal(t, filepath.Join(t.TempDir(), "absent\xff"))
+}
+
+func assertPublicTaskReadCwdOSRefusal(t *testing.T, cwd string) {
+	t.Helper()
+	_, lookupErr := os.Lstat(cwd)
+	var pathError *os.PathError
+	if !errors.As(lookupErr, &pathError) || pathError.Err == nil {
+		t.Fatalf("cwd fixture lacks independent OS lookup refusal: %v", lookupErr)
+	}
+	identity, err := taskdir.ObservePathProjectContext(t.Context(), cwd)
+	if !errors.Is(err, pathError.Err) || identity != (task.DirectoryIdentity{}) {
+		t.Fatalf("Native changed independently observed OS refusal: %+v, %v", identity, err)
+	}
+	f := newConnectorFixture(t)
+	if err = f.store.EnableWorkspaceConnectorContext(t.Context(), true, false, true); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotRebootTaskFiles(t, f.store.Root)
+	request := taskread.CatalogRequest{Version: 1, CwdBase64: base64.StdEncoding.EncodeToString([]byte(cwd))}
+	normalized, err := taskread.NormalizeCatalogRequest(taskread.Context, request)
+	if err != nil || normalized.Cwd != cwd {
+		t.Fatalf("byte selector failed before the OS lookup boundary: %+v, %v", normalized, err)
+	}
+	data, err := task.MarshalCanonical(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := f.deps
+	deps.Environment = []string{"HOME=" + t.TempDir(), "XDG_CACHE_HOME=" + t.TempDir()}
+	deps.Input = bytes.NewReader(data)
+	var stdout, stderr bytes.Buffer
+	code := RunContext(t.Context(), []string{"native-read", "context", "--root", f.store.Root, "--expected-root", f.rootToken, "--request", "-", "--json"}, &stdout, &stderr, deps)
+	var response Response
+	if err = decodePublicReadResponse(stdout.Bytes(), &response); err != nil {
+		t.Fatalf("Native refusal was not public structured JSON: %v", err)
+	}
+	assertPublicNativeCwdRefusal(t, response, code, f.store.RootID)
+	if after := snapshotRebootTaskFiles(t, f.store.Root); !reflect.DeepEqual(before, after) {
+		t.Fatal("refused cwd changed the root or canonical task records")
+	}
+}
+
+func assertPublicNativeCwdRefusal(t *testing.T, response Response, code int, root string) {
+	t.Helper()
+	if code == 0 || response.RootID != root || response.NativeRead != nil || response.Failure == nil || response.Failure.Code == "" || response.Failure.Stage == "" || response.Failure.NextAction == "" {
+		t.Fatalf("unsupported cwd released data or lost its checked-root refusal: %+v", response)
+	}
 }
 
 func readContextForTest(t *testing.T, f *connectorFixture, optIn bool) Response {
