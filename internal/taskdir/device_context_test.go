@@ -3,12 +3,16 @@ package taskdir
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"syscall"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
@@ -54,7 +58,24 @@ func TestDeviceContextActivationPreservesExistingRootAndRecords(t *testing.T) {
 func TestDeviceByteCwdPreparationReloadAndNativeProcess(t *testing.T) {
 	store := testStore(t)
 	path := filepath.Join(t.TempDir(), "cwd\xff")
-	must(t, os.Mkdir(path, 0o700))
+	if err := os.Mkdir(path, 0o700); err != nil {
+		if !errors.Is(err, syscall.EILSEQ) {
+			t.Fatal(err)
+		}
+		// Creation and lookup can report different causes for an illegal name.
+		// Match Native's refusal to this filesystem's independent lookup result.
+		_, lookupErr := os.Lstat(path)
+		var expected error = syscall.EILSEQ
+		if errors.Is(lookupErr, os.ErrNotExist) {
+			expected = os.ErrNotExist
+		} else if !errors.Is(lookupErr, syscall.EILSEQ) {
+			t.Fatalf("unexpected byte-name lookup result: %v", lookupErr)
+		}
+		assertDeviceCwdOSRefusal(t, store, path, expected)
+		t.Log("filesystem rejected byte-name creation with EILSEQ; Native refused the cwd without mutation")
+		return
+	}
+	t.Log("filesystem accepted the byte cwd; checking preparation, reload and native process cwd")
 	canonical, err := filepath.EvalSymlinks(path)
 	must(t, err)
 	identity, err := ObservePathProjectContext(t.Context(), canonical)
@@ -90,6 +111,83 @@ func TestDeviceByteCwdPreparationReloadAndNativeProcess(t *testing.T) {
 	request.CanonicalCwd, request.ConnectorContext = canonical, binding
 	directory, err := store.CreateTaskContext(t.Context(), request.TaskID, request, brief, meta)
 	must(t, err)
+	assertDeviceCwdReloadAndNativeProcess(t, store, directory, canonical)
+}
+
+func TestDeviceUnicodeCwdPreparationReloadAndNativeProcess(t *testing.T) {
+	store := testStore(t)
+	path := filepath.Join(t.TempDir(), "cwd-東京-λ")
+	must(t, os.Mkdir(path, 0o700))
+	canonical, err := filepath.EvalSymlinks(path)
+	must(t, err)
+	identity, err := ObservePathProjectContext(t.Context(), canonical)
+	must(t, err)
+	if identity.Kind != task.PathDirectoryBinding || identity.Path != canonical {
+		t.Fatal("Unicode cwd lacks its exact text path identity")
+	}
+	project, err := ProjectToken(identity)
+	must(t, err)
+	wire, err := base64.RawURLEncoding.Strict().DecodeString(project)
+	must(t, err)
+	text, err := json.Marshal(canonical)
+	must(t, err)
+	want := `{"version":2,"project":{"path":` + string(text) + "}}\n"
+	if string(wire) != want {
+		t.Fatalf("wrong Unicode token bytes: %s", wire)
+	}
+	must(t, store.EnableWorkspaceConnectorContext(t.Context(), true, false, true))
+	root, err := store.RootTokenContext(t.Context())
+	must(t, err)
+	binding, err := store.RequireDevicePathConnectorContext(t.Context(), root, project, canonical)
+	must(t, err)
+	request, meta, brief := preparedInput(t, store)
+	request.CanonicalCwd, request.ConnectorContext = canonical, binding
+	directory, err := store.CreateTaskContext(t.Context(), request.TaskID, request, brief, meta)
+	must(t, err)
+	assertDeviceCwdReloadAndNativeProcess(t, store, directory, canonical)
+}
+
+func TestDeviceContextRejectsFileCwdWithoutMutation(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "not-a-directory")
+	must(t, os.WriteFile(file, []byte("ordinary file"), 0o600))
+	path := filepath.Join(file, "cwd")
+	if _, err := os.Lstat(path); !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("fixture OS lookup = %v; want ENOTDIR", err)
+	}
+	assertDeviceCwdOSRefusal(t, testStore(t), path, syscall.ENOTDIR)
+}
+
+func assertDeviceCwdOSRefusal(t *testing.T, store *Store, path string, expected error) {
+	t.Helper()
+	must(t, store.EnableWorkspaceConnectorContext(t.Context(), true, false, true))
+	root, err := store.RootTokenContext(t.Context())
+	must(t, err)
+	before := snapshotTree(t, store.Root)
+	idsBefore, err := store.TaskIDs(t.Context())
+	must(t, err)
+	identity, err := ObservePathProjectContext(t.Context(), path)
+	if !errors.Is(err, expected) || identity != (task.DirectoryIdentity{}) {
+		t.Fatalf("unusable cwd observation = %+v, %v; want no identity and %v", identity, err, expected)
+	}
+	kind := task.PathDirectoryBinding
+	if !utf8.ValidString(path) {
+		kind = task.BytePathDirectoryBinding
+	}
+	project, err := ProjectToken(task.DirectoryIdentity{Kind: kind, Path: path})
+	must(t, err)
+	binding, err := store.RequireDevicePathConnectorContext(t.Context(), root, project, path)
+	if !errors.Is(err, expected) || binding != nil {
+		t.Fatalf("unusable cwd preparation = %+v, %v; want no context and %v", binding, err, expected)
+	}
+	idsAfter, err := store.TaskIDs(t.Context())
+	must(t, err)
+	if !slices.Equal(idsBefore, idsAfter) || !reflect.DeepEqual(before, snapshotTree(t, store.Root)) {
+		t.Fatal("refused cwd changed the Native store or task inventory")
+	}
+}
+
+func assertDeviceCwdReloadAndNativeProcess(t *testing.T, store *Store, directory *TaskDir, canonical string) {
+	t.Helper()
 	t.Cleanup(func() { must(t, directory.Close()) })
 	data, err := os.ReadFile(filepath.Join(directory.Dir, "task.json"))
 	must(t, err)

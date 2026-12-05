@@ -35,7 +35,7 @@ func TestDeviceChildSelectorsPreserveExistingSeparatorsAndBytes(t *testing.T) {
 
 func TestDeviceListRootAndTrailingSeparatorReturnExactChildSelectors(t *testing.T) {
 	f := newFixture(t)
-	write(t, filepath.Join(f.path, "entry\xff"), []byte("value"))
+	writeDeviceFixtureName(t, f, f.path, "entry\xff", "entry-λ", []byte("value"))
 	for _, parent := range []string{"/", f.path + "/"} {
 		oracle, err := os.ReadDir(parent)
 		must(t, err)
@@ -54,6 +54,7 @@ func TestDeviceListRootAndTrailingSeparatorReturnExactChildSelectors(t *testing.
 		if wanted := parent + oracle[0].Name(); string(path) != wanted {
 			t.Errorf("public listing changed selected parent: got %q; wanted %q", path, wanted)
 		}
+		assertDevicePathProjection(t, result.SelectedPath, result.SelectedPathBase64, parent)
 	}
 }
 
@@ -61,8 +62,7 @@ func TestDeviceReadAbsoluteSymlinkAndPagedBinary(t *testing.T) {
 	f := newFixture(t)
 	outside := t.TempDir()
 	data := bytes.Repeat([]byte{0, 255, 1, 128, 42}, MaxReadBytes/2)
-	name := filepath.Join(outside, "hidden\xff")
-	write(t, name, data)
+	name := writeDeviceFixtureName(t, f, outside, "hidden\xff", "hidden-λ", data)
 	link := filepath.Join(f.path, "absolute")
 	must(t, os.Symlink(name, link))
 	request := deviceRequest(f, link)
@@ -89,9 +89,7 @@ func TestDeviceReadAbsoluteSymlinkAndPagedBinary(t *testing.T) {
 	request.PathBase64 = base64.StdEncoding.EncodeToString([]byte(name))
 	result, err := Execute(t.Context(), f.root, Read, request)
 	must(t, err)
-	if result.SelectedPath != nil {
-		t.Fatal("non-UTF8 selector acquired a lossy text projection")
-	}
+	assertDevicePathProjection(t, result.SelectedPath, result.SelectedPathBase64, name)
 }
 
 func TestDeviceNativeSymlinkParentAndWorkspaceContainment(t *testing.T) {
@@ -136,7 +134,8 @@ func TestDeviceSelectorsAndChangedFileAreExplicit(t *testing.T) {
 
 func TestDeviceListByteNamesAndCursorBinding(t *testing.T) {
 	f := newFixture(t)
-	for _, name := range []string{".hidden", "b\xff", "z"} {
+	bytePath := writeDeviceFixtureName(t, f, f.path, "b\xff", "b-λ", []byte("value"))
+	for _, name := range []string{".hidden", "z"} {
 		write(t, filepath.Join(f.path, name), []byte("value"))
 	}
 	request := deviceRequest(f, f.path)
@@ -147,6 +146,17 @@ func TestDeviceListByteNamesAndCursorBinding(t *testing.T) {
 		t.Fatalf("invalid page: %+v", result.List)
 	}
 	request.Cursor = result.List.NextCursor
+	result, err = Execute(t.Context(), f.root, List, request)
+	must(t, err)
+	if result.List == nil || result.List.EOF || len(result.List.Entries) != 1 || result.List.NextCursor == "" {
+		t.Fatalf("byte/Unicode fixture was not a bounded middle page: %+v", result.List)
+	}
+	entry := result.List.Entries[0]
+	assertDevicePathProjection(t, entry.Name, entry.NameBase64, filepath.Base(bytePath))
+	assertDevicePathProjection(t, entry.Path, entry.PathBase64, bytePath)
+	if entry.RelativePath != nil || entry.RelativePathBase64 != "" {
+		t.Fatal("device entry leaked a scope-relative selector")
+	}
 	request.Path = t.TempDir()
 	_, err = Execute(t.Context(), f.root, List, request)
 	requireCode(t, err, InvalidRequest)
