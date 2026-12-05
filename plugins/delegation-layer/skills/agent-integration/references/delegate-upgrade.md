@@ -96,8 +96,16 @@ a queue snapshot.
 
 An optional `probe_reason` distinguishes a clean `endpoint_absent` from
 `endpoint_refused` in that same read. Neither proves process absence or closure.
-Missing detail supplies no finer fact. Operational errors or failed final
-continuity/cleanup invalidate source and clean reason. Even a completed prefix
+Missing detail supplies no finer fact. `binding_verification_failed` directly
+names a pure binding refusal after a completed constructor and successful final
+attribution/cleanup. Its retained source names only that completed selection,
+not which coordinate changed. Preserve an omitted outer `reason_code`; this
+binding-only branch uses its nested cause rather than inventing a general
+`observation_failed` value. Clean probe_reason remains absent on every error;
+other operational/context errors or failed final continuity/cleanup invalidate
+source and clean reason. The composite read uses Native's existing full-control
+deadline, preserving earlier caller cancellation and each command's own cap.
+Even a completed prefix
 omits terminal preparation, normal Store filesystem-support probes and the
 later completion effects. No value grants cold recovery, another selection,
 record repair or a completion replay.

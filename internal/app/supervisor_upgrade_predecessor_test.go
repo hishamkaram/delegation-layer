@@ -158,6 +158,7 @@ func TestUpgradePredecessorDispositionPreservesIndependentFaults(t *testing.T) {
 		reason SupervisorUpgradePredecessorCause
 	}{
 		{nil, "observed", ""},
+		{pueue.ErrBinding, "failed", "operational_fault"},
 		{context.Canceled, "failed", "cancelled"},
 		{context.DeadlineExceeded, "failed", "deadline_exceeded"},
 		{errUpgradePredecessorUnavailable, "blocked", "predecessor_unavailable"},
@@ -533,5 +534,82 @@ func assertUpgradePredecessorAttributionCleared(t *testing.T, observation *Super
 	t.Helper()
 	if observation.MaintenanceAssessment != nil || observation.ProbeReason != "" || observation.TransportSource != "" {
 		t.Fatalf("invalidated observation retained attributed facts: %+v", observation)
+	}
+}
+
+func TestUpgradePredecessorBindingRouteAttribution(t *testing.T) {
+	for _, row := range []struct {
+		stage SupervisorUpgradePredecessorStage
+		cause error
+		keep  bool
+	}{
+		{upgradePredecessorProbeStage, pueue.ErrBinding, true},
+		{upgradePredecessorProbeStage, errors.Join(pueue.ErrBinding, pueue.ErrBinding), true},
+		{upgradePredecessorQueueStage, pueue.ErrBinding, false},
+		{upgradePredecessorAssessmentStage, pueue.ErrBinding, false},
+		{upgradePredecessorProbeStage, errors.Join(pueue.ErrBinding, os.ErrPermission), false},
+		{upgradePredecessorProbeStage, errors.Join(pueue.ErrBinding, context.Canceled), false},
+		{upgradePredecessorProbeStage, errors.Join(pueue.ErrBinding, context.DeadlineExceeded), false},
+		{upgradePredecessorProbeStage, errors.Join(pueue.ErrBinding, errUpgradePredecessorCleanup), false},
+		{upgradePredecessorProbeStage, errors.Join(pueue.ErrBinding, errUpgradePredecessorSubjectChanged), false},
+	} {
+		response := newSupervisorCommandResponse("status")
+		observation := &SupervisorUpgradePredecessorObservation{Stage: row.stage, TransportSource: pueue.PrivateUpgradePredecessorRecordedPrimary}
+		response.SupervisorControl.Upgrade = &SupervisorUpgradeResponse{PredecessorObservation: observation}
+		got := finishUpgradePredecessorObservation(response, observation, row.cause)
+		want := pueue.PrivateUpgradePredecessorTransportSource("")
+		if row.keep {
+			want = pueue.PrivateUpgradePredecessorRecordedPrimary
+		}
+		if observation.TransportSource != want || observation.ProbeReason != "" || got.code != 1 || !errors.Is(got.err, row.cause) || got.response.SupervisorControl.NextAction != "stop_and_report" {
+			t.Fatalf("binding route attribution changed: observation=%+v err=%v", observation, got.err)
+		}
+		if row.keep && observation.Cause != "binding_verification_failed" {
+			t.Fatalf("binding failure became readiness: %+v", observation)
+		}
+	}
+}
+
+func TestUpgradePredecessorBindingFailureNamedThroughCLI(t *testing.T) {
+	runner := filepath.Join(t.TempDir(), "delegate-run")
+	writeRunnerFixture(t, runner, "runner")
+	store, deps, owner, op := upgradePredecessorAppFixture(t, runner)
+	assertUpgradeGenericPrimaryMismatch(t, store, deps, op)
+	// Fault only the fixture's canonical alias files (private_recovery.go names).
+	// The primary callback rewrite and the migration journal remain untouched.
+	for _, name := range []string{"legacy-pueue.yml", "legacy-supervisor.json"} {
+		if err := os.Remove(filepath.Join(store.Root, ".supervisor", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := snapshotMaintenanceStatusRoot(t, store.Root)
+	starts := len(owner.daemonWaits())
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--root", store.Root, "supervisor", "status", "--upgrade-predecessor", op, "--json"}, &stdout, &stderr, deps)
+	response := decodeHistoricalResponse(t, stdout.Bytes(), stderr.Bytes(), code)
+	observation := response.SupervisorControl.Upgrade.PredecessorObservation
+	if code != 1 || observation.Stage != upgradePredecessorProbeStage || observation.State != upgradePredecessorFailed || observation.Cause != "binding_verification_failed" {
+		t.Fatalf("binding failure was opaque: code=%d observation=%+v stderr=%s", code, observation, &stderr)
+	}
+	assertUpgradeBindingFailureProjection(t, response, store.Root, owner.base)
+	if len(owner.daemonWaits()) != starts {
+		t.Fatal("binding failure started daemon")
+	}
+	assertUpgradePredecessorRecordsUnchanged(t, store.Root, before)
+}
+
+func assertUpgradeBindingFailureProjection(t *testing.T, response Response, privateValues ...string) {
+	t.Helper()
+	observation := response.SupervisorControl.Upgrade.PredecessorObservation
+	if observation.TransportSource != pueue.PrivateUpgradePredecessorRecordedPrimary || observation.ProbeReason != "" || observation.MaintenanceAssessment != nil || response.SupervisorControl.NextAction != "stop_and_report" || response.SupervisorControl.ReasonCode != "" {
+		t.Fatalf("binding failure attribution changed: %+v", response.SupervisorControl)
+	}
+	if !strings.Contains(response.Error, "predecessor binding verification failed; preserve the exact operation") {
+		t.Fatalf("binding failure human summary was opaque: %s", response.Error)
+	}
+	for _, private := range privateValues {
+		if strings.Contains(response.Error, private) {
+			t.Fatalf("binding summary leaked private data: %s", response.Error)
+		}
 	}
 }

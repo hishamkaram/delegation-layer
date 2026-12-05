@@ -481,7 +481,7 @@ readiness. Its dated `stage` is `precondition`, `predecessor_probe`,
 `queue_snapshot`, `maintenance_assessment` or `completed`; `state` is
 `observed`, `blocked` or `failed`. Optional `cause` distinguishes
 `deadline_exceeded`, `cancelled`, `predecessor_unavailable`,
-`operational_fault` and `subject_changed`. The probe itself combines endpoint
+`operational_fault`, `subject_changed` and `binding_verification_failed`. The probe itself combines endpoint
 and queue checks; the stage alone does not identify a finer internal edge.
 
 An optional `transport_source` reports the constructor branch for this current
@@ -494,16 +494,25 @@ route or authorize primary restoration.
 
 A clean unavailable endpoint can include `probe_reason: "endpoint_absent"` or
 `"endpoint_refused"`, from that same observation. Neither establishes process
-absence or closure. Operational faults and failed root/OP/subject attribution,
-cancellation, deadline or cleanup omit source and clean reason. Read both with
-the outer cause and `stop_and_report`; no value grants a Start, selection change,
-record repair or completion retry.
+absence or closure. `binding_verification_failed` directly names a pure binding
+refusal after a completed constructor and successful final attribution/cleanup.
+Only that probe-stage fault retains its known `transport_source`; it does not
+identify which config coordinate changed. Its human summary says predecessor
+binding verification failed. The general outer `reason_code` is optional and
+can be absent for this binding-only failure; read the nested cause. Clean
+`probe_reason` stays absent on every error.
+Other operational faults and failed root/OP/subject attribution, cancellation,
+deadline or cleanup omit source and clean reason. Read both with the outer cause
+and `stop_and_report`; no value grants a Start, selection change, record repair
+or completion retry.
 
 `completed` is published only after exact-subject revalidation and client,
 lease and store cleanup. A safely attributed `maintenance_assessment` can
 report a canonical blocker, including failed or unknown evidence. Subject drift or cleanup faults
-invalidate that assessment. One finite observation deadline bounds the read;
-cleanup remains owned through closure. Even `completed` / `observed` proves
+invalidate that assessment. The existing full-control deadline bounds this
+composite read (85 seconds by default); each client command retains its own
+observation cap (5 seconds by default), and an earlier caller deadline wins.
+Cleanup remains owned through closure. Even `completed` / `observed` proves
 only this current prefix. It does not cover terminal-evidence preparation,
 normal Store filesystem-support probes, target reopening, recovery-binding
 writes, process capture, Wait custody, historical failure cause or provider

@@ -32,6 +32,7 @@ const (
 	upgradePredecessorCancelled         SupervisorUpgradePredecessorCause = "cancelled"
 	upgradePredecessorUnavailable       SupervisorUpgradePredecessorCause = "predecessor_unavailable"
 	upgradePredecessorOperationalFault  SupervisorUpgradePredecessorCause = "operational_fault"
+	upgradePredecessorBindingFailed     SupervisorUpgradePredecessorCause = "binding_verification_failed"
 	upgradePredecessorSubjectChanged    SupervisorUpgradePredecessorCause = "subject_changed"
 )
 
@@ -81,7 +82,7 @@ func supervisorUpgradePredecessor(parent context.Context, a Arguments, deps Depe
 	}
 	options := supervisorControlOptions(deps)
 	options.WaitForPendingClose = true
-	ctx, cancel := context.WithTimeout(parent, options.ObservationTimeout)
+	ctx, cancel := supervisor.ControlContextWithParent(parent, options)
 	defer cancel()
 	store, err := taskdir.OpenExistingStoreMetadataContext(ctx, root, deps.storeDependencies().registry())
 	if err != nil {
@@ -158,10 +159,10 @@ func observeUpgradePredecessorWork(ctx context.Context, store *taskdir.Store, pi
 	observation.Stage = upgradePredecessorProbeStage
 	options.RuntimeClientExecutable = subject.ClientExecutable
 	client, transport, err := pueue.ObservePrivateUpgradePredecessorTransportWithLock(ctx, pin, subject, options)
+	observation.TransportSource = transport.TransportSource
 	if err != nil {
 		return err
 	}
-	observation.TransportSource = transport.TransportSource
 	if client == nil {
 		observation.ProbeReason = transport.NotReadyReason
 		return errUpgradePredecessorUnavailable
@@ -194,19 +195,27 @@ func finishUpgradePredecessorObservation(response Response, observation *Supervi
 		observation.Stage = upgradePredecessorCompletedStage
 	}
 	observation.State, observation.Cause = upgradePredecessorDisposition(cause)
-	if !task.AllErrorCauses(cause, func(leaf error) bool { return exactRuntimeRestartCause(leaf, errUpgradePredecessorUnavailable) }) {
+	pureUnavailable := task.AllErrorCauses(cause, func(leaf error) bool { return exactRuntimeRestartCause(leaf, errUpgradePredecessorUnavailable) })
+	if !pureUnavailable {
 		observation.ProbeReason = ""
-		if cause != nil {
-			observation.TransportSource = ""
-		}
+	}
+	bindingRoute := observation.Stage == upgradePredecessorProbeStage && task.AllErrorCauses(cause, func(leaf error) bool { return exactRuntimeRestartCause(leaf, pueue.ErrBinding) })
+	if cause != nil && !pureUnavailable && !bindingRoute {
+		observation.TransportSource = ""
 	}
 	if errors.Is(cause, errUpgradePredecessorCleanup) || errors.Is(cause, errUpgradePredecessorSubjectChanged) || upgradePredecessorLeaseFault(cause) {
 		observation.MaintenanceAssessment = nil
+		observation.TransportSource = ""
+	}
+	failureMessage := "upgrade predecessor observation did not complete; preserve the exact operation"
+	if bindingRoute && (observation.TransportSource == pueue.PrivateUpgradePredecessorRecordedPrimary || observation.TransportSource == pueue.PrivateUpgradePredecessorValidatedAlias) {
+		observation.State, observation.Cause = upgradePredecessorFailed, upgradePredecessorBindingFailed
+		failureMessage = "predecessor binding verification failed; preserve the exact operation"
 	}
 	control := response.SupervisorControl
 	control.State, control.ActiveWork, control.MigrationReadiness, control.NextAction = "blocked", "unknown", "unknown", "stop_and_report"
 	if cause != nil {
-		return failedSupervisorCause(response, "upgrade predecessor observation did not complete; preserve the exact operation", cause, 1)
+		return failedSupervisorCause(response, failureMessage, cause, 1)
 	}
 	return commandResult{response: response}
 }

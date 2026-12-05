@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 
+	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
@@ -191,13 +192,18 @@ func ObservePrivateUpgradePredecessorTransportWithLock(ctx context.Context, root
 		err = errors.Join(err, ErrBinding)
 	}
 	var endpoint PrivateEndpointObservation
-	if err == nil {
+	endpointObserved := err == nil
+	if endpointObserved {
 		endpoint, err = client.ObservePrivateEndpoint(probeContext)
 	}
 	observed := privateSavedProbeObservation{client: client, ready: endpoint.ready(), endpoint: endpoint, reason: savedProbeEndpointReason(endpoint)}
 	client, reason, err := finishSavedPrivateMaintenanceProbe(subject.Observation.Predecessor, observed, err)
 	if err != nil {
-		return nil, PrivateUpgradePredecessorTransportObservation{}, err
+		metadata := PrivateUpgradePredecessorTransportObservation{}
+		if endpointObserved && source != "" && task.AllErrorCauses(err, func(leaf error) bool { return matchesExactUpgradeCause(leaf, ErrBinding) }) {
+			metadata.TransportSource = source
+		}
+		return nil, metadata, err
 	}
 	return client, PrivateUpgradePredecessorTransportObservation{TransportSource: source, NotReadyReason: reason}, nil
 }

@@ -239,8 +239,12 @@ func testUpgradePredecessorInvalidAlias(t *testing.T, kind string) {
 		client, metadata, probeErr := ObservePrivateUpgradePredecessorTransportWithLock(ctx, f.pin, f.subject, f.options)
 		closeSavedProbeTestClient(t, client, probeErr)
 		failure = probeErr
-		if probeErr == nil || client != nil || metadata != (PrivateUpgradePredecessorTransportObservation{}) {
-			t.Fatalf("invalid alias acquired alternate transport: metadata=%+v err=%v", metadata, probeErr)
+		wantSource := PrivateUpgradePredecessorTransportSource("")
+		if kind == "missing" || kind == "primary_drift" {
+			wantSource = PrivateUpgradePredecessorRecordedPrimary
+		}
+		if probeErr == nil || client != nil || metadata.TransportSource != wantSource || metadata.NotReadyReason != "" {
+			t.Fatalf("invalid alias lost bounded route or acquired transport: metadata=%+v want=%q err=%v", metadata, wantSource, probeErr)
 		}
 		return nil
 	})

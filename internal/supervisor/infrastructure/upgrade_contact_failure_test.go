@@ -228,7 +228,7 @@ func TestUpgradeClientIdentityFailureIsLocalBeforeDial(t *testing.T) {
 	f := newOwnerContactFixture(t)
 	legacy := f.auth.request
 	request := ownerUpgradeRequest{Protocol: ownerUpgradeProtocolVersion, RootID: legacy.RootID, Owner: legacy.Owner, PublicationSHA256: legacy.PublicationSHA256, Client: legacy.Client, Deadline: legacy.Deadline, Request: UpgradeRequest{Action: UpgradeEnsure, Context: f.auth.intent.Inputs.Context}}
-	request.Client.StartToken += "-different-self"
+	request.Client = differentOwnerFixtureProcess(t, request.Client)
 	if err := request.validate(); err != nil {
 		t.Fatalf("identity counterexample is not a valid request: %v", err)
 	}
