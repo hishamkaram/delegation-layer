@@ -133,8 +133,9 @@ repeat login is part of this migration.
 If Native's private supervisor has not been initialized, the upgrade preserves
 startup on first dispatch; it does not start a daemon just to verify the
 installation. Existing partial or conflicting state is reported explicitly.
-Current-readiness maintenance is internal to this command and needs no extra
-CLI flag or registration step.
+Normal upgrade maintenance is internal to this command and needs no extra
+registration step. The explicit recovery option below reduces maintenance
+authority for a narrowly supported retained invocation.
 
 On macOS, accepted maintenance runs automatically in the same user's existing
 GUI session, including when invoked through SSH. Preview stays passive. The
@@ -144,6 +145,129 @@ managed service definition. A retained pending invocation preserves that PATH
 even after service removal; only an initial invocation without either source
 uses the invoking user's PATH. No other SSH environment or credentials are
 copied into the GUI session.
+
+To inspect retained GUI installation facts without accepting an upgrade:
+
+```sh
+delegate gateway upgrade --preview --observe-invocation --json
+```
+
+Preserve the same root and profile. Ordinary preview stays unchanged. The optional
+`upgrade.invocation_observation` reports a dated `observed` request, `absent`
+request, `not_applicable` host, or `unobserved` read with its failure. Only an
+observed request includes `retained.selected_executable`, `scope_matches`,
+`saved_source_matches` and `selected_executable_matches`. These compare the
+validated saved request with this caller's current selection. The retained path
+is requested installation response data; do not put it in diagnostics or logs.
+`observed` describes a retained request read, not a running GUI job or closure.
+The command reads no child progress, starts no service or Native command, and
+changes no invocation record.
+
+These facts do not identify a historical failed branch, prove readiness or
+authorize another accepted invocation. The existing upgrade owner evaluates all
+current constraints on a later explicitly chosen request. Do not select another
+binary or reset records merely to make a comparison pass.
+
+An actual `gateway_source_conflict` may include top-level `source_conflict.stage`
+and `source_conflict.cause`. Causes distinguish `scope_changed`,
+`selected_executable_changed`, `saved_source_changed`, `acceptance_changed` and
+`runtime_path_changed`; the stage identifies the comparison that refused this
+request. Values such as paths, root tokens and runtime PATH remain outside that
+error detail. Independent I/O, context or cleanup faults suppress a sole-comparison
+detail; preserve the whole failure and next action.
+Accepted GUI child results cannot contain a passive invocation observation.
+Non-null observation data in that transport is rejected as
+`gateway_upgrade_record_invalid` before presentation; absent/null legacy fields
+remain compatible.
+
+For `gateway_upgrade_uncertain`, inspect recorded GUI progress separately:
+
+```sh
+delegate gateway upgrade --preview --observe-progress --json
+```
+
+This mode adds `upgrade.invocation_observation.progress`. It returns the recorded
+request deadline, expected Native operation and no-new-operation constraint,
+validated result/proof presence, and attempted/claimed/joined/cleaned marker
+presence. Optional result data includes its actual exit code, recorded operation
+and pending flag, and recorded upgrade/verification facts. Native operation
+references pass Native's parser before presentation. The view omits raw child
+responses, failure text, tokens and environment.
+
+Interpret result phase and verification fields only when `has_upgrade_progress`
+is true. `phase_supported: false` omits an unrecognized phase value; it does not
+invent a replacement. Recorded verification flags describe the old reply,
+not fresh Native readiness. The facts are independently read and dated, not an
+atomic child-process snapshot. Missing result, elapsed deadline or marker presence
+does not prove a missing job, closure or retry eligibility. This read makes no
+launchd/alive-lease probe, performs no cleanup and changes no state.
+The view covers the active request's files, not unreferenced staging records.
+Further owner evidence may be needed for staging or live-lease branches.
+
+Use exactly one observation mode. `--observe-progress` and `--observe-invocation`
+are mutually exclusive and require preview without acceptance or a private child
+locator. The immutable mode continues to ignore mutable child progress. Corrupt,
+unreadable or contradictory progress reports a fault with facts suppressed.
+
+### Constrained retained-current recovery
+
+After inspecting and retaining the progress response, an explicitly authorized
+operator on macOS can request this narrower recovery when installed help supports it:
+
+```sh
+delegate gateway upgrade --accept-execution-policy-removal --resume-retained-current --json
+```
+
+Keep the original root and profile. The GUI record owner selects the retained
+executable and PATH under the profile lock; the caller supplies neither a target
+nor a Native operation. Default CLI selection stays unchanged. Initial entry
+requires an unconstrained validated exit-1 `supervisor_transition` result with no
+operation or pending state, empty supervisor fields, both verification flags false,
+matching scope/source, and attempted/claimed/joined/cleaned evidence without a
+contradictory no-start proof. Other unconstrained record classes refuse. Capture
+the passive response first: normal replacement publication retires the old seed.
+
+The new request carries `no_new_native_operation: true`. It skips Native Ensure,
+including ReadyCurrent, and freshly verifies the original target's root,
+contracts and current admission before SDK source CAS or service installation
+and start. This is a new constrained request, not replay of the earlier Ensure
+or proof that it had no effects. An independently completed Native operation
+cannot supply the missing GUI operation reference.
+
+The same explicit mode can observe or reconcile an already constrained retained
+request through the existing owner rules, preserving its no-new restriction and
+source guards after interruption or failure. It never grants ordinary maintenance
+authority. A concrete refusal ends that attempt; inspect the same profile before
+choosing another action. No automatic retry follows from this option.
+
+| Failure | Meaning |
+| --- | --- |
+| `gateway_upgrade_resume_unsupported` | Retained GUI recovery is supported only on macOS; no journal was evaluated. |
+| `gateway_upgrade_resume_absent` | No retained active invocation exists. |
+| `gateway_upgrade_resume_incomplete` | Valid retained evidence lacks the required result or markers. |
+| `gateway_upgrade_resume_not_eligible` | The valid retained state is outside the supported recovery classes. |
+| `gateway_upgrade_target_unavailable` | The selected executable could not be located or validated, including absent, inaccessible or nonexecutable files. |
+| `gateway_upgrade_target_changed` | The selected executable resolves to a different canonical path; no replacement is selected. |
+
+These pre-publication refusals exit 1 with `inspect_same_profile`. Corruption,
+source conflicts and independent I/O/context/cleanup faults keep their existing
+errors. The option requires acceptance and excludes preview, either observation
+mode and the private child locator. Service startup still does not establish
+connector connectivity, provider authentication or Cloud acceptance.
+
+Target lookup failures do not mean the private record is corrupt. Actual invalid
+records keep `gateway_upgrade_record_invalid`; independent faults keep their
+existing classification. Restore or inspect the original selected installation
+through its supported owner, without editing the record or choosing a fallback.
+
+Current Native reports `gateway_native_readiness_required` when a successful
+inspection finds a pending transition or required handoff that the no-new
+restriction cannot perform. It exits 1 with `inspect_same_profile`; inspect the
+original Native state rather than bypassing that restriction. Observation faults
+keep their existing classification. An older retained child can still emit the
+legacy `gateway_source_conflict` without a comparison detail. A current parent
+cannot reconstruct its erased reason: do not infer source drift, a pending
+operation or permission to replay maintenance from that reply.
 
 Read `upgrade.phase`, `failure`, `next_action` and the Native supervisor
 observation together. Missing prerequisites and pending handoffs block progress;
@@ -300,6 +424,13 @@ Status reports dated local credentials and whether their identity is in use. It
 does not infer online connectivity or execution readiness from a certificate.
 Doctor checks the saved Native root identity and required feature locally. It
 does not probe a provider, repair a login, or claim provider authentication.
+A successful response with `identity_in_use: true` and `credential_state:
+"unknown"` deliberately withholds credential metadata. Device ID and generation
+can be absent; `0001-01-01T00:00:00Z` is an unset observation, not an expired
+certificate. The response does not identify the lease holder or prove connectivity.
+Root checks can still succeed independently. Preserve these unobserved facts
+rather than filling them from an earlier response or retrying an accepted upgrade
+to obtain them.
 Use the MCP client's device and capability tools to observe the actual Gateway
 connection, then explicitly select the intended device and project.
 

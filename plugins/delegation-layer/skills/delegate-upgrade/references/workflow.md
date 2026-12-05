@@ -157,6 +157,17 @@ executable copying/fingerprinting, invented roots or silent replay is a recovery
 step. A concrete refusal ends that attempt; bounded read-only diagnosis may
 continue. Preserve actionable evidence rather than retrying uncertain work.
 
+## Retained Gateway GUI recovery
+
+For Gateway upgrade uncertainty, preserve the same root/profile and inspect
+supported passive progress before choosing an action. Before using an authorized
+`--resume-retained-current` request, read the
+[constrained recovery contract](https://github.com/hishamkaram/delegation-layer/blob/main/docs/gateway-connect.md#constrained-retained-current-recovery).
+This recovery is macOS-only. Only the owner can qualify the exact failed class or an already no-new constrained
+request. This never repeats Ensure, changes default selection or attributes a
+missing Native operation. A refusal ends that attempt; preserve its typed error
+and next action rather than resetting records or retrying automatically.
+
 ## Explicit Gateway root context repair
 
 For a saved SDK root token that no longer matches after a device-number change,

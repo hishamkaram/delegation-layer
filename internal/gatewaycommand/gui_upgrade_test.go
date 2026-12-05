@@ -142,6 +142,8 @@ func (r *guiSDKRunner) child(ctx context.Context, request gatewayservice.GUIUpgr
 	code := 1
 	if err == nil {
 		deps := r.fixture.dependencies
+		// The child runs the recorded target, which may differ from its frontend.
+		deps.Executable = request.Executable
 		deps.Environment = []string{"PATH=" + request.RuntimePATH}
 		call := invocation{root: request.Root, profile: request.Profile, dependencies: deps, arguments: Arguments{Action: "upgrade", AcceptExecutionPolicyRemoval: request.Accepted}}
 		response := Response{SchemaVersion: 1, Command: "gateway", Action: "upgrade", Profile: request.Profile, Online: "unknown", ExecutionReadiness: "unknown"}

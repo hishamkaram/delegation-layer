@@ -43,7 +43,7 @@ input. Invalid requests keep exit `2` with scoped usage on the error stream.
 | `context`, `resolve`, guarded `result read`, `origin` | [Guarded local connector contract](connector-contract.md) |
 | `gateway connect/status/doctor/serve/disconnect`, `gateway workspace`, `gateway service` | [Gateway login, workspace approvals and per-user service](gateway-connect.md) |
 | `filesystem scopes/list/read/inspect/git` | [Bounded filesystem observations](connector-contract.md#read-only-filesystem-observations) |
-| `gateway upgrade --preview/--accept-execution-policy-removal` | [Existing-profile upgrade](gateway-connect.md#native-root-and-profile) |
+| `gateway upgrade --preview [--observe-invocation \| --observe-progress]` / `--accept-execution-policy-removal [--resume-retained-current]` | [Existing-profile upgrade, passive facts and constrained recovery](gateway-connect.md#native-root-and-profile) |
 | `gateway repair-context` | [Explicit root context repair](#root-context-repair) |
 | `supervisor status/ensure-owner/migrate/restart` | [Operator recovery](#supervisor-recovery) |
 | `settle ID [--kind task|inspection] --prepare/--confirm` | [Human maintenance permission](#human-maintenance-permission) |

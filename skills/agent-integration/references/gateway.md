@@ -159,6 +159,67 @@ saved operation and PATH. `gateway_upgrade_review_required` preserves Native's
 the same profile; see the [upgrade recovery guide](https://github.com/hishamkaram/delegation-layer/blob/main/docs/troubleshooting.md#gateway-upgrade-and-scope-errors).
 Same-path replacement still uses Native's installation upgrade procedure.
 
+For `gateway_source_conflict`, preserve any top-level `source_conflict.stage`
+and `source_conflict.cause`, then inspect the same root/profile with
+`delegate gateway upgrade --preview --observe-invocation --json` when installed
+help supports it. The dated `upgrade.invocation_observation` distinguishes
+observed/absent/not_applicable/unobserved and returns retained target plus
+scope/source/target equalities only after a validated read. It does not read
+child progress or authorize an accepted retry, binary switch or record reset.
+Use the [observation contract](https://github.com/hishamkaram/delegation-layer/blob/main/docs/gateway-connect.md#native-root-and-profile)
+before a dependent original-intent decision. The existing owner still enforces
+all current constraints. Keep returned installation paths out of logs/errors;
+retain whole faults when a sole-comparison detail is unavailable.
+
+For `gateway_upgrade_uncertain` with `inspect_same_profile`, stop that attempt.
+When installed help supports it, use the separate passive
+`delegate gateway upgrade --preview --observe-progress --json` with the same
+root/profile. It adds validated recorded result/proof/marker facts; the immutable
+mode stays unchanged. Read `has_upgrade_progress` before interpreting old phase
+or verification flags; unsupported phases are omitted with `phase_supported:
+false`. Preserve parsed Native operation references and recorded constraints.
+No result, elapsed deadline or marker proves job absence, closure or eligibility.
+The read does no launchd/alive probe, cleanup or Native/service work. Do not retry,
+retarget, guess a latest operation or reconcile history from another completed
+Native operation. Follow the [progress contract](https://github.com/hishamkaram/delegation-layer/blob/main/docs/gateway-connect.md#native-root-and-profile)
+before a dependent recovery decision; retain faults when progress is unreadable.
+
+Before an authorized retained-current recovery, read the
+[constrained recovery contract](https://github.com/hishamkaram/delegation-layer/blob/main/docs/gateway-connect.md#constrained-retained-current-recovery)
+and preserve the passive progress response. Where installed help supports it,
+`gateway upgrade --accept-execution-policy-removal --resume-retained-current`
+lets the owner select the original retained target/PATH under the profile lock.
+This recovery is macOS-only. Initial entry requires the exact failed supervisor-transition class; already
+no-new constrained requests use existing reconciliation without relaxing that
+constraint. Keep the same root/profile. The mode skips Ensure, including
+ReadyCurrent, and requires fresh passive readiness before SDK CAS/service start;
+it does not prove that earlier maintenance had no effects or identify its OP.
+Preserve `gateway_upgrade_resume_absent`, `gateway_upgrade_resume_incomplete` or
+`gateway_upgrade_resume_not_eligible` with `inspect_same_profile`; a refusal ends
+the attempt. Do not auto-retry, reset,
+retarget or infer provider/Cloud readiness. The owner retires the prior seed
+only through normal replacement publication, so retain its progress first.
+
+`gateway_upgrade_resume_unsupported` means the host feature is unsupported, not
+an ineligible observed record. `gateway_upgrade_target_unavailable` means target
+lookup/validation failed; `gateway_upgrade_target_changed` means canonical path
+resolution changed. Preserve `inspect_same_profile`, the original selection and
+whole faults. Do not treat either target error as corrupt metadata or select a
+fallback to make it pass.
+
+For local status/doctor, `identity_in_use=true` with unknown credential state is
+a successful unobserved-credentials response. ID/generation may be omitted and
+zero expiry is unset, not an observed expiry. Preserve the withheld facts; do not
+backfill them, name the lease holder, infer online/authentication, or repeat an
+accepted upgrade to satisfy an identity assertion. Root checks and owner-client
+connectivity observations remain separate.
+
+For `gateway_native_readiness_required`, preserve `inspect_same_profile`: Native
+observed a pending transition or handoff that the no-new restriction cannot
+perform. Do not bypass it with Ensure. Older retained children may keep the
+legacy `gateway_source_conflict` without a detail; preserve the actual code and
+never reconstruct an erased reason or operation from that shape.
+
 ## Gateway root context repair
 
 ```text

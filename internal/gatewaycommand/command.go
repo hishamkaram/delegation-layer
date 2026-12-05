@@ -32,12 +32,16 @@ type Dependencies struct {
 	NativeInstallation NativeInstallation
 	NativeMaintenance  NativeMaintenance
 	GUIUpgrade         gatewayservice.GUIUpgradeControl
+	GUIUpgradeObserver GUIUpgradeInvocationObserver
+	GUIUpgradeProgress GUIUpgradeProgressObserver
+	GUIUpgradeResume   GUIUpgradeResumeCurrentControl
 	// RootContextGate can supply the runtime owner at the application boundary.
 	// The default composes Native's existing bootstrap and closure authorities.
 	RootContextGate taskdir.RootContextReconciliationGate
 }
 
 type Response struct {
+	SourceConflict     *gatewayservice.GUIUpgradeSourceConflictDetail `json:"source_conflict,omitempty"`
 	guiExitCode        *int
 	SchemaVersion      int                                   `json:"schema_version"`
 	Command            string                                `json:"command"`

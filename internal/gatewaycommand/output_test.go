@@ -2,6 +2,7 @@ package gatewaycommand
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
@@ -11,6 +12,52 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
+
+func TestGatewayHumanExplainsWithheldBusyCredentialFactsWithoutChangingJSON(t *testing.T) {
+	// SDK Status returns this busy shape before reading identity metadata:
+	// deviceclient/status.go:36-48 and ConnectionStatus's optional facts.
+	for _, test := range []struct {
+		name, state string
+		busy, note  bool
+	}{
+		{"busy unknown", "unknown", true, true},
+		{"not busy unknown", "unknown", false, false},
+		{"busy other state", "valid", true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			credential := deviceclient.ConnectionStatus{GatewayID: "gateway", GatewayURL: "https://gateway.invalid", CredentialState: test.state, IdentityInUse: test.busy}
+			response := Response{SchemaVersion: 1, Command: "gateway", Action: "doctor", Credential: &credential, Online: "unknown", ExecutionReadiness: "unknown"}
+			before, err := json.Marshal(response)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var human, diagnostic bytes.Buffer
+			if present(response, nil, false, &human, &diagnostic) != 0 || diagnostic.Len() != 0 {
+				t.Fatal("successful credential observation became failure")
+			}
+			const note = "Credential details were not observed because the identity is in use."
+			if strings.Contains(human.String(), note) != test.note {
+				t.Fatalf("wrong withheld-facts explanation: %s", human.String())
+			}
+			assertCredentialJSONAndWithheldFactsUnchanged(t, response, before)
+		})
+	}
+}
+
+func assertCredentialJSONAndWithheldFactsUnchanged(t *testing.T, response Response, before []byte) {
+	t.Helper()
+	var output, diagnostic bytes.Buffer
+	if present(response, nil, true, &output, &diagnostic) != 0 {
+		t.Fatal("JSON observation became failure")
+	}
+	if !bytes.Equal(bytes.TrimSpace(output.Bytes()), before) || strings.Contains(output.String(), "Credential details were not observed") {
+		t.Fatal("human explanation changed JSON contract")
+	}
+	credential := response.Credential
+	if credential.DeviceID != "" || credential.CredentialGeneration != 0 || !credential.CertificateExpiresAt.IsZero() {
+		t.Fatal("presentation invented withheld credential facts")
+	}
+}
 
 func TestGatewayFailureProjectionKeepsSDKKindAndRedactsCause(t *testing.T) {
 	var output, diagnostic bytes.Buffer

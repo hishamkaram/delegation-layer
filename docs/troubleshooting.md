@@ -70,6 +70,70 @@ the exact operation and inspect its Native blocker instead of retrying. A known
 initial installation-verification failure permits correcting the installation
 and retrying, while ambiguous historical receipts remain uncertain. An invalid
 private record reports `gateway_upgrade_record_invalid` with `stop_and_report`.
+An accepted GUI result carrying a non-null passive observation section is also
+invalid: accepted maintenance and passive modes are separate contracts. Such
+data is rejected before presentation; do not edit the record to force a retry.
+
+`gateway_source_conflict` means Native refused an upgrade-intent comparison.
+When present, top-level `source_conflict.stage` and `source_conflict.cause` name
+the actual failed comparison. SDK connection conflicts use the different
+`gateway_connection_conflict` code. Before choosing a remedy, inspect the same
+profile passively:
+
+```sh
+delegate gateway upgrade --preview --observe-invocation --json
+```
+
+`upgrade.invocation_observation` exposes the validated retained target and dated
+scope/source/target equalities. `absent`, `not_applicable` and `unobserved` are
+distinct; a failed read supplies no retained facts. A different target alone
+does not identify the earlier refused branch or establish retry eligibility.
+The view does not read child cleanup/progress or authorize a binary switch,
+record reset or accepted replay. See the [observation contract](gateway-connect.md#native-root-and-profile).
+
+`gateway_upgrade_uncertain` does not identify a missing result or dead GUI job.
+A retained public phase that existing reconciliation cannot continue, unresolved
+staging, missing outcome or ownership evidence, and an ended observation context
+can reach that code. Stop that attempt and read the same profile with
+`delegate gateway upgrade --preview --observe-progress --json` when supported.
+This adds validated recorded result/proof/marker facts without a launchd probe,
+cleanup or new invocation. Use them to narrow the cause; an independently completed
+Native operation does not itself reconcile the GUI record. Preserve exact
+operation references and leave recovery to the existing owner.
+
+For the narrowly supported failed `supervisor_transition` record, or an already
+no-new-operation constrained invocation, the explicit
+`gateway upgrade --accept-execution-policy-removal --resume-retained-current`
+uses the owner-selected retained executable and fresh readiness checks. It never
+repeats Native Ensure or selects another operation. Read the
+[recovery contract](gateway-connect.md#constrained-retained-current-recovery)
+before using it; a progress read alone is not eligibility or permission.
+`gateway_upgrade_resume_absent` means no active record;
+`gateway_upgrade_resume_incomplete` means required valid evidence is missing;
+`gateway_upgrade_resume_not_eligible` means an unsupported record class. Each
+exits 1 with `inspect_same_profile`, without authorizing another accepted retry.
+Corruption and independent faults keep their original classifications. Do not
+reset records, switch defaults or infer connectivity from a successful start.
+
+`gateway_upgrade_resume_unsupported` means the feature is macOS-only; no retained
+state was evaluated. `gateway_upgrade_target_unavailable` means lookup or metadata
+validation failed, including missing, inaccessible or nonexecutable files.
+`gateway_upgrade_target_changed` means canonical resolution changed. Neither target
+error means journal corruption or permits choosing another target. Preserve
+`inspect_same_profile` and inspect the original selected installation.
+
+`gateway_native_readiness_required` means a successful Native inspection found a
+pending transition or handoff that an existing no-new-operation restriction
+cannot perform. Inspect the same profile/root; it is not a source-path mismatch
+or permission to run Ensure. An older retained child may still return the legacy
+`gateway_source_conflict` without a detail. Keep that actual response; neither a
+new parent nor an absent detail identifies its erased cause.
+
+For successful status/doctor with `identity_in_use=true`, unknown credential state
+and omitted identity fields are a supported unobserved shape. A zero expiry is
+not an observed certificate failure. Check the independent root result and use
+owner-client capabilities for connectivity; do not repeat an accepted upgrade
+because a local credential observation was withheld.
 
 Approve an existing ancestor once. New project selection and browsing use a
 scope ID and relative path; manual project/temp aliases are not needed. Whole
