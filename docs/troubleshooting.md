@@ -29,7 +29,7 @@ destination replacement still need authorization covering that action.
 
 ## Gateway upgrade and scope errors
 
-This section describes Native 0.10.0 / Gateway 0.3.0. Check installed help
+This section describes Native 0.11.0 / Gateway 0.4.0. Check installed help
 before using these commands. Native owns execution choices
 and defaults; connection/workspace commands no longer accept provider/model/
 effort/permission/budget policy flags. Do not reconstruct an old ceiling as a

@@ -5,11 +5,12 @@ to reach this device from an MCP client. Delegate remains the task execution,
 supervision and result owner. Gateway authenticates callers and routes requests;
 it does not replace Delegate's task engine.
 
-The released baseline is Native 0.10.0 / Gateway 0.3.0. This source candidate
-adds unrestricted access defaults and Native read parity; it is not evidence of
-a published release or completed Cloud acceptance. Check installed capabilities
-and `delegate help gateway` before using the additive commands. Every new task
-still requires an explicit positive duration or `unlimited` execution budget.
+Native 0.11.0 / Gateway 0.4.0 add unrestricted access defaults and Native read
+parity. The [release assessment](https://github.com/hishamkaram/delegation-layer-gateway/blob/main/docs/release-assessment.md)
+records validation and deployment limits; GitHub releases own publication status.
+Check installed capabilities and `delegate help gateway` before using the
+additive commands. Every new task still requires an explicit positive duration
+or `unlimited` execution budget.
 
 Install a compatible Delegate build on the device. The Gateway operator first
 deploys HTTPS and device connectivity, configures identity and owner policy, and
