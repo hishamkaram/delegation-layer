@@ -16,6 +16,7 @@ import hashlib
 from scripts.acceptance.private_cli.installation import install_package_layout
 from scripts.acceptance.private_cli.installation import install_supervisor_pair
 import json
+from pathlib import Path
 import os
 import re
 import stat
@@ -37,6 +38,31 @@ import time
 import uuid
 from scripts.acceptance.processes.observation import wait_until
 
+
+# Mutating maintenance owners may add this derived, write-once closure memo to
+# a closed task. It is never task history: every canonical record must stay
+# byte-identical, and every record and absence the memo binds must match them.
+CLOSURE_MEMO = "lifetime/closure-verified.v1.json"
+
+
+def require_committed_history(directory: Path, history: dict[str, dict[str, object]], message: str) -> None:
+    current = snapshot(directory)
+    memo = current.pop(CLOSURE_MEMO, None)
+    baseline = dict(history)
+    baseline_memo = baseline.pop(CLOSURE_MEMO, None)
+    require(current == baseline, message)
+    require(baseline_memo is None or memo == baseline_memo, message + " (closure memo rewritten)")
+    if memo is None:
+        return
+    record = read_json(directory / CLOSURE_MEMO)
+    require(record.get("schema_version") == 1 and record.get("task_id") == directory.name,
+            message + " (closure memo names another task)")
+    bound = [record.get("reference"), *(entry.get("name") for entry in record.get("records", []))]
+    digests = [record.get("reference_sha256"), *(entry.get("sha256") for entry in record.get("records", []))]
+    require(all(name in current and current[name]["sha256"] == digest for name, digest in zip(bound, digests)),
+            message + " (closure memo does not bind current records)")
+    require(all(name not in current for name in record.get("absent", [])),
+            message + " (closure memo absence contradicts current records)")
 
 def observe_installed_package(state, libexec):
     """Read the actual current generation without fabricating historical provenance."""
@@ -757,14 +783,14 @@ def prove_live_package_removal(
         fresh_cohort.assert_live()
         _require_one_warm_queue_identity(state, fresh, client, config, env, capture_root)
         require(_warm_authority_records(state) == authority, "warm repair changed daemon provenance or history")
-        require(snapshot(historical_directory) == history, "warm repair changed committed task history")
+        require_committed_history(historical_directory, history, "warm repair changed committed task history")
         release.release()
         collect(fresh, "upgrade-live-fresh")
         collect(original, "upgrade-live-original")
         require(all((original_directory / name).read_bytes() == data for name, data in inputs.items()),
                 "warm repair changed the original active task's immutable inputs")
         require(_warm_authority_records(state) == authority, "warm task completion changed daemon provenance or history")
-        require(snapshot(historical_directory) == history, "warm task completion changed committed task history")
+        require_committed_history(historical_directory, history, "warm task completion changed committed task history")
         _complete_live_upgrade(delegate, env, state, receipts, operation_id, capture_root=capture_root)
         predecessor_deadline = time.monotonic() + 30
         wait_until(lambda: private_daemon_process_gone(predecessor_pid, predecessor_deadline,
@@ -784,7 +810,7 @@ def prove_live_package_removal(
         require(all((original_directory / name).read_bytes() == data for name, data in inputs.items())
                 and all((fresh_directory / name).read_bytes() == data for name, data in fresh_inputs.items()),
                 "explicit handoff changed an admitted task's immutable inputs")
-        require(snapshot(historical_directory) == history, "explicit handoff changed committed task history")
+        require_committed_history(historical_directory, history, "explicit handoff changed committed task history")
     visible = os.stat(gate, follow_symlinks=False)
     require(stat.S_ISREG(visible.st_mode) and visible.st_uid == os.getuid()
             and (visible.st_dev, visible.st_ino) == (gate_identity.st_dev, gate_identity.st_ino),
@@ -843,7 +869,7 @@ def finish_upgrade_recovery(
         lease_nonce=lease_nonce, run_receipt=run_receipt, state=state, waiter_directory=waiter_directory
     )
     collect(historical, "upgrade-historical-after-removal")
-    require(snapshot(historical_directory) == history, "upgrade recovery mutated historical task evidence")
+    require_committed_history(historical_directory, history, "upgrade recovery mutated historical task evidence")
     active = read_json(state / ".supervisor" / "supervisor.identity.json")["binding"]
     require(
         active["client_executable"] == str(upgraded_libexec / "pueue")
@@ -872,7 +898,7 @@ def finish_upgrade_recovery(
         fixture_base=fixture_base,
         source_root=source_root,
     )
-    require(snapshot(historical_directory) == history, "reversible retarget mutated historical task evidence")
+    require_committed_history(historical_directory, history, "reversible retarget mutated historical task evidence")
     evidence.update(
         retired_binding=legacy_binding,
         active_binding=read_json(state / ".supervisor" / "supervisor.identity.json")["binding"],

@@ -112,7 +112,10 @@ func supervisorEnsureRequestOpened(ctx context.Context, a Arguments, deps Depend
 	control := supervisor.ControlRuntime{Options: options, Lookup: deps.supervisorLookup(), Routing: deps.infrastructureRouting()}
 	outcome, err := control.UpgradeOwn(ctx, store, request, refresh)
 	result := finishSupervisorUpgrade(a, response, outcome, err)
-	if outcome.Report.Phase == infrastructure.UpgradeDraining {
+	// A verified maintenance-observation deadline already reports its cause; a
+	// later full diagnostic scan would repeat that observation without its time.
+	maintenanceDeadline := outcome.Condition == infrastructure.UpgradeTimeout && outcome.ReasonCode == supervisor.MaintenanceDeadlineReason
+	if outcome.Report.Phase == infrastructure.UpgradeDraining && !maintenanceDeadline {
 		diagnostic := supervisorMaintenanceDiagnostic(ctx, store, deps, options)
 		result = finishSupervisorUpgradeDiagnostic(result, diagnostic)
 	}
@@ -193,8 +196,14 @@ func supervisorUpgradeStatus(ctx context.Context, store *taskdir.Store, deps Dep
 	diagnostic := supervisorMaintenanceDiagnostic(ctx, store, deps, options)
 	attachSupervisorDiagnostic(control, diagnostic.response.SupervisorControl)
 	if diagnostic.err != nil {
+		result := failedSupervisorMaintenance(response, "supervisor maintenance observation failed", diagnostic.err)
 		control.NextAction = "stop_and_report"
-		return failedSupervisorCause(response, "supervisor maintenance observation failed", diagnostic.err, 1)
+		if reason, interrupted := supervisor.MaintenanceObservationInterrupted(diagnostic.err); interrupted && reason == supervisor.MaintenanceDeadlineReason {
+			// This passive observation ran out of time. The retained
+			// operation's own owner proves and records closure incrementally.
+			control.NextAction = "run_supervisor_ensure_owner"
+		}
+		return result
 	}
 	applyMaintenanceGuidance(control)
 	return commandResult{response: response}
@@ -219,7 +228,13 @@ func attachRetainedUpgradeDiagnostic(ctx context.Context, store *taskdir.Store, 
 	if err != nil {
 		result.code = 1
 		result.err = publicSupervisorError("retained supervisor upgrade diagnostic could not be completed", errors.Join(result.err, err))
-		control.NextAction = "stop_and_report"
+		// Only a diagnostic stopped purely by the caller's own expired
+		// observation keeps guidance that was itself chosen for a maintenance
+		// deadline; its facts stay unknown. Any other failure is a fault.
+		_, interrupted := supervisor.MaintenanceInterruption(err)
+		if ctx.Err() == nil || !interrupted || control.ReasonCode != supervisor.MaintenanceDeadlineReason {
+			control.NextAction = "stop_and_report"
+		}
 	}
 }
 
@@ -292,7 +307,14 @@ func finishSupervisorUpgrade(a Arguments, response Response, outcome infrastruct
 	case infrastructure.UpgradeFault:
 		return failedSupervisor(response, "supervisor upgrade failed", 1)
 	case infrastructure.UpgradeTimeout:
-		return failedSupervisor(response, "supervisor upgrade timed out", 1)
+		result := failedSupervisor(response, "supervisor upgrade timed out", 1)
+		if outcome.ReasonCode == supervisor.MaintenanceDeadlineReason {
+			// The owner verified that its maintenance observation ran out of
+			// time before upgrade completion. Repeating the same request is
+			// safe; closures it recorded can shorten the next scan.
+			control.NextAction = "repeat_supervisor_ensure_owner"
+		}
+		return result
 	case infrastructure.UpgradeOK:
 	}
 	return finishSuccessfulSupervisorUpgrade(a, response, outcome)

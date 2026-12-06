@@ -1508,6 +1508,9 @@ func (s *Store) originTaskAfterAbsentContext(ctx context.Context, gateway string
 		return originRefusalEntry(gateway, td.TaskID, verified), nil
 	}
 	spec, err := s.readBytesContext(ctx, filepath.Join(td.Dir, "task.json"), task.MaxControlRecordSize)
+	if observationInterrupted(err) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: unclassified task entry prevents complete inventory: %w", task.ErrEvidenceFault, err)
 	}
@@ -1893,7 +1896,9 @@ func (s *Store) validateRefusedTaskFragmentsContext(ctx context.Context, id stri
 	if err != nil && !task.RecordAbsent(err) {
 		return err
 	}
-	if err = td.provePreparationOnlyContext(ctx, request); err != nil {
+	if err = td.provePreparationOnlyContext(ctx, request); observationInterrupted(err) {
+		return err
+	} else if err != nil {
 		return errors.Join(task.ErrInvariantFault, err)
 	}
 	return nil
@@ -2050,6 +2055,10 @@ const (
 type ConnectorExecutionClosureObservation struct {
 	Proof         *ConnectorExecutionClosure
 	PendingReason ConnectorClosurePendingReason
+	// MemoRecordFailure is set only by ProveTaskExecutionClosureContext when
+	// Proof stands but writing its closure memo failed. It never weakens the
+	// proof; the caller reports it, and a later owner records the memo again.
+	MemoRecordFailure error
 }
 type connectorClosurePendingError struct {
 	reason ConnectorClosurePendingReason
@@ -2078,7 +2087,7 @@ func (r *ReadOnlyStore) ReadConnectorExecutionClosureContext(ctx context.Context
 	var proof *ConnectorExecutionClosure
 	err := r.withBorrowedConnectorStoreContext(ctx, func(store *Store) error {
 		var readErr error
-		proof, readErr = store.readConnectorExecutionClosureContext(ctx, id)
+		proof, readErr = store.readConnectorExecutionClosureContext(ctx, id, nil)
 		return readErr
 	})
 	return executionClosureObservation(proof, err)
@@ -2092,8 +2101,26 @@ func (s *Store) ReadTaskExecutionClosureContext(ctx context.Context, id string) 
 	if err := task.ValidateTaskID(id); err != nil {
 		return ConnectorExecutionClosureObservation{}, err
 	}
-	proof, err := s.readConnectorExecutionClosureContext(ctx, id)
+	proof, err := s.readConnectorExecutionClosureContext(ctx, id, nil)
 	return executionClosureObservation(proof, err)
+}
+
+// ProveTaskExecutionClosureContext is ReadTaskExecutionClosureContext for a
+// mutating maintenance owner. After a canonical proof of a monotonic lifetime
+// closure it also records the derived closure memo, so later observations of
+// the same unchanged evidence do not repeat the canonical validation. The memo
+// is never closure authority; passive observers must use the read method.
+func (s *Store) ProveTaskExecutionClosureContext(ctx context.Context, id string) (ConnectorExecutionClosureObservation, error) {
+	if err := task.ValidateTaskID(id); err != nil {
+		return ConnectorExecutionClosureObservation{}, err
+	}
+	var memoRecordFailure error
+	proof, err := s.readConnectorExecutionClosureContext(ctx, id, &memoRecordFailure)
+	observation, err := executionClosureObservation(proof, err)
+	if observation.Proof != nil {
+		observation.MemoRecordFailure = memoRecordFailure
+	}
+	return observation, err
 }
 
 // ReadTaskPreparationOnlyContext classifies exact preparation fragments while
@@ -2156,7 +2183,11 @@ func executionClosureObservation(proof *ConnectorExecutionClosure, err error) (C
 	return ConnectorExecutionClosureObservation{Proof: proof}, nil
 }
 
-func (s *Store) readConnectorExecutionClosureContext(ctx context.Context, id string) (proof *ConnectorExecutionClosure, resultErr error) {
+// readConnectorExecutionClosureContext proves closure canonically, or from an
+// unchanged closure memo. A recorded memo is validated only under the same
+// task exclusions as the canonical proof; when record is set, a canonical
+// proof of a monotonic lifetime closure also records a new memo.
+func (s *Store) readConnectorExecutionClosureContext(ctx context.Context, id string, memoRecordFailure *error) (proof *ConnectorExecutionClosure, resultErr error) {
 	if err := s.maintLock.LockSHNonblockingContext(ctx); err != nil {
 		return nil, connectorClosureObservationError(err, ConnectorClosureMissingOwner)
 	}
@@ -2166,19 +2197,92 @@ func (s *Store) readConnectorExecutionClosureContext(ctx context.Context, id str
 		return nil, connectorClosureObservationError(err, ConnectorClosureMissingOwner)
 	}
 	defer func() { resultErr = errors.Join(resultErr, td.Close()) }()
-	candidate, preflightErr := td.readConnectorClosureCandidateContext(ctx)
-	if preflightErr != nil || candidate == nil {
-		return nil, preflightErr
+	// A memo exists only for a monotonic closure, whose canonical preflight
+	// always proceeds to the exclusions. Without one the flow is unchanged.
+	memoed, err := s.exists(td.closureMemoPath())
+	if err != nil {
+		return nil, err
+	}
+	if !memoed {
+		candidate, preflightErr := td.readConnectorClosureCandidateContext(ctx)
+		if preflightErr != nil || candidate == nil {
+			return nil, preflightErr
+		}
 	}
 	resultErr = td.withConnectorTaskExclusionContext(ctx, false, func() error {
 		var readErr error
-		proof, readErr = td.verifyConnectorClosureOwnedContext(ctx)
+		proof, readErr = td.proveConnectorClosureOwnedContext(ctx, memoRecordFailure)
 		return readErr
 	})
 	return proof, resultErr
 }
 
-func (td *TaskDir) verifyConnectorClosureOwnedContext(ctx context.Context) (*ConnectorExecutionClosure, error) {
+// proveConnectorClosureOwnedContext runs under the task exclusions. An
+// unchanged memo reproduces its proof; otherwise the canonical proof decides.
+// A nil memoRecordFailure reads passively; otherwise a new closure is recorded
+// and a dropped memo write failure is stored there.
+func (td *TaskDir) proveConnectorClosureOwnedContext(ctx context.Context, memoRecordFailure *error) (proof *ConnectorExecutionClosure, resultErr error) {
+	directories, err := td.openClosureMemoDirectories()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, directories.close()) }()
+	memo, err := td.readClosureMemo(directories)
+	if err != nil {
+		return nil, err
+	}
+	if memo != nil {
+		matched, matchErr := td.closureMemoMatches(ctx, directories, memo)
+		if matchErr != nil {
+			return nil, matchErr
+		}
+		if matched {
+			return &ConnectorExecutionClosure{Kind: memo.Kind, ReferenceSHA256: memo.ReferenceSHA256}, nil
+		}
+	}
+	candidate, err := td.verifyConnectorClosureOwnedCandidateContext(ctx)
+	if err != nil || candidate == nil {
+		return nil, err
+	}
+	proof = &ConnectorExecutionClosure{Kind: candidate.kind, ReferenceSHA256: task.ComputeSHA256(candidate.raw[candidate.reference])}
+	// An existing memo that no longer matches is left untouched: the evidence
+	// gained valid records after it was written, and the canonical proof above
+	// already decided this observation.
+	if memoRecordFailure == nil || memo != nil || !closureMemoEligible(candidate.kind) {
+		return proof, nil
+	}
+	created, err := td.newClosureMemo(ctx, directories, candidate)
+	if err != nil {
+		// Evidence that changed under the task exclusions is a fault, not a
+		// cache miss.
+		return nil, err
+	}
+	if created == nil {
+		return proof, nil
+	}
+	cleanupErr, writeErr := td.recordClosureMemo(ctx, created)
+	if cleanupErr != nil {
+		// A retained stage file stays visible as a fault.
+		return nil, errors.Join(cleanupErr, writeErr)
+	}
+	if err = ctx.Err(); err != nil {
+		// The ended observation stays a pure interruption; a concurrent write
+		// failure only lost acceleration and must not turn it into a fault.
+		return nil, err
+	}
+	// Any other write failure only loses acceleration and leaves no stage: the
+	// canonical proof above already decided this observation. An unpublished
+	// memo is absent and the next maintenance owner records again; a linked
+	// memo whose directory barrier failed holds the proven bytes, and if a
+	// crash loses it, it is absent again. Recording must never turn a proven
+	// closure into a fault; the failure goes to the caller to report.
+	*memoRecordFailure = writeErr
+	return proof, nil
+}
+
+// verifyConnectorClosureOwnedCandidateContext is the canonical owned proof. It
+// returns the verified candidate whose records the proof read twice.
+func (td *TaskDir) verifyConnectorClosureOwnedCandidateContext(ctx context.Context) (*connectorClosureCandidate, error) {
 	candidate, err := td.readConnectorClosureCandidateContext(ctx)
 	if err != nil || candidate == nil {
 		return nil, err
@@ -2193,13 +2297,26 @@ func (td *TaskDir) verifyConnectorClosureOwnedContext(ctx context.Context) (*Con
 	if verified == nil || verified.kind != candidate.kind || verified.reference != candidate.reference || !reflect.DeepEqual(verified.raw, candidate.raw) {
 		return nil, task.ErrEvidenceFault
 	}
-	return &ConnectorExecutionClosure{Kind: candidate.kind, ReferenceSHA256: task.ComputeSHA256(verified.raw[verified.reference])}, nil
+	return verified, nil
 }
 
-func (td *TaskDir) readConnectorClosureCandidateContext(ctx context.Context) (*connectorClosureCandidate, error) {
-	if _, _, _, _, err := td.loadAndValidatePreparedSetContext(ctx); err != nil {
-		return nil, connectorClosureObservationError(err, ConnectorClosurePartialEvidence)
+func (td *TaskDir) readConnectorClosureCandidateContext(ctx context.Context) (candidate *connectorClosureCandidate, resultErr error) {
+	prepared := false
+	resultErr = td.withPreparedSetSnapshot(ctx, func() error {
+		prepared = true
+		var readErr error
+		candidate, readErr = td.readConnectorClosureCandidatePreparedContext(ctx)
+		return readErr
+	})
+	if !prepared {
+		return nil, connectorClosureObservationError(resultErr, ConnectorClosurePartialEvidence)
 	}
+	return candidate, resultErr
+}
+
+// readConnectorClosureCandidatePreparedContext reads one candidate after its
+// caller validated the prepared set for the whole read.
+func (td *TaskDir) readConnectorClosureCandidatePreparedContext(ctx context.Context) (*connectorClosureCandidate, error) {
 	evidence, err := LoadLifetimeEvidenceContext(ctx, td)
 	if err != nil {
 		return nil, err
@@ -2220,6 +2337,9 @@ func (td *TaskDir) readConnectorClosureCandidateContext(ctx context.Context) (*c
 	candidate.raw = map[string][]byte{}
 	for _, name := range candidate.names {
 		data, readErr := td.store.readBytesContext(ctx, filepath.Join(td.Dir, name), task.MaxControlRecordSize)
+		if observationInterrupted(readErr) {
+			return nil, readErr
+		}
 		if readErr != nil {
 			return nil, errors.Join(task.ErrEvidenceFault, readErr)
 		}

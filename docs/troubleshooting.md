@@ -176,6 +176,20 @@ needs review; waiting for queue activity cannot supply missing closure proof.
 Keep the exact task ID and reported reason. A later `diagnostic_snapshot_at`
 describes the local diagnostic observation, separately from a resident error.
 
+`observation_deadline_exceeded` means the maintenance scan exhausted its
+observation budget. It identifies no faulty resource and does not establish
+the cause. Follow command-level `next_action`. For `run_supervisor_ensure_owner`,
+run ensure-owner for the retained operation; for
+`repeat_supervisor_ensure_owner`, repeat the original ensure-owner request with
+the same root, flags and OP. Follow other actions as reported. Mutating
+maintenance owners can record memos for eligible closed tasks; passive status
+records none. Memos can shorten later scans but do not guarantee completion.
+Allow three ensure-owner attempts in total, including the first timed-out one;
+passive status neither counts nor resets this limit. After the third timeout,
+stop and report the root, OP and returned guidance. For ordinary status, stop
+after three deadline responses to the same request. Do not cancel tasks, delete
+records or start a new upgrade to work around it.
+
 After a completed installation handoff, `legacy_present` with
 `run_supervisor_migrate` means inspection routing still needs completion.
 Gateway's supported upgrade requests current readiness from Native; ordinary

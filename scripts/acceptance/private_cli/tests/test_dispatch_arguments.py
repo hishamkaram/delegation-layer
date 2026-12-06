@@ -208,6 +208,7 @@ class PrivateDispatchArgumentsTests(unittest.TestCase):
                 "kind": ("inspection", "task" if private else "queue"),
                 "task_id": ("d" * 32, self.external_task_id if private else self.private_task_id, None, []),
                 "reason_code": (None, "maintenance_evidence_fault", "runtime_evidence_unreadable",
+                                "observation_deadline_exceeded",
                                 "runtime_closure_unproven" if private else "queue_work_present"),
                 "next_action": (None, "none", "stop_and_report", "human_review_task"),
             }.items():

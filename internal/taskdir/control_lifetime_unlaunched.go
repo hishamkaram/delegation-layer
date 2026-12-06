@@ -163,7 +163,9 @@ func readControlLifetimeUnlaunchedTx(tx *ControlTransaction, l *ControlLifetime)
 	if err := tx.Verify(controlLifetimeUnlaunchedName, record); err != nil {
 		return nil, err
 	}
-	if err := ensureNoNativeLifetimeRecordsTx(tx, l); err != nil {
+	if err := ensureNoNativeLifetimeRecordsTx(tx, l); observationInterrupted(err) {
+		return nil, err
+	} else if err != nil {
 		return nil, fmt.Errorf("%w: unlaunched fence conflicts with native lifetime state: %w", task.ErrEvidenceFault, err)
 	}
 	return &record, nil

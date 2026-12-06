@@ -83,6 +83,9 @@ func (td *TaskDir) readOperatorDispositionWithPinContext(ctx context.Context, pi
 		return nil, errors.Join(task.ErrEvidenceFault, err)
 	}
 	subject, err := td.operatorDispositionSubjectWithPinContext(ctx, pin)
+	if observationInterrupted(err) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, errors.Join(task.ErrEvidenceFault, err)
 	}

@@ -102,6 +102,10 @@ def pid_fallback(capture_root):
         raise RuntimeError("exited fixture PID was not observed gone")
 
 
+# Unchanged committed-history stub: one canonical record, no closure memo.
+STUB_HISTORY = {"brief.md": {"bytes": 1, "sha256": "0" * 64}}
+
+
 class CaptureLayoutCase(unittest.TestCase):
     """A fake home and fake binaries around the real private fixture setup."""
 
@@ -371,7 +375,7 @@ class RecoveryAndHandoffPathTests(CaptureLayoutCase):
         def history(**options):
             options["remove_old_package"]()
             events.append("old-package-removed")
-            return binding, {}, self.root, "history"
+            return binding, {}, self.root, STUB_HISTORY
 
         run_json = upgrade.run_json
 
@@ -400,7 +404,7 @@ class RecoveryAndHandoffPathTests(CaptureLayoutCase):
         with patch.object(upgrade, "_upgrade_task_operations", return_value=(None, Mock())), \
                 patch.object(upgrade, "prepare_upgrade_history", side_effect=history), \
                 patch.object(upgrade, "_prove_recovered_capacity", side_effect=capacity) as prove, \
-                patch.object(upgrade, "snapshot", return_value="history"), \
+                patch.object(upgrade, "snapshot", return_value=STUB_HISTORY), \
                 patch.object(upgrade, "read_json", side_effect=self.published_binding_reader(fixture.state, binding)), \
                 patch.object(upgrade, "assert_state_supervisor_pair", return_value=pair), \
                 patch.object(upgrade, "run_pending_package_upgrade", side_effect=lambda **_k: events.append("pending-package")), \
@@ -441,9 +445,9 @@ class RecoveryAndHandoffPathTests(CaptureLayoutCase):
             collect = Mock()
             with self.subTest(response=name), \
                     patch.object(upgrade, "_upgrade_task_operations", return_value=(None, collect)), \
-                    patch.object(upgrade, "prepare_upgrade_history", return_value=(binding, {}, self.root, "history")), \
+                    patch.object(upgrade, "prepare_upgrade_history", return_value=(binding, {}, self.root, STUB_HISTORY)), \
                     patch.object(upgrade, "_prove_recovered_capacity") as capacity, \
-                    patch.object(upgrade, "snapshot", return_value="history"), \
+                    patch.object(upgrade, "snapshot", return_value=STUB_HISTORY), \
                     patch.object(upgrade, "read_json", side_effect=self.published_binding_reader(fixture.state, binding)), \
                     patch.object(upgrade, "assert_state_supervisor_pair", return_value=pair), \
                     patch.object(upgrade, "run_pending_package_upgrade") as pending, \
@@ -527,9 +531,9 @@ class RecoveryAndHandoffPathTests(CaptureLayoutCase):
 
         with patch.object(upgrade, "_upgrade_task_operations", return_value=(None, collect)), \
                 patch.object(upgrade, "prepare_upgrade_history",
-                             return_value=(binding, {}, self.root, "history")), \
+                             return_value=(binding, {}, self.root, STUB_HISTORY)), \
                 patch.object(upgrade, "_prove_recovered_capacity"), \
-                patch.object(upgrade, "snapshot", return_value="history"), \
+                patch.object(upgrade, "snapshot", return_value=STUB_HISTORY), \
                 patch.object(upgrade, "assert_state_supervisor_pair", return_value=pair), \
                 patch.object(upgrade, "stage_pending_package", side_effect=stage), \
                 patch.object(upgrade, "interrupt_pending_migration",

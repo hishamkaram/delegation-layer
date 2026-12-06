@@ -309,6 +309,9 @@ func (td *TaskDir) readSeal(predicate task.PredicateRef, spec, meta string) (*ta
 
 func (td *TaskDir) readSealContext(ctx context.Context, predicate task.PredicateRef, spec, meta string) (*task.ProviderExitRecord, error) {
 	seal, err := td.readSealRecordContext(ctx, predicate, spec, meta)
+	if observationInterrupted(err) {
+		return nil, err
+	}
 	if err != nil && !errors.Is(err, task.ErrNoSeal) {
 		return nil, fmt.Errorf("%w: %w", task.ErrEvidenceFault, err)
 	}

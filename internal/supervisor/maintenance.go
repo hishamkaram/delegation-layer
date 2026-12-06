@@ -36,15 +36,35 @@ type MaintenanceBlocker struct {
 // Queue activity remains a separate observation; a rowless live or ambiguous
 // resource can block replacement without inventing an active queue row.
 func (c *Cleanup) AssessMaintenance(ctx context.Context, store *taskdir.Store, binding task.SupervisorRef, jobs []pueue.Job) (MaintenanceAssessment, error) {
+	return c.assessMaintenance(ctx, store, binding, jobs, observeClosure)
+}
+
+// AssessMaintenanceForTransition is AssessMaintenance for the mutating
+// migration owner. It applies the same rules and additionally records the
+// derived closure memo of each newly proven task, so a repeated transition
+// attempt resumes from durable progress instead of re-proving all history.
+func (c *Cleanup) AssessMaintenanceForTransition(ctx context.Context, store *taskdir.Store, binding task.SupervisorRef, jobs []pueue.Job) (MaintenanceAssessment, error) {
+	return c.assessMaintenance(ctx, store, binding, jobs, recordClosure)
+}
+
+func (c *Cleanup) assessMaintenance(parent context.Context, store *taskdir.Store, binding task.SupervisorRef, jobs []pueue.Job, recording closureRecording) (MaintenanceAssessment, error) {
+	if parent == nil || store == nil {
+		return MaintenanceAssessment{Readiness: "unknown", ActiveWork: QueueActivity(jobs), FirstBlocker: runtimeMaintenanceBlocker(task.ErrInvalidPermit, false)}, task.ErrInvalidPermit
+	}
+	ctx, cancel := maintenanceObservationContext(parent)
+	defer cancel()
 	var assessment MaintenanceAssessment
 	err := withMaintenanceLease(ctx, store, func(locked context.Context) error {
 		var queueErr error
 		assessment, queueErr = c.InspectMigrationQueue(locked, store, InspectionGroup(store.RootID, binding), jobs)
-		rootErr := checkMaintenanceQuiescence(locked, store, binding, jobs)
+		rootErr := checkMaintenanceQuiescence(locked, store, binding, jobs, recording)
 		var combined error
 		assessment, combined = combineMaintenance(assessment, queueErr, rootErr)
 		return combined
 	})
+	// Mark first: only this observation's own ended context may turn a
+	// deadline into an unattributed observation blocker.
+	err = markMaintenanceInterruption(ctx, err)
 	if err != nil && (assessment.Readiness == "" || !MaintenanceBusy(err)) {
 		assessment.Readiness = "unknown"
 		assessment.ActiveWork = QueueActivity(jobs)
@@ -71,6 +91,16 @@ func combineMaintenance(assessment MaintenanceAssessment, queueErr, rootErr erro
 }
 
 func runtimeMaintenanceBlocker(cause error, busy bool) *MaintenanceBlocker {
+	if reason, interrupted := MaintenanceObservationInterrupted(cause); interrupted {
+		// No resource is blamed: this observation's own context ended before
+		// a decision. An unmarked deadline from an inner step stays a fault.
+		// A deadline may be repeated; the surface names its exact retry.
+		next := "retry_later"
+		if reason == MaintenanceCanceledReason {
+			next = "stop_and_report"
+		}
+		return &MaintenanceBlocker{Kind: "observation", ReasonCode: reason, NextAction: next}
+	}
 	var classified *MaintenanceError
 	if busy && errors.As(cause, &classified) && classified.Assessment.FirstBlocker != nil {
 		copy := *classified.Assessment.FirstBlocker
@@ -279,9 +309,48 @@ func MaintenanceBusy(err error) bool {
 		return false
 	}
 	marker := errors.Is(err, pueue.ErrPrivateSupervisorMigrationBusy) || errors.Is(err, inspection.ErrGroupMigrationBusy) || errors.Is(err, ErrRuntimeQuiescenceBusy) || errors.Is(err, guardian.ErrProofPending) || errors.Is(err, task.ErrLockBusy)
-	return marker && !taskdir.CleanupFault(err) && task.AllErrorCauses(err, func(cause error) bool {
-		return errors.Is(cause, pueue.ErrPrivateSupervisorMigrationBusy) || errors.Is(cause, inspection.ErrGroupMigrationBusy) || errors.Is(cause, ErrRuntimeQuiescenceBusy) || errors.Is(cause, guardian.ErrProofPending) || errors.Is(cause, task.ErrLockBusy) || errors.Is(cause, pueue.ErrPrivateSupervisorMigrationRequired) || errors.Is(cause, inspection.ErrGroupMigrationRequired)
-	})
+	return marker && !taskdir.CleanupFault(err) && task.AllErrorCauses(err, maintenanceBusyCause)
+}
+
+// maintenanceBusyCause admits one leaf of a busy maintenance observation,
+// including the recognized migration wrappers that accompany it.
+func maintenanceBusyCause(cause error) bool {
+	return errors.Is(cause, pueue.ErrPrivateSupervisorMigrationBusy) || errors.Is(cause, inspection.ErrGroupMigrationBusy) || errors.Is(cause, ErrRuntimeQuiescenceBusy) || errors.Is(cause, guardian.ErrProofPending) || errors.Is(cause, task.ErrLockBusy) || errors.Is(cause, pueue.ErrPrivateSupervisorMigrationRequired) || errors.Is(cause, inspection.ErrGroupMigrationRequired)
+}
+
+// Maintenance interruption reason codes. The observation ran out of its
+// caller's time or was canceled before it reached a decision; it says
+// nothing about any resource it had not yet inspected.
+const (
+	MaintenanceDeadlineReason = "observation_deadline_exceeded"
+	MaintenanceCanceledReason = "observation_canceled"
+)
+
+// MaintenanceInterruption classifies the entire error. It reports a reason
+// only when every cause is the observation's own deadline or cancellation, a
+// busy resource, or a recognized migration wrapper, and at least one cause is
+// an interruption. Any joined fault, including cleanup, is not interruption.
+// Cancellation wins over a deadline because nothing should repeat it.
+func MaintenanceInterruption(err error) (string, bool) {
+	if err == nil || taskdir.CleanupFault(err) {
+		return "", false
+	}
+	if !task.AllErrorCauses(err, func(cause error) bool {
+		return maintenanceInterruptionCause(cause) || maintenanceBusyCause(cause)
+	}) {
+		return "", false
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		return MaintenanceCanceledReason, true
+	case errors.Is(err, context.DeadlineExceeded):
+		return MaintenanceDeadlineReason, true
+	}
+	return "", false
+}
+
+func maintenanceInterruptionCause(cause error) bool {
+	return errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, context.Canceled)
 }
 
 func taskMaintenancePending(id, reason string, cause error) error {

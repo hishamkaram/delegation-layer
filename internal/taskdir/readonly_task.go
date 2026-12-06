@@ -142,6 +142,9 @@ func optionalTaskEvidenceRecord[T taskEvidenceRecord](ctx context.Context, td *T
 		return zero, err
 	}
 	record, err := read()
+	if observationInterrupted(err) {
+		return zero, err
+	}
 	if err != nil {
 		return zero, errors.Join(task.ErrEvidenceFault, err)
 	}

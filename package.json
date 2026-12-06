@@ -1,6 +1,6 @@
 {
   "name": "delegation-layer",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Multi-provider AI agent delegation CLI and Agent Skill for running supervised coding tasks across provider CLIs.",
   "keywords": [
     "ai-agents",

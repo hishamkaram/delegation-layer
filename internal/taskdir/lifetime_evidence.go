@@ -174,7 +174,19 @@ var _ LifetimeRecordReader = controlLifetimeTransactionReader{}
 
 // Missing completion dependencies are faults, never a new absence witness.
 func lifetimeCompletionDependencyError(err error) error {
+	if observationInterrupted(err) {
+		return err
+	}
 	return errors.Join(task.ErrEvidenceFault, lifetimeValidationDependencyError(err))
+}
+
+// observationInterrupted reports whether every cause of err is the caller's
+// own cancellation or deadline. Such a read did not complete, so it is not
+// evidence about the task and must not be marked as an evidence fault.
+func observationInterrupted(err error) bool {
+	return err != nil && task.AllErrorCauses(err, func(cause error) bool {
+		return errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded)
+	})
 }
 
 func (td *TaskDir) rejectRecoveredLifetimeLaunchContext(ctx context.Context) error {

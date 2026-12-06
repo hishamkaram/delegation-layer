@@ -19,7 +19,13 @@ import (
 // No supervisor binding, workspace wake, custody filesystem work, or blocking
 // lifetime-owner wait is permitted here; a live owner leaves its row for the
 // next maintenance pass, and ReleaseInspectionCustody runs after the lease.
-func (c *Cleanup) PrepareTerminalEvidence(ctx context.Context, root string, supervisor task.SupervisorRef, jobs []pueue.Job) (resultErr error) {
+func (c *Cleanup) PrepareTerminalEvidence(parent context.Context, root string, supervisor task.SupervisorRef, jobs []pueue.Job) (resultErr error) {
+	if parent == nil {
+		return task.ErrInvalidPermit
+	}
+	ctx, cancel := maintenanceObservationContext(parent)
+	defer cancel()
+	defer func() { resultErr = markMaintenanceInterruption(ctx, resultErr) }()
 	store, err := taskdir.OpenStoreWithPredicatesContext(ctx, root, predicate.Default())
 	if err != nil {
 		return err
@@ -115,36 +121,48 @@ func maintenanceRecoveryFenced(ctx context.Context, store *taskdir.Store, bindin
 	return pueue.PrivateRuntimeRestartPending(ctx, store.Root)
 }
 
+// prepareRowlessEvidence stops at the caller's deadline or cancellation, as
+// the runtime observation does, without attributing it to a resource.
 func (c *Cleanup) prepareRowlessEvidence(ctx context.Context, store *taskdir.Store, binding task.SupervisorRef, jobs []pueue.Job) error {
-	candidates, err := readRuntimeCandidates(ctx, store)
+	candidates, err := readRuntimeCandidates(ctx, store, false)
 	if err != nil {
 		return err
 	}
 	labels := PrivateQueueLabelCounts(jobs)
 	var resultErr error
-	for _, id := range candidates.inspections {
+	prepare := func(kind, id string, recover func() error) bool {
+		if err := ctx.Err(); err != nil {
+			resultErr = joinRuntimeObservation(resultErr, err)
+			return false
+		}
 		label := (pueue.InspectionIdentity{RootID: store.RootID, TaskID: id}).Label()
 		if labels[label] != 0 {
-			continue
+			return true
 		}
-		openErr := c.recoverRowlessInspection(ctx, store, id, binding, jobs)
-		if openErr != nil {
-			resultErr = joinRuntimeObservation(resultErr, &RuntimeMaintenanceError{Kind: "inspection", ID: id, Cause: runtimeQuiescenceError(openErr)})
+		recoverErr := recover()
+		if recoverErr == nil {
+			return true
+		}
+		if runtimeInterrupted(ctx, recoverErr) {
+			resultErr = joinRuntimeObservation(resultErr, recoverErr)
+			return false
+		}
+		resultErr = joinRuntimeObservation(resultErr, &RuntimeMaintenanceError{Kind: kind, ID: id, Cause: runtimeQuiescenceError(recoverErr)})
+		return true
+	}
+	for _, id := range candidates.inspections {
+		if !prepare("inspection", id, func() error { return c.recoverRowlessInspection(ctx, store, id, binding, jobs) }) {
+			return resultErr
 		}
 	}
 	for _, id := range candidates.workspaces {
-		label := (pueue.InspectionIdentity{RootID: store.RootID, TaskID: id}).Label()
-		if labels[label] != 0 {
-			continue
-		}
-		var recoverErr error
-		if c.workspaceRecovery == nil {
-			recoverErr = task.ErrInvalidPermit
-		} else {
-			recoverErr = c.workspaceRecovery(ctx, store, id)
-		}
-		if recoverErr != nil {
-			resultErr = joinRuntimeObservation(resultErr, &RuntimeMaintenanceError{Kind: "workspace_operation", ID: id, Cause: runtimeQuiescenceError(recoverErr)})
+		if !prepare("workspace_operation", id, func() error {
+			if c.workspaceRecovery == nil {
+				return task.ErrInvalidPermit
+			}
+			return c.workspaceRecovery(ctx, store, id)
+		}) {
+			return resultErr
 		}
 	}
 	return resultErr

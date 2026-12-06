@@ -532,6 +532,9 @@ execution lifetime closure. A worker can publish before its guardian records the
 exact worker exit. Generic `liveness: ended`, queue-row completion, a stop
 request or an acknowledgment is also insufficient to release a reservation.
 Keep a result descriptor even while execution closure remains pending.
+A local `lifetime/closure-verified.v1.json` maintenance memo can accelerate this
+proof; it is derived, matched against current evidence on every read, and never
+replaces the canonical lifetime records or changes this projection.
 
 Passive task responses can add `connector.execution_closure`:
 

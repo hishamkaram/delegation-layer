@@ -287,3 +287,26 @@ func (f *unlaunchedPostLinkFault) OnPostLinkDirBarrier(path string) error {
 	}
 	return nil
 }
+
+// Regression: an observation that ended during the fence's native-state
+// inventory was reported as an evidence conflict on the operation.
+func TestControlLifetimeUnlaunchedReadKeepsInterruption(t *testing.T) {
+	deadline := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	_, _, lifetime := newWorkspaceControlLifetime(t, deadline)
+	_, err := lifetime.sealLifetimeUnlaunchedContextWithNow(t.Context(), func() time.Time { return deadline.Add(time.Second) })
+	must(t, err)
+	ctx := &callSiteCancel{Context: t.Context(), caller: ".ensureNoNativeLifetimeRecordsTx"}
+	// The transaction derives its own context, whose checks do not reach the
+	// fixture's Err; run the real fence read on a transaction bound to it.
+	err = lifetime.control.WithLock(t.Context(), func(tx *ControlTransaction) error {
+		tx.ctx = ctx
+		_, readErr := readControlLifetimeUnlaunchedTx(tx, lifetime)
+		return readErr
+	})
+	if !ctx.fired.Load() {
+		t.Fatal("observation never reached the native-state inventory")
+	}
+	if !observationInterrupted(err) {
+		t.Fatalf("ended fence read = %v, want pure interruption", err)
+	}
+}

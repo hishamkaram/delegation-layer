@@ -147,7 +147,7 @@ func TestRuntimeInspectionBusyCannotHideLaterMissingEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	candidates := runtimeCandidates{inspections: []string{strings.Repeat("a", 32), strings.Repeat("b", 32)}}
-	err = inspectRuntimeCandidates(t.Context(), f.store, candidates, false, f.supervisor, nil)
+	err = inspectRuntimeCandidates(t.Context(), f.store, candidates, false, f.supervisor, nil, observeClosure)
 	if !errors.Is(err, task.ErrLockBusy) || !errors.Is(err, os.ErrNotExist) || MaintenanceBusy(err) {
 		t.Fatalf("later fault lost behind owner contention: %v", err)
 	}
