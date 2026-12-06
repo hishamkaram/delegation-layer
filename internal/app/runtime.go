@@ -449,5 +449,8 @@ func mergeCommandClose(result *commandResult, closeFn func() error) {
 		// must classify the complete error rather than an earlier pending one.
 		result.response.Failure = nil
 		result.response.setError(result.err)
+		if control := result.response.SupervisorControl; control != nil {
+			control.NextAction = "stop_and_report"
+		}
 	}
 }

@@ -59,9 +59,6 @@ func CheckPrivateStat(stat *unix.Stat_t, euid int, directory bool) PrivateStatVe
 }
 
 func validatePrivateFile(f *os.File, directory bool) error {
-	if _, err := f.Stat(); err != nil {
-		return err
-	}
 	var st unix.Stat_t
 	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
 		return err

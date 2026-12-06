@@ -213,6 +213,18 @@ func (s *Store) stageReaderContext(ctx context.Context, dirPath, filename string
 
 // The caller retains maintenance SH or EX through publication and cleanup.
 func (s *Store) stageReaderOwnedContext(ctx context.Context, dirPath, filename string, reader io.Reader, injector FaultInjector) (committed bool, cleanupErr, resultErr error) {
+	return s.stageReaderOwned(ctx, dirPath, filename, reader, injector, false)
+}
+
+// stageDerivedReaderOwnedContext publishes a derived record whose failed
+// publication must leave no stage behind: its caller drops the failure and
+// retries later, so a retained stage would accumulate on every attempt. The
+// stage is this attempt's own file; removing it never touches the destination.
+func (s *Store) stageDerivedReaderOwnedContext(ctx context.Context, dirPath, filename string, reader io.Reader, injector FaultInjector) (committed bool, cleanupErr, resultErr error) {
+	return s.stageReaderOwned(ctx, dirPath, filename, reader, injector, true)
+}
+
+func (s *Store) stageReaderOwned(ctx context.Context, dirPath, filename string, reader io.Reader, injector FaultInjector, removeFailedStage bool) (committed bool, cleanupErr, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return false, nil, err
 	}
@@ -235,12 +247,17 @@ func (s *Store) stageReaderOwnedContext(ctx context.Context, dirPath, filename s
 		return false, nil, err
 	}
 	if err = writeStageReader(f, reader, dest, injector); err != nil {
-		return false, nil, errors.Join(err, f.Close())
+		err = errors.Join(err, f.Close())
+		return false, s.removeFailedStage(removeFailedStage, stage, dest, injector), err
 	}
 	if err = barrierAndCloseStage(f, dest, injector); err != nil {
-		return false, nil, errors.Join(err, f.Close())
+		err = errors.Join(err, f.Close())
+		return false, s.removeFailedStage(removeFailedStage, stage, dest, injector), err
 	}
 	committed, cleanupErr, resultErr = s.commitStage(stage, dest, injector)
+	if !committed && !errors.Is(resultErr, os.ErrExist) {
+		cleanupErr = errors.Join(cleanupErr, s.removeFailedStage(removeFailedStage, stage, dest, injector))
+	}
 	if !committed && errors.Is(resultErr, os.ErrExist) {
 		// stageReader owns this newly created stage. A competing publisher
 		// owns dest, so clean only this attempt's stage before returning the
@@ -248,6 +265,15 @@ func (s *Store) stageReaderOwnedContext(ctx context.Context, dirPath, filename s
 		cleanupErr = errors.Join(cleanupErr, s.cleanupStage(stage, dest, injector))
 	}
 	return committed, cleanupErr, resultErr
+}
+
+// removeFailedStage removes this attempt's own stage after a failed
+// publication when the caller asked for it; otherwise the stage is retained.
+func (s *Store) removeFailedStage(remove bool, stage, dest string, injector FaultInjector) error {
+	if !remove {
+		return nil
+	}
+	return s.cleanupStage(stage, dest, injector)
 }
 
 // openStageContext observes cancellation at the staging boundary. Once

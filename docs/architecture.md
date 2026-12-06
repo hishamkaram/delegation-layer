@@ -501,6 +501,28 @@ native identities. This permits neither admission nor row deletion.
 
 Only a validated dispatched-predecessor transition in the same upgrade operation
 can turn uncertain handover observation into `repeat_supervisor_ensure_owner`.
+A verified maintenance-observation deadline before upgrade completion can also advise it;
+supervisor maintenance owners mark only their own interrupted scans, so a
+deadline from any other step, or one joined to an evidence fault, keeps
+fail-closed guidance. Owners reserve part of the caller's deadline for the reply.
+
+Taskdir can record one write-once `lifetime/closure-verified.v1.json` per eligible closed task.
+It is a derived acceleration memo, never closure authority: it binds the root,
+task, closure kind, reference digest, the digest of every prepared and lifetime
+record the canonical proof read, and the records that must stay absent. Only
+mutating maintenance owners (upgrade drain and selection, migration, inspection
+migration, restart authorization) write it, after the full canonical proof and
+under the same task exclusions. Passive status, predecessor status and Gateway
+reads never write it. A reader takes the same exclusions, then trusts the memo
+only when the lifetime inventory, every bound digest and every bound absence
+still match; any
+mismatch falls back to canonical proof without replacing the memo, and an
+invalid or incomplete memo fails closed. The schema version is in the file
+name; each version ignores other versions' memos. An unclassified lifetime
+entry skips memo creation. A failed memo write removes its own stage, keeps the
+proven closure and is logged as a diagnostic by the recording owner; memo
+construction faults, a failed removal of that stage and an ended context remain
+errors. Never-started tasks are not memoized.
 Other identity, storage and observation faults still fail closed.
 A named control failure crosses the owner protocol only as validated diagnostic
 metadata. The owner retains the original error graph; the diagnostic grants no

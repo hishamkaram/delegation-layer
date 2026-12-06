@@ -118,6 +118,20 @@ failure, and do not rerun to recover the reply. A bounded passive status read
 on the same root and OP can show later progress without explaining the earlier
 failure. Follow the actual blocker before another separately authorized action.
 
+`observation_deadline_exceeded` on an upgrade OP means the maintenance scan
+exhausted its observation budget; it identifies no faulty resource and does not
+establish the cause. Follow command-level `next_action`. For
+`run_supervisor_ensure_owner`, run ensure-owner for the retained operation; for
+`repeat_supervisor_ensure_owner`, repeat the original ensure-owner request with
+the same root, flags and OP. Mutating maintenance owners can record memos for
+eligible closed tasks; passive status records none. Memos can shorten later
+scans but do not guarantee completion. Allow three ensure-owner attempts in
+total, including the first timed-out one; passive status neither counts nor
+resets this limit. After the third timeout, stop and report the root, OP and
+returned guidance. Follow different guidance immediately. Do not cancel tasks,
+delete records or start another upgrade. `observation_canceled` remains
+`stop_and_report`.
+
 A retained drain may recover its stopped predecessor once. It requires the
 exact saved installed pair, verified stopped identity and unchanged restore
 source, settled current/historical daemon Wait custody, and authenticated owner

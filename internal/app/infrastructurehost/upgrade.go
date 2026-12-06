@@ -267,6 +267,17 @@ func upgradeOutcome(observed pueue.PrivateUpgradeObservation, cause error) (infr
 		outcome.Condition = infrastructure.UpgradePending
 		return outcome, outcome.Validate()
 	}
+	// Only a marked maintenance observation before completion is a handled
+	// timeout: repeating the same request resumes that observation from its
+	// recorded closures. After completion, a repeated request takes the
+	// completed-history path and would not resume post-completion inspection
+	// work, so that interruption remains a fault, as does any other deadline,
+	// including one around a daemon Start.
+	if reason, interrupted := supervisor.MaintenanceObservationInterrupted(cause); interrupted && !observed.Completed {
+		outcome.Condition = infrastructure.UpgradeTimeout
+		outcome.ReasonCode = reason
+		return outcome, outcome.Validate()
+	}
 	if task.AllErrorCauses(cause, func(err error) bool {
 		return errors.Is(err, pueue.ErrPrivateUpgradeOperation) || errors.Is(err, pueue.ErrPrivateUpgradeNotRetained)
 	}) {

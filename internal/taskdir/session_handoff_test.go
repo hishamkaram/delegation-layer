@@ -344,3 +344,20 @@ func TestOperatorDispositionDoesNotReleaseSessionOrPermitContinuation(t *testing
 	testAbsent(t, handoffReleasePath(td))
 	requireHandoffSuccessorRefused(t, s)
 }
+
+// Regression: an observation that ended while reading a valid published
+// outcome was reported as an invariant fault on the task.
+func TestInspectPublishedOutcomeKeepsInterruption(t *testing.T) {
+	s := testStore(t)
+	td := handoffTask(t, s)
+	sealHandoffTask(t, td)
+	publishHandoffOutcome(t, td)
+	ctx := &callSiteCancel{Context: t.Context(), caller: ".(*TaskDir).readWinnerRecordContext"}
+	_, err := td.InspectContext(ctx)
+	if !ctx.fired.Load() {
+		t.Fatal("observation never reached the published outcome read")
+	}
+	if !observationInterrupted(err) {
+		t.Fatalf("ended outcome read = %v, want pure interruption", err)
+	}
+}

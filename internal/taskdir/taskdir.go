@@ -27,6 +27,36 @@ type TaskDir struct {
 	runnerLease    *RunnerLease
 	admissionLease *AdmissionLease
 	closed         bool
+	// preparedSnapshot is installed only for the duration of one closure
+	// candidate read by that read's goroutine; see withPreparedSetSnapshot.
+	preparedSnapshot *preparedSetSnapshot
+}
+
+// preparedSetSnapshot is one validated observation of the immutable prepared
+// records. A closure candidate read validates them once and lets the lifetime
+// record validators it runs share that result instead of re-reading them.
+type preparedSetSnapshot struct {
+	request  task.TaskRecord
+	meta     task.MetaRecord
+	specHash string
+	metaHash string
+}
+
+// withPreparedSetSnapshot validates the prepared set once and serves that
+// result to every prepared-set read inside operation. The snapshot belongs to
+// this call: it is installed only when none is active and removed on return,
+// so no observation outlives the read that validated it.
+func (td *TaskDir) withPreparedSetSnapshot(ctx context.Context, operation func() error) error {
+	if td.preparedSnapshot != nil {
+		return operation()
+	}
+	request, meta, specHash, metaHash, err := td.loadAndValidatePreparedSetContext(ctx)
+	if err != nil {
+		return err
+	}
+	td.preparedSnapshot = &preparedSetSnapshot{request: *request, meta: *meta, specHash: specHash, metaHash: metaHash}
+	defer func() { td.preparedSnapshot = nil }()
+	return operation()
 }
 
 func closeTaskQuietly(td *TaskDir) {
@@ -317,6 +347,13 @@ func (td *TaskDir) loadAndValidatePreparedSet() (*task.TaskRecord, *task.MetaRec
 func (td *TaskDir) loadAndValidatePreparedSetContext(ctx context.Context) (*task.TaskRecord, *task.MetaRecord, string, string, error) {
 	if ctx == nil {
 		return nil, nil, "", "", context.Canceled
+	}
+	if snapshot := td.preparedSnapshot; snapshot != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, "", "", err
+		}
+		request, meta := snapshot.request, snapshot.meta
+		return &request, &meta, snapshot.specHash, snapshot.metaHash, nil
 	}
 	request, meta, specHash, metaHash, err := td.loadPreparedSetContext(ctx)
 	// Local file reads complete synchronously. Recheck after guard validation

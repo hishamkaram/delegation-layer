@@ -233,6 +233,14 @@ func upgradePredecessorDisposition(cause error) (SupervisorUpgradePredecessorSta
 	if errors.Is(cause, errUpgradePredecessorSubjectChanged) {
 		return upgradePredecessorFailed, upgradePredecessorSubjectChanged
 	}
+	// An interrupted assessment may also have seen busy resources; neither
+	// is a fault, so the interruption names the disposition.
+	if reason, interrupted := supervisor.MaintenanceObservationInterrupted(cause); interrupted {
+		if reason == supervisor.MaintenanceCanceledReason {
+			return upgradePredecessorFailed, upgradePredecessorCancelled
+		}
+		return upgradePredecessorFailed, upgradePredecessorDeadline
+	}
 	for _, candidate := range []struct {
 		err    error
 		state  SupervisorUpgradePredecessorState

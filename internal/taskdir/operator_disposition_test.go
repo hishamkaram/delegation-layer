@@ -424,3 +424,21 @@ func TestOperatorDispositionCancellationAfterCommitKeepsImmutableWinner(t *testi
 		t.Fatal("cancelled acknowledgement rewrote durable winner")
 	}
 }
+
+// Regression: an observation that ended while rebuilding a valid
+// disposition's subject was reported as an evidence fault on the task.
+func TestOperatorDispositionReadKeepsInterruption(t *testing.T) {
+	_, td, queue := operatorDispositionFixture(t)
+	_, challenge, err := td.PrepareOperatorDispositionContext(t.Context(), queue, lifetime.NativeObservation{})
+	must(t, err)
+	_, err = td.ConfirmOperatorDispositionContext(t.Context(), queue, challenge, lifetime.NativeObservation{})
+	must(t, err)
+	ctx := &callSiteCancel{Context: t.Context(), caller: ".(*TaskDir).operatorDispositionSubjectWithPinContext"}
+	_, err = td.ReadOperatorDispositionContext(ctx)
+	if !ctx.fired.Load() {
+		t.Fatal("observation never reached disposition subject reconstruction")
+	}
+	if !observationInterrupted(err) {
+		t.Fatalf("ended disposition read = %v, want pure interruption", err)
+	}
+}

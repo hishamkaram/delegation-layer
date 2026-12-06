@@ -46,6 +46,9 @@ func (td *TaskDir) readWinner(meta *task.MetaRecord, specHash, metaHash string) 
 
 func (td *TaskDir) readWinnerContext(ctx context.Context, meta *task.MetaRecord, specHash, metaHash string) (*task.OutcomeRecord, error) {
 	out, err := td.readWinnerRecordContext(ctx, meta, specHash, metaHash)
+	if observationInterrupted(err) {
+		return nil, err
+	}
 	if err != nil && !errors.Is(err, errNoOutcome) {
 		return nil, fmt.Errorf("%w: %w", task.ErrInvariantFault, err)
 	}

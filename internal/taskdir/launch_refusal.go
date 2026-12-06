@@ -298,6 +298,9 @@ func (td *TaskDir) unlaunchedTaskRawEmptyContext(ctx context.Context) (bool, err
 	}
 	for _, name := range names {
 		_, readErr := td.store.readBytesContext(ctx, filepath.Join(td.Dir, "raw", name), 0)
+		if observationInterrupted(readErr) {
+			return false, readErr
+		}
 		if readErr != nil && !task.RecordAbsent(readErr) {
 			return false, fmt.Errorf("%w: pre-start raw evidence %s: %w", task.ErrEvidenceFault, name, readErr)
 		}

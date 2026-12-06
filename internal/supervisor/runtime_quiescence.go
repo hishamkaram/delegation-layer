@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/guardian"
@@ -21,8 +22,18 @@ var ErrRuntimeQuiescenceBusy = errors.New("private runtime is not quiescent")
 // acceptance. The application owns bootstrap EX and the selected binding;
 // this observer grants no shutdown, recovery or task mutation authority.
 func CheckRuntimeQuiescence(ctx context.Context, store *taskdir.Store, binding task.SupervisorRef, jobs []pueue.Job) error {
-	return checkRuntimeQuiescence(ctx, store, binding, jobs, false)
+	return checkRuntimeQuiescence(ctx, store, binding, jobs, false, observeClosure)
 }
+
+// closureRecording selects whether a quiescence scan may record derived
+// closure memos. Only a mutating maintenance owner records; passive
+// observations such as status and repair-context checks never write.
+type closureRecording bool
+
+const (
+	observeClosure closureRecording = false
+	recordClosure  closureRecording = true
+)
 
 // RuntimeMaintenanceError identifies the canonical resource that blocks
 // maintenance without parsing formatted error text or exposing a pathname.
@@ -39,14 +50,17 @@ func (e *RuntimeMaintenanceError) Unwrap() error { return e.Cause }
 
 // CheckMaintenanceQuiescence derives its preparation-only rule from the
 // canonical exact-root Drain under the actual generation SH or caller's EX.
-// No caller-provided readiness flag can enable the narrower inspection.
-func CheckMaintenanceQuiescence(ctx context.Context, store *taskdir.Store, binding task.SupervisorRef, jobs []pueue.Job) error {
-	if ctx == nil || store == nil {
+// No caller-provided readiness flag can enable the narrower inspection. Its
+// caller is a mutating migration owner, so proven closures are recorded.
+func CheckMaintenanceQuiescence(parent context.Context, store *taskdir.Store, binding task.SupervisorRef, jobs []pueue.Job) error {
+	if parent == nil || store == nil {
 		return task.ErrInvalidPermit
 	}
-	return withMaintenanceLease(ctx, store, func(locked context.Context) error {
-		return checkMaintenanceQuiescence(locked, store, binding, jobs)
-	})
+	ctx, cancel := maintenanceObservationContext(parent)
+	defer cancel()
+	return markMaintenanceInterruption(ctx, withMaintenanceLease(ctx, store, func(locked context.Context) error {
+		return checkMaintenanceQuiescence(locked, store, binding, jobs, recordClosure)
+	}))
 }
 
 func withMaintenanceLease(ctx context.Context, store *taskdir.Store, inspect func(context.Context) error) error {
@@ -59,7 +73,7 @@ func withMaintenanceLease(ctx context.Context, store *taskdir.Store, inspect fun
 	return pueue.WithSupervisorLeaseContext(ctx, store.Root, inspect)
 }
 
-func checkMaintenanceQuiescence(locked context.Context, store *taskdir.Store, binding task.SupervisorRef, jobs []pueue.Job) error {
+func checkMaintenanceQuiescence(locked context.Context, store *taskdir.Store, binding task.SupervisorRef, jobs []pueue.Job, recording closureRecording) error {
 	pin, err := store.PinRootContext(locked)
 	if err != nil {
 		return err
@@ -71,16 +85,23 @@ func checkMaintenanceQuiescence(locked context.Context, store *taskdir.Store, bi
 	if found && (observed.Completed || observed.Predecessor != binding) {
 		return task.ErrIdentityMismatch
 	}
-	return checkRuntimeQuiescence(locked, store, binding, jobs, found)
+	return checkRuntimeQuiescence(locked, store, binding, jobs, found, recording)
 }
 
 // CheckRuntimeRestartQuiescence retains the explicit restart subject. The
 // canonical reader, not the callback, validates the exact pending fence before
-// preparation-only records can be considered for maintenance.
-func CheckRuntimeRestartQuiescence(ctx context.Context, store *taskdir.Store, from pueue.RuntimeRestartReference, binding task.SupervisorRef, jobs []pueue.Job) error {
-	if ctx == nil || store == nil {
+// preparation-only records can be considered for maintenance. Its caller is
+// the restart authorization owner, so proven closures are recorded.
+func CheckRuntimeRestartQuiescence(parent context.Context, store *taskdir.Store, from pueue.RuntimeRestartReference, binding task.SupervisorRef, jobs []pueue.Job) error {
+	if parent == nil || store == nil {
 		return task.ErrInvalidPermit
 	}
+	ctx, cancel := maintenanceObservationContext(parent)
+	defer cancel()
+	return markMaintenanceInterruption(ctx, checkRuntimeRestartQuiescence(ctx, store, from, binding, jobs))
+}
+
+func checkRuntimeRestartQuiescence(ctx context.Context, store *taskdir.Store, from pueue.RuntimeRestartReference, binding task.SupervisorRef, jobs []pueue.Job) error {
 	if err := pueue.RequireRuntimeRestartBootstrap(ctx, store.Root); err != nil {
 		return err
 	}
@@ -89,7 +110,7 @@ func CheckRuntimeRestartQuiescence(ctx context.Context, store *taskdir.Store, fr
 		if err != nil {
 			return err
 		}
-		return CheckRuntimeQuiescence(ctx, store, binding, jobs)
+		return checkRuntimeQuiescence(ctx, store, binding, jobs, false, recordClosure)
 	}
 	observed, err := pueue.ObservePrivateRuntimeRestart(ctx, store.Root, from)
 	if err != nil {
@@ -98,7 +119,7 @@ func CheckRuntimeRestartQuiescence(ctx context.Context, store *taskdir.Store, fr
 	if observed.From != from || observed.Binding != binding || observed.Phase == pueue.RuntimeRestartReady {
 		return task.ErrIdentityMismatch
 	}
-	return checkRuntimeQuiescence(ctx, store, binding, jobs, true)
+	return checkRuntimeQuiescence(ctx, store, binding, jobs, true, recordClosure)
 }
 
 type runtimeCandidates struct {
@@ -107,7 +128,7 @@ type runtimeCandidates struct {
 	workspaces  []string
 }
 
-func checkRuntimeQuiescence(ctx context.Context, store *taskdir.Store, binding task.SupervisorRef, jobs []pueue.Job, fenced bool) error {
+func checkRuntimeQuiescence(ctx context.Context, store *taskdir.Store, binding task.SupervisorRef, jobs []pueue.Job, fenced bool, recording closureRecording) error {
 	if ctx == nil || store == nil {
 		return task.ErrInvalidPermit
 	}
@@ -121,14 +142,14 @@ func checkRuntimeQuiescence(ctx context.Context, store *taskdir.Store, binding t
 	if err != nil {
 		return err
 	}
-	candidates, err := readRuntimeCandidates(ctx, store)
+	candidates, err := readRuntimeCandidates(ctx, store, true)
 	if err != nil {
 		return runtimeQuiescenceError(err)
 	}
 	if err = validateRuntimeRows(store.RootID, jobs, candidates); err != nil {
 		return err
 	}
-	if err = inspectRuntimeCandidates(ctx, store, candidates, fenced, binding, jobs); err != nil {
+	if err = inspectRuntimeCandidates(ctx, store, candidates, fenced, binding, jobs, recording); err != nil {
 		return err
 	}
 	after, err := store.PinRootContext(ctx)
@@ -141,13 +162,17 @@ func checkRuntimeQuiescence(ctx context.Context, store *taskdir.Store, binding t
 	return ctx.Err()
 }
 
-func readRuntimeCandidates(ctx context.Context, store *taskdir.Store) (runtimeCandidates, error) {
+// readRuntimeCandidates lists the root's canonical resources. Task identities
+// are listed only for a caller that inspects them.
+func readRuntimeCandidates(ctx context.Context, store *taskdir.Store, includeTasks bool) (runtimeCandidates, error) {
 	var result runtimeCandidates
 	err := store.WithExistingReadObservation(ctx, func(readContext context.Context) error {
 		var readErr error
-		result.tasks, readErr = store.TaskIDs(readContext)
-		if readErr != nil {
-			return readErr
+		if includeTasks {
+			result.tasks, readErr = store.TaskIDs(readContext)
+			if readErr != nil {
+				return readErr
+			}
 		}
 		result.inspections, readErr = store.InspectionOperationIDs(readContext)
 		if readErr != nil {
@@ -211,33 +236,73 @@ func candidateSets(candidates runtimeCandidates) (map[string]bool, map[string]bo
 	return tasks, auxiliary
 }
 
-func inspectRuntimeCandidates(ctx context.Context, store *taskdir.Store, candidates runtimeCandidates, fenced bool, binding task.SupervisorRef, jobs []pueue.Job) error {
+// inspectRuntimeCandidates stops at the caller's deadline or cancellation:
+// every later candidate would fail the same way and prove nothing about its
+// own resource. That interruption is joined unattributed, behind any fault
+// already observed, so it can never be reported as a resource's evidence.
+func inspectRuntimeCandidates(ctx context.Context, store *taskdir.Store, candidates runtimeCandidates, fenced bool, binding task.SupervisorRef, jobs []pueue.Job, recording closureRecording) error {
 	var resultErr error
+	observeCandidate := func(kind, id string, inspect func() error) bool {
+		if err := ctx.Err(); err != nil {
+			resultErr = joinRuntimeObservation(resultErr, err)
+			return false
+		}
+		err := inspect()
+		if err == nil {
+			return true
+		}
+		if runtimeInterrupted(ctx, err) {
+			resultErr = joinRuntimeObservation(resultErr, err)
+			return false
+		}
+		resultErr = joinRuntimeObservation(resultErr, &RuntimeMaintenanceError{Kind: kind, ID: id, Cause: runtimeQuiescenceError(err)})
+		return true
+	}
 	for _, id := range candidates.tasks {
-		if err := inspectRuntimeTask(ctx, store, id, fenced, binding, jobs); err != nil {
-			resultErr = joinRuntimeObservation(resultErr, &RuntimeMaintenanceError{Kind: "task", ID: id, Cause: runtimeQuiescenceError(err)})
+		if !observeCandidate("task", id, func() error { return inspectRuntimeTask(ctx, store, id, fenced, binding, jobs, recording) }) {
+			return resultErr
 		}
 	}
 	observe := func(observation taskdir.ControlLifetimeObservation) error {
 		return inspectRuntimeAuxiliary(ctx, observation, fenced)
 	}
 	for _, id := range candidates.inspections {
-		if err := inspectRuntimeInspection(ctx, store, id, fenced, binding, jobs); err != nil {
-			resultErr = joinRuntimeObservation(resultErr, &RuntimeMaintenanceError{Kind: "inspection", ID: id, Cause: runtimeQuiescenceError(err)})
+		if !observeCandidate("inspection", id, func() error { return inspectRuntimeInspection(ctx, store, id, fenced, binding, jobs) }) {
+			return resultErr
 		}
 	}
 	for _, id := range candidates.workspaces {
-		if err := workspace.ObserveLifetimeContext(ctx, store, id, observe); err != nil {
-			resultErr = joinRuntimeObservation(resultErr, &RuntimeMaintenanceError{Kind: "workspace_operation", ID: id, Cause: runtimeQuiescenceError(err)})
+		if !observeCandidate("workspace_operation", id, func() error { return workspace.ObserveLifetimeContext(ctx, store, id, observe) }) {
+			return resultErr
 		}
 	}
 	return resultErr
 }
 
-func inspectRuntimeTask(ctx context.Context, store *taskdir.Store, id string, fenced bool, binding task.SupervisorRef, jobs []pueue.Job) error {
-	observation, err := store.ReadTaskExecutionClosureContext(ctx, id)
+// runtimeInterrupted admits a candidate failure as the observation's own
+// interruption only when the caller's context has ended and every cause is
+// that interruption or a busy resource. A failure with any other cause stays
+// attributed to its resource.
+func runtimeInterrupted(ctx context.Context, err error) bool {
+	if ctx.Err() == nil {
+		return false
+	}
+	_, interrupted := MaintenanceInterruption(err)
+	return interrupted
+}
+
+func inspectRuntimeTask(ctx context.Context, store *taskdir.Store, id string, fenced bool, binding task.SupervisorRef, jobs []pueue.Job, recording closureRecording) error {
+	read := store.ReadTaskExecutionClosureContext
+	if recording {
+		read = store.ProveTaskExecutionClosureContext
+	}
+	observation, err := read(ctx, id)
 	if err != nil {
 		return err
+	}
+	if observation.MemoRecordFailure != nil {
+		// The proof stands; at most acceleration of later scans was lost.
+		log.Print(fmt.Errorf("delegate: task %s closure memo not confirmed; its proven closure stands: %w", id, observation.MemoRecordFailure))
 	}
 	if observation.Proof != nil {
 		return nil
@@ -294,15 +359,42 @@ func runtimeQuiescenceError(err error) error {
 	return err
 }
 
-// Prefer fault metadata over a busy sibling while retaining every cause.
+// joinRuntimeObservation retains every cause and orders them so the first
+// attributed cause has the highest precedence: a fault, then an interruption,
+// then a busy resource. An interruption never displaces an observed fault.
 func joinRuntimeObservation(previous, current error) error {
 	if current == nil {
 		return previous
 	}
-	if !MaintenanceBusy(current) {
+	if previous == nil {
+		return current
+	}
+	if runtimeObservationPrecedence(current) > runtimeObservationPrecedence(previous) {
+		return errors.Join(current, previous)
+	}
+	if runtimeObservationPrecedence(current) == runtimeObservationFault {
+		// Preserve the established order among faults: the latest first.
 		return errors.Join(current, previous)
 	}
 	return errors.Join(previous, current)
+}
+
+const (
+	runtimeObservationBusy = iota
+	runtimeObservationInterrupted
+	runtimeObservationFault
+)
+
+// runtimeObservationPrecedence classifies a whole observation. A joined
+// observation is ordered, so its classification is that of its first cause.
+func runtimeObservationPrecedence(err error) int {
+	if MaintenanceBusy(err) {
+		return runtimeObservationBusy
+	}
+	if _, interrupted := MaintenanceInterruption(err); interrupted {
+		return runtimeObservationInterrupted
+	}
+	return runtimeObservationFault
 }
 
 func inspectRuntimeInspection(ctx context.Context, store *taskdir.Store, id string, fenced bool, binding task.SupervisorRef, jobs []pueue.Job) error {

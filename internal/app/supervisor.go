@@ -38,7 +38,7 @@ func authorizePrivateMigrationQueue(ctx context.Context, stateRoot string, legac
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, store.Close()) }()
-	_, err := privateCleanupOwner().AssessMaintenance(ctx, store, legacy, jobs)
+	_, err := privateCleanupOwner().AssessMaintenanceForTransition(ctx, store, legacy, jobs)
 	if err != nil && !supervisorcore.MaintenanceBusy(err) {
 		return errors.Join(pueue.ErrPrivateSupervisorMigrationRequired, err)
 	}
@@ -235,7 +235,7 @@ func supervisorStatusWithoutInspectionGroup(ctx context.Context, root string, de
 		return failedSupervisorCause(response, "private supervisor identity could not be inspected", bindingErr, 1)
 	}
 	if err := observeSupervisorMaintenance(ctx, store, maintenanceBinding, snapshot.Jobs, response.SupervisorControl); err != nil {
-		return failedSupervisorCause(response, "private supervisor maintenance could not be inspected", err, 1)
+		return failedSupervisorMaintenance(response, "private supervisor maintenance could not be inspected", err)
 	}
 	if !logicalDrift {
 		if result, done := supervisorAdmissionStatus(ctx, store, deps, options, response, false); done {
@@ -336,7 +336,7 @@ func supervisorLegacyStatus(ctx context.Context, root string, deps Dependencies,
 			return failedSupervisor(response, "private supervisor status could not be read", 1)
 		}
 		if err := observeSupervisorMaintenance(ctx, store, legacy.Supervisor, snapshot.Jobs, response.SupervisorControl); err != nil {
-			return failedSupervisorCause(response, "private supervisor maintenance could not be inspected", err, 1)
+			return failedSupervisorMaintenance(response, "private supervisor maintenance could not be inspected", err)
 		}
 		if result, done := supervisorAdmissionStatus(ctx, store, deps, options, response, migrated); done {
 			return result
@@ -442,6 +442,8 @@ func legacySupervisorWorkStatus(ctx context.Context, root string, options pueue.
 			result.err = &supervisorPublicError{message: errSupervisorCleanup.Error(), cause: errors.Join(errSupervisorCleanup, result.err, cleanupErr)}
 			result.code = 1
 			result.response.setError(result.err)
+			// A cleanup fault invalidates guidance selected before cleanup.
+			result.response.SupervisorControl.NextAction = "stop_and_report"
 		}
 	}()
 	if err != nil {
@@ -477,7 +479,7 @@ func legacySupervisorWorkStatus(ctx context.Context, root string, options pueue.
 		return failedSupervisor(response, "legacy supervisor status could not be read", 1)
 	}
 	if err := observeSupervisorMaintenanceAtRoot(ctx, root, legacy, snapshot.Jobs, response.SupervisorControl); err != nil {
-		return failedSupervisorCause(response, "legacy supervisor maintenance could not be inspected", err, 1)
+		return failedSupervisorMaintenance(response, "legacy supervisor maintenance could not be inspected", err)
 	}
 	if response.SupervisorControl.ActiveWork == "none" {
 		response.SupervisorControl.NextAction = "run_supervisor_migrate"
@@ -912,6 +914,21 @@ func failedSupervisorCause(response Response, message string, cause error, code 
 	result.err = publicSupervisorError(message, cause)
 	if result.response.SupervisorControl != nil {
 		result.response.SupervisorControl.ReasonCode = supervisorcore.FailureReason(cause)
+	}
+	return result
+}
+
+// failedSupervisorMaintenance reports a failed ordinary maintenance
+// observation. A marked interruption is projected locally with its own reason;
+// a deadline may be repeated as the same observation, cancellation may not.
+func failedSupervisorMaintenance(response Response, message string, cause error) commandResult {
+	result := failedSupervisorCause(response, message, cause, 1)
+	control := result.response.SupervisorControl
+	if reason, interrupted := supervisorcore.MaintenanceObservationInterrupted(cause); interrupted && control != nil {
+		control.ReasonCode, control.NextAction = reason, "stop_and_report"
+		if reason == supervisorcore.MaintenanceDeadlineReason {
+			control.NextAction = "retry_later"
+		}
 	}
 	return result
 }

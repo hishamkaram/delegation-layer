@@ -740,6 +740,23 @@ waiting for more queue activity or launching replacement work. Unknown queue
 state or unreadable evidence cannot establish a clear maintenance assessment.
 Pure contention on a work owner reports `owner_busy` with
 `wait_for_legacy_work`; let that owner finish before retrying maintenance.
+A maintenance scan stopped by its own deadline reports `first_blocker` with
+`kind: "observation"`, `reason_code: "observation_deadline_exceeded"`, no task
+ID and blocker `next_action: "retry_later"`. It names no faulty resource and
+does not establish the cause. Command-level `next_action` is `retry_later` for
+ordinary status and `run_supervisor_ensure_owner` while an installation upgrade
+drains. A verified ensure-owner maintenance deadline before upgrade completion
+advises `repeat_supervisor_ensure_owner` for the same OP; after completion it
+remains a fault with `stop_and_report`. Mutating maintenance owners can record
+memos for eligible closed tasks; passive reads record none. Memos can shorten
+later scans but do not guarantee completion. Allow three ensure-owner attempts
+in total for that OP, including the first timed-out one; passive status
+neither counts nor resets this limit. After the third timeout, stop and report
+the root, OP and returned guidance. For ordinary status, stop after three
+deadline responses to the same request. Cancellation reports
+`observation_canceled` with `stop_and_report`. A real evidence fault still wins
+over a deadline. Migrate, restart and dispatch replies relayed by the resident
+supervisor keep their existing guidance.
 After a resident failure, `diagnostic_snapshot_at` identifies a later local
 observation; it does not replace the original error or prove its cause.
 

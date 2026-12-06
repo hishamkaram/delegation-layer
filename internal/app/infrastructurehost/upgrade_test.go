@@ -134,3 +134,34 @@ func TestUpgradeRoutingWrongCompleteIsPassiveBeforeRunnerAndStaging(t *testing.T
 		t.Fatal("wrong completion staged or changed root state")
 	}
 }
+
+// Only the supervisor's own marked maintenance-observation deadline is a
+// verified timeout before the guarded transition; an unmarked deadline or a
+// marked one joined to a fault stays a fault.
+func TestUpgradeOutcomeMapsOnlyMarkedMaintenanceDeadlineToTimeout(t *testing.T) {
+	marked := &supervisor.MaintenanceInterruptedError{Reason: supervisor.MaintenanceDeadlineReason, Cause: errors.Join(supervisor.ErrRuntimeQuiescenceBusy, context.DeadlineExceeded)}
+	completed, err := upgradeOutcome(pueue.PrivateUpgradeObservation{OperationID: pueue.UpgradeOperationID("upgrade-v1:" + strings.Repeat("a", 32)), Mode: pueue.UpgradeReactive, Phase: pueue.UpgradeMigrating, Completed: true}, marked)
+	if completed.Condition != infrastructure.UpgradeFault || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("post-completion interruption advised a repeat: condition=%s err=%v", completed.Condition, err)
+	}
+	for _, fixture := range []struct {
+		name      string
+		cause     error
+		condition infrastructure.UpgradeCondition
+		reason    string
+		fault     error
+	}{
+		{"marked deadline", marked, infrastructure.UpgradeTimeout, supervisor.MaintenanceDeadlineReason, nil},
+		{"marked cancellation", &supervisor.MaintenanceInterruptedError{Reason: supervisor.MaintenanceCanceledReason, Cause: context.Canceled}, infrastructure.UpgradeTimeout, supervisor.MaintenanceCanceledReason, nil},
+		{"marked under migration wrapper", errors.Join(pueue.ErrPrivateSupervisorMigrationRequired, marked), infrastructure.UpgradeTimeout, supervisor.MaintenanceDeadlineReason, nil},
+		{"unmarked deadline", context.DeadlineExceeded, infrastructure.UpgradeFault, "", context.DeadlineExceeded},
+		{"marked with storage fault", errors.Join(marked, os.ErrPermission), infrastructure.UpgradeFault, "", os.ErrPermission},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			outcome, err := upgradeOutcome(pueue.PrivateUpgradeObservation{}, fixture.cause)
+			if outcome.Condition != fixture.condition || outcome.ReasonCode != fixture.reason || fixture.fault == nil && err != nil || fixture.fault != nil && !errors.Is(err, fixture.fault) {
+				t.Fatalf("condition=%s reason=%q err=%v", outcome.Condition, outcome.ReasonCode, err)
+			}
+		})
+	}
+}
