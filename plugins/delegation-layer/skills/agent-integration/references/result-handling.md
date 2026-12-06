@@ -374,6 +374,11 @@ recovery decisions above. Diagnosis changes neither the recorded verdict nor
 permission to retry. Honor an explicit cancellation; do not continue the work
 under the guise of diagnosis.
 
+For Gateway capacity errors, read the [Gateway capacity guidance](gateway.md#gateway-capacity-failures)
+before choosing a remedy or retry. Preserve inner owner/reason/action fields and
+dated context separately; the ordinary Native resource-pressure admission
+exception above retains its exact predicate and retry bound.
+
 1. Read the saved response, failure fields, diagnostics and any inspection
    classification first. When necessary, use public `logs` for the same created
    task and inspect only relevant available descriptors. Validate returned

@@ -87,6 +87,31 @@ requirements and join owned children/goroutines on failure. Running capacity
 requires live tasks/leases/scopes together; queue depth and dispatch-burst
 throughput are different measurements.
 
+## Public error contract
+
+Classify a failure at its authoritative owner before public sanitization. Carry
+the observed cause's stable code, stage, retryability and supported next action
+through the existing CLI/JSON contract, preserving error identity and exit
+semantics. Explain what failed and what the caller can do without exposing raw
+private causes or inventing an OS diagnosis, wait duration or task outcome.
+Unavailable observations retain their concrete failure and dated confirmed
+facts; they do not prove task absence, execution failure or closure.
+
+Presentation must not manufacture retry guidance for a supplied nonretryable
+failure. Preserve supplied owner fields and actions, and distinguish missing
+reason information from a supplied reason an interpreter does not recognize.
+Use the domain's existing whole-error policy; a known marker must not erase an
+independent cleanup, storage or context fault. Preserve supported legacy shapes.
+
+Each new or changed public failure needs documented trigger, meaning and next
+action plus meaningful regression protection at the affected owner/public
+consumer. Expected fields come from the contract, not the implementation's
+mapping. Exercise actual failure/denial paths where provenance matters and keep
+identity, retry truth and uncertainty intact through projection. A generic
+fallback or passing JSON-shape check alone does not validate a known failure.
+Use the existing required engineering gate and independent review; this adds no
+tool, universal error matrix, approval flow or mandatory proof artifact.
+
 ## Whole-error pending classification
 
 Classify pending/busy with the owning domain's canonical policy over the whole

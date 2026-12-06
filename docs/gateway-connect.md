@@ -477,6 +477,28 @@ certificate lifetime and WSS/socket timeouts do not extend a cloud OAuth login.
 Follow the Gateway [cloud login guide](https://github.com/hishamkaram/delegation-layer-gateway/blob/main/docs/cloud-login.md);
 no tenant changes or seven-day acceptance are implied by these instructions.
 
+### Read control-capacity failures
+
+With the paired Gateway candidate, preserve the complete inner error:
+`component`, `stage`, `reason_code`, `retryable` and `next_action`, together with
+the retained request/operation IDs. Known reasons distinguish routing, transport
+and connector occupancy from a fixed response-size or temporary-storage failure.
+Follow the supplied action; waiting for a slot does not repair an oversized
+response. A failed status read does not fail the provider task.
+
+`last_observation` is dated context. Its age and stale flag do not become current
+facts when the read fails. The paired Gateway reports `capacity_unattributed`
+when an older peer omits the precise condition; a component may be absent.
+Older Gateways can retain `capacity_unavailable`. Preserve that missing
+attribution. Do not infer memory pressure,
+a particular pool or a retry delay from `resource_limit`, closing applications,
+or a later successful read. An outer client label such as `INVALID_ARGUMENT`
+does not identify the inner failure's owner.
+
+Use the [Gateway limits and error contract](https://github.com/hishamkaram/delegation-layer-gateway/blob/main/docs/contracts.md#limits-and-errors)
+for the reason and action meanings. Retry only the authorized same-identity
+operation; never replace an uncertain dispatch with a new task.
+
 ## Per-user service and disconnect
 
 Normal connection manages a Linux user systemd service or a macOS LaunchAgent.

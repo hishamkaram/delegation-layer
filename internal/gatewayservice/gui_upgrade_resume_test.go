@@ -20,7 +20,11 @@ import (
 func retainedCurrentFixture(t *testing.T) (*serviceFixture, *guiTestRunner, GUIUpgradeRequest, GUIUpgradeResult) {
 	t.Helper()
 	f, runner, request := newGUIUpgradeTest(t)
-	request.Executable = filepath.Join(t.TempDir(), "original-delegate")
+	directory, pathErr := filepath.EvalSymlinks(t.TempDir())
+	if pathErr != nil {
+		t.Fatal(pathErr)
+	}
+	request.Executable = filepath.Join(directory, "original-delegate")
 	if err := os.WriteFile(request.Executable, []byte("#!/bin/sh\nexit 64\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}

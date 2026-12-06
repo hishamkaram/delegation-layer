@@ -70,11 +70,33 @@ delegate continue --root ABS --task PREDECESSOR --budget 10m --id SUCCESSOR --br
 
 Keep successor ID and both immutable origins across uncertainty. Native inherits
 the frozen project/workspace constraint. Gateway implements `prepare_continuation`;
-live continuation and checkpoint acceptance with installed providers remain
-unverified. Do not substitute another dispatch or claim unsupported cloud
-continuation parity. These candidate contracts have no implied full-provider, native macOS,
-new-origin/recovery or cloud acceptance. Ordinary task creation, continuation
+source support alone does not establish installed-provider or cloud-client
+acceptance. Attribute live evidence to the observed client application separately
+from the provider event format; a Codex log does not identify which application
+read it. Do not substitute another dispatch or infer full-provider, native macOS,
+new-origin/recovery or cloud acceptance from one tested case. Ordinary task creation, continuation
 and recovery rules in the [command reference](command-reference.md) remain unchanged.
+
+## Gateway capacity failures
+
+Before choosing a remedy for a Gateway control failure, preserve its inner
+`component`, `stage`, `reason_code`, `retryable` and `next_action`, retained IDs
+and dated `last_observation`. Follow the supplied owner action. Known reasons
+distinguish routing/transport/connector occupancy, fixed size bounds and
+temporary-storage failure; no failure proves Native task closure.
+
+The paired Gateway uses `capacity_unattributed` when the source did not report
+the precise capacity. Older Gateways can retain `capacity_unavailable`; older
+peers may omit the component. Preserve valid future reason fields without
+inventing a pool, OS pressure or retry delay. A later successful read or closing
+applications does not identify the earlier cause. An outer client error label
+is not a Native or Gateway failure-stage observation.
+
+Do not treat permanent size failure as a timed occupancy retry. Keep the same
+request/operation identity, and preserve stale observation age independently of
+the current control failure. These rules add no task send, retry, repair or
+configuration authority and do not replace Native's resource-admission rules.
+See the [Gateway error contract](https://github.com/hishamkaram/delegation-layer-gateway/blob/main/docs/contracts.md#limits-and-errors).
 
 ## Scoped model discovery
 
