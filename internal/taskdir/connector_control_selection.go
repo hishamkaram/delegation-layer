@@ -19,6 +19,7 @@ type ConnectorTaskSelection struct {
 	SpecSHA256          string
 	Origin              *task.GatewayOrigin
 	WorkspaceConstraint *task.WorkspaceConstraint
+	DevicePath          *task.DevicePathConstraint
 }
 
 func (s ConnectorTaskSelection) Validate() error {
@@ -38,6 +39,12 @@ func (s ConnectorTaskSelection) Validate() error {
 		if err := task.ValidateSHA256(s.SpecSHA256); err != nil {
 			return fmt.Errorf("expected spec: %w", err)
 		}
+	}
+	if err := s.DevicePath.Validate(); err != nil {
+		return err
+	}
+	if s.DevicePath != nil && s.WorkspaceConstraint != nil {
+		return task.ErrIdentityMismatch
 	}
 	return s.WorkspaceConstraint.Validate()
 }
@@ -60,7 +67,14 @@ func (s ConnectorTaskSelection) MatchReceipt(receipt ConnectorReceipt) error {
 	if s.SpecSHA256 != "" && receipt.SpecSHA256 != s.SpecSHA256 {
 		return task.ErrRequestConflict
 	}
+	return s.matchConstraints(receipt)
+}
+
+func (s ConnectorTaskSelection) matchConstraints(receipt ConnectorReceipt) error {
 	if expected := s.WorkspaceConstraint; expected != nil && (receipt.WorkspaceConstraint == nil || *expected != *receipt.WorkspaceConstraint) {
+		return task.ErrRequestConflict
+	}
+	if expected := s.DevicePath; expected != nil && (receipt.DevicePath == nil || *expected != *receipt.DevicePath) {
 		return task.ErrRequestConflict
 	}
 	return nil

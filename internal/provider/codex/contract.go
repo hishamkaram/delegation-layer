@@ -14,6 +14,7 @@ const (
 	ReviewProvider                = "codex:review"
 	Mode                          = config.ModeReadOnly
 	WorkspaceWriteMode            = config.ModeWorkspaceWrite
+	UnrestrictedMode              = config.ModeUnrestricted
 	OutputName                    = "codex-last-message.txt"
 	ProfileRevision               = "codex-read-only-v1"
 	WorkspaceWriteProfileRevision = "codex-workspace-write-v1"
@@ -110,6 +111,10 @@ func WorkspaceWriteReference() task.PredicateRef {
 
 // ContractForMode returns the immutable output contract for mode.
 func ContractForMode(mode string) string {
+	if mode == UnrestrictedMode {
+		contract := strings.Replace(workspaceWriteContractV4, `"mode":"workspace-write"`, `"mode":"unrestricted"`, 1)
+		return strings.Replace(contract, `"sandbox":"workspace-write"`, `"sandbox":"danger-full-access"`, 1)
+	}
 	if mode == Mode {
 		return contractV4
 	}

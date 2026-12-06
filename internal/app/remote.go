@@ -292,6 +292,7 @@ func passiveRemoteEnvelope(ctx context.Context, reader *taskdir.ReadOnlyStore, r
 // this dedicated control process's finite operation lifetime.
 
 func runCommandContext(ctx context.Context, a Arguments, deps Dependencies) (result commandResult) {
+	defer func() { classifyGuardedTaskFailure(a, &result) }()
 	if usesConnectorControl(a) {
 		if a.Command != "result" || hasConnectorGuards(a.Connector) {
 			defer func() { scrubConnectorFailure(&result) }()
@@ -321,11 +322,23 @@ func runCommandContext(ctx context.Context, a Arguments, deps Dependencies) (res
 		return collectContext(ctx, a, deps.storeDependencies())
 	case "cancel":
 		return cancelContext(ctx, a, deps)
-	case "events", "reply", "steer":
+	case "events", "logs":
+		if a.Connector.ExpectedRoot != "" {
+			return connectorCommandContext(ctx, a, deps)
+		}
+		return runUnguardedInteractionRead(ctx, a, deps.storeDependencies())
+	case "reply", "steer":
 		return interactionCommandContext(ctx, a, deps.storeDependencies())
 	default:
 		return failed(newResponse(a.Command), remote.ErrProtocol, 2)
 	}
+}
+
+func runUnguardedInteractionRead(ctx context.Context, a Arguments, deps storeDependencies) commandResult {
+	if a.Command == "logs" {
+		return logsContext(ctx, a, deps)
+	}
+	return interactionCommandContext(ctx, a, deps)
 }
 
 func dispatchRemoteAdmission(ctx context.Context, request remote.Request, binding *task.RemoteBinding, deps Dependencies) commandResult {

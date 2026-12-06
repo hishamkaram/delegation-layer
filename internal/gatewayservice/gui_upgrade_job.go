@@ -31,6 +31,65 @@ var (
 	ErrGUIUpgradeRecord  = errors.New("gateway GUI upgrade private record is invalid")
 )
 
+type GUIUpgradeTargetKind string
+
+const (
+	GUIUpgradeTargetUnavailable GUIUpgradeTargetKind = "unavailable"
+	GUIUpgradeTargetChanged     GUIUpgradeTargetKind = "changed"
+)
+
+// GUIUpgradeTargetError retains lookup identity without exposing private paths.
+// Is keeps this as a typed leaf for whole-graph projection, unlike Unwrap.
+type GUIUpgradeTargetError struct {
+	kind  GUIUpgradeTargetKind
+	cause error
+}
+
+func NewGUIUpgradeTargetError(kind GUIUpgradeTargetKind, cause error) error {
+	switch kind {
+	case GUIUpgradeTargetUnavailable, GUIUpgradeTargetChanged:
+		return &GUIUpgradeTargetError{kind: kind, cause: cause}
+	default:
+		return ErrConfiguration
+	}
+}
+
+func (e *GUIUpgradeTargetError) Error() string {
+	switch e.kind {
+	case GUIUpgradeTargetUnavailable:
+		return "The selected GUI upgrade executable could not be located or validated."
+	case GUIUpgradeTargetChanged:
+		return "The selected GUI upgrade executable no longer resolves to its recorded path."
+	default:
+		return "GUI upgrade target validation failed"
+	}
+}
+
+func (e *GUIUpgradeTargetError) Is(target error) bool {
+	return target == ErrGUIUpgradeRecord || errors.Is(e.cause, target)
+}
+
+// GUIUpgradeTargetFailureKind recognizes one consistent lookup/comparison kind;
+// independent joined record, context, I/O or cleanup faults keep their routing.
+func GUIUpgradeTargetFailureKind(err error) (GUIUpgradeTargetKind, bool) {
+	var first *GUIUpgradeTargetError
+	if !errors.As(err, &first) || first == nil {
+		return "", false
+	}
+	switch first.kind {
+	case GUIUpgradeTargetUnavailable, GUIUpgradeTargetChanged:
+	default:
+		return "", false
+	}
+	if !task.AllErrorCauses(err, func(cause error) bool {
+		var failure *GUIUpgradeTargetError
+		return errors.As(cause, &failure) && failure != nil && failure.kind == first.kind
+	}) {
+		return "", false
+	}
+	return first.kind, true
+}
+
 // GUIUpgradeNotStartedError reports a positively observed preclaim job exit.
 // It proves no upgrade effects, not closure of arbitrary shim descendants.
 type GUIUpgradeNotStartedError struct{ ExitCode int }
@@ -143,8 +202,9 @@ type guiPublicUpgradeSupervisor struct {
 }
 
 type guiPublicUpgradeProgress struct {
-	Phase  string `json:"phase"`
-	Native struct {
+	InvocationObservation *json.RawMessage `json:"invocation_observation,omitempty"`
+	Phase                 string           `json:"phase"`
+	Native                struct {
 		RootContextMatches   bool `json:"root_context_matches"`
 		CapabilitiesVerified bool `json:"capabilities_verified"`
 	} `json:"native"`
@@ -152,18 +212,37 @@ type guiPublicUpgradeProgress struct {
 }
 
 type guiPublicUpgrade struct {
-	SchemaVersion int                       `json:"schema_version"`
-	Command       string                    `json:"command"`
-	Action        string                    `json:"action"`
-	Profile       string                    `json:"profile"`
-	Failure       string                    `json:"failure"`
-	Upgrade       *guiPublicUpgradeProgress `json:"upgrade"`
+	SchemaVersion  int                             `json:"schema_version"`
+	Command        string                          `json:"command"`
+	Action         string                          `json:"action"`
+	Profile        string                          `json:"profile"`
+	Failure        string                          `json:"failure"`
+	NextAction     string                          `json:"next_action"`
+	SourceConflict *GUIUpgradeSourceConflictDetail `json:"source_conflict"`
+	Upgrade        *guiPublicUpgradeProgress       `json:"upgrade"`
 }
 
 func (r GUIUpgradeResult) publicUpgrade() (guiPublicUpgrade, error) {
 	var value guiPublicUpgrade
 	err := json.Unmarshal(r.Response, &value)
-	return value, err
+	if err != nil {
+		return value, err
+	}
+	if value.Upgrade != nil && value.Upgrade.InvocationObservation != nil {
+		return value, ErrGUIUpgradeRecord
+	}
+	return value, ValidateGUIUpgradeSourceConflict(value.SourceConflict, value.Failure, value.NextAction, r.ExitCode)
+}
+
+// ValidateResponseMetadata applies the owner metadata rules at transport consumers.
+// Accepted child results cannot contain observations reserved for passive preview.
+// Request identity, envelope and transition validation retain their own boundaries.
+func (r GUIUpgradeResult) ValidateResponseMetadata() error {
+	_, err := r.publicUpgrade()
+	if err != nil {
+		return errors.Join(ErrGUIUpgradeRecord, err)
+	}
+	return nil
 }
 
 func (r GUIUpgradeResult) validate(request GUIUpgradeRequest) error {
@@ -236,10 +315,14 @@ func (r GUIUpgradeResult) validateGUIResultIntent(request GUIUpgradeRequest, fai
 // RunGUIUpgrade owns one profile control slot. All profile coordination ends
 // before launch or waiting: the GUI child needs those same owner locks.
 func (m *Manager) RunGUIUpgrade(ctx context.Context, request GUIUpgradeRequest) (GUIUpgradeResult, error) {
+	return m.runGUIUpgrade(ctx, request.Profile, func() (GUIUpgradeRequest, bool, error) { return m.prepareGUIUpgrade(ctx, request) })
+}
+
+func (m *Manager) runGUIUpgrade(ctx context.Context, profile string, prepare func() (GUIUpgradeRequest, bool, error)) (GUIUpgradeResult, error) {
 	if err := finite(ctx); err != nil {
 		return GUIUpgradeResult{}, err
 	}
-	if m.config.Platform != MacOS || request.Profile != m.config.ProfileDirectory {
+	if m.config.Platform != MacOS || profile != m.config.ProfileDirectory {
 		return GUIUpgradeResult{}, ErrConfiguration
 	}
 	if err := m.gui(ctx); err != nil {
@@ -249,7 +332,7 @@ func (m *Manager) RunGUIUpgrade(ctx context.Context, request GUIUpgradeRequest) 
 	var launch bool
 	err := m.WithProfileLock(ctx, func() error {
 		var err error
-		selected, launch, err = m.prepareGUIUpgrade(ctx, request)
+		selected, launch, err = prepare()
 		return err
 	})
 	if err != nil {
@@ -287,7 +370,7 @@ func (m *Manager) prepareGUIUpgrade(ctx context.Context, requested GUIUpgradeReq
 
 func (m *Manager) reconcileGUIUpgrade(ctx context.Context, requested, previous GUIUpgradeRequest) (GUIUpgradeRequest, bool, error) {
 	if requested.Profile != previous.Profile || requested.Root != previous.Root || requested.ExpectedRoot != previous.ExpectedRoot {
-		return previous, false, task.ErrRequestConflict
+		return previous, false, NewGUIUpgradeSourceConflict(GUIConflictRetainedScope, GUIConflictScopeChanged)
 	}
 	result, found, err := m.readGUIResult(previous)
 	if err != nil {
@@ -305,7 +388,7 @@ func (m *Manager) reconcileGUIUpgrade(ctx context.Context, requested, previous G
 		return m.reconcileGUINotStarted(ctx, requested, previous)
 	}
 	if requested.Executable != previous.Executable {
-		return previous, false, task.ErrRequestConflict
+		return previous, false, NewGUIUpgradeSourceConflict(GUIConflictRetainedTarget, GUIConflictSelectedExecutableChanged)
 	}
 	attempted, err := m.guiMarker(previous, "attempted")
 	if err != nil || attempted {
@@ -335,8 +418,11 @@ func (m *Manager) reconcileGUINotStarted(ctx context.Context, requested, previou
 }
 
 func (r *GUIUpgradeRequest) retainGUINoStartIntent(previous GUIUpgradeRequest) error {
-	if r.SavedSource != previous.SavedSource || (previous.ExpectedOperation != "" || previous.NoNewNativeOperation) && r.Executable != previous.Executable {
-		return task.ErrRequestConflict
+	if r.SavedSource != previous.SavedSource {
+		return NewGUIUpgradeSourceConflict(GUIConflictNoStartIntent, GUIConflictSavedSourceChanged)
+	}
+	if (previous.ExpectedOperation != "" || previous.NoNewNativeOperation) && r.Executable != previous.Executable {
+		return NewGUIUpgradeSourceConflict(GUIConflictNoStartIntent, GUIConflictSelectedExecutableChanged)
 	}
 	r.ExpectedOperation, r.NoNewNativeOperation = previous.ExpectedOperation, previous.NoNewNativeOperation
 	return nil
@@ -366,8 +452,11 @@ func (r *GUIUpgradeRequest) retainGUIRetryIntent(previous GUIUpgradeRequest, res
 		if pendingErr != nil {
 			return pendingErr
 		}
-		if r.SavedSource != previous.SavedSource || r.Executable != previous.Executable {
-			return task.ErrRequestConflict
+		if r.SavedSource != previous.SavedSource {
+			return NewGUIUpgradeSourceConflict(GUIConflictMaintenancePendingIntent, GUIConflictSavedSourceChanged)
+		}
+		if r.Executable != previous.Executable {
+			return NewGUIUpgradeSourceConflict(GUIConflictMaintenancePendingIntent, GUIConflictSelectedExecutableChanged)
 		}
 		r.ExpectedOperation, r.NoNewNativeOperation = "", false
 		return nil
@@ -377,13 +466,13 @@ func (r *GUIUpgradeRequest) retainGUIRetryIntent(previous GUIUpgradeRequest, res
 		return err
 	}
 	if !fresh && r.Executable != previous.Executable {
-		return task.ErrRequestConflict
+		return NewGUIUpgradeSourceConflict(GUIConflictRetryIntent, GUIConflictSelectedExecutableChanged)
 	}
 	if !fresh {
 		return r.retainGUIIntent(previous, result)
 	}
 	if r.SavedSource != previous.SavedSource {
-		return task.ErrRequestConflict
+		return NewGUIUpgradeSourceConflict(GUIConflictRetryIntent, GUIConflictSavedSourceChanged)
 	}
 	r.ExpectedOperation, r.NoNewNativeOperation = "", false
 	return nil
@@ -404,14 +493,14 @@ func (r GUIUpgradeResult) initialVerificationFailure(previous GUIUpgradeRequest)
 func (r *GUIUpgradeRequest) retainGUIIntent(previous GUIUpgradeRequest, result GUIUpgradeResult) error {
 	intended := GUIUpgradeSource{Executable: previous.Executable, Root: previous.Root, Context: previous.ExpectedRoot}
 	if r.SavedSource != previous.SavedSource && r.SavedSource != intended {
-		return task.ErrRequestConflict
+		return NewGUIUpgradeSourceConflict(GUIConflictRetainedSource, GUIConflictSavedSourceChanged)
 	}
 	if handled, err := r.retainGUIConstraints(previous, result); handled || err != nil {
 		return err
 	}
 	if result.Pending {
 		if r.SavedSource != previous.SavedSource {
-			return task.ErrRequestConflict
+			return NewGUIUpgradeSourceConflict(GUIConflictPendingSource, GUIConflictSavedSourceChanged)
 		}
 		r.ExpectedOperation = result.OperationID
 		return nil
@@ -466,7 +555,7 @@ func (r *GUIUpgradeRequest) retainGUIWorkflow(result GUIUpgradeResult) error {
 
 func (m *Manager) reconcileCompletedGUIUpgrade(ctx context.Context, requested, previous GUIUpgradeRequest) (GUIUpgradeRequest, bool, error) {
 	if requested.SavedSource.Executable != previous.Executable {
-		return previous, false, task.ErrRequestConflict
+		return previous, false, NewGUIUpgradeSourceConflict(GUIConflictCompletedSource, GUIConflictSavedSourceChanged)
 	}
 	if requested.Executable == previous.Executable {
 		return previous, false, nil
@@ -494,8 +583,12 @@ func (m *Manager) publishGUIUpgrade(ctx context.Context, request GUIUpgradeReque
 	if err := request.validate(); err != nil {
 		return request, false, err
 	}
-	if path, err := verifiedexec.LocatePath(request.Executable); err != nil || path != request.Executable {
-		return request, false, errors.Join(ErrGUIUpgradeRecord, err)
+	path, lookupErr := verifiedexec.LocatePath(request.Executable)
+	if lookupErr != nil {
+		return request, false, NewGUIUpgradeTargetError(GUIUpgradeTargetUnavailable, lookupErr)
+	}
+	if path != request.Executable {
+		return request, false, NewGUIUpgradeTargetError(GUIUpgradeTargetChanged, nil)
 	}
 	if err := m.stageGUIUpgrade(request); err != nil {
 		return request, false, err
@@ -774,6 +867,19 @@ func (m *Manager) validateRetiredGUISeed(id string, active GUIUpgradeRequest, ac
 	if err != nil || !found {
 		return errors.Join(ErrGUIUpgradeRecord, err)
 	}
+	allowed, transitionErr := initialRetainedCurrentTransition(request, active, result)
+	if transitionErr != nil {
+		return transitionErr
+	}
+	if allowed {
+		complete, markerErr := m.retainedCurrentMarkersComplete(request)
+		if markerErr != nil {
+			return markerErr
+		}
+		if !complete {
+			return ErrGUIUpgradeRecord
+		}
+	}
 	return validateRetiredGUIResult(request, active, result)
 }
 
@@ -786,6 +892,9 @@ func validateRetiredGUIResult(request, active GUIUpgradeRequest, result GUIUpgra
 	}
 	if active.RuntimePATH != request.RuntimePATH {
 		return ErrGUIUpgradeRecord
+	}
+	if allowed, err := initialRetainedCurrentTransition(request, active, result); allowed || err != nil {
+		return err
 	}
 	expected := active
 	if err := expected.retainGUIRetryIntent(request, result); err != nil {

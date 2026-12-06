@@ -6,7 +6,7 @@ Install and authenticate each provider through its own setup guide.
 | Profile | Permission mode | Read-only mechanism | Request options | Native command |
 | --- | --- | --- | --- | --- |
 | `antigravity:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `native-timeout` | `agy` |
-| `codex:exec` | `read-only`, `workspace-write` | `native-sandbox` | `continuation`, `model`, `effort`, `interactive` | `codex exec` |
+| `codex:exec` | `read-only`, `workspace-write`, `unrestricted` | `native-sandbox` | `continuation`, `model`, `effort`, `interactive` | `codex exec` |
 | `codex:review` | `read-only` | `native-sandbox` | `review-target`, `model`, `effort` | `codex exec review` |
 | `ccr:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model` (required alias), `effort` | CCR foreground launch |
 | `claude:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `claude` print mode |
@@ -70,9 +70,19 @@ uses its current caller's context.
 
 Setup: [official quickstart](https://developers.openai.com/codex/quickstart).
 
-`codex:exec` uses the requested native sandbox and noninteractive approval
-policy. Ordinary tasks support non-Git directories. With `--interactive`,
-Codex uses its app-server and supports clarification and steering.
+`codex:exec` maps Native `unrestricted` to the native `danger-full-access`
+sandbox selection and retains the existing mappings for `read-only` and
+`workspace-write`. Ordinary tasks support non-Git directories. For advertised
+interactive modes, `--interactive` uses the app-server with clarification and
+steering. Byte-cwd support is separate; a JSON-only native protocol that cannot
+preserve the path refuses explicitly.
+
+New Gateway-v2 requests default to unrestricted; unrelated local CLI defaults
+remain read-only. Requested/effective permission, recorded intent and containment
+are separate Native facts. A legacy record without intent does not reveal whether
+its resolved mode was explicitly requested. Unsupported profiles refuse before
+launch; choosing a narrower mode is an explicit new request. Source/fixture
+validation does not establish installed-provider or Cloud acceptance.
 
 `codex:review` is native read-only Git review with an explicit target.
 See [review scope](../skills/agent-integration/references/command-reference.md#codex-review).
@@ -92,7 +102,9 @@ Setup: [official quickstart](https://code.claude.com/docs/en/quickstart).
 
 Read-only selects native plan mode; workspace-write selects
 `bypassPermissions`. Claude loads its own settings, tools, extensions,
-MCP servers, and login. Interactive tasks support root clarification questions,
+MCP servers, and login. Permission bypass does not prove that a managed sandbox
+is disabled; this profile currently refuses unrestricted execution rather than
+silently running narrower. Interactive tasks support root clarification questions,
 but not active-turn steering.
 
 Validated root follow-up answers are published with the caller's answer in

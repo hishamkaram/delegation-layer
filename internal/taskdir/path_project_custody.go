@@ -46,6 +46,11 @@ func (p *PathProjectCustody) ValidateProject(ctx context.Context) error {
 	if err := p.store.requirePathConnectorEnabled(ctx); err != nil {
 		return p.rememberFault(err)
 	}
+	if p.binding.DevicePath != nil {
+		if err := p.store.requireDevicePathConnectorEnabled(ctx); err != nil {
+			return p.rememberFault(err)
+		}
+	}
 	root, err := p.store.RootTokenContext(ctx)
 	if err == nil && root != p.binding.RootToken {
 		err = task.ErrIdentityMismatch

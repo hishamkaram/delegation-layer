@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-04T23:18:44.911932+00:00",
+  "repositoryRevision": "e414c741a62f1c899ee2a49e5d5a0101372fffbc",
+  "sourceStatus": "Native A2 source checkpoint. SDK module linkage, integrated gates and live acceptance require separate evidence; diagram validation proves none of them.",
+  "reviewer": "Image-capable repository agent",
+  "renderer": {
+    "name": "Archify",
+    "version": "3.2.0",
+    "localPatch": "Gateway tools/archify-whitespace.patch; whitespace-only maintained rendering patch"
+  },
+  "method": "Repository-root showcase finalize against committed Native A2 with strict provenance and real-browser checks. Both-theme HTML endpoint captures and all supporting cards were inspected with view_image. All eight complete canonical SVG/PNG assets were inspected through 28 exhaustive image slices; eight scrolled card captures and eight endpoint captures were also inspected. SVG XML parsed. Exports came from the generated HTML canonical export menu; screenshots remain private review evidence.",
+  "captureStorage": "Raw commands, failed and passing receipts, exports, private captures and inspection inventory retained in ignored local archive. No private capture paths are linked from maintained documentation.",
+  "findings": [
+    "Component map preserves all 14 nodes and 20 relationships. Native remains task lifecycle and accepted-outcome authority; remote observations and queue state carry no provider-liveness or closure guarantee.",
+    "The unchanged submit route has four bends (automated advisory); it is readable, does not cross a node, and has no resolved crossover. No geometry change was needed.",
+    "Sequence preserves eight participants and all 48 messages across alternatives A\u2013F. The normal-completion label and notes distinguish provider-scope closure before publication from full worker closure that can follow publication.",
+    "The current-read note qualifies retained dated accepted facts on final authority; cancellation, total expiry, root change or cleanup failure suppresses them. The longer note has no overlap with the following read-page message in either theme.",
+    "All seven supporting cards in each HTML and both node indexes were inspected in both themes. Full-read cursors, independent filesystem/provider permission and explicit device-path root activation remain stated without a runtime-readiness claim."
+  ],
+  "limitations": [
+    "HTML requires ordinary vertical scrolling. Complete diagrams and notes are not claimed to fit one viewport. Long sequence exports require scrolling or zoom for small supporting text.",
+    "This is a visual review of communication artifacts in Chrome on Linux at the recorded sizes and themes. No accessibility audit, other-browser, other-platform, live-provider, cloud-client or release-readiness evidence is established.",
+    "Canonical SVG/PNG exports contain the complete diagram and legend; supporting cards and source evidence remain in the HTML/JSON. Private captures were not published as diagram images.",
+    "Native source checkpoint does not establish SDK module linkage, full engineering gates, provider acceptance or platform acceptance. No SDK version or compatibility claim is made."
+  ],
+  "unchanged": [
+    {
+      "path": "terminal-workbench",
+      "reason": "Existing passive terminal-view reader and layout have no affected access/default/current-status or closure-before-publication labels; all six maintained files retain their A2 bytes."
+    }
+  ],
+  "diagrams": [
+    {
+      "id": "components",
+      "source": {
+        "path": "components.architecture.json",
+        "sha256": "3660ad67bf1761a062e7525e47a10043dd6f84ad0d38bf81e8dcc138073be738",
+        "bytes": 22532
+      },
+      "html": {
+        "path": "components.html",
+        "sha256": "6a7ed2011f8b0a0c1c218ff64c46d35f30965818fcb2a3a4633e79e573e8c38f",
+        "bytes": 859486
+      },
+      "exports": [
+        {
+          "path": "components.light.svg",
+          "sha256": "87594ce7064bffcfd4c99eb9fdbd8a67d0d23a79eea98963dcada3cbe4f8d223",
+          "bytes": 200950
+        },
+        {
+          "path": "components.light.png",
+          "sha256": "ab4dd11c11a322c97a3111f4d6490e0f7a540c45577e00213135d5988df155c0",
+          "bytes": 626303
+        },
+        {
+          "path": "components.dark.svg",
+          "sha256": "e9343c82cfc24fab85983d3a4b1d74c370dc4977139ad47a443bab70608ba798",
+          "bytes": 200969
+        },
+        {
+          "path": "components.dark.png",
+          "sha256": "d288988174f8aa23da4dcda35021744215e94e87d59031b5224b39d4c97ef921",
+          "bytes": 658413
+        }
+      ],
+      "automatedGates": {
+        "validate": "pass",
+        "deliver": "pass",
+        "check": "pass",
+        "browser-check": "pass"
+      },
+      "htmlCaptureGate": {
+        "containment": "pass",
+        "readability": "pass",
+        "viewerChrome": "pass",
+        "themeStates": "pass",
+        "captures": "pass"
+      },
+      "provenance": "current",
+      "perceptualReview": {
+        "status": "reviewed",
+        "themes": [
+          "light",
+          "dark"
+        ],
+        "htmlViewports": [
+          [
+            1440,
+            900
+          ],
+          [
+            2048,
+            1320
+          ]
+        ],
+        "fullCanonicalExports": [
+          "svg",
+          "png"
+        ],
+        "notes": "All seven supporting cards and node index inspected at 2048x1320 using ordinary vertical scrolling in both themes. All four canonical exports freshly produced and visually inspected at 1400px review width through exhaustive slices. The four exports are byte-identical to their A2 preimages; changed supporting wording and source evidence are in HTML/JSON."
+      }
+    },
+    {
+      "id": "lead-interface",
+      "source": {
+        "path": "lead-interface.sequence.json",
+        "sha256": "e90eeadf17b914ea04a402c68481904921ecb6b359b6d99f32dafd57a6732b8c",
+        "bytes": 23336
+      },
+      "html": {
+        "path": "lead-interface.html",
+        "sha256": "5bac8672a85562bd6a4be7b965ad5c65f07540f00a51b1f331764d62e7ada780",
+        "bytes": 871821
+      },
+      "exports": [
+        {
+          "path": "lead-interface.light.svg",
+          "sha256": "a733c8985b926d144904296508413de8c8918af631cc986d591804f58df6d2d9",
+          "bytes": 230778
+        },
+        {
+          "path": "lead-interface.light.png",
+          "sha256": "e526f0369c3d33e9e2b774096c8695c1bf7de3fa9b6ec265d4169f9af2a832b9",
+          "bytes": 596955
+        },
+        {
+          "path": "lead-interface.dark.svg",
+          "sha256": "3b80fc6cd63acd7236f0e562c0a08d29206b39e35fdf69139cca99166ba94a46",
+          "bytes": 230797
+        },
+        {
+          "path": "lead-interface.dark.png",
+          "sha256": "02f26e90b041749836f262c82990975be157f21abf1c81751026a940b79f5173",
+          "bytes": 588839
+        }
+      ],
+      "automatedGates": {
+        "validate": "pass",
+        "deliver": "pass",
+        "check": "pass",
+        "browser-check": "pass"
+      },
+      "htmlCaptureGate": {
+        "containment": "pass",
+        "readability": "pass",
+        "viewerChrome": "pass",
+        "themeStates": "pass",
+        "captures": "pass"
+      },
+      "provenance": "current",
+      "perceptualReview": {
+        "status": "reviewed",
+        "themes": [
+          "light",
+          "dark"
+        ],
+        "htmlViewports": [
+          [
+            1440,
+            900
+          ],
+          [
+            2048,
+            1320
+          ]
+        ],
+        "fullCanonicalExports": [
+          "svg",
+          "png"
+        ],
+        "notes": "All seven supporting cards and node index inspected at 2048x1320 using ordinary vertical scrolling in both themes. All four canonical exports freshly produced and visually inspected at 1400px review width through exhaustive slices. Changed B closure label and F authority note are readable without overlap or clipping in SVG and PNG, in both themes."
+      }
+    }
+  ]
+}

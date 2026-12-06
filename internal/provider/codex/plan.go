@@ -28,8 +28,15 @@ func execArgumentsForProfile(request task.TaskRecord, native, skipGitCheck bool)
 		return nil, 0, err
 	}
 	arguments := []string{"exec", "--json", "--color", "never"}
+	mode := request.Mode
+	if mode == UnrestrictedMode {
+		if !native {
+			return nil, 0, fmt.Errorf("%w: unrestricted requires native Codex profile", ErrUnsupportedProfile)
+		}
+	}
+	mode = nativeSandboxMode(mode)
 	if native {
-		arguments = append(arguments, "--sandbox", request.Mode, "-c", `approval_policy="never"`)
+		arguments = append(arguments, "--sandbox", mode, "-c", `approval_policy="never"`)
 	} else {
 		arguments = append(arguments,
 			"--ignore-user-config", "--ignore-rules", "--strict-config",
@@ -50,6 +57,13 @@ func execArgumentsForProfile(request task.TaskRecord, native, skipGitCheck bool)
 		arguments = append(arguments, "resume", prior.ConversationID)
 	}
 	return append(arguments, "-"), outputIndex, nil
+}
+
+func nativeSandboxMode(mode string) string {
+	if mode == UnrestrictedMode {
+		return "danger-full-access"
+	}
+	return mode
 }
 
 func reviewArguments(request task.TaskRecord) ([]string, int, error) {
@@ -131,7 +145,7 @@ func validateRequest(request task.TaskRecord) error {
 }
 
 func validateRequestIdentity(request task.TaskRecord) error {
-	if request.Provider != Provider || (request.Mode != Mode && request.Mode != WorkspaceWriteMode) || request.RequestedConfig.Permission != request.Mode {
+	if request.Provider != Provider || (request.Mode != Mode && request.Mode != WorkspaceWriteMode && request.Mode != UnrestrictedMode) || request.RequestedConfig.Permission != request.Mode {
 		return fmt.Errorf("%w: Codex does not support the requested permission mode", ErrUnsupportedProfile)
 	}
 	return nil

@@ -145,7 +145,7 @@ func (w *workspaceSelection) open(ctx context.Context) error {
 	}
 	w.leaf = w.observedLeaf
 	if w.ancestor.IsPath() {
-		w.leaf = task.DirectoryIdentity{Kind: task.PathDirectoryBinding, Path: canonical}
+		w.leaf = task.DirectoryIdentity{Kind: w.ancestor.Kind, Path: canonical}
 	}
 	return w.validateCurrentSelection(ctx)
 }

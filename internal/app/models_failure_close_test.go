@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/admission"
 	"github.com/hishamkaram/delegation-layer/internal/inspection"
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 )
 
@@ -145,6 +149,45 @@ func assertNeutralModelsOutput(t *testing.T, response ModelsResponse) {
 	for _, output := range []string{data, human} {
 		if strings.Contains(output, modelsFailureCanary) || strings.Contains(output, "dispatch.") {
 			t.Fatalf("output leaked a cause or the command-specific text: %s", output)
+		}
+	}
+}
+
+func TestModelsNativeCommandFailureExplainsUnsuccessfulResult(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "catalog-fixture")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' '"+modelsFailureCanary+"' >&2\nexit 17\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The fixed fixture has no external work and Output joins its exit.
+	command := exec.Command(script)
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	stdout, runErr := command.Output()
+	var exitErr *exec.ExitError
+	if !errors.As(runErr, &exitErr) || exitErr.ExitCode() != 17 || !strings.Contains(stderr.String(), modelsFailureCanary) {
+		t.Fatalf("catalog fixture did not produce the opaque failed result: %v, stderr=%q", runErr, &stderr)
+	}
+	catalog, err := opencode.ModelDiscovery().Project(stdout, stderr.Bytes(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := ModelsResponse{
+		SchemaVersion: OutputSchemaVersion, Command: "models", Provider: "opencode:run",
+		ObservedAt: "2026-12-05T00:00:00Z", ModelCatalog: catalog,
+	}
+	data, human := encodeModelsResponses(t, response)
+	const wantJSON = `{"schema_version":1,"command":"models","provider":"opencode:run","observed_at":"2026-12-05T00:00:00Z","status":"failed","reason_code":"native_command_failed","complete":false,"source":"opencode models --standalone","models":[],"efforts":null}`
+	if data != wantJSON {
+		t.Fatalf("failed catalog JSON changed: got %s, want %s", data, wantJSON)
+	}
+	for _, text := range []string{"opencode models --standalone", "started and returned an unsuccessful process result", "child exit and cause are unavailable"} {
+		if !strings.Contains(human, text) {
+			t.Fatalf("human output lacks %q:\n%s", text, human)
+		}
+	}
+	for _, text := range []string{modelsFailureCanary, "17", "authentication"} {
+		if strings.Contains(human, text) {
+			t.Fatalf("human output exposed or inferred %q:\n%s", text, human)
 		}
 	}
 }

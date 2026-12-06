@@ -22,6 +22,39 @@ const WorkspaceConstrainedConnectorFeature = "workspace-constrained-connector-v1
 // PathProjectConnectorFeature fences older writers from path-bound task records.
 const PathProjectConnectorFeature = "connector-path-project-v1"
 
+const (
+	DevicePathContextFeature = "device-path-context-v1"
+	DeviceFilesystemFeature  = "device-filesystem-v1"
+)
+
+// DevicePathConstraint distinguishes an explicitly authorized account path
+// from historical omitted workspace constraints.
+type DevicePathConstraint struct {
+	Version int `json:"version"`
+}
+
+func (d *DevicePathConstraint) Validate() error {
+	if d != nil && d.Version != 1 {
+		return ErrUnsupportedSchema
+	}
+	return nil
+}
+
+func (d *DevicePathConstraint) Clone() *DevicePathConstraint {
+	if d == nil {
+		return nil
+	}
+	copy := *d
+	return &copy
+}
+
+func (d *DevicePathConstraint) Equal(other *DevicePathConstraint) bool {
+	if d == nil || other == nil {
+		return d == other
+	}
+	return *d == *other
+}
+
 // ExecutionBudgetFeature advertises explicit unlimited execution support without
 // changing root-wide compatibility requirements for historical finite tasks.
 const ExecutionBudgetFeature = "execution-budget-v1"
@@ -64,21 +97,28 @@ type GatewayOrigin struct {
 // DirectoryIdentity records either a legacy physical binding or a canonical
 // path binding. Physical observations used during launch retain the empty kind.
 type DirectoryIdentity struct {
-	Path   string               `json:"path"`
-	Device uint64               `json:"device"`
-	Inode  uint64               `json:"inode"`
-	Kind   DirectoryBindingKind `json:"kind,omitempty"`
+	Path       string               `json:"path"`
+	PathBase64 string               `json:"path_base64,omitempty"`
+	Device     uint64               `json:"device"`
+	Inode      uint64               `json:"inode"`
+	Kind       DirectoryBindingKind `json:"kind,omitempty"`
 }
 
 type DirectoryBindingKind string
 
-const PathDirectoryBinding DirectoryBindingKind = "path-v1"
+const (
+	PathDirectoryBinding     DirectoryBindingKind = "path-v1"
+	BytePathDirectoryBinding DirectoryBindingKind = "path-v2"
+	BytePathContextFeature                        = "byte-path-context-v1"
+)
 
 // IsPath reports an explicit path binding, never a sentinel inode value.
-func (d DirectoryIdentity) IsPath() bool { return d.Kind == PathDirectoryBinding }
+func (d DirectoryIdentity) IsPath() bool {
+	return d.Kind == PathDirectoryBinding || d.Kind == BytePathDirectoryBinding
+}
 
 func (d DirectoryIdentity) Validate() error {
-	if !IsCanonicalCwd(d.Path) {
+	if !IsCanonicalCwd(d.Path) || d.PathBase64 != "" {
 		return ErrIdentityMismatch
 	}
 	switch d.Kind {
@@ -89,6 +129,10 @@ func (d DirectoryIdentity) Validate() error {
 	case PathDirectoryBinding:
 		// Path tokens use JSON; invalid UTF-8 would change the approved path.
 		if !utf8.ValidString(d.Path) || d.Device != 0 || d.Inode != 0 {
+			return ErrIdentityMismatch
+		}
+	case BytePathDirectoryBinding:
+		if utf8.ValidString(d.Path) || d.Device != 0 || d.Inode != 0 {
 			return ErrIdentityMismatch
 		}
 	default:
@@ -112,9 +156,10 @@ func (d DirectoryIdentity) MatchesObservation(observed DirectoryIdentity) bool {
 // ConnectorContext is Native's immutable execution constraint. Gateway-origin
 // correlation is separate; local path-bound successors need no Gateway origin.
 type ConnectorContext struct {
-	RootToken           string               `json:"root_token"`
-	Project             DirectoryIdentity    `json:"project"`
-	WorkspaceConstraint *WorkspaceConstraint `json:"workspace_constraint,omitempty"`
+	RootToken           string                `json:"root_token"`
+	Project             DirectoryIdentity     `json:"project"`
+	WorkspaceConstraint *WorkspaceConstraint  `json:"workspace_constraint,omitempty"`
+	DevicePath          *DevicePathConstraint `json:"device_path,omitempty"`
 }
 
 // ProjectLaunchContext carries saved authority separately from a transient
@@ -158,6 +203,9 @@ func ValidateConnectorBinding(record *TaskRecord) error {
 		}
 	}
 	binding := record.ConnectorContext
+	if err := binding.validateDevicePath(); err != nil {
+		return err
+	}
 	if err := binding.Project.Validate(); err != nil {
 		return err
 	}
@@ -171,6 +219,19 @@ func ValidateConnectorBinding(record *TaskRecord) error {
 		return fmt.Errorf("root token: %w", err)
 	}
 	if binding.Project.Path != record.CanonicalCwd {
+		return ErrIdentityMismatch
+	}
+	return nil
+}
+
+func (binding ConnectorContext) validateDevicePath() error {
+	if err := binding.DevicePath.Validate(); err != nil {
+		return err
+	}
+	if binding.DevicePath != nil && (binding.WorkspaceConstraint != nil || !binding.Project.IsPath()) {
+		return ErrIdentityMismatch
+	}
+	if binding.Project.Kind == BytePathDirectoryBinding && binding.DevicePath == nil {
 		return ErrIdentityMismatch
 	}
 	return nil
@@ -190,5 +251,6 @@ func (binding *ConnectorContext) Clone() *ConnectorContext {
 	}
 	copy := *binding
 	copy.WorkspaceConstraint = binding.WorkspaceConstraint.Clone()
+	copy.DevicePath = binding.DevicePath.Clone()
 	return &copy
 }

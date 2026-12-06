@@ -14,7 +14,7 @@ destination replacement still need authorization covering that action.
 | Provider not found or runtime check fails | Compare the exact process PATH and profile's declared capabilities. An inspection-worker failure alone does not prove provider misconfiguration or missing login. [Discovery](../skills/agent-integration/references/command-reference.md#providers-and-capabilities). |
 | Authentication blocked | Use the provider's native setup guidance in [providers](providers.md). Preserve the blocked attempt; keep credentials out of task state. |
 | Mode, model, effort, or review target unsupported | Check the [provider table](providers.md) and [request options](../skills/agent-integration/references/command-reference.md#dispatch). |
-| Model discovery failed | Read both status and exit; use the [model contract](../skills/agent-integration/references/command-reference.md#choosing-models-and-effort). |
+| Model discovery failed | Read both status and exit; `native_command_failed` means the provider model command started and returned an unsuccessful process result. Its child exit and cause are unavailable; do not infer an authentication failure. Use the [model contract](../skills/agent-integration/references/command-reference.md#choosing-models-and-effort). |
 | No task was created or creation is uncertain | Follow [task creation](../skills/agent-integration/references/result-handling.md#task-creation); a returned ID alone is insufficient. |
 | Resource-pressure refusal | Follow the bounded choice in [task creation](../skills/agent-integration/references/result-handling.md#task-creation). |
 | Task still pending, or lifetime finalization pending | Follow [observation](../skills/agent-integration/references/result-handling.md#observe-and-collect) on the same task. |
@@ -29,7 +29,7 @@ destination replacement still need authorization covering that action.
 
 ## Gateway upgrade and scope errors
 
-This section describes Native 0.10.0 / Gateway 0.3.0. Check installed help
+This section describes Native 0.11.0 / Gateway 0.4.0. Check installed help
 before using these commands. Native owns execution choices
 and defaults; connection/workspace commands no longer accept provider/model/
 effort/permission/budget policy flags. Do not reconstruct an old ceiling as a
@@ -70,6 +70,70 @@ the exact operation and inspect its Native blocker instead of retrying. A known
 initial installation-verification failure permits correcting the installation
 and retrying, while ambiguous historical receipts remain uncertain. An invalid
 private record reports `gateway_upgrade_record_invalid` with `stop_and_report`.
+An accepted GUI result carrying a non-null passive observation section is also
+invalid: accepted maintenance and passive modes are separate contracts. Such
+data is rejected before presentation; do not edit the record to force a retry.
+
+`gateway_source_conflict` means Native refused an upgrade-intent comparison.
+When present, top-level `source_conflict.stage` and `source_conflict.cause` name
+the actual failed comparison. SDK connection conflicts use the different
+`gateway_connection_conflict` code. Before choosing a remedy, inspect the same
+profile passively:
+
+```sh
+delegate gateway upgrade --preview --observe-invocation --json
+```
+
+`upgrade.invocation_observation` exposes the validated retained target and dated
+scope/source/target equalities. `absent`, `not_applicable` and `unobserved` are
+distinct; a failed read supplies no retained facts. A different target alone
+does not identify the earlier refused branch or establish retry eligibility.
+The view does not read child cleanup/progress or authorize a binary switch,
+record reset or accepted replay. See the [observation contract](gateway-connect.md#native-root-and-profile).
+
+`gateway_upgrade_uncertain` does not identify a missing result or dead GUI job.
+A retained public phase that existing reconciliation cannot continue, unresolved
+staging, missing outcome or ownership evidence, and an ended observation context
+can reach that code. Stop that attempt and read the same profile with
+`delegate gateway upgrade --preview --observe-progress --json` when supported.
+This adds validated recorded result/proof/marker facts without a launchd probe,
+cleanup or new invocation. Use them to narrow the cause; an independently completed
+Native operation does not itself reconcile the GUI record. Preserve exact
+operation references and leave recovery to the existing owner.
+
+For the narrowly supported failed `supervisor_transition` record, or an already
+no-new-operation constrained invocation, the explicit
+`gateway upgrade --accept-execution-policy-removal --resume-retained-current`
+uses the owner-selected retained executable and fresh readiness checks. It never
+repeats Native Ensure or selects another operation. Read the
+[recovery contract](gateway-connect.md#constrained-retained-current-recovery)
+before using it; a progress read alone is not eligibility or permission.
+`gateway_upgrade_resume_absent` means no active record;
+`gateway_upgrade_resume_incomplete` means required valid evidence is missing;
+`gateway_upgrade_resume_not_eligible` means an unsupported record class. Each
+exits 1 with `inspect_same_profile`, without authorizing another accepted retry.
+Corruption and independent faults keep their original classifications. Do not
+reset records, switch defaults or infer connectivity from a successful start.
+
+`gateway_upgrade_resume_unsupported` means the feature is macOS-only; no retained
+state was evaluated. `gateway_upgrade_target_unavailable` means lookup or metadata
+validation failed, including missing, inaccessible or nonexecutable files.
+`gateway_upgrade_target_changed` means canonical resolution changed. Neither target
+error means journal corruption or permits choosing another target. Preserve
+`inspect_same_profile` and inspect the original selected installation.
+
+`gateway_native_readiness_required` means a successful Native inspection found a
+pending transition or handoff that an existing no-new-operation restriction
+cannot perform. Inspect the same profile/root; it is not a source-path mismatch
+or permission to run Ensure. An older retained child may still return the legacy
+`gateway_source_conflict` without a detail. Keep that actual response; neither a
+new parent nor an absent detail identifies its erased cause.
+
+For successful status/doctor with `identity_in_use=true`, unknown credential state
+and omitted identity fields are a supported unobserved shape. A zero expiry is
+not an observed certificate failure. Check the independent root result and use
+owner-client capabilities for connectivity; do not repeat an accepted upgrade
+because a local credential observation was withheld.
 
 Approve an existing ancestor once. New project selection and browsing use a
 scope ID and relative path; manual project/temp aliases are not needed. Whole
@@ -138,6 +202,30 @@ Finish the handoff before another installation replacement. A missing candidate
 can be reselected before target acceptance; an unavailable accepted target
 remains a fault. Preserve that operation and report it. See the same upgrade
 procedure for the exact boundary.
+
+A readable active installation upgrade can prevent ordinary supervisor
+migration. A pure upgrade fence reports `transition_pending`; an independent
+state-read or cleanup fault remains a hard failure. Inspect the same operation's
+dated `supervisor_control.upgrade.diagnostic` in `supervisor status --json`
+before choosing another action. This distinguishes recorded migration and Start
+progress without proving current readiness or clearing a previous
+`stop_and_report`. Follow the retained installation-upgrade guidance rather
+than repeating manual migration to diagnose it.
+
+An upgrade's optional `supervisor_control.client_failures` separates local
+preparation, handshake and mutation failures from the owner's reported result.
+Read every entry, including cleanup. `outcome_unknown: true` means a mutation
+write was attempted without a verified reply; it is not permission to resend.
+Keep the exact operation, stop that attempt, and use dated observations to
+diagnose it. A local deadline does not identify which resident step failed.
+
+The diagnostic's `target_prepared` stage covers a validated target record before
+successor Start acceptance, including predecessor shutdown and closure work.
+Read `predecessor_shutdown` as recorded facts: acknowledgement is not closure,
+and recorded closure is not current readiness. An absent object means that
+this read did not publish validated shutdown facts, not that every flag is
+false. Bootstrap `lease_unavailable` can reflect a concurrent maintenance
+holder; it does not by itself mean damaged state.
 
 `owner_refresh_successor_start_accepted` means Native cannot validate completion
 of an accepted target Start. Refresh would detach progress from the resident that

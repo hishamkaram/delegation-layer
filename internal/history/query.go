@@ -98,6 +98,12 @@ func buildQuery(query Query) (string, []any, error) {
 func queryFilters(query Query) ([]string, []any, error) {
 	var where []string
 	var args []any
+	if query.Kind != "" {
+		if query.Kind != taskdir.IndexLocal && query.Kind != taskdir.IndexRemote {
+			return nil, nil, errors.New("invalid history source kind")
+		}
+		where, args = append(where, "kind=?"), append(args, string(query.Kind))
+	}
 	if query.Search != "" {
 		where, args = append(where, "instr(search,?)>0"), append(args, strings.ToLower(query.Search))
 	}
@@ -150,6 +156,9 @@ func orderColumn(order Order) (string, error) {
 
 func filterKey(query Query) string {
 	parts := []string{query.Search, query.Admission, query.Liveness, query.Publication, query.Status}
+	if query.Kind != "" {
+		parts = append(parts, string(query.Kind))
+	}
 	for i, value := range parts {
 		parts[i] = fmt.Sprintf("%d:%s", len(value), value)
 	}

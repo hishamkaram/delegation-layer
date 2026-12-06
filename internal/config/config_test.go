@@ -45,7 +45,10 @@ func TestValidateMode(t *testing.T) {
 	if err := ValidateMode(ModeWorkspaceWrite); err != nil {
 		t.Errorf("expected workspace-write to be valid, got: %v", err)
 	}
-	if err := ValidateMode("unrestricted"); !errors.Is(err, ErrInvalidMode) {
+	if err := ValidateMode(ModeUnrestricted); err != nil {
+		t.Errorf("expected unrestricted to be valid, got: %v", err)
+	}
+	if err := ValidateMode("unknown"); !errors.Is(err, ErrInvalidMode) {
 		t.Errorf("expected ErrInvalidMode, got: %v", err)
 	}
 }

@@ -32,29 +32,35 @@ type Dependencies struct {
 	NativeInstallation NativeInstallation
 	NativeMaintenance  NativeMaintenance
 	GUIUpgrade         gatewayservice.GUIUpgradeControl
+	GUIUpgradeObserver GUIUpgradeInvocationObserver
+	GUIUpgradeProgress GUIUpgradeProgressObserver
+	GUIUpgradeResume   GUIUpgradeResumeCurrentControl
 	// RootContextGate can supply the runtime owner at the application boundary.
 	// The default composes Native's existing bootstrap and closure authorities.
 	RootContextGate taskdir.RootContextReconciliationGate
 }
 
 type Response struct {
+	SourceConflict     *gatewayservice.GUIUpgradeSourceConflictDetail `json:"source_conflict,omitempty"`
 	guiExitCode        *int
-	SchemaVersion      int                                `json:"schema_version"`
-	Command            string                             `json:"command"`
-	Action             string                             `json:"action"`
-	Profile            string                             `json:"profile,omitempty"`
-	Credential         *deviceclient.ConnectionStatus     `json:"credential,omitempty"`
-	Online             string                             `json:"online"`
-	ExecutionReadiness string                             `json:"execution_readiness"`
-	Workspaces         *[]deviceclient.Workspace          `json:"workspaces,omitempty"`
-	Workspace          *deviceclient.Workspace            `json:"workspace,omitempty"`
-	Doctor             *DoctorObservation                 `json:"doctor,omitempty"`
-	Service            *gatewayservice.Status             `json:"service,omitempty"`
-	Revoked            bool                               `json:"revoked,omitempty"`
-	Failure            string                             `json:"failure,omitempty"`
-	NextAction         string                             `json:"next_action,omitempty"`
-	RootContext        *taskdir.RootContextReconciliation `json:"root_context,omitempty"`
-	Upgrade            *UpgradeObservation                `json:"upgrade,omitempty"`
+	SchemaVersion      int                                   `json:"schema_version"`
+	Command            string                                `json:"command"`
+	Action             string                                `json:"action"`
+	Profile            string                                `json:"profile,omitempty"`
+	Credential         *deviceclient.ConnectionStatus        `json:"credential,omitempty"`
+	Online             string                                `json:"online"`
+	ExecutionReadiness string                                `json:"execution_readiness"`
+	Workspaces         *[]deviceclient.Workspace             `json:"workspaces,omitempty"`
+	Workspace          *deviceclient.Workspace               `json:"workspace,omitempty"`
+	Doctor             *DoctorObservation                    `json:"doctor,omitempty"`
+	Service            *gatewayservice.Status                `json:"service,omitempty"`
+	Revoked            bool                                  `json:"revoked,omitempty"`
+	Failure            string                                `json:"failure,omitempty"`
+	NextAction         string                                `json:"next_action,omitempty"`
+	RootContext        *taskdir.RootContextReconciliation    `json:"root_context,omitempty"`
+	Upgrade            *UpgradeObservation                   `json:"upgrade,omitempty"`
+	Access             *deviceclient.AccessPolicy            `json:"access,omitempty"`
+	ProfileMigration   *deviceclient.ProfileMigrationPreview `json:"profile_migration,omitempty"`
 }
 
 type DoctorObservation struct {
@@ -141,6 +147,8 @@ func (c invocation) execute(ctx context.Context, response Response) (Response, e
 		return c.repairContext(ctx, response)
 	case "workspace":
 		return c.workspace(ctx, response)
+	case "access":
+		return c.access(ctx, response)
 	case "disconnect":
 		return c.disconnect(ctx, response)
 	case "serve":
@@ -166,7 +174,11 @@ func (c invocation) connect(ctx context.Context, response Response) (Response, e
 }
 
 func (c invocation) enroll(ctx context.Context, response Response) (Response, error) {
-	root, observed, err := rootContext(ctx, c.root, c.dependencies.Predicates, true)
+	accessMode, err := c.connectAccessMode(ctx)
+	if err != nil {
+		return response, err
+	}
+	root, observed, err := rootContext(ctx, c.root, c.dependencies.Predicates, true, accessMode == deviceclient.AccessUnrestricted)
 	if err != nil {
 		return response, err
 	}
@@ -182,6 +194,7 @@ func (c invocation) enroll(ctx context.Context, response Response) (Response, er
 		}
 	}
 	options := deviceclient.ConnectOptions{GatewayURL: c.arguments.GatewayURL, ProfileDirectory: c.profile, DelegateExecutable: executable, DelegateRoot: root, DelegateRootContext: observed.RootToken, DeviceName: name, ReplaceExisting: c.arguments.Replace, PresentChallenge: c.challenge(executable)}
+	options.AccessMode = deviceclient.AccessMode(c.arguments.AccessMode)
 	if c.arguments.PrivateCA != "" {
 		options.PrivateCAFile, err = filepath.Abs(c.arguments.PrivateCA)
 		if err != nil {
@@ -259,6 +272,8 @@ func publicError(err error) (failure, next string, exitCode int) {
 	}
 	serviceFailure, serviceNext, serviceCode, serviceMatched := servicePublicError(err)
 	switch {
+	case errors.Is(err, ErrDevicePathActivationRequired):
+		return "device_path_activation_required", "run_explicit_device_path_root_cutover", 1
 	case errors.Is(err, ErrOfflineCutoverRequired):
 		return "root_cutover_required", "run_explicit_offline_cutover", 1
 	case errors.Is(err, ErrRootExists):

@@ -212,6 +212,21 @@ func (a *stalledSigningAgent) Sign(_ ssh.PublicKey, _ []byte) (*ssh.Signature, e
 	return nil, a.ctx.Err()
 }
 
+func signingHandshakeFailureState(err error, requested <-chan struct{}) (string, bool) {
+	var transportFailure *Error
+	transportCode := ""
+	if errors.As(err, &transportFailure) {
+		transportCode = transportFailure.Code
+	}
+	signatureRequested := false
+	select {
+	case <-requested:
+		signatureRequested = true
+	default:
+	}
+	return transportCode, signatureRequested
+}
+
 func TestAgentSigningHonorsHandshakeContext(t *testing.T) {
 	host := key(t)
 	connection, dir := server(t, host)
@@ -227,6 +242,7 @@ func TestAgentSigningHonorsHandshakeContext(t *testing.T) {
 	if err = ring.Add(agent.AddedKey{PrivateKey: private}); err != nil {
 		t.Fatal(err)
 	}
+	deadlineStarted := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 	stalled := &stalledSigningAgent{Agent: ring, ctx: ctx, requested: make(chan struct{})}
@@ -261,21 +277,30 @@ func TestAgentSigningHonorsHandshakeContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := time.Now()
+	beforeDialErr := ctx.Err()
 	client, err := Dial(ctx, connection, Options{KnownHostsFile: trust})
+	dialElapsed := time.Since(started)
 	if client != nil {
 		if closeErr := client.Close(); closeErr != nil {
 			t.Error(closeErr)
 		}
 	}
+	logHandshakeFailure := func() {
+		transportCode, signatureRequested := signingHandshakeFailureState(err, stalled.requested)
+		t.Logf("handshake failure: setup_elapsed=%s dial_elapsed=%s error_type=%T code=%s before_dial_deadline=%t deadline=%t canceled=%t context_deadline=%t signature_requested=%t fixture_directory=%s agent_socket=%s", started.Sub(deadlineStarted), dialElapsed, err, transportCode, errors.Is(beforeDialErr, context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled), errors.Is(ctx.Err(), context.DeadlineExceeded), signatureRequested, dir, path)
+	}
 	if err == nil {
+		logHandshakeFailure()
 		t.Fatal("stalled agent unexpectedly authenticated")
 	}
 	select {
 	case <-stalled.requested:
 	default:
+		logHandshakeFailure()
 		t.Fatal("test never reached signature request")
 	}
 	if time.Since(started) > time.Second {
+		logHandshakeFailure()
 		t.Fatal("signature request exceeded caller deadline")
 	}
 }

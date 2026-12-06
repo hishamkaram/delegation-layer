@@ -15,6 +15,9 @@ import (
 // Arguments are requested choices; parsing grants no local or remote authority.
 type Arguments struct {
 	Action                       string
+	AccessAction                 string
+	AccessMode                   string
+	AdoptUnrestricted            bool
 	WorkspaceAction              string
 	ServiceAction                string
 	GatewayURL                   string
@@ -30,6 +33,9 @@ type Arguments struct {
 	Alias                        string
 	WorkspaceID                  string
 	ExpectedRevision             uint64
+	ObserveInvocation            bool
+	ObserveProgress              bool
+	ResumeRetainedCurrent        bool
 	Preview                      bool
 	AcceptExecutionPolicyRemoval bool
 	ConfirmContext               string
@@ -41,6 +47,7 @@ func RegisterFlags(fs *flag.FlagSet, a *Arguments) {
 	fs.StringVar(&a.Profile, "profile", "", "explicit private Gateway profile directory (default: selected Native root/gateway)")
 	switch a.Action {
 	case "connect":
+		fs.StringVar(&a.AccessMode, "access-mode", "", "filesystem/cwd access for a new profile: unrestricted (default) or workspaces; reconnect preserves omission")
 		fs.StringVar(&a.DeviceName, "name", "", "device display name (default: local hostname)")
 		fs.StringVar(&a.PrivateCA, "ca", "", "explicit private HTTPS CA file")
 		fs.BoolVar(&a.Headless, "headless", false, "print the same Device Flow challenge without opening a browser")
@@ -49,6 +56,9 @@ func RegisterFlags(fs *flag.FlagSet, a *Arguments) {
 		fs.BoolVar(&a.Replace, "replace", false, "explicit credential replacement for this same selected profile")
 	case "upgrade":
 		fs.StringVar(&a.GUIUpgradeRequest, "gui-upgrade-request", "", "private fixed-purpose GUI upgrade request locator")
+		fs.BoolVar(&a.ResumeRetainedCurrent, "resume-retained-current", false, "resume only the retained GUI target with current readiness and no new Native operation; requires acceptance")
+		fs.BoolVar(&a.ObserveProgress, "observe-progress", false, "observe retained GUI journal progress facts; requires --preview")
+		fs.BoolVar(&a.ObserveInvocation, "observe-invocation", false, "observe retained GUI invocation installation facts; requires --preview")
 		fs.BoolVar(&a.Preview, "preview", false, "preview profile and installed executable handoff without mutation")
 		fs.BoolVar(&a.AcceptExecutionPolicyRemoval, "accept-execution-policy-removal", false, "explicitly remove saved execution policy and hand this profile to the current installed binary")
 	case "disconnect":
@@ -57,6 +67,11 @@ func RegisterFlags(fs *flag.FlagSet, a *Arguments) {
 	case "repair-context":
 		fs.StringVar(&a.ConfirmContext, "confirm", "", "confirm the exact reconciliation challenge returned by a passive prepare")
 		fs.BoolVar(&a.OfflineConfirmed, "offline-cutover-confirmed", false, "attest this is the intended original root, no other live copy exists, and incompatible writers and frontends are stopped")
+	case "access":
+		if a.AccessAction == "migrate" {
+			fs.BoolVar(&a.AdoptUnrestricted, "adopt-unrestricted", false, "explicitly adopt unrestricted access while migrating the saved profile")
+			fs.BoolVar(&a.AcceptExecutionPolicyRemoval, "accept-execution-policy-removal", false, "accept removal of obsolete saved execution policy during profile migration")
+		}
 	case "workspace":
 		switch a.WorkspaceAction {
 		case "allow":
@@ -88,12 +103,23 @@ func (a *Arguments) Validate(positional []string) error {
 		return a.validateSavedProfile(positional)
 	case "workspace":
 		return a.validateWorkspace(positional)
+	case "access":
+		return a.validateAccess(positional)
 	default:
 		return errors.New("unknown gateway action")
 	}
 }
 
 func (a *Arguments) validateUpgrade(positional []string) error {
+	if err := a.validateResumeRetainedCurrent(); err != nil {
+		return err
+	}
+	if a.ObserveInvocation && a.ObserveProgress {
+		return errors.New("observe-invocation and observe-progress are mutually exclusive")
+	}
+	if a.observesGUIFacts() && (!a.Preview || a.AcceptExecutionPolicyRemoval || a.GUIUpgradeRequest != "") {
+		return errors.New("GUI observation requires preview without acceptance or a private GUI locator")
+	}
 	if a.GUIUpgradeRequest != "" && (!filepath.IsAbs(a.GUIUpgradeRequest) || !a.AcceptExecutionPolicyRemoval || a.Preview) {
 		return errors.New("invalid private GUI upgrade invocation")
 	}
@@ -117,6 +143,11 @@ func (a *Arguments) validateContextRepair(positional []string) error {
 }
 
 func (a *Arguments) validateConnect(positional []string) error {
+	if a.AccessMode != "" {
+		if err := validateAccessMode(a.AccessMode); err != nil {
+			return err
+		}
+	}
 	if len(positional) != 1 {
 		return errors.New("gateway connect requires one HTTPS Gateway URL")
 	}
@@ -175,6 +206,16 @@ func validGatewayURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || u.RawPath != "" || (u.Path != "" && u.Path != "/") {
 		return errors.New("gateway URL must be a plain HTTPS origin")
+	}
+	return nil
+}
+
+// observesGUIFacts is the shared passive-mode selection for validation/dispatch.
+func (a Arguments) observesGUIFacts() bool { return a.ObserveInvocation || a.ObserveProgress }
+
+func (a Arguments) validateResumeRetainedCurrent() error {
+	if a.ResumeRetainedCurrent && (!a.AcceptExecutionPolicyRemoval || a.Preview || a.observesGUIFacts() || a.GUIUpgradeRequest != "") {
+		return errors.New("resume-retained-current requires acceptance without preview, observation or a private GUI locator")
 	}
 	return nil
 }

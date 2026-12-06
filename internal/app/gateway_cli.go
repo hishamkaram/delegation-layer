@@ -18,8 +18,9 @@ func gatewaySpec() commandSpec {
 	return commandSpec{Name: "gateway", Summary: "Connect this Native installation to a trusted Gateway", Register: registerGatewayParserFlags, Children: []commandSpec{
 		{Name: "connect", Summary: "Enroll this device using browser, headless Device Flow or an unattended token", Operands: "HTTPS_URL"},
 		leaf("status", "Read local credentials without claiming online execution readiness", ""),
+		gatewayAccessSpec(),
 		leaf("doctor", "Check local Gateway profile and Native root statically", ""),
-		leaf("upgrade", "Preview or explicitly apply a profile and installed executable handoff", ""),
+		leaf("upgrade", "Preview retained GUI facts, explicitly apply a handoff or resume retained current readiness", ""),
 		leaf("repair-context", "Prepare or explicitly confirm a history-preserving native root reconciliation", ""),
 		leaf("serve", "Run the saved connector in this foreground process", ""),
 		leaf("disconnect", "Stop and uninstall only this profile's connector service; retain credentials and tasks", ""),
@@ -41,6 +42,7 @@ func gatewaySpec() commandSpec {
 
 func configureGatewayPath(a *gatewaycommand.Arguments, path []string) {
 	a.Action = path[1]
+	configureGatewayAccessPath(a, path)
 	if len(path) < 3 {
 		return
 	}

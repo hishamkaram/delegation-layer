@@ -105,6 +105,7 @@ def _state_root_identity(state: Path, label: str) -> tuple[str, tuple[datetime, 
             "namespace-admission-v1", "namespace-mutation-lease-v1",
             "workspace-constrained-connector-v1",
             "connector-path-project-v1",
+            "device-path-context-v1",
         )
         for feature in features
     ), f"{label} has unsupported required features")
@@ -115,6 +116,8 @@ def _state_root_identity(state: Path, label: str) -> tuple[str, tuple[datetime, 
         "namespace-admission-v1" in features and "namespace-mutation-lease-v1" in features
         and "workspace-constrained-connector-v1" in features
     ), f"{label} path project requires connector namespace and workspace features")
+    require("device-path-context-v1" not in features or "connector-path-project-v1" in features,
+            f"{label} device path context requires path project support")
     require(type(root.get("schema_version")) is int and root["schema_version"] == 1,
             f"{label} schema mismatch")
     created_at = _canonical_timestamp(root.get("created_at"), f"{label} created_at")

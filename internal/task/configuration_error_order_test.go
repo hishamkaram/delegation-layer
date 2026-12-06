@@ -50,7 +50,7 @@ func TestNormalizeRequestedConfigMultiFaultErrorOrder(t *testing.T) {
 		},
 		{
 			name: "mode before model", record: TaskRecord{Provider: config.ProviderCodexExec, Mode: "bogus", RequestedConfig: TaskConfig{Budget: "2m", Model: padded, Effort: padded, ReviewTarget: badTarget}},
-			want: `invalid permission mode: must be 'read-only' or 'workspace-write': "bogus"`, is: config.ErrInvalidMode,
+			want: `invalid permission mode: must be 'read-only', 'workspace-write' or 'unrestricted': "bogus"`, is: config.ErrInvalidMode,
 		},
 		{
 			name: "mode mismatch before model", record: TaskRecord{Provider: config.ProviderCodexExec, Mode: config.ModeReadOnly, RequestedConfig: TaskConfig{Permission: config.ModeWorkspaceWrite, Budget: "2m", Model: padded}},

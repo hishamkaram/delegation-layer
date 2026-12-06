@@ -25,6 +25,8 @@ details.
 4. Keep explicit control flow, typed boundaries, immutable defaults and useful
    errors. Preserve supported behavior and persisted data. A private signature
    or test name is not a compatibility promise merely because it once existed.
+   New or changed public failures follow the [public error contract](agents/_data/maintainability-contract.md#public-error-contract),
+   including affected regressions and reconciled error guidance before PR gates pass.
 5. Verify source and required native/provider facts before choosing a design.
    An unavailable tool blocks only dependent work. Do not repair global
    configuration or substitute a provider to obtain a pass.

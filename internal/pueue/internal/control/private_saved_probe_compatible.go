@@ -17,6 +17,47 @@ type CompatiblePairSelector func(context.Context) (clientExecutable, daemonExecu
 // Independent lookup, context or cleanup faults must remain separate causes.
 var ErrCompatiblePairUnavailable = errors.New("compatible supervisor pair unavailable")
 
+// PrivateSavedProbeNotReadyReason names only the existing branch observed by
+// a completed saved maintenance probe. It grants no lifecycle authority.
+type PrivateSavedProbeNotReadyReason string
+
+const (
+	PrivateSavedProbeNotReady                            PrivateSavedProbeNotReadyReason = "not_ready"
+	PrivateSavedProbeGenerationUnobservable              PrivateSavedProbeNotReadyReason = "published_generation_unobservable"
+	PrivateSavedProbeDirectoriesAbsent                   PrivateSavedProbeNotReadyReason = "directories_absent"
+	PrivateSavedProbeConfigBindingChanged                PrivateSavedProbeNotReadyReason = "config_binding_changed"
+	PrivateSavedProbeBindingChanged                      PrivateSavedProbeNotReadyReason = "binding_changed"
+	PrivateSavedProbeEndpointAbsent                      PrivateSavedProbeNotReadyReason = "endpoint_absent"
+	PrivateSavedProbeEndpointRefused                     PrivateSavedProbeNotReadyReason = "endpoint_refused"
+	PrivateSavedProbeGenerationUnconnected               PrivateSavedProbeNotReadyReason = "saved_generation_unconnected"
+	PrivateSavedProbeObservedGenerationMismatch          PrivateSavedProbeNotReadyReason = "observed_generation_mismatch"
+	PrivateSavedProbeCompatibilityGenerationUnobservable PrivateSavedProbeNotReadyReason = "compatibility_generation_unobservable"
+	PrivateSavedProbeCompatibilityGenerationUnconnected  PrivateSavedProbeNotReadyReason = "compatibility_saved_generation_unconnected"
+	PrivateSavedProbeCompatiblePairUnavailable           PrivateSavedProbeNotReadyReason = "compatible_pair_unavailable"
+)
+
+// The canonical probe builds this value from work it already performed. Raw
+// endpoint causes remain internal; only a clean not-ready reason is projected.
+type privateSavedProbeObservation struct {
+	client   *Client
+	ready    bool
+	endpoint PrivateEndpointObservation
+	reason   PrivateSavedProbeNotReadyReason
+}
+
+func savedProbeEndpointReason(observation PrivateEndpointObservation) PrivateSavedProbeNotReadyReason {
+	switch observation.State() {
+	case PrivateEndpointReady:
+		return ""
+	case PrivateEndpointAbsent:
+		return PrivateSavedProbeEndpointAbsent
+	case PrivateEndpointRefused:
+		return PrivateSavedProbeEndpointRefused
+	default:
+		return PrivateSavedProbeNotReady
+	}
+}
+
 // ProbeSavedPrivateCompatible preserves the exact observable probe first,
 // including same-generation recovery aliases. This probe never starts, repairs,
 // publishes, or mutates the queue. The caller owns a returned client; its later
@@ -43,19 +84,37 @@ func ProbeSavedPrivateUpgradeControl(ctx context.Context, stateRoot string, save
 // observation policy while the caller retains an existing bootstrap EX.
 // It never reacquires SH, provisions locks, repairs or grants task admission.
 func ProbeSavedPrivateMaintenanceWithLock(ctx context.Context, stateRoot string, saved task.SupervisorRef, options Options, selectPair CompatiblePairSelector) (*Client, error) {
+	client, _, err := ObserveSavedPrivateMaintenanceWithLock(ctx, stateRoot, saved, options, selectPair)
+	return client, err
+}
+
+// ObserveSavedPrivateMaintenanceWithLock preserves the maintenance probe's
+// exact evaluations and cleanup. A reason is published only for clean not-ready
+// results; errors retain their full graph and never publish a clean reason.
+func ObserveSavedPrivateMaintenanceWithLock(ctx context.Context, stateRoot string, saved task.SupervisorRef, options Options, selectPair CompatiblePairSelector) (*Client, PrivateSavedProbeNotReadyReason, error) {
 	if err := requireRuntimeRestartBootstrapEX(ctx, stateRoot); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	probeContext, cancel, options, err := prepareSavedPrivateProbeOptions(ctx, stateRoot, saved, options)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer cancel()
-	client, ready, observation, err := probeSavedPrivateCompatibleWithLock(probeContext, stateRoot, saved, options, selectPair, privateGenerationUpgradeControl)
+	observed, err := probeSavedPrivateCompatibleWithLock(probeContext, stateRoot, saved, options, selectPair, privateGenerationUpgradeControl)
+	return finishSavedPrivateMaintenanceProbe(saved, observed, err)
+}
+
+// Finalization owns internal-client closure before publishing a clean reason.
+func finishSavedPrivateMaintenanceProbe(saved task.SupervisorRef, observed privateSavedProbeObservation, err error) (*Client, PrivateSavedProbeNotReadyReason, error) {
 	if err != nil {
-		return finishSavedPrivateProbe(saved, nil, false, failPrivateTransitionClient(client, observation, err))
+		client, finishErr := finishSavedPrivateProbe(saved, nil, false, failPrivateTransitionClient(observed.client, observed.endpoint, err))
+		return client, "", finishErr
 	}
-	return finishSavedPrivateProbe(saved, client, ready, nil)
+	client, err := finishSavedPrivateProbe(saved, observed.client, observed.ready, nil)
+	if err != nil || client != nil {
+		return client, "", err
+	}
+	return nil, observed.reason, nil
 }
 
 // PrivateSupervisorMaintenanceGenerationMatchesWithLock validates the mapped
@@ -101,36 +160,34 @@ func probeSavedPrivateForPurpose(ctx context.Context, stateRoot string, saved ta
 	if err != nil || !present {
 		return nil, err
 	}
-	var client *Client
-	var ready bool
-	var observation PrivateEndpointObservation
+	var observed privateSavedProbeObservation
 	err = WithSupervisorLeaseContext(probeContext, stateRoot, func(locked context.Context) error {
 		var probeErr error
-		client, ready, observation, probeErr = probeSavedPrivateCompatibleWithLock(locked, stateRoot, saved, options, selectPair, purpose)
+		observed, probeErr = probeSavedPrivateCompatibleWithLock(locked, stateRoot, saved, options, selectPair, purpose)
 		return probeErr
 	})
 	if err != nil {
-		return finishSavedPrivateProbe(saved, nil, false, failPrivateTransitionClient(client, observation, err))
+		return finishSavedPrivateProbe(saved, nil, false, failPrivateTransitionClient(observed.client, observed.endpoint, err))
 	}
-	return finishSavedPrivateProbe(saved, client, ready, nil)
+	return finishSavedPrivateProbe(saved, observed.client, observed.ready, nil)
 }
 
-func probeSavedPrivateCompatibleWithLock(ctx context.Context, root string, saved task.SupervisorRef, options Options, selectPair CompatiblePairSelector, purpose privateGenerationPurpose) (*Client, bool, PrivateEndpointObservation, error) {
+func probeSavedPrivateCompatibleWithLock(ctx context.Context, root string, saved task.SupervisorRef, options Options, selectPair CompatiblePairSelector, purpose privateGenerationPurpose) (privateSavedProbeObservation, error) {
 	published, found, err := savedPrivateProbeBinding(root, saved, purpose)
 	if err != nil || !found {
-		return nil, false, PrivateEndpointObservation{}, err
+		return privateSavedProbeObservation{reason: PrivateSavedProbeGenerationUnobservable}, err
 	}
 	_, resolution, err := privateProbeResolutions(published, options)
 	if err != nil {
-		return nil, false, PrivateEndpointObservation{}, err
+		return privateSavedProbeObservation{}, err
 	}
 	resolved, err := readPrivateConfig(published.ConfigPath, filepath.Dir(published.ConfigPath), resolution)
 	if err != nil {
-		return nil, false, PrivateEndpointObservation{}, err
+		return privateSavedProbeObservation{}, err
 	}
 	directories, err := privateProbeDirectoriesReady(resolved)
 	if err != nil || !directories {
-		return nil, false, PrivateEndpointObservation{}, err
+		return privateSavedProbeObservation{reason: PrivateSavedProbeDirectoriesAbsent}, err
 	}
 	// The published generation owns resolution, independently of the saved
 	// predecessor or the future installation selected only on fallback.
@@ -138,29 +195,30 @@ func probeSavedPrivateCompatibleWithLock(ctx context.Context, root string, saved
 		options.Resolution = nil
 		options, err = optionsForSavedBinding(published, options)
 		if err != nil {
-			return nil, false, PrivateEndpointObservation{}, err
+			return privateSavedProbeObservation{}, err
 		}
 	}
 	if IsLegacyStateSupervisorClient(root, published) {
-		client, ready, probeErr := probeCompatibleSavedPair(ctx, root, saved, published, options, selectPair, purpose)
-		return client, ready, PrivateEndpointObservation{}, probeErr
+		return probeCompatibleSavedPair(ctx, root, saved, published, options, selectPair, purpose)
 	}
-	exact, verification, observation, err := probeExactPrivatePair(ctx, published, resolution, options)
+	exact, verification, endpoint, err := probeExactPrivatePair(ctx, published, resolution, options)
+	observed := privateSavedProbeObservation{client: exact, endpoint: endpoint}
 	if err != nil {
-		return exact, false, observation, err
+		return observed, err
 	}
-	if verification == privateProbePairNotReady && purpose == privateGenerationTaskRead {
+	if verification.comparisonChanged() && purpose == privateGenerationTaskRead {
 		if closeErr := exact.Close(); closeErr != nil {
-			return nil, false, PrivateEndpointObservation{}, closeErr
+			return privateSavedProbeObservation{}, closeErr
 		}
-		return probeSavedPrivateRecoveryAlias(ctx, root, saved, published, options)
+		client, ready, aliasEndpoint, aliasErr := probeSavedPrivateRecoveryAlias(ctx, root, saved, published, options)
+		return privateSavedProbeObservation{client: client, ready: ready, endpoint: aliasEndpoint, reason: PrivateSavedProbeNotReady}, aliasErr
 	}
-	if verification != privateProbePairUnverified {
-		ready, verifyErr := verifyExactSavedPrivateObservation(ctx, root, saved, exact, observation, purpose)
-		return exact, ready, observation, verifyErr
+	if verification == privateProbePairUnverified {
+		return probeCompatibleSavedPair(ctx, root, saved, published, options, selectPair, purpose)
 	}
-	client, ready, err := probeCompatibleSavedPair(ctx, root, saved, published, options, selectPair, purpose)
-	return client, ready, PrivateEndpointObservation{}, err
+	ready, reason, verifyErr := verifyExactSavedPrivateObservation(ctx, root, saved, exact, endpoint, purpose)
+	observed.ready, observed.reason = ready, savedProbePairReason(verification, reason)
+	return observed, verifyErr
 }
 
 // Only TaskRead's additional alias equivalence requires the same saved
@@ -181,12 +239,21 @@ func savedPrivateProbeBinding(root string, saved task.SupervisorRef, purpose pri
 
 // Exact snapshots require a connected canonical successor for both purposes.
 // An unrelated complete generation stays not ready so its owner can be routed.
-func verifyExactSavedPrivateObservation(ctx context.Context, root string, saved task.SupervisorRef, client *Client, observation PrivateEndpointObservation, purpose privateGenerationPurpose) (bool, error) {
+func verifyExactSavedPrivateObservation(ctx context.Context, root string, saved task.SupervisorRef, client *Client, observation PrivateEndpointObservation, purpose privateGenerationPurpose) (bool, PrivateSavedProbeNotReadyReason, error) {
 	if !observation.ready() {
-		return false, nil
+		return false, savedProbeEndpointReason(observation), nil
 	}
 	current, connected, err := resolvePrivateSupervisorSuccessorWithLock(ctx, root, saved, purpose)
-	return connected && current == client.Binding(), err
+	if err != nil {
+		return false, "", err
+	}
+	if !connected {
+		return false, PrivateSavedProbeGenerationUnconnected, nil
+	}
+	if current != client.Binding() {
+		return false, PrivateSavedProbeObservedGenerationMismatch, nil
+	}
+	return true, "", nil
 }
 
 func probeSavedPrivateRecoveryAlias(ctx context.Context, root string, saved, published task.SupervisorRef, options Options) (*Client, bool, PrivateEndpointObservation, error) {
@@ -212,40 +279,41 @@ func probeSavedPrivateRecoveryAlias(ctx context.Context, root string, saved, pub
 	return client, err == nil, observation, err
 }
 
-func probeCompatibleSavedPair(ctx context.Context, root string, saved, published task.SupervisorRef, options Options, selectPair CompatiblePairSelector, purpose privateGenerationPurpose) (*Client, bool, error) {
+func probeCompatibleSavedPair(ctx context.Context, root string, saved, published task.SupervisorRef, options Options, selectPair CompatiblePairSelector, purpose privateGenerationPurpose) (privateSavedProbeObservation, error) {
 	current, complete, err := compatiblePrivateProbeBinding(root, purpose)
 	if err != nil || !complete {
-		return nil, false, err
+		return privateSavedProbeObservation{reason: PrivateSavedProbeCompatibilityGenerationUnobservable}, err
 	}
 	if current != published {
-		return nil, false, ErrBinding
+		return privateSavedProbeObservation{}, ErrBinding
 	}
 	mapped, connected, err := resolvePrivateSupervisorSuccessorWithLock(ctx, root, saved, purpose)
 	if err != nil || !connected {
-		return nil, false, err
+		return privateSavedProbeObservation{reason: PrivateSavedProbeCompatibilityGenerationUnconnected}, err
 	}
 	if mapped != published {
-		return nil, false, ErrBinding
+		return privateSavedProbeObservation{}, ErrBinding
 	}
 	if selectPair == nil {
-		return nil, false, ErrConfiguration
+		return privateSavedProbeObservation{}, ErrConfiguration
 	}
 	clientExecutable, daemonExecutable, err := selectPair(ctx)
 	if err != nil {
 		if task.AllErrorCauses(err, compatiblePairUnavailable) {
-			return nil, false, nil
+			return privateSavedProbeObservation{reason: PrivateSavedProbeCompatiblePairUnavailable}, nil
 		}
-		return nil, false, err
+		return privateSavedProbeObservation{}, err
 	}
-	client, ready, err := probePrivateCompatiblePair(ctx, saved, published, clientExecutable, daemonExecutable, options)
-	if err != nil || !ready {
-		return client, ready, err
+	observed, err := observePrivateCompatiblePair(ctx, saved, published, clientExecutable, daemonExecutable, options)
+	if err != nil || !observed.ready {
+		return observed, err
 	}
 	current, complete, err = compatiblePrivateProbeBinding(root, purpose)
 	if err != nil || !complete || current != published {
-		return client, false, errors.Join(ErrBinding, err)
+		observed.ready = false
+		return observed, errors.Join(ErrBinding, err)
 	}
-	return client, true, ctx.Err()
+	return observed, ctx.Err()
 }
 
 func compatiblePrivateProbeBinding(root string, purpose privateGenerationPurpose) (task.SupervisorRef, bool, error) {

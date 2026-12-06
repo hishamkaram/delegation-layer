@@ -16,20 +16,21 @@ import (
 )
 
 var (
-	ErrOfflineCutoverRequired = errors.New("root_cutover_required")
-	ErrRootExists             = errors.New("root_exists")
+	ErrOfflineCutoverRequired       = errors.New("root_cutover_required")
+	ErrRootExists                   = errors.New("root_exists")
+	ErrDevicePathActivationRequired = errors.New("device_path_activation_required")
 )
 
 // rootContext opens the normal selected Native authority. Creation is an
 // exclusive namespace publication; an existing root is never auto-upgraded.
-func rootContext(ctx context.Context, rawRoot string, registry predicate.Registry, create bool) (root string, observation taskdir.ConnectorContextObservation, resultErr error) {
+func rootContext(ctx context.Context, rawRoot string, registry predicate.Registry, create bool, devicePath ...bool) (root string, observation taskdir.ConnectorContextObservation, resultErr error) {
 	root, err := tasklifecycle.ResolveRoot(rawRoot)
 	if err != nil {
 		return "", observation, err
 	}
 	reader, err := taskdir.OpenReadOnlyStoreContext(ctx, root, registry)
 	if err != nil && create && task.RecordAbsent(err) {
-		store, initializeErr := taskdir.InitializeConnectorStoreContext(ctx, root, registry, true)
+		store, initializeErr := taskdir.InitializeConnectorStoreContext(ctx, root, registry, true, devicePath...)
 		if initializeErr != nil {
 			if errors.Is(initializeErr, os.ErrExist) {
 				return root, observation, errors.Join(ErrRootExists, initializeErr)
@@ -53,6 +54,9 @@ func rootContext(ctx context.Context, rawRoot string, registry predicate.Registr
 		if !slices.Contains(observation.Features, feature) {
 			return root, observation, ErrOfflineCutoverRequired
 		}
+	}
+	if len(devicePath) == 1 && devicePath[0] && !slices.Contains(observation.Features, task.DevicePathContextFeature) {
+		return root, observation, ErrDevicePathActivationRequired
 	}
 	return root, observation, nil
 }

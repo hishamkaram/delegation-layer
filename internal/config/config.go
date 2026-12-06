@@ -16,6 +16,7 @@ const (
 	DefaultMode              = policy.DefaultMode
 	ModeReadOnly             = policy.ModeReadOnly
 	ModeWorkspaceWrite       = policy.ModeWorkspaceWrite
+	ModeUnrestricted         = policy.ModeUnrestricted
 	ProviderAntigravityPrint = policy.ProviderAntigravityPrint
 	ProviderCodexExec        = policy.ProviderCodexExec
 	ProviderCodexReview      = policy.ProviderCodexReview

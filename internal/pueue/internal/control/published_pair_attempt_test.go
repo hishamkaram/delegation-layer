@@ -296,3 +296,26 @@ func TestSettlePublishedPairReconciliationMasksOutcomeOnCloseFault(t *testing.T)
 		t.Fatalf("operational and close faults = %d, %v", got, err)
 	}
 }
+
+func TestObservePublishedPairSeparatesUpgradeFenceFromUnreadableState(t *testing.T) {
+	for _, test := range []struct {
+		name, reason string
+		corrupt      bool
+	}{
+		{name: "readable active upgrade", reason: "transition_pending"},
+		{name: "active upgrade and unreadable record", reason: "state_unreadable", corrupt: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture, pin, _ := upgradeMigrationStorageFixture(t)
+			if test.corrupt {
+				writePrivateTestFile(t, privateMigrationRecordPath(fixture.base), "{")
+			}
+			before := snapshotPrivateSuccessorTestState(t, pin.Root())
+			availability, err := observePublishedTestPair(t, pin.Root())
+			if availability != 0 || !errors.Is(err, ErrPrivateUpgradePending) || privateRecoveryReason(err) != test.reason {
+				t.Fatalf("availability = %d, reason = %q, err = %v; want refused with %q", availability, privateRecoveryReason(err), err, test.reason)
+			}
+			assertPrivateSuccessorTestStateUnchanged(t, pin.Root(), before)
+		})
+	}
+}

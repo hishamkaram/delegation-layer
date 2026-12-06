@@ -17,12 +17,13 @@ var (
 // UpgradeObservation is invocation-local progress, never a second journal.
 // SDK profile, OS service and Native supervisor owners retain durable state.
 type UpgradeObservation struct {
-	RuntimePATHSource       string                               `json:"runtime_path_source,omitempty"`
-	Phase                   string                               `json:"phase"`
-	Profile                 deviceclient.ProfileMigrationPreview `json:"profile"`
-	Native                  NativeInstallationObservation        `json:"native"`
-	Supervisor              NativeTransition                     `json:"supervisor"`
-	DeviceIdentityPreserved bool                                 `json:"device_identity_preserved"`
+	InvocationObservation   *gatewayservice.GUIUpgradeInvocationObservation `json:"invocation_observation,omitempty"`
+	RuntimePATHSource       string                                          `json:"runtime_path_source,omitempty"`
+	Phase                   string                                          `json:"phase"`
+	Profile                 deviceclient.ProfileMigrationPreview            `json:"profile"`
+	Native                  NativeInstallationObservation                   `json:"native"`
+	Supervisor              NativeTransition                                `json:"supervisor"`
+	DeviceIdentityPreserved bool                                            `json:"device_identity_preserved"`
 	// ServiceRestarted is a managed-service start observation. Online and
 	// execution readiness remain independent, dated observations.
 	ServiceRestarted bool `json:"service_restarted"`
@@ -56,10 +57,11 @@ func (c invocation) status(ctx context.Context, response Response) (Response, er
 }
 
 func (c invocation) upgrade(ctx context.Context, response Response) (Response, error) {
-	if !c.arguments.Preview && c.dependencies.NativeMaintenance != nil {
-		if err := c.dependencies.NativeMaintenance.ValidateUpgrade(ctx); err != nil {
-			return response, err
-		}
+	if err := c.arguments.validateResumeRetainedCurrent(); err != nil {
+		return response, err
+	}
+	if err := c.validateUpgradeInvocation(ctx); err != nil {
+		return response, err
 	}
 	if c.arguments.GUIUpgradeRequest != "" {
 		return c.upgradeGUIChild(ctx, response)
@@ -80,13 +82,20 @@ func (c invocation) upgrade(ctx context.Context, response Response) (Response, e
 	}
 	response.Upgrade.Native = NativeInstallationObservation{SavedExecutable: local.DelegateExecutable, SelectedExecutable: executable, NativeRoot: local.DelegateRoot, Verification: "not_run"}
 	if c.arguments.Preview {
+		if c.arguments.observesGUIFacts() {
+			return c.observeGUIInvocation(ctx, local, executable, response)
+		}
 		return response, nil
 	}
 	if !c.arguments.AcceptExecutionPolicyRemoval {
 		return response, deviceclient.ErrMigrationAcceptanceRequired
 	}
+	if c.arguments.ResumeRetainedCurrent {
+		response.Upgrade.Native.SelectedExecutable = ""
+		return c.requestRetainedCurrentGUIUpgrade(ctx, local, response)
+	}
 	if c.guiSource != nil && guiUpgradeSource(local) != *c.guiSource {
-		return response, task.ErrRequestConflict
+		return response, gatewayservice.NewGUIUpgradeSourceConflict(gatewayservice.GUIConflictCurrentSource, gatewayservice.GUIConflictSavedSourceChanged)
 	}
 	if !c.guiChild {
 		if handled, reply, guiErr := c.requestGUIUpgrade(ctx, local, executable, response); handled {
@@ -257,8 +266,34 @@ func constrainNativeTransition(noNew bool, transition NativeTransition, err erro
 	if !noNew {
 		return transition, err
 	}
-	if transition.Pending || transition.HandoffNeeded || err != nil {
+	if err != nil {
 		return NativeTransition{}, errors.Join(err, task.ErrRequestConflict)
 	}
+	if transition.Pending || transition.HandoffNeeded {
+		return NativeTransition{}, &nativeReadinessRequiredError{}
+	}
 	return NativeTransition{}, nil
+}
+
+// Keep the known refusal as a typed leaf while preserving conflict identity.
+type nativeReadinessRequiredError struct{}
+
+func (*nativeReadinessRequiredError) Error() string {
+	return "Native readiness requires inspection before this constrained upgrade can continue"
+}
+
+func (*nativeReadinessRequiredError) Is(target error) bool { return target == task.ErrRequestConflict }
+
+func nativeReadinessRequiredOnly(err error) bool {
+	return task.AllErrorCauses(err, func(cause error) bool {
+		var refusal *nativeReadinessRequiredError
+		return errors.As(cause, &refusal)
+	})
+}
+
+func (c invocation) validateUpgradeInvocation(ctx context.Context) error {
+	if c.arguments.Preview || c.dependencies.NativeMaintenance == nil {
+		return nil
+	}
+	return c.dependencies.NativeMaintenance.ValidateUpgrade(ctx)
 }

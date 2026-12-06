@@ -131,6 +131,10 @@ func writeModelsHuman(out io.Writer, response ModelsResponse) error {
 		if err := writeModelsFailureHuman(out, response); err != nil {
 			return err
 		}
+	} else if response.Status == "failed" && response.ReasonCode == "native_command_failed" {
+		if _, err := fmt.Fprintf(out, "Model discovery command (%s) started and returned an unsuccessful process result. The child exit and cause are unavailable.\n", response.Source); err != nil {
+			return err
+		}
 	}
 	for _, model := range response.Models {
 		if _, err := fmt.Fprintf(out, "%s\t%s\tefforts: %v\n", model.ID, model.Name, modelEffortsHuman(model.Efforts)); err != nil {

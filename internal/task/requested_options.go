@@ -19,6 +19,11 @@ var errNativeTimeoutBounds = errors.New("native timeout must be positive and no 
 // budget bounds it and an unlimited budget has no enclosing bound. Concrete
 // normalization requires the budget. The request is never modified.
 func ValidateRequestedOptions(request TaskConfig) error {
+	if request.PermissionIntent != nil {
+		if _, err := ResolveRequestedPermission(request); err != nil {
+			return err
+		}
+	}
 	if _, err := ParseOutputSilenceTimeout(request.OutputSilenceTimeout); err != nil {
 		return err
 	}

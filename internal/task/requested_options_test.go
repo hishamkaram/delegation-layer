@@ -54,7 +54,7 @@ func TestValidateRequestedOptionsRejectsInvalidSuppliedValues(t *testing.T) {
 		want   string
 		is     error
 	}{
-		{name: "unknown permission", config: TaskConfig{Permission: "bogus"}, want: `invalid permission mode: must be 'read-only' or 'workspace-write': "bogus"`, is: config.ErrInvalidMode},
+		{name: "unknown permission", config: TaskConfig{Permission: "bogus"}, want: `invalid permission mode: must be 'read-only', 'workspace-write' or 'unrestricted': "bogus"`, is: config.ErrInvalidMode},
 		{name: "malformed budget", config: TaskConfig{Budget: "soon"}, want: `budget must be a finite positive duration or "unlimited": time: invalid duration "soon"`, is: config.ErrInvalidBudget},
 		{name: "zero budget", config: TaskConfig{Budget: "0s"}, want: invalidBudgetMessage, is: config.ErrInvalidBudget},
 		{name: "negative budget", config: TaskConfig{Budget: "-1m"}, want: invalidBudgetMessage, is: config.ErrInvalidBudget},

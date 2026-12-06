@@ -341,7 +341,7 @@ func (p *gatewayUpgradeNativeProfile) LocalContext(ctx context.Context, director
 }
 
 func (p *gatewayUpgradeNativeProfile) PreviewProfileMigration(ctx context.Context, directory string) (deviceclient.ProfileMigrationPreview, error) {
-	return deviceclient.ProfileMigrationPreview{FromVersion: 2, ToVersion: 3, GatewayID: "native-upgrade-fixture"}, p.check(ctx, directory)
+	return deviceclient.ProfileMigrationPreview{FromVersion: 2, ToVersion: 4, GatewayID: "native-upgrade-fixture"}, p.check(ctx, directory)
 }
 
 func (p *gatewayUpgradeNativeProfile) RuntimeInactive(ctx context.Context, directory string) (bool, error) {
@@ -360,7 +360,7 @@ func (p *gatewayUpgradeNativeProfile) MigrateProfile(ctx context.Context, option
 		return deviceclient.ProfileMigrationPreview{}, deviceclient.ErrMigrationAcceptanceRequired
 	}
 	p.migrated = true
-	return deviceclient.ProfileMigrationPreview{FromVersion: 2, ToVersion: 3, GatewayID: "native-upgrade-fixture"}, nil
+	return deviceclient.ProfileMigrationPreview{FromVersion: 2, ToVersion: 4, GatewayID: "native-upgrade-fixture"}, nil
 }
 
 func (p *gatewayUpgradeNativeProfile) UpdateInstallationSelection(ctx context.Context, directory string, expected, selected deviceclient.InstallationSelection) error {
@@ -375,6 +375,14 @@ func (p *gatewayUpgradeNativeProfile) UpdateInstallationSelection(ctx context.Co
 }
 
 var errGatewayUpgradeUnusedSDK = errors.New("unexpected SDK operation in Native Gateway upgrade fixture")
+
+func (*gatewayUpgradeNativeProfile) GetAccessPolicy(context.Context, string) (deviceclient.AccessPolicy, error) {
+	return deviceclient.AccessPolicy{}, errGatewayUpgradeUnusedSDK
+}
+
+func (*gatewayUpgradeNativeProfile) UpdateAccessPolicy(context.Context, string, uint64, deviceclient.AccessMode) (deviceclient.AccessPolicy, error) {
+	return deviceclient.AccessPolicy{}, errGatewayUpgradeUnusedSDK
+}
 
 func (*gatewayUpgradeNativeProfile) Connect(context.Context, deviceclient.ConnectOptions) (deviceclient.ConnectionStatus, error) {
 	return deviceclient.ConnectionStatus{}, errGatewayUpgradeUnusedSDK

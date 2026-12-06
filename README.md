@@ -46,8 +46,11 @@ opt-out; it does not change running tasks, saved settings or nested tasks. See t
 [resource-check contract](skills/agent-integration/references/command-reference.md#dispatch).
 
 Connect this device to a trusted self-hosted Gateway with
-[`delegate gateway connect`](docs/gateway-connect.md), then explicitly approve
-local workspace roots. Integrators can also use the additive [guarded local
+[`delegate gateway connect`](docs/gateway-connect.md). The native-parity candidate
+defaults new profiles to unrestricted filesystem/cwd access; workspace restriction
+is explicit, and existing profiles retain their prior mode until changed.
+Gateway tasks use Native-owned permission defaults; unsupported unrestricted
+provider execution refuses before launch. Integrators can also use the additive [guarded local
 connector contract](docs/connector-contract.md) for context-pinned admission and
 recovery.
 

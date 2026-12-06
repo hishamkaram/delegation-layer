@@ -16,7 +16,24 @@ const (
 	privateProbePairVerified privateProbePairVerification = iota + 1
 	privateProbePairUnverified
 	privateProbePairNotReady
+	privateProbePairConfigChanged
 )
+
+func (v privateProbePairVerification) comparisonChanged() bool {
+	return v == privateProbePairNotReady || v == privateProbePairConfigChanged
+}
+
+func savedProbePairReason(v privateProbePairVerification, fallback PrivateSavedProbeNotReadyReason) PrivateSavedProbeNotReadyReason {
+	switch v {
+	case privateProbePairConfigChanged:
+		return PrivateSavedProbeConfigBindingChanged
+	case privateProbePairNotReady:
+		return PrivateSavedProbeBindingChanged
+	case privateProbePairVerified, privateProbePairUnverified:
+		return fallback
+	}
+	return PrivateSavedProbeNotReady
+}
 
 func verifyPrivateProbePair(binding task.SupervisorRef) (privateProbePairVerification, error) {
 	missing, err := PrivateSupervisorPairMissing(binding)
@@ -70,6 +87,9 @@ func probeExactPrivatePair(ctx context.Context, published task.SupervisorRef, re
 		return client, 0, PrivateEndpointObservation{}, err
 	}
 	if comparison != bindingEqual {
+		if comparison == bindingConfigChanged {
+			return client, privateProbePairConfigChanged, PrivateEndpointObservation{}, nil
+		}
 		return client, privateProbePairNotReady, PrivateEndpointObservation{}, nil
 	}
 	if err = attachPrivateDaemon(client, published.DaemonExecutable); err != nil {

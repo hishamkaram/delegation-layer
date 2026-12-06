@@ -367,26 +367,31 @@ func privateFullGenerationMatches(left, right task.SupervisorRef) bool {
 }
 
 func probePrivateCompatiblePair(ctx context.Context, saved, expected task.SupervisorRef, clientExecutable, daemonExecutable string, options Options) (*Client, bool, error) {
+	observed, err := observePrivateCompatiblePair(ctx, saved, expected, clientExecutable, daemonExecutable, options)
+	return observed.client, observed.ready, err
+}
+
+func observePrivateCompatiblePair(ctx context.Context, saved, expected task.SupervisorRef, clientExecutable, daemonExecutable string, options Options) (privateSavedProbeObservation, error) {
 	client, observation, err := bindPrivateTransitionClient(ctx, clientExecutable, daemonExecutable, expected.ConfigPath, options, false)
 	if err != nil {
-		return nil, false, err
+		return privateSavedProbeObservation{endpoint: observation}, err
 	}
 	// A compatible pair never closes or starts a stopped generation, so its
 	// refusal stays the observer error.
 	if refusal := observation.projectedError(); refusal != nil {
-		return nil, false, errors.Join(refusal, client.CloseAfterPending(refusal))
+		return privateSavedProbeObservation{endpoint: observation}, errors.Join(refusal, client.CloseAfterPending(refusal))
 	}
 	if !privateBindingsMatch(client.Binding(), expected) {
-		return nil, false, errors.Join(ErrBinding, client.Close())
+		return privateSavedProbeObservation{endpoint: observation}, errors.Join(ErrBinding, client.Close())
 	}
 	if !observation.ready() {
-		return nil, false, client.Close()
+		return privateSavedProbeObservation{endpoint: observation, reason: savedProbeEndpointReason(observation)}, client.Close()
 	}
 	// A compatible pair is a runtime client only. The completed generation is
 	// the compatibility authority; the saved task reference remains the
 	// durable authority while the endpoint is live.
 	client.binding = saved
-	return client, true, nil
+	return privateSavedProbeObservation{client: client, ready: true, endpoint: observation}, nil
 }
 
 func restoreExpectedPrivateSupervisorBinding(ctx context.Context, root string, expected *task.SupervisorRef, guard PrivateGenerationGuard) error {

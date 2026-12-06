@@ -63,6 +63,9 @@ func Open(ctx context.Context, options Options) (value *Catalog, resultErr error
 	if err != nil {
 		return nil, err
 	}
+	if options.ExpectedRoot != nil && !c.pin.Equal(*options.ExpectedRoot) {
+		return nil, ErrRootChanged
+	}
 	c.viewer, err = taskdir.OpenReadOnlyStoreContext(ctx, reader.Root(), registry)
 	if err != nil {
 		return nil, err

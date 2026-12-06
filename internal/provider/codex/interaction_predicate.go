@@ -83,7 +83,11 @@ type interactionInterpreter struct {
 }
 
 func interactionReference(mode string) task.PredicateRef {
-	return task.PredicateRef{Adapter: Provider, Mode: mode, Version: "interactive-v3", SHA256: task.ComputeSHA256([]byte(currentInteractionContract + mode + "\n"))}
+	contract := currentInteractionContract
+	if mode == UnrestrictedMode {
+		contract += "Native thread/start and thread/resume request sandbox danger-full-access with approvalPolicy never; thread setup must confirm sandbox type dangerFullAccess before any turn starts.\n"
+	}
+	return task.PredicateRef{Adapter: Provider, Mode: mode, Version: "interactive-v3", SHA256: task.ComputeSHA256([]byte(contract + mode + "\n"))}
 }
 
 func strictInteractionReference(mode string) task.PredicateRef {

@@ -117,7 +117,7 @@ func scanNames(ctx context.Context, file *os.File, after string, count int) ([]s
 }
 
 func (s *selection) list(ctx context.Context, path string, request Request) (_ *ListResult, resultErr error) {
-	directory, err := s.root.OpenRoot(path)
+	directory, err := s.openDirectory(path)
 	if err != nil {
 		return nil, classify("directory_open", err)
 	}
@@ -181,7 +181,7 @@ func (s *selection) listEntry(ctx context.Context, directory *os.Root, path, nam
 		// A vanished name makes the whole live page incomplete, never EOF.
 		return Entry{}, failure(Changed, "directory_scan", err)
 	}
-	entry, err := makeEntry(childPath(path, name), info)
+	entry, err := s.entry(childPath(path, name), info)
 	if err == nil && info.IsDir() {
 		entry.Git = s.gitMarker(childPath(path, name))
 	}

@@ -144,6 +144,9 @@ func openOperationContext(ctx context.Context, store *taskdir.Store, request tas
 	if err := validateFreshRequest(store, &request); err != nil {
 		return nil, err
 	}
+	if err := store.ValidateNewRequestContext(ctx, request); err != nil {
+		return nil, err
+	}
 	if err := contract.ValidateBinding(binding); err != nil {
 		return nil, err
 	}

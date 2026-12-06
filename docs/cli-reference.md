@@ -43,7 +43,7 @@ input. Invalid requests keep exit `2` with scoped usage on the error stream.
 | `context`, `resolve`, guarded `result read`, `origin` | [Guarded local connector contract](connector-contract.md) |
 | `gateway connect/status/doctor/serve/disconnect`, `gateway workspace`, `gateway service` | [Gateway login, workspace approvals and per-user service](gateway-connect.md) |
 | `filesystem scopes/list/read/inspect/git` | [Bounded filesystem observations](connector-contract.md#read-only-filesystem-observations) |
-| `gateway upgrade --preview/--accept-execution-policy-removal` | [Existing-profile upgrade](gateway-connect.md#native-root-and-profile) |
+| `gateway upgrade --preview [--observe-invocation \| --observe-progress]` / `--accept-execution-policy-removal [--resume-retained-current]` | [Existing-profile upgrade, passive facts and constrained recovery](gateway-connect.md#native-root-and-profile) |
 | `gateway repair-context` | [Explicit root context repair](#root-context-repair) |
 | `supervisor status/ensure-owner/migrate/restart` | [Operator recovery](#supervisor-recovery) |
 | `settle ID [--kind task|inspection] --prepare/--confirm` | [Human maintenance permission](#human-maintenance-permission) |
@@ -290,8 +290,31 @@ for strict request files, bounded pages/bytes and lossless names. Use
 [guarded Native continuation](connector-contract.md#guarded-native-continuation)
 for successor IDs and fresh origins. Historical project-token SHA guards compare
 saved task bindings; they do not authorize fresh admission. Gateway
-`prepare_continuation` remains unfinished. These candidate contracts do not
-establish cloud or installed-provider acceptance.
+preparation and current-read support are negotiated separately. These source
+contracts do not establish cloud or installed-provider acceptance.
+
+## Native read and Gateway access commands
+
+Use [current observation and the read inventory](connector-contract.md#current-task-observation-and-read-inventory)
+for `status --observe-only`, root-guarded `task-read` and closed `native-read`.
+Their reads preserve Native evidence and never adopt tasks or run repair.
+
+Gateway filesystem/cwd access is managed through the profile owner:
+
+```sh
+delegate gateway access show --json
+delegate gateway access set unrestricted --json
+delegate gateway access set workspaces --json
+delegate gateway access migrate --json
+delegate gateway access migrate --adopt-unrestricted --accept-execution-policy-removal --json
+```
+
+New profiles default to unrestricted; reconnects and ordinary migration preserve
+saved access. Workspace restriction is an explicit routing choice, not an OS
+sandbox or execution-permission ceiling. Profile adoption does not enable Native
+root features or change existing task permissions. See
+[device paths and permission defaults](connector-contract.md#device-paths-and-native-permission-defaults)
+and [Gateway setup](gateway-connect.md).
 
 ## Capabilities
 
@@ -371,6 +394,130 @@ queue and canonical maintenance proofs permit it. Active work stays pending;
 it never authorizes another operation. Replaying completed A while B is current
 returns A's history without refreshing B's serving owner. Cancellation,
 transport and cleanup faults remain faults even alongside pending progress.
+When a client error accompanies a validated owner outcome, the response retains
+the owner's nonempty `reason_code`, or the local classification when it is empty,
+and any validated upgrade report alongside the redacted client error.
+The failed command still reports `stop_and_report`; retained progress does not
+authorize another mutation or prove current readiness.
+
+Local upgrade failures can also include
+`supervisor_control.client_failures`. Each entry records the local `phase`
+(`prepare`, `handshake` or `mutation`), the executed `step`, a bounded `cause`
+and `outcome_unknown`. Steps identify preparation, routing validation,
+installation selection, launch-context capture/staging, records, local client
+identity, dial, peer authentication, endpoint validation, request write,
+reply read, reply validation or cleanup. Causes are `deadline`, `canceled`, `identity`,
+`protocol`, `transport` or `operational`, derived from retained error types.
+Filesystem errors such as a missing executable stay operational; a network
+operation failure is transport. They do not expose raw errors or identify a
+resident's execution stage.
+Independent cleanup failures remain separate entries.
+
+`outcome_unknown: true` means a mutation transport write was attempted without
+a fully verified reply. It does not prove execution or failure at the owner;
+preserve the same operation and do not replay the request. A validated owner
+reply remains authoritative even if independent client cleanup fails. These
+details supplement the existing reason, exit and next action; they never grant
+a retry or owner replacement.
+
+For a retained operation, `supervisor status --json` also includes a dated
+`supervisor_control.upgrade.diagnostic`. This reads the exact root and operation
+under the existing bootstrap lock. Its `migration` field distinguishes `absent`,
+`target_prepared`, `successor_start_accepted` and `completion_recorded`. The
+derived `target_prepared` stage includes every predecessor-shutdown substep
+before successor Start acceptance; it is not the private journal's narrower
+prepared phase. `target:
+"validated"` means the canonical migration records match that operation; it is
+not a live process observation. `selected_pair` distinguishes `unselected`,
+`recorded_present` and `recorded_missing` using the recorded executable paths'
+metadata, without executing or hashing them.
+
+`predecessor_start` and `successor_start` distinguish `none`, `accepted` and
+`birth_recorded`. These describe retained receipts, not current process liveness
+or Wait closure; `none` is not proof that no process ever started. An accepted
+Start without a recorded birth never authorizes another launch. A diagnostic
+that cannot validate its facts reports `unknown` with a bounded `fault`; status
+retains the operation and reports an error with `stop_and_report`. Its
+`observed_at` dates this read separately from earlier maintenance failures.
+Recorded completion remains history, not current readiness or an explanation
+of a prior timeout. The diagnostic does not change the retained operation or
+authorize recovery.
+
+When a pending migration record is validated, `predecessor_shutdown` reports
+the recorded `requested`, `dispatched`, `acknowledged` and `stopped` Boolean
+values. All four keys are present even when false. Acknowledgement means clean
+shutdown-command completion, not closure; stopped records historical closure,
+not current process or Wait state. These are non-monotone receipt snapshots,
+not a linear state machine. Already-unavailable predecessors can close without
+shutdown dispatch. Missing, invalid, faulted and completion-history-only reads
+omit the object rather than inventing false values. No combination grants
+another shutdown, launch or helper refresh.
+
+`fault: "lease_unavailable"` means the diagnostic's existing bootstrap lease
+could not complete. Concurrent maintenance can cause this, but the code alone
+does not identify contention or prove unreadable records. Preserve the error
+and retained operation; an observation timeout does not establish task closure.
+
+For a narrower current predecessor observation, supported builds provide:
+
+```sh
+delegate supervisor status --upgrade-predecessor OP --json
+```
+
+Use the exact retained OP and the same root. This option is restricted to
+`supervisor status` and cannot combine with `--runtime-restart`. It requires a
+current `migrating` operation with validated `target_prepared` records, a present
+recorded pair, no predecessor or successor Start receipts, and all four
+shutdown receipts explicitly false. Other states are refused without fallback.
+It uses existing metadata and bootstrap exclusion, opens the recorded
+predecessor through Core's alias-aware constructor, reads its queue and assesses
+canonical maintenance evidence. A validated predecessor alias preserves the
+original config when target preparation rewrites the primary callback. The read
+can run bounded client `--version` and status commands; it never starts a daemon,
+repairs config, recovers or shuts down anything.
+
+Read `supervisor_control.upgrade.predecessor_observation` separately from
+readiness. Its dated `stage` is `precondition`, `predecessor_probe`,
+`queue_snapshot`, `maintenance_assessment` or `completed`; `state` is
+`observed`, `blocked` or `failed`. Optional `cause` distinguishes
+`deadline_exceeded`, `cancelled`, `predecessor_unavailable`,
+`operational_fault`, `subject_changed` and `binding_verification_failed`. The probe itself combines endpoint
+and queue checks; the stage alone does not identify a finer internal edge.
+
+An optional `transport_source` reports the constructor branch for this current
+read: `recorded_primary` or `validated_predecessor_alias`. It does not establish
+config equality, a live endpoint or Wait custody. A ready endpoint is followed
+by a fresh queue snapshot, including canonical binding validation. The observer
+uses Core's constructor rather than the generic maintenance probe's primary
+config comparison; an expected callback rewrite alone does not reject the alias
+route or authorize primary restoration.
+
+A clean unavailable endpoint can include `probe_reason: "endpoint_absent"` or
+`"endpoint_refused"`, from that same observation. Neither establishes process
+absence or closure. `binding_verification_failed` directly names a pure binding
+refusal after a completed constructor and successful final attribution/cleanup.
+Only that probe-stage fault retains its known `transport_source`; it does not
+identify which config coordinate changed. Its human summary says predecessor
+binding verification failed. The general outer `reason_code` is optional and
+can be absent for this binding-only failure; read the nested cause. Clean
+`probe_reason` stays absent on every error.
+Other operational faults and failed root/OP/subject attribution, cancellation,
+deadline or cleanup omit source and clean reason. Read both with the outer cause
+and `stop_and_report`; no value grants a Start, selection change, record repair
+or completion retry.
+
+`completed` is published only after exact-subject revalidation and client,
+lease and store cleanup. A safely attributed `maintenance_assessment` can
+report a canonical blocker, including failed or unknown evidence. Subject drift or cleanup faults
+invalidate that assessment. The existing full-control deadline bounds this
+composite read (85 seconds by default); each client command retains its own
+observation cap (5 seconds by default), and an earlier caller deadline wins.
+Cleanup remains owned through closure. Even `completed` / `observed` proves
+only this current prefix. It does not cover terminal-evidence preparation,
+normal Store filesystem-support probes, target reopening, recovery-binding
+writes, process capture, Wait custody, historical failure cause or provider
+readiness. The command keeps `stop_and_report`; it never authorizes completion
+or another mutation.
 
 A successfully acknowledged predecessor shutdown is retained separately from
 process closure. Reconciliation observes that same predecessor without sending

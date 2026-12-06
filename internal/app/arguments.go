@@ -21,80 +21,84 @@ import (
 
 // Arguments contains requested values only. Parsing grants no external authority.
 type Arguments struct {
-	Filesystem                FilesystemArguments
-	Models                    ScopedModelArguments
-	SettlementKind            string
-	SettlementPrepare         bool
-	SettlementConfirm         string
-	Gateway                   gatewaycommand.Arguments
-	Connector                 ConnectorArguments
-	LogStream                 string
-	LogCursor                 string
-	LogOffset                 int64
-	LogLimit                  int64
-	LogOffsetSet              bool
-	logOptionsSet             bool
-	RemoteScope               string
-	RemoteApply               bool
-	RemoteDryRun              bool
-	remoteScopeSet            bool
-	ResourceGuards            resourceadmission.GuardPolicy
-	Device                    string
-	RemoteRoot                string
-	RemoteCwd                 string
-	InputManifest             string
-	OutputManifest            string
-	OutputDirectory           string
-	RemoteExecutable          string
-	SSHConfig                 string
-	RemoteAfter               string
-	RemoteAction              string
-	Fingerprint               string
-	Stdio                     bool
-	remoteBinding             *task.RemoteBinding
-	remoteCancelID            string
-	MessageID                 string
-	RequestID                 string
-	Answers                   string
-	AnswersBytes              []byte
-	SuccessorTaskID           string
-	HelpPath                  []string
-	After                     uint64
-	Command                   string
-	SupervisorAction          string
-	SupervisorFromStartup     string
-	SupervisorRuntimeRestart  bool
-	SupervisorPrepareUpgrade  bool
-	SupervisorCompleteUpgrade string
-	SupervisorRefreshOwner    bool
-	SchedulerAction           string
-	Root                      string
-	PueueConfig               string
-	Runner                    string
-	TaskID                    string
-	Auto                      bool
-	Provider                  string
-	Brief                     string
-	BriefBytes                []byte
-	Cwd                       string
-	Config                    task.TaskConfig
-	ReviewTarget              string
-	ResumeTask                string
-	JSON                      bool
-	Watch                     time.Duration
-	WaitTaskIDs               []string
-	WaitAll                   bool
-	Isolation                 string
-	WorkspaceID               string
-	Base                      string
-	WorkspaceBudget           string
-	WorkspaceAction           string
-	WorkspaceOperationID      string
-	WorkspaceAfter            string
-	WorkspaceLimit            int
-	Discard                   bool
-	ExecArguments             []string
-	workspaceBinding          *task.WorkspaceBinding
+	TaskRead                     TaskReadArguments
+	NativeRead                   NativeReadArguments
+	NativeAccess                 NativeAccessArguments
+	Filesystem                   FilesystemArguments
+	Models                       ScopedModelArguments
+	SettlementKind               string
+	SettlementPrepare            bool
+	SettlementConfirm            string
+	Gateway                      gatewaycommand.Arguments
+	Connector                    ConnectorArguments
+	LogStream                    string
+	LogCursor                    string
+	LogOffset                    int64
+	LogLimit                     int64
+	LogOffsetSet                 bool
+	logOptionsSet                bool
+	RemoteScope                  string
+	RemoteApply                  bool
+	RemoteDryRun                 bool
+	remoteScopeSet               bool
+	ResourceGuards               resourceadmission.GuardPolicy
+	Device                       string
+	RemoteRoot                   string
+	RemoteCwd                    string
+	InputManifest                string
+	OutputManifest               string
+	OutputDirectory              string
+	RemoteExecutable             string
+	SSHConfig                    string
+	RemoteAfter                  string
+	RemoteAction                 string
+	Fingerprint                  string
+	Stdio                        bool
+	remoteBinding                *task.RemoteBinding
+	remoteCancelID               string
+	MessageID                    string
+	RequestID                    string
+	Answers                      string
+	AnswersBytes                 []byte
+	SuccessorTaskID              string
+	HelpPath                     []string
+	After                        uint64
+	Command                      string
+	SupervisorAction             string
+	SupervisorFromStartup        string
+	SupervisorRuntimeRestart     bool
+	SupervisorUpgradePredecessor string
+	SupervisorPrepareUpgrade     bool
+	SupervisorCompleteUpgrade    string
+	SupervisorRefreshOwner       bool
+	SchedulerAction              string
+	Root                         string
+	PueueConfig                  string
+	Runner                       string
+	TaskID                       string
+	Auto                         bool
+	Provider                     string
+	Brief                        string
+	BriefBytes                   []byte
+	Cwd                          string
+	Config                       task.TaskConfig
+	ReviewTarget                 string
+	ResumeTask                   string
+	JSON                         bool
+	Watch                        time.Duration
+	WaitTaskIDs                  []string
+	WaitAll                      bool
+	Isolation                    string
+	WorkspaceID                  string
+	Base                         string
+	WorkspaceBudget              string
+	WorkspaceAction              string
+	WorkspaceOperationID         string
+	WorkspaceAfter               string
+	WorkspaceLimit               int
+	Discard                      bool
+	ExecArguments                []string
+	workspaceBinding             *task.WorkspaceBinding
 
 	// Checkpoint values are requested only; creation targets reuse Cwd and
 	// WorkspaceID, and status reuses Watch.
@@ -146,12 +150,14 @@ type Arguments struct {
 	generatedTaskID string
 	// These flags are tracked separately from their values so an explicitly
 	// empty unsupported supervisor option is rejected too.
-	supervisorPueueConfigSet     bool
-	supervisorRunnerSet          bool
-	supervisorCompleteUpgradeSet bool
-	schedulerHostReadFD          int
-	schedulerHostWriteFD         int
-	schedulerResident            bool
+	supervisorPueueConfigSet        bool
+	supervisorRunnerSet             bool
+	supervisorCompleteUpgradeSet    bool
+	supervisorUpgradePredecessorSet bool
+	supervisorRuntimeRestartSet     bool
+	schedulerHostReadFD             int
+	schedulerHostWriteFD            int
+	schedulerResident               bool
 }
 
 func noteControlFlags(fs *flag.FlagSet, a *Arguments) {
@@ -165,20 +171,28 @@ func noteControlFlags(fs *flag.FlagSet, a *Arguments) {
 				a.logOptionsSet = true
 			}
 		case "supervisor":
-			switch selected.Name {
-			case "pueue-config":
-				a.supervisorPueueConfigSet = true
-			case "runner":
-				a.supervisorRunnerSet = true
-			case "complete-upgrade":
-				a.supervisorCompleteUpgradeSet = true
-			}
+			a.noteSupervisorControlFlag(selected.Name)
 		case "scheduler":
 			if selected.Name == "scheduler-host-read-fd" || selected.Name == "scheduler-host-write-fd" {
 				a.schedulerResident = true
 			}
 		}
 	})
+}
+
+func (a *Arguments) noteSupervisorControlFlag(name string) {
+	switch name {
+	case "pueue-config":
+		a.supervisorPueueConfigSet = true
+	case "runner":
+		a.supervisorRunnerSet = true
+	case "runtime-restart":
+		a.supervisorRuntimeRestartSet = true
+	case "upgrade-predecessor":
+		a.supervisorUpgradePredecessorSet = true
+	case "complete-upgrade":
+		a.supervisorCompleteUpgradeSet = true
+	}
 }
 
 func registerCommandFlags(fs *flag.FlagSet, a *Arguments, watch *string) {
@@ -239,6 +253,7 @@ func registerResidentCommandFlags(fs *flag.FlagSet, a *Arguments) bool {
 		case "restart":
 			fs.StringVar(&a.SupervisorFromStartup, "from-startup", "", "exact original startup token from status --runtime-restart")
 		case "status":
+			fs.StringVar(&a.SupervisorUpgradePredecessor, "upgrade-predecessor", "", "observe the exact upgrade predecessor without advancing its operation")
 			fs.BoolVar(&a.SupervisorRuntimeRestart, "runtime-restart", false, "observe dated daemon Wait custody for an explicit restart")
 		case "ensure-owner":
 			fs.BoolVar(&a.SupervisorPrepareUpgrade, "prepare-upgrade", false, "drain this root before installing an upgrade")
@@ -318,11 +333,10 @@ func (a *Arguments) validateSupervisor(positional []string) error {
 	if a.supervisorPueueConfigSet || a.supervisorRunnerSet {
 		return errors.New("supervisor does not accept --pueue-config or --runner")
 	}
-	if a.SupervisorAction == "restart" {
-		if _, err := infrastructure.ParseRuntimeRestartReference(a.SupervisorFromStartup); err != nil {
-			return errors.New("supervisor restart requires a canonical --from-startup token from status --runtime-restart")
-		}
+	if err := a.validateSupervisorSelection(); err != nil {
+		return err
 	}
+
 	if a.SupervisorPrepareUpgrade && a.SupervisorCompleteUpgrade != "" {
 		return errors.New("--prepare-upgrade and --complete-upgrade are mutually exclusive")
 	}
@@ -332,6 +346,23 @@ func (a *Arguments) validateSupervisor(positional []string) error {
 		}
 	}
 	return validateNoPositional("supervisor", positional)
+}
+
+func (a *Arguments) validateSupervisorSelection() error {
+	if a.supervisorUpgradePredecessorSet || a.SupervisorUpgradePredecessor != "" {
+		if a.SupervisorAction != "status" || a.SupervisorRuntimeRestart || a.supervisorRuntimeRestartSet {
+			return errors.New("--upgrade-predecessor requires supervisor status without --runtime-restart")
+		}
+		if _, err := infrastructure.ParseUpgradeOperationID(a.SupervisorUpgradePredecessor); err != nil {
+			return errors.New("--upgrade-predecessor requires a canonical upgrade operation ID")
+		}
+	}
+	if a.SupervisorAction == "restart" {
+		if _, err := infrastructure.ParseRuntimeRestartReference(a.SupervisorFromStartup); err != nil {
+			return errors.New("supervisor restart requires a canonical --from-startup token from status --runtime-restart")
+		}
+	}
+	return nil
 }
 
 func (a *Arguments) validateModels(positional []string) error {
@@ -361,15 +392,8 @@ func (a *Arguments) validatePreparationCommand(positional []string) error {
 }
 
 func (a *Arguments) validateTaskInteraction(positional []string, watch string) error {
-	if a.Command == "cancel" || a.Command == "status" || a.Command == "collect" {
-		if a.remoteCancelID != "" {
-			if err := task.ValidateTaskID(a.remoteCancelID); err != nil {
-				return err
-			}
-		}
-		if err := validateConnectorArguments(a, nil); err != nil {
-			return err
-		}
+	if err := a.validateInteractionConnectorGuards(); err != nil {
+		return err
 	}
 	if err := a.validateTaskCommand(positional, watch); err != nil {
 		return err
@@ -380,10 +404,27 @@ func (a *Arguments) validateTaskInteraction(positional []string, watch string) e
 	if a.Connector.IncludeExecutionAssurance && strings.HasPrefix(a.TaskID, "remote:") {
 		return errors.New("execution assurance diagnostic requires a local task ID")
 	}
+	if a.Connector.ObserveOnly && a.Connector.ExpectedRoot == "" {
+		return errors.New("observe-only status requires the complete immutable connector guards; use task-read status for a local task")
+	}
 	if err := a.validateInteractionArguments(); err != nil {
 		return err
 	}
 	return a.validateLogArguments()
+}
+
+func (a *Arguments) validateInteractionConnectorGuards() error {
+	if a.Command == "cancel" || a.Command == "status" || a.Command == "collect" || hasConnectorGuards(a.Connector) {
+		if a.remoteCancelID != "" {
+			if err := task.ValidateTaskID(a.remoteCancelID); err != nil {
+				return err
+			}
+		}
+		if err := validateConnectorArguments(a, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *Arguments) validateRecheck(positional []string) error {

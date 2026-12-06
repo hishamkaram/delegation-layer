@@ -5,9 +5,12 @@ to reach this device from an MCP client. Delegate remains the task execution,
 supervision and result owner. Gateway authenticates callers and routes requests;
 it does not replace Delegate's task engine.
 
-This guide describes Native 0.10.0 / Gateway 0.3.0, including explicit duration
-or `unlimited` execution budgets. Check the installed `delegate help gateway`
-before using these commands.
+Native 0.11.0 / Gateway 0.4.0 add unrestricted access defaults and Native read
+parity. The [release assessment](https://github.com/hishamkaram/delegation-layer-gateway/blob/main/docs/release-assessment.md)
+records validation and deployment limits; GitHub releases own publication status.
+Check installed capabilities and `delegate help gateway` before using the
+additive commands. Every new task still requires an explicit positive duration
+or `unlimited` execution budget.
 
 Install a compatible Delegate build on the device. The Gateway operator first
 deploys HTTPS and device connectivity, configures identity and owner policy, and
@@ -21,12 +24,20 @@ local directories; replace them with your own.
 delegate gateway connect https://gateway.example.com --name mac-home
 ```
 
-Connection records identity and routing only. It does not select or save a
-provider, model, effort, permission mode or execution budget. Those choices and
-their defaults belong to Native for each task. `connect` and `workspace` do not
-accept execution-policy flags. New preparations require an explicit positive
-budget duration or `unlimited`; other omitted choices retain Native defaults.
-Unlimited execution requires Native capability `execution-budget-v1`.
+Connection records identity, routing and the local filesystem/cwd access mode.
+It does not select or save a provider, model, effort, execution permission or
+budget. New profiles default to unrestricted account filesystem/cwd access;
+`--access-mode workspaces` selects an explicit restriction. Reconnect preserves
+saved policy. Adding a workspace shortcut does not change the mode.
+
+Native owns task options and versioned defaults. New Gateway preparations select
+Native's Gateway-v2 policy: omitted execution permission means `unrestricted`;
+explicit narrower permission remains exact. Ordinary local CLI defaults and
+saved task/continuation permissions stay unchanged. Unsupported full-access
+profiles refuse explicitly without a silent fallback. The current implemented
+full-access contract is Codex exec; permission bypass alone is not proof of an
+unsandboxed provider. `connect` and `workspace` set no execution ceiling.
+Budgets remain explicit; unlimited requires Native `execution-budget-v1`.
 
 Use `--name mac-home` to give the device a recognizable display name. Otherwise,
 the name defaults to the local hostname. The name can help an MCP client find
@@ -123,8 +134,9 @@ repeat login is part of this migration.
 If Native's private supervisor has not been initialized, the upgrade preserves
 startup on first dispatch; it does not start a daemon just to verify the
 installation. Existing partial or conflicting state is reported explicitly.
-Current-readiness maintenance is internal to this command and needs no extra
-CLI flag or registration step.
+Normal upgrade maintenance is internal to this command and needs no extra
+registration step. The explicit recovery option below reduces maintenance
+authority for a narrowly supported retained invocation.
 
 On macOS, accepted maintenance runs automatically in the same user's existing
 GUI session, including when invoked through SSH. Preview stays passive. The
@@ -134,6 +146,129 @@ managed service definition. A retained pending invocation preserves that PATH
 even after service removal; only an initial invocation without either source
 uses the invoking user's PATH. No other SSH environment or credentials are
 copied into the GUI session.
+
+To inspect retained GUI installation facts without accepting an upgrade:
+
+```sh
+delegate gateway upgrade --preview --observe-invocation --json
+```
+
+Preserve the same root and profile. Ordinary preview stays unchanged. The optional
+`upgrade.invocation_observation` reports a dated `observed` request, `absent`
+request, `not_applicable` host, or `unobserved` read with its failure. Only an
+observed request includes `retained.selected_executable`, `scope_matches`,
+`saved_source_matches` and `selected_executable_matches`. These compare the
+validated saved request with this caller's current selection. The retained path
+is requested installation response data; do not put it in diagnostics or logs.
+`observed` describes a retained request read, not a running GUI job or closure.
+The command reads no child progress, starts no service or Native command, and
+changes no invocation record.
+
+These facts do not identify a historical failed branch, prove readiness or
+authorize another accepted invocation. The existing upgrade owner evaluates all
+current constraints on a later explicitly chosen request. Do not select another
+binary or reset records merely to make a comparison pass.
+
+An actual `gateway_source_conflict` may include top-level `source_conflict.stage`
+and `source_conflict.cause`. Causes distinguish `scope_changed`,
+`selected_executable_changed`, `saved_source_changed`, `acceptance_changed` and
+`runtime_path_changed`; the stage identifies the comparison that refused this
+request. Values such as paths, root tokens and runtime PATH remain outside that
+error detail. Independent I/O, context or cleanup faults suppress a sole-comparison
+detail; preserve the whole failure and next action.
+Accepted GUI child results cannot contain a passive invocation observation.
+Non-null observation data in that transport is rejected as
+`gateway_upgrade_record_invalid` before presentation; absent/null legacy fields
+remain compatible.
+
+For `gateway_upgrade_uncertain`, inspect recorded GUI progress separately:
+
+```sh
+delegate gateway upgrade --preview --observe-progress --json
+```
+
+This mode adds `upgrade.invocation_observation.progress`. It returns the recorded
+request deadline, expected Native operation and no-new-operation constraint,
+validated result/proof presence, and attempted/claimed/joined/cleaned marker
+presence. Optional result data includes its actual exit code, recorded operation
+and pending flag, and recorded upgrade/verification facts. Native operation
+references pass Native's parser before presentation. The view omits raw child
+responses, failure text, tokens and environment.
+
+Interpret result phase and verification fields only when `has_upgrade_progress`
+is true. `phase_supported: false` omits an unrecognized phase value; it does not
+invent a replacement. Recorded verification flags describe the old reply,
+not fresh Native readiness. The facts are independently read and dated, not an
+atomic child-process snapshot. Missing result, elapsed deadline or marker presence
+does not prove a missing job, closure or retry eligibility. This read makes no
+launchd/alive-lease probe, performs no cleanup and changes no state.
+The view covers the active request's files, not unreferenced staging records.
+Further owner evidence may be needed for staging or live-lease branches.
+
+Use exactly one observation mode. `--observe-progress` and `--observe-invocation`
+are mutually exclusive and require preview without acceptance or a private child
+locator. The immutable mode continues to ignore mutable child progress. Corrupt,
+unreadable or contradictory progress reports a fault with facts suppressed.
+
+### Constrained retained-current recovery
+
+After inspecting and retaining the progress response, an explicitly authorized
+operator on macOS can request this narrower recovery when installed help supports it:
+
+```sh
+delegate gateway upgrade --accept-execution-policy-removal --resume-retained-current --json
+```
+
+Keep the original root and profile. The GUI record owner selects the retained
+executable and PATH under the profile lock; the caller supplies neither a target
+nor a Native operation. Default CLI selection stays unchanged. Initial entry
+requires an unconstrained validated exit-1 `supervisor_transition` result with no
+operation or pending state, empty supervisor fields, both verification flags false,
+matching scope/source, and attempted/claimed/joined/cleaned evidence without a
+contradictory no-start proof. Other unconstrained record classes refuse. Capture
+the passive response first: normal replacement publication retires the old seed.
+
+The new request carries `no_new_native_operation: true`. It skips Native Ensure,
+including ReadyCurrent, and freshly verifies the original target's root,
+contracts and current admission before SDK source CAS or service installation
+and start. This is a new constrained request, not replay of the earlier Ensure
+or proof that it had no effects. An independently completed Native operation
+cannot supply the missing GUI operation reference.
+
+The same explicit mode can observe or reconcile an already constrained retained
+request through the existing owner rules, preserving its no-new restriction and
+source guards after interruption or failure. It never grants ordinary maintenance
+authority. A concrete refusal ends that attempt; inspect the same profile before
+choosing another action. No automatic retry follows from this option.
+
+| Failure | Meaning |
+| --- | --- |
+| `gateway_upgrade_resume_unsupported` | Retained GUI recovery is supported only on macOS; no journal was evaluated. |
+| `gateway_upgrade_resume_absent` | No retained active invocation exists. |
+| `gateway_upgrade_resume_incomplete` | Valid retained evidence lacks the required result or markers. |
+| `gateway_upgrade_resume_not_eligible` | The valid retained state is outside the supported recovery classes. |
+| `gateway_upgrade_target_unavailable` | The selected executable could not be located or validated, including absent, inaccessible or nonexecutable files. |
+| `gateway_upgrade_target_changed` | The selected executable resolves to a different canonical path; no replacement is selected. |
+
+These pre-publication refusals exit 1 with `inspect_same_profile`. Corruption,
+source conflicts and independent I/O/context/cleanup faults keep their existing
+errors. The option requires acceptance and excludes preview, either observation
+mode and the private child locator. Service startup still does not establish
+connector connectivity, provider authentication or Cloud acceptance.
+
+Target lookup failures do not mean the private record is corrupt. Actual invalid
+records keep `gateway_upgrade_record_invalid`; independent faults keep their
+existing classification. Restore or inspect the original selected installation
+through its supported owner, without editing the record or choosing a fallback.
+
+Current Native reports `gateway_native_readiness_required` when a successful
+inspection finds a pending transition or required handoff that the no-new
+restriction cannot perform. It exits 1 with `inspect_same_profile`; inspect the
+original Native state rather than bypassing that restriction. Observation faults
+keep their existing classification. An older retained child can still emit the
+legacy `gateway_source_conflict` without a comparison detail. A current parent
+cannot reconstruct its erased reason: do not infer source drift, a pending
+operation or permission to replay maintenance from that reply.
 
 Read `upgrade.phase`, `failure`, `next_action` and the Native supervisor
 observation together. Missing prerequisites and pending handoffs block progress;
@@ -176,7 +311,7 @@ reports `root_cutover_required`, first stop older Delegate writers/frontends and
 drain their tasks. Then explicitly enable the feature on that same selected root:
 
 ```sh
-delegate context enable-connector --root /absolute/delegate/state --workspace-constrained --offline-cutover-confirmed --json
+delegate context enable-connector --root /absolute/delegate/state --device-path-enabled --offline-cutover-confirmed --json
 ```
 
 This is a one-way cutover: older strict Delegate versions refuse the upgraded
@@ -185,9 +320,49 @@ cannot prove their termination. Do not use this flag merely to dismiss an error.
 See the [connector cutover contract](connector-contract.md#context-and-explicit-cutover).
 Retry the original connection after completing the cutover.
 
-## Approve an existing workspace once
+## Choose account access or workspace restriction
 
-Approve an existing ancestor once, such as the parent holding several projects:
+Inspect or explicitly change this profile's filesystem/cwd routing:
+
+```sh
+delegate gateway access show --json
+delegate gateway access set unrestricted --json
+delegate gateway access set workspaces --json
+```
+
+Unrestricted permits account-readable paths and cwd selection without workspace
+registration. Native applies ordinary OS symlink rules, including absolute
+symlink targets, and preserves non-UTF-8 paths through byte-safe selectors.
+Requested hidden/binary/sensitive files have no content exclusions. OS denials
+remain explicit. This grants no rights beyond the current account and does not
+change Native's independent provider execution contract.
+
+Older profile schemas preserve their previous workspace/temp restriction,
+including profiles with zero workspace approvals. Migrate without widening, or
+explicitly adopt unrestricted:
+
+```sh
+delegate gateway access migrate --json
+delegate gateway access migrate --adopt-unrestricted --accept-execution-policy-removal --json
+```
+
+The historical acceptance flag is needed when obsolete execution policy is being
+removed. Profile migration uses the existing profile lease/durable owner and
+preserves identity, credentials, approvals, pins and history. It is separate
+from installation upgrade and from Native root activation. Existing roots still
+need the explicit cutover above before new device-context tasks; changing access
+never silently attests that old writers stopped.
+
+A mode change is checked before fresh launch and each unreleased response page.
+It cannot recall bytes already delivered. Historical tasks keep their frozen
+permissions/context and remain observable, collectable and cancellable under
+current task authority, even after their cwd disappears.
+
+## Optional workspace shortcuts and restrictions
+
+In workspace-restricted mode, approve an existing ancestor once, such as the
+parent holding several projects. In unrestricted mode these approvals remain
+optional shortcuts:
 
 ```sh
 delegate gateway workspace allow /absolute/work
@@ -250,6 +425,13 @@ Status reports dated local credentials and whether their identity is in use. It
 does not infer online connectivity or execution readiness from a certificate.
 Doctor checks the saved Native root identity and required feature locally. It
 does not probe a provider, repair a login, or claim provider authentication.
+A successful response with `identity_in_use: true` and `credential_state:
+"unknown"` deliberately withholds credential metadata. Device ID and generation
+can be absent; `0001-01-01T00:00:00Z` is an unset observation, not an expired
+certificate. The response does not identify the lease holder or prove connectivity.
+Root checks can still succeed independently. Preserve these unobserved facts
+rather than filling them from an earlier response or retrying an accepted upgrade
+to obtain them.
 Use the MCP client's device and capability tools to observe the actual Gateway
 connection, then explicitly select the intended device and project.
 
@@ -263,19 +445,24 @@ command success alone is not a provider readiness or task closure claim.
 
 ## Select the device and provider in your cloud client
 
-After connecting and approving a workspace, a prompt can name the device:
+After connecting, a prompt can name the device and an absolute directory:
 
-> On mac-home, browse the approved work scope, select team/service, and ask
-> Claude to summarize it read-only with a 60-second budget.
+> On mac-home, read /absolute/work/team/service, then ask Claude to summarize it
+> read-only with a 60-second budget.
+
+The explicit read-only choice in this example overrides the new unrestricted
+Gateway execution default.
 
 The client calls `list_devices`, finds one unambiguous name and uses its returned
-`device_id`. Workspace inventory supplies scopes; file tools take a scope ID and
-relative path. `get_capabilities` reports actual Native provider contracts;
+`device_id`. Unrestricted device selectors carry an absolute byte-safe path;
+workspace/temp selectors retain scope ID plus relative path. `get_capabilities`
+reports Native provider contracts and dated readiness;
 explicit `list_models` pages advisory model/effort facts and may perform Native
-inspection. It is not run implicitly by capability discovery. Explicit Native
-execution options are forwarded to task preparation; omissions retain Native
-defaults. No cloud-side model list or connector policy supplies execution
-permission.
+inspection. It is not run implicitly by capability discovery. Native resolves
+requested options under the saved request version; Gateway does not implement a
+second permission policy. Local tasks and the closed Native read inventory are
+available through separately authorized read tools. Read pages to EOF and heed
+indexing/observation completeness; a first page is not the whole result.
 
 Names are display metadata. Duplicate names or an offline device require an
 explicit device choice; do not guess or switch destinations. Connection and
@@ -290,6 +477,28 @@ provider issuing refresh grants and the actual cloud client using them. Device
 certificate lifetime and WSS/socket timeouts do not extend a cloud OAuth login.
 Follow the Gateway [cloud login guide](https://github.com/hishamkaram/delegation-layer-gateway/blob/main/docs/cloud-login.md);
 no tenant changes or seven-day acceptance are implied by these instructions.
+
+### Read control-capacity failures
+
+With the paired Gateway candidate, preserve the complete inner error:
+`component`, `stage`, `reason_code`, `retryable` and `next_action`, together with
+the retained request/operation IDs. Known reasons distinguish routing, transport
+and connector occupancy from a fixed response-size or temporary-storage failure.
+Follow the supplied action; waiting for a slot does not repair an oversized
+response. A failed status read does not fail the provider task.
+
+`last_observation` is dated context. Its age and stale flag do not become current
+facts when the read fails. The paired Gateway reports `capacity_unattributed`
+when an older peer omits the precise condition; a component may be absent.
+Older Gateways can retain `capacity_unavailable`. Preserve that missing
+attribution. Do not infer memory pressure,
+a particular pool or a retry delay from `resource_limit`, closing applications,
+or a later successful read. An outer client label such as `INVALID_ARGUMENT`
+does not identify the inner failure's owner.
+
+Use the [Gateway limits and error contract](https://github.com/hishamkaram/delegation-layer-gateway/blob/main/docs/contracts.md#limits-and-errors)
+for the reason and action meanings. Retry only the authorized same-identity
+operation; never replace an uncertain dispatch with a new task.
 
 ## Per-user service and disconnect
 

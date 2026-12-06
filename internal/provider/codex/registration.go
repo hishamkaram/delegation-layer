@@ -12,8 +12,9 @@ import (
 func Description() commonprovider.Description {
 	return commonprovider.Description{
 		ID:               Provider,
-		Interaction:      task.InteractionCapabilities{SupportedModes: []string{Mode, WorkspaceWriteMode}, Clarification: true, Steering: true},
-		SupportedModes:   []string{Mode, WorkspaceWriteMode},
+		Interaction:      task.InteractionCapabilities{SupportedModes: []string{Mode, WorkspaceWriteMode, UnrestrictedMode}, Clarification: true, Steering: true},
+		SupportedModes:   []string{Mode, WorkspaceWriteMode, UnrestrictedMode},
+		ByteCwd:          true,
 		SupportedOptions: []string{commonprovider.OptionInteractive, commonprovider.OptionContinuation, commonprovider.OptionEffort, commonprovider.OptionModel},
 		Continuation:     commonprovider.ContinuationNative,
 		ReadOnly:         commonprovider.ReadOnlyCapability{Supported: true, Mechanism: commonprovider.ReadOnlyNativeSandbox, Containment: commonprovider.ReadOnlyProviderOwned},
@@ -31,12 +32,12 @@ func Registration() commonprovider.Registration {
 		PrepareExisting:  PrepareExistingCandidate,
 		PrepareSuccessor: PrepareSuccessorCandidate,
 		Interpreters: []predicate.Interpreter{
-			NewInterpreter(Mode), NewInterpreter(WorkspaceWriteMode),
+			NewInterpreter(Mode), NewInterpreter(WorkspaceWriteMode), NewInterpreter(UnrestrictedMode),
 			newHistoricalV3Interpreter(Mode), newHistoricalV3Interpreter(WorkspaceWriteMode),
 			newHistoricalCurrentInterpreter(Mode), newHistoricalCurrentInterpreter(WorkspaceWriteMode),
 			newHistoricalRuntimeInterpreter(Mode), newHistoricalRuntimeInterpreter(WorkspaceWriteMode),
 			newLegacyInterpreter(),
-			newInteractionInterpreter(Mode), newInteractionInterpreter(WorkspaceWriteMode),
+			newInteractionInterpreter(Mode), newInteractionInterpreter(WorkspaceWriteMode), newInteractionInterpreter(UnrestrictedMode),
 			newStrictInteractionInterpreter(Mode), newStrictInteractionInterpreter(WorkspaceWriteMode),
 			newHistoricalInteractionInterpreter(Mode), newHistoricalInteractionInterpreter(WorkspaceWriteMode),
 		},
@@ -46,6 +47,7 @@ func Registration() commonprovider.Registration {
 // ReviewDescription returns Codex's explicit read-only review capability.
 func ReviewDescription() commonprovider.Description {
 	return commonprovider.Description{
+		ByteCwd:          true,
 		ID:               ReviewProvider,
 		SupportedModes:   []string{Mode},
 		SupportedOptions: []string{commonprovider.OptionEffort, commonprovider.OptionModel, commonprovider.OptionReviewTarget},

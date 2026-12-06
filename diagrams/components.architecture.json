@@ -2,13 +2,13 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Delegate — Local, remote and recurring tasks",
+    "title": "Delegate — Task authority and public reads",
     "locale": "en",
     "output": "diagrams/components.html",
     "quality_profile": "showcase",
     "repository": {
       "url": "git@github.com:hishamkaram/delegation-layer.git",
-      "revision": "1e4feaa2a002557c5703072f7a0b75ac4acdb867",
+      "revision": "e414c741a62f1c899ee2a49e5d5a0101372fffbc",
       "link_mode": "local-only"
     }
   },
@@ -16,8 +16,8 @@
     {
       "id": "lead",
       "type": "external",
-      "label": "Agent / manual CLI",
-      "sublabel": "ordinary commands omit --root",
+      "label": "Agent / user / Gateway",
+      "sublabel": "local, SSH or guarded Gateway",
       "pos": [
         40,
         300
@@ -32,14 +32,20 @@
           "line": 18,
           "end_line": 28,
           "label": "CLI entry"
+        },
+        {
+          "path": "internal/app/task_read.go",
+          "line": 48,
+          "end_line": 58,
+          "label": "Local read command family"
         }
       ]
     },
     {
       "id": "control",
       "type": "backend",
-      "label": "Execution-host lifecycle",
-      "sublabel": "local host or prepared destination",
+      "label": "Native task boundary",
+      "sublabel": "admission / control / read-only",
       "pos": [
         440,
         300
@@ -53,19 +59,19 @@
           "path": "internal/tasklifecycle/dispatch.go",
           "line": 17,
           "end_line": 67,
-          "label": "Team resolution and fresh admission"
+          "label": "Canonical task admission"
         },
         {
-          "path": "internal/scheduler/command/create.go",
-          "line": 13,
-          "end_line": 41,
-          "label": "Schedule definitions and uncertain writes"
+          "path": "internal/tasklifecycle/current_observation.go",
+          "line": 105,
+          "end_line": 153,
+          "label": "Current observation without mutation"
         },
         {
-          "path": "internal/app/infrastructurehost/host.go",
-          "line": 12,
-          "end_line": 39,
-          "label": "Captured preparation host dependencies"
+          "path": "internal/app/native_read.go",
+          "line": 107,
+          "end_line": 125,
+          "label": "Public catalog read owners"
         }
       ]
     },
@@ -121,20 +127,20 @@
         {
           "path": "internal/execution/run.go",
           "line": 88,
-          "end_line": 165,
-          "label": "Fresh preflight; closure before publication"
+          "end_line": 209,
+          "label": "Fresh preflight and provider-scope closure"
         },
         {
           "path": "internal/execution/run.go",
-          "line": 327,
-          "end_line": 373,
-          "label": "Provider Start, Wait and lifetime finish"
+          "line": 377,
+          "end_line": 445,
+          "label": "Provider Start, Wait and capture joins"
         },
         {
           "path": "internal/guardian/finalization.go",
-          "line": 168,
-          "end_line": 215,
-          "label": "Guardian closes scope and records termination"
+          "line": 69,
+          "end_line": 106,
+          "label": "Full closure requires exact worker Wait"
         }
       ],
       "tag": "wall budget · optional silence"
@@ -161,8 +167,8 @@
         },
         {
           "path": "internal/execution/run.go",
-          "line": 226,
-          "end_line": 250,
+          "line": 218,
+          "end_line": 253,
           "label": "Installed executable and selected cwd"
         }
       ]
@@ -206,7 +212,7 @@
       "id": "workspace",
       "type": "backend",
       "label": "Selected workspace",
-      "sublabel": "caller directory or Git checkout",
+      "sublabel": "Native canonical cwd or Git checkout",
       "pos": [
         1300,
         40
@@ -337,7 +343,7 @@
       "sublabel": "Members · Roles · execution defaults",
       "tag": "Team management owns catalog writes",
       "pos": [
-        860,
+        710,
         40
       ],
       "size": [
@@ -468,7 +474,7 @@
       "id": "request-task",
       "from": "lead",
       "to": "control",
-      "label": "local request",
+      "label": "requests / reads",
       "variant": "emphasis"
     },
     {
@@ -510,7 +516,7 @@
       "id": "task-record-access",
       "from": "control",
       "to": "task-records",
-      "label": "create / observe"
+      "label": "write / guarded read"
     },
     {
       "id": "optional-worktree",
@@ -646,7 +652,7 @@
       "dot": "emerald",
       "title": "One task path and result owner",
       "items": [
-        "Pueue queues worker starts, not calendar recurrence. The guardian owns the task lifetime; delegate-run performs fresh preflight, starts the selected provider and captures output. Receipt precedes enqueue; closure precedes sealing and publication.",
+        "Pueue queues worker starts, not calendar recurrence. The guardian owns the task lifetime; delegate-run performs fresh preflight, starts the selected provider and captures output. Receipt precedes enqueue. Provider output is joined and its scope closes before sealing/publication; full worker closure can follow publication.",
         "TaskDir evaluates sealed evidence and commits outcome.json. Status, logs and collect observe that task; collection can reconcile saved evidence without launching a provider turn (internal/tasklifecycle/collection.go:13–63).",
         "Enabled CPU/memory guards are on by default and can be disabled separately for one dispatch/continue. Confirmed enabled pressure refuses fresh work; unavailable metrics only warn. Overrides do not become nested or scheduled task policy (internal/tasklifecycle/resource_admission.go; internal/resourceadmission/assessment.go).",
         "Passive any/all wait reads canonical evidence without publication. Opt-in output silence shares the existing budget/guardian owner; native Wait disarms silence before capture joins (internal/app/wait.go; internal/execution/budget.go)."
@@ -659,6 +665,18 @@
         "Managed Git isolation adds a checkout and capture receipts. Capture stays independent of the provider task outcome and requires its helper lifetime to close.",
         "Workspace helpers reuse the supervised task path. The lead reviews the capture and explicitly releases the retained checkout. Provider installations, settings and accounts stay user/provider-owned.",
         "The workspace worker borrows the task scope for Git, baseline and verification. App keeps guardian custody and publication; installed executable selection and stop completion have separate owners (internal/workspaces/worker/runner.go:19–46; internal/tasklifecycle/stop/operation.go:18–103)."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Guarded public reads; Native execution defaults",
+      "items": [
+        "Current status is an explicit observation-only path. It reads canonical records and may probe the existing queue; it never repairs, enqueues, publishes or signals a process. Queue state, provider activity, accepted outcome and canonical closure remain separate (internal/tasklifecycle/current_observation.go:105–153).",
+        "Local task-read uses a selected root guard without inventing Gateway origin or mutation authority. Typed history/events/log/result pages retain exact cursors and byte ranges. History EOF is complete only when indexing is complete; result ranges verify the committed whole payload (internal/taskread/reader.go:28–86,167–188).",
+        "Native catalog reads wrap existing context, workspace, checkpoint, Team and scheduler owners. Providers, capabilities and models keep their existing public APIs. Checkpoint description does not recover pending work (internal/app/native_read.go:107–125; internal/workspaces/checkpoint_read.go).",
+        "Filesystem access mode and provider permission are independent. Fresh guarded gateway-v2 requests default omitted permission to unrestricted; Native validates provider support. Explicit modes, local/legacy defaults and saved task intent retain their contracts (internal/task/permission.go:29–65).",
+        "Native resolves the literal cwd before canonicalization, preserves byte paths and holds directory custody. Device path contexts require explicit persisted root activation; advertising compiled support never activates a root (internal/app/connector.go:630–648; internal/taskdir/device_context.go:13–24,45–73).",
+        "Native source snapshot; final SDK module linkage, full engineering, provider and platform acceptance remain separate gates. Diagram rendering establishes none of them."
       ]
     }
   ]

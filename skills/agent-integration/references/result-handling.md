@@ -18,7 +18,8 @@ save routing only, without execution-policy seeds or ceilings.
 
 The local filesystem envelope has `schema_version: 1`, `command: "filesystem"`
 and either `filesystem` or a typed `failure`. The observation has its own
-`schema_version`, `operation`, `observed_at`, and the matching result: `list`,
+`schema_version` (2 for the additive device scope, otherwise 1), `operation`,
+`observed_at`, and the matching result: `list`,
 `read`, `inspect` (also used by Git), or `scopes`. Preserve failure `code`, fixed
 `stage` and `retryable`; a timeout/cancel is not a changed-file observation or a
 claim that a provider task ended. Malformed, oversized or nonregular request
@@ -37,6 +38,8 @@ input exits `2`; operational/deadline failures exit `1`; success exits `0`.
 - Special entries are metadata, not readable regular files. `not_regular_file`,
   `outside_scope`, `permission_denied` and discovery errors stay explicit. Do
   not cross into another approved scope to bypass same-scope containment.
+  Explicit unrestricted device scope uses normal account OS path semantics;
+  restricted scopes retain their containment rules.
 - Git `candidate` and `partial` mean structural evidence only. Markers, linked
   files, bare layout and HEAD shape do not prove a validated repository. Native
   runs no arbitrary Git command or external metadata traversal for this tool.
@@ -55,16 +58,47 @@ Cloud `get_capabilities` is advisory and does not run a model probe. Explicit
 and `eof`; pagination completion differs from provider enumeration completeness.
 Neither a listed model nor successful discovery proves provider execution access.
 
+A failed catalog with `reason_code: native_command_failed` identifies an
+unsuccessful result from the provider's model-discovery command named by
+`source`. Preserve the outer Delegate exit separately. The public catalog does
+not establish the child's numeric exit, authentication failure or underlying
+cause. Report that limit instead of treating the empty catalog as model facts
+or silently changing provider/model.
+
 New cloud preparation uses a stable 32-character lowercase hex `request_id`
-and selection `{scope_id, relative_path}`. Preserve request/operation/task IDs
+and a typed device or restricted-scope selection from the
+[Gateway reference](gateway.md#device-access-and-native-reads). Preserve request/operation/task IDs
 across refresh, uncertainty or connection loss; resolve the same operation.
 Do not replace an uncertain task, switch devices, or synthesize project tokens.
-Native supports guarded successor IDs/fresh origins; Gateway
-`prepare_continuation` remains unfinished, so no cloud continuation parity is
-implied. Cloud usability for seven days depends on IdP/client refresh grants,
+Native supports guarded successor IDs/fresh origins; Gateway implements
+`prepare_continuation` in the candidate. Source support is not installed-provider
+or actual Cloud-client acceptance. Cloud usability for seven days depends on IdP/client refresh grants,
 not a device certificate or socket timeout. Follow the
 [cloud login guide](https://github.com/hishamkaram/delegation-layer-gateway/blob/main/docs/cloud-login.md);
 seven elapsed days of actual cloud-client behavior remain unverified.
+
+## Current Native reads
+
+New current observations separate admission, queue state, historical provider
+start/output, interaction, permission/effective configuration, continuation,
+stop requests, accepted outcome and canonical closure. Queue-running does not
+prove a live provider. A result can be accepted while cleanup remains unclosed.
+Send confirmation requires Native admission; repeat confirmation cannot create
+another send. Keep the same request/operation/task identity on uncertainty.
+
+Read `observed_at` and freshness. A failed refresh returns a typed control error
+with component/stage/reason, retry semantics and next action. An independently
+validated prior observation may appear inside that error with its own time and
+stale marker, only after current authorization. Never report it as fresh success.
+Known task failures are observation data. Revoked authority returns no snapshot;
+an unfamiliar fault stops for investigation rather than becoming generic pending.
+
+Follow all history `next_cursor` pages. `eof` means the page sequence ended;
+`complete` also requires Native's scan progress not to be incomplete. Events
+advance only over returned sequences. Logs distinguish `end_of_observed_file`
+from sealing. Follow file/log/result ranges to EOF under their cursor, descriptor
+and version checks. A 65,536-byte page is not the whole payload or a global size
+limit. Exact requested data is not filtered by filename or content.
 
 ## Task control response
 
@@ -128,6 +162,14 @@ A `stop_and_report` ends that attempt; it does not prohibit bounded
 commands or use a direct integration. Other independent requests may proceed.
 With an explicit task ID, absence can race another creator; never retry an
 uncertain ID or poll an unknown/uncreated task.
+
+The manual-migration exception above concerns ordinary logical migration. If
+same-root status reports `supervisor_control.upgrade`, preserve that exact
+installation operation and follow the [upgrade workflow](delegate-upgrade.md).
+Manual `supervisor migrate` does not complete that retained installation OP.
+A later status or diagnostic does not clear an earlier `stop_and_report` or
+authorize another admission attempt. Keep the exception's exact creation
+predicate and same-session continuation requirements for ordinary migration.
 
 `resource_admission` is optional: `status` is `clear`, `pressure`, or
 `unknown`, and `warnings` contain bounded `code`, optional `metric`,
@@ -332,6 +374,11 @@ recovery decisions above. Diagnosis changes neither the recorded verdict nor
 permission to retry. Honor an explicit cancellation; do not continue the work
 under the guise of diagnosis.
 
+For Gateway capacity errors, read the [Gateway capacity guidance](gateway.md#gateway-capacity-failures)
+before choosing a remedy or retry. Preserve inner owner/reason/action fields and
+dated context separately; the ordinary Native resource-pressure admission
+exception above retains its exact predicate and retry bound.
+
 1. Read the saved response, failure fields, diagnostics and any inspection
    classification first. When necessary, use public `logs` for the same created
    task and inspect only relevant available descriptors. Validate returned
@@ -355,6 +402,17 @@ under the guise of diagnosis.
    the worker's underlying cause can still be unknown.
    Ask for a real decision, not permission to perform the bounded diagnosis
    already authorized here.
+
+For supervisor upgrade failures, preserve optional
+`supervisor_control.client_failures` entries individually. Their phase, step
+and cause describe local client observations, including independent cleanup
+faults; they do not name a server-side cause. `outcome_unknown: true` means a
+mutation write was attempted without a validated reply. It proves neither
+acceptance nor no effects. Retain any validated owner report and exact OP
+separately. Do one justified passive same-root diagnostic read when it can
+discriminate the current blocker, then report that evidence; do not replay the
+failed mutation to discover its result. Older builds may expose only the coarse
+`observation_failed` reason, which cannot identify the missing internal edge.
 
 A `continuation_unavailable` refusal may include a fixed, path-free
 `failure.reason_code` naming its failed predecessor check, such as
