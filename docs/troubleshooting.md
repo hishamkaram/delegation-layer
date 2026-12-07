@@ -364,7 +364,14 @@ than guessing authentication from arbitrary text.
 
 On macOS, launchd/SSH processes can have different Keychain access from a GUI
 terminal. Successful terminal login does not prove unattended access or which
-account a provider fallback selected. Delegate does not copy/inject credentials,
+account a provider fallback selected. If `claude:print` reports
+`provider_authentication_failed` while file-credential providers succeed,
+check how the runtime was last started: a runtime started from an SSH shell,
+for example by an upgrade completed over SSH, runs every task in that SSH
+session, where the login Keychain can be unavailable. Logging in again in a GUI
+terminal does not change the running runtime's session. Follow
+[macOS login session](cli-reference.md#macos-login-session) to move it to the
+GUI session. Delegate does not copy/inject credentials,
 change Keychain access, or offer a token-login workaround. Establish the native
 provider login/access in the host's intended context; preserve task evidence if
 it remains unavailable. Authentication diagnostics do not identify an account,
