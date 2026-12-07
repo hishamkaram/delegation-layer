@@ -241,6 +241,12 @@ Keep its operation ID and completion argv. Update with the same installer
 (`brew upgrade hishamkaram/tap/delegation-layer` for Homebrew), then run the
 returned completion command from the new installation before restarting those
 producers. This also handles an installer that retains the same executable paths.
+On macOS, run these commands from the GUI login session, not a plain SSH shell:
+the runtime they start keeps that session, and providers that need the login
+Keychain can fail authentication in an SSH session. Verify actual task results
+through such a provider, for example `claude:print`, not only through one that
+uses file credentials. See
+[macOS login session](cli-reference.md#macos-login-session).
 Restart the harness and review changed hooks as required.
 
 For a saved Gateway profile, use the current installed build's supported

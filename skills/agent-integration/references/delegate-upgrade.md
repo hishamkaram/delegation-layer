@@ -24,6 +24,15 @@ Run the handoff from a persistent user context outside Delegate-owned task
 lifetime. Never dispatch a task to upgrade its own supervisor. If invoked from
 such a task, report the outside-context command for the user instead.
 
+On macOS, that context must be the user's GUI login session, not a plain SSH
+shell. The completion starts a runtime that keeps the session of its caller,
+and providers that need the login Keychain, such as `claude:print` when Claude
+Code stores its login there, can fail authentication in an SSH session.
+With a saved Gateway profile and an existing GUI login, `delegate gateway
+upgrade` can run over SSH; otherwise report the GUI-session commands and the
+GUI-login prerequisite for the user. See
+[macOS login session](https://github.com/hishamkaram/delegation-layer/blob/main/docs/cli-reference.md#macos-login-session).
+
 Identify the installed package before preparation or installer changes. For Homebrew,
 inspect `brew list --versions` and match the selected Delegate installation to
 its installed formula. Use that exact formula for `brew upgrade`; the executable
@@ -260,3 +269,9 @@ Report installation selection, supervisor completion/readiness, scheduler
 readiness and any actual scheduled occurrence separately. An installed binary
 or ready scheduler does not prove provider execution succeeded. Report exact
 OP, commands/results, unresolved blockers and any producer still stopped.
+
+On macOS, verify actual task results through each Keychain-dependent provider
+the user relies on, such as `claude:print`; a success through a file-credential
+provider does not test Keychain access. If authentication fails after an SSH completion, follow the
+linked GUI-session guidance. Do not refresh the owner or stop serving to move
+the runtime; neither changes the daemon's session.

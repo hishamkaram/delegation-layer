@@ -358,7 +358,9 @@ that targets this private Pueue endpoint and commands already in flight. The
 private admission fence does not exclude arbitrary Pueue writers.
 
 For a planned update, run this from a persistent user context outside a Delegate
-task **before** replacing the installation:
+task **before** replacing the installation. On macOS, run the preparation and
+completion from the GUI login session and verify Keychain-dependent providers
+afterwards; see [macOS login session](#macos-login-session):
 
 ```sh
 delegate supervisor ensure-owner --prepare-upgrade --json
@@ -583,6 +585,52 @@ installation. A Gateway profile pinned to a removed candidate executable needs
 an explicitly supported service reinstall; do not edit its credential or profile
 to hide that mismatch. Installation handoff does not rewrite task history,
 schedule definitions, provider configuration or native sessions.
+
+### macOS login session
+
+On macOS, provider tasks run in the security session in which their runtime's
+Pueue daemon was started. A runtime started from an SSH shell keeps that SSH
+session until it is replaced. The session follows the process that actually
+starts the runtime:
+
+- a direct CLI caller, such as `supervisor ensure-owner` (including upgrade
+  preparation and completion), `supervisor restart`, `supervisor migrate`, or the
+  first `dispatch`/`continue` when no runtime is running, uses its own session;
+- a `scheduler serve` host passes the session it was started in;
+- a Gateway connector admission uses the connector service's GUI session;
+- a nested invocation from another root's task uses that root's owner session.
+
+Authentication can fail when a provider needs the login Keychain and the
+runtime's session cannot read it, as in an SSH session. Claude Code stores its
+macOS login in the Keychain, but can use file credentials instead
+([Claude Code authentication](https://code.claude.com/docs/en/authentication#credential-management)).
+A success through a provider that uses file credentials, such as Codex with
+its `~/.codex/auth.json` login, does not test Keychain access.
+Delegate does not detect the session or move a running runtime automatically,
+copy credentials or change Keychain access; `gateway upgrade` launches its
+finite maintenance in the existing GUI session.
+
+On macOS, run runtime-starting supervisor maintenance, including upgrade
+preparation and completion, from a fresh shell in the user's GUI login session,
+such as a Terminal window at the Mac. A plain SSH shell is not a GUI session,
+and attaching to a tmux session does not change the session that tmux was
+started in. For a saved Gateway profile with an existing GUI login,
+`delegate gateway upgrade` can be run over SSH. After an upgrade or other
+runtime start, verify actual task results through each Keychain-dependent
+provider you rely on, for example `claude:print`.
+
+A running runtime does not change its session. `ensure-owner --refresh-owner`
+alone replaces only the serving owner and `stop-owner` only releases serving;
+the existing daemon keeps its session. To move the runtime for an authorized
+context change, follow
+[Execution context and logical migration](#execution-context-and-logical-migration)
+and [runtime restart](../skills/agent-integration/references/runtime-restart.md)
+from the GUI login session, preserving the original token and following
+`next_action`. Restart custody `unavailable` blocks this restart path; inspect
+the daemon's state and follow the existing recovery or retained handoff
+guidance from the GUI session. If a live daemon cannot be moved through a supported path, for
+example after an upgrade handoff left it with a predecessor owner, reboot, log
+in at the Mac and start the runtime from the GUI session.
 
 ### Root context repair
 
