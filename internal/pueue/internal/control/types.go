@@ -71,6 +71,19 @@ type DaemonWaitCustodyOwner interface {
 	RequireDaemonWaitCustody(ctx context.Context, root string, expected lifetime.ProcessRef) error
 }
 
+// DaemonWaitRestartCustodyOwner extends exact custody for restart (#215).
+// qualified=true means the daemon's Wait is stranded in serving-released live
+// predecessors: the caller must prove the daemon's identity through its
+// authenticated endpoint and, after the daemon closes, require historical
+// closure before any successor Start. It never transfers or adopts the Wait.
+// Historical closure returns an error tagged HistoricalDaemonWaitPending while
+// any same-boot predecessor remains live.
+type DaemonWaitRestartCustodyOwner interface {
+	DaemonWaitCustodyOwner
+	RequireRuntimeRestartCustody(ctx context.Context, root string, expected lifetime.ProcessRef) (qualified bool, err error)
+	RequireRuntimeRestartHistoricalClosure(ctx context.Context, root string) error
+}
+
 // DaemonWaitSettlementOwner supplies exhaustive root-scoped custody knowledge.
 // owned=true reports the actual matching Start/Wait, including a retired live
 // owner; closed is its real Wait completion. owned=false is allowed only after

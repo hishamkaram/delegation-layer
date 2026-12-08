@@ -46,7 +46,7 @@ func TestPreparationCausesClosedMask(t *testing.T) {
 			t.Fatalf("valid set refused: %v", err)
 		}
 	}
-	for _, causes := range []PreparationCauses{1 << 23, 1 << 31, ^PreparationCauses(0), all | 1<<31} {
+	for _, causes := range []PreparationCauses{1 << 24, 1 << 31, ^PreparationCauses(0), all | 1<<31} {
 		if err := causes.Validate(); !errors.Is(err, ErrIdentity) {
 			t.Fatalf("unknown mask accepted: %d: %v", causes, err)
 		}
@@ -63,6 +63,7 @@ func preparationReasonFixtures() []PreparationReason {
 		PreparationReasonRuntimeRestartPending, PreparationReasonSuccessorOwnerPending,
 		PreparationReasonSuccessorRetirementLimit, PreparationReasonSuccessorBirthUnknown,
 		PreparationReasonSuccessorNotReady, PreparationReasonSuccessorWaitCustodyUnknown,
+		PreparationReasonRuntimeRestartCustodyUnavailable, PreparationReasonHistoricalOwnerPending,
 	}
 }
 

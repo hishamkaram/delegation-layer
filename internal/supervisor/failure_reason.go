@@ -56,7 +56,8 @@ func runtimeRestartFailureReason(err error) string {
 	switch reason {
 	case string(infrastructure.PreparationReasonRuntimeRestartPending), string(infrastructure.PreparationReasonSuccessorOwnerPending),
 		string(infrastructure.PreparationReasonSuccessorRetirementLimit), string(infrastructure.PreparationReasonSuccessorBirthUnknown),
-		string(infrastructure.PreparationReasonSuccessorNotReady), string(infrastructure.PreparationReasonSuccessorWaitCustodyUnknown):
+		string(infrastructure.PreparationReasonSuccessorNotReady), string(infrastructure.PreparationReasonSuccessorWaitCustodyUnknown),
+		string(infrastructure.PreparationReasonRuntimeRestartCustodyUnavailable), string(infrastructure.PreparationReasonHistoricalOwnerPending):
 		return reason
 	default:
 		return ""

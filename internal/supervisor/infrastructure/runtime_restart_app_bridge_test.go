@@ -48,3 +48,30 @@ func TestRuntimeRestartApplicationClassifierControlsActualWireCondition(t *testi
 		t.Fatalf("runtime correction changed ordinary deadline classification: %+v err=%v", bare, err)
 	}
 }
+
+// Issue #215: a pure custody refusal before acceptance crosses the actual
+// server and strict wire as a typed refusal, not an opaque resident fault.
+// A joined observation fault keeps the hard fault and its independent marker.
+func TestRuntimeRestartCustodyRefusalCrossesActualWire(t *testing.T) {
+	const reason = infrastructure.PreparationReasonRuntimeRestartCustodyUnavailable
+	for _, fixture := range []struct {
+		name        string
+		cause       error
+		condition   infrastructure.PreparationCondition
+		independent bool
+	}{
+		{"pure refusal", infrastructure.ErrDaemonWaitCustody, infrastructure.PreparationRefused, false},
+		{"joined observation fault", errors.Join(infrastructure.ErrDaemonWaitCustody, errors.New("private observation fault")), infrastructure.PreparationFault, true},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			cause := &pueue.PrivateRuntimeRestartError{ReasonCode: string(reason), Err: fixture.cause}
+			outcome, err := infrastructure.RuntimeRestartRefusalWireForTest(t, cause, (infrastructurehost.Host{}).ClassifyPreparation)
+			if err != nil || outcome.Validate() != nil {
+				t.Fatalf("actual application/server wire failed: outcome=%+v err=%v", outcome, err)
+			}
+			if outcome.RuntimeRestart != (infrastructure.RuntimeRestartReport{}) || outcome.Condition != fixture.condition || outcome.Failure.Causes != infrastructure.PreparationCauseDaemonWaitCustody || outcome.Failure.Reason != reason || outcome.Failure.IndependentFault != fixture.independent {
+				t.Fatalf("custody refusal lost its typed wire projection: got=%+v want=%s", outcome, fixture.condition)
+			}
+		})
+	}
+}

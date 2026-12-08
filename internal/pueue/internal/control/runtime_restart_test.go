@@ -55,7 +55,7 @@ func acceptRuntimeRestartTest(t *testing.T, fixture generationGuardFixture, from
 	var accepted privateRuntimeRestartRecord
 	err := WithExistingBootstrapLockContext(t.Context(), fixture.root, func(ctx context.Context) error {
 		var err error
-		accepted, err = fixture.client.acceptPrivateRuntimeRestart(ctx, fixture.root, from, privateProcessIdentity{PID: 101, StartToken: "recorded-old"}, nil)
+		accepted, err = fixture.client.acceptPrivateRuntimeRestart(ctx, fixture.root, from, privateProcessIdentity{PID: 101, StartToken: "recorded-old"}, false, nil)
 		return err
 	})
 	if err != nil {
@@ -163,7 +163,7 @@ func TestRuntimeRestartAcceptanceRequiresLiveAuthority(t *testing.T) {
 				}
 			}
 			attempt := func(locked context.Context) error {
-				_, err := fixture.client.acceptPrivateRuntimeRestart(locked, fixture.root, from, privateProcessIdentity{PID: 101, StartToken: "recorded-old"}, nil)
+				_, err := fixture.client.acceptPrivateRuntimeRestart(locked, fixture.root, from, privateProcessIdentity{PID: 101, StartToken: "recorded-old"}, false, nil)
 				return err
 			}
 			var err error
@@ -189,7 +189,7 @@ func TestRuntimeRestartAcceptancePreservesCompetingTransitions(t *testing.T) {
 			installRuntimeRestartCompetingTransition(t, fixture, transition)
 			before := snapshotPrivateSuccessorTestState(t, fixture.root)
 			err := WithExistingBootstrapLockContext(t.Context(), fixture.root, func(ctx context.Context) error {
-				_, acceptanceErr := fixture.client.acceptPrivateRuntimeRestart(ctx, fixture.root, from, privateProcessIdentity{PID: 101, StartToken: "recorded-old"}, nil)
+				_, acceptanceErr := fixture.client.acceptPrivateRuntimeRestart(ctx, fixture.root, from, privateProcessIdentity{PID: 101, StartToken: "recorded-old"}, false, nil)
 				return acceptanceErr
 			})
 			var classified *PrivateRuntimeRestartError
@@ -252,7 +252,7 @@ func TestRuntimeRestartAcceptanceDistinguishesRetainedRecoveryAlias(t *testing.T
 			aliasBefore := readPrivateSupervisorFile(t, privateRecoveryRecordPath(fixture.root))
 			configBefore := readPrivateSupervisorFile(t, privateRecoveryConfigPath(fixture.root))
 			err := WithExistingBootstrapLockContext(t.Context(), fixture.root, func(ctx context.Context) error {
-				_, acceptanceErr := fixture.client.acceptPrivateRuntimeRestart(ctx, fixture.root, from, privateProcessIdentity{PID: 101, StartToken: "recorded-old"}, nil)
+				_, acceptanceErr := fixture.client.acceptPrivateRuntimeRestart(ctx, fixture.root, from, privateProcessIdentity{PID: 101, StartToken: "recorded-old"}, false, nil)
 				return acceptanceErr
 			})
 			assertRuntimeRestartAliasAcceptance(t, fixture, from, condition, err)

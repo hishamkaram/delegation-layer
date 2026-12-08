@@ -8,25 +8,27 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
-// ObservePrivateUpgradeAcceptedStartWithLock reads the canonical current or
-// exact upgrade and its unfinished accepted successor Start. The caller owns
-// retirement policy. An unfinished Start remains accepted when birth is unknown.
-// The actual bootstrap EX keeps these reads in one canonical transition scope.
-func ObservePrivateUpgradeAcceptedStartWithLock(ctx context.Context, root taskdir.RootPin, operation UpgradeOperationID) (observed PrivateUpgradeObservation, accepted bool, resultErr error) {
+// ObservePrivateUpgradeStartStageWithLock reads the canonical current or exact
+// upgrade and the stage of its successor Start. The caller owns retirement
+// policy: SuccessorStartAccepted is an unfinished Start, including unknown
+// birth; CompletionRecorded is a validated Start whose canonical cleanup tail
+// is still retained. A completed or absent upgrade reports no stage. The
+// actual bootstrap EX keeps these reads in one canonical transition scope.
+func ObservePrivateUpgradeStartStageWithLock(ctx context.Context, root taskdir.RootPin, operation UpgradeOperationID) (observed PrivateUpgradeObservation, stage PrivateUpgradeMigrationStage, resultErr error) {
 	if err := requireRuntimeRestartBootstrapEX(ctx, root.Root()); err != nil {
-		return observed, false, err
+		return observed, "", err
 	}
 	defer func() { resultErr = errors.Join(resultErr, checkPrivateUpgradeRoot(ctx, root)) }()
 	var found bool
 	observed, found, resultErr = ObservePrivateUpgrade(ctx, root, operation)
 	if resultErr != nil || observed.Completed {
-		return observed, false, resultErr
+		return observed, "", resultErr
 	}
 	if operation != "" && !found {
-		return observed, false, ErrPrivateUpgradeNotRetained
+		return observed, "", ErrPrivateUpgradeNotRetained
 	}
 	migration, err := observePrivateUpgradeMigrationWithLock(ctx, root, observed, found)
-	return observed, migration.stage == PrivateUpgradeMigrationSuccessorStartAccepted, err
+	return observed, migration.stage, err
 }
 
 type privateUpgradeMigrationObservation struct {

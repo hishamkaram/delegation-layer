@@ -385,7 +385,11 @@ Replace `OP` with the exact returned identity. A proactive operation needs this
 explicit completion even when the installer leaves the same paths/version in
 place. Completion creates a fresh daemon generation. An unrelated ordinary
 `ensure-owner` cannot authorize it. Repeating an already completed OP returns
-its retained completion without another daemon launch or repair. Completion
+its retained completion without another daemon launch or repair. Repeating it
+while completion is recorded but the drain is not yet cleared finishes that
+drain through the current resident; when the installed runner already matches,
+its `--refresh-owner` no longer releases the resident that started the new
+daemon, so restart custody stays direct. Completion
 history stays immutable; a historical replay alone is not evidence that the
 current generation is ready. Gateway's explicit upgrade separately requests
 current readiness from Native. Ordinary `ensure-owner` retains its existing
@@ -626,11 +630,15 @@ context change, follow
 [Execution context and logical migration](#execution-context-and-logical-migration)
 and [runtime restart](../skills/agent-integration/references/runtime-restart.md)
 from the GUI login session, preserving the original token and following
-`next_action`. Restart custody `unavailable` blocks this restart path; inspect
-the daemon's state and follow the existing recovery or retained handoff
-guidance from the GUI session. If a live daemon cannot be moved through a supported path, for
-example after an upgrade handoff left it with a predecessor owner, reboot, log
-in at the Mac and start the runtime from the GUI session.
+`next_action`. A daemon whose Wait was left with an earlier released resident,
+for example after `stop-owner`, an owner refresh or an upgrade handoff, still
+reports custody `available`; the restart waits for that earlier resident to
+exit after the old daemon closes and reports `historical_owner_pending` (exit
+`3`, repeat the same token) while it remains live. Custody `unavailable`, with
+`reason_code: "runtime_restart_custody_unavailable"`, blocks this restart path,
+for example when no daemon is running or none of this root's residents can
+account for it; inspect the daemon's state and follow the existing recovery or
+retained handoff guidance from the GUI session.
 
 ### Root context repair
 

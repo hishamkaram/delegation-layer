@@ -16,9 +16,17 @@ delegate supervisor status --runtime-restart --json
 Ordinary `supervisor status` is unchanged. The opt-in response places a dated
 `custody` observation (`available`, `unavailable` or `unknown`) and a canonical
 `from_startup` token in `supervisor_control.runtime_restart`. Available custody
-means this resident owns the exact daemon's original native Wait; it is not
-root-wide quiescence, permission to restart, or a provider authentication check.
-Legacy owners without this capability refuse before restart contact.
+means restart custody is proven: either this resident owns the exact daemon's
+original native Wait, or that Wait is still held by earlier residents of this
+root whose serving was released (for example by `stop-owner`, an owner refresh
+or an upgrade handoff) and the daemon's authenticated private endpoint proves it
+is the recorded process. Custody is never transferred or adopted. In the second
+case the restart, after the old daemon closes, also waits for every earlier
+same-boot resident to exit before a successor may start. Available custody is
+not root-wide quiescence, permission to restart, or a provider authentication
+check. Unavailable custody with no retained operation also reports
+`reason_code: "runtime_restart_custody_unavailable"`. Legacy owners without
+this capability refuse before restart contact.
 Runtime effects also require managed control-command ownership; an embedded
 in-process control owner cannot provide the required crash-surviving lease.
 
@@ -70,6 +78,8 @@ cleanup faults remain exit `1` with `stop_and_report`.
 | Reason | Meaning |
 | --- | --- |
 | `runtime_restart_pending` | A retained unfinished restart is fencing admission. |
+| `runtime_restart_custody_unavailable` | Restart custody of the running daemon could not be proven, so no restart was requested and state was preserved. A pure refusal reports exit `1`, `state: "unavailable"`, `stop_and_report`; if another fault is joined to it, the reason stays but `state` is not `unavailable` and the command still exits `1` with `stop_and_report`. Preflight with `state: "restart_preflight"` and exit `0` also reports this reason when a restart would be refused. |
+| `historical_owner_pending` | The old daemon closed, but an earlier released resident has not exited yet; repeat the same restart. |
 | `successor_owner_pending` | Closure of the recorded successor owner is not yet proven. |
 | `successor_birth_unknown` | The successor daemon birth is unknown; another Start is forbidden. |
 | `successor_wait_custody_unknown` | Exact daemon Wait custody could not be established. |
@@ -99,6 +109,11 @@ means retain the original operation token instead of starting another restart.
 Unknown Start/birth or an unretained stale token never permits replay or PID
 adoption. Only the retained operation is observable; there is no unlimited
 restart-history ledger. Preserve such refusals and the existing state.
+
+A restart accepted through released earlier residents records
+`historical_closure_required` in its retained receipt. Older strict readers
+refuse such a receipt, so they cannot resume it without that closure check;
+ordinary restarts omit the field.
 
 New runtime records/publications are not supported by older strict readers.
 Use a compatible installation for that state; no downgrade or state-file edit

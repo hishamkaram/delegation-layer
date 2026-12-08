@@ -203,27 +203,8 @@ func (s *ownerServer) failReply(reply *ownerReply, err error) {
 		s.connectionFault(err)
 		return
 	}
-	if reply.Report == (ManualMigrationReport{}) && s.host.ClassifyPreparation(err).runtimeRestartPending() {
-		reply.Code = ownerBusy
-		if reply.Startup != (StartupReference{}) {
-			reply.Code = ownerPending
-		}
-		return
-	}
-	if s.host.ClassifyPreparation(err).runtimeQuiescenceBusy() {
-		reply.Code = ownerBusy
-		if reply.RuntimeRestart != (RuntimeRestartReport{}) {
-			reply.Code = ownerPending
-		}
-		return
-	}
-	if reply.Report == (ManualMigrationReport{}) && task.AllErrorCauses(err, func(cause error) bool {
-		return errors.Is(cause, task.ErrLockBusy) || errors.Is(cause, ErrOwnerBusy)
-	}) {
-		reply.Code = ownerBusy
-		if reply.RuntimeRestart != (RuntimeRestartReport{}) {
-			reply.Code = ownerPending
-		}
+	if code, quiet := s.quietFailureCode(*reply, err); quiet {
+		reply.Code = code
 		return
 	}
 	s.connectionFault(err)
@@ -235,6 +216,35 @@ func (s *ownerServer) failReply(reply *ownerReply, err error) {
 	case errors.Is(err, context.DeadlineExceeded):
 		reply.Code = ownerTimeout
 	}
+}
+
+// quietFailureCode selects failures that leave the resident serving: pending
+// or busy work, and a restart custody refusal before any acceptance, which
+// changed nothing. Every other failure is a resident connection fault.
+func (s *ownerServer) quietFailureCode(reply ownerReply, err error) (ownerReplyCode, bool) {
+	manual := reply.Report == (ManualMigrationReport{})
+	accepted := reply.RuntimeRestart != (RuntimeRestartReport{})
+	failure := s.host.ClassifyPreparation(err)
+	switch {
+	case manual && failure.runtimeRestartPending():
+		return busyOrPending(reply.Startup != (StartupReference{})), true
+	case manual && !accepted && failure.runtimeRestartCustodyRefused():
+		return ownerRefused, true
+	case failure.runtimeQuiescenceBusy():
+		return busyOrPending(accepted), true
+	case manual && task.AllErrorCauses(err, func(cause error) bool {
+		return errors.Is(cause, task.ErrLockBusy) || errors.Is(cause, ErrOwnerBusy)
+	}):
+		return busyOrPending(accepted), true
+	}
+	return ownerFault, false
+}
+
+func busyOrPending(pending bool) ownerReplyCode {
+	if pending {
+		return ownerPending
+	}
+	return ownerBusy
 }
 
 // Serialize deadline extension with closing so an incomplete connection cannot

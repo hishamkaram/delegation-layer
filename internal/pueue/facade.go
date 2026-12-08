@@ -83,6 +83,7 @@ type (
 	UpgradePhase                     = control.UpgradePhase
 	PrivateUpgradeObservation        = control.PrivateUpgradeObservation
 	PrivateUpgradeError              = control.PrivateUpgradeError
+	PrivateUpgradeMigrationStage     = control.PrivateUpgradeMigrationStage
 )
 
 const (
@@ -92,6 +93,9 @@ const (
 	UpgradeAwaitingInstallation = control.UpgradeAwaitingInstallation
 	UpgradeAuthorized           = control.UpgradeAuthorized
 	UpgradeMigrating            = control.UpgradeMigrating
+
+	PrivateUpgradeMigrationSuccessorStartAccepted = control.PrivateUpgradeMigrationSuccessorStartAccepted
+	PrivateUpgradeMigrationCompletionRecorded     = control.PrivateUpgradeMigrationCompletionRecorded
 )
 
 var (
@@ -136,8 +140,8 @@ func PrivateSupervisorDirectoryAbsent(ctx context.Context, root taskdir.RootPin)
 	return control.PrivateSupervisorDirectoryAbsent(ctx, root)
 }
 
-func ObservePrivateUpgradeAcceptedStartWithLock(ctx context.Context, root taskdir.RootPin, op UpgradeOperationID) (PrivateUpgradeObservation, bool, error) {
-	return control.ObservePrivateUpgradeAcceptedStartWithLock(ctx, root, op)
+func ObservePrivateUpgradeStartStageWithLock(ctx context.Context, root taskdir.RootPin, op UpgradeOperationID) (PrivateUpgradeObservation, PrivateUpgradeMigrationStage, error) {
+	return control.ObservePrivateUpgradeStartStageWithLock(ctx, root, op)
 }
 
 func BeginPrivateUpgradeWithLock(ctx context.Context, root taskdir.RootPin, mode UpgradeMode, options Options) (PrivateUpgradeObservation, error) {
@@ -654,20 +658,21 @@ var (
 )
 
 type (
-	PrivateGenerationGuard      = control.PrivateGenerationGuard
-	DaemonStartGuard            = control.DaemonStartGuard
-	DaemonWaitOwner             = control.DaemonWaitOwner
-	DaemonWaitQuiescenceOwner   = control.DaemonWaitQuiescenceOwner
-	DaemonWaitBirthOwner        = control.DaemonWaitBirthOwner
-	DaemonWaitCustodyOwner      = control.DaemonWaitCustodyOwner
-	DaemonWaitSettlementOwner   = control.DaemonWaitSettlementOwner
-	Options                     = control.Options
-	PrivateQueueCleanupPlan     = control.PrivateQueueCleanupPlan
-	PrivateTerminalCustodyScope = control.PrivateTerminalCustodyScope
-	CommandEvent                = control.CommandEvent
-	Identity                    = control.Identity
-	Launch                      = control.Launch
-	State                       = control.State
+	PrivateGenerationGuard        = control.PrivateGenerationGuard
+	DaemonStartGuard              = control.DaemonStartGuard
+	DaemonWaitOwner               = control.DaemonWaitOwner
+	DaemonWaitQuiescenceOwner     = control.DaemonWaitQuiescenceOwner
+	DaemonWaitBirthOwner          = control.DaemonWaitBirthOwner
+	DaemonWaitCustodyOwner        = control.DaemonWaitCustodyOwner
+	DaemonWaitRestartCustodyOwner = control.DaemonWaitRestartCustodyOwner
+	DaemonWaitSettlementOwner     = control.DaemonWaitSettlementOwner
+	Options                       = control.Options
+	PrivateQueueCleanupPlan       = control.PrivateQueueCleanupPlan
+	PrivateTerminalCustodyScope   = control.PrivateTerminalCustodyScope
+	CommandEvent                  = control.CommandEvent
+	Identity                      = control.Identity
+	Launch                        = control.Launch
+	State                         = control.State
 )
 
 const (

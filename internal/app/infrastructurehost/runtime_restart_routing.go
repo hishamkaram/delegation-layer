@@ -165,11 +165,43 @@ func (r runtimeRestartRoute) begin(ctx context.Context, missing error) (infrastr
 	if err != nil || owner != r.from.Startup {
 		return infrastructure.PreparationOutcome{}, errors.Join(infrastructure.ErrOwnerRequest, err)
 	}
+	if err = r.requireRestartCustody(ctx, owner); err != nil {
+		return infrastructure.PreparationOutcome{}, err
+	}
 	outcome, err := r.contact(ctx, owner)
 	if err != nil || outcome.RuntimeRestart.Phase != infrastructure.RuntimeRestartDaemonClosed {
 		return outcome, err
 	}
 	return r.replaceOriginal(ctx, outcome)
+}
+
+// requireRestartCustody refuses a fresh restart before staging or mutating
+// contact when the serving resident reports custody unavailable, including an
+// absent daemon or a resident without released-predecessor qualification. The
+// resident's own capture remains authoritative for races; retained restarts
+// never pass through this gate.
+func (r runtimeRestartRoute) requireRestartCustody(ctx context.Context, owner infrastructure.StartupReference) error {
+	observed, err := infrastructure.ReadRuntimeRestartPreflight(ctx, r.resources.reader, owner)
+	if err != nil {
+		return err
+	}
+	return restartCustodyDecision(observed, r.from)
+}
+
+// restartCustodyDecision turns one preflight observation into the fresh
+// restart decision. Only a clean unavailable observation of the exact startup
+// is the typed refusal; an invalid or foreign observation is a fault.
+func restartCustodyDecision(observed infrastructure.RuntimeRestartPreflight, from infrastructure.RuntimeRestartReference) error {
+	if err := observed.Validate(); err != nil {
+		return err
+	}
+	if observed.From != from {
+		return infrastructure.ErrIdentity
+	}
+	if observed.Custody == infrastructure.RuntimeRestartCustodyUnavailable {
+		return &pueue.PrivateRuntimeRestartError{ReasonCode: string(infrastructure.PreparationReasonRuntimeRestartCustodyUnavailable), Err: infrastructure.ErrDaemonWaitCustody}
+	}
+	return nil
 }
 
 func (r runtimeRestartRoute) resumeOriginal(ctx context.Context, outcome infrastructure.PreparationOutcome) (infrastructure.PreparationOutcome, error) {

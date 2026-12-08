@@ -11,9 +11,24 @@ import (
 // production authority and launch APIs are unchanged.
 func RuntimeRestartWireForTest(t *testing.T, cause error, classify func(error) PreparationFailure) (PreparationOutcome, error) {
 	t.Helper()
+	return runtimeRestartWireForTest(t, cause, classify, true)
+}
+
+// RuntimeRestartRefusalWireForTest models a host failure before any restart
+// was accepted: the host returns no report, as a custody refusal does.
+func RuntimeRestartRefusalWireForTest(t *testing.T, cause error, classify func(error) PreparationFailure) (PreparationOutcome, error) {
+	t.Helper()
+	return runtimeRestartWireForTest(t, cause, classify, false)
+}
+
+func runtimeRestartWireForTest(t *testing.T, cause error, classify func(error) PreparationFailure, accepted bool) (PreparationOutcome, error) {
+	t.Helper()
 	f := newOwnerServerFixtureWithSelection(t, &ownerServerTestHost{
 		classify: classify,
 		restart: func(_ context.Context, operation Operation, _ LaunchContext, from StartupReference, _ ResidentGuards, _ DaemonWaitOwner) (Disposition, RuntimeRestartReport, error) {
+			if !accepted {
+				return Disposition{}, RuntimeRestartReport{}, cause
+			}
 			current, err := ReferenceStartup(operation.Intent())
 			if err != nil {
 				return Disposition{}, RuntimeRestartReport{}, err

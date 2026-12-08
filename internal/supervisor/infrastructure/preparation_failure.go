@@ -29,6 +29,7 @@ const (
 	PreparationCauseEvidenceFault
 	PreparationCauseRuntimeRestartPending
 	PreparationCauseRuntimeQuiescenceBusy
+	PreparationCauseDaemonWaitCustody
 )
 
 const preparationKnownCauses = PreparationCausePrivateMigrationRequired |
@@ -39,7 +40,8 @@ const preparationKnownCauses = PreparationCausePrivateMigrationRequired |
 	PreparationCauseConfiguration | PreparationCauseUnknown | PreparationCauseInFlight |
 	PreparationCauseStatusOperational | PreparationCauseControlLimit | PreparationCauseLockBusy |
 	PreparationCauseDeadline | PreparationCauseCanceled | PreparationCauseInfrastructureIdentity |
-	PreparationCauseTaskIdentity | PreparationCauseEvidenceFault | PreparationCauseRuntimeRestartPending | PreparationCauseRuntimeQuiescenceBusy
+	PreparationCauseTaskIdentity | PreparationCauseEvidenceFault | PreparationCauseRuntimeRestartPending | PreparationCauseRuntimeQuiescenceBusy |
+	PreparationCauseDaemonWaitCustody
 
 func (c PreparationCauses) Validate() error {
 	if c & ^preparationKnownCauses != 0 {
@@ -68,6 +70,12 @@ const (
 	PreparationReasonSuccessorBirthUnknown        PreparationReason = "successor_birth_unknown"
 	PreparationReasonSuccessorNotReady            PreparationReason = "successor_not_ready"
 	PreparationReasonSuccessorWaitCustodyUnknown  PreparationReason = "successor_wait_custody_unknown"
+	// The serving resident cannot prove restart custody of the running daemon.
+	// It is a refusal before any restart is accepted, never a pending phase.
+	PreparationReasonRuntimeRestartCustodyUnavailable PreparationReason = "runtime_restart_custody_unavailable"
+	// An accepted restart whose daemon closed waits for released predecessor
+	// residents to exit before any successor Start; retry the same operation.
+	PreparationReasonHistoricalOwnerPending PreparationReason = "historical_owner_pending"
 )
 
 func (r PreparationReason) Validate() error {
@@ -79,7 +87,8 @@ func (r PreparationReason) Validate() error {
 		PreparationReasonEndpointRefusedLive, PreparationReasonHistoricalTargetNotReady,
 		PreparationReasonRuntimeRestartPending, PreparationReasonSuccessorOwnerPending,
 		PreparationReasonSuccessorRetirementLimit, PreparationReasonSuccessorBirthUnknown,
-		PreparationReasonSuccessorNotReady, PreparationReasonSuccessorWaitCustodyUnknown:
+		PreparationReasonSuccessorNotReady, PreparationReasonSuccessorWaitCustodyUnknown,
+		PreparationReasonRuntimeRestartCustodyUnavailable, PreparationReasonHistoricalOwnerPending:
 		return nil
 	default:
 		return ErrIdentity
@@ -111,6 +120,13 @@ func (f PreparationFailure) Validate() error {
 func (f PreparationFailure) runtimeRestartPending() bool {
 	const allowed = PreparationCauseRuntimeRestartPending | PreparationCauseDeadline | PreparationCauseCanceled | PreparationCauseInFlight
 	return f.Validate() == nil && !f.IndependentFault && f.Causes&PreparationCauseRuntimeRestartPending != 0 && f.Causes & ^allowed == 0
+}
+
+// runtimeRestartCustodyRefused is a pure custody refusal: no restart was
+// accepted and no other leaf, cleanup or opaque fault accompanies it.
+func (f PreparationFailure) runtimeRestartCustodyRefused() bool {
+	return f.Validate() == nil && f.Causes == PreparationCauseDaemonWaitCustody && !f.IndependentFault &&
+		f.Reason == PreparationReasonRuntimeRestartCustodyUnavailable
 }
 
 func (f PreparationFailure) runtimeQuiescenceBusy() bool {
