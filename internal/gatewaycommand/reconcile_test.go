@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hishamkaram/delegation-layer-gateway/deviceclient"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
@@ -115,10 +116,21 @@ func runReconciliation(t *testing.T, root string, a Arguments, deps Dependencies
 func preparedReconciliation(t *testing.T, root string, deps Dependencies) Response {
 	t.Helper()
 	prepared, code := runReconciliation(t, root, Arguments{Action: "repair-context"}, deps)
-	if code != 0 || prepared.RootContext == nil || prepared.RootContext.Origin.Device == prepared.RootContext.Accepted.Device || prepared.NextAction != "confirm_root_context_reconciliation" {
+	if code != 0 || prepared.RootContext == nil || prepared.RootContext.Origin.Device == prepared.RootContext.Accepted.Device || prepared.RootContext.AlreadyReconciled || prepared.NextAction != "confirm_root_context_reconciliation" {
 		t.Fatalf("prepare: exit%d %+v", code, prepared)
 	}
 	return prepared
+}
+
+// A committed binding needs doctor, never another confirmation
+// (docs/cli-reference.md, root context repair).
+func committedReconciliation(t *testing.T, root string, deps Dependencies) Response {
+	t.Helper()
+	repeated, code := runReconciliation(t, root, Arguments{Action: "repair-context"}, deps)
+	if code != 0 || repeated.RootContext == nil || !repeated.RootContext.AlreadyReconciled || repeated.NextAction != "run_gateway_doctor" {
+		t.Fatalf("prepare after commit: exit%d %+v", code, repeated)
+	}
+	return repeated
 }
 
 func TestGatewayRootContextPrepareIsPassive(t *testing.T) {
@@ -191,8 +203,8 @@ func TestGatewayRootContextBindingOwnsOriginAfterRepair(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "infrastructure", "intent-00000000000000000001.json"), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	repeated := preparedReconciliation(t, root, deps)
-	if repeated.RootContext.Origin != prepared.RootContext.Origin || !repeated.RootContext.AlreadyReconciled {
+	repeated := committedReconciliation(t, root, deps)
+	if repeated.RootContext.Origin != prepared.RootContext.Origin {
 		t.Fatalf("binding lost original preimage: %+v", repeated.RootContext)
 	}
 }
@@ -233,8 +245,46 @@ func TestGatewayRootContextRuntimeErrorsRetainWholeCause(t *testing.T) {
 		}
 		failure, next, code := publicError(classified)
 		if code != test.code || failure != test.failure || next != test.next {
-			t.Fatalf("runtime error: code%d failure%s next%s", code, failure, next)
+			t.Fatalf("runtime error %v: code%d failure%s next%s", test.cause, code, failure, next)
 		}
+	}
+}
+
+// Regression (#212): a quiescence scan that saw clean busy work and then
+// ended was reported as unreadable evidence. Like the supervisor owner, only
+// the observation's own ended context makes it an interruption.
+func TestGatewayRootContextRuntimeBusyThenInterrupted(t *testing.T) {
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	busy := &supervisor.RuntimeMaintenanceError{Kind: "task", ID: "busy", Cause: supervisor.ErrRuntimeQuiescenceBusy}
+	closeFault := errors.New("fixture client close fault")
+	for _, test := range []struct {
+		name          string
+		ctx           context.Context
+		cause         error
+		closeErr      error
+		code          int
+		failure, next string
+	}{
+		{"canceled after busy", ended, errors.Join(context.Canceled, busy), nil, 1, "gateway_operation_interrupted", "inspect_same_profile"},
+		{"deadline after busy", ended, errors.Join(context.DeadlineExceeded, supervisor.ErrRuntimeQuiescenceBusy), nil, 1, "gateway_operation_interrupted", "inspect_same_profile"},
+		{"internal deadline while observing", t.Context(), errors.Join(context.DeadlineExceeded, busy), nil, 1, "root_context_evidence_unreadable", "stop_and_report"},
+		{"joined fault", ended, errors.Join(context.Canceled, busy, os.ErrPermission), nil, 1, "root_context_evidence_unreadable", "stop_and_report"},
+		{"cleanup fault", ended, &reconciliationCleanupError{cause: errors.Join(context.Canceled, busy)}, nil, 1, "root_context_evidence_unreadable", "stop_and_report"},
+		{"store close fault after interruption", ended, errors.Join(context.Canceled, busy), closeFault, 1, "root_context_evidence_unreadable", "stop_and_report"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			observed := rootContextRuntimeObservationError(test.ctx, test.cause)
+			// confirmContext classifies the gate result again with store.Close.
+			classified := rootContextNativeError(errors.Join(observed, test.closeErr))
+			if !errors.Is(classified, test.cause) {
+				t.Fatal("runtime classification lost its cause")
+			}
+			failure, next, code := publicError(classified)
+			if code != test.code || failure != test.failure || next != test.next {
+				t.Fatalf("%v: code%d failure%s next%s", classified, code, failure, next)
+			}
+		})
 	}
 }
 
@@ -410,5 +460,91 @@ func TestGatewayRootContextCancelledConfirmIsInterruption(t *testing.T) {
 	after, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("cancelled confirmation changed root record: %v", err)
+	}
+}
+
+func reconciliationStore(t *testing.T, root string, deps Dependencies) *taskdir.Store {
+	t.Helper()
+	store, err := taskdir.OpenExistingStoreMetadataContext(t.Context(), root, deps.Predicates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	return store
+}
+
+func assertPublicFailure(t *testing.T, err error, failure, next string, code int) {
+	t.Helper()
+	gotFailure, gotNext, gotCode := publicError(rootContextNativeError(err))
+	if gotFailure != failure || gotNext != next || gotCode != code {
+		t.Fatalf("%v projected %s/%s/exit%d, want %s/%s/exit%d", err, gotFailure, gotNext, gotCode, failure, next, code)
+	}
+}
+
+// Regression (#212): an ended runtime-gate pin check was joined with an
+// identity mismatch and reported as unreadable evidence.
+func TestGatewayRootContextGatePinKeepsInterruption(t *testing.T) {
+	root, _, deps := reconciliationFixture(t)
+	store := reconciliationStore(t, root, deps)
+	pin, err := store.PinRootContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := rootContextRuntimeGate{store: store}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, expire := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer expire()
+	for _, ended := range []context.Context{canceled, expired} {
+		err = gate.requirePin(ended, pin)
+		if !publicInterruption(err) {
+			t.Fatalf("ended gate pin = %v, want pure interruption", err)
+		}
+		assertPublicFailure(t, err, "gateway_operation_interrupted", "inspect_same_profile", 1)
+	}
+	err = gate.requirePin(t.Context(), taskdir.RootPin{})
+	if !errors.Is(err, task.ErrIdentityMismatch) {
+		t.Fatalf("changed pin lost identity mismatch: %v", err)
+	}
+	assertPublicFailure(t, err, "native_context_changed", "stop_and_report", 1)
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertPublicFailure(t, gate.requirePin(t.Context(), pin), "root_context_evidence_unreadable", "stop_and_report", 1)
+}
+
+// postCommitCancelGate ends the caller's context after the commit callback
+// returns, then runs the production closing pin check.
+type postCommitCancelGate struct {
+	runtime rootContextRuntimeGate
+	cancel  context.CancelFunc
+}
+
+func (g postCommitCancelGate) WithQuiescentRoot(ctx context.Context, expected taskdir.RootPin, apply func(context.Context) error) error {
+	if err := apply(ctx); err != nil {
+		return err
+	}
+	g.cancel()
+	return g.runtime.requirePin(ctx, expected)
+}
+
+// Regression (#212): an interruption after the binding committed reported
+// unreadable evidence. It must report the interruption, and passive prepare
+// must then show the committed binding instead of asking for confirmation.
+func TestGatewayRootContextPostCommitInterruptionIsRecoverable(t *testing.T) {
+	root, client, deps := reconciliationFixture(t)
+	prepared := preparedReconciliation(t, root, deps)
+	store := reconciliationStore(t, root, deps)
+	ctx, cancel := context.WithCancel(boundedTestContext(t))
+	defer cancel()
+	gate := postCommitCancelGate{runtime: rootContextRuntimeGate{store: store}, cancel: cancel}
+	_, err := store.ConfirmRootContextReconciliation(ctx, client.local.DelegateRootContext, prepared.RootContext.Origin, prepared.RootContext.Challenge, true, gate)
+	assertPublicFailure(t, errors.Join(err, store.Close()), "gateway_operation_interrupted", "inspect_same_profile", 1)
+	if again := committedReconciliation(t, root, deps); again.RootContext.Challenge != prepared.RootContext.Challenge {
+		t.Fatalf("passive prepare after interrupted commit changed challenge: %+v", again.RootContext)
 	}
 }

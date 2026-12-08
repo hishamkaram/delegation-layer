@@ -335,3 +335,35 @@ func TestRootContextConfirmationRefusesStaleChallengeAndRequiresGate(t *testing.
 		t.Fatalf("confirmation bypassed real maintenance SH: %v", err)
 	}
 }
+
+// Regression (#212): an observation that ended while reading a canonical task
+// request was wrapped as an evidence fault and blamed on that task.
+func TestRootContextPrepareTaskRequestReadKeepsInterruption(t *testing.T) {
+	store := testStore(t)
+	origin, token := rootContextOrigin(t, store)
+	rootContextWriteTask(t, store, token)
+	ctx := &callSiteCancel{Context: t.Context(), caller: ".(*TaskDir).recordedTaskIdentityContext", callee: ".(*Store).readBytesContext"}
+	_, err := rootContextReader(t, store).PrepareRootContextReconciliation(ctx, token, origin)
+	if !ctx.fired.Load() {
+		t.Fatal("observation never reached the canonical task request read")
+	}
+	if !observationInterrupted(err) {
+		t.Fatalf("ended task request read = %v, want pure interruption", err)
+	}
+}
+
+// Regression (#212): an observation that ended at the closing root pin was
+// joined with an identity mismatch although no identity change was observed.
+func TestRootContextOriginClosingPinKeepsInterruption(t *testing.T) {
+	store := testStore(t)
+	token, err := store.RootTokenContext(t.Context())
+	must(t, err)
+	ctx := &callSiteCancel{Context: t.Context(), after: ".(*Store).readRootContextRecord", caller: ".(*ReadOnlyStore).RootContextOrigin", callee: ".(*Store).PinRootContext"}
+	_, found, err := rootContextReader(t, store).RootContextOrigin(ctx, token)
+	if !ctx.fired.Load() {
+		t.Fatal("observation never reached the closing root pin")
+	}
+	if found || !observationInterrupted(err) {
+		t.Fatalf("ended closing pin: found=%v err=%v, want pure interruption", found, err)
+	}
+}

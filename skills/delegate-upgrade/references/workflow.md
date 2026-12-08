@@ -249,7 +249,8 @@ only prepare/confirmation, not service or provider readiness:
 | `native_context_changed` | `1` | `stop_and_report`; never replace a profile or try another origin to hide a binding/token mismatch. |
 
 Pure cancellation or deadline reports `gateway_operation_interrupted`, exit `1`,
-`inspect_same_profile`. An interrupted confirmation may already have committed;
+`inspect_same_profile`, including one that ends a quiescence scan after it saw
+only clean native work. An interrupted confirmation may already have committed;
 do not infer rollback or confirm again automatically. Run passive
 `gateway repair-context` on that same profile, or `gateway doctor`, first.
 `already_reconciled: true` means the binding is committed: run doctor rather than

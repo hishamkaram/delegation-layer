@@ -56,6 +56,9 @@ func (s *Store) rootContextHistoryEntry(ctx context.Context, family, id, expecte
 	if family == "tasks" {
 		td := &TaskDir{store: s, TaskID: id, Dir: directory}
 		identity, err := td.recordedTaskIdentityContext(ctx)
+		if observationInterrupted(err) {
+			return rootContextHistoryEntry{}, err
+		}
 		if err != nil {
 			// A passive preparer has no admission fence or task owner leases.
 			// Absence cannot safely classify a preparation/refusal fragment here.
