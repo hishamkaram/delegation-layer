@@ -119,11 +119,22 @@ func (w *daemonWaitOwner) requireNoHistoricalCustodian(ctx context.Context) erro
 		return err
 	}
 	return entry.journal.withHistoricalRecords(ctx, func(reader ownerRecordReader, pin taskdir.RootPin) error {
-		return observeHistoricalCustodians(ctx, entry.journal, reader, pin, current)
+		return observeHistoricalCustodians(ctx, entry.journal, reader, pin, current, historicalWaitPending)
 	})
 }
 
-func observeHistoricalCustodians(ctx context.Context, journal *intentJournal, reader ownerRecordReader, pin taskdir.RootPin, current StartupReference) error {
+// historicalWaitPending treats every live historical resident as a possible
+// holder of the daemon's sole Wait: closure is unknown until it exits.
+func historicalWaitPending(settlementEvidence, startupSettlement, string) error {
+	return newHistoricalDaemonWaitPending()
+}
+
+// liveHistoricalResident decides one same-boot assumed predecessor whose exact
+// recorded incarnation is still present. Absent, unassumed and previous-boot
+// predecessors never reach it. It must only read; the traversal owns history.
+type liveHistoricalResident func(evidence settlementEvidence, settlement startupSettlement, bootID string) error
+
+func observeHistoricalCustodians(ctx context.Context, journal *intentJournal, reader ownerRecordReader, pin taskdir.RootPin, current StartupReference, live liveHistoricalResident) error {
 	names, err := reader.names(ctx)
 	if err != nil {
 		return err
@@ -144,7 +155,7 @@ func observeHistoricalCustodians(ctx context.Context, journal *intentJournal, re
 	}
 	var pending error
 	for sequence := uint64(1); sequence <= current.Sequence; sequence++ {
-		if err = observeHistoricalCustodian(ctx, journal, reader, pin, current, sequence, boot); err != nil {
+		if err = observeHistoricalCustodian(ctx, journal, reader, pin, current, sequence, boot, live); err != nil {
 			// Continue only this native-present origin. Every historian keeps its
 			// own tag; a later independent fault retains the complete graph.
 			if _, knownPending := err.(interface{ HistoricalDaemonWaitPending() }); knownPending {
@@ -184,7 +195,7 @@ func validateWaitHistoryInventory(names []string, latest uint64) error {
 	return nil
 }
 
-func observeHistoricalCustodian(ctx context.Context, journal *intentJournal, reader ownerRecordReader, pin taskdir.RootPin, current StartupReference, sequence uint64, boot string) error {
+func observeHistoricalCustodian(ctx context.Context, journal *intentJournal, reader ownerRecordReader, pin taskdir.RootPin, current StartupReference, sequence uint64, boot string, live liveHistoricalResident) error {
 	intent, err := readPinnedIntent(ctx, reader, pin, sequence)
 	if err != nil {
 		return errors.Join(task.ErrEvidenceFault, err)
@@ -212,10 +223,10 @@ func observeHistoricalCustodian(ctx context.Context, journal *intentJournal, rea
 	if err = evidence.validate(settlement); err != nil {
 		return err
 	}
-	return observeHistoricalCustodianProcess(ctx, evidence, pin, boot)
+	return observeHistoricalCustodianProcess(ctx, evidence, settlement, pin, boot, live)
 }
 
-func observeHistoricalCustodianProcess(ctx context.Context, evidence settlementEvidence, pin taskdir.RootPin, boot string) error {
+func observeHistoricalCustodianProcess(ctx context.Context, evidence settlementEvidence, settlement startupSettlement, pin taskdir.RootPin, boot string, live liveHistoricalResident) error {
 	switch lifetime.CompareBootIDs(evidence.intent.Inputs.BootID, boot) {
 	case lifetime.BootDifferent:
 		return nil
@@ -242,7 +253,7 @@ func observeHistoricalCustodianProcess(ctx context.Context, evidence settlementE
 	if present {
 		// Serving release is deliberately not native exit. There is no durable
 		// daemon-to-owner link, so even an older live assumption stays unknown.
-		return newHistoricalDaemonWaitPending()
+		return live(evidence, settlement, boot)
 	}
 	return ctx.Err()
 }

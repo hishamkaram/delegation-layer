@@ -388,8 +388,11 @@ func runtimeRestartReport(observed pueue.PrivateRuntimeRestartObservation, expec
 	return report, nil
 }
 
+// runtimeRestartCustodyOwner is the resident's restart custody port: direct
+// Wait custody, or custody qualified through released predecessors (#215).
+// The surrounding execution-target reads supply the authenticated peer proof.
 type runtimeRestartCustodyOwner interface {
-	RequireDaemonWaitCustody(context.Context, string, lifetime.ProcessRef) error
+	RequireRuntimeRestartCustody(context.Context, string, lifetime.ProcessRef) (bool, error)
 }
 
 func (h Host) ObserveRuntimeRestartCustody(ctx context.Context, operation infrastructure.Operation, selected infrastructure.LaunchContext, wait infrastructure.DaemonWaitOwner) (infrastructure.RuntimeRestartCustody, error) {
@@ -434,7 +437,8 @@ func observeRuntimeWaitCustody(ctx context.Context, root string, target pueue.Ex
 	if err != nil {
 		return infrastructure.RuntimeRestartCustodyUnknown, err
 	}
-	return runtimeWaitCustodyResult(owner.RequireDaemonWaitCustody(ctx, root, birth))
+	_, err = owner.RequireRuntimeRestartCustody(ctx, root, birth)
+	return runtimeWaitCustodyResult(err)
 }
 
 func runtimeWaitCustodyResult(err error) (infrastructure.RuntimeRestartCustody, error) {

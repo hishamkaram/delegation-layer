@@ -18,10 +18,42 @@ var _ supervisor.UpgradeRouting = Routing{}
 
 const UpgradeOwnerRefreshSuccessorStartAccepted = "owner_refresh_successor_start_accepted"
 
+// upgradeOwnerRefresh is the routing decision for the current serving owner.
+type upgradeOwnerRefresh int
+
+const (
+	// upgradeOwnerKeep contacts the current owner without retirement.
+	upgradeOwnerKeep upgradeOwnerRefresh = iota
+	// upgradeOwnerRefreshExplicit is an explicit request while the owner
+	// already runs the selected runner; retirement gains no helper.
+	upgradeOwnerRefreshExplicit
+	// upgradeOwnerRefreshNeeded replaces a missing or different helper.
+	upgradeOwnerRefreshNeeded
+)
+
+// upgradeRefreshRetires decides whether a refresh may retire the serving
+// owner. An unfinished accepted Start always refuses because that owner may be
+// its sole Wait. During a recorded completion tail the owner that started the
+// successor still holds its Wait; an explicit refresh that gains no helper
+// keeps it, so the same owner finishes the tail and restart custody stays with
+// the serving resident. A needed helper replacement remains allowed there.
+func upgradeRefreshRetires(stage pueue.PrivateUpgradeMigrationStage, refresh upgradeOwnerRefresh) (bool, error) {
+	switch {
+	case stage == pueue.PrivateUpgradeMigrationSuccessorStartAccepted:
+		return false, &pueue.PrivateUpgradeError{ReasonCode: UpgradeOwnerRefreshSuccessorStartAccepted, Err: pueue.ErrPrivateUpgradePending}
+	case refresh == upgradeOwnerKeep:
+		return false, nil
+	case stage == pueue.PrivateUpgradeMigrationCompletionRecorded && refresh == upgradeOwnerRefreshExplicit:
+		return false, nil
+	default:
+		return true, nil
+	}
+}
+
 // UpgradeOwn stages one context and performs one authenticated v5 exchange.
 // Any helper replacement precedes v5 contact and requires positive legacy
 // authentication; an EOF or timeout from v5 never grants fallback authority.
-func (r Routing) UpgradeOwn(ctx context.Context, target *taskdir.Store, selected infrastructure.LaunchContext, request infrastructure.UpgradeRequest, refresh bool) (outcome infrastructure.UpgradeOutcome, resultErr error) {
+func (r Routing) UpgradeOwn(ctx context.Context, target *taskdir.Store, selected infrastructure.LaunchContext, request infrastructure.UpgradeRequest, explicitRefresh bool) (outcome infrastructure.UpgradeOutcome, resultErr error) {
 	step := infrastructure.UpgradeClientRecords
 	preparing := true
 	defer func() {
@@ -66,7 +98,7 @@ func (r Routing) UpgradeOwn(ctx context.Context, target *taskdir.Store, selected
 		return outcome, err
 	}
 	step = infrastructure.UpgradeClientOwnerProbe
-	owner, refresh, err := observeUpgradeOwner(ctx, resources.reader, currentRunner, refresh)
+	owner, refresh, err := observeUpgradeOwner(ctx, resources.reader, currentRunner, explicitRefresh)
 	selection.owner, selection.probeErr = owner.owner, owner.probeErr
 	if err != nil {
 		return outcome, err
@@ -82,18 +114,18 @@ func (r Routing) UpgradeOwn(ctx context.Context, target *taskdir.Store, selected
 	return contact.requestUpgrade(ctx, pin, request, refresh)
 }
 
-func (c infrastructurePreparationContact) requestUpgrade(ctx context.Context, pin taskdir.RootPin, request infrastructure.UpgradeRequest, refresh bool) (infrastructure.UpgradeOutcome, error) {
+func (c infrastructurePreparationContact) requestUpgrade(ctx context.Context, pin taskdir.RootPin, request infrastructure.UpgradeRequest, refresh upgradeOwnerRefresh) (infrastructure.UpgradeOutcome, error) {
 	if request.Action == infrastructure.UpgradeReadyCurrent {
 		// ReadyCurrent must reach its resident fence before any retirement.
-		refresh = false
+		refresh = upgradeOwnerKeep
 	}
 	owner := c.selection.owner
-	if owner != (infrastructure.StartupReference{}) && refresh {
+	if owner != (infrastructure.StartupReference{}) && refresh != upgradeOwnerKeep {
 		var operation infrastructure.UpgradeOperationID
 		if request.Action == infrastructure.UpgradeComplete {
 			operation = request.OperationID
 		}
-		observed, terminal, releaseErr := releaseUpgradeOwnerRefreshServing(ctx, c.resources.reader, pin, operation, owner)
+		observed, released, terminal, releaseErr := releaseUpgradeOwnerRefreshServing(ctx, c.resources.reader, pin, operation, owner, refresh)
 		if terminal {
 			return upgradeOutcome(observed, infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientServingRelease, false, releaseErr))
 		}
@@ -101,7 +133,9 @@ func (c infrastructurePreparationContact) requestUpgrade(ctx context.Context, pi
 			outcome := infrastructure.UpgradeOutcome{Condition: infrastructure.UpgradeBusy, Preflight: infrastructure.UpgradePreflight{State: infrastructure.UpgradePreflightPending}, ReasonCode: "owner_refresh_busy"}
 			return normalizeUpgradeContact(outcome, infrastructure.WrapUpgradeClientFailure(infrastructure.UpgradeClientPrepare, infrastructure.UpgradeClientServingRelease, false, releaseErr))
 		}
-		owner = infrastructure.StartupReference{}
+		if released {
+			owner = infrastructure.StartupReference{}
+		}
 	}
 	established := infrastructure.EstablishedOwner{Owner: owner}
 	if owner == (infrastructure.StartupReference{}) {
@@ -129,7 +163,9 @@ func (c infrastructurePreparationContact) requestUpgrade(ctx context.Context, pi
 // Retirement policy stays outside canonical control. Eligibility and serving
 // release share bootstrap EX; establishment and v5 contact happen after unlock.
 // An exact completed operation replays before inspecting any current Start.
-func releaseUpgradeOwnerRefreshServing(ctx context.Context, reader *taskdir.ReadOnlyStore, pin taskdir.RootPin, operation infrastructure.UpgradeOperationID, owner infrastructure.StartupReference) (observed pueue.PrivateUpgradeObservation, terminal bool, resultErr error) {
+// released reports whether the owner's serving was actually released; a kept
+// owner remains the contact for this request.
+func releaseUpgradeOwnerRefreshServing(ctx context.Context, reader *taskdir.ReadOnlyStore, pin taskdir.RootPin, operation infrastructure.UpgradeOperationID, owner infrastructure.StartupReference, refresh upgradeOwnerRefresh) (observed pueue.PrivateUpgradeObservation, released, terminal bool, resultErr error) {
 	terminal = true
 	resultErr = pueue.WithExistingBootstrapLockContext(ctx, reader.Root(), func(locked context.Context) error {
 		if err := requireInfrastructureRoutingPin(locked, reader, pin); err != nil {
@@ -143,28 +179,34 @@ func releaseUpgradeOwnerRefreshServing(ctx context.Context, reader *taskdir.Read
 				return err
 			}
 		}
+		var retire bool
 		var err error
-		observed, err = observeUpgradeOwnerRefreshEligibilityWithLock(locked, pin, operation)
+		observed, retire, err = observeUpgradeOwnerRefreshEligibilityWithLock(locked, pin, operation, refresh)
 		if err != nil {
 			return err
 		}
 		terminal = false
-		return releaseUpgradeServing(locked, reader, owner)
+		if !retire {
+			return nil
+		}
+		if err = releaseUpgradeServing(locked, reader, owner); err != nil {
+			return err
+		}
+		released = true
+		return nil
 	})
-	return observed, terminal, resultErr
+	return observed, released, terminal, resultErr
 }
 
 // Canonical control owns accepted Start, including unknown birth. Apphost owns
 // retirement policy; both refresh callers already hold the actual bootstrap EX.
-func observeUpgradeOwnerRefreshEligibilityWithLock(ctx context.Context, pin taskdir.RootPin, operation infrastructure.UpgradeOperationID) (pueue.PrivateUpgradeObservation, error) {
-	observed, accepted, err := pueue.ObservePrivateUpgradeAcceptedStartWithLock(ctx, pin, pueue.UpgradeOperationID(operation))
+func observeUpgradeOwnerRefreshEligibilityWithLock(ctx context.Context, pin taskdir.RootPin, operation infrastructure.UpgradeOperationID, refresh upgradeOwnerRefresh) (pueue.PrivateUpgradeObservation, bool, error) {
+	observed, stage, err := pueue.ObservePrivateUpgradeStartStageWithLock(ctx, pin, pueue.UpgradeOperationID(operation))
 	if err != nil {
-		return observed, err
+		return observed, false, err
 	}
-	if accepted {
-		return observed, &pueue.PrivateUpgradeError{ReasonCode: UpgradeOwnerRefreshSuccessorStartAccepted, Err: pueue.ErrPrivateUpgradePending}
-	}
-	return observed, nil
+	retire, err := upgradeRefreshRetires(stage, refresh)
+	return observed, retire, err
 }
 
 // Only an authenticated typed response and its identical pending marker may
@@ -184,19 +226,26 @@ func normalizeUpgradeContact(outcome infrastructure.UpgradeOutcome, cause error)
 	return outcome, cause
 }
 
-func upgradeOwnerRefreshRequired(ctx context.Context, reader *taskdir.ReadOnlyStore, owner infrastructure.StartupReference, currentRunner string, explicit bool) (bool, error) {
+func upgradeOwnerRefreshRequired(ctx context.Context, reader *taskdir.ReadOnlyStore, owner infrastructure.StartupReference, currentRunner string, explicit bool) (upgradeOwnerRefresh, error) {
 	artifacts, err := infrastructure.ReadOwnerArtifacts(ctx, reader, owner)
 	if err != nil {
-		return false, err
+		return upgradeOwnerKeep, err
 	}
 	selected, err := installation.ResolveRunner(artifacts.Runner, "")
 	if errors.Is(err, os.ErrNotExist) {
-		return true, nil
+		return upgradeOwnerRefreshNeeded, nil
 	}
 	if err != nil {
-		return false, err
+		return upgradeOwnerKeep, err
 	}
-	return explicit || selected != currentRunner, nil
+	switch {
+	case selected != currentRunner:
+		return upgradeOwnerRefreshNeeded, nil
+	case explicit:
+		return upgradeOwnerRefreshExplicit, nil
+	default:
+		return upgradeOwnerKeep, nil
+	}
 }
 
 func (r Routing) validateUpgradeInvocation(ctx context.Context, target *taskdir.Store) error {
@@ -206,15 +255,15 @@ func (r Routing) validateUpgradeInvocation(ctx context.Context, target *taskdir.
 	return r.invocation.ValidateUpgrade(ctx)
 }
 
-func observeUpgradeOwner(ctx context.Context, reader *taskdir.ReadOnlyStore, currentRunner string, refresh bool) (infrastructureOwnerObservation, bool, error) {
+func observeUpgradeOwner(ctx context.Context, reader *taskdir.ReadOnlyStore, currentRunner string, explicitRefresh bool) (infrastructureOwnerObservation, upgradeOwnerRefresh, error) {
 	owner, probeErr := infrastructure.ProbeOwner(ctx, reader)
 	if probeErr != nil {
-		if refresh || infrastructureRoutingRetainsCleanup(probeErr) {
-			return infrastructureOwnerObservation{}, false, probeErr
+		if explicitRefresh || infrastructureRoutingRetainsCleanup(probeErr) {
+			return infrastructureOwnerObservation{}, upgradeOwnerKeep, probeErr
 		}
-		return infrastructureOwnerObservation{probeErr: probeErr}, false, nil
+		return infrastructureOwnerObservation{probeErr: probeErr}, upgradeOwnerKeep, nil
 	}
-	required, err := upgradeOwnerRefreshRequired(ctx, reader, owner, currentRunner, refresh)
+	required, err := upgradeOwnerRefreshRequired(ctx, reader, owner, currentRunner, explicitRefresh)
 	return infrastructureOwnerObservation{owner: owner}, required, err
 }
 

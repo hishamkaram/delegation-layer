@@ -20,8 +20,9 @@ func TestUpgradeAcceptedStartObservationRequiresBootstrapEX(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	before := snapshotPrivateSuccessorTestState(t, f.root)
-	observed, accepted, err := ObservePrivateUpgradeAcceptedStartWithLock(ctx, pin, "")
-	if !errors.Is(err, ErrBinding) || accepted || observed != (PrivateUpgradeObservation{}) {
+	observed, stage, err := ObservePrivateUpgradeStartStageWithLock(ctx, pin, "")
+	accepted := stage == PrivateUpgradeMigrationSuccessorStartAccepted
+	if !errors.Is(err, ErrBinding) || stage != "" || observed != (PrivateUpgradeObservation{}) {
 		t.Fatalf("unlocked observation was accepted: observed=%+v accepted=%t err=%v", observed, accepted, err)
 	}
 	assertPrivateSuccessorTestStateUnchanged(t, f.root, before)
@@ -63,7 +64,8 @@ func exerciseUpgradeAcceptedStartObservation(t *testing.T, wantAccepted, withBir
 		}
 		before := snapshotPrivateSuccessorTestState(t, f.root)
 		for _, operation := range []UpgradeOperationID{"", pending.UpgradeGeneration.OperationID} {
-			observed, accepted, err := ObservePrivateUpgradeAcceptedStartWithLock(ctx, pin, operation)
+			observed, stage, err := ObservePrivateUpgradeStartStageWithLock(ctx, pin, operation)
+			accepted := stage == PrivateUpgradeMigrationSuccessorStartAccepted
 			if err != nil || accepted != wantAccepted || observed.OperationID != pending.UpgradeGeneration.OperationID || observed.Completed {
 				t.Fatalf("canonical accepted Start changed: observed=%+v accepted=%t want=%t err=%v", observed, accepted, wantAccepted, err)
 			}
@@ -83,7 +85,8 @@ func TestUpgradeAcceptedStartObservationFailsClosed(t *testing.T) {
 			damageUpgradeRefreshFixture(t, privateMigrationRecordPath(f.base), pending, fault)
 			before := snapshotPrivateSuccessorTestState(t, f.root)
 			err := WithExistingBootstrapLockContext(t.Context(), f.root, func(ctx context.Context) error {
-				_, accepted, readErr := ObservePrivateUpgradeAcceptedStartWithLock(ctx, pin, "")
+				_, stage, readErr := ObservePrivateUpgradeStartStageWithLock(ctx, pin, "")
+				accepted := stage == PrivateUpgradeMigrationSuccessorStartAccepted
 				if readErr == nil || accepted {
 					t.Fatalf("canonical fault became a safe negative fact: accepted=%t err=%v", accepted, readErr)
 				}
@@ -134,8 +137,9 @@ func TestUpgradeAcceptedStartObservationWithoutOperationIsReadOnly(t *testing.T)
 	}
 	before := snapshotPrivateSuccessorTestState(t, f.root)
 	err = WithExistingBootstrapLockContext(t.Context(), f.root, func(ctx context.Context) error {
-		observed, accepted, readErr := ObservePrivateUpgradeAcceptedStartWithLock(ctx, pin, "")
-		if readErr != nil || accepted || observed != (PrivateUpgradeObservation{}) {
+		observed, stage, readErr := ObservePrivateUpgradeStartStageWithLock(ctx, pin, "")
+		accepted := stage == PrivateUpgradeMigrationSuccessorStartAccepted
+		if readErr != nil || stage != "" || observed != (PrivateUpgradeObservation{}) {
 			t.Fatalf("ordinary state became an upgrade: observed=%+v accepted=%t err=%v", observed, accepted, readErr)
 		}
 		return nil
@@ -176,8 +180,9 @@ func TestUpgradeAcceptedStartCompletedReplayDoesNotReadCurrentMigration(t *testi
 	writeUpgradeRefreshFixture(t, filepath.Join(f.base, "migration.json"), []byte("unreadable current B migration"))
 	before := snapshotPrivateSuccessorTestState(t, f.root)
 	err = WithExistingBootstrapLockContext(t.Context(), f.root, func(ctx context.Context) error {
-		observed, accepted, readErr := ObservePrivateUpgradeAcceptedStartWithLock(ctx, pin, completed.UpgradeGeneration.OperationID)
-		if readErr != nil || accepted || !observed.Completed || observed.OperationID != completed.UpgradeGeneration.OperationID {
+		observed, stage, readErr := ObservePrivateUpgradeStartStageWithLock(ctx, pin, completed.UpgradeGeneration.OperationID)
+		accepted := stage == PrivateUpgradeMigrationSuccessorStartAccepted
+		if readErr != nil || stage != "" || !observed.Completed || observed.OperationID != completed.UpgradeGeneration.OperationID {
 			t.Fatalf("completed A read current B: observed=%+v accepted=%t err=%v", observed, accepted, readErr)
 		}
 		return nil
@@ -231,9 +236,11 @@ func assertUpgradeRefreshRecordedTailReadOnly(t *testing.T, ctx context.Context,
 	t.Helper()
 	before := snapshotPrivateSuccessorTestState(t, pin.Root())
 	for _, selected := range []UpgradeOperationID{"", operation} {
-		observed, accepted, readErr := ObservePrivateUpgradeAcceptedStartWithLock(ctx, pin, selected)
-		if readErr != nil || accepted || observed.Completed || observed.Phase != UpgradeMigrating || observed.OperationID != operation {
-			t.Errorf("valid completion tail blocked canonical cleanup or synthesized completion: operation=%q observed=%+v accepted=%t err=%v", selected, observed, accepted, readErr)
+		observed, stage, readErr := ObservePrivateUpgradeStartStageWithLock(ctx, pin, selected)
+		// The tail is a validated Start, not an unfinished one: refresh policy
+		// must be able to tell it apart to keep the Wait-holding owner.
+		if readErr != nil || stage != PrivateUpgradeMigrationCompletionRecorded || observed.Completed || observed.Phase != UpgradeMigrating || observed.OperationID != operation {
+			t.Errorf("valid completion tail blocked canonical cleanup or synthesized completion: operation=%q observed=%+v stage=%q err=%v", selected, observed, stage, readErr)
 		}
 	}
 	assertPrivateSuccessorTestStateUnchanged(t, pin.Root(), before)
@@ -393,7 +400,8 @@ func assertUpgradeRefreshRecordedTailFault(t *testing.T, pin taskdir.RootPin, op
 	before := snapshotPrivateSuccessorTestState(t, pin.Root())
 	err := WithExistingBootstrapLockContext(t.Context(), pin.Root(), func(ctx context.Context) error {
 		for _, selected := range []UpgradeOperationID{"", operation} {
-			observed, accepted, readErr := ObservePrivateUpgradeAcceptedStartWithLock(ctx, pin, selected)
+			observed, stage, readErr := ObservePrivateUpgradeStartStageWithLock(ctx, pin, selected)
+			accepted := stage == PrivateUpgradeMigrationSuccessorStartAccepted
 			if readErr == nil || accepted || observed.Completed || observed.OperationID != operation {
 				t.Errorf("invalid completion tail was not rejected with exact pending operation: observed=%+v accepted=%t err=%v", observed, accepted, readErr)
 			}

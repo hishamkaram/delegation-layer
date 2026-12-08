@@ -57,6 +57,7 @@ func TestSupervisorRuntimeRestartReasonSurvivesPublicJSON(t *testing.T) {
 	}{
 		{"bare fence", "runtime_restart_pending", pueue.ErrPrivateRuntimeRestartPending, 3},
 		{"owner pending", "successor_owner_pending", pending, 3},
+		{"historical owner pending", "historical_owner_pending", &pueue.PrivateRuntimeRestartError{ReasonCode: "historical_owner_pending", Err: errors.Join(pueue.ErrPrivateRuntimeRestartPending)}, 3},
 		{"retirement limit", "successor_retirement_limit", &pueue.PrivateRuntimeRestartError{ReasonCode: "successor_retirement_limit", Err: pueue.ErrBinding}, 1},
 		{"custody unknown", "successor_wait_custody_unknown", &pueue.PrivateRuntimeRestartError{ReasonCode: "successor_wait_custody_unknown", Err: infrastructure.ErrDaemonWaitCustody}, 1},
 		{"joined permission fault", "successor_owner_pending", errors.Join(pending, os.ErrPermission), 1},
@@ -78,6 +79,50 @@ func TestSupervisorRuntimeRestartReasonSurvivesPublicJSON(t *testing.T) {
 			}
 			result.response.setError(result.err)
 			assertRuntimeRestartReasonJSON(t, result.response, test.reason, private)
+		})
+	}
+}
+
+// Issue #215: a restart refused because the serving resident cannot prove
+// custody was untyped (state unknown, no reason). Its pure refusal, whether
+// produced before contact or reconstructed from the resident's wire failure,
+// must name the reason and its stop action; joined faults stay generic.
+func TestSupervisorRuntimeRestartCustodyRefusalIsTyped(t *testing.T) {
+	from := infrastructure.RuntimeRestartReference{RootID: strings.Repeat("a", 32), Startup: infrastructure.StartupReference{
+		Sequence: 1, Epoch: strings.Repeat("b", 32), IntentSHA256: strings.Repeat("c", 64),
+	}}
+	const reason = "runtime_restart_custody_unavailable"
+	for _, test := range []struct {
+		name  string
+		cause error
+		typed bool
+	}{
+		{"pre-contact refusal", &pueue.PrivateRuntimeRestartError{ReasonCode: reason, Err: infrastructure.ErrDaemonWaitCustody}, true},
+		{"resident wire refusal", &pueue.PrivateRecoveryError{ReasonCode: reason, Err: errors.Join(infrastructure.ErrDaemonWaitCustody)}, true},
+		{"resident wire fault", &pueue.PrivateRecoveryError{ReasonCode: reason, Err: errors.Join(infrastructure.ErrDaemonWaitCustody, infrastructure.ErrOwnerRequest)}, false},
+		{"joined storage fault", errors.Join(&pueue.PrivateRuntimeRestartError{ReasonCode: reason, Err: infrastructure.ErrDaemonWaitCustody}, os.ErrPermission), false},
+		{"retained cleanup", &runtimeRestartRetainedTestError{cause: &pueue.PrivateRuntimeRestartError{ReasonCode: reason, Err: infrastructure.ErrDaemonWaitCustody}}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			token, err := infrastructure.FormatRuntimeRestartReference(from)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := newSupervisorCommandResponse("restart")
+			response.SupervisorControl.RuntimeRestart = &SupervisorRuntimeRestartResponse{FromStartup: token}
+			result := finishRuntimeRestart(response, from, infrastructure.RuntimeRestartReport{}, test.cause)
+			control := result.response.SupervisorControl
+			if result.code != 1 || control.NextAction != "stop_and_report" || control.RuntimeRestart.FromStartup != token || !errors.Is(result.err, test.cause) {
+				t.Fatalf("custody refusal changed exit, action or original token: exit%d %+v err=%v", result.code, control, result.err)
+			}
+			if typed := control.State == "unavailable" && control.ReasonCode == reason; typed != test.typed {
+				t.Fatalf("custody refusal typing=%t want %t: %+v", typed, test.typed, control)
+			}
+			if test.typed && !strings.Contains(result.err.Error(), "cannot prove custody of the running daemon") {
+				t.Fatalf("typed refusal lacks its operator detail: %v", result.err)
+			}
+			result.response.setError(result.err)
+			assertRuntimeRestartReasonJSON(t, result.response, control.ReasonCode, "/private/")
 		})
 	}
 }
@@ -163,6 +208,24 @@ func TestSupervisorRuntimeRestartPendingPreflightKeepsOriginalIntent(t *testing.
 	}
 	if got := runtimeRestartPreflightNextAction(infrastructure.RuntimeRestartCustodyUnknown, false); got != "stop_and_report" {
 		t.Fatalf("unknown custody offered restart: %s", got)
+	}
+}
+
+func TestSupervisorRuntimeRestartPreflightNamesOnlyFreshCustodyRefusal(t *testing.T) {
+	reason := string(infrastructure.PreparationReasonRuntimeRestartCustodyUnavailable)
+	for _, test := range []struct {
+		custody infrastructure.RuntimeRestartCustody
+		pending bool
+		want    string
+	}{
+		{infrastructure.RuntimeRestartCustodyUnavailable, false, reason},
+		{infrastructure.RuntimeRestartCustodyUnavailable, true, ""},
+		{infrastructure.RuntimeRestartCustodyAvailable, false, ""},
+		{infrastructure.RuntimeRestartCustodyUnknown, false, ""},
+	} {
+		if got := runtimeRestartPreflightReason(test.custody, test.pending); got != test.want {
+			t.Errorf("preflight reason for %s pending=%t = %q, want %q", test.custody, test.pending, got, test.want)
+		}
 	}
 }
 

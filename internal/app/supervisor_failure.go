@@ -92,6 +92,8 @@ func runtimeRestartFailureDetail(reason string) string {
 		return "An unfinished runtime restart is blocking admission; retain the original startup token."
 	case "successor_owner_pending":
 		return "Closure of the recorded successor owner is not yet proven; state was preserved."
+	case "historical_owner_pending":
+		return "The old daemon closed, but an earlier released resident has not exited yet; state was preserved. Repeat the same restart."
 	case "successor_retirement_limit":
 		return "This runtime restart reached its recovery limit; state was preserved."
 	case "successor_birth_unknown":
@@ -100,6 +102,9 @@ func runtimeRestartFailureDetail(reason string) string {
 		return "Successor daemon readiness could not be established; state was preserved."
 	case "successor_wait_custody_unknown":
 		return "Daemon Wait custody could not be established; state was preserved."
+	case "runtime_restart_custody_unavailable":
+		return "The serving resident cannot prove custody of the running daemon, so no restart was requested; state was preserved. " +
+			"Inspect delegate supervisor status --runtime-restart --json with the same root arguments."
 	default:
 		return ""
 	}

@@ -174,6 +174,26 @@ func TestCleanDrainIncompleteRejectsIndependentPendingAndFaults(t *testing.T) {
 // never claim actual daemon birth or closure; owner lifetime tests are separate.
 func seedCompletedUpgradeAndCurrentDrain(t *testing.T, store *taskdir.Store, binding task.SupervisorRef) (taskdir.RootPin, infrastructure.UpgradeOperationID, infrastructure.UpgradeOperationID) {
 	t.Helper()
+	pin, a := seedRecordedUpgradeCompletionTail(t, store, binding)
+	base := filepath.Dir(binding.ConfigPath)
+	b := infrastructure.UpgradeOperationID("upgrade-v1:" + strings.Repeat("8", 32))
+	data, err := task.MarshalCanonical(map[string]any{"schema_version": task.SchemaVersion, "drain_v1": map[string]any{"root": map[string]any{"path": pin.Root(), "id": pin.RootID(), "device": pin.Device(), "inode": pin.Inode()}, "predecessor": binding, "operation_id": b, "mode": "operation_required", "phase": "draining"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, filepath.Join(base, "bootstrap.pending"), data)
+	observed, found, err := pueue.ObservePrivateUpgrade(t.Context(), pin, pueue.UpgradeOperationID(a))
+	if err != nil || !found || !observed.Completed {
+		t.Fatalf("invalid retained fixture A: %+v %t %v", observed, found, err)
+	}
+	return pin, a, b
+}
+
+// seedRecordedUpgradeCompletionTail leaves A at the production commit's
+// history-written, drain-held point: the completed migration is published in
+// history while A's own drain is not yet cleared.
+func seedRecordedUpgradeCompletionTail(t *testing.T, store *taskdir.Store, binding task.SupervisorRef) (taskdir.RootPin, infrastructure.UpgradeOperationID) {
+	t.Helper()
 	pin, err := store.PinRootContext(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -208,17 +228,7 @@ func seedCompletedUpgradeAndCurrentDrain(t *testing.T, store *taskdir.Store, bin
 	if err = os.Remove(filepath.Join(base, "migration.json")); err != nil {
 		t.Fatal(err)
 	}
-	b := infrastructure.UpgradeOperationID("upgrade-v1:" + strings.Repeat("8", 32))
-	data, err = task.MarshalCanonical(map[string]any{"schema_version": task.SchemaVersion, "drain_v1": map[string]any{"root": map[string]any{"path": pin.Root(), "id": pin.RootID(), "device": pin.Device(), "inode": pin.Inode()}, "predecessor": binding, "operation_id": b, "mode": "operation_required", "phase": "draining"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFixtureFile(t, filepath.Join(base, "bootstrap.pending"), data)
-	observed, found, err := pueue.ObservePrivateUpgrade(t.Context(), pin, a)
-	if err != nil || !found || !observed.Completed {
-		t.Fatalf("invalid retained fixture A: %+v %t %v", observed, found, err)
-	}
-	return pin, infrastructure.UpgradeOperationID(a), b
+	return pin, infrastructure.UpgradeOperationID(a)
 }
 
 func TestCompletedExactUpgradeReplaysBeforeCurrentDrainAndRefresh(t *testing.T) {
@@ -253,7 +263,7 @@ func TestCompletedExactUpgradeReplaysBeforeCurrentDrainAndRefresh(t *testing.T) 
 	// A stale selected owner must never even be contacted after completed A.
 	stale := infrastructure.StartupReference{Sequence: 19, Epoch: strings.Repeat("c", 32), IntentSHA256: strings.Repeat("d", 64)}
 	contact := infrastructurePreparationContact{resources: &infrastructureRoutingResources{reader: reader, target: store}, selection: infrastructureRoutingSelection{owner: stale}}
-	outcome, err := contact.requestUpgrade(ctx, pin, infrastructure.UpgradeRequest{Action: infrastructure.UpgradeComplete, OperationID: a}, true)
+	outcome, err := contact.requestUpgrade(ctx, pin, infrastructure.UpgradeRequest{Action: infrastructure.UpgradeComplete, OperationID: a}, upgradeOwnerRefreshExplicit)
 	if err != nil || outcome.Condition != infrastructure.UpgradeOK || !outcome.Report.Completed || outcome.Report.OperationID != a {
 		t.Fatalf("completed A attempted owner refresh: %+v err=%v", outcome, err)
 	}
@@ -309,9 +319,9 @@ func exerciseUpgradeRefreshAcceptedTarget(t *testing.T, complete bool) {
 	if complete {
 		exact = infrastructure.UpgradeOperationID(operation)
 	}
-	observed, terminal, releaseErr := releaseUpgradeOwnerRefreshServing(ctx, reader, pin, exact, selected)
-	if !terminal {
-		t.Error("accepted target refresh was not a terminal retirement refusal")
+	observed, released, terminal, releaseErr := releaseUpgradeOwnerRefreshServing(ctx, reader, pin, exact, selected, upgradeOwnerRefreshExplicit)
+	if !terminal || released {
+		t.Errorf("accepted target refresh was not a terminal retirement refusal: terminal=%t released=%t", terminal, released)
 	}
 	assertUpgradeAcceptedTargetRefusal(t, observed, releaseErr, operation)
 	if contacts.Load() != 0 {
@@ -361,7 +371,7 @@ func TestUpgradeRefreshCanonicalFaultDoesNotContactOrBecomeBusy(t *testing.T) {
 			}
 			before := supervisorfixture.CapturePairFaultWitness(t, filepath.Dir(original.Binding().ConfigPath))
 			contact := infrastructurePreparationContact{resources: &infrastructureRoutingResources{reader: reader, target: store}, selection: infrastructureRoutingSelection{owner: selected}}
-			outcome, err := contact.requestUpgrade(ctx, pin, request, true)
+			outcome, err := contact.requestUpgrade(ctx, pin, request, upgradeOwnerRefreshExplicit)
 			if err == nil || outcome.Condition != infrastructure.UpgradeFault || outcome.ReasonCode == "owner_refresh_busy" || outcome.Report.OperationID != infrastructure.UpgradeOperationID(operation) || contacts.Load() != 0 {
 				t.Fatalf("canonical read fault reached retirement or lost operation: outcome=%+v contacts=%d err=%v", outcome, contacts.Load(), err)
 			}
@@ -404,9 +414,9 @@ func exerciseUpgradeRefreshBeforeStart(t *testing.T, state string) {
 			t.Error(closeErr)
 		}
 	})
-	_, terminal, err := releaseUpgradeOwnerRefreshServing(ctx, reader, pin, operation, selected)
-	if terminal || !errors.Is(err, infrastructure.ErrOwnerBusy) || contacts.Load() != 1 {
-		t.Fatalf("pre-Start refresh was incorrectly fenced: terminal=%t contacts=%d err=%v", terminal, contacts.Load(), err)
+	_, released, terminal, err := releaseUpgradeOwnerRefreshServing(ctx, reader, pin, operation, selected, upgradeOwnerRefreshExplicit)
+	if terminal || released || !errors.Is(err, infrastructure.ErrOwnerBusy) || contacts.Load() != 1 {
+		t.Fatalf("pre-Start refresh was incorrectly fenced: terminal=%t released=%t contacts=%d err=%v", terminal, released, contacts.Load(), err)
 	}
 }
 
@@ -639,4 +649,37 @@ func replyUpgradeStopBusy(ctx context.Context, connection *net.UnixConn, startup
 		Publication  string                          `json:"publication_sha256"`
 		Code         string                          `json:"code"`
 	}{1, rootID, startup, request.Publication, "busy"})
+}
+
+// Issue #215: a retained completion tail must not retire the owner that started
+// the successor and holds its only Wait when refresh gains no helper. Otherwise
+// a later serving resident adopts the daemon and restart custody is stranded.
+func TestUpgradeRefreshRetirementPolicy(t *testing.T) {
+	cases := []struct {
+		name    string
+		stage   pueue.PrivateUpgradeMigrationStage
+		refresh upgradeOwnerRefresh
+		retire  bool
+		refused bool
+	}{
+		{"no upgrade explicit", "", upgradeOwnerRefreshExplicit, true, false},
+		{"no upgrade needed", "", upgradeOwnerRefreshNeeded, true, false},
+		{"keep never retires", "", upgradeOwnerKeep, false, false},
+		{"prepared target explicit", "target_prepared", upgradeOwnerRefreshExplicit, true, false},
+		{"accepted Start explicit", pueue.PrivateUpgradeMigrationSuccessorStartAccepted, upgradeOwnerRefreshExplicit, false, true},
+		{"accepted Start needed", pueue.PrivateUpgradeMigrationSuccessorStartAccepted, upgradeOwnerRefreshNeeded, false, true},
+		{"completion tail explicit keeps Wait holder", pueue.PrivateUpgradeMigrationCompletionRecorded, upgradeOwnerRefreshExplicit, false, false},
+		{"completion tail needed helper", pueue.PrivateUpgradeMigrationCompletionRecorded, upgradeOwnerRefreshNeeded, true, false},
+		{"completion tail keep", pueue.PrivateUpgradeMigrationCompletionRecorded, upgradeOwnerKeep, false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			retire, err := upgradeRefreshRetires(c.stage, c.refresh)
+			var pending *pueue.PrivateUpgradeError
+			refused := errors.Is(err, pueue.ErrPrivateUpgradePending) && errors.As(err, &pending) && pending.ReasonCode == UpgradeOwnerRefreshSuccessorStartAccepted
+			if retire != c.retire || refused != c.refused || !c.refused && err != nil {
+				t.Fatalf("retire=%t refused=%t err=%v; want retire=%t refused=%t", retire, refused, err, c.retire, c.refused)
+			}
+		})
+	}
 }

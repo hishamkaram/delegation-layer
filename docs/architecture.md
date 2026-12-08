@@ -364,7 +364,15 @@ and source builds alone do not establish supported-host lifecycle acceptance.
 An explicit same-binding runtime restart uses the existing private bootstrap
 journal. Control owns its durable daemon phases; infrastructure owns resident
 election, outside provenance, native Start/Wait custody and exact original-owner
-closure. The application supplies root-wide canonical quiescence using its
+closure. Restart custody is direct when the serving resident owns the exact
+daemon's Wait. When that Wait was stranded in serving-released earlier residents
+(issue #215), custody is qualified only by complete same-boot startup history in
+which every live earlier resident has a validated serving-release fence, plus
+authenticated endpoint-peer proof of the exact daemon. A qualified acceptance
+records `historical_closure_required`; after shutdown and exact native absence,
+control waits a bounded time for every earlier same-boot resident to exit before
+committing `daemon_closed`, otherwise it stays pending. No Wait is transferred.
+The application supplies root-wide canonical quiescence using its
 already-owned Store. The CLI owns only correlation and public projection; no
 task engine or task-outcome store is added.
 

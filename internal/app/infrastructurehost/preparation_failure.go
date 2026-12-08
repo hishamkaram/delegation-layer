@@ -20,8 +20,8 @@ type infrastructureCauseMapping struct {
 
 // Domain owners retain sentinel identity. This local immutable table owns only
 // the wire projection; neither display reasons nor Is aliases add causes.
-func infrastructurePreparationMappings() [23]infrastructureCauseMapping {
-	return [23]infrastructureCauseMapping{
+func infrastructurePreparationMappings() [24]infrastructureCauseMapping {
+	return [24]infrastructureCauseMapping{
 		{infrastructure.PreparationCausePrivateMigrationRequired, pueue.ErrPrivateSupervisorMigrationRequired},
 		{infrastructure.PreparationCausePrivateMigrationBusy, pueue.ErrPrivateSupervisorMigrationBusy},
 		{infrastructure.PreparationCauseHistoricalTargetUnsupported, pueue.ErrHistoricalTargetUnsupported},
@@ -45,6 +45,7 @@ func infrastructurePreparationMappings() [23]infrastructureCauseMapping {
 		{infrastructure.PreparationCauseEvidenceFault, task.ErrEvidenceFault},
 		{infrastructure.PreparationCauseRuntimeRestartPending, pueue.ErrPrivateRuntimeRestartPending},
 		{infrastructure.PreparationCauseRuntimeQuiescenceBusy, supervisor.ErrRuntimeQuiescenceBusy},
+		{infrastructure.PreparationCauseDaemonWaitCustody, infrastructure.ErrDaemonWaitCustody},
 	}
 }
 

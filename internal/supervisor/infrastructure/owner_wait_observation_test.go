@@ -85,6 +85,13 @@ func waitHistoryFixture(t *testing.T, unassumed bool) *ownerServerFixture {
 
 func waitHistoryFixtureWithSecond(t *testing.T, unassumed, liveSecond bool) *ownerServerFixture {
 	t.Helper()
+	return waitHistoryFixtureWithSecondReason(t, unassumed, liveSecond, "")
+}
+
+// A nonempty reason replaces the assumed second attempt's serving-release
+// fence, modelling a live predecessor whose settlement contradicts release.
+func waitHistoryFixtureWithSecondReason(t *testing.T, unassumed, liveSecond bool, reason startupSettlementReason) *ownerServerFixture {
+	t.Helper()
 	f := newOwnerServerFixture(t, &ownerServerTestHost{})
 	original := f.entry.operation.Intent()
 	selected := f.birthContext(t)
@@ -117,7 +124,7 @@ func waitHistoryFixtureWithSecond(t *testing.T, unassumed, liveSecond bool) *own
 		second.Deadline = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
 	}
 	requireJournalPut(t, j, f.entry.lease, second)
-	writeWaitHistorySecond(t, f, second, unassumed, liveSecond)
+	writeWaitHistorySecond(t, f, second, unassumed, liveSecond, reason)
 	third := original
 	third.Sequence, third.Epoch = 3, "cccccccccccccccccccccccccccccccc"
 	requireJournalPut(t, j, f.entry.lease, third)
@@ -139,7 +146,7 @@ func waitHistoryFixtureWithSecond(t *testing.T, unassumed, liveSecond bool) *own
 	return f
 }
 
-func writeWaitHistorySecond(t *testing.T, f *ownerServerFixture, intent StartupIntent, unassumed, liveSecond bool) {
+func writeWaitHistorySecond(t *testing.T, f *ownerServerFixture, intent StartupIntent, unassumed, liveSecond bool, override startupSettlementReason) {
 	t.Helper()
 	j := f.entry.journal
 	reference, err := ReferenceStartup(intent)
@@ -159,6 +166,9 @@ func writeWaitHistorySecond(t *testing.T, f *ownerServerFixture, intent StartupI
 		}
 		evidence.assumption, evidence.publication = &assumption, &publication
 		reason = settlementServingReleased
+		if override != "" {
+			reason = override
+		}
 	}
 	record := startupSettlement{Protocol: RecordProtocolVersion, Startup: reference, ObservedBootID: j.bootID, SettledAt: time.Now().UTC().Format(time.RFC3339Nano), Reason: reason}
 	if err = evidence.bind(&record); err != nil {
@@ -308,7 +318,7 @@ func TestObserveDaemonWaitListedPublicationDisappearanceIsFault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = observeHistoricalCustodians(t.Context(), j, reader, j.pin, current)
+	err = observeHistoricalCustodians(t.Context(), j, reader, j.pin, current, historicalWaitPending)
 	if !errors.Is(err, task.ErrEvidenceFault) || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("listed disappearance became partial-before-launch absence: %v", err)
 	}
@@ -346,7 +356,7 @@ func TestObserveDaemonWaitPendingCannotHideIndependentReaderFault(t *testing.T) 
 	// inventory is valid; the injected read failure reaches historical iteration.
 	storageFault := errors.New("independent history read failure")
 	reader := faultingWaitHistoryReader{ownerRecordReader: controlOwnerReader{controlIntentReader{j.control}}, failure: errors.Join(ErrOwnerPending, storageFault)}
-	err = observeHistoricalCustodians(t.Context(), j, reader, j.pin, current)
+	err = observeHistoricalCustodians(t.Context(), j, reader, j.pin, current, historicalWaitPending)
 	if !errors.Is(err, storageFault) || !errors.Is(err, ErrOwnerPending) || !errors.Is(err, task.ErrEvidenceFault) {
 		t.Fatalf("pending hid an independently joined storage fault: %v", err)
 	}
@@ -362,7 +372,7 @@ func TestObserveDaemonWaitPendingCannotDiscardRetainedReaderOwner(t *testing.T) 
 	}
 	retained := &retainedPreparationTestError{store: j.store, control: j.control, cause: ErrOwnerPending}
 	reader := faultingWaitHistoryReader{ownerRecordReader: controlOwnerReader{controlIntentReader{j.control}}, assumptionFailure: retained}
-	err = observeHistoricalCustodians(t.Context(), j, reader, j.pin, current)
+	err = observeHistoricalCustodians(t.Context(), j, reader, j.pin, current, historicalWaitPending)
 	var observed *retainedPreparationTestError
 	if !errors.As(err, &observed) || observed != retained || !errors.Is(err, ErrOwnerPending) {
 		t.Fatalf("pending discarded a retained history cleanup owner: %v", err)

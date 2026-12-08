@@ -121,7 +121,7 @@ func (c infrastructurePreparationContact) ReleaseServing(ctx context.Context, ow
 		if pinErr = requireInfrastructureRoutingPin(locked, c.resources.reader, pin); pinErr != nil {
 			return pinErr
 		}
-		if _, eligibilityErr := observeUpgradeOwnerRefreshEligibilityWithLock(locked, pin, ""); eligibilityErr != nil {
+		if _, _, eligibilityErr := observeUpgradeOwnerRefreshEligibilityWithLock(locked, pin, "", upgradeOwnerRefreshNeeded); eligibilityErr != nil {
 			return eligibilityErr
 		}
 		var stopErr error

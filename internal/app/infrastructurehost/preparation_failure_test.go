@@ -85,10 +85,15 @@ func TestRuntimeRestartPreparationDiagnosticsPreserveCauseContract(t *testing.T)
 	}{
 		{"runtime_restart_pending", pueue.ErrPrivateRuntimeRestartPending, infrastructure.PreparationCauseRuntimeRestartPending, false},
 		{"successor_owner_pending", pueue.ErrPrivateRuntimeRestartPending, infrastructure.PreparationCauseRuntimeRestartPending, false},
+		{"historical_owner_pending", errors.Join(pueue.ErrPrivateRuntimeRestartPending), infrastructure.PreparationCauseRuntimeRestartPending, false},
 		{"successor_retirement_limit", errors.New("private retirement refusal"), 0, true},
 		{"successor_birth_unknown", errors.Join(pueue.ErrPrivateRuntimeRestartPending, pueue.ErrUnknown), infrastructure.PreparationCauseRuntimeRestartPending | infrastructure.PreparationCauseUnknown, false},
 		{"successor_not_ready", errors.Join(pueue.ErrPrivateRuntimeRestartPending, context.DeadlineExceeded), infrastructure.PreparationCauseRuntimeRestartPending | infrastructure.PreparationCauseDeadline, false},
-		{"successor_wait_custody_unknown", infrastructure.ErrDaemonWaitCustody, 0, true},
+		// The custody sentinel is a classified leaf (#215); its successor reason
+		// still selects a hard failure rather than the pre-acceptance refusal.
+		{"successor_wait_custody_unknown", infrastructure.ErrDaemonWaitCustody, infrastructure.PreparationCauseDaemonWaitCustody, false},
+		{"runtime_restart_custody_unavailable", infrastructure.ErrDaemonWaitCustody, infrastructure.PreparationCauseDaemonWaitCustody, false},
+		{"runtime_restart_custody_unavailable", errors.Join(infrastructure.ErrDaemonWaitCustody, errors.New("private observation fault")), infrastructure.PreparationCauseDaemonWaitCustody, true},
 	} {
 		t.Run(fixture.reason, func(t *testing.T) {
 			original := &pueue.PrivateRuntimeRestartError{ReasonCode: fixture.reason, Err: fixture.cause}

@@ -85,6 +85,10 @@ func finishRuntimeRestartFailure(response Response, report infrastructure.Runtim
 	if errors.As(cause, &retained) || taskdir.CleanupHasRetainedStore(cause) {
 		return failed(response, public, 1)
 	}
+	if runtimeRestartCustodyRefusedOnly(report, cause) {
+		control.State, control.NextAction = "unavailable", "stop_and_report"
+		return failed(response, public, 1)
+	}
 	if runtimeRestartPendingOnly(report, cause) {
 		control.State, control.NextAction = "pending", "repeat_same_restart"
 		return commandResult{response: response, code: 3, err: public}
@@ -113,6 +117,17 @@ func runtimeRestartPendingOnly(report infrastructure.RuntimeRestartReport, cause
 		return exactRuntimeRestartCause(leaf, context.DeadlineExceeded) || exactRuntimeRestartCause(leaf, context.Canceled) || exactRuntimeRestartCause(leaf, pueue.ErrInFlight)
 	})
 	return safe && marked
+}
+
+// A custody refusal precedes acceptance: no report exists and its only leaf is
+// the exact custody sentinel. Joined faults keep the generic failure graph.
+func runtimeRestartCustodyRefusedOnly(report infrastructure.RuntimeRestartReport, cause error) bool {
+	if report != (infrastructure.RuntimeRestartReport{}) || supervisor.FailureReason(cause) != string(infrastructure.PreparationReasonRuntimeRestartCustodyUnavailable) {
+		return false
+	}
+	return task.AllErrorCauses(cause, func(leaf error) bool {
+		return exactRuntimeRestartCause(leaf, infrastructure.ErrDaemonWaitCustody)
+	})
 }
 
 // Is aliases cannot turn another leaf into an observation or pending marker.
@@ -163,7 +178,17 @@ func supervisorRuntimeRestartPreflight(a Arguments, deps Dependencies) (result c
 		response.SupervisorControl.State = "restart_pending"
 	}
 	response.SupervisorControl.NextAction = runtimeRestartPreflightNextAction(observed.Custody, pending)
+	response.SupervisorControl.ReasonCode = runtimeRestartPreflightReason(observed.Custody, pending)
 	return commandResult{response: response}
+}
+
+// A pending operation keeps its original intent, so only a fresh restart
+// that would be refused names the custody reason.
+func runtimeRestartPreflightReason(custody infrastructure.RuntimeRestartCustody, pending bool) string {
+	if custody == infrastructure.RuntimeRestartCustodyUnavailable && !pending {
+		return string(infrastructure.PreparationReasonRuntimeRestartCustodyUnavailable)
+	}
+	return ""
 }
 
 func runtimeRestartPreflightNextAction(custody infrastructure.RuntimeRestartCustody, pending bool) string {

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
@@ -90,6 +91,11 @@ type privateRuntimeRestartRecord struct {
 	NewPID            int                               `json:"new_pid,omitempty"`
 	NewProcessStart   string                            `json:"new_process_start,omitempty"`
 	RetiredSuccessors []privateRuntimeRestartRetirement `json:"retired_successors,omitempty"`
+	// HistoricalClosureRequired is immutable and set only when the accepted
+	// predecessor daemon's Wait was held by released residents (#215). Readers
+	// that predate it reject the unknown field, so they cannot resume the
+	// restart without the closure every new reader enforces before daemon_closed.
+	HistoricalClosureRequired bool `json:"historical_closure_required,omitempty"`
 }
 
 func (record privateRuntimeRestartRecord) observation() PrivateRuntimeRestartObservation {
@@ -100,7 +106,7 @@ func sameRuntimeRestartRecord(left, right privateRuntimeRestartRecord) bool {
 	return left.From == right.From && left.Binding == right.Binding && left.Phase == right.Phase &&
 		left.OldPID == right.OldPID && left.OldProcessStart == right.OldProcessStart &&
 		left.Successor == right.Successor && left.NewPID == right.NewPID && left.NewProcessStart == right.NewProcessStart &&
-		slices.Equal(left.RetiredSuccessors, right.RetiredSuccessors)
+		slices.Equal(left.RetiredSuccessors, right.RetiredSuccessors) && left.HistoricalClosureRequired == right.HistoricalClosureRequired
 }
 
 func validateRuntimeRestartReference(reference RuntimeRestartReference) error {
@@ -271,14 +277,14 @@ func requireRuntimeRestartBootstrapEX(ctx context.Context, root string) error {
 	return nil
 }
 
-func (c *Client) acceptPrivateRuntimeRestart(ctx context.Context, root string, from RuntimeRestartReference, process privateProcessIdentity, jobs []Job) (privateRuntimeRestartRecord, error) {
+func (c *Client) acceptPrivateRuntimeRestart(ctx context.Context, root string, from RuntimeRestartReference, process privateProcessIdentity, historicalClosure bool, jobs []Job) (privateRuntimeRestartRecord, error) {
 	if c == nil || c.options.PrivateRuntimeRestartAuthorizer == nil {
 		return privateRuntimeRestartRecord{}, ErrPrivateRuntimeRestartAuthorization
 	}
 	if err := requireRuntimeRestartBootstrapEX(ctx, root); err != nil {
 		return privateRuntimeRestartRecord{}, err
 	}
-	candidate := privateRuntimeRestartRecord{From: from, Binding: c.binding, Phase: RuntimeRestartRequested, OldPID: process.PID, OldProcessStart: process.StartToken}
+	candidate := privateRuntimeRestartRecord{From: from, Binding: c.binding, Phase: RuntimeRestartRequested, OldPID: process.PID, OldProcessStart: process.StartToken, HistoricalClosureRequired: historicalClosure}
 	if err := validatePrivateRuntimeRestartRecord(root, candidate); err != nil {
 		return privateRuntimeRestartRecord{}, err
 	}
@@ -376,7 +382,7 @@ func replaceRuntimeRestartAcceptance(root string, current privateBootstrapRecord
 	}
 	previous := *current.RuntimeRestart
 	if previous.From == candidate.From {
-		if previous.Binding != candidate.Binding || previous.OldPID != candidate.OldPID || previous.OldProcessStart != candidate.OldProcessStart {
+		if previous.Binding != candidate.Binding || previous.OldPID != candidate.OldPID || previous.OldProcessStart != candidate.OldProcessStart || previous.HistoricalClosureRequired != candidate.HistoricalClosureRequired {
 			return privateRuntimeRestartRecord{}, ErrBinding
 		}
 		return previous, syncPrivateDirectory(filepath.Join(root, privateSupervisorDirectory))
@@ -498,11 +504,11 @@ func (c *Client) QuiesceForRuntimeRestart(ctx context.Context, root string, from
 	if !observation.ready() {
 		return PrivateRuntimeRestartObservation{}, errors.Join(ErrBinding, observation.projectedError())
 	}
-	process, err := c.captureRuntimeRestartPredecessor(ctx, root)
+	process, historicalClosure, err := c.captureRuntimeRestartPredecessor(ctx, root)
 	if err != nil {
 		return PrivateRuntimeRestartObservation{}, err
 	}
-	record, err := c.acceptPrivateRuntimeRestart(ctx, root, from, process, snapshot.Jobs)
+	record, err := c.acceptPrivateRuntimeRestart(ctx, root, from, process, historicalClosure, snapshot.Jobs)
 	if err != nil {
 		return PrivateRuntimeRestartObservation{}, err
 	}
@@ -539,27 +545,63 @@ func (c *Client) validateRuntimeRestartClient(ctx context.Context, root string, 
 	return nil
 }
 
-func (c *Client) captureRuntimeRestartPredecessor(ctx context.Context, root string) (privateProcessIdentity, error) {
+// captureRuntimeRestartPredecessor returns the exact daemon and whether its
+// custody was qualified through released predecessors, which then requires
+// historical closure before daemon_closed.
+func (c *Client) captureRuntimeRestartPredecessor(ctx context.Context, root string) (privateProcessIdentity, bool, error) {
 	owner, ok := c.options.DaemonWaitOwner.(DaemonWaitCustodyOwner)
 	if !ok {
-		return privateProcessIdentity{}, ErrInfrastructureOwnerRequired
+		return privateProcessIdentity{}, false, ErrInfrastructureOwnerRequired
 	}
 	pid, found, err := c.privateDaemonPID()
 	if err != nil || !found {
-		return privateProcessIdentity{}, errors.Join(ErrBinding, err)
+		return privateProcessIdentity{}, false, errors.Join(ErrBinding, err)
 	}
 	// Use the canonical native identity, including Darwin's stable uniqueid.
 	// The PID file alone cannot identify a child or establish Wait custody.
 	birth, err := lifetime.ObserveProcess(pid)
 	if err != nil {
-		return privateProcessIdentity{}, errors.Join(ErrBinding, err)
+		return privateProcessIdentity{}, false, errors.Join(ErrBinding, err)
 	}
-	// This registry port acquires the resident mutex itself. It must run before
-	// acceptance, outside the non-reentrant generation commit callback.
-	if err = owner.RequireDaemonWaitCustody(ctx, root, birth); err != nil {
-		return privateProcessIdentity{}, err
+	// These registry ports acquire the resident mutex themselves. They must run
+	// before acceptance, outside the non-reentrant generation commit callback.
+	qualified := false
+	if restart, extended := owner.(DaemonWaitRestartCustodyOwner); extended {
+		qualified, err = restart.RequireRuntimeRestartCustody(ctx, root, birth)
+	} else {
+		err = owner.RequireDaemonWaitCustody(ctx, root, birth)
 	}
-	return privateProcessIdentity{PID: birth.PID(), StartToken: birth.StartToken()}, nil
+	if err == nil && qualified {
+		// No Wait handle names this daemon here: only the authenticated endpoint
+		// peer, bound to the recorded PID and start token, identifies it.
+		err = c.requireRuntimeRestartPeer(ctx, birth)
+	}
+	if err != nil {
+		// The host classifies leaves: only a pure custody refusal becomes the
+		// typed reason; joined observation or cleanup faults stay faults.
+		return privateProcessIdentity{}, false, &PrivateRuntimeRestartError{ReasonCode: "runtime_restart_custody_unavailable", Err: err}
+	}
+	return privateProcessIdentity{PID: birth.PID(), StartToken: birth.StartToken()}, qualified, nil
+}
+
+func (c *Client) requireRuntimeRestartPeer(ctx context.Context, birth lifetime.ProcessRef) error {
+	target, err := c.observeExecutionTarget(ctx)
+	if err != nil {
+		return errors.Join(ErrBinding, err)
+	}
+	if target.state != ExecutionTargetRunning {
+		return ErrBinding
+	}
+	// Token encodings differ by observer; compare canonical incarnations.
+	peer, err := lifetime.NewProcessRef(target.pid, target.startToken)
+	if err != nil {
+		return errors.Join(ErrBinding, err)
+	}
+	same, err := lifetime.SameProcess(peer, birth)
+	if err != nil || !same {
+		return errors.Join(ErrBinding, err)
+	}
+	return nil
 }
 
 func (c *Client) reconcileRuntimeRestartQuiescence(ctx context.Context, root string, record privateRuntimeRestartRecord) (PrivateRuntimeRestartObservation, error) {
@@ -624,12 +666,99 @@ func (c *Client) quiesceRuntimeRestartDaemon(ctx context.Context, root string, r
 	if err = c.waitUnavailableWithProcess(ctx, process); err != nil {
 		return record.observation(), runtimeRestartPendingError("daemon_shutdown_pending", err)
 	}
+	return c.commitRuntimeRestartDaemonClosed(ctx, root, record)
+}
+
+// commitRuntimeRestartDaemonClosed runs only after exact daemon and endpoint
+// absence. A qualified restart additionally requires every earlier resident
+// closed, because one of them may still be reaping that daemon's Wait.
+func (c *Client) commitRuntimeRestartDaemonClosed(ctx context.Context, root string, record privateRuntimeRestartRecord) (PrivateRuntimeRestartObservation, error) {
+	if record.HistoricalClosureRequired {
+		if err := c.waitRuntimeRestartHistoricalClosure(ctx, root); err != nil {
+			return record.observation(), err
+		}
+	}
 	closed := record
 	closed.Phase = RuntimeRestartDaemonClosed
-	if err = c.replaceRuntimeRestartRecord(ctx, root, record, closed); err != nil {
+	if err := c.replaceRuntimeRestartRecord(ctx, root, record, closed); err != nil {
 		return record.observation(), err
 	}
 	return closed.observation(), nil
+}
+
+// runtimeRestartHistoricalClosureBound limits one attempt's wait for released
+// predecessors to reap the closed daemon and exit. Their exit follows the
+// daemon's own; a longer stall is reported as retryable pending, never forced.
+const runtimeRestartHistoricalClosureBound = 10 * time.Second
+
+func (c *Client) waitRuntimeRestartHistoricalClosure(ctx context.Context, root string) error {
+	owner, ok := c.options.DaemonWaitOwner.(DaemonWaitRestartCustodyOwner)
+	if !ok {
+		return ErrInfrastructureOwnerRequired
+	}
+	// The bound is checked only between observations, never inside one, so
+	// its expiry cannot join an observation and turn pending into a fault.
+	bound := time.NewTimer(runtimeRestartHistoricalClosureBound)
+	defer bound.Stop()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		err := owner.RequireRuntimeRestartHistoricalClosure(ctx, root)
+		if err == nil {
+			return nil
+		}
+		// An observation cut short by the ended operation proved nothing and
+		// advanced nothing, however its reads reported the interruption; the
+		// same restart repeats every check, so a genuine fault resurfaces.
+		if ctx.Err() != nil {
+			return historicalOwnerPending(ctx, err)
+		}
+		if !historicalWaitPendingOnly(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return historicalOwnerPending(ctx, err)
+		case <-bound.C:
+			return historicalOwnerPending(ctx, err)
+		case <-ticker.C:
+		}
+		if ctx.Err() != nil {
+			return historicalOwnerPending(ctx, err)
+		}
+	}
+}
+
+// historicalOwnerPending keeps the tagged owner detail diagnostic only: its
+// leaf is not a classified wire cause and must not turn pending into a fault.
+// An ended operation context stays visible as that context's own cause.
+func historicalOwnerPending(ctx context.Context, observed error) error {
+	return &PrivateRuntimeRestartError{ReasonCode: "historical_owner_pending", Err: errors.Join(ErrPrivateRuntimeRestartPending, ctx.Err()), diagnostic: observed}
+}
+
+// historicalWaitPendingOnly accepts only graphs in which every independent
+// branch carries the owner's historical pending tag: an untagged identity,
+// evidence or cancellation fault keeps its own outcome.
+func historicalWaitPendingOnly(err error) bool {
+	if err == nil {
+		return false
+	}
+	if _, tagged := err.(interface{ HistoricalDaemonWaitPending() }); tagged {
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		children := joined.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !historicalWaitPendingOnly(child) {
+				return false
+			}
+		}
+		return true
+	}
+	return historicalWaitPendingOnly(errors.Unwrap(err))
 }
 
 func claimRuntimeRestartShutdown(ctx context.Context, root string) error {
@@ -724,7 +853,7 @@ func (c *Client) replaceRuntimeRestartRecord(ctx context.Context, root string, e
 			return errors.Join(ErrBinding, err)
 		}
 		published, found, err := loadPrivateSupervisorBinding(root)
-		if err != nil || !found || published != expected.Binding || replacement.Binding != expected.Binding || replacement.From != expected.From {
+		if err != nil || !found || published != expected.Binding || replacement.Binding != expected.Binding || replacement.From != expected.From || replacement.HistoricalClosureRequired != expected.HistoricalClosureRequired {
 			return errors.Join(ErrBinding, err)
 		}
 		return writeRuntimeRestartReplacement(root, replacement)

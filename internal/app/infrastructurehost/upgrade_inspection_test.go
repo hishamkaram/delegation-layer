@@ -34,7 +34,7 @@ func TestUpgradeReadyCurrentContactsCustodianWithoutRetirement(t *testing.T) {
 	pin, operation := seedCompletedInspectionRefresh(t, store, client.Binding())
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	startup, reference, stops, contacts := newUpgradeInspectionPeer(t, ctx, store, pin, operation)
+	startup, reference, stops, contacts := newUpgradeInspectionPeer(t, ctx, store, pin, operation, infrastructure.UpgradeReadyCurrent)
 	reader, err := taskdir.OpenReadOnlyStoreContext(ctx, store.Root, predicate.Default())
 	if err != nil {
 		t.Fatal(err)
@@ -44,13 +44,13 @@ func TestUpgradeReadyCurrentContactsCustodianWithoutRetirement(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	observed, terminal, err := releaseUpgradeOwnerRefreshServing(ctx, reader, pin, operation, startup)
-	if err != nil || !terminal || !observed.Completed || observed.OperationID != pueue.UpgradeOperationID(operation) || stops.Load() != 0 {
+	observed, released, terminal, err := releaseUpgradeOwnerRefreshServing(ctx, reader, pin, operation, startup, upgradeOwnerRefreshExplicit)
+	if err != nil || !terminal || released || !observed.Completed || observed.OperationID != pueue.UpgradeOperationID(operation) || stops.Load() != 0 {
 		t.Fatalf("completed derived cleanup retired custodian: terminal=%t completed=%t stops=%d err=%v", terminal, observed.Completed, stops.Load(), err)
 	}
 	contact := infrastructurePreparationContact{resources: &infrastructureRoutingResources{reader: reader, target: store}, selection: infrastructureRoutingSelection{owner: startup}}
 	// Even a caller requesting refresh cannot retire an owner before ReadyCurrent fences A.
-	outcome, err := contact.requestUpgrade(ctx, pin, infrastructure.UpgradeRequest{Action: infrastructure.UpgradeReadyCurrent, OperationID: operation, Context: reference}, true)
+	outcome, err := contact.requestUpgrade(ctx, pin, infrastructure.UpgradeRequest{Action: infrastructure.UpgradeReadyCurrent, OperationID: operation, Context: reference}, upgradeOwnerRefreshExplicit)
 	if err != nil || outcome.Condition != infrastructure.UpgradePending || !outcome.Report.Completed || outcome.Report.OperationID != operation || contacts.Load() != 1 || stops.Load() != 0 {
 		t.Fatalf("completed cleanup did not contact current owner: outcome=%+v contacts=%d stops=%d err=%v", outcome, contacts.Load(), stops.Load(), err)
 	}
@@ -170,7 +170,7 @@ func prependHistoricalInspectionRefresh(t *testing.T, data []byte, binding task.
 	return data, legacy
 }
 
-func newUpgradeInspectionPeer(t *testing.T, ctx context.Context, store *taskdir.Store, pin taskdir.RootPin, operation infrastructure.UpgradeOperationID) (infrastructure.StartupReference, infrastructure.LaunchContextReference, *atomic.Int32, *atomic.Int32) {
+func newUpgradeInspectionPeer(t *testing.T, ctx context.Context, store *taskdir.Store, pin taskdir.RootPin, operation infrastructure.UpgradeOperationID, action infrastructure.UpgradeAction) (infrastructure.StartupReference, infrastructure.LaunchContextReference, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
 	selected := infrastructure.LaunchContext{Protocol: infrastructure.RecordProtocolVersion, Root: store.Root, RootID: store.RootID, OS: runtime.GOOS, SupervisorExecutable: "/fixture/pueue", ControlEnvironment: []string{}, MaintenanceEnvironment: []string{}}
 	reference, err := infrastructure.StageLaunchContext(ctx, store, selected)
@@ -191,7 +191,7 @@ func newUpgradeInspectionPeer(t *testing.T, ctx context.Context, store *taskdir.
 		t.Fatal(err)
 	}
 	stops, contacts := new(atomic.Int32), new(atomic.Int32)
-	endpoint := serveUpgradeInspectionPeer(t, ctx, pin, startup, operation, stops, contacts)
+	endpoint := serveUpgradeInspectionPeer(t, ctx, pin, startup, operation, action, stops, contacts)
 	lease, acquired, err := infrastructure.TryAcquireLease(ctx, filepath.Join(store.Root, ".infrastructure-owner.lock"))
 	if err != nil || !acquired {
 		t.Fatalf("owner lease: acquired=%t err=%v", acquired, err)
@@ -205,7 +205,7 @@ func newUpgradeInspectionPeer(t *testing.T, ctx context.Context, store *taskdir.
 	return startup, reference, stops, contacts
 }
 
-func serveUpgradeInspectionPeer(t *testing.T, ctx context.Context, pin taskdir.RootPin, startup infrastructure.StartupReference, operation infrastructure.UpgradeOperationID, stops, contacts *atomic.Int32) infrastructure.EndpointIdentity {
+func serveUpgradeInspectionPeer(t *testing.T, ctx context.Context, pin taskdir.RootPin, startup infrastructure.StartupReference, operation infrastructure.UpgradeOperationID, action infrastructure.UpgradeAction, stops, contacts *atomic.Int32) infrastructure.EndpointIdentity {
 	t.Helper()
 	path := filepath.Join(pin.Root(), "0000000000001")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
@@ -230,7 +230,7 @@ func serveUpgradeInspectionPeer(t *testing.T, ctx context.Context, pin taskdir.R
 				t.Error(acceptErr)
 				return
 			}
-			if replyErr := replyUpgradeInspection(ctx, connection, pin, startup, operation, stops, contacts); replyErr != nil {
+			if replyErr := replyUpgradeInspection(ctx, connection, pin, startup, operation, action, stops, contacts); replyErr != nil {
 				t.Error(replyErr)
 			}
 		}
@@ -247,7 +247,7 @@ func serveUpgradeInspectionPeer(t *testing.T, ctx context.Context, pin taskdir.R
 
 // A finite wire double echoes the authenticated subject and bounded pending
 // projection. Native mutation/phase behavior is not implemented by this peer.
-func replyUpgradeInspection(ctx context.Context, connection *net.UnixConn, pin taskdir.RootPin, startup infrastructure.StartupReference, operation infrastructure.UpgradeOperationID, stops, contacts *atomic.Int32) (resultErr error) {
+func replyUpgradeInspection(ctx context.Context, connection *net.UnixConn, pin taskdir.RootPin, startup infrastructure.StartupReference, operation infrastructure.UpgradeOperationID, action infrastructure.UpgradeAction, stops, contacts *atomic.Int32) (resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, connection.Close()) }()
 	deadline, _ := ctx.Deadline()
 	if err := connection.SetDeadline(deadline); err != nil {
@@ -276,7 +276,7 @@ func replyUpgradeInspection(ctx context.Context, connection *net.UnixConn, pin t
 		return json.NewEncoder(connection).Encode(request)
 	}
 	contacts.Add(1)
-	if actual.OperationID != operation || actual.Action != infrastructure.UpgradeReadyCurrent {
+	if actual.OperationID != operation || actual.Action != action {
 		return infrastructure.ErrIdentity
 	}
 	observed, _, err := pueue.ObservePrivateUpgrade(ctx, pin, pueue.UpgradeOperationID(operation))
@@ -289,4 +289,44 @@ func replyUpgradeInspection(ctx context.Context, connection *net.UnixConn, pin t
 		return err
 	}
 	return json.NewEncoder(connection).Encode(request)
+}
+
+// At the recorded completion tail the serving owner started the successor and
+// holds its sole Wait. An explicit refresh that gains no helper must keep that
+// owner, so the same resident receives the completion and restart custody is
+// never stranded in a released predecessor.
+func TestUpgradeCompletionTailRefreshKeepsWaitHolder(t *testing.T) {
+	store, client, _ := newOwnedPreparationProbe(t)
+	pin, operation := seedRecordedUpgradeCompletionTail(t, store, client.Binding())
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	err := pueue.WithExistingBootstrapLockContext(ctx, store.Root, func(locked context.Context) error {
+		observed, stage, stageErr := pueue.ObservePrivateUpgradeStartStageWithLock(locked, pin, pueue.UpgradeOperationID(operation))
+		if stageErr != nil || stage != pueue.PrivateUpgradeMigrationCompletionRecorded || observed.Completed {
+			t.Fatalf("fixture is not the production-validated completion tail: stage=%q observed=%+v err=%v", stage, observed, stageErr)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startup, reference, stops, contacts := newUpgradeInspectionPeer(t, ctx, store, pin, operation, infrastructure.UpgradeComplete)
+	reader, err := taskdir.OpenReadOnlyStoreContext(ctx, store.Root, predicate.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := reader.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	_, released, terminal, err := releaseUpgradeOwnerRefreshServing(ctx, reader, pin, operation, startup, upgradeOwnerRefreshExplicit)
+	if err != nil || released || terminal || stops.Load() != 0 {
+		t.Fatalf("completion tail refresh retired the Wait holder: released=%t terminal=%t stops=%d err=%v", released, terminal, stops.Load(), err)
+	}
+	contact := infrastructurePreparationContact{resources: &infrastructureRoutingResources{reader: reader, target: store}, selection: infrastructureRoutingSelection{owner: startup}}
+	outcome, err := contact.requestUpgrade(ctx, pin, infrastructure.UpgradeRequest{Action: infrastructure.UpgradeComplete, OperationID: operation, Context: reference}, upgradeOwnerRefreshExplicit)
+	if err != nil || outcome.Report.OperationID != operation || contacts.Load() != 1 || stops.Load() != 0 {
+		t.Fatalf("completion tail did not reach the same serving owner: outcome=%+v contacts=%d stops=%d err=%v", outcome, contacts.Load(), stops.Load(), err)
+	}
 }
