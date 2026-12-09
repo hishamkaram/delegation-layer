@@ -75,3 +75,20 @@ func TestRuntimeRestartCustodyRefusalCrossesActualWire(t *testing.T) {
 		})
 	}
 }
+
+// Issue #221: a deadline inside the resident's commit-guard startup-intent read
+// is observation expiry. Through the real application classifier it must stay a
+// timeout without an evidence-fault cause, so the matching resident keeps
+// same-From reconciliation instead of closing.
+func TestRuntimeRestartCommitGuardDeadlineKeepsReconciliation(t *testing.T) {
+	outcome, keeps, err := infrastructure.RuntimeRestartCommitGuardDeadlineForTest(t, (infrastructurehost.Host{}).ClassifyPreparation)
+	if err != nil || outcome.Validate() != nil {
+		t.Fatalf("actual application/server wire failed: outcome=%+v err=%v", outcome, err)
+	}
+	if outcome.Condition != infrastructure.PreparationTimeout || outcome.Failure.Causes != infrastructure.PreparationCauseDeadline || outcome.Failure.IndependentFault {
+		t.Fatalf("commit-guard deadline became a fault: %+v", outcome)
+	}
+	if !keeps {
+		t.Fatal("matching resident closed on observation expiry")
+	}
+}

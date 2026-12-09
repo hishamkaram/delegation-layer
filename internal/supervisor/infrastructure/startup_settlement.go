@@ -355,7 +355,7 @@ func validateNamedStartupEvidence(ctx context.Context, reader ownerRecordReader,
 	}
 	intent, readErr := readPinnedIntent(ctx, reader, pin, sequence)
 	if readErr != nil {
-		return errors.Join(task.ErrEvidenceFault, readErr)
+		return startupEvidenceFault(readErr)
 	}
 	recordReference, referenceErr := ReferenceStartup(intent)
 	if referenceErr != nil {
@@ -363,7 +363,7 @@ func validateNamedStartupEvidence(ctx context.Context, reader ownerRecordReader,
 	}
 	evidence, evidenceErr := loadSettlementEvidence(ctx, reader, pin, recordReference)
 	if evidenceErr != nil {
-		return errors.Join(task.ErrEvidenceFault, evidenceErr)
+		return startupEvidenceFault(evidenceErr)
 	}
 	if (prefix == "assumption-" && evidence.assumption == nil) || (prefix == "publication-" && evidence.publication == nil) {
 		return errors.Join(task.ErrEvidenceFault, os.ErrNotExist)

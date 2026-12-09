@@ -419,7 +419,7 @@ func TestStartupSettlementListedEvidenceMissingIsFault(t *testing.T) {
 			}
 			reader.fault = errors.Join(os.ErrNotExist, context.Canceled)
 			_, err = validateSettlementEvidenceInventory(t.Context(), reader, fixture.journal.pin, fixture.assumption.Startup)
-			if !errors.Is(err, context.Canceled) || task.RecordAbsent(err) {
+			if !errors.Is(err, context.Canceled) || !errors.Is(err, task.ErrEvidenceFault) || task.RecordAbsent(err) {
 				t.Fatalf("joined context fault lost: %v", err)
 			}
 		})
