@@ -143,7 +143,7 @@ func validateIntentAppend(ctx context.Context, reader intentRecordReader, pin ta
 		}
 		saved, readErr := readPinnedIntent(ctx, reader, pin, sequence)
 		if readErr != nil {
-			return errors.Join(task.ErrEvidenceFault, readErr)
+			return startupEvidenceFault(readErr)
 		}
 		if sequence == intent.Sequence {
 			existing = true
@@ -331,6 +331,17 @@ func readPinnedIntent(ctx context.Context, reader intentRecordReader, pin taskdi
 	return intent, nil
 }
 
+// startupEvidenceFault marks a failed read of listed or referenced startup
+// evidence as an evidence fault. An interrupted read did not complete a
+// validated observation, so a pure context interruption passes through
+// unchanged; callers still own cleanup and retry classification.
+func startupEvidenceFault(err error) error {
+	if err == nil || task.ContextInterruptionOnly(err) {
+		return err
+	}
+	return errors.Join(task.ErrEvidenceFault, err)
+}
+
 func latestPinnedIntent(ctx context.Context, reader intentRecordReader, pin taskdir.RootPin) (StartupIntent, bool, error) {
 	names, err := reader.names(ctx)
 	if errors.Is(err, os.ErrNotExist) {
@@ -355,7 +366,7 @@ func latestPinnedIntent(ctx context.Context, reader intentRecordReader, pin task
 	}
 	intent, err := readPinnedIntent(ctx, reader, pin, latest)
 	if err != nil {
-		return StartupIntent{}, false, errors.Join(task.ErrEvidenceFault, err)
+		return StartupIntent{}, false, startupEvidenceFault(err)
 	}
 	return intent, true, nil
 }

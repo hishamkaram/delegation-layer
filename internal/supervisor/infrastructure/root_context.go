@@ -2,7 +2,6 @@ package infrastructure
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -60,11 +59,8 @@ func readHistoricalRootContext(ctx context.Context, reader ownerRecordReader, pi
 		return coordinates, "", err
 	}
 	intent, err := readPinnedIntent(ctx, reader, pin, sequence)
-	if task.ContextInterruptionOnly(err) {
-		return coordinates, "", err
-	}
 	if err != nil {
-		return coordinates, "", errors.Join(task.ErrEvidenceFault, err)
+		return coordinates, "", startupEvidenceFault(err)
 	}
 	coordinates = task.RootContextCoordinates{Device: intent.Inputs.RootDevice, Inode: intent.Inputs.RootInode}
 	token, err = task.ConnectorRootToken(pin.RootID(), coordinates)

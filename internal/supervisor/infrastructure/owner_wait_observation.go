@@ -198,7 +198,7 @@ func validateWaitHistoryInventory(names []string, latest uint64) error {
 func observeHistoricalCustodian(ctx context.Context, journal *intentJournal, reader ownerRecordReader, pin taskdir.RootPin, current StartupReference, sequence uint64, boot string, live liveHistoricalResident) error {
 	intent, err := readPinnedIntent(ctx, reader, pin, sequence)
 	if err != nil {
-		return errors.Join(task.ErrEvidenceFault, err)
+		return startupEvidenceFault(err)
 	}
 	reference, err := ReferenceStartup(intent)
 	if err != nil {

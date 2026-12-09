@@ -2,7 +2,6 @@ package infrastructure
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -190,7 +189,7 @@ func readContextRecords(ctx context.Context, reader contextRecordReader, referen
 	defer func() {
 		if resultErr != nil {
 			record = LaunchContext{}
-			if errors.Is(resultErr, context.Canceled) || errors.Is(resultErr, context.DeadlineExceeded) {
+			if task.ContextInterruptionOnly(resultErr) {
 				resultErr = redactedContextReadError{cause: resultErr}
 				return
 			}

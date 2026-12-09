@@ -139,8 +139,13 @@ func readOwnerStopSnapshot(ctx context.Context, reader *taskdir.ReadOnlyStore, p
 		if index == 3 && task.RecordAbsent(err) {
 			continue
 		}
+		if index == 3 {
+			if interrupted := interruptedOptionalRead(ctx, err); interrupted != nil {
+				return ownerStopSnapshot{}, interrupted
+			}
+		}
 		if err != nil {
-			return ownerStopSnapshot{}, errors.Join(task.ErrEvidenceFault, err)
+			return ownerStopSnapshot{}, startupEvidenceFault(err)
 		}
 		if len(data) == 0 {
 			return ownerStopSnapshot{}, errors.Join(task.ErrEvidenceFault, ErrIdentity)
@@ -230,13 +235,16 @@ func ownerStopSuccessorAccepted(ctx context.Context, reader *taskdir.ReadOnlySto
 	}
 	data, err := reader.ReadInfrastructureRecordContext(ctx, intentName(latest))
 	if err != nil {
-		return false, errors.Join(task.ErrEvidenceFault, err)
+		return false, startupEvidenceFault(err)
 	}
 	_, bootID, err := decodeOwnerStopIntent(selected.pin, latest, data)
 	if err != nil || lifetime.CompareBootIDs(selected.bootID, bootID) != lifetime.BootSame {
 		return false, errors.Join(ErrIdentity, err)
 	}
 	current, err := reader.ReadInfrastructureRecordContext(ctx, intentName(latest))
+	if task.ContextInterruptionOnly(err) {
+		return false, err
+	}
 	if err != nil || !bytes.Equal(current, data) {
 		return false, errors.Join(ErrIdentity, err)
 	}
@@ -349,14 +357,8 @@ func verifySelectedOwnerStopSnapshot(ctx context.Context, reader *taskdir.ReadOn
 	for index, name := range names {
 		current, readErr := reader.ReadInfrastructureRecordContext(ctx, name)
 		if index == 3 && len(records[index]) == 0 {
-			if task.RecordAbsent(readErr) {
-				continue
-			}
-			if readErr != nil {
-				return ownerStopSnapshotReadError(readErr)
-			}
-			if releaseErr := validateAddedOwnerStopSettlement(current, locator); releaseErr != nil {
-				return releaseErr
+			if err := verifyLateOwnerStopSettlement(ctx, current, readErr, locator); err != nil {
+				return err
 			}
 			continue
 		}
@@ -377,12 +379,42 @@ func verifySelectedOwnerStopSnapshot(ctx context.Context, reader *taskdir.ReadOn
 	return ctx.Err()
 }
 
+// verifyLateOwnerStopSettlement rechecks the optional settlement that was
+// absent at capture: it may still be absent, or be the selected owner's later
+// bound release or absence record.
+func verifyLateOwnerStopSettlement(ctx context.Context, data []byte, readErr error, locator ownerStopLocator) error {
+	if task.RecordAbsent(readErr) {
+		return nil
+	}
+	if interrupted := interruptedOptionalRead(ctx, readErr); interrupted != nil {
+		return interrupted
+	}
+	if readErr != nil {
+		return ownerStopSnapshotReadError(readErr)
+	}
+	return validateAddedOwnerStopSettlement(data, locator)
+}
+
 func validateAddedOwnerStopSettlement(data []byte, locator ownerStopLocator) error {
 	reason, err := ownerStopSettlementReason(data, locator)
 	if err != nil || reason != settlementServingReleased && reason != settlementAssumedAbsent {
 		return errors.Join(ErrIdentity, err)
 	}
 	return nil
+}
+
+// interruptedOptionalRead returns the caller's interruption when a read of the
+// optional settlement record failed only with absence and context causes. The
+// record may be absent, so that read is merely interrupted, not a fault.
+// Otherwise it returns nil and the caller classifies err.
+func interruptedOptionalRead(ctx context.Context, err error) error {
+	interrupted := ctx.Err()
+	if interrupted == nil || !task.AllErrorCauses(err, func(cause error) bool {
+		return errors.Is(cause, os.ErrNotExist) || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded)
+	}) {
+		return nil
+	}
+	return interrupted
 }
 
 // Interrupted reads cannot prove identity change. Preserve any independently
