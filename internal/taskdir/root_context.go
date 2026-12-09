@@ -122,6 +122,9 @@ func (r *ReadOnlyStore) RootContextOrigin(ctx context.Context, expectedToken str
 		return origin, false, err
 	}
 	current, err := s.PinRootContext(ctx)
+	if observationInterrupted(err) {
+		return origin, false, err
+	}
 	if err != nil || !pin.Equal(current) {
 		return origin, false, errors.Join(task.ErrIdentityMismatch, err)
 	}

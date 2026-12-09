@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -65,6 +66,31 @@ func TestAllErrorCausesDoesNotEvaluateAbsentCauses(t *testing.T) {
 	for _, err := range []error{nil, causeJoinError{}} {
 		if AllErrorCauses(err, nil) {
 			t.Fatal("an absent cause matched")
+		}
+	}
+}
+
+func TestContextInterruptionOnly(t *testing.T) {
+	for _, err := range []error{
+		context.Canceled,
+		context.DeadlineExceeded,
+		fmt.Errorf("read: %w", context.Canceled),
+		errors.Join(context.Canceled, fmt.Errorf("pin: %w", context.DeadlineExceeded)),
+	} {
+		if !ContextInterruptionOnly(err) {
+			t.Fatalf("%v was not a pure interruption", err)
+		}
+	}
+	for _, err := range []error{
+		nil,
+		causeJoinError{},
+		errors.New("disk fault"),
+		errors.Join(context.Canceled, errors.New("disk fault")),
+		fmt.Errorf("%w: %w", ErrEvidenceFault, context.Canceled),
+		errors.Join(ErrIdentityMismatch, context.DeadlineExceeded),
+	} {
+		if ContextInterruptionOnly(err) {
+			t.Fatalf("%v was treated as a pure interruption", err)
 		}
 	}
 }

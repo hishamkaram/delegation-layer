@@ -184,9 +184,7 @@ func lifetimeCompletionDependencyError(err error) error {
 // own cancellation or deadline. Such a read did not complete, so it is not
 // evidence about the task and must not be marked as an evidence fault.
 func observationInterrupted(err error) bool {
-	return err != nil && task.AllErrorCauses(err, func(cause error) bool {
-		return errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded)
-	})
+	return task.ContextInterruptionOnly(err)
 }
 
 func (td *TaskDir) rejectRecoveredLifetimeLaunchContext(ctx context.Context) error {

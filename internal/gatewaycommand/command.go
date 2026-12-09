@@ -299,9 +299,7 @@ func publicError(err error) (failure, next string, exitCode int) {
 }
 
 func publicInterruption(err error) bool {
-	return task.AllErrorCauses(err, func(cause error) bool {
-		return errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded)
-	})
+	return task.ContextInterruptionOnly(err)
 }
 
 func publicSDKError(err error) (code, next string) {

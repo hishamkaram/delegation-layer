@@ -60,6 +60,9 @@ func readHistoricalRootContext(ctx context.Context, reader ownerRecordReader, pi
 		return coordinates, "", err
 	}
 	intent, err := readPinnedIntent(ctx, reader, pin, sequence)
+	if task.ContextInterruptionOnly(err) {
+		return coordinates, "", err
+	}
 	if err != nil {
 		return coordinates, "", errors.Join(task.ErrEvidenceFault, err)
 	}

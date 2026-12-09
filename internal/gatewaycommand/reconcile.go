@@ -33,6 +33,10 @@ func (c invocation) repairContext(ctx context.Context, response Response) (Respo
 		}
 		response.RootContext = &prepared
 		response.NextAction = "confirm_root_context_reconciliation"
+		if prepared.AlreadyReconciled {
+			// The binding is committed; confirming again is never the next step.
+			response.NextAction = "run_gateway_doctor"
+		}
 		return response, nil
 	}
 	if !c.arguments.OfflineConfirmed {
@@ -132,6 +136,9 @@ func (g rootContextRuntimeGate) WithQuiescentRoot(ctx context.Context, expected 
 
 func (g rootContextRuntimeGate) requirePin(ctx context.Context, expected taskdir.RootPin) error {
 	pin, err := g.store.PinRootContext(ctx)
+	if publicInterruption(err) {
+		return err
+	}
 	if err != nil || !pin.Equal(expected) {
 		return errors.Join(task.ErrIdentityMismatch, err)
 	}
@@ -171,7 +178,17 @@ func (g rootContextRuntimeGate) observeRuntime(ctx context.Context, binding task
 	if observeErr == nil {
 		observeErr = supervisor.CheckRuntimeQuiescence(ctx, g.store, binding, snapshot.Jobs)
 	}
-	return rootContextNativeError(errors.Join(observeErr, client.CloseAfterPending(observeErr)))
+	return rootContextRuntimeObservationError(ctx, errors.Join(observeErr, client.CloseAfterPending(observeErr)))
+}
+
+// rootContextRuntimeObservationError applies the supervisor owner's rule: a
+// quiescence scan that saw only clean busy work is interrupted only when this
+// observation's own context ended. Otherwise each cause keeps its attribution.
+func rootContextRuntimeObservationError(ctx context.Context, err error) error {
+	if _, interrupted := supervisor.MaintenanceInterruption(err); interrupted && ctx.Err() != nil {
+		return &rootContextInterruptedError{cause: err}
+	}
+	return rootContextNativeError(err)
 }
 
 // The original owner classifies the complete error after transport cleanup.
@@ -182,6 +199,17 @@ func (e *rootContextRuntimeBusyError) Error() string {
 	return "native work prevents root context reconciliation"
 }
 func (e *rootContextRuntimeBusyError) Unwrap() error { return e.cause }
+
+// rootContextInterruptedError records that the runtime observation's own
+// context ended after it saw only clean busy work. Root-context projection
+// keeps that decision local; profile-lock contention elsewhere retains its own
+// busy guidance.
+type rootContextInterruptedError struct{ cause error }
+
+func (e *rootContextInterruptedError) Error() string {
+	return "root context observation was interrupted"
+}
+func (e *rootContextInterruptedError) Unwrap() error { return e.cause }
 
 type rootContextChallengeStaleError struct{ cause error }
 
@@ -202,6 +230,9 @@ func rootContextNativeError(err error) error {
 	if publicInterruption(err) {
 		return err
 	}
+	if rootContextObservationInterrupted(err) {
+		return err
+	}
 	if supervisor.MaintenanceBusy(err) {
 		return &rootContextRuntimeBusyError{cause: err}
 	}
@@ -214,6 +245,17 @@ func rootContextNativeError(err error) error {
 		}
 	}
 	return errors.Join(ErrRootContextEvidence, err)
+}
+
+// rootContextObservationInterrupted keeps an interruption already decided by
+// rootContextRuntimeObservationError. Any joined fault defeats it.
+func rootContextObservationInterrupted(err error) bool {
+	var interrupted *rootContextInterruptedError
+	if !errors.As(err, &interrupted) {
+		return false
+	}
+	_, ok := supervisor.MaintenanceInterruption(err)
+	return ok
 }
 
 func onlyRootContextCause(err, expected error) bool {
@@ -229,7 +271,13 @@ func rootContextTransitionOnly(err error) bool {
 func rootContextPublicError(err error) (failure, next string, exitCode int, matched bool) {
 	var busy *rootContextRuntimeBusyError
 	var stale *rootContextChallengeStaleError
+	var interrupted *rootContextInterruptedError
 	switch {
+	case errors.As(err, &interrupted):
+		if rootContextObservationInterrupted(err) {
+			return "gateway_operation_interrupted", "inspect_same_profile", 1, true
+		}
+		return "root_context_evidence_unreadable", "stop_and_report", 1, true
 	case errors.As(err, &stale):
 		if onlyRootContextCause(err, task.ErrRequestConflict) {
 			return "root_context_challenge_stale", "prepare_root_context_reconciliation", 1, true

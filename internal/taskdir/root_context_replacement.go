@@ -28,6 +28,10 @@ func (s *Store) replaceRootContextRecord(ctx context.Context, expectedToken stri
 	}
 	name := "root-context." + id + ".tmp"
 	created, err := s.stageRootContextCandidate(ctx, name, candidate)
+	if !created && observationInterrupted(err) {
+		// This attempt staged nothing, so it cannot have replaced root.json.
+		return err
+	}
 	if err != nil {
 		readbackErr := s.classifyRootContextReplacement(context.WithoutCancel(ctx), old, candidate, err)
 		if !created {

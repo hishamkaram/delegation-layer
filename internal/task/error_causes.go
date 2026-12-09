@@ -1,6 +1,9 @@
 package task
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
 // AllErrorCauses reports whether every leaf of a nonempty error tree matches
 // the caller's predicate. Nil errors and joins without causes never match.
@@ -24,6 +27,17 @@ func AllErrorCauses(err error, leaf func(error) bool) bool {
 		return AllErrorCauses(cause, leaf)
 	}
 	return leaf(err)
+}
+
+// ContextInterruptionOnly reports whether every leaf cause of err is a context
+// cancellation or deadline. Such an operation ended before it completed, so the
+// error is not evidence about the observed subject. Any concrete cause makes it
+// false. It inspects leaf causes only: a boundary whose wrappers retain cleanup
+// ownership must classify that ownership before calling it.
+func ContextInterruptionOnly(err error) bool {
+	return AllErrorCauses(err, func(cause error) bool {
+		return errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded)
+	})
 }
 
 // AnyErrorNode reports whether a node in the error tree matches the predicate.

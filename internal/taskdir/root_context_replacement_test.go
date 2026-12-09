@@ -21,6 +21,14 @@ type rootContextReplacementFault struct {
 	stage   error
 	barrier error
 	staged  func()
+	create  func()
+}
+
+func (fault *rootContextReplacementFault) OnBeforeStageCreate(string, string) error {
+	if fault.create != nil {
+		fault.create()
+	}
+	return nil
 }
 
 func (fault *rootContextReplacementFault) OnBeforeRootContextRename(stage, destination string) error {
@@ -283,4 +291,65 @@ func TestRootContextCancellationAfterStagingDoesNotCommit(t *testing.T) {
 	// stage and released maintenance despite its canceled caller context.
 	_, err = store.ConfirmRootContextReconciliation(t.Context(), token, origin, prepared.Challenge, true, rootContextGate(t, store))
 	must(t, err)
+}
+
+// assertRootContextUnchanged proves an interrupted confirmation committed
+// nothing: root.json keeps its prior bytes and no replacement stage remains.
+func assertRootContextUnchanged(t *testing.T, store *Store, old []byte) {
+	t.Helper()
+	winner, err := os.ReadFile(filepath.Join(store.Root, "root.json"))
+	must(t, err)
+	if !bytes.Equal(old, winner) {
+		t.Fatal("interrupted confirmation changed root record")
+	}
+	stages, err := filepath.Glob(filepath.Join(store.Root, "root-context.*"))
+	must(t, err)
+	if len(stages) != 0 {
+		t.Fatalf("interrupted confirmation left stages %v", stages)
+	}
+}
+
+// Regression (#212): ending before the replacement stage existed reported an
+// uncertain-durability fault although root.json was never touched.
+func TestRootContextReplacementPreStageInterruptionIsNotDurabilityFault(t *testing.T) {
+	store := testStore(t)
+	origin, token := rootContextOrigin(t, store)
+	prepared, err := rootContextReader(t, store).PrepareRootContextReconciliation(t.Context(), token, origin)
+	must(t, err)
+	old, err := os.ReadFile(filepath.Join(store.Root, "root.json"))
+	must(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	created := false
+	store.SetFaultInjector(&rootContextReplacementFault{create: func() { created = true; cancel() }})
+	_, err = store.ConfirmRootContextReconciliation(ctx, token, origin, prepared.Challenge, true, rootContextGate(t, store))
+	store.SetFaultInjector(nil)
+	if !created {
+		t.Fatal("confirmation never reached replacement stage creation")
+	}
+	if !observationInterrupted(err) {
+		t.Fatalf("pre-stage interruption = %v, want pure interruption", err)
+	}
+	assertRootContextUnchanged(t, store, old)
+}
+
+// Regression (#212): ending while revalidating history before the rename was
+// wrapped as an evidence fault on the task being read.
+func TestRootContextReplacementRevalidationKeepsInterruption(t *testing.T) {
+	store := testStore(t)
+	origin, token := rootContextOrigin(t, store)
+	rootContextWriteTask(t, store, token)
+	prepared, err := rootContextReader(t, store).PrepareRootContextReconciliation(t.Context(), token, origin)
+	must(t, err)
+	old, err := os.ReadFile(filepath.Join(store.Root, "root.json"))
+	must(t, err)
+	ctx := &callSiteCancel{Context: t.Context(), after: ".(*Store).revalidateRootContextReplacement", caller: ".(*TaskDir).recordedTaskIdentityContext", callee: ".(*Store).readBytesContext"}
+	_, err = store.ConfirmRootContextReconciliation(ctx, token, origin, prepared.Challenge, true, rootContextGate(t, store))
+	if !ctx.fired.Load() {
+		t.Fatal("confirmation never reached the revalidated task request read")
+	}
+	if !observationInterrupted(err) {
+		t.Fatalf("ended revalidation = %v, want pure interruption", err)
+	}
+	assertRootContextUnchanged(t, store, old)
 }
