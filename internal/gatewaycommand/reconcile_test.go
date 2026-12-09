@@ -224,6 +224,9 @@ func TestGatewayRootContextDoesNotExposeWireGuard(t *testing.T) {
 }
 
 func TestGatewayRootContextRuntimeErrorsRetainWholeCause(t *testing.T) {
+	// The caller's context ended, so pure interruption leaves are its own.
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
 	for _, test := range []struct {
 		cause         error
 		code          int
@@ -239,7 +242,7 @@ func TestGatewayRootContextRuntimeErrorsRetainWholeCause(t *testing.T) {
 		{errors.Join(supervisor.ErrRuntimeQuiescenceBusy, os.ErrPermission), 1, "root_context_evidence_unreadable", "stop_and_report"},
 		{&reconciliationCleanupError{cause: supervisor.ErrRuntimeQuiescenceBusy}, 1, "root_context_evidence_unreadable", "stop_and_report"},
 	} {
-		classified := rootContextNativeError(test.cause)
+		classified := rootContextNativeError(ended, test.cause)
 		if !errors.Is(classified, test.cause) {
 			t.Fatal("runtime classification lost its cause")
 		}
@@ -276,7 +279,7 @@ func TestGatewayRootContextRuntimeBusyThenInterrupted(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			observed := rootContextRuntimeObservationError(test.ctx, test.cause)
 			// confirmContext classifies the gate result again with store.Close.
-			classified := rootContextNativeError(errors.Join(observed, test.closeErr))
+			classified := rootContextNativeError(test.ctx, errors.Join(observed, test.closeErr))
 			if !errors.Is(classified, test.cause) {
 				t.Fatal("runtime classification lost its cause")
 			}
@@ -477,9 +480,9 @@ func reconciliationStore(t *testing.T, root string, deps Dependencies) *taskdir.
 	return store
 }
 
-func assertPublicFailure(t *testing.T, err error, failure, next string, code int) {
+func assertPublicFailure(t *testing.T, ctx context.Context, err error, failure, next string, code int) {
 	t.Helper()
-	gotFailure, gotNext, gotCode := publicError(rootContextNativeError(err))
+	gotFailure, gotNext, gotCode := publicError(rootContextNativeError(ctx, err))
 	if gotFailure != failure || gotNext != next || gotCode != code {
 		t.Fatalf("%v projected %s/%s/exit%d, want %s/%s/exit%d", err, gotFailure, gotNext, gotCode, failure, next, code)
 	}
@@ -504,17 +507,17 @@ func TestGatewayRootContextGatePinKeepsInterruption(t *testing.T) {
 		if !publicInterruption(err) {
 			t.Fatalf("ended gate pin = %v, want pure interruption", err)
 		}
-		assertPublicFailure(t, err, "gateway_operation_interrupted", "inspect_same_profile", 1)
+		assertPublicFailure(t, ended, err, "gateway_operation_interrupted", "inspect_same_profile", 1)
 	}
 	err = gate.requirePin(t.Context(), taskdir.RootPin{})
 	if !errors.Is(err, task.ErrIdentityMismatch) {
 		t.Fatalf("changed pin lost identity mismatch: %v", err)
 	}
-	assertPublicFailure(t, err, "native_context_changed", "stop_and_report", 1)
+	assertPublicFailure(t, t.Context(), err, "native_context_changed", "stop_and_report", 1)
 	if err = store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	assertPublicFailure(t, gate.requirePin(t.Context(), pin), "root_context_evidence_unreadable", "stop_and_report", 1)
+	assertPublicFailure(t, t.Context(), gate.requirePin(t.Context(), pin), "root_context_evidence_unreadable", "stop_and_report", 1)
 }
 
 // postCommitCancelGate ends the caller's context after the commit callback
@@ -543,7 +546,7 @@ func TestGatewayRootContextPostCommitInterruptionIsRecoverable(t *testing.T) {
 	defer cancel()
 	gate := postCommitCancelGate{runtime: rootContextRuntimeGate{store: store}, cancel: cancel}
 	_, err := store.ConfirmRootContextReconciliation(ctx, client.local.DelegateRootContext, prepared.RootContext.Origin, prepared.RootContext.Challenge, true, gate)
-	assertPublicFailure(t, errors.Join(err, store.Close()), "gateway_operation_interrupted", "inspect_same_profile", 1)
+	assertPublicFailure(t, ctx, errors.Join(err, store.Close()), "gateway_operation_interrupted", "inspect_same_profile", 1)
 	if again := committedReconciliation(t, root, deps); again.RootContext.Challenge != prepared.RootContext.Challenge {
 		t.Fatalf("passive prepare after interrupted commit changed challenge: %+v", again.RootContext)
 	}

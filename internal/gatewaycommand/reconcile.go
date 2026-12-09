@@ -72,7 +72,7 @@ func (c invocation) confirmContext(ctx context.Context, response Response) (Resp
 	}
 	store, err := taskdir.OpenExistingStoreMetadataContext(ctx, local.DelegateRoot, c.dependencies.Predicates)
 	if err != nil {
-		return response, rootContextNativeError(err)
+		return response, rootContextNativeError(ctx, err)
 	}
 	gate := c.dependencies.RootContextGate
 	if gate == nil {
@@ -83,15 +83,15 @@ func (c invocation) confirmContext(ctx context.Context, response Response) (Resp
 	if confirmErr == nil {
 		response.RootContext = &confirmed
 	}
-	return response, rootContextNativeError(errors.Join(confirmErr, store.Close()))
+	return response, rootContextNativeError(ctx, errors.Join(confirmErr, store.Close()))
 }
 
 func (c invocation) prepareContext(ctx context.Context, local deviceclient.LocalContextInfo) (result taskdir.RootContextReconciliation, resultErr error) {
 	reader, err := taskdir.OpenReadOnlyStoreContext(ctx, local.DelegateRoot, c.dependencies.Predicates)
 	if err != nil {
-		return result, rootContextNativeError(err)
+		return result, rootContextNativeError(ctx, err)
 	}
-	defer func() { resultErr = rootContextNativeError(errors.Join(resultErr, reader.Close())) }()
+	defer func() { resultErr = rootContextNativeError(ctx, errors.Join(resultErr, reader.Close())) }()
 	origin, found, err := reader.RootContextOrigin(ctx, local.DelegateRootContext)
 	if err != nil {
 		return result, err
@@ -169,10 +169,11 @@ func (g rootContextRuntimeGate) observeQuiescence(ctx context.Context) error {
 func (g rootContextRuntimeGate) observeRuntime(ctx context.Context, binding task.SupervisorRef) error {
 	client, err := pueue.BindSaved(ctx, binding, g.options)
 	if err != nil {
-		if client != nil {
-			err = errors.Join(err, client.CloseAfterPending(err))
+		closeErr := client.CloseAfterPending(err)
+		if closeErr == nil && rootContextCallerInterrupted(ctx, err) {
+			return err
 		}
-		return errors.Join(ErrRootContextEvidence, err)
+		return errors.Join(ErrRootContextEvidence, err, closeErr)
 	}
 	snapshot, observeErr := client.Snapshot(ctx)
 	if observeErr == nil {
@@ -188,7 +189,7 @@ func rootContextRuntimeObservationError(ctx context.Context, err error) error {
 	if _, interrupted := supervisor.MaintenanceInterruption(err); interrupted && ctx.Err() != nil {
 		return &rootContextInterruptedError{cause: err}
 	}
-	return rootContextNativeError(err)
+	return rootContextNativeError(ctx, err)
 }
 
 // The original owner classifies the complete error after transport cleanup.
@@ -220,14 +221,14 @@ func (e *rootContextChallengeStaleError) Unwrap() error { return e.cause }
 
 // Native preparation and confirmation share the same whole-error policy after
 // their read/transport/store cleanup. SDK/profile failures retain their owner.
-func rootContextNativeError(err error) error {
+func rootContextNativeError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
 	if taskdir.CleanupFault(err) {
 		return errors.Join(ErrRootContextEvidence, err)
 	}
-	if publicInterruption(err) {
+	if rootContextCallerInterrupted(ctx, err) {
 		return err
 	}
 	if rootContextObservationInterrupted(err) {
@@ -245,6 +246,14 @@ func rootContextNativeError(err error) error {
 		}
 	}
 	return errors.Join(ErrRootContextEvidence, err)
+}
+
+// rootContextCallerInterrupted applies the supervisor owner's attribution
+// rule: a pure cancellation or deadline is this operation's interruption only
+// when its own context ended. While ctx is live, the same leaves came from an
+// internal bound and remain evidence about the observed resource.
+func rootContextCallerInterrupted(ctx context.Context, err error) bool {
+	return ctx.Err() != nil && publicInterruption(err)
 }
 
 // rootContextObservationInterrupted keeps an interruption already decided by
