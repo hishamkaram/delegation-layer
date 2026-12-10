@@ -10,10 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/retirementtest"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
 )
 
 // retireAppTask retires a natively closed, unpublished task through the
@@ -252,4 +254,33 @@ func TestDispatchRetiredExplicitIDIsTaskPrunedWithoutLaunch(t *testing.T) {
 		t.Fatalf("dispatch recreated the retired task directory: %v", err)
 	}
 	assertOrdinarySubmissionCommandCount(t, fixture.commandLog, "add", 0)
+}
+
+// TestContinueRefusedAtInspectionProjectsPredecessorPruned is a projection
+// check: it renders the result shape tasklifecycle's projectCreationContext
+// returns for a worker-refused retired predecessor (proven there by
+// TestProjectCreationReportsOnlyProvenInspectionRefusal) and requires the
+// public response to match the eager retired-predecessor contract.
+func TestContinueRefusedAtInspectionProjectsPredecessorPruned(t *testing.T) {
+	predecessor := strings.Repeat("b", 32)
+	observed := tasklifecycle.ContinuationResult{
+		PredecessorID: predecessor,
+		Dispatch: &tasklifecycle.DispatchResult{
+			TaskID: strings.Repeat("c", 32), Record: tasklifecycle.RecordAbsent, Phase: tasklifecycle.DispatchPredecessor,
+			Failure: admission.WithStage("resolve-predecessor", fmt.Errorf("%w: task %s", task.ErrTaskPruned, predecessor)),
+		},
+	}
+	result := continuationCommandResult(observed)
+	var output bytes.Buffer
+	if err := writeJSONResponse(&output, "continue", &result.response, result.err); err != nil {
+		t.Fatal(err)
+	}
+	var response Response
+	if err := json.Unmarshal(output.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	failure := response.Failure
+	if result.code != 1 || response.TaskRecord != "not_created" || failure == nil || failure.Code != "predecessor_pruned" || failure.NextAction != "correct_request" {
+		t.Fatalf("inspection-time retired predecessor: exit=%d response=%+v failure=%+v", result.code, response, failure)
+	}
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/retirementtest"
 )
 
 // workerSuccessorFixture is one state root with a sealed-shape predecessor
@@ -415,14 +416,14 @@ func TestInspectionCandidateDependenciesReadPredecessorOnlyForProspectiveSuccess
 	fresh.PriorSession = nil
 	production := Dependencies{ResourceChecker: fixtureResources, Environment: os.Environ()}.normalized()
 	for name, request := range map[string]task.TaskRecord{"interactive continuation": interactive, "fresh or models task": fresh} {
-		if _, err := inspectionCandidateDependencies(production, fixture.store, request, nil); err != nil {
+		if _, err := inspectionCandidateDependencies(t.Context(), production, fixture.store, request, nil); err != nil {
 			t.Fatalf("%s opened a predecessor: %v", name, err)
 		}
 	}
-	if _, err := inspectionCandidateDependencies(production, fixture.store, prospective, &task.MetaRecord{}); err != nil {
+	if _, err := inspectionCandidateDependencies(t.Context(), production, fixture.store, prospective, &task.MetaRecord{}); err != nil {
 		t.Fatalf("admitted successor opened its predecessor: %v", err)
 	}
-	if _, err := inspectionCandidateDependencies(production, fixture.store, prospective, nil); !errors.Is(err, os.ErrNotExist) {
+	if _, err := inspectionCandidateDependencies(t.Context(), production, fixture.store, prospective, nil); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("prospective successor without predecessor = %v, want the store's absence", err)
 	}
 }
@@ -568,4 +569,88 @@ func roundTripSuccessorDefinition(t *testing.T, fixture *workerSuccessorFixture,
 		t.Fatalf("%s %s %s native=%t: worker definition differs from the admitted binding (err=%v)", description.ID, reference.Version, reference.SHA256[:8], native, err)
 	}
 	return true
+}
+
+// TestInspectionWorkerRecordsRefusalOnlyForRetiredPredecessor retires, or
+// otherwise removes, the immediate predecessor after admission bound the
+// prospective successor and before the worker prepares its candidate. Only a
+// store-proven retirement yields the durable predecessor-pruned refusal; a
+// predecessor that vanished without a retirement record, or whose record is
+// unreadable, stays an ordinary unavailable inspection. None runs native work.
+func TestInspectionWorkerRecordsRefusalOnlyForRetiredPredecessor(t *testing.T) {
+	for _, tc := range []struct {
+		removal     string
+		wantStage   string
+		wantRefusal bool
+	}{
+		{removal: "retired", wantStage: inspectionPredecessorPrunedStage, wantRefusal: true},
+		{removal: "vanished without record", wantStage: "prepare-candidate"},
+		{removal: "corrupt retirement record", wantStage: "prepare-candidate"},
+	} {
+		t.Run(tc.removal, func(t *testing.T) {
+			fixture := newWorkerSuccessorFixture(t)
+			predecessor := fixture.createPredecessor(t, strings.Repeat("b", 32), modernCCRCase())
+			_, predecessorMeta := loadWorkerSuccessorRecords(t, fixture.store, predecessor.TaskID)
+			request := fixture.successorRequest(t, predecessor, "recorded-session")
+			candidate, err := NativeCatalog().SuccessorCandidate(request, *predecessorMeta, os.Environ())
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixture.queueInspection(t, request, candidate)
+			fixture.removePredecessor(t, predecessor.TaskID, tc.removal)
+
+			err = fixture.runWorker(t, request.TaskID, Dependencies{ResourceChecker: fixtureResources})
+			if got := inspectionWorkerFailureStage(err, ""); got != tc.wantStage {
+				t.Fatalf("worker stage = %q (%v), want %q", got, err, tc.wantStage)
+			}
+			if got := fixture.result(t, request.TaskID).Reason; got != inspection.ResultUnavailable {
+				t.Fatalf("worker result = %s, want unavailable", got)
+			}
+			refusal := fixture.refusal(t, request.TaskID)
+			wantRefusal := tc.wantRefusal && refusal != nil && refusal.Reason == inspection.RefusalPredecessorPruned && refusal.PredecessorTaskID == predecessor.TaskID
+			if (refusal != nil) != tc.wantRefusal || (tc.wantRefusal && !wantRefusal) {
+				t.Fatalf("%s refusal = %+v, want recorded=%t", tc.removal, refusal, tc.wantRefusal)
+			}
+			if calls := fixture.nativeCalls(t); calls != 0 {
+				t.Fatalf("refused successor inspection ran %d native commands", calls)
+			}
+		})
+	}
+}
+
+// removePredecessor makes id unavailable after admission: retired through
+// the production retention path, removed with no retirement record, or
+// retired and then left with an unreadable retirement record.
+func (f *workerSuccessorFixture) removePredecessor(t *testing.T, id, removal string) {
+	t.Helper()
+	if removal == "vanished without record" {
+		if err := os.RemoveAll(filepath.Join(f.store.Root, "tasks", id)); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	td, err := f.store.OpenTask(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retirementtest.Retire(t, f.store, td)
+	if removal == "corrupt retirement record" {
+		retirementtest.CorruptRecord(t, f.store, id)
+	}
+}
+
+func (f *workerSuccessorFixture) refusal(t *testing.T, taskID string) *inspection.RefusalRecord {
+	t.Helper()
+	operation, err := inspection.LoadOperationContext(t.Context(), f.store, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusal, readErr := operation.ReadPredecessorRefusalContext(t.Context())
+	if closeErr := operation.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	return refusal
 }

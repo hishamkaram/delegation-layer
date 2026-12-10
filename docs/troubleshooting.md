@@ -202,8 +202,9 @@ After retention, a retired ID's `status` exits `1` with `history: "pruned"`, a
 `retirement` synopsis and `control_fact.reason_code: task_pruned`; other task
 commands and `wait` report `task_pruned` with `next_action: none`. The result and
 logs are gone, and nothing can recover or rerun that task. `continue --task` of a
-retired task returns `predecessor_pruned` with `correct_request`: continue a
-retained successor or dispatch a new task. A new dispatch with the retired ID
+retired task returns `predecessor_pruned` with `correct_request`, also when
+retention retired it while the continuation was in admission inspection: continue
+a retained successor or dispatch a new task. A new dispatch with the retired ID
 returns `task_pruned`; choose a new ID.
 
 After a completed installation handoff, `legacy_present` with

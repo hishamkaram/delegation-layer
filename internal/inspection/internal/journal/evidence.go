@@ -170,7 +170,13 @@ func (o *Operation) CompleteContext(ctx context.Context, reason contract.ResultR
 	if reason == contract.ResultEligible && o.Expired(now) {
 		return contract.ErrAdmissionExpired
 	}
-	resultPublished, err := o.completePreparedContext(ctx, reason, result, now)
+	return o.completeWithRepairContext(ctx, reason, result, now, nil)
+}
+
+// completeWithRepairContext publishes result and completion, and an optional
+// refusal before them, in one control transaction.
+func (o *Operation) completeWithRepairContext(ctx context.Context, reason contract.ResultReason, result contract.ResultRecord, now time.Time, refusal *contract.RefusalRecord) error {
+	resultPublished, err := o.completePreparedContext(ctx, reason, result, now, refusal)
 	if err == nil || !resultPublished {
 		return err
 	}
@@ -179,20 +185,25 @@ func (o *Operation) CompleteContext(ctx context.Context, reason contract.ResultR
 	// must not strand an otherwise valid result forever. The replay remains
 	// create-once and rechecks start/stop authority; taskdir supplies the one
 	// bounded persistence fallback for this recovery attempt.
-	_, repairErr := o.completePreparedContext(context.WithoutCancel(ctx), reason, result, now)
+	_, repairErr := o.completePreparedContext(context.WithoutCancel(ctx), reason, result, now, refusal)
 	if repairErr == nil {
 		return nil
 	}
 	return errors.Join(err, repairErr)
 }
 
-func (o *Operation) completePreparedContext(ctx context.Context, reason contract.ResultReason, result contract.ResultRecord, now time.Time) (resultPublished bool, resultErr error) {
+func (o *Operation) completePreparedContext(ctx context.Context, reason contract.ResultReason, result contract.ResultRecord, now time.Time, refusal *contract.RefusalRecord) (resultPublished bool, resultErr error) {
 	resultErr = withControlTransactionContext(ctx, o.control, func(tx *taskdir.ControlTransaction) error {
 		if stopErr := rejectStoppedEligibility(tx, reason); stopErr != nil {
 			return stopErr
 		}
 		if startErr := o.validateStarted(tx, now); startErr != nil {
 			return startErr
+		}
+		if refusal != nil {
+			if refusalErr := putRefusalBeforeResult(tx, *refusal); refusalErr != nil {
+				return refusalErr
+			}
 		}
 		resultBytes, marshalErr := task.MarshalCanonical(result)
 		if marshalErr != nil {
