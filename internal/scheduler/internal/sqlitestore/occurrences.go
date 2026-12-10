@@ -141,16 +141,24 @@ func (s *Store) Release(ctx context.Context, record contract.OccurrenceRelease) 
 	})
 }
 
-// GetOccurrence returns the occurrence keyed by its task ID.
+// GetOccurrence returns the occurrence keyed by its task ID, with its cached
+// result read in the same transaction.
 func (s *Store) GetOccurrence(ctx context.Context, taskID string) (contract.Occurrence, error) {
 	if err := task.ValidateTaskID(taskID); err != nil {
 		return contract.Occurrence{}, fmt.Errorf("occurrence task id: %w", err)
 	}
 	var occurrence contract.Occurrence
 	err := s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
-		var readErr error
-		occurrence, readErr = readOccurrence(ctx, tx, taskID)
-		return readErr
+		read, readErr := readOccurrence(ctx, tx, taskID)
+		if readErr != nil {
+			return readErr
+		}
+		occurrences := []contract.Occurrence{read}
+		if readErr = attachHistoryResults(ctx, tx, occurrences); readErr != nil {
+			return readErr
+		}
+		occurrence = occurrences[0]
+		return nil
 	})
 	if err != nil {
 		return contract.Occurrence{}, err

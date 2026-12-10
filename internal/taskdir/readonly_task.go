@@ -28,11 +28,13 @@ type TaskEvidence struct {
 
 // ReadTaskEvidence uses the existing rooted validators without opening task
 // locks or granting a TaskDir handle to the consumer. Records can advance while
-// reading; missing dependencies are faults, never a new absence witness.
-func (r *ReadOnlyStore) ReadTaskEvidence(ctx context.Context, id string) (TaskEvidence, error) {
+// reading; missing dependencies are faults, never a new absence witness. A
+// task absent or vanished under a valid retirement record is ErrTaskPruned.
+func (r *ReadOnlyStore) ReadTaskEvidence(ctx context.Context, id string) (_ TaskEvidence, resultErr error) {
 	if ctx == nil {
 		return TaskEvidence{TaskID: id}, context.Canceled
 	}
+	defer r.classifyTaskRead(ctx, id, &resultErr)
 	pin, err := r.store.PinRootContext(ctx)
 	if err != nil {
 		return TaskEvidence{TaskID: id}, err
@@ -57,8 +59,11 @@ func (r *ReadOnlyStore) readTaskEvidenceWithPin(ctx context.Context, id string, 
 	}
 	exists, err := r.store.TaskEntryExists(id)
 	evidence.Exists = exists
-	if err != nil || !exists {
+	if err != nil {
 		return evidence, err
+	}
+	if !exists {
+		return evidence, r.store.requireTaskNotRetiredContext(ctx, id)
 	}
 	td := &TaskDir{store: r.store, TaskID: id, Dir: filepath.Join(r.store.Root, "tasks", id)}
 	// The lifetime owner records native worker Wait after the runner seals or

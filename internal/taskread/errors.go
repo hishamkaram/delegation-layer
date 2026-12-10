@@ -17,6 +17,7 @@ const (
 	InvalidRequest            Code = "invalid_request"
 	RootMismatch              Code = "root_mismatch"
 	TaskNotFound              Code = "task_not_found"
+	TaskPruned                Code = "task_pruned"
 	EvidenceInvalid           Code = "task_evidence_invalid"
 	SupervisorUnavailable     Code = "supervisor_unavailable"
 	ObservationTimeout        Code = "supervisor_observation_timeout"
@@ -54,6 +55,12 @@ func Failure(code Code, stage string, cause error) *Error {
 func Classify(stage string, err error) *Error {
 	if known := typedReadFailure(err); known != nil {
 		return known
+	}
+	if taskPrunedOnly(err) {
+		// Retention consumed the ID and removed its records; nothing retries.
+		result := Failure(TaskPruned, stage, err)
+		result.NextAction = "none"
+		return result
 	}
 	code := classifyControlFault(stage, err)
 	result := Failure(code, stage, err)
@@ -125,6 +132,12 @@ func classifyControlFault(stage string, err error) Code {
 		return classifyReadFault(stage, err)
 
 	}
+}
+
+// taskPrunedOnly admits only a retired-task error. A pruned marker joined to
+// any other fault keeps that fault's classification.
+func taskPrunedOnly(err error) bool {
+	return task.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, task.ErrTaskPruned) })
 }
 
 func pureObservationTimeout(err error) bool {

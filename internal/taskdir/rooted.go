@@ -272,7 +272,20 @@ func (s *Store) mkdir(path string, inj FaultInjector) error {
 	return s.mkdirContext(context.Background(), path, inj)
 }
 
+// mkdirContext never creates a task directory itself: a writer for an existing
+// task must not recreate tasks/<id> after it was retired. A missing task
+// directory is classified through the retirement record.
 func (s *Store) mkdirContext(ctx context.Context, path string, inj FaultInjector) error {
+	return s.mkdirChainContext(ctx, path, inj, false)
+}
+
+// mkdirTaskDirectoryContext is the task creation path. Only creation, under
+// the ID fence, may create tasks/<id>.
+func (s *Store) mkdirTaskDirectoryContext(ctx context.Context, path string, inj FaultInjector) error {
+	return s.mkdirChainContext(ctx, path, inj, true)
+}
+
+func (s *Store) mkdirChainContext(ctx context.Context, path string, inj FaultInjector, createTask bool) error {
 	if ctx == nil {
 		return context.Canceled
 	}
@@ -287,28 +300,51 @@ func (s *Store) mkdirContext(ctx context.Context, path string, inj FaultInjector
 	if rel == "." {
 		return s.barrierDir(current)
 	}
-	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+	parts := strings.Split(rel, string(filepath.Separator))
+	for index, part := range parts {
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		parent, e := s.openDir(current)
-		if e != nil {
-			return e
-		}
-		e = unix.Mkdirat(int(parent.Fd()), part, 0o700)
-		closeFileQuietly(parent)
-		if e != nil && !errors.Is(e, unix.EEXIST) {
-			return e
-		}
 		next := filepath.Join(current, part)
-		if e = s.barrierDirectoryEntry(next, current, inj); e != nil {
-			return e
+		if index == 1 && parts[0] == "tasks" && !createTask {
+			if err = s.requireExistingTaskDirectoryContext(ctx, part, next); err != nil {
+				return err
+			}
+		} else if err = s.mkdirAt(current, part); err != nil {
+			return err
 		}
-		if e = ctx.Err(); e != nil {
-			return e
+		if err = s.barrierDirectoryEntry(next, current, inj); err != nil {
+			return err
+		}
+		if err = ctx.Err(); err != nil {
+			return err
 		}
 		current = next
 	}
+	return nil
+}
+
+func (s *Store) mkdirAt(parentPath, name string) error {
+	parent, err := s.openDir(parentPath)
+	if err != nil {
+		return err
+	}
+	err = unix.Mkdirat(int(parent.Fd()), name, 0o700)
+	closeFileQuietly(parent)
+	if err != nil && !errors.Is(err, unix.EEXIST) {
+		return err
+	}
+	return nil
+}
+
+// requireExistingTaskDirectoryContext observes an existing task directory
+// without creating it. Absence after retirement is ErrTaskPruned.
+func (s *Store) requireExistingTaskDirectoryContext(ctx context.Context, id, path string) error {
+	directory, err := s.openDir(path)
+	if err != nil {
+		return s.ClassifyTaskAbsence(ctx, id, err)
+	}
+	closeFileQuietly(directory)
 	return nil
 }
 

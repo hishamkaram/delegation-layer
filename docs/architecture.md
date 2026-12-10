@@ -155,6 +155,7 @@ cache or transfer receipt grants another launch or renews the execution budget.
 | `internal/history` | Disposable metadata search, dated observations and elected cache writer; source stores stay authoritative. |
 | `internal/teams/contract` / `internal/teams` | Pure Team definitions/default merging / the authoritative SQLite catalog, project identity and optional project-default references. |
 | `internal/task` / `internal/taskdir` | Task values and validity rules / durable records and terminal publication. |
+| `internal/retention` | Pure task-retirement eligibility and per-invocation tallies; no I/O or clock. |
 | `internal/provider` | Prepare provider launches and interpret native evidence through pure contracts. |
 | `internal/admission` | Required inspections and their admission evidence. |
 | `internal/tasklifecycle` | Create, submit, observe and continue ordinary turns. |
@@ -530,7 +531,8 @@ name; each version ignores other versions' memos. An unclassified lifetime
 entry skips memo creation. A failed memo write removes its own stage, keeps the
 proven closure and is logged as a diagnostic by the recording owner; memo
 construction faults, a failed removal of that stage and an ended context remain
-errors. Never-started tasks are not memoized.
+errors. Never-started tasks are not memoized. [Task history retention](#task-history-retention)
+reuses the owned canonical proof under the same exclusions and records no memo.
 Other identity, storage and observation faults still fail closed.
 A named control failure crosses the owner protocol only as validated diagnostic
 metadata. The owner retains the original error graph; the diagnostic grants no
@@ -554,7 +556,8 @@ and model discovery have their own single-slot inspection group and finite
 recorded deadlines.
 
 The queue is operational state, not task history. Maintenance removes only exact
-terminal rows with validated Delegate evidence. Active, incomplete, malformed
+terminal rows with validated Delegate evidence; task history is removed only by
+explicit [task history retention](#task-history-retention), which never removes rows. Active, incomplete, malformed
 and unrelated rows remain. External queues are never automatically cleaned.
 Queue observation is streamed by record; individual control records stay bounded.
 
@@ -902,6 +905,52 @@ monotonic positive capture reads. Guardian termination, stop receipts and
 continuation use the same cause-aware lifecycle path. Native Wait disarms only
 the silence timer before stream joins; wall-budget cleanup remains enforced.
 Status timestamps are approximate capture metadata, not another timeout owner.
+
+## Task history retention
+
+`delegate tasks prune` is the only writer that removes task history; no
+maintenance, upgrade or observation path retires tasks. `internal/retention`
+decides eligibility as a pure function over facts gathered by their owners:
+taskdir supplies closure, publication, session-release, namespace and binding
+facts; the application supplies the private queue snapshot, legacy custody,
+scheduler occurrence and workspace-registration facts through a consumer-owned
+`RetirementGuard`. Every unknown or unobservable fact refuses. Preview takes
+only existing exclusions and writes nothing.
+
+`internal/taskdir` owns the transaction. Under each batch's root bootstrap EX,
+when the root has one, it takes maintenance SH, the conversation's session EX
+(claimants only), namespace-mutation SH, per-ID namespace EX, then admission,
+lifetime and run EX, re-proves eligibility with the owned closure proof, and
+commits a create-once retirement record at `.retention/ids/<task_id>.json`
+through the normal durability algorithm. The record binds the root, task, request and metadata
+digests, closure kind and reference digest, publication and outcome evidence digest,
+a digest binding any validated session release (provider, conversation and
+release evidence), closure and retirement times, and the task and `tasks/`
+directory inodes. Device numbers are not recorded, because they can change
+after a restart; each check requires the inode to match on the filesystem
+currently holding `tasks/` or the trash; it holds no brief, workspace path or provider output and is never outcome
+authority. The task directory is then renamed into `.retention/trash/<task_id>`
+on the same filesystem and both parents are barriered. Reclamation runs after
+the batches, outside the bootstrap lease: it removes a trash entry only under its
+per-ID namespace lease, with a valid record whose identity matches the entry.
+
+Only another `tasks prune --apply` resumes: a record with an intact matching
+source directory finishes the rename, and a record with a trash entry finishes
+removal. A changed identity, a source and trash entry together, a trash entry
+without a valid record, or an unrecognized entry is preserved and reported.
+
+The record is a permanent ID fence. Task creation and launch permission check
+it under their admission exclusion, so a retired ID is never admitted or
+launched again. Readers classify an absent task as `task_pruned` only when a
+valid record for that root and ID exists. An absent task whose record cannot
+be read or validated is an evidence fault; every other absence or read error
+keeps its existing classification. Maintenance, history and inventory scans
+skip retired IDs. A session release whose claimant was retired remains valid
+only when the record's binding digest matches that exact release; the record grants no
+new release or handoff. The first apply that proves a task eligible activates
+the required root feature `task-retention-v1` under exclusive maintenance; older
+binaries then refuse the root instead of treating a retired ID as never created.
+See the [operator reference](cli-reference.md#task-history-retention).
 
 ## Failure and recovery
 

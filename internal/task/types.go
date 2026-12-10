@@ -469,7 +469,9 @@ func ValidateRootRecord(r *RootRecord) error {
 }
 
 func validateRootRequiredFeatures(features []string) error {
-	knownFeatures := []string{NamespaceAdmissionFeature, NamespaceMutationFeature, WorkspaceConstrainedConnectorFeature, PathProjectConnectorFeature, RootContextBindingFeature, DevicePathContextFeature}
+	// TaskRetentionFeature is independent of the connector features: its ID
+	// fence and per-ID exclusion apply to every root that activates it.
+	knownFeatures := []string{NamespaceAdmissionFeature, NamespaceMutationFeature, WorkspaceConstrainedConnectorFeature, PathProjectConnectorFeature, RootContextBindingFeature, DevicePathContextFeature, TaskRetentionFeature}
 	for _, feature := range features {
 		if !slices.Contains(knownFeatures, feature) {
 			return fmt.Errorf("%w: required feature %q", ErrUnsupportedSchema, feature)

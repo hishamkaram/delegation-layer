@@ -193,6 +193,9 @@ func Run(args []string, stdout, stderr io.Writer, deps Dependencies) int {
 	if parsed.Command == "teams" {
 		return runTeams(parsed, deps, stdout, stderr)
 	}
+	if parsed.Command == "tasks" {
+		return presentCommandResult(parsed, tasksCommandContext(context.Background(), parsed, deps.normalized()), stdout, stderr)
+	}
 
 	normalized := deps
 	if parsed.Command != "schedule" {
@@ -230,8 +233,9 @@ func runInspectionCommand(a Arguments, deps Dependencies, stdout, stderr io.Writ
 	}
 }
 
-// RunContext supplies caller cancellation for scheduler hosting and Gateway
-// commands. Task invocations already owned by Delegate settle independently.
+// RunContext supplies caller cancellation for scheduler hosting, Gateway and
+// task-history maintenance commands. Task invocations already owned by
+// Delegate settle independently.
 func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer, deps Dependencies) int {
 	parsed, err := ParseArguments(args)
 	if err != nil {
@@ -255,6 +259,9 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer, de
 	}
 	if parsed.Command == "gateway" {
 		return runGatewayCLI(ctx, parsed, deps.withCapturedEnvironmentContext(ctx), stdout, stderr)
+	}
+	if parsed.Command == "tasks" {
+		return presentCommandResult(parsed, tasksCommandContext(ctx, parsed, deps.withCapturedEnvironmentContext(ctx).normalized()), stdout, stderr)
 	}
 	if parsed.Command != "scheduler" {
 		return writeCLIError(stderr, errors.New("context execution requires a scheduler command"), 2)

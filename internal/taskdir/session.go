@@ -76,6 +76,19 @@ func (td *TaskDir) readReleaseContext(ctx context.Context, dir string, claim *ta
 		return nil, task.ErrIdentityMismatch
 	}
 	owner, err := td.store.OpenTask(claim.TaskID)
+	if task.RecordAbsent(err) {
+		// A retired claimant stays released only when its retirement record
+		// attests this exact recorded release; otherwise absence keeps its
+		// existing meaning.
+		retired, retiredErr := td.store.retiredSessionReleaseContext(ctx, &release)
+		if retiredErr != nil {
+			// An unreadable retirement record is a fault, never absence.
+			return nil, retiredErr
+		}
+		if retired {
+			return &release, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

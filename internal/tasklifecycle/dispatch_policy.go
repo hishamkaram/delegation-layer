@@ -42,6 +42,8 @@ func (result DispatchResult) RecordPresence() TaskRecordPresence {
 			return RecordUnknown
 		case CreationRecordCreated:
 			return RecordCreated
+		case CreationRecordNotCreated:
+			return RecordAbsent
 		}
 	}
 	return result.Record

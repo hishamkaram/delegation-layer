@@ -191,6 +191,9 @@ func dispatchFailureCode(err error, stage, taskRecord string) string {
 	if code := dispatchSubmissionFailureCode(err, stage, taskRecord); code != "" {
 		return code
 	}
+	if code := prunedFailureCode(err, stage); code != "" {
+		return code
+	}
 	if code := dispatchCauseFailureCode(err); code != "" {
 		return code
 	}
@@ -292,6 +295,21 @@ func workspaceFailureCode(err error) string {
 	}
 }
 
+// prunedFailureCode reports a retired task ID. Only a pure ErrTaskPruned
+// qualifies: a joined fault keeps that fault's classification. A retired
+// predecessor refuses continuation; a retired explicit ID refuses admission.
+func prunedFailureCode(err error, stage string) string {
+	if !taskPrunedOnly(err) {
+		return ""
+	}
+	switch stage {
+	case "resolve-predecessor", "load-predecessor", "load-continuation-session", "validate-continuation", "resolve-continuation-supervisor":
+		return "predecessor_pruned"
+	default:
+		return "task_pruned"
+	}
+}
+
 func dispatchFailureStageCode(stage string) string {
 	switch stage {
 	case "validate-request":
@@ -322,28 +340,34 @@ func dispatchFailureStageCode(stage string) string {
 }
 
 func dispatchFailureNextAction(code, taskRecord string) string {
-	if code == "unsupported_permission" {
+	switch code {
+	case "unsupported_permission":
 		return "choose_supported_permission"
-	}
-	if code == "unsupported_cwd_encoding" {
+	case "unsupported_cwd_encoding":
 		return "choose_provider_with_byte_cwd_support"
-	}
-	if code == "supervisor_owner_incompatible" {
+	case "supervisor_owner_incompatible":
 		return "stop_and_report"
 	}
-	if taskRecord == "not_created" && (code == "resource_pressure" || code == "retry_later") {
-		return "retry_later"
-	}
-	if taskRecord == "not_created" && code == "supervisor_upgrade_required" {
-		return "run_supervisor_migrate"
-	}
-	if taskRecord == "not_created" && code == "supervisor_migration_blocked" {
-		return "wait_for_legacy_work"
-	}
-	if taskRecord == "created" {
+	switch taskRecord {
+	case "created":
 		return "check_status"
+	case "not_created":
+		return notCreatedFailureNextAction(code)
 	}
-	if taskRecord == "not_created" && (code == "invalid_request" || code == "unsupported_option") {
+	return "stop_and_report"
+}
+
+// notCreatedFailureNextAction is the next action for a failure that created
+// no task record.
+func notCreatedFailureNextAction(code string) string {
+	switch code {
+	case "resource_pressure", "retry_later":
+		return "retry_later"
+	case "supervisor_upgrade_required":
+		return "run_supervisor_migrate"
+	case "supervisor_migration_blocked":
+		return "wait_for_legacy_work"
+	case "invalid_request", "unsupported_option", "task_pruned", "predecessor_pruned":
 		return "correct_request"
 	}
 	return "stop_and_report"
@@ -380,6 +404,8 @@ var dispatchFailureMessages = map[string]string{
 	"task_operation_failed":              "Delegate could not safely inspect or reuse the saved task. Check its status before taking further action.",
 	"state_root_unavailable":             "Delegate could not access the saved task state. Stop and report this failure.",
 	"continuation_unavailable":           "Delegate could not load or validate the predecessor for continuation. Stop and report this failure.",
+	"predecessor_pruned":                 "The predecessor task's history was pruned by retention, so it cannot be continued. Continue a retained task or dispatch a new one.",
+	"task_pruned":                        "This task ID was consumed by a task whose history was pruned by retention; it can never be admitted again. Choose a new task ID.",
 	"unsupported_continuation":           "The selected provider does not support resumable continuation. Stop and report this limitation.",
 	"workspace_busy":                     "The managed workspace is still in use or awaiting capture. Observe its workspace status.",
 	"workspace_provision_pending":        "Delegate is preparing the managed workspace. Observe its workspace status before retrying the same request.",

@@ -579,11 +579,11 @@ func ordinaryResultContext(ctx context.Context, a Arguments, deps Dependencies, 
 	response.RootID, response.TaskID = reader.RootID(), a.TaskID
 	outcome, err := ordinaryResultOutcome(ctx, a, deps, reader)
 	if err != nil {
-		return failed(response, err, classifyCode(err, 1))
+		return failed(response, prunedReadError(a.TaskID, err), classifyCode(err, 1))
 	}
 	observed, err := readResultRange(ctx, a, reader, outcome.Payload)
 	if err != nil {
-		return failed(response, err, classifyCode(err, 1))
+		return failed(response, prunedReadError(a.TaskID, err), classifyCode(err, 1))
 	}
 	response.ResultRange, response.Outcome = observed, outcome
 	response.Publication = task.PublicationCommitted.String()
@@ -842,7 +842,7 @@ func ordinaryResultOutcome(ctx context.Context, a Arguments, deps Dependencies, 
 }
 
 func resultSaveFailure(response Response, err error) commandResult {
-	result := failed(response, err, classifyCode(err, 1))
+	result := failed(response, prunedReadError(response.TaskID, err), classifyCode(err, 1))
 	code, stage := "", "publish-result"
 	switch {
 	case response.Saved != nil:

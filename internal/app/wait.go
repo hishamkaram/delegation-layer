@@ -122,6 +122,9 @@ func observeWaitRound(ctx context.Context, reader tasklifecycle.PassiveTaskReade
 	ready := 0
 	for index, prior := range watch.Tasks {
 		facts, observed, err := tasklifecycle.ReadPassiveTaskObservation(ctx, reader, prior.TaskID)
+		if taskPrunedOnly(err) {
+			return 0, &waitReadFault{taskID: prior.TaskID, code: "task_pruned", err: prunedReadError(prior.TaskID, err)}
+		}
 		if err != nil {
 			return 0, &waitReadFault{taskID: prior.TaskID, code: "task_observation_failed", err: err}
 		}
@@ -146,6 +149,10 @@ func observeWaitRound(ctx context.Context, reader tasklifecycle.PassiveTaskReade
 
 func waitFailure(response Response, code string, err error) commandResult {
 	response.Failure = &DispatchFailureResponse{Code: code, Stage: "wait", NextAction: "stop_and_report"}
+	if code == "task_pruned" {
+		// Retention consumed the ID and removed its records; nothing retries.
+		response.Failure.NextAction = "none"
+	}
 	if code == "task_observation_failed" {
 		err = waitEvidenceError{cause: err}
 	}
@@ -197,7 +204,10 @@ func waitRoundFailure(ctx context.Context, watch time.Duration, response Respons
 	if watch > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) && task.AllErrorCauses(fault.err, func(leaf error) bool { return errors.Is(leaf, context.DeadlineExceeded) }) {
 		return commandResult{response: response, code: 3}
 	}
-	response.TaskID = fault.taskID
+	// A failed round reports no task summaries: their placeholders were never
+	// observed, and an absent or pruned task must not read as pending. This is
+	// the same shape as task_not_found for a missing root.
+	response.TaskID, response.Wait = fault.taskID, nil
 	return waitFailure(response, fault.code, fault.err)
 }
 

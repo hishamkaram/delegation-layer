@@ -45,11 +45,11 @@ type ScheduleExecutionEvidenceResponse struct {
 }
 
 type ScheduleExecutionClosure struct {
-	Kind              task.LifetimeClosureKind `json:"kind"`
-	Closed            bool                     `json:"closed"`
-	TerminationCause  string                   `json:"termination_cause,omitempty"`
-	TerminatedAt      string                   `json:"terminated_at,omitempty"`
-	WorkerCompletedAt string                   `json:"worker_completed_at,omitempty"`
+	Kind              string `json:"kind"`
+	Closed            bool   `json:"closed"`
+	TerminationCause  string `json:"termination_cause,omitempty"`
+	TerminatedAt      string `json:"terminated_at,omitempty"`
+	WorkerCompletedAt string `json:"worker_completed_at,omitempty"`
 }
 
 // Stop messages and provider errors are deliberately not projected. Their
@@ -74,7 +74,7 @@ func scheduleExecutionEvidence(facts taskdir.TaskEvidence) (ScheduleExecutionEvi
 	result := ScheduleExecutionEvidenceResponse{
 		Provenance: "validated_local", TaskPresence: "absent", Admission: task.AdmissionUnknown.String(),
 		Liveness: task.LivenessUndetermined.String(), Publication: task.PublicationUnknown.String(),
-		Closure: ScheduleExecutionClosure{Kind: closure.Kind, Closed: closure.Closed()},
+		Closure: ScheduleExecutionClosure{Kind: string(closure.Kind), Closed: closure.Closed()},
 		Stops:   []ScheduleExecutionStop{}, Raw: []taskdir.LogDescriptor{},
 	}
 	if !facts.Exists {

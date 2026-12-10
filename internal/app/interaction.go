@@ -31,7 +31,7 @@ func interactionCommandContext(ctx context.Context, a Arguments, deps storeDepen
 	defer func() { mergeCommandClose(&result, store.Close) }()
 	td, err := store.OpenTask(a.TaskID)
 	if err != nil {
-		return failed(response, err, 1)
+		return failed(response, prunedTaskError(ctx, store, a.TaskID, err), 1)
 	}
 	defer func() { mergeCommandClose(&result, td.Close) }()
 	guard, err := retainOpenedTaskGuardContext(ctx, a, store, td)
@@ -47,6 +47,13 @@ func interactionCommandContext(ctx context.Context, a Arguments, deps storeDepen
 		}()
 	}
 	response.RootID, response.TaskID = store.RootID, a.TaskID
+	defer func() {
+		// A task retired while its interaction was read is reported as pruned.
+		if classified, changed := taskTargetFailure(ctx, store, a.TaskID, result.err); changed {
+			result.err = classified
+			result.response.setError(classified)
+		}
+	}()
 	if a.Command == "events" {
 		return observeInteractionContext(ctx, a, td, response)
 	}

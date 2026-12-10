@@ -45,7 +45,8 @@ func (r *ReadOnlyStore) ReadTaskRequest(ctx context.Context, id string) (*task.T
 }
 
 // ReadTaskInteraction reads existing interaction evidence without task locks.
-func (r *ReadOnlyStore) ReadTaskInteraction(ctx context.Context, id string, after uint64) (task.InteractionState, []task.InteractionEvent, uint64, error) {
+func (r *ReadOnlyStore) ReadTaskInteraction(ctx context.Context, id string, after uint64) (_ task.InteractionState, _ []task.InteractionEvent, _ uint64, resultErr error) {
+	defer r.classifyTaskRead(ctx, id, &resultErr)
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 	if err := r.checkReadContext(ctx); err != nil {

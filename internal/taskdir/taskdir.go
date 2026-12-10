@@ -179,6 +179,9 @@ func (s *Store) CreateTaskContext(ctx context.Context, id string, req *task.Task
 	if err = s.requireNamespaceUnrefusedContext(ctx, id); err != nil {
 		return nil, err
 	}
+	if err = s.requireTaskNotRetiredContext(ctx, id); err != nil {
+		return nil, err
+	}
 	contextLease, err := s.retainTaskCreationContext(ctx, req)
 	if err != nil {
 		return nil, err
@@ -682,7 +685,7 @@ func (s *Store) allowInitialLocks(dir string) (bool, error) {
 func (s *Store) commitPreparedTaskContext(ctx context.Context, id string, brief, reqData, metaData []byte) (*TaskDir, error) {
 	dir := filepath.Join(s.Root, "tasks", id)
 
-	if err := s.mkdirContext(ctx, dir, s.faultInjector); err != nil {
+	if err := s.mkdirTaskDirectoryContext(ctx, dir, s.faultInjector); err != nil {
 		return nil, annotateTaskCreationError("creating task directory", err)
 	}
 	createLocks, err := s.allowInitialLocks(dir)

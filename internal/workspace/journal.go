@@ -46,6 +46,12 @@ func ReadResourceRequest(ctx context.Context, reader *taskdir.ReadOnlyStore, id 
 	return journal.ReadResourceRequest(ctx, reader, id)
 }
 
+// TaskRegistrationPresent observes whether the root workspace registry holds
+// a record for taskID, without a registry lease, decode or creation.
+func TaskRegistrationPresent(ctx context.Context, store *taskdir.Store, taskID string) (bool, error) {
+	return journal.TaskRegistrationPresent(ctx, store, taskID)
+}
+
 func ResourceIDs(ctx context.Context, store *taskdir.Store) ([]string, error) {
 	return journal.ResourceIDs(ctx, store)
 }

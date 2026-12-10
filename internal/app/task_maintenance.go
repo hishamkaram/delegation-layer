@@ -73,7 +73,7 @@ func releaseClosedTaskCustody(ctx context.Context, root string, report func(erro
 		return err
 	}
 	return releaseTaskCustodyInOrder(ctx, ids, func(ctx context.Context, id string) error {
-		return releaseStoredTaskCustody(ctx, store, id, report)
+		return store.DropRetiredTaskFailure(ctx, id, releaseStoredTaskCustody(ctx, store, id, report))
 	})
 }
 

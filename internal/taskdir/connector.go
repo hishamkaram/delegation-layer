@@ -1478,6 +1478,11 @@ func (s *Store) originTaskEntryContext(ctx context.Context, gateway, id string) 
 	}
 	td := &TaskDir{store: s, TaskID: id, Dir: filepath.Join(s.Root, "tasks", id)}
 	spec, err := s.readBytesContext(ctx, filepath.Join(td.Dir, "task.json"), task.MaxControlRecordSize)
+	if errors.Is(s.ClassifyTaskAbsence(ctx, id, err), task.ErrTaskPruned) {
+		// Retention never retires a Gateway-origin task, so a task retired
+		// after enumeration is not a member of any origin inventory.
+		return nil, nil
+	}
 	if task.RecordAbsent(err) {
 		return s.originTaskAfterAbsentContext(ctx, gateway, td)
 	}
@@ -1816,7 +1821,9 @@ func (s *Store) acquireCreationNamespaceContext(ctx context.Context, id string) 
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Contains(record.RequiredFeatures, task.NamespaceAdmissionFeature) {
+	// Retention retires an ID under its per-ID namespace lease, so creation
+	// takes that lease whenever retention is active, as well as for connectors.
+	if !slices.Contains(record.RequiredFeatures, task.NamespaceAdmissionFeature) && !slices.Contains(record.RequiredFeatures, task.TaskRetentionFeature) {
 		return nil, nil
 	}
 	return s.taskNamespaceContext(ctx, id)
@@ -2524,7 +2531,8 @@ func (r *ReadOnlyStore) ReadOrdinaryCommittedResultOutcomeContext(ctx context.Co
 	return r.readCommittedResultOutcomeContext(ctx, id, true)
 }
 
-func (r *ReadOnlyStore) readCommittedResultOutcomeContext(ctx context.Context, id string, ordinaryOnly bool) (*task.OutcomeRecord, error) {
+func (r *ReadOnlyStore) readCommittedResultOutcomeContext(ctx context.Context, id string, ordinaryOnly bool) (_ *task.OutcomeRecord, resultErr error) {
+	defer r.classifyTaskRead(ctx, id, &resultErr)
 	if err := r.checkReadContext(ctx); err != nil {
 		return nil, err
 	}

@@ -53,7 +53,7 @@ func ContinueContext(ctx context.Context, request DispatchRequest, options Conti
 		return continuationFailure(result, ContinueValidation, "validate-continuation", task.ErrEvidenceFault)
 	}
 	options.Dispatch.Creation.Admission.Profiles = options.Dispatch.ContinuationProfiles(*meta, options.Dispatch.Creation.Admission.Profiles.Environment())
-	prior, source, err := loadContinuationPrior(root, predecessor.TaskID, options.Dispatch)
+	prior, source, err := loadContinuationPrior(ctx, root, predecessor.TaskID, options.Dispatch)
 	if err != nil {
 		return continuationFailure(result, ContinueSession, "load-continuation-session", err)
 	}

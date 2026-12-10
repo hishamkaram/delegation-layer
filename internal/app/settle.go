@@ -144,6 +144,8 @@ func validateSettlementArguments(a *Arguments, positional []string) error {
 }
 
 func settleTaskContext(ctx context.Context, a Arguments, store *taskdir.Store, td *taskdir.TaskDir, deps Dependencies) (response *SettlementResponse, resultErr error) {
+	// A task retired after it was opened is the public task_pruned fact.
+	defer func() { resultErr = prunedTaskError(ctx, store, td.TaskID, resultErr) }()
 	options := supervisorControlOptions(deps)
 
 	if a.SettlementConfirm != "" {

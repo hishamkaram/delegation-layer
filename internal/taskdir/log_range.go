@@ -86,6 +86,7 @@ func ValidateLogCursor(value, rootID, id, stream string, offset int64) error {
 }
 
 func (r *ReadOnlyStore) ReadTaskLogRange(ctx context.Context, id, stream string, offset, limit int64, expected string) (result LogRange, resultErr error) {
+	defer r.classifyTaskRead(ctx, id, &resultErr)
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 	if err := r.checkReadContext(ctx); err != nil {

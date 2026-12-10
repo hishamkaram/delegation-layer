@@ -512,16 +512,7 @@ func scheduleExecution(ctx context.Context, schedules contract.Store, evidence *
 	if schedule.Definition.ScheduleID != occurrence.ScheduleID {
 		return failedScheduleQuery(response, task.ErrIdentityMismatch)
 	}
-	facts, err := evidence.ReadTaskEvidence(ctx, id)
-	if err != nil {
-		if facts.Exists && !task.AllErrorCauses(err, func(cause error) bool {
-			return errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded)
-		}) {
-			err = errors.Join(task.ErrEvidenceFault, err)
-		}
-		return failedScheduleQuery(response, err)
-	}
-	projection, err := scheduleExecutionEvidence(facts)
+	projection, err := scheduleTaskEvidence(ctx, evidence, id)
 	if err != nil {
 		return failedScheduleQuery(response, err)
 	}
@@ -546,7 +537,50 @@ func scheduleExecution(ctx context.Context, schedules contract.Store, evidence *
 	return commandResult{response: response}
 }
 
+// scheduleTaskEvidence projects the occurrence task's current local evidence.
+// A retired task projects only its retirement; partial evidence is a fault.
+func scheduleTaskEvidence(ctx context.Context, evidence *taskdir.ReadOnlyStore, id string) (ScheduleExecutionEvidenceResponse, error) {
+	facts, err := evidence.ReadTaskEvidence(ctx, id)
+	pruned := taskPrunedOnly(err)
+	if err != nil && !pruned {
+		if facts.Exists && !scheduleEvidenceInterrupted(err) {
+			err = errors.Join(task.ErrEvidenceFault, err)
+		}
+		return ScheduleExecutionEvidenceResponse{}, err
+	}
+	projection, err := scheduleExecutionEvidence(facts)
+	if err != nil {
+		return ScheduleExecutionEvidenceResponse{}, err
+	}
+	if pruned {
+		// Retention removed the task's records; only its retirement remains.
+		// Retirement required proven closure, so the record names it.
+		record, err := evidence.ReadTaskRetirementContext(ctx, id)
+		if err != nil {
+			if !scheduleEvidenceInterrupted(err) {
+				err = errors.Join(task.ErrEvidenceFault, err)
+			}
+			return ScheduleExecutionEvidenceResponse{}, err
+		}
+		if record == nil {
+			return ScheduleExecutionEvidenceResponse{}, fmt.Errorf("%w: retirement record of pruned task %s vanished", task.ErrEvidenceFault, id)
+		}
+		projection.Provenance, projection.TaskPresence = "retirement_record", "pruned"
+		projection.Closure = ScheduleExecutionClosure{Kind: record.ClosureKind, Closed: true}
+	}
+	return projection, nil
+}
+
+func scheduleEvidenceInterrupted(err error) bool {
+	return task.AllErrorCauses(err, func(cause error) bool {
+		return errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded)
+	})
+}
+
 func scheduleExecutionNextAction(evidence ScheduleExecutionEvidenceResponse) string {
+	if evidence.TaskPresence == "pruned" {
+		return "none"
+	}
 	if evidence.Publication == task.PublicationPending.String() {
 		return "collect_task"
 	}

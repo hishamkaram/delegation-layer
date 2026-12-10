@@ -57,6 +57,11 @@ func CancelWithRequestIDContext(ctx context.Context, root string, td *taskdir.Ta
 	}
 
 	outcome, stopErr := stop.Task(ctx, root, td, requestID, "user", options, lookup, openControl)
+	if task.AllErrorCauses(stopErr, func(cause error) bool { return errors.Is(cause, task.ErrTaskPruned) }) {
+		// Retention retired the task under the stop writer; its records are
+		// gone, so further reads would only add absence to the classification.
+		return result, stopErr
+	}
 	if errors.Is(stopErr, task.ErrTerminalTask) {
 		return terminalAfterCancelRace(ctx, result, td)
 	}

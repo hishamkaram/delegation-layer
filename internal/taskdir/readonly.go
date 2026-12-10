@@ -34,7 +34,8 @@ func (r *ReadOnlyStore) RootID() string { return r.store.RootID }
 
 // OpenTaskPayload opens only a result payload through this reader's retained
 // root. The caller validates publication first and owns the read-only file.
-func (r *ReadOnlyStore) OpenTaskPayload(ctx context.Context, id string, descriptor task.PayloadDescriptor) (*os.File, error) {
+func (r *ReadOnlyStore) OpenTaskPayload(ctx context.Context, id string, descriptor task.PayloadDescriptor) (_ *os.File, resultErr error) {
+	defer r.classifyTaskRead(ctx, id, &resultErr)
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 	if err := r.checkReadContext(ctx); err != nil {

@@ -31,7 +31,11 @@ func statusContext(ctx context.Context, a Arguments, deps Dependencies) (result 
 	defer func() { closeObservationStore(&result, store) }()
 	td, err := store.OpenTask(a.TaskID)
 	if err != nil {
-		return failed(response, localTaskTargetError(ctx, store, a.TaskID, "status", err), 1)
+		targetErr := localTaskTargetError(ctx, store, a.TaskID, "status", err)
+		if errors.Is(targetErr, task.ErrTaskPruned) {
+			return prunedStatusFailure(ctx, store, a.TaskID, targetErr)
+		}
+		return failed(response, targetErr, 1)
 	}
 	defer func() { mergeCommandClose(&result, td.Close) }()
 	// Runs before td.Close; it never changes the command result.
@@ -51,6 +55,9 @@ func statusContext(ctx context.Context, a Arguments, deps Dependencies) (result 
 		response.ProviderOutputActivity = activity
 	}
 	observed, err := tasklifecycle.StatusContext(ctx, store, td, observationSupervisorOptions(deps.supervisorControlScope(), deps.supervisorLookup(), deps.infrastructureRouting()), deps.RunnerExecutable, deps.storeDependencies().providerCatalog())
+	if err = prunedTaskError(ctx, store, a.TaskID, err); errors.Is(err, task.ErrTaskPruned) {
+		return prunedStatusFailure(ctx, store, a.TaskID, err)
+	}
 	reportTaskMaintenanceDeferral(deps.ReportDiagnostic, observed.MaintenanceError)
 	applyTaskObservation(&response, observed.Observation, root)
 	if a.Connector.IncludeExecutionAssurance {
@@ -93,7 +100,7 @@ func collectContext(ctx context.Context, a Arguments, deps storeDependencies) (r
 	defer func() { closeObservationStore(&result, store) }()
 	td, err := store.OpenTask(a.TaskID)
 	if err != nil {
-		return failed(response, err, 1)
+		return failed(response, prunedTaskError(ctx, store, a.TaskID, err), 1)
 	}
 	defer func() { mergeCommandClose(&result, td.Close) }()
 	contextGuard, guardErr := retainOpenedTaskGuardContext(ctx, a, store, td)
@@ -115,6 +122,7 @@ func collectContext(ctx context.Context, a Arguments, deps storeDependencies) (r
 	defer func() { fillRecordedTaskContextForOperation(ctx, store, td, deps.environment, &result) }()
 	response.RootID, response.TaskID = store.RootID, a.TaskID
 	observed, err := tasklifecycle.CollectContext(ctx, root, td, deps.collectionOptions(a.Watch))
+	err = prunedTaskError(ctx, store, a.TaskID, err)
 	applyTaskObservation(&response, observed.Observation, root)
 	response.Raw = observed.Raw
 	if observed.Completion != nil {
@@ -180,6 +188,23 @@ func completedCollectionResponse(response Response, completion *tasklifecycle.Co
 		applyRejectedRecovery(&result.response, completion.RecoveryAvailable)
 	}
 	return result
+}
+
+// prunedStatusFailure reports a retired task with the archival synopsis from
+// its retirement record only. It never reconstructs an outcome or liveness:
+// the response keeps the unknown defaults for both.
+func prunedStatusFailure(ctx context.Context, store *taskdir.Store, id string, fact error) commandResult {
+	response := newResponse("status")
+	response.RootID, response.TaskID = store.RootID, id
+	record, err := store.ReadTaskRetirementContext(ctx, id)
+	if err != nil {
+		return failed(response, errors.Join(fact, err), 1)
+	}
+	if record != nil {
+		response.History = "pruned"
+		response.Retirement = &RetirementResponse{ClosureKind: record.ClosureKind, Publication: string(record.Publication), ClosedAt: record.ClosedAt, RetiredAt: record.RetiredAt}
+	}
+	return failed(response, fact, 1)
 }
 
 func statusObservationResult(response Response, err error) commandResult {

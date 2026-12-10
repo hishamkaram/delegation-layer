@@ -11,7 +11,8 @@ import (
 
 // ReadTaskLogDescriptors observes raw stream availability and expected seal
 // metadata. It does not validate captured bytes or terminal publication.
-func (r *ReadOnlyStore) ReadTaskLogDescriptors(ctx context.Context, id string) ([]LogDescriptor, error) {
+func (r *ReadOnlyStore) ReadTaskLogDescriptors(ctx context.Context, id string) (_ []LogDescriptor, resultErr error) {
+	defer r.classifyTaskRead(ctx, id, &resultErr)
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 	if err := r.checkReadContext(ctx); err != nil {

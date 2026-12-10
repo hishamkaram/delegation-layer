@@ -67,6 +67,10 @@ func createTaskContext(ctx context.Context, selection supervisorcore.AdmissionSe
 		if createErr == nil {
 			result.TaskRecord = CreationRecordCreated
 		}
+		if task.AllErrorCauses(createErr, func(cause error) bool { return errors.Is(cause, task.ErrTaskPruned) }) {
+			// The retired-ID fence refuses before the store writes anything.
+			result.TaskRecord = CreationRecordNotCreated
+		}
 		return admissioncore.WithStage("create-task-record", createErr)
 	})
 	if err != nil {

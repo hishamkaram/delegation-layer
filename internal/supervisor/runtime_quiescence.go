@@ -259,7 +259,9 @@ func inspectRuntimeCandidates(ctx context.Context, store *taskdir.Store, candida
 		return true
 	}
 	for _, id := range candidates.tasks {
-		if !observeCandidate("task", id, func() error { return inspectRuntimeTask(ctx, store, id, fenced, binding, jobs, recording) }) {
+		if !observeCandidate("task", id, func() error {
+			return store.DropRetiredTaskFailure(ctx, id, inspectRuntimeTask(ctx, store, id, fenced, binding, jobs, recording))
+		}) {
 			return resultErr
 		}
 	}

@@ -73,6 +73,9 @@ func (td *TaskDir) requireTaskLaunchPermissionContext(ctx context.Context) error
 	if err := td.store.requireNamespaceUnrefusedContext(ctx, td.TaskID); err != nil {
 		return err
 	}
+	if err := td.store.requireTaskNotRetiredContext(ctx, td.TaskID); err != nil {
+		return err
+	}
 	refused, err := td.TaskLaunchRefusedContext(ctx)
 	if err != nil {
 		return err

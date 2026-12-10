@@ -388,7 +388,7 @@ func TestConnectorUnattributedPartialRequiresExplicitProofAndRetainsEvidence(t *
 	enableConnectorFixture(t, store)
 	req, meta, brief := preparedInput(t, store)
 	directory := filepath.Join(store.Root, "tasks", req.TaskID)
-	must(t, store.mkdir(directory, nil))
+	must(t, store.mkdirTaskDirectoryContext(t.Context(), directory, nil))
 	must(t, os.WriteFile(filepath.Join(directory, "brief.md"), brief, 0o600))
 	if _, err := store.FencePartialTaskContext(t.Context(), req.TaskID, PartialFenceSelection{}); err == nil {
 		t.Fatal("automatic unattributed fence accepted")
@@ -870,7 +870,7 @@ func TestConnectorPartialFenceCleanupRetainsTaskUntilNamespaceSettles(t *testing
 	enableConnectorFixture(t, store)
 	req, _, brief := preparedInput(t, store)
 	directory := filepath.Join(store.Root, "tasks", req.TaskID)
-	must(t, store.mkdir(directory, nil))
+	must(t, store.mkdirTaskDirectoryContext(t.Context(), directory, nil))
 	must(t, os.WriteFile(filepath.Join(directory, "brief.md"), brief, 0o600))
 	fault := &connectorUnlockFailure{name: req.TaskID + ".lock", failure: errors.New("fixture nested namespace unlock failure")}
 	store.SetFaultInjector(fault)
