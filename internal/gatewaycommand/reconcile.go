@@ -114,6 +114,10 @@ func (c invocation) prepareContext(ctx context.Context, local deviceclient.Local
 type rootContextRuntimeGate struct {
 	store   *taskdir.Store
 	options pueue.Options
+	// beforePendingClose is a deterministic test seam: it runs after an
+	// observation returned with a still-running command and before the client
+	// waits for that command. It is nil in production.
+	beforePendingClose func()
 }
 
 func (g rootContextRuntimeGate) WithQuiescentRoot(ctx context.Context, expected taskdir.RootPin, apply func(context.Context) error) error {
@@ -169,17 +173,33 @@ func (g rootContextRuntimeGate) observeQuiescence(ctx context.Context) error {
 func (g rootContextRuntimeGate) observeRuntime(ctx context.Context, binding task.SupervisorRef) error {
 	client, err := pueue.BindSaved(ctx, binding, g.options)
 	if err != nil {
-		closeErr := client.CloseAfterPending(err)
-		if closeErr == nil && rootContextCallerInterrupted(ctx, err) {
-			return err
+		bindErr, closeErr := g.closeObservation(ctx, client, err)
+		if closeErr == nil && rootContextCallerInterrupted(ctx, bindErr) {
+			return bindErr
 		}
-		return errors.Join(ErrRootContextEvidence, err, closeErr)
+		return errors.Join(ErrRootContextEvidence, bindErr, closeErr)
 	}
 	snapshot, observeErr := client.Snapshot(ctx)
 	if observeErr == nil {
 		observeErr = supervisor.CheckRuntimeQuiescence(ctx, g.store, binding, snapshot.Jobs)
 	}
-	return rootContextRuntimeObservationError(ctx, errors.Join(observeErr, client.CloseAfterPending(observeErr)))
+	observeErr, closeErr := g.closeObservation(ctx, client, observeErr)
+	return rootContextRuntimeObservationError(ctx, errors.Join(observeErr, closeErr))
+}
+
+// closeObservation closes the client, which waits for any command the
+// observation left running, then lets the Pueue owner decide from the settled
+// results whether err records only this command's own interruption. A close
+// fault keeps err unchanged, so cleanup faults are never reinterpreted.
+func (g rootContextRuntimeGate) closeObservation(ctx context.Context, client *pueue.Client, err error) (error, error) {
+	if g.beforePendingClose != nil && errors.Is(err, pueue.ErrInFlight) {
+		g.beforePendingClose()
+	}
+	closeErr := client.CloseAfterPending(err)
+	if closeErr != nil {
+		return err, closeErr
+	}
+	return pueue.ReconcileCallerInterruption(ctx, err), nil
 }
 
 // rootContextRuntimeObservationError applies the supervisor owner's rule: a

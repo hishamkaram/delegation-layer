@@ -91,6 +91,11 @@ func (c *Client) snapshotAfterVerifyCompletion(ctx context.Context, settle bool,
 		if callerInterruption(ctx, err) {
 			return QueueSnapshot{}, err
 		}
+		if pendingFrom(err) != nil {
+			// Same leaves as the join below; records that this uncertainty
+			// exists only because the status command is still running.
+			return QueueSnapshot{}, &pendingSnapshotError{cause: err}
+		}
 		return QueueSnapshot{}, errors.Join(ErrUnknown, err)
 	}
 	return snapshotFromResult(result, c.runtimeBinding.ObservedVersion)

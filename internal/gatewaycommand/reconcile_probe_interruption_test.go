@@ -7,22 +7,39 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
-// probeFakeSupervisorScript answers only the version probe and logs every
-// command that starts, so a test can prove an interrupted probe never ran.
+// probeFakeSupervisorScript answers the version probe and an empty status
+// snapshot and logs every command that starts, so a test can prove an
+// interrupted probe never ran. PROBE_GATE_COMMAND holds that one command
+// running until the PROBE_GATE file exists; PROBE_STATUS_FAIL makes status
+// exit nonzero once released.
 const probeFakeSupervisorScript = `#!/bin/sh
 set -eu
 printf '%s\n' "${3-}" >> "$FAKE_LOG"
+gate() {
+  if [ "${PROBE_GATE_COMMAND-}" = "$1" ]; then
+    while [ ! -f "$PROBE_GATE" ]; do sleep 0.01; done
+  fi
+}
 case "${3-}" in
-  --version) printf '%s\n' 'pueue 4.0.4' ;;
+  --version) gate --version; printf '%s\n' 'pueue 4.0.4' ;;
+  status)
+    gate status
+    if [ -n "${PROBE_STATUS_FAIL-}" ]; then exit 1; fi
+    printf '%s\n' '{"tasks":{},"groups":{}}'
+    ;;
   *) exit 1 ;;
 esac
 `
@@ -31,6 +48,9 @@ type probeFakeSupervisor struct {
 	saved   task.SupervisorRef
 	options pueue.Options
 	logPath string
+	// retain keeps the fixture files when a test could not prove that a
+	// command it started has exited.
+	retain *atomic.Bool
 }
 
 // newProbeFakeSupervisor records a saved binding through the public Bind, as
@@ -41,7 +61,12 @@ func newProbeFakeSupervisor(t *testing.T) probeFakeSupervisor {
 	if err != nil {
 		t.Fatal(err)
 	}
+	retain := &atomic.Bool{}
 	t.Cleanup(func() {
+		if retain.Load() {
+			t.Logf("retaining fake supervisor files while a command may still run: %s", rawBase)
+			return
+		}
 		if removeErr := os.RemoveAll(rawBase); removeErr != nil {
 			t.Error(removeErr)
 		}
@@ -78,7 +103,7 @@ func newProbeFakeSupervisor(t *testing.T) probeFakeSupervisor {
 	if err := setup.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return probeFakeSupervisor{saved: saved, options: options, logPath: logPath}
+	return probeFakeSupervisor{saved: saved, options: options, logPath: logPath, retain: retain}
 }
 
 func (f probeFakeSupervisor) versionProbes(t *testing.T) int {
@@ -184,4 +209,169 @@ func TestGatewayRootContextInternalDeadlineIsEvidenceFailure(t *testing.T) {
 			}
 		}
 	}
+}
+
+// runningGatewayProbe holds one supervisor command running so the test can
+// end the caller's context, or let the observation bound expire, while it
+// runs. The gate's beforePendingClose seam releases the command only after
+// the observation returned and before the client waits for it.
+type runningGatewayProbe struct {
+	fake    probeFakeSupervisor
+	gate    rootContextRuntimeGate
+	release func()
+	started chan struct{}
+}
+
+func newRunningGatewayProbe(t *testing.T, fake probeFakeSupervisor, store *taskdir.Store, command string, observation time.Duration, extra ...string) *runningGatewayProbe {
+	t.Helper()
+	releasePath := filepath.Join(filepath.Dir(fake.logPath), "release-"+command)
+	probe := &runningGatewayProbe{fake: fake, started: make(chan struct{})}
+	probe.release = func() {
+		if err := os.WriteFile(releasePath, nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	signal := sync.OnceFunc(func() { close(probe.started) })
+	options := fake.options
+	options.ObservationTimeout = observation
+	options.Environment = append(slices.Clone(fake.options.Environment), append([]string{"PROBE_GATE_COMMAND=" + command, "PROBE_GATE=" + releasePath}, extra...)...)
+	options.Observer = func(event pueue.CommandEvent) {
+		if event.Stage == "started" && slices.Contains(event.Argv, command) {
+			signal()
+		}
+	}
+	probe.gate = rootContextRuntimeGate{store: store, options: options, beforePendingClose: probe.release}
+	return probe
+}
+
+// observe runs observeRuntime and cancels its context once the gated command
+// has started, unless the caller stays live for an observation-bound case.
+// observeRuntime returns only after its client waited for every command it
+// started, so receiving its result proves closure. Cleanup, registered after
+// the fixture's and so run before it, releases the command and retains the
+// fixture files when that closure cannot be proven.
+func (p *runningGatewayProbe) observe(t *testing.T, ctx context.Context, cancel context.CancelFunc, saved task.SupervisorRef) error {
+	t.Helper()
+	done := make(chan error, 1)
+	closed := false
+	t.Cleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+		p.release()
+		if closed {
+			return
+		}
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			p.fake.retain.Store(true)
+			t.Error("repair-context observation did not close its supervisor commands")
+		}
+	})
+	go func() { done <- p.gate.observeRuntime(ctx, saved) }()
+	select {
+	case <-p.started:
+	case err := <-done:
+		closed = true
+		// An observation-bound case can finish on its own once the command
+		// started, so both channels may be ready; select picks either.
+		select {
+		case <-p.started:
+			return err
+		default:
+		}
+		t.Fatalf("observation ended before the gated command started: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("gated supervisor command did not start")
+	}
+	if cancel != nil {
+		cancel()
+	}
+	select {
+	case err := <-done:
+		closed = true
+		return err
+	case <-time.After(30 * time.Second):
+		t.Fatal("repair-context observation did not return after its command started")
+		return nil
+	}
+}
+
+func projectRepairContext(t *testing.T, ctx context.Context, err error) (string, string, int) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := present(Response{Action: "repair-context"}, rootContextNativeError(ctx, err), true, &stdout, &stderr)
+	var projected struct {
+		Failure    string `json:"failure"`
+		NextAction string `json:"next_action"`
+	}
+	if decodeErr := json.Unmarshal(stdout.Bytes(), &projected); decodeErr != nil {
+		t.Fatalf("decode %q: %v", stdout.String(), decodeErr)
+	}
+	return projected.Failure, projected.NextAction, code
+}
+
+// Regression (#224): a caller cancellation that ends repair-context while the
+// saved-binding version probe or the runtime status command is already
+// running reports the interruption once that command settles cleanly. An
+// observation bound that expired, or a command that settled with a failure,
+// still reports unreadable evidence.
+func TestGatewayRootContextRunningProbeInterruption(t *testing.T) {
+	root, _, deps := reconciliationFixture(t)
+	store := reconciliationStore(t, root, deps)
+	// The bound must outlast the ungated version probe before a gated status
+	// command, so status uses a bound long enough for that probe to finish.
+	bounds := map[string]time.Duration{"--version": time.Millisecond, "status": 3 * time.Second}
+	for _, command := range []string{"--version", "status"} {
+		t.Run(command+" caller canceled", func(t *testing.T) {
+			fake := newProbeFakeSupervisor(t)
+			probe := newRunningGatewayProbe(t, fake, store, command, time.Hour)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			err := probe.observe(t, ctx, cancel, fake.saved)
+			failure, next, code := projectRepairContext(t, ctx, err)
+			if code != 1 || failure != "gateway_operation_interrupted" || next != "inspect_same_profile" {
+				t.Fatalf("projected %s/%s/exit%d from %v, want gateway_operation_interrupted/inspect_same_profile/exit1", failure, next, code, err)
+			}
+		})
+		t.Run(command+" observation bound expired", func(t *testing.T) {
+			fake := newProbeFakeSupervisor(t)
+			probe := newRunningGatewayProbe(t, fake, store, command, bounds[command])
+			err := probe.observe(t, t.Context(), nil, fake.saved)
+			if failure, next, code := projectRepairContext(t, t.Context(), err); code != 1 || failure != "root_context_evidence_unreadable" || next != "stop_and_report" {
+				t.Fatalf("projected %s/%s/exit%d from %v, want root_context_evidence_unreadable/stop_and_report/exit1", failure, next, code, err)
+			}
+		})
+		// The #225 race: the bound detached first, then the caller ended
+		// before close. The recorded reason keeps this an observation fault.
+		t.Run(command+" bound expired then caller canceled", func(t *testing.T) {
+			fake := newProbeFakeSupervisor(t)
+			probe := newRunningGatewayProbe(t, fake, store, command, bounds[command])
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			release := probe.gate.beforePendingClose
+			probe.gate.beforePendingClose = func() {
+				cancel()
+				release()
+			}
+			err := probe.observe(t, ctx, nil, fake.saved)
+			if ctx.Err() == nil {
+				t.Fatal("caller context was not canceled before close")
+			}
+			if failure, next, code := projectRepairContext(t, ctx, err); code != 1 || failure != "root_context_evidence_unreadable" || next != "stop_and_report" {
+				t.Fatalf("projected %s/%s/exit%d from %v, want root_context_evidence_unreadable/stop_and_report/exit1", failure, next, code, err)
+			}
+		})
+	}
+	t.Run("status caller canceled then command failed", func(t *testing.T) {
+		fake := newProbeFakeSupervisor(t)
+		probe := newRunningGatewayProbe(t, fake, store, "status", time.Hour, "PROBE_STATUS_FAIL=1")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		err := probe.observe(t, ctx, cancel, fake.saved)
+		if failure, next, code := projectRepairContext(t, ctx, err); code != 1 || failure != "root_context_evidence_unreadable" || next != "stop_and_report" {
+			t.Fatalf("projected %s/%s/exit%d from %v, want root_context_evidence_unreadable/stop_and_report/exit1", failure, next, code, err)
+		}
+	})
 }
