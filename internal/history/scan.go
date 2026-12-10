@@ -143,6 +143,10 @@ func (c *Catalog) readMetadataBatch(ctx context.Context, kind taskdir.IndexKind,
 		if err == nil {
 			row, err = c.readMetadata(ctx, id)
 		}
+		if errors.Is(err, task.ErrTaskPruned) {
+			// A task retired after enumeration is absent, not a source fault.
+			continue
+		}
 		if err != nil {
 			// A valid directory without its task request or origin intent is an
 			// interrupted/pending commit, not incomplete enumeration. Its ID is

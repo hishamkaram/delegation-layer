@@ -88,6 +88,10 @@ func (s *Store) scanPrivateDirectoryIDs(ctx context.Context, parent, kind string
 	// The shared scanner owns Close and joins it with every other fault.
 	if err = scanDirectoryNames(canceled, dir, func(name string) error {
 		if candidateErr := s.requirePrivateDirectoryCandidate(parent, name, kind); candidateErr != nil {
+			// A task retired after enumeration is no longer a candidate.
+			if s.retiredScanCandidate(ctx, parent, name, candidateErr) {
+				return nil
+			}
 			return candidateErr
 		}
 		ids = append(ids, name)

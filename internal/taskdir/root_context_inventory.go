@@ -2,6 +2,7 @@ package taskdir
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -25,17 +26,23 @@ func (s *Store) rootContextHistory(ctx context.Context, expectedToken string) (d
 		if scanErr != nil {
 			return "", 0, 0, scanErr
 		}
+		count := 0
 		for _, id := range ids {
 			entry, readErr := s.rootContextHistoryEntry(ctx, family, id, expectedToken)
+			if family == "tasks" && errors.Is(s.ClassifyTaskAbsence(ctx, id, readErr), task.ErrTaskPruned) {
+				// A task retired after enumeration has left the history.
+				continue
+			}
 			if readErr != nil {
 				return "", 0, 0, fmt.Errorf("root context inventory %s/%s: %w", family, id, readErr)
 			}
 			entries = append(entries, entry)
+			count++
 		}
 		if family == "tasks" {
-			tasks = len(ids)
+			tasks = count
 		} else {
-			inspections = len(ids)
+			inspections = count
 		}
 	}
 	// Include sorted typed paths so moving identical bytes between namespaces

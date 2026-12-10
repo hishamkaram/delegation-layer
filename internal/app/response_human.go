@@ -18,6 +18,7 @@ func writeHumanResponse(w io.Writer, response Response) error {
 		fmt.Fprintf(&output, "saved path=%q length=%d sha256=%s\n", saved.Path, saved.Length, saved.SHA256)
 	}
 	writeHumanWait(&output, response.Wait)
+	writeHumanTaskPrune(&output, response.TaskPrune)
 	writeHumanMaintenanceFacts(&output, response.ControlFact, response.Settlement)
 	if settled := response.Settlement; settled != nil {
 		fmt.Fprintf(&output, "settlement administrative_state=%s native_execution=%s permission=%s challenge=%s confirmed_at=%s held_claims=%s\n", settled.AdministrativeState, settled.NativeExecution, settled.Permission, settled.Challenge, settled.ConfirmedAt, strings.Join(settled.HeldClaims, ","))

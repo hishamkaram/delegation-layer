@@ -29,6 +29,10 @@ type Arguments struct {
 	SettlementKind               string
 	SettlementPrepare            bool
 	SettlementConfirm            string
+	TasksAction                  string
+	PruneOlderThan               string
+	PruneApply                   bool
+	pruneAge                     time.Duration
 	Gateway                      gatewaycommand.Arguments
 	Connector                    ConnectorArguments
 	LogStream                    string
@@ -210,6 +214,10 @@ func registerCommandFlags(fs *flag.FlagSet, a *Arguments, watch *string) {
 		fs.StringVar(&a.SettlementConfirm, "confirm", "", "explicit human approval of the exact reviewed challenge")
 		return
 	}
+	if a.Command == "tasks" {
+		registerTasksFlags(fs, a)
+		return
+	}
 	if registerConnectorCommandFlags(fs, a) {
 		return
 	}
@@ -310,6 +318,8 @@ func (a *Arguments) validateCommand(positional []string, watch string) error {
 		return a.validateTaskInteraction(positional, watch)
 	case "recheck", "settle":
 		return validateTaskReviewArguments(a, positional)
+	case "tasks":
+		return a.validateTasks(positional)
 	}
 	return nil
 }

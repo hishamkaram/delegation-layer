@@ -47,6 +47,7 @@ input. Invalid requests keep exit `2` with scoped usage on the error stream.
 | `gateway repair-context` | [Explicit root context repair](#root-context-repair) |
 | `supervisor status/ensure-owner/migrate/restart` | [Operator recovery](#supervisor-recovery) |
 | `settle ID [--kind task|inspection] --prepare/--confirm` | [Human maintenance permission](#human-maintenance-permission) |
+| `tasks prune --older-than AGE [--apply]` | [Task history retention](#task-history-retention) |
 
 Remote handles use the supported controls in the [remote workflow](remote-delegation.md#observe-reconnect-and-collect).
 A local command in this index does not imply support for `remote:ID`.
@@ -342,6 +343,118 @@ task responses can include [persisted Team context](../skills/agent-integration/
 ### Required provider options
 
 See [required options](../skills/agent-integration/references/command-reference.md#providers-and-capabilities).
+
+## Task history retention
+
+`tasks prune` is the only supported way to remove local task history. Never
+delete, move or edit directories under the state root by hand; that is not a
+recovery step for a timeout, an upgrade or a slow scan.
+
+```sh
+delegate tasks prune --older-than 30d --json
+delegate tasks prune --older-than 30d --apply --json
+```
+
+`--older-than AGE` is required: one positive whole number of days, hours or
+minutes (`30d`, `12h`, `90m`). The invocation fixes one cutoff; a task qualifies
+only when its canonical closure time is strictly before it. File times are not
+used. The command takes no operands, refuses `--pueue-config` and `--runner`,
+and never initializes a root: an uninitialized root reports
+`state_root_not_initialized` with `next_action: check_root`.
+
+Without `--apply` the command is a passive preview. It creates no lock, record,
+memo or directory, never activates retention and reports what an apply would
+retire. With `--apply`, each batch of at most 32 tasks (about 2 seconds, a
+target rather than a guarantee) holds the root bootstrap lease, takes a fresh
+queue snapshot and re-proves every task under its own exclusions before
+retiring it. Admissions and the scheduler proceed between batches. After the
+last batch, retired directories are removed outside the bootstrap lease.
+
+Only local tasks whose every fact is positively proven are eligible: canonical
+native closure with a committed or rejected outcome or with no seal and no
+outcome, or a never-started task with a permanent launch refusal. Each other
+examined task is refused with exactly one reason:
+
+| Reason | Meaning |
+| --- | --- |
+| `too_recent` | Closed at or after the cutoff. |
+| `closure_unproven`, `owner_busy` | Closure is not proven, or another owner holds the task. |
+| `collect_required` | Sealed evidence is not published yet; collect it first. |
+| `publication_invalid`, `namespace_refused` | Malformed or contradictory publication, or a namespace-refused ID. |
+| `gateway_origin`, `remote_dependency`, `workspace_bound` | Gateway-origin, remote or managed-workspace tasks are kept. |
+| `session_release_pending`, `session_release_mismatch` | A continuation claim is unreleased, or its release is not a valid terminal proof. |
+| `queue_row_present`, `custody_pending`, `schedule_unresolved` | A queue row, custody work or an unfinished schedule occurrence still names the task. |
+| `queue_unobserved`, `custody_unobserved`, `schedule_unobserved` | That owner could not be read passively; absence is not assumed. |
+| `facts_incomplete` | A required fact is unknown. |
+
+The command probes the root's existing private supervisor without starting,
+recovering or repairing it. When it is not running or not observable,
+`queue_observation` is `unavailable` and every otherwise eligible task is
+refused `queue_unobserved`, as is every otherwise eligible task bound to an
+external supervisor. `--apply` takes one snapshot per batch and reports the
+weakest snapshot among batches that examined a task. The scheduler store is opened read-only: an absent store has
+no occurrences, and an unreadable store reports `schedule_unobserved`.
+
+**One-way root activation.** The first `--apply` that proves a task eligible
+adds the required root feature `task-retention-v1`; an apply that retires
+nothing leaves the root unchanged. Delegate versions that do not know this
+feature then refuse the root as an unsupported schema, so do not run an older
+Delegate on that root afterward. Activation never waits for the exclusive
+maintenance lease: a busy lease reports `control_fact.reason_code:
+maintenance_busy` with `next_action: rerun_prune`; any other activation failure
+reports `retention_activation_failed` with `stop_and_report`.
+
+Retirement commits a create-once retirement record, then moves the task
+directory out of the task namespace; a rerun completes an interrupted
+retirement. The task ID is consumed forever:
+
+- `status` exits `1` with `history: "pruned"`, a `retirement` synopsis
+  (`closure_kind`, `publication`, `closed_at`, `retired_at`) and
+  `control_fact.reason_code: task_pruned`, `next_action: none`. The outcome,
+  payload and logs are gone.
+- `collect`, `logs`, `cancel` and other task commands on that ID report `task_pruned`
+  with `next_action: none`; `wait` reports `failure.code: task_pruned` and no
+  `wait.tasks` summaries.
+- `dispatch` with that explicit ID returns `failure.code: task_pruned`, and
+  `continue --task` with it returns `predecessor_pruned`; both have
+  `task_record: not_created`, `next_action: correct_request` and exit `1`. A
+  retained successor of a retired task stays continuable.
+- `schedule execution` reports `local_evidence.provenance: retirement_record`,
+  `task_presence: pruned` and `next_action: none`. Its `closure` is the
+  closure recorded at retirement, with `closed: true`. History listings omit
+  retired tasks.
+
+The JSON response has `command: "tasks"` and a `prune` object:
+
+| Field | Meaning |
+| --- | --- |
+| `mode`, `cutoff` | `preview` or `apply`; the fixed UTC cutoff. |
+| `counts` | `examined`, `eligible`, `retired`, `reclaimed`, `cleanup_pending`, `refused`, `faulted` for this invocation. |
+| `refusals` | Count by refusal reason. |
+| `bytes` | `logical_candidates` (preview) and `logical_retired` (apply). |
+| `queue_observation`, `schedule_observation` | `observed`, `absent` (schedule only) or `unavailable`. |
+| `complete`, `interrupted`, `next_action` | Whether every task was examined, and what to do next. |
+| `faults`, `faults_truncated` | Up to 20 `task_id`/`reason_code` entries. |
+| `cleanup_pending_reasons` | Count of retired entries still awaiting removal, by reason. |
+
+Without `--json`, the command prints one `prune mode=… cutoff=… complete=…
+interrupted=… examined=…` summary line with every count, the byte totals, `queue=`,
+`schedule=` and any `next_action=`, then one `refused reason=… count=…` line per
+reason and one `fault task_id=… reason_code=…` line per listed fault.
+
+Byte totals are logical file sizes, not the space the filesystem frees.
+`cleanup_pending` counts retired directories not yet removed, including those
+left by an interrupted or stopped `--apply`. Reason `busy` is
+removed by a later `--apply`. `retirement_record_missing`,
+`retirement_record_unreadable`, `identity_mismatch` and `unrecognized_entry`
+entries are preserved for inspection and also reported as faults.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Every task was examined. Refusals are data, not errors. |
+| `1` | A task's evidence could not be assessed (`evidence_fault`, `durability_uncertain`, `size_unreadable`), a retirement conflicts (`retirement_conflict` or a preserved cleanup entry), or the command failed. `control_fact` names the first fault; follow `next_action`. Nothing else changed for a faulted task. |
+| `2` | Invalid request. |
+| `3` | Interrupted (Ctrl-C, `SIGTERM` or `SIGHUP`) before every task was examined: `interrupted: true`, `next_action: rerun_prune`. Completed retirements remain; rerun the same command to resume. |
 
 ## Supervisor recovery
 

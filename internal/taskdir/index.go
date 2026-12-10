@@ -93,7 +93,12 @@ func (s *IndexScan) Next(ctx context.Context, limit int) ([]IndexCandidate, bool
 		if cancelErr := ctx.Err(); cancelErr != nil {
 			return values, false, cancelErr
 		}
-		values = append(values, IndexCandidate{ID: name, Err: s.reader.store.requirePrivateDirectoryCandidate(s.parent, name, "index")})
+		candidateErr := s.reader.store.requirePrivateDirectoryCandidate(s.parent, name, "index")
+		// A task retired after enumeration is no longer a candidate.
+		if s.reader.store.retiredScanCandidate(ctx, s.parent, name, candidateErr) {
+			continue
+		}
+		values = append(values, IndexCandidate{ID: name, Err: candidateErr})
 	}
 	return values, s.done, err
 }
@@ -124,7 +129,8 @@ type IndexMetadata struct {
 // ReadTaskIndexMetadata validates the immutable record fragments only. Missing
 // meta.json is a partial admission with unknown creation time. This is not a
 // prepared-set proof: it does not read the brief, logs, guards or lifecycle.
-func (r *ReadOnlyStore) ReadTaskIndexMetadata(ctx context.Context, id string) (IndexMetadata, error) {
+func (r *ReadOnlyStore) ReadTaskIndexMetadata(ctx context.Context, id string) (_ IndexMetadata, resultErr error) {
+	defer r.classifyTaskRead(ctx, id, &resultErr)
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 	if err := r.checkReadContext(ctx); err != nil {

@@ -44,7 +44,7 @@ func loadSelectedContinuationPredecessorContext(ctx context.Context, root string
 			return nil, nil, nil, errors.Join(guardErr, store.Close())
 		}
 	}
-	td, err := store.OpenTask(request.TaskID)
+	td, err := openPredecessorContext(ctx, store, request.TaskID)
 	if err != nil {
 		return nil, nil, nil, errors.Join(err, store.Close())
 	}
@@ -56,7 +56,7 @@ func loadSelectedContinuationPredecessorContext(ctx context.Context, root string
 	}()
 	req, meta, err = td.PreparedRecords()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, store.ClassifyTaskAbsence(ctx, request.TaskID, err)
 	}
 	if selection != nil {
 		binding, bindingErr := guardedContinuationContext(req.ConnectorContext, request.ConnectorContext)
@@ -90,13 +90,13 @@ func continuationBrief(request DispatchRequest, inherited []byte) ([]byte, error
 	return ReadBriefInput(request.BriefPath, request.BriefBytes)
 }
 
-func loadContinuationPrior(root, id string, options DispatchOptions) (prior *task.PriorSession, source ContinuationSessionSource, resultErr error) {
+func loadContinuationPrior(ctx context.Context, root, id string, options DispatchOptions) (prior *task.PriorSession, source ContinuationSessionSource, resultErr error) {
 	store, err := options.openStore(root, false)
 	if err != nil {
 		return nil, "", err
 	}
 	defer func() { resultErr = errors.Join(resultErr, store.Close()) }()
-	td, err := store.OpenTask(id)
+	td, err := openPredecessorContext(ctx, store, id)
 	if err != nil {
 		return nil, "", err
 	}

@@ -22,6 +22,9 @@ const (
 	CreationRecordUnobserved CreationRecordObservation = iota
 	CreationRecordUnknown
 	CreationRecordCreated
+	// CreationRecordNotCreated is proven only by a refusal that the store
+	// makes before any write, such as the permanent ID fence of a retired task.
+	CreationRecordNotCreated
 )
 
 // CreationResult contains observations, not journal authority. Submission keeps

@@ -21,6 +21,8 @@ func creationPrimaryCommandResult(response Response, provider string, created ta
 		response.TaskRecord = "unknown"
 	case tasklifecycle.CreationRecordCreated:
 		response.TaskRecord = "created"
+	case tasklifecycle.CreationRecordNotCreated:
+		response.TaskRecord = "not_created"
 	}
 	if created.Submission != nil {
 		result := submissionCommandResult(response, *created.Submission)

@@ -33,6 +33,7 @@ The main skill owns [root selection](../SKILL.md#3-prepare-separate-paths-and-a-
 | `devices list/probe/trust` | [Remote destination discovery and trust](#remote-tasks) | List is passive; probe/trust contact the selected destination, without launching a provider |
 | `remote list/reconcile` | [Saved remote task references](#remote-tasks) | List is passive; reconcile recovers existing matching work, with no new admission |
 | `remote usage/retire` | [Retained remote bytes](#remote-tasks) | Usage and preview are passive; only explicit `--apply` retires owned byte families |
+| `tasks prune --older-than AGE [--apply]` | Operator retention of closed local task history; run only when the user explicitly asks, never as recovery. See the [operator reference](https://github.com/hishamkaram/delegation-layer/blob/main/docs/cli-reference.md#task-history-retention) | None; preview is passive and only explicit `--apply` retires tasks |
 
 The commands below use the CLI default and omit `--root`. The advanced override
 syntax is `delegate --root ABS COMMAND ...`; use it only for an explicitly
@@ -307,10 +308,11 @@ intent alone are not readiness. The command never launches, fences, repairs,
 collects or publishes anything.
 
 Exit `0` means the any/all condition was met. Exit `1` reports typed
-`task_not_found`, an observation fault, or
+`task_not_found`, `task_pruned` (`next_action: none`), an observation fault, or
 [administrative settlement](result-handling.md#administrative-settlement), which
 stops an unmet `--all` on any settled member, or `--any` when every member is
-settled, without setting `ready`. `--any` keeps watching other pending members;
+settled, without setting `ready`. A typed `task_not_found`, `task_pruned` or
+observation-fault failure returns no `wait.tasks` summaries. `--any` keeps watching other pending members;
 another genuinely ready task can satisfy it. A settled member cannot satisfy
 `--all`. Exit `2` is invalid input and `3` is
 watch expiry. A rejected task
@@ -479,8 +481,8 @@ and follow [result handling](result-handling.md#schedule-definition-and-host-res
 normal stderr behavior. A valid rule with no future occurrence in the supported
 timestamp range has a distinct range error, not a claim of permanent invalidity.
 
-History occurrence fields `result_code`, `result_status` and
-`result_observed_at` expose the existing validated-result cache. They are
+Occurrence fields `result_code`, `result_status` and `result_observed_at`, in
+`schedule history` and `schedule execution`, expose the existing validated-result cache. They are
 separate from cached admission/liveness observations and occurrence admission
 failures; absent fields mean unobserved, not success. Reading history does not
 reconcile that cache or open each task. `schedule execution` and `collect` can

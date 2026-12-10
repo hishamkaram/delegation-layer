@@ -138,8 +138,8 @@ scans but do not guarantee completion. Allow three ensure-owner attempts in
 total, including the first timed-out one; passive status neither counts nor
 resets this limit. After the third timeout, stop and report the root, OP and
 returned guidance. Follow different guidance immediately. Do not cancel tasks,
-delete records or start another upgrade. `observation_canceled` remains
-`stop_and_report`.
+delete records, run `tasks prune` or start another upgrade.
+`observation_canceled` remains `stop_and_report`.
 
 A retained drain may recover its stopped predecessor once. It requires the
 exact saved installed pair, verified stopped identity and unchanged restore
@@ -177,8 +177,11 @@ unprovable legacy execution cannot be waived by confirmation.
 
 No moving/deleting records, direct process killing, manual Pueue repair,
 executable copying/fingerprinting, invented roots or silent replay is a recovery
-step. A concrete refusal ends that attempt; bounded read-only diagnosis may
-continue. Preserve actionable evidence rather than retrying uncertain work.
+step. `delegate tasks prune` is separate maintenance that only the user chooses
+explicitly; it is never an upgrade, deadline or blocker recovery step, and it
+permanently marks the root against older Delegate versions. A concrete refusal
+ends that attempt; bounded read-only diagnosis may continue. Preserve actionable
+evidence rather than retrying uncertain work.
 
 ## Retained Gateway GUI recovery
 

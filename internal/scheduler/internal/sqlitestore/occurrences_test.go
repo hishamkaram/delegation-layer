@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
@@ -133,6 +134,29 @@ func TestReleaseIsOneImmutableFact(t *testing.T) {
 	}
 	if _, err := store.GetOccurrence(testContext(t), otherTaskID); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing get err=%v, want fs.ErrNotExist", err)
+	}
+}
+
+// TestGetOccurrenceReturnsItsCachedResult guards the contract that Result is
+// part of the stored occurrence, not only of a history page.
+func TestGetOccurrenceReturnsItsCachedResult(t *testing.T) {
+	store, _ := initializedStore(t)
+	createSchedule(t, store, testScheduleID)
+	claimed(t, store, testClaim(testScheduleID, testTaskID, 1_000, 2_000))
+	unrecorded, err := store.GetOccurrence(testContext(t), testTaskID)
+	if err != nil || unrecorded.Result != nil {
+		t.Fatalf("occurrence without a recorded result = %+v, %v", unrecorded.Result, err)
+	}
+	if err = store.Release(testContext(t), testRelease(testTaskID, 3_000)); err != nil {
+		t.Fatal(err)
+	}
+	fact := contract.ResultFact{TaskID: testTaskID, ObservedAt: at(4_000), Verdict: "committed", OutcomeSHA256: strings.Repeat("a", 64)}
+	if err = store.RecordResult(testContext(t), fact); err != nil {
+		t.Fatal(err)
+	}
+	occurrence, err := store.GetOccurrence(testContext(t), testTaskID)
+	if err != nil || occurrence.Release == nil || occurrence.Result == nil || *occurrence.Result != fact {
+		t.Fatalf("released occurrence result = %+v, %v; want %+v", occurrence.Result, err, fact)
 	}
 }
 

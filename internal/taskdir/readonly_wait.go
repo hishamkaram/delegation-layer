@@ -11,6 +11,7 @@ import (
 // locks to reuse the canonical permanent-refusal proof. Task storage owns all
 // authority; a missing or busy owner is unproven, not permission to create it.
 func (r *ReadOnlyStore) ReadNeverStartedTaskContext(ctx context.Context, id string) (proven bool, reference string, resultErr error) {
+	defer r.classifyTaskRead(ctx, id, &resultErr)
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 	if err := r.checkReadContext(ctx); err != nil {

@@ -390,6 +390,18 @@ func validateResourceInventoryPairing(tasks, workspaces map[string]inventoryReco
 	return nil
 }
 
+// TaskRegistrationPresent reports whether the root registry names taskID. It
+// observes the name only: any record, valid or not, keeps the task bound.
+func TaskRegistrationPresent(ctx context.Context, store *taskdir.Store, taskID string) (bool, error) {
+	if store == nil {
+		return false, os.ErrInvalid
+	}
+	if err := task.ValidateTaskID(taskID); err != nil {
+		return false, err
+	}
+	return store.WorkspaceRegistryEntryExistsContext(ctx, taskInventoryName(taskID))
+}
+
 func taskInventoryName(id string) string      { return "task-" + id + ".json" }
 func workspaceInventoryName(id string) string { return "workspace-" + id + ".json" }
 

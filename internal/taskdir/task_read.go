@@ -57,6 +57,7 @@ func (r *ReadOnlyStore) ReadTaskInteractionState(ctx context.Context, id string)
 	if err := task.ValidateTaskID(id); err != nil {
 		return nil, err
 	}
+	defer r.classifyTaskRead(ctx, id, &resultErr)
 	resultErr = r.withBorrowedConnectorStoreContext(ctx, func(store *Store) (operationErr error) {
 		td, err := store.newTaskHandle(id, false)
 		if err != nil {
@@ -119,10 +120,11 @@ func (r *ReadOnlyStore) ReadTaskManagedRunnerMigration(ctx context.Context, id s
 
 // readTaskView grants no locks or mutation handle outside taskdir. Its rooted
 // read validates physical root identity around the operation.
-func (r *ReadOnlyStore) readTaskView(ctx context.Context, id string, read func(*TaskDir) error) error {
+func (r *ReadOnlyStore) readTaskView(ctx context.Context, id string, read func(*TaskDir) error) (resultErr error) {
 	if ctx == nil {
 		return context.Canceled
 	}
+	defer r.classifyTaskRead(ctx, id, &resultErr)
 	if err := task.ValidateTaskID(id); err != nil {
 		return err
 	}

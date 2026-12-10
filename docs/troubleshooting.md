@@ -190,6 +190,22 @@ stop and report the root, OP and returned guidance. For ordinary status, stop
 after three deadline responses to the same request. Do not cancel tasks, delete
 records or start a new upgrade to work around it.
 
+Scans grow with retained task history. To bound it, an operator can run the
+supported [task history retention](cli-reference.md#task-history-retention)
+command as separate, explicit maintenance: preview with
+`delegate tasks prune --older-than AGE --json`, then add `--apply` deliberately.
+It is not a recovery step for a deadline or a blocked upgrade, it refuses every
+task it cannot prove closed and unreferenced, and it is one-way for the root.
+Never remove task directories by hand.
+
+After retention, a retired ID's `status` exits `1` with `history: "pruned"`, a
+`retirement` synopsis and `control_fact.reason_code: task_pruned`; other task
+commands and `wait` report `task_pruned` with `next_action: none`. The result and
+logs are gone, and nothing can recover or rerun that task. `continue --task` of a
+retired task returns `predecessor_pruned` with `correct_request`: continue a
+retained successor or dispatch a new task. A new dispatch with the retired ID
+returns `task_pruned`; choose a new ID.
+
 After a completed installation handoff, `legacy_present` with
 `run_supervisor_migrate` means inspection routing still needs completion.
 Gateway's supported upgrade requests current readiness from Native; ordinary

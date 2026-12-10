@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -202,4 +203,53 @@ func TestScheduleExecutionWholeAbsenceIsDataAndPartialIsFault(t *testing.T) {
 	if execution.Occurrence.TaskID != id {
 		t.Fatalf("partial task lost facts or became absence: code=%d response=%+v", code, response)
 	}
+}
+
+// TestScheduleExecutionShowsTheOccurrenceResultCache proves execution renders
+// the stored occurrence's cached result only once one is recorded.
+func TestScheduleExecutionShowsTheOccurrenceResultCache(t *testing.T) {
+	state, td, store, occurrence := scheduleExecutionFixture(t, true)
+	release := contract.Release{ReleasedAt: occurrence.ArmedAt.Add(time.Second), Kind: contract.ReleaseClosed, Ref: strings.Repeat("d", 64)}
+	if err := store.Release(t.Context(), contract.OccurrenceRelease{TaskID: td.TaskID, Release: release}); err != nil {
+		t.Fatal(err)
+	}
+	_, code, raw := runScheduleTest(t, state.Root, "execution", td.TaskID)
+	unrecorded := scheduleExecutionOccurrenceJSON(t, raw, code)
+	for _, key := range []string{"result_code", "result_status", "result_observed_at"} {
+		if _, ok := unrecorded[key]; ok {
+			t.Fatalf("unrecorded result rendered %s: %s", key, raw)
+		}
+	}
+	results, ok := store.(contract.ReliabilityStore)
+	if !ok {
+		t.Fatal("scheduler store does not record results")
+	}
+	fact := contract.ResultFact{TaskID: td.TaskID, ObservedAt: release.ReleasedAt.Add(time.Second), Verdict: "rejected", Code: "provider_authentication_failed", OutcomeSHA256: strings.Repeat("a", 64)}
+	if err := results.RecordResult(t.Context(), fact); err != nil {
+		t.Fatal(err)
+	}
+	_, code, raw = runScheduleTest(t, state.Root, "execution", td.TaskID)
+	recorded := scheduleExecutionOccurrenceJSON(t, raw, code)
+	if recorded["result_status"] != fact.Verdict || recorded["result_code"] != fact.Code || recorded["reservation"] != "released" {
+		t.Fatalf("recorded result not rendered: %s", raw)
+	}
+	if observed, err := time.Parse(time.RFC3339Nano, fmt.Sprint(recorded["result_observed_at"])); err != nil || !observed.Equal(fact.ObservedAt) {
+		t.Fatalf("result_observed_at = %v (%v), want %s", recorded["result_observed_at"], err, fact.ObservedAt)
+	}
+}
+
+func scheduleExecutionOccurrenceJSON(t *testing.T, raw string, code int) map[string]any {
+	t.Helper()
+	var document struct {
+		ScheduleExecution *struct {
+			Occurrence map[string]any `json:"occurrence"`
+		} `json:"schedule_execution"`
+	}
+	if err := json.Unmarshal([]byte(raw), &document); err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 || document.ScheduleExecution == nil || document.ScheduleExecution.Occurrence == nil {
+		t.Fatalf("execution code=%d output=%s", code, raw)
+	}
+	return document.ScheduleExecution.Occurrence
 }

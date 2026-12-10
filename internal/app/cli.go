@@ -32,6 +32,7 @@ func commandTree() commandSpec {
 		{Name: "status", Summary: "Inspect task evidence and current supervisor state", Operands: "TASK_ID", ExitNotes: "  3 remote connectivity/observation uncertain; inspect the recorded reference, not a new launch.\n  4 returned remote task outcome is rejected.\n"},
 		{Name: "collect", Summary: "Collect a result, with an optional finite watch", Operands: "TASK_ID", ExitNotes: "  3 finite watch expired or result pending; 4 published result rejected.\n"},
 		{Name: "settle", Summary: "Prepare or confirm exact human permission for supervisor maintenance", Operands: "ID", Notes: "\nUse --kind inspection for an inspection operation; task is the default. Use --prepare first. A human must review this exact resource, challenge and effects before --confirm CHALLENGE. Native execution remains unknown; scheduler, resource, session, workspace, custody and deletion claims remain held. No retry or continuation is authorized.\n"},
+		tasksSpec(),
 		{Name: "recheck", Summary: "Reassess an eligible rejected local result", Operands: "TASK_ID", ExitNotes: "  4 evidence remains rejected; no recovered answer was established.\n"},
 		{Name: "cancel", Summary: "Request an explicit task stop", Operands: "TASK_ID", ExitNotes: "  3 remote control/connectivity uncertain; preserve acknowledged control IDs and reconcile the same reference.\n  4 returned remote task outcome is rejected.\n"},
 		{Name: "logs", Summary: "Inspect validated output descriptors or remote log ranges", Operands: "TASK_ID", ExitNotes: "  3 remote log observation/transfer pending or unavailable; no final result is implied.\n"},
@@ -114,10 +115,8 @@ func argumentsForPath(path []string) Arguments {
 		a.Connector.Action = path[1]
 	case "filesystem", "task-read", "native-read":
 		configureReadPath(&a, path)
-	case "supervisor":
-		a.SupervisorAction = path[1]
-	case "scheduler":
-		a.SchedulerAction = path[1]
+	case "supervisor", "scheduler", "tasks":
+		configureMaintenancePath(&a, path[1])
 	case "workspace":
 		a.WorkspaceAction = path[1]
 	case "checkpoint":
@@ -136,6 +135,18 @@ func argumentsForPath(path []string) Arguments {
 		a.RemoteAction = path[1]
 	}
 	return a
+}
+
+// configureMaintenancePath selects the action of a local maintenance group.
+func configureMaintenancePath(a *Arguments, action string) {
+	switch a.Command {
+	case "supervisor":
+		a.SupervisorAction = action
+	case "scheduler":
+		a.SchedulerAction = action
+	case "tasks":
+		a.TasksAction = action
+	}
 }
 
 type argumentParser struct {

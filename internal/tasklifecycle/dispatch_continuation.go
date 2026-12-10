@@ -39,7 +39,7 @@ func prepareDispatchContinuationContext(ctx context.Context, store *taskdir.Stor
 	if predecessorID == "" {
 		return options, nil, nil
 	}
-	continuationOptions, predecessor, meta, err := continuationOptionsForTask(store, options, predecessorID)
+	continuationOptions, predecessor, meta, err := continuationOptionsForTask(ctx, store, options, predecessorID)
 	if err != nil {
 		return options, nil, err
 	}
@@ -64,13 +64,13 @@ func prepareDispatchContinuationContext(ctx context.Context, store *taskdir.Stor
 }
 
 func ContinuationOptionsForTask(store *taskdir.Store, options DispatchOptions, id string) (DispatchOptions, *task.MetaRecord, error) {
-	result, _, meta, err := continuationOptionsForTask(store, options, id)
+	result, _, meta, err := continuationOptionsForTask(context.Background(), store, options, id)
 	return result, meta, err
 }
 
-func continuationOptionsForTask(store *taskdir.Store, options DispatchOptions, id string) (result DispatchOptions, predecessor *task.TaskRecord, predecessorMeta *task.MetaRecord, resultErr error) {
+func continuationOptionsForTask(ctx context.Context, store *taskdir.Store, options DispatchOptions, id string) (result DispatchOptions, predecessor *task.TaskRecord, predecessorMeta *task.MetaRecord, resultErr error) {
 	result = options
-	td, err := store.OpenTask(id)
+	td, err := openPredecessorContext(ctx, store, id)
 	if err != nil {
 		return options, nil, nil, withContinuationFailure(ContinuationPredecessorRecordsUnavailable, err)
 	}

@@ -227,6 +227,13 @@ task ID; observation never launches or retries provider work.
    provider behavior. Apply [failure diagnosis](#failure-diagnosis) without
    inventing login commands or claiming a current local fact proves a past cause.
 
+A `task_pruned` reason or failure code with `next_action: none` means explicit
+retention removed that task's history; its outcome, payload and logs no longer
+exist. Report it. Do not retry, redispatch, or treat it as `task_not_found`.
+At admission, `task_pruned` (an explicit retired ID) and `predecessor_pruned`
+(`continue` of a retired task) are `correct_request`: choose a new ID or
+continue a retained task.
+
 Keep collection in the foreground until terminal evidence or a reported
 blocker. Detach only when requested. `collect --watch` defaults to `0s`;
 a positive finite interval bounds observation and never extends the task budget.
@@ -270,7 +277,8 @@ Use [`delegate wait`](command-reference.md#wait) instead of shell polling loops.
 `wait` is passive and does not collect pending sealed evidence. Exit `0` means
 its readiness condition was met, not that tasks succeeded. Inspect each returned
 summary, then collect validated results as needed. Exit `1` carries typed
-`task_not_found` or an observation fault; `2` is invalid input; `3` is expiry.
+`task_not_found`, `task_pruned` or an observation fault, with no `wait.tasks`
+summaries; `2` is invalid input; `3` is expiry.
 An undetermined task without canonical terminal evidence remains pending,
 unless an explicit administrative settlement stops observation as described
 below. That stop is never result readiness.
@@ -578,7 +586,8 @@ or process knowledge. `schedule_execution.occurrence` contains the scheduler
 facts; `local_evidence.provenance: "validated_local"` identifies the separate
 local read. `complete: true` means inspection completed, not that execution
 finished. `task_presence` is `present` or `absent`; missing task files do not
-erase the occurrence. A read error can retain the occurrence with `complete:
+erase the occurrence. A retired task reports `task_presence: "pruned"` with
+`provenance: "retirement_record"` and `next_action: "none"`. A read error can retain the occurrence with `complete:
 false`, a classified `schedule_query_error.code` and the command's `error`.
 A teardown error can retain validated facts and `complete: true`, while still
 returning exit `1` with `schedule_query_error.code: "query_failed"`.

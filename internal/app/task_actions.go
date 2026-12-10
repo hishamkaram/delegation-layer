@@ -30,7 +30,7 @@ func cancelContext(ctx context.Context, a Arguments, deps Dependencies) (result 
 	defer func() { closeObservationStore(&result, store) }()
 	td, err := store.OpenTask(a.TaskID)
 	if err != nil {
-		return failed(response, err, 1)
+		return failed(response, prunedTaskError(ctx, store, a.TaskID, err), 1)
 	}
 	defer func() { mergeCommandClose(&result, td.Close) }()
 	contextGuard, guardErr := retainOpenedTaskGuardContext(ctx, a, store, td)
@@ -45,6 +45,7 @@ func cancelContext(ctx context.Context, a Arguments, deps Dependencies) (result 
 
 	response.RootID, response.TaskID = store.RootID, a.TaskID
 	observed, err := tasklifecycle.CancelWithRequestIDContext(ctx, root, td, a.remoteCancelID, deps.supervisorControlScope(), deps.supervisorLookup(), deps.supervisorControlClientOpener())
+	err = prunedTaskError(ctx, store, a.TaskID, err)
 	fillInspection(&response, observed.Inspection)
 	if observed.Stop != nil {
 		stop := stopOutcomeResponse(*observed.Stop)
@@ -80,11 +81,12 @@ func logsContext(ctx context.Context, a Arguments, deps storeDependencies) (resu
 	defer func() { mergeCommandClose(&result, store.Close) }()
 	td, err := store.OpenTask(a.TaskID)
 	if err != nil {
-		return failed(response, err, 1)
+		return failed(response, prunedTaskError(ctx, store, a.TaskID, err), 1)
 	}
 	defer func() { mergeCommandClose(&result, td.Close) }()
 	response.RootID, response.TaskID = store.RootID, a.TaskID
 	inspection, descriptors, err := tasklifecycle.ReadLogsContext(ctx, td)
+	err = prunedTaskError(ctx, store, a.TaskID, err)
 	fillInspection(&response, inspection)
 	response.Raw = descriptors
 	if err != nil {
@@ -110,6 +112,9 @@ func recheck(a Arguments, deps storeDependencies) (result commandResult) {
 	defer func() { mergeCommandClose(&result, store.Close) }()
 	td, err := store.OpenTask(a.TaskID)
 	if err != nil {
+		if classified, changed := taskTargetFailure(context.Background(), store, a.TaskID, err); changed {
+			return failed(response, classified, 1)
+		}
 		code := 1
 		if errors.Is(err, os.ErrNotExist) {
 			code = 2
@@ -118,12 +123,16 @@ func recheck(a Arguments, deps storeDependencies) (result commandResult) {
 	}
 	defer func() { mergeCommandClose(&result, td.Close) }()
 	response.RootID, response.TaskID = store.RootID, a.TaskID
-	return recheckTask(response, td, deps.registry())
+	return recheckTask(response, store, td, deps.registry())
 }
 
-func recheckTask(response Response, td *taskdir.TaskDir, registry predicate.Registry) commandResult {
+func recheckTask(response Response, store *taskdir.Store, td *taskdir.TaskDir, registry predicate.Registry) commandResult {
 	result, err := tasklifecycle.Recheck(td, registry)
 	fillInspection(&response, result.Inspection)
+	if classified, changed := taskTargetFailure(context.Background(), store, td.TaskID, err); changed {
+		// A task retired after it was opened is the public task_pruned fact.
+		return failed(response, classified, 1)
+	}
 	if err != nil {
 		return failed(response, err, recheckFailureCode(result.Stage, err))
 	}

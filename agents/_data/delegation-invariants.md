@@ -127,6 +127,17 @@ Only an authoritative read from that production store may establish absence.
 A write error, cache miss, missing queue row, process exit, or failed secondary
 observation must never be interpreted as absence.
 
+- **Task History Retention**: Only explicit `tasks prune --apply` removes task
+  history, and only for a task whose closure and every dependency fact are
+  positively proven while it holds the task's admission, lifetime and run
+  exclusions (after maintenance SH, any session EX and the per-ID namespace
+  leases). It first commits the create-once `.retention/ids/<task_id>.json`
+  record, then renames the directory into `.retention/trash/` and reclaims it
+  only when that record's identity matches. The record permanently fences the
+  ID: creation and launch refuse it, and readers report `task_pruned` only when
+  a valid record exists. The record is never outcome, handoff or new-release
+  authority. Its root feature `task-retention-v1` is one-way. No other owner and
+  no manual step deletes or moves task directories.
 - **Filesystem Capability**: Filesystems are not rejected by type name. Admission probes the required file, directory, hard-link, sync/barrier, and lock operations; a root is refused only when one of those operations cannot be proven.
 - **State Root Isolation**: Task state root and workspace must never overlap in either direction. Admission also rejects overlap with declared provider runtime roots. Native provider configuration and extensions may grant wider access; these placement checks do not establish an independent sandbox.
 - **Advisory Locks**: Stable advisory locks (`.admission.lock`, `.run.lock`, `.maintenance.lock`) use `flock` on dedicated inodes without unlinking or passing file descriptors to child processes.

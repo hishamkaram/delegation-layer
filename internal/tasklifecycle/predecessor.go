@@ -44,7 +44,7 @@ func ResolvePredecessorContext(ctx context.Context, store *taskdir.Store, option
 	if err := task.ValidateTaskID(id); err != nil {
 		return nil, withContinuationFailure(ContinuationPredecessorRecordsUnavailable, err)
 	}
-	td, err := store.OpenTask(id)
+	td, err := openPredecessorContext(ctx, store, id)
 	if err != nil {
 		return nil, withContinuationFailure(ContinuationPredecessorRecordsUnavailable, err)
 	}
@@ -109,4 +109,15 @@ func resolveContinuationSession(td *taskdir.TaskDir, predecessor *task.TaskRecor
 		return prior, source, nil
 	}
 	return nil, "", fmt.Errorf("predecessor session is unavailable: %w", err)
+}
+
+// openPredecessorContext opens a continuation predecessor. The store owns the
+// classification of a predecessor whose history retention retired: it is
+// ErrTaskPruned, never an ordinary missing record.
+func openPredecessorContext(ctx context.Context, store *taskdir.Store, id string) (*taskdir.TaskDir, error) {
+	td, err := store.OpenTask(id)
+	if err != nil {
+		return nil, store.ClassifyTaskAbsence(ctx, id, err)
+	}
+	return td, nil
 }
