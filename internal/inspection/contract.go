@@ -13,6 +13,7 @@ const (
 	ResultEligible                = contract.ResultEligible
 	ResultUnavailable             = contract.ResultUnavailable
 	ResultExpired                 = contract.ResultExpired
+	RefusalPredecessorPruned      = contract.RefusalPredecessorPruned
 )
 
 type (
@@ -32,6 +33,8 @@ type (
 	ResultReason                  = contract.ResultReason
 	ReceiptRecord                 = contract.ReceiptRecord
 	ResultRecord                  = contract.ResultRecord
+	RefusalReason                 = contract.RefusalReason
+	RefusalRecord                 = contract.RefusalRecord
 	CompletionRecord              = contract.CompletionRecord
 	WorkerObservationRecord       = contract.WorkerObservationRecord
 	StopRequestRecord             = contract.StopRequestRecord

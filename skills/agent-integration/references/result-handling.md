@@ -231,8 +231,8 @@ A `task_pruned` reason or failure code with `next_action: none` means explicit
 retention removed that task's history; its outcome, payload and logs no longer
 exist. Report it. Do not retry, redispatch, or treat it as `task_not_found`.
 At admission, `task_pruned` (an explicit retired ID) and `predecessor_pruned`
-(`continue` of a retired task) are `correct_request`: choose a new ID or
-continue a retained task.
+(`continue` of a task retired before or during its admission inspection) are
+`correct_request`: choose a new ID or continue a retained task.
 
 Keep collection in the foreground until terminal evidence or a reported
 blocker. Detach only when requested. `collect --watch` defaults to `0s`;

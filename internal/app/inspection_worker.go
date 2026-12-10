@@ -35,6 +35,34 @@ func (*inspectionWorkerStageError) Unwrap() error {
 	return admissioncore.ErrInspectionWorkerUnavailable
 }
 
+// inspectionPredecessorPrunedStage marks a prospective continuation whose
+// worker found its immediate predecessor retired by task retention.
+const inspectionPredecessorPrunedStage = "predecessor-pruned"
+
+// inspectionPredecessorPrunedOnly reports whether every cause of a supervised
+// inspection failure is the worker's own predecessor-pruned refusal. Any
+// joined cleanup, lifetime, project-custody or context fault fails the whole
+// predicate, so the worker records an ordinary unavailable result instead.
+func inspectionPredecessorPrunedOnly(err error) bool {
+	if err == nil {
+		return false
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		causes := joined.Unwrap()
+		if len(causes) == 0 {
+			return false
+		}
+		for _, cause := range causes {
+			if !inspectionPredecessorPrunedOnly(cause) {
+				return false
+			}
+		}
+		return true
+	}
+	var staged *inspectionWorkerStageError
+	return errors.As(err, &staged) && staged.stage == inspectionPredecessorPrunedStage
+}
+
 func inspectionWorkerFailure(stage string) error {
 	return &inspectionWorkerStageError{stage: stage}
 }
@@ -181,6 +209,8 @@ func runLoadedInspectionWorkerOperation(canonicalRoot, taskID string, supervised
 		stage := inspectionWorkerFailureStage(workErr, "run-inspection")
 		if stopErr != nil {
 			stage = "stop-inspection"
+		} else if inspectionPredecessorPrunedOnly(workErr) {
+			return completeInspectionPredecessorRefusalContext(observeContext, operation)
 		}
 		return completeInspectionFailureContext(observeContext, operation, stage)
 	}
@@ -359,9 +389,12 @@ func runInspectionCallback(scope execution.PreflightScope, operation *inspection
 	if record.Binding.DefinitionRevision == commonprovider.ModelsRevision {
 		candidate, err = prepareModelsCandidate(deps, store.Root, record.Task)
 	} else {
-		candidate, err = prepareInspectionTaskCandidate(deps, store, record.Task, meta)
+		candidate, err = prepareInspectionTaskCandidate(scope.Context(), deps, store, record.Task, meta)
 	}
 	if err != nil {
+		if taskPrunedOnly(err) {
+			return inspectionWorkerFailure(inspectionPredecessorPrunedStage)
+		}
 		return inspectionWorkerFailure("prepare-candidate")
 	}
 	if err = admissioncore.ValidateInspectionCandidate(scope.Context(), operation, record.Task, candidate); err != nil {
@@ -465,6 +498,22 @@ func completeInspectionFailureAt(operation *inspection.Operation, stage string) 
 		return inspectionWorkerFailure("complete-failure")
 	}
 	return inspectionWorkerFailure(stage)
+}
+
+// completeInspectionPredecessorRefusalContext durably records the worker's
+// predecessor-pruned refusal beside its unavailable result. An expired
+// operation keeps the ordinary expired completion; the worker still fails.
+func completeInspectionPredecessorRefusalContext(ctx context.Context, operation *inspection.Operation) error {
+	if operation == nil || ctx == nil || operation.Expired(time.Now()) {
+		return completeInspectionFailureContext(ctx, operation, inspectionPredecessorPrunedStage)
+	}
+	if err := operation.CompletePredecessorRefusalContext(ctx, time.Now()); err != nil {
+		if errors.Is(err, inspection.ErrAdmissionExpired) {
+			return completeInspectionFailureContext(ctx, operation, inspectionPredecessorPrunedStage)
+		}
+		return inspectionWorkerFailure("complete-failure")
+	}
+	return inspectionWorkerFailure(inspectionPredecessorPrunedStage)
 }
 
 func completeInspectionFailureContext(ctx context.Context, operation *inspection.Operation, stage string) error {

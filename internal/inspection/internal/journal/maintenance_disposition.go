@@ -369,7 +369,7 @@ func (o *Operation) ReadMaintenanceDispositionContext(ctx context.Context, pin t
 
 func maintenanceRecordKnown(name string) bool {
 	switch name {
-	case requestRecordName, submissionRecordName, startRecordName, receiptRecordName, resultRecordName, completionRecordName, workerObservationRecordName, workerUpgradeName, stopRequestRecordName, stopReplyRecordName, stopObservationRecordName, inspectionLifetimeIntentName, inspectionLifetimeRegistrationName, inspectionLifetimeWorkerName, inspectionLifetimeWorkerWaitName, inspectionLifetimeTerminationName, "lifetime-unlaunched.json":
+	case requestRecordName, submissionRecordName, startRecordName, receiptRecordName, resultRecordName, completionRecordName, refusalRecordName, workerObservationRecordName, workerUpgradeName, stopRequestRecordName, stopReplyRecordName, stopObservationRecordName, inspectionLifetimeIntentName, inspectionLifetimeRegistrationName, inspectionLifetimeWorkerName, inspectionLifetimeWorkerWaitName, inspectionLifetimeTerminationName, "lifetime-unlaunched.json":
 		return true
 	default:
 		return strings.HasPrefix(name, inspectionLifetimeLaunchPrefix) && strings.HasSuffix(name, inspectionLifetimeLaunchSuffix)

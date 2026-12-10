@@ -944,7 +944,15 @@ it under their admission exclusion, so a retired ID is never admitted or
 launched again. Readers classify an absent task as `task_pruned` only when a
 valid record for that root and ID exists. An absent task whose record cannot
 be read or validated is an evidence fault; every other absence or read error
-keeps its existing classification. Maintenance, history and inventory scans
+keeps its existing classification. A continuation whose predecessor is retired
+after admission but before its prospective inspection worker reads it is
+refused by that worker. The worker writes a create-once `refusal.json`
+(`predecessor-pruned`) before the ordinary `unavailable` result and completion,
+in the same journal transaction. Admission reports `predecessor_pruned` only
+when that refusal accompanies the validated completed pair and the store still
+proves the retirement. Any other inspection failure, including a native failure
+followed by retirement, keeps its inspection classification. The result
+vocabulary and worker exit proof are unchanged. Maintenance, history and inventory scans
 skip retired IDs. A session release whose claimant was retired remains valid
 only when the record's binding digest matches that exact release; the record grants no
 new release or handoff. The first apply that proves a task eligible activates

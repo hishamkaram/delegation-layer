@@ -6,6 +6,7 @@ import (
 	"os"
 
 	admissioncore "github.com/hishamkaram/delegation-layer/internal/admission"
+	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/workspaces"
 )
@@ -116,6 +117,21 @@ func dispatchPreparedContext(ctx context.Context, request DispatchRequest, optio
 		return dispatchFailure(result, DispatchPredecessor, "resolve-continuation-supervisor", err)
 	}
 	created := createTaskContext(ctx, selection, creation, store, base, brief, request.BriefPath, gate)
+	return projectCreationContext(ctx, request, options, store, base, created, gate, result)
+}
+
+// projectCreationContext records a creation outcome in the dispatch result. A
+// continuation whose inspection worker durably refused a predecessor retired
+// during inspection is reported as that predecessor failure instead.
+func projectCreationContext(ctx context.Context, request DispatchRequest, options DispatchOptions, store *taskdir.Store, base task.TaskRecord, created CreationResult, gate *resourceGate, result DispatchResult) DispatchResult {
+	if inspectionRefusalCandidate(request, base, created) {
+		pruned, observationErr := inspectionPredecessorPruned(ctx, store, base)
+		if pruned != nil {
+			result.Resources = gate.current()
+			return dispatchFailure(result, DispatchPredecessor, "resolve-predecessor", pruned)
+		}
+		created.Failure = errors.Join(created.Failure, observationErr)
+	}
 	result.Creation = &created
 	if created.TaskRecord == CreationRecordCreated {
 		result.Team = base.Team.Clone()

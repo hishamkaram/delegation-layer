@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 
 	"github.com/hishamkaram/delegation-layer/internal/execution"
@@ -20,8 +21,8 @@ func prepareInspectionWorkerCandidate(deps Dependencies, root string, req task.T
 
 // prepareInspectionTaskCandidate compiles a detached worker's candidate with
 // the factory its admission used, in the binding's launch scope deps carries.
-func prepareInspectionTaskCandidate(deps Dependencies, store *taskdir.Store, req task.TaskRecord, meta *task.MetaRecord) (commonprovider.ProfileCandidate, error) {
-	deps, err := inspectionCandidateDependencies(deps, store, req, meta)
+func prepareInspectionTaskCandidate(ctx context.Context, deps Dependencies, store *taskdir.Store, req task.TaskRecord, meta *task.MetaRecord) (commonprovider.ProfileCandidate, error) {
+	deps, err := inspectionCandidateDependencies(ctx, deps, store, req, meta)
 	if err != nil {
 		return commonprovider.ProfileCandidate{}, err
 	}
@@ -35,13 +36,14 @@ func prepareInspectionTaskCandidate(deps Dependencies, store *taskdir.Store, req
 // its already open store and repeats the catalog's compatibility check. No
 // predecessor resolution, recovery, or session handoff happens here. An
 // admitted task reconstructs from its own record, and injected factories and
-// interactive continuations keep their current preparation.
-func inspectionCandidateDependencies(deps Dependencies, store *taskdir.Store, req task.TaskRecord, meta *task.MetaRecord) (Dependencies, error) {
+// interactive continuations keep their current preparation. A predecessor
+// retired by task retention is a pure task.ErrTaskPruned.
+func inspectionCandidateDependencies(ctx context.Context, deps Dependencies, store *taskdir.Store, req task.TaskRecord, meta *task.MetaRecord) (Dependencies, error) {
 	normalized := deps.normalized()
 	if !normalized.useCatalogExisting || meta != nil || req.PriorSession == nil || req.RequestedConfig.Interactive {
 		return deps, nil
 	}
-	predecessor, predecessorMeta, err := loadInspectionPredecessor(store, req.PriorSession.PredecessorTaskID)
+	predecessor, predecessorMeta, err := loadInspectionPredecessor(ctx, store, req.PriorSession.PredecessorTaskID)
 	if err != nil {
 		return Dependencies{}, err
 	}
@@ -52,14 +54,21 @@ func inspectionCandidateDependencies(deps Dependencies, store *taskdir.Store, re
 }
 
 // loadInspectionPredecessor reads one predecessor's validated prepared
-// records. The task store guards their task and root identities.
-func loadInspectionPredecessor(store *taskdir.Store, id string) (request *task.TaskRecord, meta *task.MetaRecord, resultErr error) {
+// records. The task store guards their task and root identities and owns the
+// classification of a predecessor that disappeared: only one retired by task
+// retention becomes task.ErrTaskPruned. A close fault is joined, so it is
+// never mistaken for a pure retirement.
+func loadInspectionPredecessor(ctx context.Context, store *taskdir.Store, id string) (request *task.TaskRecord, meta *task.MetaRecord, resultErr error) {
 	td, err := store.OpenTask(id)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, store.ClassifyTaskAbsence(ctx, id, err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, td.Close()) }()
-	return td.PreparedRecords()
+	request, meta, err = td.PreparedRecords()
+	if err != nil {
+		return nil, nil, store.ClassifyTaskAbsence(ctx, id, err)
+	}
+	return request, meta, nil
 }
 
 // useCatalogExistingFor reports whether an already admitted task reconstructs

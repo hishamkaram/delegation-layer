@@ -417,7 +417,11 @@ retirement. The task ID is consumed forever:
   `wait.tasks` summaries.
 - `dispatch` with that explicit ID returns `failure.code: task_pruned`, and
   `continue --task` with it returns `predecessor_pruned`; both have
-  `task_record: not_created`, `next_action: correct_request` and exit `1`. A
+  `task_record: not_created`, `next_action: correct_request` and exit `1`.
+  This includes a predecessor retired while its `continue --task` or
+  `dispatch --resume-task` is still in admission inspection, when the
+  inspection worker itself observed the retirement. If inspection failed for
+  another reason, the original inspection failure is reported. A
   retained successor of a retired task stays continuable.
 - `schedule execution` reports `local_evidence.provenance: retirement_record`,
   `task_presence: pruned` and `next_action: none`. Its `closure` is the

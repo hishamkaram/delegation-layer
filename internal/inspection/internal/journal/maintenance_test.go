@@ -158,7 +158,17 @@ func (n maintenanceNative) ProcessAbsent(int, string) (bool, error) { return !n.
 
 func nativeMaintenanceFixture(t *testing.T) (*taskdir.Store, *Operation, taskdir.RootPin, contract.MaintenanceQueue) {
 	t.Helper()
+	return nativeMaintenanceFixtureFor(t, nil)
+}
+
+// nativeMaintenanceFixtureFor is nativeMaintenanceFixture with the request
+// adjusted by configure before the journal opens.
+func nativeMaintenanceFixtureFor(t *testing.T, configure func(*task.TaskRecord)) (*taskdir.Store, *Operation, taskdir.RootPin, contract.MaintenanceQueue) {
+	t.Helper()
 	store, request, binding := inspectionFixture(t)
+	if configure != nil {
+		configure(&request)
+	}
 	binding.WorkerExitProof = contract.WorkerExitProofGuardianWaitV1
 	binding.RunnerOwnership = task.RunnerOwnershipManaged
 	op, err := OpenOperation(store, request, binding, time.Now())
