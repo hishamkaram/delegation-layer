@@ -160,9 +160,21 @@ func (c *Client) compareBinding() (bindingComparison, error) {
 func (c *Client) checkVersion(ctx context.Context) (string, error) {
 	result, err := c.command(ctx, nil, "--version")
 	if err != nil {
+		if callerInterruption(ctx, err) {
+			return "", err
+		}
 		return "", bindingProbeError(err)
 	}
 	return validateVersionResult(result)
+}
+
+// callerInterruption reports whether err records only that the caller's own
+// context ended before the operation produced a result. Such an operation
+// never ran against the supervisor, so it is evidence of neither binding drift
+// nor unknown queue state. A pure context error while ctx is still live came
+// from somewhere else and keeps its caller's fault attribution.
+func callerInterruption(ctx context.Context, err error) bool {
+	return ctx.Err() != nil && task.ContextInterruptionOnly(err)
 }
 
 // An unfinished probe has no result that can establish binding drift. Retain

@@ -88,6 +88,9 @@ func (c *Client) snapshotAfterVerifyCompletion(ctx context.Context, settle bool,
 		}
 	}
 	if err != nil {
+		if callerInterruption(ctx, err) {
+			return QueueSnapshot{}, err
+		}
 		return QueueSnapshot{}, errors.Join(ErrUnknown, err)
 	}
 	return snapshotFromResult(result, c.runtimeBinding.ObservedVersion)
