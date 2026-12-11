@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"errors"
 	"syscall"
 
@@ -32,4 +33,16 @@ func completedExit(err error) bool {
 		Exited() bool
 	}
 	return errors.As(err, &exited) && exited.Exited()
+}
+
+// statusCommandError attributes one status command's observation error. A
+// command that never started is no observation: when the caller's own ended
+// context is its only cause, that interruption is returned unchanged, as the
+// in-process path does. A started command, a live caller, a pending handle or
+// any independent preparation or cleanup fault keeps status attribution.
+func statusCommandError(ctx context.Context, result CommandResult, err error) error {
+	if !result.Started && callerInterruption(ctx, err) {
+		return err
+	}
+	return statusObservationError(err)
 }

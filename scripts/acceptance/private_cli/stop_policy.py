@@ -214,6 +214,27 @@ def default_stop_closure_evidence(closure, task_id, cause):
     }
 
 
+def is_documented_silence_stop(status, task_id, root_id):
+    """Recognize a status observation as the documented output-silence stop of this exact task.
+
+    The documented projection is `idle_timed_out`/`task_idle_timed_out` with an
+    exact resumable native continuation. A provider error is retained only with
+    a validated rejected publication. Recognition lets queue observation proceed;
+    it never implies the queue ended, completion or provider success.
+    """
+    failure, continuation = status.get("failure"), status.get("continuation")
+    outcome = status.get("outcome")
+    rejected = (status.get("publication") == "rejected" and isinstance(outcome, dict)
+                and outcome.get("verdict") == "rejected")
+    # A validated rejection retains its provider error independently of
+    # successful passive observation and native closure.
+    return (status.get("task_id") == task_id and status.get("root_id") == root_id
+            and status.get("status") == "idle_timed_out" and (not status.get("error") or rejected)
+            and isinstance(failure, dict) and failure.get("code") == "task_idle_timed_out"
+            and isinstance(continuation, dict) and continuation.get("mode") == "native"
+            and continuation.get("resumable") is True and continuation.get("predecessor_task_id") == task_id)
+
+
 def silence_stop_evidence(status, closure, task_id, root_id):
     """Keep typed idle/continuation facts after independent native closure proof."""
     evidence = default_stop_closure_evidence(closure, task_id, "output-silence")
@@ -221,17 +242,7 @@ def silence_stop_evidence(status, closure, task_id, root_id):
     wall_deadline = _canonical_timestamp(closure["intent"].get("deadline"), "silence wall deadline")
     if not _timestamp_before(termination, wall_deadline):
         raise RuntimeError("output silence did not close the provider before its wall budget")
-    failure, continuation = status.get("failure"), status.get("continuation")
-    outcome = status.get("outcome")
-    rejected = (status.get("publication") == "rejected" and isinstance(outcome, dict)
-                and outcome.get("verdict") == "rejected")
-    # The caller requires exit 0. A validated rejection retains its provider
-    # error independently of successful passive observation and native closure.
-    if (status.get("task_id") != task_id or status.get("root_id") != root_id
-            or status.get("status") != "idle_timed_out" or (status.get("error") and not rejected)
-            or not isinstance(failure, dict) or failure.get("code") != "task_idle_timed_out"
-            or not isinstance(continuation, dict) or continuation.get("mode") != "native"
-            or continuation.get("resumable") is not True or continuation.get("predecessor_task_id") != task_id):
+    if not is_documented_silence_stop(status, task_id, root_id):
         raise RuntimeError("output silence lost its distinct public cause or exact continuation evidence")
     _canonical_timestamp(status.get("last_provider_output_at"), "provider output activity")
     last_output = status["last_provider_output_at"]

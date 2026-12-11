@@ -32,7 +32,6 @@ from scripts.acceptance.private_cli.supervisor import shutdown_terminal_private_
 import time
 import uuid
 from scripts.acceptance.private_cli.supervisor import wait_for_pueue_state
-from scripts.acceptance.private_cli.supervisor import QueueWaitObservation
 from typing import NotRequired, TypedDict
 import os
 
@@ -473,10 +472,9 @@ def _prove_default_silence_stop(
         closure = await_managed_lifetime_closure(state, (task_id,), timeout=120)
         task_closure = closure.get("tasks", {}).get(task_id)
         diagnostics: SilenceDiagnostics = {"guardian_identity": "not-recorded"}
-        observation: QueueWaitObservation = {"kind": "pending"}
         evidence = {
             "budget": DEFAULT_STOP_TASK_BUDGET, "output_silence_timeout": DEFAULT_SILENCE_TIMEOUT,
-            "queue_ended_observation": observation, "diagnostics": diagnostics,
+            "queue_ended_observation": {"kind": "pending"}, "diagnostics": diagnostics,
         }
         task_evidence["output_silence"] = evidence
         try:
@@ -487,20 +485,21 @@ def _prove_default_silence_stop(
             evidence["closure"] = default_stop_closure_evidence(task_closure, task_id, task_closure["termination"]["cause"])
         except Exception as error:
             _silence_capture_error(diagnostics, "checkpoint-projection", error)
-        label = "delegate:" + response["root_id"] + ":" + task_id
         try:
-            wait_for_pueue_state(client, config, env, label, "Done", capture_root=capture_root, observation=observation)
+            # Observe the end through the product's public status, as the user and
+            # budget stops do. Authorized queue maintenance may remove the ended
+            # Pueue row at any time, so a raw-row wait is no durable evidence.
+            status, queue_observation = await_created_task_ended(
+                delegate, state, env, response, receipts / "status-default-stop-silence.json",
+                phase="default-stop-observation", capture_root=capture_root, expected_silence_stop=True,
+            )
         except Exception:
             try:
                 diagnostics["lifetime_entries"] = _silence_lifetime_entries(state, task_id)
             except Exception as error:
                 _silence_capture_error(diagnostics, "lifetime-entry-names", error)
             raise
-        observation["kind"] = "exact-label-done"
-        status = run_json(
-            delegate, env, ["--root", str(state), "status", task_id, "--json"],
-            receipt=receipts / "status-default-stop-silence.json", capture_root=capture_root,
-        )
+        evidence["queue_ended_observation"] = queue_observation
         evidence.update({
             "dispatch": default_stop_dispatch_evidence(response),
             "lease": default_stop_lease_evidence(specification, lease),

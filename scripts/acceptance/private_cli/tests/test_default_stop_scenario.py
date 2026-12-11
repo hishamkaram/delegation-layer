@@ -116,7 +116,7 @@ class DefaultSilenceFailureEvidenceTests(unittest.TestCase):
         self.receipt.add_details(default_stop={"tasks": self.tasks})
         self.clock = 0.0
 
-    def invoke_timeout(self):
+    def invoke_silence(self, statuses, poll_seconds=30):
         task_id = TASK
         closure = _budget_closure(deadline="2026-10-14T00:05:00Z", terminated_at="2026-10-14T00:01:30Z")
         closure["termination"]["cause"] = "output-silence"
@@ -127,41 +127,72 @@ class DefaultSilenceFailureEvidenceTests(unittest.TestCase):
             "owner_sha256": "a" * 64, "registration_sha256": "b" * 64,
             "scope_plan_sha256": "c" * 64, "scope_id_sha256": "d" * 64,
         }
-        cohort = _SilenceFailureCohort()
-        snapshot = {"tasks": {"7": {"id": 7, "label": "delegate:" + ROOT + ":" + task_id,
-                                   "status": {"Running": {}}, "command": "PRIVATE_DIAGNOSTIC_CANARY"}}}
+        cohort = self.cohort = _SilenceFailureCohort()
+        reads = []
+
+        def status(_delegate, _env, args, **options):
+            reads.append(options["receipt"].name)
+            self.assertEqual(args[2:], ["status", task_id, "--json"])
+            return statuses(len(reads))
 
         def sleep(_seconds):
-            self.clock += 30
+            self.clock += poll_seconds
 
         with patch.object(stop_impl.uuid, "uuid4", return_value=stop_impl.uuid.UUID(hex=task_id)), \
                 patch.object(stop_impl, "default_stop_live_lease", return_value=(specification, cohort, {})), \
                 patch.object(stop_impl, "await_managed_lifetime_closure", return_value={"tasks": {task_id: closure}}), \
-                patch.object(supervisor_impl, "pueue_snapshot", return_value=snapshot) as observe, \
-                patch.object(supervisor_impl.time, "monotonic", side_effect=lambda: self.clock), \
-                patch.object(supervisor_impl.time, "sleep", side_effect=sleep), \
-                patch.object(stop_impl, "run_json") as status:
-            with self.assertRaises(RuntimeError) as raised:
-                stop_impl._prove_default_silence_stop(
+                patch.object(supervisor_impl, "pueue_snapshot", return_value={"tasks": {}}) as raw_queue, \
+                patch.object(admission_impl.time, "monotonic", side_effect=lambda: self.clock), \
+                patch.object(admission_impl.time, "sleep", side_effect=sleep), \
+                patch.object(admission_impl, "run_json", side_effect=status):
+            try:
+                return stop_impl._prove_default_silence_stop(
                     attempted_task_ids=[], capture_root=self.capture_root, client="client", config="config",
                     delegate="delegate", dispatch_fixture=lambda *_a, **_kw: response, env={}, lease_nonce="n" * 32,
                     receipts=self.root, run_receipt=self.receipt, state=self.state, task_evidence=self.tasks,
                     waiter_directory=self.root / "waiters",
-                )
-        self.assertEqual(str(raised.exception), "timed out waiting for isolated pueue task state Done")
-        self.assertIs(type(raised.exception), RuntimeError)
-        observe.assert_called_once()
-        status.assert_not_called()
-        self.assertTrue(cohort.closed)
+                ), cohort, reads
+            finally:
+                # The end is observed only through public status: authorized
+                # maintenance may already have removed the ended queue row.
+                raw_queue.assert_not_called()
+
+    def invoke_timeout(self):
+        # Status responses can carry private provider data; none may reach the receipt.
+        running = {**_silence_idle_status(TASK, ROOT), "liveness": "running",
+                   "error": "provider_failed: PRIVATE_DIAGNOSTIC_CANARY"}
+        with self.assertRaises(TimeoutError) as raised:
+            self.invoke_silence(lambda _read: running)
+        self.assertEqual(str(raised.exception), "created task queue status remained non-ended: " + TASK)
+        # A failed observation closes the cohort but retains fixture cleanup custody.
+        self.assertTrue(self.cohort.closed)
+        self.assertFalse(self.cohort.removed)
         self.receipt.write("FAIL", {"status": "retained"}, raised.exception)
         text = self.receipt.output.read_text()
         self.assertNotIn("PRIVATE_DIAGNOSTIC_CANARY", text)
         recorded = json.loads(text)
         self.assertEqual(recorded["failure"], {
-            "code": "default-stop-output-silence-failed", "exception_type": "RuntimeError",
+            "code": "default-stop-output-silence-failed", "exception_type": "TimeoutError",
             "phase": "default_stop_output_silence",
         })
         return recorded["default_stop"]["tasks"]["output_silence"]
+
+    def test_reaped_queue_row_still_proves_silence_through_public_status(self):
+        running = {**_silence_idle_status(TASK, ROOT), "liveness": "running"}
+        ended = _silence_idle_status(TASK, ROOT)
+        _, cohort, reads = self.invoke_silence(lambda read: running if read == 1 else ended, poll_seconds=0.2)
+        self.assertTrue(cohort.closed)
+        self.assertEqual(reads, ["status-default-stop-silence-000.json", "status-default-stop-silence-001.json"])
+        evidence = self.tasks["output_silence"]
+        self.assertEqual(evidence["queue_ended_observation"], {
+            "kind": "published-terminal-observation",
+            "final_receipt": "status-default-stop-silence-001.json",
+            "poll_receipts": reads,
+            "poll_count": 2,
+        })
+        self.assertEqual(evidence["status"]["status"], "idle_timed_out")
+        self.assertEqual(evidence["closure"]["termination"]["cause"], "output-silence")
+        self.assertEqual(evidence["fixture_lease_cleanup"], [{"state": "removed"}])
 
     def test_queue_timeout_keeps_canonical_closure_and_same_poll_without_claiming_success(self):
         evidence = self.invoke_timeout()
@@ -169,10 +200,7 @@ class DefaultSilenceFailureEvidenceTests(unittest.TestCase):
             "cause": "output-silence", "scope_empty": True, "observed_at": "2026-10-14T00:01:30Z",
         })
         self.assertEqual(evidence["closure"]["worker_wait"]["exit_code"], 143)
-        self.assertEqual(evidence["queue_ended_observation"], {
-            "kind": "pending", "poll_count": 1, "elapsed_seconds": 30.0,
-            "last": {"kind": "exact-label", "state": "Running", "queue_id": 7},
-        })
+        self.assertEqual(evidence["queue_ended_observation"], {"kind": "pending"})
         self.assertEqual(evidence["diagnostics"], {
             "guardian_identity": "not-recorded",
             "lifetime_entries": {"names": ["intent.json", "owner.lock", "terminated.json", "worker-wait.json"],
@@ -181,11 +209,21 @@ class DefaultSilenceFailureEvidenceTests(unittest.TestCase):
         self.assertNotIn("status", evidence)
         self.assertNotIn("fixture_lease_cleanup", evidence)
 
+    def test_undocumented_status_fails_without_claiming_silence(self):
+        failed = {**_silence_idle_status(TASK, ROOT), "publication": "unknown", "error": "observation failed"}
+        with self.assertRaisesRegex(RuntimeError, "operational failure"):
+            self.invoke_silence(lambda _read: failed)
+        self.assertFalse(self.cohort.removed)
+        evidence = self.tasks["output_silence"]
+        self.assertEqual(evidence["queue_ended_observation"], {"kind": "pending"})
+        self.assertIn("lifetime_entries", evidence["diagnostics"])
+        self.assertNotIn("status", evidence)
+
     def test_capture_failure_keeps_the_original_timeout_and_partial_closure(self):
         with patch.object(stop_impl, "_silence_lifetime_entries", side_effect=PermissionError("PRIVATE_DIAGNOSTIC_CANARY")):
             evidence = self.invoke_timeout()
         self.assertTrue(evidence["closure"]["termination"]["scope_empty"])
-        self.assertEqual(evidence["queue_ended_observation"]["last"]["state"], "Running")
+        self.assertEqual(evidence["queue_ended_observation"], {"kind": "pending"})
         self.assertEqual(evidence["diagnostics"], {
             "guardian_identity": "not-recorded",
             "capture_errors": [{"stage": "lifetime-entry-names", "exception_type": "PermissionError"}],
@@ -198,7 +236,7 @@ class DefaultSilenceFailureEvidenceTests(unittest.TestCase):
         self.assertEqual(evidence["diagnostics"]["capture_errors"], [
             {"stage": "checkpoint-projection", "exception_type": "ValueError"},
         ])
-        self.assertEqual(evidence["queue_ended_observation"]["last"]["state"], "Running")
+        self.assertEqual(evidence["queue_ended_observation"], {"kind": "pending"})
 
     def test_lifetime_name_capture_is_bounded_and_does_not_follow_the_directory(self):
         for sequence in range(1, 70):
@@ -215,17 +253,19 @@ class DefaultSilenceFailureEvidenceTests(unittest.TestCase):
 
 
 class _SilenceFailureCohort:
-    def __init__(self):
-        self.closed = False
-
     def __enter__(self):
         return self
 
     def __exit__(self, _error_type, _error, _traceback):
         self.closed = True
 
+    def __init__(self):
+        self.closed = False
+        self.removed = False
+
     def remove_closed_fifos(self):
-        raise AssertionError("a failed queue observation must retain cleanup custody")
+        self.removed = True
+        return [{"state": "removed"}]
 
 
 class DefaultStopDispatchReceiptTests(unittest.TestCase):
@@ -602,7 +642,7 @@ def _run_stop_scenario(self, *, error=None, ended_changes=None, user_closure_cau
                 patch.object(stop_impl, "default_stop_live_lease", side_effect=live_lease), \
                 patch.object(stop_impl, "await_managed_lifetime_closure", side_effect=closure), \
                 patch.object(stop_impl, "shutdown_terminal_private_supervisor", side_effect=shutdown_private), \
-                patch.object(stop_impl, "wait_for_pueue_state", side_effect=lambda *_args, **_kwargs: lifecycle.append("queue-done")):
+                patch.object(stop_impl, "wait_for_pueue_state", side_effect=AssertionError("raw queue row wait")):
             if error is None:
                 records["evidence"] = run()
             else:
@@ -708,12 +748,9 @@ def _stop_command_callback(calls, dispatches, ended_changes, lifecycle, self, st
             else:
                 observed = _user_pending_interruption_status(identity, user_request_id)
         elif len(dispatches) == 3 and task_id == dispatches[2][0]:
-            observed = {
-                **identity, "status": "idle_timed_out", "liveness": "undetermined",
-                "last_provider_output_at": "2026-10-14T00:00:00Z",
-                "continuation": {"mode": "native", "resumable": True, "predecessor_task_id": task_id},
-                "failure": {"code": "task_idle_timed_out", "next_action": "continue_task"},
-            }
+            observed = _silence_idle_status(task_id, identity["root_id"])
+            if status_reads[task_id] == 1:
+                observed["liveness"] = "running"
         else:
             self.assertEqual(task_id, dispatches[1][0])
             if status_reads[task_id] > 1:
@@ -730,6 +767,22 @@ def _stop_command_callback(calls, dispatches, ended_changes, lifecycle, self, st
         lifecycle.append(label + ":" + liveness)
         return observed
     return run_json
+
+
+def _silence_idle_status(task_id, root_id):
+    """Mirror the `status --json` envelope a native output-silence stop reported after its row was reaped.
+
+    The published rejection is answered from stored terminal evidence, so
+    liveness stays undetermined and the provider error is retained.
+    """
+    return {
+        "task_id": task_id, "root_id": root_id, "status": "idle_timed_out",
+        "admission": "unknown", "liveness": "undetermined", "publication": "rejected",
+        "outcome": {"verdict": "rejected"}, "error": "provider_failed: Pi reported a failed or interrupted completion.",
+        "last_provider_output_at": "2026-10-14T00:00:00Z",
+        "continuation": {"mode": "native", "resumable": True, "predecessor_task_id": task_id},
+        "failure": {"code": "task_idle_timed_out", "stage": "status", "next_action": "continue_task"},
+    }
 
 
 def _user_interrupted_status(identity, request_id):
@@ -770,7 +823,7 @@ def _budget_timed_out_status(identity):
 def _assert_stop_expectations(*, attempted, calls, closure_timeouts, dispatches, evidence, lease_cleanup_calls,
                               lifecycle, receipt, self, shutdown):
     self.assertEqual([command[2] for command in calls], [
-        "dispatch", "cancel", "status", "status", "dispatch", "status", "status", "dispatch", "status",
+        "dispatch", "cancel", "status", "status", "dispatch", "status", "status", "dispatch", "status", "status",
     ])
     self.assertEqual(
         [budget for _, budget in dispatches],
@@ -783,8 +836,20 @@ def _assert_stop_expectations(*, attempted, calls, closure_timeouts, dispatches,
     self.assertEqual(lifecycle, [
         "enter", "cancel", "closure", "interrupted:running", "interrupted:ended", "remove", "exit",
         "enter", "closure", "status:running", "status:ended", "remove", "exit",
-        "enter", "closure", "queue-done", "status:undetermined", "remove", "exit",
+        "enter", "closure", "status:running", "status:undetermined", "remove", "exit",
     ])
+    self.assertEqual(
+        evidence["tasks"]["output_silence"]["queue_ended_observation"],
+        {
+            "kind": "published-terminal-observation",
+            "final_receipt": "status-default-stop-silence-001.json",
+            "poll_receipts": [
+                "status-default-stop-silence-000.json",
+                "status-default-stop-silence-001.json",
+            ],
+            "poll_count": 2,
+        },
+    )
     self.assertEqual(
         evidence["tasks"]["user_stop"]["status"]["queue_ended_observation"],
         {
