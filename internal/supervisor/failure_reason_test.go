@@ -3,10 +3,12 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/guisession"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
 )
 
@@ -89,5 +91,24 @@ func TestFailureReasonResidentReasonPrecedesRuntimeDetails(t *testing.T) {
 	}
 	if err := infrastructure.PreparationReason(FailureReason(runtime)).Validate(); err != nil {
 		t.Fatalf("runtime reason is not representable across the preparation boundary: %v", err)
+	}
+}
+
+// The relay's own deadline is its cause, so the unresolved GUI session reason
+// wins over the generic observation reason a deadline would otherwise select.
+func TestFailureReasonNamesUnresolvedGUISessionBirth(t *testing.T) {
+	err := fmt.Errorf("%w: %w", guisession.ErrUnresolved, context.DeadlineExceeded)
+	if got := FailureReason(err); got != GUISessionUnresolvedReason {
+		t.Fatalf("reason %q", got)
+	}
+	if got := FailureReason(fmt.Errorf("%w: %w", guisession.ErrUnavailable, context.DeadlineExceeded)); got != "observation_failed" {
+		t.Fatalf("unavailable relay reason %q", got)
+	}
+	helper := fmt.Errorf("start supervisor: %w", &guisession.EstablishmentFailedError{Reason: infrastructure.PreparationReasonStateUnreadable})
+	if got := FailureReason(helper); got != string(infrastructure.PreparationReasonStateUnreadable) {
+		t.Fatalf("helper-classified reason %q", got)
+	}
+	if got := FailureReason(&guisession.EstablishmentFailedError{}); got != GUISessionUnresolvedReason {
+		t.Fatalf("unclassified helper reason %q", got)
 	}
 }

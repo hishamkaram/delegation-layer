@@ -75,6 +75,10 @@ func supervisorFailureDetail(reason string) string {
 		return "Wait for queued or running work before migrating."
 	case "observation_failed":
 		return "Supervisor observation could not establish a safe recovery action."
+	case supervisor.GUISessionUnresolvedReason:
+		return "A helper in the macOS GUI login session did not complete the runtime start with a classified outcome; state was preserved. " +
+			"Inspect delegate supervisor status --json with the same root arguments before any new attempt; " +
+			"rerunning the same command joins the same owner election instead of starting a second runtime."
 	case "state_unreadable":
 		return "Supervisor state could not be validated; state was preserved."
 	case "endpoint_owner_unknown":

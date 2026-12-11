@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/hishamkaram/delegation-layer/internal/macsession"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
 )
@@ -69,7 +70,10 @@ func applyContinuationOffer(response *Response, root string, offer *tasklifecycl
 	}
 }
 
-func applyRejectedRecovery(response *Response, available *bool) {
+// applyRejectedRecovery selects collect's recovery guidance for a rejected
+// outcome. providerSession is the recorded session of the provider that ran the
+// turn; only a recorded non-GUI session changes Claude authentication guidance.
+func applyRejectedRecovery(response *Response, available *bool, providerSession macsession.Status) {
 	if available == nil {
 		return
 	}
@@ -87,6 +91,12 @@ func applyRejectedRecovery(response *Response, available *bool) {
 	}
 	if response.Outcome != nil && response.Outcome.Verdict == task.VerdictRejected && response.Outcome.Predicate.Adapter == "claude:print" && task.HasProviderAuthenticationFailure(response.Outcome.Diagnostics) {
 		failure.NextAction = "run_native_provider_login"
+		if providerSession == macsession.StatusNonGUI {
+			// The session is context, not the proven cause: logging in again
+			// cannot help while the runtime cannot reach the login Keychain.
+			failure.NextAction = restartRuntimeInGUISession
+			failure.ReasonCode = RuntimeSessionNotGUI
+		}
 	}
 	response.Failure = &failure
 }

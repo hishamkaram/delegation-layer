@@ -529,6 +529,24 @@ func ObservePrivateExecutionTarget(ctx context.Context, stateRoot string, option
 	return control.ObservePrivateExecutionTarget(ctx, stateRoot, options)
 }
 
+type (
+	RuntimeSession      = control.RuntimeSession
+	RuntimeSessionState = control.RuntimeSessionState
+)
+
+const (
+	RuntimeSessionUnknown    = control.RuntimeSessionUnknown
+	RuntimeSessionAbsent     = control.RuntimeSessionAbsent
+	RuntimeSessionUnrecorded = control.RuntimeSessionUnrecorded
+	RuntimeSessionRecorded   = control.RuntimeSessionRecorded
+)
+
+// ObservePrivateRuntimeSession passively reports the security session recorded
+// for the live private daemon of stateRoot.
+func ObservePrivateRuntimeSession(ctx context.Context, stateRoot string, options Options) (RuntimeSession, error) {
+	return control.ObservePrivateRuntimeSession(ctx, stateRoot, options)
+}
+
 func PrivateBootstrapPending(stateRoot string) (bool, error) {
 	return control.PrivateBootstrapPending(stateRoot)
 }

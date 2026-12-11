@@ -164,24 +164,14 @@ func (r Routing) establish(ctx context.Context, resources *infrastructureRouting
 		return infrastructure.RequestOtherEstablishment(ctx, resources.origin, owner, target, selection.reference, selection.initial)
 	}
 	deadline, _ := ctx.Deadline() // prepare requires the caller's finite deadline.
+	if established, relayed, err := r.establishInGUISession(ctx, resources.target, pin, selection, host, deadline); relayed {
+		return established, err
+	}
 	var err error
 	resources.attempt, err = r.invocation.source.EstablishOutside(ctx, resources.target, infrastructure.EstablishmentRequest{
 		Context: selection.context, Initial: selection.initial, Deadline: deadline,
 	}, host)
-	if resources.attempt == nil {
-		if contact, ok := infrastructureRoutingContact(err); ok {
-			return infrastructure.EstablishedOwner{Owner: contact}, nil
-		}
-		return infrastructure.EstablishedOwner{}, err
-	}
-	if err != nil {
-		return infrastructure.EstablishedOwner{}, err
-	}
-	if err = resources.attempt.WaitForContact(ctx); err != nil {
-		return infrastructure.EstablishedOwner{}, err
-	}
-	reference := resources.attempt.Reference()
-	return infrastructure.EstablishedOwner{Owner: reference, InitialResultFor: reference}, nil
+	return awaitEstablishedOwner(ctx, resources.attempt, err)
 }
 
 func infrastructureRoutingContact(err error) (infrastructure.StartupReference, bool) {

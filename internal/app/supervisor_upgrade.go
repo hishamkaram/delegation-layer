@@ -61,6 +61,9 @@ func supervisorEnsureOwnerContext(parent context.Context, a Arguments, deps Depe
 	if err != nil {
 		return failedSupervisorCause(response, "supervisor root is unavailable", err, 1)
 	}
+	// The observation describes the root this command acted on, never a
+	// second resolution of its argument.
+	defer func() { attachRuntimeSession(parent, root, deps, &result) }()
 	plain := expectedRoot == "" && !a.SupervisorPrepareUpgrade && a.SupervisorCompleteUpgrade == "" && !a.SupervisorRefreshOwner
 	store, bootstrap, err := openSupervisorUpgradeStore(ctx, root, deps, plain)
 	if err != nil {
@@ -68,7 +71,7 @@ func supervisorEnsureOwnerContext(parent context.Context, a Arguments, deps Depe
 	}
 	if bootstrap {
 		precontact = false
-		return supervisorBootstrapOwner(ctx, a, deps)
+		return supervisorBootstrapOwner(ctx, root, deps)
 	}
 	defer func() { finishSupervisorUpgradeStore(&result, precontact, store.Close) }()
 	response.RootID = store.RootID

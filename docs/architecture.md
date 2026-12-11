@@ -163,6 +163,8 @@ cache or transfer receipt grants another launch or renews the execution budget.
 | `internal/supervisor` | Select bindings, recover generations, classify recovery reasons and authorize private-queue maintenance. |
 | `internal/supervisor/installation` | Installed executable and role selection through `ExecutableLookup`, `BootstrapPair` and runner resolvers. |
 | `internal/supervisor/infrastructure` | Durable owner protocol, provenance, resident lifecycle and accepted launch authority. |
+| `internal/supervisor/guisession` | macOS relay of an outside owner birth to a one-shot `gui/<uid>` launchd helper; owns `<root>/gui-session/` requests, claim/result records and their reaper. |
+| `internal/macsession` | Read-only macOS security-session observation (`SessionGetInfo`); status is derived from its attributes. |
 | `internal/app/infrastructurehost` | Captured invocation routing, installed-runner validation, preparation orchestration, saved bindings and retained Store custody. |
 | `internal/pueue` | Execute supervisor control operations through its protocol boundary. |
 | `internal/guardian` / `internal/lifetime` | Shared lifetime transition policy / native process-scope primitives. |

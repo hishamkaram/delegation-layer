@@ -710,43 +710,79 @@ schedule definitions, provider configuration or native sessions.
 ### macOS login session
 
 On macOS, provider tasks run in the security session in which their runtime's
-Pueue daemon was started. A runtime started from an SSH shell keeps that SSH
-session until it is replaced. The session follows the process that actually
-starts the runtime:
-
-- a direct CLI caller, such as `supervisor ensure-owner` (including upgrade
-  preparation and completion), `supervisor restart`, `supervisor migrate`, or the
-  first `dispatch`/`continue` when no runtime is running, uses its own session;
-- a `scheduler serve` host passes the session it was started in;
-- a Gateway connector admission uses the connector service's GUI session;
-- a nested invocation from another root's task uses that root's owner session.
-
-Authentication can fail when a provider needs the login Keychain and the
-runtime's session cannot read it, as in an SSH session. Claude Code stores its
-macOS login in the Keychain, but can use file credentials instead
+Pueue daemon was started. Keychain-backed providers such as `claude:print` can
+authenticate only when that session can read the login Keychain, which a plain
+SSH session cannot. Claude Code can use file credentials instead
 ([Claude Code authentication](https://code.claude.com/docs/en/authentication#credential-management)).
 A success through a provider that uses file credentials, such as Codex with
 its `~/.codex/auth.json` login, does not test Keychain access.
-Delegate does not detect the session or move a running runtime automatically,
-copy credentials or change Keychain access; `gateway upgrade` launches its
-finite maintenance in the existing GUI session.
 
-On macOS, run runtime-starting supervisor maintenance, including upgrade
-preparation and completion, from a fresh shell in the user's GUI login session,
-such as a Terminal window at the Mac. A plain SSH shell is not a GUI session,
-and attaching to a tmux session does not change the session that tmux was
-started in. For a saved Gateway profile with an existing GUI login,
-`delegate gateway upgrade` can be run over SSH. After an upgrade or other
-runtime start, verify actual task results through each Keychain-dependent
-provider you rely on, for example `claude:print`.
+When a command must start a new runtime owner and its caller runs outside the
+user's GUI login session, for example over SSH, Delegate starts that owner in
+the GUI session instead. This covers `supervisor ensure-owner` (including
+upgrade preparation and completion), `supervisor restart`, `supervisor migrate`,
+`scheduler serve` and the first `dispatch`/`continue` when no runtime is
+running. Delegate submits a one-shot launchd job to the `gui/<uid>` domain that
+runs the same establishment as the caller would; the caller then continues
+with the owner it started. The request, including the caller's environment,
+is kept under `<root>/gui-session/` (owner-only permissions) only until the
+job reads it, and finished requests are removed. A Gateway connector admission
+already uses the connector service's GUI session, and a nested invocation from
+another root's task uses that root's owner.
+
+The relay needs a GUI login for the same user on that Mac. When `gui/<uid>`
+is unavailable, launchd refuses the job and Delegate withdraws it before it
+starts, or the job stops before establishment (for example, it finds itself
+outside the GUI session), the command starts the runtime in its own session
+and prints a diagnostic on stderr; the `runtime_session` field then reports
+`non_gui`. Once launchd accepts the job, Delegate never starts a second owner
+itself. If the job's establishment fails, the command fails with
+`next_action: "stop_and_report"` (in `failure` with code
+`supervisor_setup_failed` for `dispatch` and `continue`, in `supervisor_control`
+for `supervisor` commands), carrying the job's own supervisor `reason_code`
+when it classified the failure, such as `state_unreadable`. If the job
+returns no result before the command's deadline, for example because it never
+started, or its failure is unclassified, the `reason_code` is
+`"gui_session_establishment_unresolved"`. In both cases state is preserved:
+inspect `delegate supervisor status --json` with the same root arguments before
+any new attempt. Rerunning the same command joins the same owner election. If
+the job repeatedly fails to start, run the command from a Terminal in the GUI
+login session instead, where no relay is used.
+
+`supervisor status`, `supervisor ensure-owner` and `supervisor migrate` report
+the running daemon's recorded session in an optional top-level
+`runtime_session` object (macOS only; omitted elsewhere; it never changes the
+exit code):
+
+| `status` | Meaning |
+| --- | --- |
+| `gui` | The daemon was started in the user's GUI login session. |
+| `non_gui` | The daemon was started outside it. `warnings` contains `code: "runtime_session_not_gui"`, `reason_code: "runtime_started_outside_gui_session"`. |
+| `unknown` | The session is unverified: the daemon was started by an earlier release, or its record does not match the running daemon. |
+| `absent` | No daemon is running. |
+
+Each provider task also records the session it ran in. When `collect` reports a
+validated Claude `provider_authentication_failed` diagnostic for a task that
+ran outside the GUI session, `failure.next_action` is
+`restart_runtime_in_gui_session` with `failure.reason_code:
+"runtime_session_not_gui"` instead of `run_native_provider_login`: logging in
+again does not change the running runtime's session. The session is context,
+not a proven cause of that failure. Tasks without a recorded session, or that
+ran in the GUI session, keep `run_native_provider_login`. Delegate does not
+copy credentials or change Keychain access.
+
+Attaching to a tmux session does not change the session that tmux was started
+in. After an upgrade or other runtime start, verify actual task results
+through each Keychain-dependent provider you rely on, for example
+`claude:print`.
 
 A running runtime does not change its session. `ensure-owner --refresh-owner`
 alone replaces only the serving owner and `stop-owner` only releases serving;
 the existing daemon keeps its session. To move the runtime for an authorized
 context change, follow
 [Execution context and logical migration](#execution-context-and-logical-migration)
-and [runtime restart](../skills/agent-integration/references/runtime-restart.md)
-from the GUI login session, preserving the original token and following
+and [runtime restart](../skills/agent-integration/references/runtime-restart.md),
+preserving the original token and following
 `next_action`. A daemon whose Wait was left with an earlier released resident,
 for example after `stop-owner`, an owner refresh or an upgrade handoff, still
 reports custody `available`; the restart waits for that earlier resident to

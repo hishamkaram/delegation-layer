@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/inspection"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	supervisorcore "github.com/hishamkaram/delegation-layer/internal/supervisor"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/guisession"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -174,5 +176,18 @@ func assertMaintenancePublicCauses(t *testing.T, err error, diagnostic *supervis
 	var retained *supervisorcore.MaintenanceError
 	if !errors.As(err, &retained) || retained != diagnostic {
 		t.Fatal("public error lost the exact typed maintenance assessment")
+	}
+}
+
+func TestDispatchPublicErrorExplainsUnresolvedGUISessionBirth(t *testing.T) {
+	err := fmt.Errorf("start supervisor: %w", fmt.Errorf("%w: %w", guisession.ErrUnresolved, context.DeadlineExceeded))
+	failure := DispatchFailureResponse{Code: "supervisor_setup_failed", ReasonCode: supervisorcore.FailureReason(err), NextAction: "stop_and_report"}
+	public := dispatchPublicError(failure, err)
+	if failure.ReasonCode != supervisorcore.GUISessionUnresolvedReason || public == nil ||
+		!strings.Contains(public.Error(), "macOS GUI login session") || !strings.Contains(public.Error(), "supervisor status --json") {
+		t.Fatalf("reason %q public %v", failure.ReasonCode, public)
+	}
+	if !errors.Is(public, guisession.ErrUnresolved) {
+		t.Fatal("public error lost its cause")
 	}
 }

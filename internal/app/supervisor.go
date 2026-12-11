@@ -95,7 +95,10 @@ func supervisorRootAbsent(root string, operationErr error) bool {
 }
 
 func supervisorStatus(root string, deps Dependencies, response Response) (result commandResult) {
-	defer func() { observeSupervisorInstallation(root, deps, &result) }()
+	defer func() {
+		observeSupervisorInstallation(root, deps, &result)
+		attachRuntimeSession(context.Background(), root, deps, &result)
+	}()
 	options := supervisorControlOptions(deps)
 	controlContext, cancel := supervisorcore.ControlContext(options)
 	defer cancel()
@@ -557,7 +560,10 @@ type supervisorMigrationState struct {
 }
 
 func supervisorMigrate(root string, deps Dependencies, response Response) (result commandResult) {
-	defer func() { observeSupervisorInstallation(root, deps, &result) }()
+	defer func() {
+		observeSupervisorInstallation(root, deps, &result)
+		attachRuntimeSession(context.Background(), root, deps, &result)
+	}()
 	options := supervisorControlOptions(deps)
 	controlContext, cancel := supervisorcore.ControlContext(options)
 	defer cancel()
@@ -937,12 +943,10 @@ func legacyActiveWork(snapshot pueue.QueueSnapshot) string {
 	return supervisorcore.QueueActivity(snapshot.Jobs)
 }
 
-func supervisorBootstrapOwner(parent context.Context, a Arguments, deps Dependencies) (result commandResult) {
+// supervisorBootstrapOwner prepares the first owner of the root ensure-owner
+// already resolved; it never resolves the root argument again.
+func supervisorBootstrapOwner(parent context.Context, root string, deps Dependencies) (result commandResult) {
 	response := newResponse("supervisor")
-	root, err := tasklifecycle.ResolveRoot(a.Root)
-	if err != nil {
-		return failed(response, err, 1)
-	}
 	options := supervisorControlOptions(deps)
 	ctx, cancel := supervisorcore.ControlContextWithParent(parent, options)
 	defer cancel()
@@ -958,7 +962,10 @@ func supervisorBootstrapOwner(parent context.Context, a Arguments, deps Dependen
 	}
 	response.RootID = store.RootID
 	if err != nil {
-		return failed(response, err, 1)
+		// Establishment failures carry the same supervisor control fields as
+		// ensure-owner on an existing root.
+		response.SupervisorControl = newSupervisorCommandResponse("ensure-owner").SupervisorControl
+		return failedSupervisorCause(response, "supervisor owner could not be established", err, 1)
 	}
 	response.Status = "owner_ready"
 	return commandResult{response: response}
