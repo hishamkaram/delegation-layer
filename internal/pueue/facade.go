@@ -235,6 +235,15 @@ func BindSaved(ctx context.Context, saved task.SupervisorRef, options Options) (
 	return control.BindSaved(ctx, saved, options)
 }
 
+// ReconcileCallerInterruption returns the caller's pure context error when err
+// records only that ctx ended while runtime observation probes were running
+// and each of those probes has since settled and validated cleanly. Otherwise
+// it returns err, joined with any newly observed validation fault. Call it
+// only after the owning client has closed and its pending commands settled.
+func ReconcileCallerInterruption(ctx context.Context, err error) error {
+	return control.ReconcileCallerInterruption(ctx, err)
+}
+
 func BindSavedForMigrationWithClient(ctx context.Context, saved task.SupervisorRef, clientExecutable string, options Options) (*Client, error) {
 	return control.BindSavedForMigrationWithClient(ctx, saved, clientExecutable, options)
 }

@@ -140,18 +140,38 @@ func EmitCommand(observer func(CommandEvent), id, stage string, cmd *exec.Cmd, r
 func ObserveCommand(ctx context.Context, p *Pending, timeout time.Duration) (CommandResult, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
+	return observe(ctx, p, timer.C)
+}
+
+// observe waits for completion, the caller's context, or the observation
+// bound. When more than one is ready, precedence is fixed rather than left to
+// select's random choice: a visible completion wins, then an expired bound,
+// then the caller. An expired bound is evidence about the supervisor, so a
+// caller that ends at the same boundary cannot relabel it as an interruption.
+func observe(ctx context.Context, p *Pending, timeoutC <-chan time.Time) (CommandResult, error) {
+	reason := DetachObservationTimeout
 	select {
 	case <-p.done:
 		result, _ := p.Result()
 		return result, result.Err
 	case <-ctx.Done():
-	case <-timer.C:
+		reason = DetachCaller
+		select {
+		case <-timeoutC:
+			reason = DetachObservationTimeout
+		default:
+		}
+	case <-timeoutC:
 	}
 	// Prefer a completion already visible at the observation boundary.
 	if result, done := p.Result(); done {
 		return result, result.Err
 	}
-	return CommandResult{}, &InFlightError{Pending: p}
+	detached := &InFlightError{Pending: p, reason: reason}
+	if reason == DetachCaller {
+		detached.cause = ctx.Err()
+	}
+	return CommandResult{}, detached
 }
 
 func PendingFrom(err error) *Pending {

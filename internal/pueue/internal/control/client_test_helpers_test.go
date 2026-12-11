@@ -98,6 +98,10 @@ func newFakeSupervisorPaths(t *testing.T, mode, version string) *fakeSupervisor 
 		logPath:    filepath.Join(base, "invocations.log"),
 	}
 	t.Cleanup(func() {
+		if fake.retain {
+			t.Logf("preserving fake supervisor files while unfinished work may use them: %s", base)
+			return
+		}
 		if fake.cleanupPending != nil && !awaitPendingNaturally(fake.cleanupPending, 15*time.Second) {
 			t.Logf("preserving fake supervisor files while binding remains in flight: %s", base)
 			return

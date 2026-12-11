@@ -135,10 +135,51 @@ func cloneCommandResult(result CommandResult) CommandResult {
 	return result
 }
 
-type InFlightError struct{ Pending *Pending }
+// DetachReason records why one observation stopped waiting for a command that
+// was still running. It describes that observation, not the command: a single
+// Pending can be observed more than once, and each observation can detach
+// differently.
+type DetachReason uint8
+
+const (
+	// DetachUnknown is the zero value. It never qualifies as a caller
+	// interruption, so literals that do not record a reason fail closed.
+	DetachUnknown DetachReason = iota
+	// DetachObservationTimeout means the finite observation bound expired.
+	DetachObservationTimeout
+	// DetachCaller means the caller's own context ended first.
+	DetachCaller
+)
+
+// InFlightError retains ownership of a command whose observation ended before
+// the command completed. Its detach metadata is written once by the observer
+// that built it and is immutable afterwards. Unwrap exposes only ErrInFlight,
+// so existing classifiers never see a context leaf from an unfinished command.
+type InFlightError struct {
+	Pending *Pending
+	reason  DetachReason
+	cause   error
+}
 
 func (e *InFlightError) Error() string { return ErrInFlight.Error() }
 func (e *InFlightError) Unwrap() error { return ErrInFlight }
+
+// DetachReason reports why the observation detached.
+func (e *InFlightError) DetachReason() DetachReason {
+	if e == nil {
+		return DetachUnknown
+	}
+	return e.reason
+}
+
+// CallerCause returns the caller context's Err when the observation detached
+// because that context ended, and nil otherwise.
+func (e *InFlightError) CallerCause() error {
+	if e == nil || e.reason != DetachCaller {
+		return nil
+	}
+	return e.cause
+}
 
 // PendingDiagnosticReporter exposes immutable invocation telemetry only inside
 // Pueue's internal implementation. It grants no lifecycle authority.

@@ -12,6 +12,9 @@ type fakeSupervisor struct {
 	logPath        string
 	environment    []string
 	cleanupPending *Pending
+	// retain keeps the fixture files when a test could not prove that work
+	// it started against them has finished.
+	retain bool
 }
 
 type submitStartFailure struct {
@@ -32,7 +35,7 @@ set -eu
 mode=${FAKE_MODE:-ok}
 case "${3-}" in
   --version)
-    if [ "${FAKE_VERSION_DELAY:-}" != "" ]; then sleep "$FAKE_VERSION_DELAY"; fi
+    if [ "${FAKE_VERSION_GATE:-}" != "" ]; then while [ ! -f "$FAKE_VERSION_GATE" ]; do sleep 0.01; done; elif [ "${FAKE_VERSION_DELAY:-}" != "" ]; then sleep "$FAKE_VERSION_DELAY"; fi
     printf '%s\n' "${FAKE_VERSION:-pueue 4.0.4}"
     ;;
   status)
