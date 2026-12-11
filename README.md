@@ -1,24 +1,104 @@
 # Delegation Layer
 
-Delegate manages supervised tasks run by the agent CLIs you already use, locally
-or on a prepared remote machine over SSH: delegation, tracking, budgets,
-cancellation, and retrieving results with evidence. Local tasks also support
-exact-session continuation.
+**Delegate the work. Keep control.**
 
-**[Install](https://github.com/hishamkaram/delegation-layer/blob/main/docs/installation.md)**
-· [Example](#ask-naturally)
-· [Providers](https://github.com/hishamkaram/delegation-layer/blob/main/docs/providers.md)
-· [Remote tasks](docs/remote-delegation.md)
-· [Gateway connection](docs/gateway-connect.md)
-· [Terminal workbench](docs/terminal-workbench.md)
-· [Teams](https://github.com/hishamkaram/delegation-layer/blob/main/docs/teams.md)
-· [Start recurring tasks](docs/getting-started.md#recurring-tasks)
-· [Upgrade Delegate](skills/delegate-upgrade/SKILL.md)
-· [Docs](https://github.com/hishamkaram/delegation-layer/blob/main/docs/README.md)
+Delegation Layer provides `delegate`, an open-source CLI that supervises tasks
+run by installed AI agents such as Claude Code, Codex and OpenCode. Plan, review,
+code and schedule work on your own Mac or Linux machines. Set a time budget,
+track progress, request cancellation and collect saved results.
+
+Start from your lead agent or terminal, or connect a configured, authorized
+Model Context Protocol (MCP) client through
+[Delegation Gateway](https://github.com/hishamkaram/delegation-layer-gateway).
+Your AI app sends the task to your chosen agent and collects the result back in
+the same conversation. Use one machine or several; you manage the installed
+agents, their accounts and settings.
+
+**[Get started](#get-started)**
+· [Watch the 45-second demo](#demo)
+· [Supported providers](docs/providers.md)
+· [Documentation](docs/README.md)
 
 <p align="center">
-  <a href="https://github.com/hishamkaram/delegation-layer/blob/main/docs/installation.md"><img src="docs/assets/delegation-layer-hero.jpg" alt="One lead AI sends briefs through Delegate to specialist agents and collects their findings" width="1400"></a>
+  <img src="docs/assets/delegation-layer-banner.png" alt="Delegation Layer and Gateway: delegate the work, keep control. Plan, review and schedule with your installed agents on Mac or Linux." width="1400">
 </p>
+
+## From request to result
+
+1. **Choose the task.** In your configured AI client, select the device,
+   directory, installed provider, permissions and explicit budget.
+2. **Run under supervision.** Gateway routes the request; Delegate owns
+   admission, execution oversight and result evidence on the selected machine.
+3. **Collect and review.** Get the accepted result back in your client. Check
+   execution closure separately. Accepted evidence does not certify the AI
+   recommendation's correctness.
+
+For example, use Claude as the configured MCP client and Codex as the installed
+agent CLI:
+
+> On mac-home, ask Codex to review /absolute/path/to/launch-plan.md read-only,
+> with a 90-second budget. Return the biggest risk and a safer three-step plan.
+> Collect the result and confirm execution closure.
+
+Claude and Codex are examples. See [providers](docs/providers.md) for other
+supported CLI profiles and their native requirements.
+
+### Planning, review and recurring work
+
+- **Reuse specialists:** [Teams](docs/teams.md) save Roles and execution defaults.
+  The lead selects a Member for each assignment; Teams do not execute a workflow.
+- **Repeat bounded work:** [Schedules](docs/getting-started.md#recurring-tasks)
+  support recurring leader tasks on a prepared Mac or Linux host, including a
+  VPS. Saving a definition does not start the scheduler or prove a run succeeded.
+- **Keep oversight:** inspect tasks, request cancellation and collect results
+  through the CLI or [terminal workbench](docs/terminal-workbench.md). Uncertain
+  closure can hold later occurrences of the same schedule.
+
+## Demo
+
+<p align="center">
+  <a href="docs/assets/delegation-layer-demo.mp4"><img src="docs/assets/delegation-layer-hero.jpg" alt="Watch the Delegation Layer and Gateway video demo" width="1400"></a>
+</p>
+
+[Open the video](docs/assets/delegation-layer-demo.mp4) · [Demo guide](docs/demo.md)
+
+**In the demo:** Claude requests a read-only Codex review through Gateway. The
+task runs on the selected Mac, and the review returns to the same chat. Waiting
+is shortened; the Team and paused schedule are configuration examples.
+
+## Get started
+
+Choose your entry path:
+
+| Start from | First step |
+| --- | --- |
+| An MCP-compatible AI client | [Connect a device to Gateway](docs/gateway-connect.md), configure the client using the [Gateway guide](https://github.com/hishamkaram/delegation-layer-gateway), then explicitly select the device and directory. |
+| Your lead agent or CLI | Install the integration below, then [ask naturally](#ask-naturally) or run the [read-only CLI example](skills/agent-integration/examples/read-only-task.md). |
+
+Install Delegate and authenticate your selected provider for either entry path.
+For an MCP client, also set up Gateway and verify client compatibility.
+Review the provider's [permissions](docs/security.md).
+
+For a standalone installation, use guided setup (Node.js 18 or later):
+
+```sh
+npx --yes delegation-layer setup
+```
+
+Choose global scope for use across projects. Setup installs a missing CLI bundle,
+checks passive readiness, and installs the selected skill and routing integration.
+Review any printed PATH, restart and hook-trust steps yourself. It prints a
+first-task prompt or example; it does not launch a provider task.
+
+These docs describe current main; published npm and CLI releases can lag.
+Setup needs a matching CLI release when installing an absent bundle. See
+[installation](docs/installation.md) for availability, the integrated Codex/Claude
+plugin route, and advanced installation options.
+
+For a keyboard interface, run `delegate tui` in a terminal. It uses the same
+execution root and operation owners as the CLI; browsing starts no task or
+scheduler. See the [workbench guide](docs/terminal-workbench.md) for controls,
+dated history and safe shutdown.
 
 ## What it provides
 
@@ -41,41 +121,13 @@ Unlimited turns keep normal supervision and cancellation; following up after a
 turn ends still uses exact-session continuation.
 
 Fresh dispatches and continuations check CPU and memory pressure by default.
-Use `--cpu-guard=false` or `--memory-guard=false` for an explicit per-command
-opt-out; it does not change running tasks, saved settings or nested tasks. See the
-[resource-check contract](skills/agent-integration/references/command-reference.md#dispatch).
+See [resource checks](skills/agent-integration/references/command-reference.md#dispatch)
+for their scope and per-command overrides.
 
-Connect this device to a trusted self-hosted Gateway with
-[`delegate gateway connect`](docs/gateway-connect.md). The native-parity candidate
-defaults new profiles to unrestricted filesystem/cwd access; workspace restriction
-is explicit, and existing profiles retain their prior mode until changed.
-Gateway tasks use Native-owned permission defaults; unsupported unrestricted
-provider execution refuses before launch. Integrators can also use the additive [guarded local
-connector contract](docs/connector-contract.md) for context-pinned admission and
-recovery.
-
-## Get started
-
-For a standalone installation, use guided setup (Node.js 18 or later):
-
-```sh
-npx --yes delegation-layer setup
-```
-
-Choose global scope for use across projects. Setup installs a missing CLI bundle,
-checks passive readiness, and installs the selected skill and routing integration.
-Review any printed PATH, restart and hook-trust steps yourself. It prints a
-first-task prompt or example; it does not launch a provider task.
-
-These docs describe current main; published npm and CLI releases can lag.
-Setup needs a matching CLI release when installing an absent bundle. See
-[installation](docs/installation.md) for availability, the integrated Codex/Claude
-plugin route, and advanced installation options.
-
-For a keyboard interface, run `delegate tui` in a terminal. It uses the same
-execution root and operation owners as the CLI; browsing starts no task or
-scheduler. See the [workbench guide](docs/terminal-workbench.md) for controls,
-dated history and safe shutdown.
+Follow the [Gateway connection guide](docs/gateway-connect.md) for supported
+versions and access setup. New profiles default to unrestricted filesystem/cwd
+access; existing profiles keep their saved mode. Unsupported provider permissions
+refuse before launch. Integrators can use the [connector contract](docs/connector-contract.md).
 
 ## Ask naturally
 
@@ -122,9 +174,10 @@ first result and stopping or restarting the host.
 
 ## Help and contributing
 
-See [troubleshooting](https://github.com/hishamkaram/delegation-layer/blob/main/docs/troubleshooting.md),
+See [troubleshooting](docs/troubleshooting.md),
 [open an issue](https://github.com/hishamkaram/delegation-layer/issues), or read
-[contributing](https://github.com/hishamkaram/delegation-layer/blob/main/docs/contributing.md).
+[contributing](docs/contributing.md). For installation changes, use the
+[upgrade guide](skills/delegate-upgrade/SKILL.md).
 
 ## License
 
