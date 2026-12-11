@@ -56,11 +56,9 @@ supported CLI profiles and their native requirements.
 
 ## Demo
 
-<p align="center">
-  <a href="docs/assets/delegation-layer-demo.mp4"><img src="docs/assets/delegation-layer-hero.jpg" alt="Watch the Delegation Layer and Gateway video demo" width="1400"></a>
-</p>
+https://github.com/user-attachments/assets/dc40dd7a-3bbf-4961-aae9-171eb1cf3d2c
 
-[Open the video](docs/assets/delegation-layer-demo.mp4) · [Demo guide](docs/demo.md)
+[Download video](docs/assets/delegation-layer-demo.mp4) · [Demo guide](docs/demo.md)
 
 **In the demo:** Claude requests a read-only Codex review through Gateway. The
 task runs on the selected Mac, and the review returns to the same chat. Waiting
