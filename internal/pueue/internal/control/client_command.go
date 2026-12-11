@@ -65,7 +65,7 @@ func (c *Client) commandWithSettlement(ctx context.Context, consume func() error
 	if statusVersion == "" {
 		return result, observeErr
 	}
-	return result, statusObservationError(observeErr)
+	return result, statusCommandError(ctx, result, observeErr)
 }
 
 func isJSONStatusCommand(args []string) bool {

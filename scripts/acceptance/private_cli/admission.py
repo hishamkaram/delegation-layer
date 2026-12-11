@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from scripts.acceptance.private_cli.commands import run_json
 from scripts.acceptance.private_cli.configuration import RESOURCE_PRESSURE_RETRY_SECONDS
+from scripts.acceptance.private_cli.stop_policy import is_documented_silence_stop
 from scripts.acceptance.private_cli.stop_policy import is_documented_user_interruption
 import time
 
@@ -105,6 +106,18 @@ def read_created_task_status(
     return observed
 
 
+def _published_terminal(status):
+    """Report whether status answered from a published terminal outcome.
+
+    Status reads a published task from its stored terminal evidence without a
+    queue observation, so its liveness stays `undetermined` even after
+    authorized maintenance removed the ended queue row.
+    """
+    return (status.get("liveness") == "undetermined"
+            and status.get("publication") in {"committed", "rejected"}
+            and isinstance(status.get("outcome"), dict))
+
+
 def await_created_task_ended(
     delegate,
     state,
@@ -116,16 +129,22 @@ def await_created_task_ended(
     *,
     capture_root,
     expected_user_stop=None,
+    expected_silence_stop=False,
 ):
     """Poll one created task until the queue reports ended, without resubmitting it.
 
-    `expected_user_stop` names the exact user stop request this caller made.
-    Only then is its documented interruption recognized instead of failing:
-    a running interruption is polled again until the deadline, and only an
-    ended one returns. Every other failure stays an operational failure.
+    `expected_user_stop` names the exact user stop request this caller made;
+    `expected_silence_stop` declares that this caller configured an output-silence
+    stop for this exact task. Only then is that documented outcome recognized
+    instead of failing: a running observation is polled again until the deadline,
+    and only an ended one returns. A documented silence stop also returns once
+    status answers from its published terminal outcome. Every other failure
+    stays an operational failure.
     """
     if expected_user_stop is not None and (not isinstance(expected_user_stop, str) or not expected_user_stop):
         raise ValueError("expected user stop request must be a non-empty string: %r" % (expected_user_stop,))
+    if type(expected_silence_stop) is not bool or (expected_silence_stop and expected_user_stop is not None):
+        raise ValueError("expected silence stop must be a boolean that excludes an expected user stop")
     task_id = response.get("task_id")
     root_id = response.get("root_id")
     if not isinstance(task_id, str) or not isinstance(root_id, str) or not root_id:
@@ -153,16 +172,16 @@ def await_created_task_ended(
             raise RuntimeError("task observation returned a different root")
         failure = status.get("failure")
         liveness = status.get("liveness")
-        expected_interruption = (
-            bool(failure)
-            and expected_user_stop is not None
-            and is_documented_user_interruption(status, task_id, root_id, expected_user_stop)
+        documented_stop = bool(failure) and (
+            (expected_user_stop is not None
+             and is_documented_user_interruption(status, task_id, root_id, expected_user_stop))
+            or (expected_silence_stop and is_documented_silence_stop(status, task_id, root_id))
         )
-        if status.get("error") or (failure and not expected_interruption):
+        if (status.get("error") or failure) and not documented_stop:
             raise RuntimeError("task status reported an operational failure: %r" % status)
-        if liveness == "ended":
+        if liveness == "ended" or (expected_silence_stop and documented_stop and _published_terminal(status)):
             return status, {
-                "kind": "queue-ended-observation",
+                "kind": "queue-ended-observation" if liveness == "ended" else "published-terminal-observation",
                 "final_receipt": poll_receipt.name,
                 "poll_receipts": poll_receipts,
                 "poll_count": len(poll_receipts),

@@ -392,3 +392,125 @@ class EndedTaskObservationTests(unittest.TestCase):
                         self.await_ended(response, expected_user_stop=USER_STOP_REQUEST)
                     read.assert_called_once()
                     sleep.assert_not_called()
+
+
+def idle_timed_out_status(response, liveness="ended"):
+    """Return the documented `status --json` shape after an output-silence stop."""
+    return {
+        **response, "status": "idle_timed_out", "liveness": liveness,
+        "last_provider_output_at": "2026-10-14T00:00:00Z",
+        "continuation": {"mode": "native", "resumable": True, "predecessor_task_id": response["task_id"]},
+        "failure": {"code": "task_idle_timed_out", "next_action": "continue_task"},
+    }
+
+
+class SilenceStopObservationTests(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.capture_root = set_up_private_capture_root(self)
+        self.response = {"task_id": "a" * 32, "root_id": "r" * 32}
+
+    def await_ended(self, **options):
+        return admission_impl.await_created_task_ended(
+            Path("/fixture/delegate"), Path("/fixture/state"), {}, self.response,
+            Path("/fixture/status.json"), timeout=5, capture_root=self.capture_root, **options,
+        )
+
+    def test_documented_silence_stop_is_polled_until_the_queue_ends(self):
+        running = idle_timed_out_status(self.response, liveness="running")
+        rejected = {**idle_timed_out_status(self.response), "publication": "rejected",
+                    "outcome": {"verdict": "rejected"}, "error": "provider_failed: rejected"}
+        for label, ended in (("ended", idle_timed_out_status(self.response)), ("validated rejection", rejected)):
+            with self.subTest(label=label), \
+                    patch.object(admission_impl, "read_created_task_status", side_effect=[running, ended]) as read, \
+                    patch.object(time, "sleep") as sleep:
+                returned, evidence = self.await_ended(expected_silence_stop=True)
+                self.assertIs(returned, ended)
+                self.assertEqual(evidence, {
+                    "kind": "queue-ended-observation",
+                    "final_receipt": "status-001.json",
+                    "poll_receipts": ["status-000.json", "status-001.json"],
+                    "poll_count": 2,
+                })
+                self.assertEqual(read.call_count, 2)
+                sleep.assert_called_once()
+
+    def test_published_silence_stop_returns_without_a_queue_observation(self):
+        # Status answers a published task from stored terminal evidence, so its
+        # liveness stays undetermined even after maintenance removed the row.
+        running = idle_timed_out_status(self.response, liveness="running")
+        published = {
+            "committed": {**idle_timed_out_status(self.response, liveness="undetermined"),
+                          "publication": "committed", "outcome": {"verdict": "committed"}},
+            "rejected": {**idle_timed_out_status(self.response, liveness="undetermined"),
+                         "publication": "rejected", "outcome": {"verdict": "rejected"},
+                         "error": "provider_failed: rejected"},
+        }
+        for label, observed in published.items():
+            with self.subTest(label=label), \
+                    patch.object(admission_impl, "read_created_task_status", side_effect=[running, observed]), \
+                    patch.object(time, "sleep"):
+                returned, evidence = self.await_ended(expected_silence_stop=True)
+                self.assertIs(returned, observed)
+                self.assertEqual(evidence["kind"], "published-terminal-observation")
+                self.assertEqual(evidence["poll_count"], 2)
+
+    def test_undetermined_silence_without_a_published_outcome_fails(self):
+        undetermined = idle_timed_out_status(self.response, liveness="undetermined")
+        cases = (
+            ("unknown publication", {"publication": "unknown", "outcome": {"verdict": "rejected"}}),
+            ("no outcome", {"publication": "committed"}),
+            ("malformed outcome", {"publication": "committed", "outcome": "committed"}),
+        )
+        for label, changes in cases:
+            with self.subTest(label=label), \
+                    patch.object(admission_impl, "read_created_task_status",
+                                 return_value={**undetermined, **changes}) as read, \
+                    patch.object(time, "sleep") as sleep:
+                with self.assertRaisesRegex(RuntimeError, "did not report running or ended"):
+                    self.await_ended(expected_silence_stop=True)
+                read.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_silence_stop_is_a_failure_unless_expected(self):
+        published = {**idle_timed_out_status(self.response, liveness="undetermined"),
+                     "publication": "committed", "outcome": {"verdict": "committed"}}
+        for observed in (idle_timed_out_status(self.response), published):
+            with self.subTest(liveness=observed["liveness"]), \
+                    patch.object(admission_impl, "read_created_task_status", return_value=observed) as read:
+                with self.assertRaisesRegex(RuntimeError, "operational failure"):
+                    self.await_ended()
+                read.assert_called_once()
+
+    def test_silence_mismatches_fail_without_another_poll(self):
+        status = idle_timed_out_status(self.response)
+        continuation, failure = status["continuation"], status["failure"]
+        cases = (
+            ("other status", {"status": "timed_out"}),
+            ("other failure", {"failure": {**failure, "code": "task_cancelled"}}),
+            ("no failure", {"failure": None, "error": "observation failed"}),
+            ("operational error", {"error": "observation failed"}),
+            ("error with unvalidated rejection", {"error": "provider_failed", "publication": "rejected"}),
+            ("not resumable", {"continuation": {**continuation, "resumable": False}}),
+            ("other predecessor", {"continuation": {**continuation, "predecessor_task_id": "b" * 32}}),
+            ("other mode", {"continuation": {**continuation, "mode": "checkpoint"}}),
+            ("user interruption", {"status": "interrupted", "failure": {**failure, "code": "task_interrupted"}}),
+        )
+        for label, changes in cases:
+            with self.subTest(label=label), \
+                    patch.object(admission_impl, "read_created_task_status",
+                                 return_value={**status, **changes}) as read, \
+                    patch.object(time, "sleep") as sleep:
+                with self.assertRaisesRegex(RuntimeError, "operational failure"):
+                    self.await_ended(expected_silence_stop=True)
+                read.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_invalid_silence_expectation_is_rejected_before_observation(self):
+        for options in ({"expected_silence_stop": 1}, {"expected_silence_stop": "yes"},
+                        {"expected_silence_stop": True, "expected_user_stop": USER_STOP_REQUEST}):
+            with self.subTest(options=options), \
+                    patch.object(admission_impl, "read_created_task_status") as read:
+                with self.assertRaisesRegex(ValueError, "expected silence stop"):
+                    self.await_ended(**options)
+                read.assert_not_called()
