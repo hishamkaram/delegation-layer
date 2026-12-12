@@ -14,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
+	"golang.org/x/sys/unix"
 )
 
 // Store manages the root-level delegation store and task directories.
@@ -444,11 +445,12 @@ func (s *Store) probeFilesystemSupport(ctx context.Context) (resultErr error) {
 	if idErr != nil {
 		return fmt.Errorf("filesystem probe id: %w", idErr)
 	}
-	probeDir := filepath.Join(s.Root, ".probe", probeID)
+	probeParent := filepath.Join(s.Root, ".probe")
+	probeDir := filepath.Join(probeParent, probeID)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.mkdirContext(ctx, probeDir, nil); err != nil {
+	if err := s.mkdirProbeScratch(probeParent, probeID); err != nil {
 		return fmt.Errorf("filesystem probe mkdir: %w", err)
 	}
 	defer func() {
@@ -457,10 +459,52 @@ func (s *Store) probeFilesystemSupport(ctx context.Context) (resultErr error) {
 			resultErr = errors.Join(resultErr, err)
 			return
 		}
-		resultErr = errors.Join(resultErr, s.rootHandle.RemoveAll(rel), s.barrierDir(filepath.Dir(probeDir)))
+		resultErr = errors.Join(resultErr, s.rootHandle.RemoveAll(rel))
 	}()
 
 	return s.probeFilesystemOperations(ctx, probeDir)
+}
+
+// mkdirProbeScratch creates this probe's private scratch directory. Scratch is
+// never authority and is removed after the probe, so its directory entries are
+// not made durable: only the file and hard-link barriers below are capability
+// proof. The random leaf is created exclusively so one probe never adopts, and
+// later removes, another probe's scratch.
+func (s *Store) mkdirProbeScratch(parentPath, name string) error {
+	if err := s.mkdirAt(s.Root, filepath.Base(parentPath)); err != nil {
+		return err
+	}
+	parent, err := s.openDir(parentPath)
+	if err != nil {
+		return err
+	}
+	err = unix.Mkdirat(int(parent.Fd()), name, 0o700)
+	closeFileQuietly(parent)
+	if err != nil {
+		return err
+	}
+	scratch, err := s.openDir(filepath.Join(parentPath, name))
+	if err != nil {
+		return err
+	}
+	closeFileQuietly(scratch)
+	return nil
+}
+
+// openProbeLock creates the probe's lock inode exclusively and validates it like
+// any private lock, without the durability barriers a persistent lock needs:
+// the probe proves flock support, and the inode is deleted with its scratch.
+func (s *Store) openProbeLock(path string) (*LockFile, error) {
+	f, err := s.openFile(path, unix.O_CREAT|unix.O_EXCL|unix.O_RDWR)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := newLockFileHandle(f, path, LockLevelNone)
+	if err != nil {
+		return nil, err
+	}
+	lock.faultSource = s.FaultInjector
+	return lock, nil
 }
 
 func (s *Store) probeFilesystemOperations(ctx context.Context, probeDir string) error {
@@ -501,7 +545,7 @@ func (s *Store) probeFilesystemOperations(ctx context.Context, probeDir string) 
 	}
 	// Verify flock support on probe lock
 	probeLockPath := filepath.Join(probeDir, ".probe.lock")
-	pLock, lErr := s.openLock(probeLockPath, LockLevelNone)
+	pLock, lErr := s.openProbeLock(probeLockPath)
 	if lErr != nil {
 		return fmt.Errorf("filesystem probe lock open: %w", lErr)
 	}
