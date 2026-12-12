@@ -36,6 +36,16 @@ const (
 	pruneNextReport  = "stop_and_report"
 )
 
+// A blocked apply stopped before further mutation; rerunning resumes it.
+const (
+	// pruneBlockedTransition: a private supervisor migration, bootstrap,
+	// upgrade, runtime restart or identity publication is unfinished.
+	pruneBlockedTransition = "runtime_transition_pending"
+	// pruneBlockedNoBootstrap: the run requires the root bootstrap lease and
+	// the root has none.
+	pruneBlockedNoBootstrap = "bootstrap_lock_unavailable"
+)
+
 // TaskPruneResponse reports one prune invocation. Counts are this
 // invocation's observations; byte totals are logical sizes, never freed space.
 type TaskPruneResponse struct {
@@ -50,6 +60,7 @@ type TaskPruneResponse struct {
 	Complete            bool             `json:"complete"`
 	Interrupted         bool             `json:"interrupted"`
 	NextAction          string           `json:"next_action,omitempty"`
+	ReasonCode          string           `json:"reason_code,omitempty"`
 	Faults              []TaskPruneFault `json:"faults,omitempty"`
 	FaultsTruncated     bool             `json:"faults_truncated,omitempty"`
 	CleanupPending      map[string]int   `json:"cleanup_pending_reasons,omitempty"`
@@ -83,6 +94,9 @@ type pruneEnvironment struct {
 	// observeQueue runs under the root bootstrap lease and returns one
 	// complete queue snapshot, or an unobserved queue.
 	observeQueue func(context.Context, *taskdir.Store) (pruneQueue, error)
+	// transitionPending reads the persisted supervisor transition records.
+	// It runs under the root bootstrap lease, which their writers hold.
+	transitionPending func(*taskdir.Store) (bool, error)
 	// batchTasks and batchDuration bound one bootstrap-lease batch.
 	batchTasks    int
 	batchDuration time.Duration
@@ -91,7 +105,11 @@ type pruneEnvironment struct {
 func productionPruneEnvironment(deps Dependencies) pruneEnvironment {
 	return pruneEnvironment{now: time.Now, observeQueue: func(locked context.Context, store *taskdir.Store) (pruneQueue, error) {
 		return observePrivatePruneQueue(locked, store, deps)
-	}, batchTasks: pruneBatchTasks, batchDuration: pruneBatchDuration}
+	}, transitionPending: privatePruneTransitionPending, batchTasks: pruneBatchTasks, batchDuration: pruneBatchDuration}
+}
+
+func privatePruneTransitionPending(store *taskdir.Store) (bool, error) {
+	return pueue.PrivateRuntimeTransitionPending(store.Root)
 }
 
 // observePrivatePruneQueue probes the root's published private supervisor
@@ -137,9 +155,13 @@ type pruneRun struct {
 	tally       retention.Tally
 	faults      []TaskPruneFault
 	interrupted bool
-	schedule    pruneSchedule
-	queueState  string
-	cleanup     map[string]int
+	// requireBootstrap and blocked: see pruneRequireBootstrap and the
+	// pruneBlocked reasons. blocked is set once and stops all mutation.
+	requireBootstrap bool
+	blocked          string
+	schedule         pruneSchedule
+	queueState       string
+	cleanup          map[string]int
 }
 
 func pruneTasksContext(ctx context.Context, a Arguments, deps Dependencies, env pruneEnvironment) (result commandResult) {
@@ -156,7 +178,7 @@ func pruneTasksContext(ctx context.Context, a Arguments, deps Dependencies, env 
 		return failed(response, err, 1)
 	}
 	registry := deps.storeDependencies().registry()
-	run := &pruneRun{cutoff: cutoff, tally: retention.NewTally(), cleanup: map[string]int{}}
+	run := &pruneRun{cutoff: cutoff, tally: retention.NewTally(), cleanup: map[string]int{}, requireBootstrap: a.pruneRequireBootstrap}
 	store, err := openPruneStore(ctx, root, registry, a.PruneApply)
 	if err != nil {
 		if pruneInterrupted(ctx, err) {
@@ -378,10 +400,51 @@ func (r *pruneRun) apply(ctx context.Context, ids []string, env pruneEnvironment
 	if env.batchTasks < 1 || env.batchDuration <= 0 {
 		return fmt.Errorf("%w: prune batch bounds must be positive", task.ErrInvariantFault)
 	}
-	if err := r.retireAll(ctx, ids, env); err != nil || r.interrupted {
+	if err := r.retireAll(ctx, ids, env); err != nil || r.stopped() {
 		return errors.Join(err, r.countPendingReclamation(ctx))
 	}
-	return r.reclaim(ctx)
+	return r.reclaim(ctx, env)
+}
+
+// stopped reports that the run must not start further work.
+func (r *pruneRun) stopped() bool {
+	return r.interrupted || r.blocked != ""
+}
+
+// withMutationBatch runs mutate under the root bootstrap EX once no
+// supervisor transition is pending. Transition writers hold that same lease,
+// so the batch runs wholly before or wholly after any transition. A pending
+// transition, or an absent lease when the run requires one, blocks the run
+// without calling mutate. A root without a lease keeps the lock-free fallback
+// otherwise: it has no observable queue, so nothing fresh is eligible there.
+func (r *pruneRun) withMutationBatch(ctx context.Context, env pruneEnvironment, mutate func(context.Context, bool) error) error {
+	return r.withBootstrap(ctx, func(locked context.Context, entered bool) error {
+		if !entered {
+			if r.requireBootstrap {
+				r.blocked = pruneBlockedNoBootstrap
+				return nil
+			}
+			return mutate(locked, false)
+		}
+		pending, err := env.transitionPending(r.store)
+		if err != nil {
+			return pruneTransitionError(locked, r.store.RootID, err)
+		}
+		if pending {
+			r.blocked = pruneBlockedTransition
+			return nil
+		}
+		return mutate(locked, true)
+	})
+}
+
+// pruneTransitionError reports unreadable transition records. They never
+// read as clear, so the run stops for inspection.
+func pruneTransitionError(ctx context.Context, rootID string, err error) error {
+	if pruneInterrupted(ctx, err) {
+		return err
+	}
+	return &task.ControlFactError{ResourceKind: "root", ResourceID: rootID, FactKind: "runtime_transition", Name: "supervisor", ReasonCode: "runtime_transition_unobserved", NextAction: pruneNextReport, Cause: err}
 }
 
 // retireAll runs the batches until every task is attempted or the run stops.
@@ -391,7 +454,7 @@ func (r *pruneRun) retireAll(ctx context.Context, ids []string, env pruneEnviron
 		if r.stopForInterruption(ctx) {
 			return nil
 		}
-		err := r.withBootstrap(ctx, func(locked context.Context, entered bool) error {
+		err := r.withMutationBatch(ctx, env, func(locked context.Context, entered bool) error {
 			queue := pruneQueue{}
 			if entered {
 				var observeErr error
@@ -410,7 +473,7 @@ func (r *pruneRun) retireAll(ctx context.Context, ids []string, env pruneEnviron
 		if err != nil {
 			return r.classifyInterruption(ctx, err)
 		}
-		if r.interrupted {
+		if r.stopped() {
 			return nil
 		}
 	}
@@ -493,26 +556,59 @@ func pruneActivationError(ctx context.Context, rootID string, err error) error {
 	return &task.ControlFactError{ResourceKind: "root", ResourceID: rootID, FactKind: "root_feature", Name: task.TaskRetentionFeature, ReasonCode: "retention_activation_failed", NextAction: pruneNextReport, Cause: err}
 }
 
-// reclaim removes retired directories outside the bootstrap lease. Busy
-// entries stay pending; any other preserved entry is a conflict to inspect.
-func (r *pruneRun) reclaim(ctx context.Context) error {
+// reclaim removes retired directories in bounded mutation batches, each
+// under the bootstrap lease and transition gate like retirement. Busy entries
+// stay pending; any other preserved entry is a conflict to inspect.
+func (r *pruneRun) reclaim(ctx context.Context, env pruneEnvironment) error {
 	pendingBefore := r.tally.CleanupPending
-	reclaimed, err := r.store.ReclaimRetiredTasksContext(ctx)
-	r.tally.Reclaimed += len(reclaimed.Reclaimed)
-	for _, pending := range reclaimed.Pending {
-		r.tally.CleanupPending++
-		r.cleanup[pending.Reason]++
-		if pending.Reason != taskdir.ReclaimPendingBusy {
-			r.recordFault(pending.Name, pending.Reason)
+	after := ""
+	for {
+		var reclaimed taskdir.ReclaimResult
+		err := r.withMutationBatch(ctx, env, func(locked context.Context, _ bool) error {
+			var reclaimErr error
+			reclaimed, reclaimErr = r.store.ReclaimRetiredTasksContext(locked, after, env.batchTasks, env.batchDuration)
+			return reclaimErr
+		})
+		r.tally.Reclaimed += len(reclaimed.Reclaimed)
+		for _, pending := range reclaimed.Pending {
+			r.tally.CleanupPending++
+			r.cleanup[pending.Reason]++
+			if pending.Reason != taskdir.ReclaimPendingBusy {
+				r.recordFault(pending.Name, pending.Reason)
+			}
 		}
+		err = r.classifyInterruption(ctx, err)
+		if err != nil && !r.interrupted && pruneBusyOnly(err) {
+			// Another owner holds the namespace for this pass. Like a busy
+			// entry, the remaining trash waits for a later apply.
+			return r.deferBusyReclamation(ctx, pendingBefore)
+		}
+		if err != nil || r.stopped() {
+			// A stopped pass lists neither its failing nor its unvisited
+			// entries; count every remaining entry instead.
+			r.tally.CleanupPending = pendingBefore
+			return errors.Join(err, r.countPendingReclamation(ctx))
+		}
+		if !reclaimed.More {
+			return nil
+		}
+		after = reclaimed.Last
 	}
-	if err = r.classifyInterruption(ctx, err); err == nil && !r.interrupted {
-		return nil
-	}
-	// A stopped pass lists neither its failing nor its unvisited entries;
-	// count every remaining entry instead.
+}
+
+// deferBusyReclamation counts every remaining trash entry as cleanup pending.
+// Entries earlier passes already reported keep their reasons; the rest are
+// busy.
+func (r *pruneRun) deferBusyReclamation(ctx context.Context, pendingBefore int) error {
+	reported := r.tally.CleanupPending - pendingBefore
 	r.tally.CleanupPending = pendingBefore
-	return errors.Join(err, r.countPendingReclamation(ctx))
+	if err := r.countPendingReclamation(ctx); err != nil {
+		return err
+	}
+	if busy := r.tally.CleanupPending - pendingBefore - reported; busy > 0 {
+		r.cleanup[taskdir.ReclaimPendingBusy] += busy
+	}
+	return nil
 }
 
 // finish derives the response from the run. A pure interruption is partial
@@ -538,7 +634,7 @@ func (r *pruneRun) finish(ctx context.Context, response Response, err error) com
 		report.CleanupPending = maps.Clone(r.cleanup)
 	}
 	report.Interrupted = r.interrupted
-	report.Complete = err == nil && !r.interrupted
+	report.Complete = err == nil && !r.stopped()
 	switch {
 	case err != nil:
 		report.NextAction = pruneNextReport
@@ -550,6 +646,9 @@ func (r *pruneRun) finish(ctx context.Context, response Response, err error) com
 		report.NextAction = pruneNextReport
 		first := r.faults[0]
 		return failed(response, &task.ControlFactError{ResourceKind: "task", ResourceID: first.TaskID, FactKind: "task_retirement", Name: "tasks/" + first.TaskID, ReasonCode: first.ReasonCode, NextAction: pruneNextReport, Cause: fmt.Errorf("%w: %d task(s) could not be assessed or retired", task.ErrEvidenceFault, tally.Faulted)}, 1)
+	case r.blocked != "":
+		report.ReasonCode, report.NextAction = r.blocked, pruneNextRerun
+		return commandResult{response: response, code: 3}
 	}
 	return commandResult{response: response}
 }
@@ -566,6 +665,9 @@ func writeHumanTaskPrune(output *strings.Builder, report *TaskPruneResponse) {
 	counts := report.Counts
 	fmt.Fprintf(output, "prune mode=%s cutoff=%s complete=%t interrupted=%t examined=%d eligible=%d retired=%d reclaimed=%d cleanup_pending=%d refused=%d faulted=%d logical_candidate_bytes=%d logical_retired_bytes=%d queue=%s schedule=%s",
 		report.Mode, report.Cutoff, report.Complete, report.Interrupted, counts.Examined, counts.Eligible, counts.Retired, counts.Reclaimed, counts.CleanupPending, counts.Refused, counts.Faulted, report.Bytes.LogicalCandidates, report.Bytes.LogicalRetired, report.QueueObservation, report.ScheduleObservation)
+	if report.ReasonCode != "" {
+		fmt.Fprintf(output, " reason_code=%s", report.ReasonCode)
+	}
 	if report.NextAction != "" {
 		fmt.Fprintf(output, " next_action=%s", report.NextAction)
 	}

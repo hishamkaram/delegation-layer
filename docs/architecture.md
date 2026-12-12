@@ -910,8 +910,10 @@ Status timestamps are approximate capture metadata, not another timeout owner.
 
 ## Task history retention
 
-`delegate tasks prune` is the only writer that removes task history; no
-maintenance, upgrade or observation path retires tasks. `internal/retention`
+`delegate tasks prune` is the only transaction that removes task history; no
+maintenance, upgrade or observation path retires tasks. Opt-in automatic
+retention (`scheduler serve --retention-older-than AGE`) runs that same
+transaction in-process, as described below. `internal/retention`
 decides eligibility as a pure function over facts gathered by their owners:
 taskdir supplies closure, publication, session-release, namespace and binding
 facts; the application supplies the private queue snapshot, legacy custody,
@@ -933,10 +935,33 @@ after a restart; each check requires the inode to match on the filesystem
 currently holding `tasks/` or the trash; it holds no brief, workspace path or provider output and is never outcome
 authority. The task directory is then renamed into `.retention/trash/<task_id>`
 on the same filesystem and both parents are barriered. Reclamation runs after
-the batches, outside the bootstrap lease: it removes a trash entry only under its
-per-ID namespace lease, with a valid record whose identity matches the entry.
+the batches, in sorted batches with the same count and time bounds, each under the bootstrap EX:
+it removes a trash entry only under its per-ID namespace lease, with a valid
+record whose identity matches the entry.
 
-Only another `tasks prune --apply` resumes: a record with an intact matching
+Every apply batch, retirement or reclamation, first reads the private
+supervisor transition records under that bootstrap EX through
+`pueue.PrivateRuntimeTransitionPending`: the migration journal, the bootstrap
+record (drain, runtime restart or legacy intent) and the identity publication.
+Their writers hold the same lease, so each batch runs wholly before or after a
+transition. A pending transition stops mutation with `runtime_transition_pending`
+and `rerun_prune`; an unreadable record is `runtime_transition_unobserved`,
+never clear. A root without a bootstrap lock keeps the lease-free manual path,
+where no queue snapshot exists and nothing is eligible.
+
+The scheduler host owns automatic retention when started with an age. Its
+event loop is the only owner of the timer, the running flag, the fault latch
+and the latest report; one worker runs the application's prune callback with
+`--apply` semantics and a required bootstrap lease. The first run starts after
+launch and each next one is due 24 hours after the previous run finishes,
+checked against the wall clock at least hourly. A `stop_and_report` result
+pauses automatic retention until the host restarts; other results run again
+when due. Close cancels and joins the worker before the host releases its
+lease. The host answers an authenticated `retention` query; the report is
+volatile, and `scheduler status` projects it, treating an older host's
+`invalid_control` as `unsupported`.
+
+Only another `tasks prune --apply`, manual or automatic, resumes: a record with an intact matching
 source directory finishes the rename, and a record with a trash entry finishes
 removal. A changed identity, a source and trash entry together, a trash entry
 without a valid record, or an unrecognized entry is preserved and reported.

@@ -78,10 +78,14 @@ const (
 	ReclaimPendingUnrecognized     = "unrecognized_entry"
 )
 
-// ReclaimResult lists reclaimed task IDs and preserved entries.
+// ReclaimResult lists reclaimed task IDs and preserved entries of one bounded
+// pass. Last is the greatest entry name the pass visited; More reports that
+// entries sorting after Last remain unvisited.
 type ReclaimResult struct {
 	Reclaimed []string
 	Pending   []ReclaimPending
+	Last      string
+	More      bool
 }
 
 func (s *Store) retentionPath(parts ...string) string {
@@ -1016,12 +1020,17 @@ func (s *Store) resumeRetirementOwnedContext(ctx context.Context, record *task.T
 }
 
 // ReclaimRetiredTasksContext removes retired directories from retention
-// trash. Each entry is removed only under its per-ID namespace lease, with a
+// trash, visiting at most limit entries whose names sort after after, in name
+// order, and stopping early once budget has elapsed after the first entry. Each entry is removed only under its per-ID namespace lease, with a
 // valid retirement record whose recorded identity matches the entry. Anything
-// else is preserved and reported. It is resumable after any interruption.
-func (s *Store) ReclaimRetiredTasksContext(ctx context.Context) (result ReclaimResult, resultErr error) {
+// else is preserved and reported. Passing the result's Last as after continues
+// the scan; it is resumable after any interruption.
+func (s *Store) ReclaimRetiredTasksContext(ctx context.Context, after string, limit int, budget time.Duration) (result ReclaimResult, resultErr error) {
 	if ctx == nil {
 		return result, task.ErrInvalidPermit
+	}
+	if limit < 1 || budget <= 0 {
+		return result, fmt.Errorf("%w: reclaim limit and budget must be positive", task.ErrInvariantFault)
 	}
 	ancestors, err := s.beginConnectorMutationContext(ctx, false)
 	if err != nil {
@@ -1032,10 +1041,26 @@ func (s *Store) ReclaimRetiredTasksContext(ctx context.Context) (result ReclaimR
 	if err != nil {
 		return result, err
 	}
-	for _, name := range names {
+	start, visited := slices.BinarySearch(names, after)
+	if visited {
+		start++
+	}
+	names = names[start:]
+	if len(names) > limit {
+		names, result.More = names[:limit], true
+	}
+	started := time.Now()
+	for i, name := range names {
 		if err = ctx.Err(); err != nil {
 			return result, err
 		}
+		// The budget is a target: the pass always visits one entry, then
+		// stops at the first boundary past it and resumes after Last.
+		if i > 0 && time.Since(started) >= budget {
+			result.More = true
+			break
+		}
+		result.Last = name
 		reason, reclaimErr := s.reclaimRetiredTaskContext(ctx, name)
 		if reclaimErr != nil {
 			return result, reclaimErr

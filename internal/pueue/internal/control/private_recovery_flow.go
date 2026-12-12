@@ -203,7 +203,7 @@ func recoverUnpreparedPublishedPrivate(ctx context.Context, attempt unpreparedPu
 }
 
 func recoverLegacyPrivateGeneration(ctx context.Context, stateRoot string, saved task.SupervisorRef, options Options) (*Client, error) {
-	if pending, err := privateRecoveryTransitionPending(stateRoot); err != nil {
+	if pending, err := PrivateRuntimeTransitionPending(stateRoot); err != nil {
 		return nil, err
 	} else if pending {
 		return nil, fmt.Errorf("%w: private supervisor transition must be completed before legacy recovery", ErrPrivateSupervisorMigrationRequired)
@@ -246,17 +246,20 @@ func recoverLegacyPrivateGeneration(ctx context.Context, stateRoot string, saved
 	return client, nil
 }
 
-func privateRecoveryTransitionPending(stateRoot string) (bool, error) {
-	migration, err := PrivateSupervisorMigrationPending(stateRoot)
-	if err != nil || migration {
-		return migration, err
+// PrivateRuntimeTransitionPending reports an unfinished private supervisor
+// migration, bootstrap, upgrade drain, runtime restart or identity
+// publication. Every record is read: any read failure is returned and
+// outranks pending, so a pending record never masks an unreadable one. Writers
+// of these records hold the root bootstrap EX, so a caller holding that lease
+// observes a stable answer for the duration of its hold.
+func PrivateRuntimeTransitionPending(stateRoot string) (bool, error) {
+	migration, migrationErr := PrivateSupervisorMigrationPending(stateRoot)
+	bootstrap, bootstrapErr := PrivateBootstrapPending(stateRoot)
+	_, publication, publicationErr := readPrivateIdentityPublication(stateRoot)
+	if err := errors.Join(migrationErr, bootstrapErr, publicationErr); err != nil {
+		return false, err
 	}
-	bootstrap, err := PrivateBootstrapPending(stateRoot)
-	if err != nil || bootstrap {
-		return bootstrap, err
-	}
-	_, publication, err := readPrivateIdentityPublication(stateRoot)
-	return publication, err
+	return migration || bootstrap || publication, nil
 }
 
 // RecoverSaved binds a legacy supervisor and, when its endpoint is absent,

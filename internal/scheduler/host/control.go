@@ -37,7 +37,8 @@ type wireHealthResponse struct {
 
 type controlResponse struct {
 	wireResponse
-	health *InstallationHealth
+	health    *InstallationHealth
+	retention *RetentionStatus
 }
 
 type controlRequest struct {
@@ -77,8 +78,15 @@ func serveConnection(ctx context.Context, conn *net.UnixConn, epoch epochRecord,
 	}
 	select {
 	case response := <-reply:
-		if request.Action == "health" {
+		switch request.Action {
+		case "health":
 			return writeFrame(conn, wireHealthResponse{Status: response.Status, Accepted: response.Accepted, Code: response.Code, Health: response.health})
+		case "retention":
+			retention := wireRetentionResponse{Status: response.Status, Accepted: response.Accepted, Code: response.Code}
+			if response.retention != nil {
+				retention.Retention = retentionWire(*response.retention)
+			}
+			return writeFrame(conn, retention)
 		}
 		return writeFrame(conn, response.wireResponse)
 	case <-ctx.Done():
@@ -97,7 +105,7 @@ func contact(ctx context.Context, query Query, epoch epochRecord, action string)
 	return response, err
 }
 
-func exchange[T wireResponse | wireHealthResponse](ctx context.Context, query Query, epoch epochRecord, action string) (response T, resultErr error) {
+func exchange[T wireResponse | wireHealthResponse | wireRetentionResponse](ctx context.Context, query Query, epoch epochRecord, action string) (response T, resultErr error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", epoch.Endpoint)
 	if err != nil {
 		return response, err

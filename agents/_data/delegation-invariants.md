@@ -127,8 +127,12 @@ Only an authoritative read from that production store may establish absence.
 A write error, cache miss, missing queue row, process exit, or failed secondary
 observation must never be interpreted as absence.
 
-- **Task History Retention**: Only explicit `tasks prune --apply` removes task
-  history, and only for a task whose closure and every dependency fact are
+- **Task History Retention**: Only the `tasks prune --apply` transaction removes
+  task history: run explicitly, or by a scheduler host the user started with
+  `--retention-older-than` (off by default). Each batch holds the root bootstrap
+  EX when the root has one (automatic runs require it) and stops without
+  mutation while a private supervisor transition is pending or unreadable. It
+  removes history only for a task whose closure and every dependency fact are
   positively proven while it holds the task's admission, lifetime and run
   exclusions (after maintenance SH, any session EX and the per-ID namespace
   leases). It first commits the create-once `.retention/ids/<task_id>.json`

@@ -472,6 +472,12 @@ func PrivateSupervisorMigrationPending(stateRoot string) (bool, error) {
 	return control.PrivateSupervisorMigrationPending(stateRoot)
 }
 
+// PrivateRuntimeTransitionPending reports an unfinished private supervisor
+// migration, bootstrap, upgrade drain, runtime restart or identity publication.
+func PrivateRuntimeTransitionPending(stateRoot string) (bool, error) {
+	return control.PrivateRuntimeTransitionPending(stateRoot)
+}
+
 func PrivateSupervisorInitialBootstrapEligible(stateRoot string) (bool, error) {
 	return control.PrivateSupervisorInitialBootstrapEligible(stateRoot)
 }

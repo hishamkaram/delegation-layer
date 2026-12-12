@@ -388,7 +388,7 @@ func PrivateSupervisorPairMissing(binding task.SupervisorRef) (bool, error) {
 // repair may proceed and PublishedPairTransitionPending when a readable
 // transition owns the generation.
 func privatePairReconciliationAllowed(ctx context.Context, root string, published task.SupervisorRef) (PublishedPairReconciliation, error) {
-	pending, err := privateRecoveryTransitionPending(root)
+	pending, err := PrivateRuntimeTransitionPending(root)
 	if err != nil {
 		return 0, privateRecoveryFailure("state_unreadable", err)
 	}

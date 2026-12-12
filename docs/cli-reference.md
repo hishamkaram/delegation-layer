@@ -115,6 +115,8 @@ each definition keeps its own `--cwd`. An intentional explicit `--root` has the
 same startup behavior. Invalid, unreadable, corrupt or incompatible existing
 storage fails explicitly rather than being replaced. If another initializer
 holds the scheduler owner lease, startup reports busy; rerun after it finishes.
+The opt-in `--retention-older-than AGE` flag also runs
+[automatic retention](#automatic-retention) while the host serves.
 
 That host manages every schedule in the root and restarts its scheduler child
 after unexpected exits using bounded backoff. If the host or pane ends, or the
@@ -368,7 +370,21 @@ retire. With `--apply`, each batch of at most 32 tasks (about 2 seconds, a
 target rather than a guarantee) holds the root bootstrap lease, takes a fresh
 queue snapshot and re-proves every task under its own exclusions before
 retiring it. Admissions and the scheduler proceed between batches. After the
-last batch, retired directories are removed outside the bootstrap lease.
+last batch, retired directories are removed in batches with the same count and
+time bounds, each under the bootstrap lease.
+
+At the start of every retirement and removal batch, while it holds the
+bootstrap lease, `--apply` reads the root's private supervisor transition
+records: an unfinished supervisor migration, bootstrap, prepared or
+interrupted upgrade, runtime restart or identity publication. When one is
+pending, the batch changes nothing and the command stops with
+`reason_code: runtime_transition_pending`, `next_action: rerun_prune` and exit
+`3`; rerun after the transition finishes. Work completed by earlier batches
+remains. When those records cannot be read, the command stops with
+`control_fact.reason_code: runtime_transition_unobserved` and
+`next_action: stop_and_report`, exit `1`. A root without a bootstrap lock file
+is pruned without this lease and check; its queue is then unobserved, so no
+task is eligible.
 
 Only local tasks whose every fact is positively proven are eligible: canonical
 native closure with a committed or rejected outcome or with no seal and no
@@ -438,18 +454,20 @@ The JSON response has `command: "tasks"` and a `prune` object:
 | `bytes` | `logical_candidates` (preview) and `logical_retired` (apply). |
 | `queue_observation`, `schedule_observation` | `observed`, `absent` (schedule only) or `unavailable`. |
 | `complete`, `interrupted`, `next_action` | Whether every task was examined, and what to do next. |
+| `reason_code` | Why mutation stopped before completion without an interruption or fault: `runtime_transition_pending`, or `bootstrap_lock_unavailable` (automatic retention only). Omitted otherwise. |
 | `faults`, `faults_truncated` | Up to 20 `task_id`/`reason_code` entries. |
 | `cleanup_pending_reasons` | Count of retired entries still awaiting removal, by reason. |
 
 Without `--json`, the command prints one `prune mode=… cutoff=… complete=…
 interrupted=… examined=…` summary line with every count, the byte totals, `queue=`,
-`schedule=` and any `next_action=`, then one `refused reason=… count=…` line per
+`schedule=` and any `reason_code=` and `next_action=`, then one `refused reason=… count=…` line per
 reason and one `fault task_id=… reason_code=…` line per listed fault.
 
 Byte totals are logical file sizes, not the space the filesystem frees.
 `cleanup_pending` counts retired directories not yet removed, including those
-left by an interrupted or stopped `--apply`. Reason `busy` is
-removed by a later `--apply`. `retirement_record_missing`,
+left by an interrupted or stopped `--apply`. Reason `busy`, which also covers
+entries left when another owner held the maintenance or task-namespace lease
+during removal, is removed by a later `--apply`. `retirement_record_missing`,
 `retirement_record_unreadable`, `identity_mismatch` and `unrecognized_entry`
 entries are preserved for inspection and also reported as faults.
 
@@ -458,7 +476,49 @@ entries are preserved for inspection and also reported as faults.
 | `0` | Every task was examined. Refusals are data, not errors. |
 | `1` | A task's evidence could not be assessed (`evidence_fault`, `durability_uncertain`, `size_unreadable`), a retirement conflicts (`retirement_conflict` or a preserved cleanup entry), or the command failed. `control_fact` names the first fault; follow `next_action`. Nothing else changed for a faulted task. |
 | `2` | Invalid request. |
-| `3` | Interrupted (Ctrl-C, `SIGTERM` or `SIGHUP`) before every task was examined: `interrupted: true`, `next_action: rerun_prune`. Completed retirements remain; rerun the same command to resume. |
+| `3` | Stopped before every task was examined, with `next_action: rerun_prune`: interrupted (Ctrl-C, `SIGTERM` or `SIGHUP`, `interrupted: true`), or a supervisor transition is pending (`reason_code: runtime_transition_pending`). Completed retirements remain; rerun the same command to resume. |
+
+### Automatic retention
+
+Retention is off by default. A user who wants it runs the scheduler host with
+an age:
+
+```sh
+delegate scheduler serve --retention-older-than 30d
+```
+
+`AGE` has the same syntax as `tasks prune --older-than`. Only `scheduler serve`
+accepts the flag; `scheduler run`, status and stop refuse it. While that host
+runs, it performs the same transaction as `tasks prune --older-than AGE
+--apply` in its own process: first right after the host starts, then 24 hours
+after each run finishes. The host checks the wall clock at least hourly, so a
+machine that slept runs once when it wakes, never a backlog. Runs never
+overlap, and stopping the host cancels and joins a running pass before it
+exits. No host, no automatic retention: nothing runs while the host is stopped.
+Automatic runs require the bootstrap lease and skip with
+`bootstrap_lock_unavailable` on a root without one. The same refusals, one-way
+activation and transition check apply; the first run that retires a task
+activates `task-retention-v1`.
+
+Each run writes one stderr line, `delegate: task retention outcome=…
+retired=… reclaimed=… refused=… cleanup_pending=… faulted=…`, with any
+`reason_code=` and `next_action=`. `scheduler status` reports a `retention`
+object:
+
+| Field | Meaning |
+| --- | --- |
+| `state` | `disabled`, `idle`, `running`, `paused`, `unsupported` (a host without this report) or `unknown` (with `reason`: `retention_unobserved` or `retention_report_invalid`). |
+| `older_than`, `next_due_at` | The configured age and, when idle, the next run's earliest UTC time. |
+| `last_run` | `started_at`, `finished_at`, `cutoff`, `outcome`, `reason_code`, `next_action`, `counts` and `refusals` of the latest run, or absent before the first one finishes. |
+
+`outcome` is `completed`; `skipped` for a pending transition, a missing
+bootstrap lease or another owner's retryable refusal such as
+`maintenance_busy`; `interrupted`; or `fault`. A fault (`next_action:
+stop_and_report`) pauses automatic retention until the host restarts; inspect
+it with a manual preview. Other outcomes run again at the next due time. The
+report lives in the host's memory only: after a host restart `last_run` is
+absent until the next run finishes. Human status prints one `retention state=…`
+line.
 
 ## Supervisor recovery
 

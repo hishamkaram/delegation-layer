@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,12 @@ import (
 )
 
 const retirementConversation = "retention-chain"
+
+// reclaimTestLimit covers every entry a single-task test creates in one pass.
+const (
+	reclaimTestLimit  = 32
+	reclaimTestBudget = time.Minute
+)
 
 // retirementGuard supplies external facts. The zero value reports every
 // external fact as positively clear.
@@ -186,7 +193,7 @@ func TestRetirementAcceptsEveryProvenClass(t *testing.T) {
 			if (record.SessionReleaseSHA256 != "") != tc.session {
 				t.Fatalf("session release attestation = %q, want present=%t", record.SessionReleaseSHA256, tc.session)
 			}
-			reclaimed, err := s.ReclaimRetiredTasksContext(t.Context())
+			reclaimed, err := s.ReclaimRetiredTasksContext(t.Context(), "", reclaimTestLimit, reclaimTestBudget)
 			must(t, err)
 			if !reflect.DeepEqual(reclaimed.Reclaimed, []string{td.TaskID}) || len(reclaimed.Pending) != 0 {
 				t.Fatalf("reclaim = %+v", reclaimed)
@@ -446,6 +453,75 @@ func TestRetirementFaultsResumeThroughTheProductionStore(t *testing.T) {
 	}
 }
 
+func TestRetirementReclaimVisitsEachEntryOnceAcrossBoundedPasses(t *testing.T) {
+	s := retentionStore(t)
+	var retired []string
+	for range 3 {
+		td := preparedTask(t, s)
+		publishedRetirementTask(t, td)
+		_, err := s.RetireTaskContext(t.Context(), td.TaskID, futureCutoff(), &retirementGuard{})
+		must(t, err)
+		retired = append(retired, td.TaskID)
+	}
+	unrecorded := preparedTask(t, s)
+	publishedRetirementTask(t, unrecorded)
+	must(t, os.Rename(filepath.Join(s.Root, "tasks", unrecorded.TaskID), trashPath(s, unrecorded.TaskID)))
+	all := append(slices.Clone(retired), unrecorded.TaskID)
+	slices.Sort(all)
+
+	if _, err := s.ReclaimRetiredTasksContext(t.Context(), "", 0, reclaimTestBudget); !errors.Is(err, task.ErrInvariantFault) {
+		t.Fatalf("zero limit = %v, want %v", err, task.ErrInvariantFault)
+	}
+	if _, err := s.ReclaimRetiredTasksContext(t.Context(), "", reclaimTestLimit, 0); !errors.Is(err, task.ErrInvariantFault) {
+		t.Fatalf("zero budget = %v, want %v", err, task.ErrInvariantFault)
+	}
+	// An elapsed budget still visits one entry, then yields the rest.
+	first, err := s.ReclaimRetiredTasksContext(t.Context(), "", reclaimTestLimit, time.Nanosecond)
+	must(t, err)
+	if !first.More || first.Last != all[0] || len(first.Reclaimed)+len(first.Pending) != 1 {
+		t.Fatalf("budget-bounded pass = %+v, want only %s", first, all[0])
+	}
+	visitedFirst := append(slices.Clone(first.Reclaimed), pendingNames(first.Pending)...)
+	visited := visitedFirst
+	reclaimed := slices.Clone(first.Reclaimed)
+	pending := slices.Clone(first.Pending)
+	after := first.Last
+	for pass := 0; ; pass++ {
+		result, err := s.ReclaimRetiredTasksContext(t.Context(), after, 2, reclaimTestBudget)
+		must(t, err)
+		visited = append(visited, append(slices.Clone(result.Reclaimed), pendingNames(result.Pending)...)...)
+		reclaimed = append(reclaimed, result.Reclaimed...)
+		pending = append(pending, result.Pending...)
+		if want := pass == 0; result.More != want {
+			t.Fatalf("pass %d More = %t, want %t", pass, result.More, want)
+		}
+		if !result.More {
+			break
+		}
+		after = result.Last
+	}
+	slices.Sort(visited)
+	slices.Sort(reclaimed)
+	slices.Sort(retired)
+	if !reflect.DeepEqual(visited, all) || !reflect.DeepEqual(reclaimed, retired) {
+		t.Fatalf("visited %v reclaimed %v, want visited %v reclaimed %v", visited, reclaimed, all, retired)
+	}
+	if want := []ReclaimPending{{Name: unrecorded.TaskID, Reason: ReclaimPendingRecordMissing}}; !reflect.DeepEqual(pending, want) {
+		t.Fatalf("pending = %+v, want %+v", pending, want)
+	}
+	for _, id := range retired {
+		testAbsent(t, trashPath(s, id))
+	}
+}
+
+func pendingNames(pending []ReclaimPending) []string {
+	names := make([]string, 0, len(pending))
+	for _, entry := range pending {
+		names = append(names, entry.Name)
+	}
+	return names
+}
+
 func TestRetirementReclaimResumesAfterPartialRemoval(t *testing.T) {
 	s := retentionStore(t)
 	td := preparedTask(t, s)
@@ -454,7 +530,7 @@ func TestRetirementReclaimResumesAfterPartialRemoval(t *testing.T) {
 	must(t, err)
 	injected := errors.New("injected reclaim fault")
 	s.SetFaultInjector(&retirementFault{reclaimErr: injected})
-	_, err = s.ReclaimRetiredTasksContext(t.Context())
+	_, err = s.ReclaimRetiredTasksContext(t.Context(), "", reclaimTestLimit, reclaimTestBudget)
 	s.SetFaultInjector(nil)
 	if !errors.Is(err, injected) {
 		t.Fatalf("faulted reclaim = %v", err)
@@ -462,7 +538,7 @@ func TestRetirementReclaimResumesAfterPartialRemoval(t *testing.T) {
 	// A partial removal leaves the same directory inode behind.
 	must(t, os.RemoveAll(filepath.Join(trashPath(s, td.TaskID), "raw")))
 	reopened := reopenRetentionStore(t, s)
-	result, err := reopened.ReclaimRetiredTasksContext(t.Context())
+	result, err := reopened.ReclaimRetiredTasksContext(t.Context(), "", reclaimTestLimit, reclaimTestBudget)
 	must(t, err)
 	if !reflect.DeepEqual(result.Reclaimed, []string{td.TaskID}) {
 		t.Fatalf("resumed reclaim = %+v", result)
@@ -510,7 +586,7 @@ func TestRetirementNeverDeletesARecreatedDirectory(t *testing.T) {
 		trashed := trashPath(s, td.TaskID)
 		must(t, os.Rename(trashed, filepath.Join(t.TempDir(), "original")))
 		must(t, os.Mkdir(trashed, 0o700))
-		result, err := s.ReclaimRetiredTasksContext(t.Context())
+		result, err := s.ReclaimRetiredTasksContext(t.Context(), "", reclaimTestLimit, reclaimTestBudget)
 		must(t, err)
 		want := []ReclaimPending{{Name: td.TaskID, Reason: ReclaimPendingIdentityMismatch}}
 		if len(result.Reclaimed) != 0 || !reflect.DeepEqual(result.Pending, want) {
@@ -530,7 +606,7 @@ func TestRetirementNeverDeletesARecreatedDirectory(t *testing.T) {
 		if _, err := s.RetireTaskContext(t.Context(), td.TaskID, futureCutoff(), &retirementGuard{}); !errors.Is(err, ErrTaskRetirementConflict) {
 			t.Fatalf("trash without record = %v, want %v", err, ErrTaskRetirementConflict)
 		}
-		result, err := s.ReclaimRetiredTasksContext(t.Context())
+		result, err := s.ReclaimRetiredTasksContext(t.Context(), "", reclaimTestLimit, reclaimTestBudget)
 		must(t, err)
 		want := []ReclaimPending{{Name: td.TaskID, Reason: ReclaimPendingRecordMissing}}
 		if !reflect.DeepEqual(result.Pending, want) {

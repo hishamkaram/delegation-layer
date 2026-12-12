@@ -75,3 +75,31 @@ func awaitIdentityAbsent(ctx context.Context, value Identity) error {
 	}
 	return lifetime.WaitProcessAbsent(ctx, ref)
 }
+
+// ObserveRetention reads the live host's volatile retention report. A host
+// that predates the query reports RetentionUnsupported, never disabled.
+func ObserveRetention(ctx context.Context, query Query) (RetentionStatus, error) {
+	if ctx == nil || query.Store == nil {
+		return RetentionStatus{}, errors.New("scheduler host retention observation requires an existing passive reader and context")
+	}
+	epoch, present, err := readLatest(ctx, query.Store, query.Store.RootID())
+	if err != nil || !present || epoch.Kind == foregroundController {
+		return RetentionStatus{}, errors.Join(ErrPending, err)
+	}
+	response, err := exchange[wireRetentionResponse](ctx, query, epoch, "retention")
+	if err == nil {
+		err = validateResponse(response.Status, epoch)
+	}
+	if err != nil {
+		return RetentionStatus{}, err
+	}
+	switch {
+	case response.Code == "invalid_control":
+		return RetentionStatus{State: RetentionUnsupported}, nil
+	case response.Code != "":
+		return RetentionStatus{}, responseError(response.Code)
+	case response.Retention == nil:
+		return RetentionStatus{}, ErrRetentionInvalid
+	}
+	return response.Retention.value()
+}
