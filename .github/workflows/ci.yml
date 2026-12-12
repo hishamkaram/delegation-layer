@@ -480,6 +480,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Spotlight indexing on the hosted runner (mds_stores, mdworker_shared)
+      # saturated host CPU during the 200-task capacity scenario, so default
+      # CPU admission correctly refused dispatch past its single retry. Turn
+      # the runner's indexing off so the scenario measures Delegate's load,
+      # not the runner's. Product admission and the retry rule are unchanged.
+      - name: Disable Spotlight indexing
+        run: |
+          sudo mdutil -a -i off
+          mdutil -a -s
+
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
