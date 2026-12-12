@@ -93,6 +93,7 @@ type Response struct {
 	Continuation      *ContinuationResponse      `json:"continuation,omitempty"`
 	Failure           *DispatchFailureResponse   `json:"failure,omitempty"`
 	ResourceAdmission *ResourceAdmissionResponse `json:"resource_admission,omitempty"`
+	RuntimeSession    *RuntimeSessionResponse    `json:"runtime_session,omitempty"`
 	Diagnostics       []task.OutputDiagnostic    `json:"diagnostics,omitempty"`
 	Recheck           *RecheckResponse           `json:"recheck,omitempty"`
 	Error             string                     `json:"error,omitempty"`

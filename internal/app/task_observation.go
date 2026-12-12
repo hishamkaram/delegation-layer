@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/macsession"
+
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 
@@ -126,7 +128,7 @@ func collectContext(ctx context.Context, a Arguments, deps storeDependencies) (r
 	applyTaskObservation(&response, observed.Observation, root)
 	response.Raw = observed.Raw
 	if observed.Completion != nil {
-		return completedCollectionResponse(response, observed.Completion, root, err)
+		return completedCollectionResponse(response, observed.Completion, root, err, recordedProviderSessionStatus(ctx, td, observed.Completion.Outcome))
 	}
 	if err != nil {
 		return failed(response, err, 1)
@@ -176,7 +178,7 @@ func (deps storeDependencies) collectionOptions(watch time.Duration) tasklifecyc
 	}
 }
 
-func completedCollectionResponse(response Response, completion *tasklifecycle.CollectionCompletion, root string, finalErr error) commandResult {
+func completedCollectionResponse(response Response, completion *tasklifecycle.CollectionCompletion, root string, finalErr error, providerSession macsession.Status) commandResult {
 	result := collectionResult(response, completion.Outcome, completion.CollectionError)
 	applyContinuationOffer(&result.response, root, completion.Continuation)
 	if completion.ReleaseError != nil {
@@ -185,7 +187,7 @@ func completedCollectionResponse(response Response, completion *tasklifecycle.Co
 		result.response.setError(finalErr)
 	}
 	if completion.CollectionError == nil && completion.ReleaseError == nil {
-		applyRejectedRecovery(&result.response, completion.RecoveryAvailable)
+		applyRejectedRecovery(&result.response, completion.RecoveryAvailable, providerSession)
 	}
 	return result
 }

@@ -6,8 +6,13 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/inspection"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/guisession"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
 )
+
+// GUISessionUnresolvedReason marks a relayed macOS GUI session birth whose
+// helper may have run owner work without a classified result.
+const GUISessionUnresolvedReason = "gui_session_establishment_unresolved"
 
 // FailureReason preserves validated queue classification while retaining
 // independently observed pending or observation failures.
@@ -29,7 +34,7 @@ func FailureReason(err error) string {
 			return recovery.ReasonCode
 		}
 	}
-	if reason := runtimeRestartFailureReason(err); reason != "" {
+	if reason := ownerReportedFailureReason(err); reason != "" {
 		return reason
 	}
 	switch {
@@ -43,6 +48,29 @@ func FailureReason(err error) string {
 	default:
 		return ""
 	}
+}
+
+// ownerReportedFailureReason keeps reasons decided by another process: a
+// runtime restart owner or a GUI session helper.
+func ownerReportedFailureReason(err error) string {
+	if reason := runtimeRestartFailureReason(err); reason != "" {
+		return reason
+	}
+	return guiSessionFailureReason(err)
+}
+
+// guiSessionFailureReason classifies a relayed GUI session birth: the helper's
+// own closed classification when it reported one, otherwise unresolved. It
+// precedes the deadline classification because the relay's deadline is its cause.
+func guiSessionFailureReason(err error) string {
+	var failed *guisession.EstablishmentFailedError
+	if errors.As(err, &failed) && failed.Reason != "" && failed.Reason.Validate() == nil {
+		return string(failed.Reason)
+	}
+	if errors.Is(err, guisession.ErrUnresolved) {
+		return GUISessionUnresolvedReason
+	}
+	return ""
 }
 
 // Runtime owners may supply only their closed, path-free diagnostic subset.

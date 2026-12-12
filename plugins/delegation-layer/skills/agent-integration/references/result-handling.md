@@ -220,6 +220,11 @@ task ID; observation never launches or retries provider work.
    `failure.code: provider_output_rejected` and
    `failure.next_action: run_native_provider_login`. Report that guidance for
    the user to perform native Claude login in the intended execution context.
+   On macOS, `failure.next_action: restart_runtime_in_gui_session` with
+   `reason_code: runtime_session_not_gui` replaces it when the task ran outside
+   the user's GUI login session; report that the runtime must be restarted in
+   that session, as in [macOS login session](https://github.com/hishamkaram/delegation-layer/blob/main/docs/cli-reference.md#macos-login-session),
+   rather than logging in again.
    Never log in, inject credentials, retry or continue automatically. Existing
    operational errors, cancellation and idle-continuation decisions retain
    precedence. Unknown or unstructured failures remain generic.

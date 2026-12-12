@@ -60,6 +60,9 @@ func RunRunner(args []string, stdout, stderr io.Writer, deps Dependencies) int {
 	if code, handled := runLifetimeLaunchGateMode(args, stderr); handled {
 		return code
 	}
+	if code, handled := runGUISessionHelperMode(args, deps); handled {
+		return code
+	}
 	parsed, err := parseRunnerArguments(args)
 	if err != nil {
 		return writeCLIError(stderr, err, 2)
@@ -306,6 +309,7 @@ func runProvider(response Response, store *taskdir.Store, td *taskdir.TaskDir, r
 	if err != nil {
 		return failed(response, err, 1)
 	}
+	recordProviderSession(td, permit)
 	protocol, interaction, err := profile.OpenProtocol(continuationExpectation(req), func(identity task.SessionIdentity) error { return td.RecordProviderIdentity(identity) })
 	if err != nil {
 		return failed(response, errors.Join(err, permit.Release()), 1)

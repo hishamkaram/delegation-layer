@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
+	"github.com/hishamkaram/delegation-layer/internal/macsession"
 
 	"golang.org/x/sys/unix"
 )
@@ -56,9 +57,13 @@ func startDaemonWithAuthorization(ctx context.Context, operationRoot, executable
 	if err = configurePrivateDaemonCommand(cmd); err != nil {
 		return privateDaemonStart{}, fmt.Errorf("%w: prepare private pueued launch: %w", ErrBinding, err)
 	}
+	session, sampled := sampleStarterSession()
 	started, guardErr := guardedDaemonStart(ctx, operationRoot, configPath, cmd, options.DaemonStartGuard, options.ReportDiagnostic)
 	if started.done == nil {
 		return started, guardErr
+	}
+	if sampled {
+		publishStartedRuntimeSession(ctx, operationRoot, started, session, options.ReportDiagnostic)
 	}
 	if owner, ok := options.DaemonWaitOwner.(DaemonWaitBirthOwner); ok {
 		return started, errors.Join(guardErr, owner.RegisterDaemonWaitBirth(operationRoot, cmd.Process.Pid, started.done, started.birth))
@@ -67,6 +72,26 @@ func startDaemonWithAuthorization(ctx context.Context, operationRoot, executable
 		return started, errors.Join(guardErr, options.DaemonWaitOwner.RegisterDaemonWait(operationRoot, cmd.Process.Pid, started.done))
 	}
 	return started, guardErr
+}
+
+// publishStartedRuntimeSession records the starter's session for the exact
+// child once its before-reap birth is known. The record is advisory: a missing
+// birth or write fault is reported and never alters Start or the sole Wait.
+func publishStartedRuntimeSession(ctx context.Context, operationRoot string, started privateDaemonStart, session macsession.Observation, report func(error)) {
+	select {
+	case <-started.birthReady:
+	case <-ctx.Done():
+		reportDiagnostic(report, fmt.Errorf("private runtime session not recorded: %w", ctx.Err()))
+		return
+	}
+	birth, ready, err := started.birth()
+	if err != nil || !ready {
+		reportDiagnostic(report, errors.Join(errors.New("private runtime session not recorded: daemon birth unavailable"), err))
+		return
+	}
+	if err = recordPrivateRuntimeSession(operationRoot, birth.PID(), session); err != nil {
+		reportDiagnostic(report, fmt.Errorf("private runtime session not recorded: %w", err))
+	}
 }
 
 type privateDaemonStart struct {
