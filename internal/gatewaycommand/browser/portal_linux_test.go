@@ -92,12 +92,18 @@ func newPrivatePortalFixture(t *testing.T, mode string) *privatePortalFixture {
 	return f
 }
 
+// waitPrivateBus waits until the bus accepts a connection. The socket file
+// alone is not readiness: bind creates it before the daemon calls listen, and
+// a connect in that window is refused.
 func waitPrivateBus(t *testing.T, f *privatePortalFixture) {
 	t.Helper()
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if info, err := os.Stat(f.address); err == nil && info.Mode()&os.ModeSocket != 0 {
+		if connection, err := (&net.Dialer{}).DialContext(f.ctx, "unix", f.address); err == nil {
+			if err = connection.Close(); err != nil {
+				t.Fatalf("private bus readiness probe close: %v", err)
+			}
 			return
 		}
 		select {

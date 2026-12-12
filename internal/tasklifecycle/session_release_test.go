@@ -304,6 +304,40 @@ func TestContinuationSessionReleaseRetriesOnlyTransientRunLockContention(t *test
 	}
 }
 
+// A concurrent continuation briefly holds the predecessor run lock while it
+// validates its session release proof. The released-lease probe must retry
+// that contention instead of reporting the runner active (CI flake on
+// TestGuardedContinuationLostResponseAndConcurrentReplayKeepOneSuccessor).
+func TestRunnerLeaseReleaseRetriesTransientRunLockContention(t *testing.T) {
+	store, td, _, _ := terminalContinuationSession(t)
+	fault := &releaseLockFault{runFailures: []error{unix.EWOULDBLOCK}}
+	store.SetFaultInjector(fault)
+	err := requireRunnerLeaseRelease(t.Context(), td)
+	store.SetFaultInjector(nil)
+	if err != nil {
+		t.Fatalf("one-shot run-lock contention refused a released lease: %v (%q)", err, ContinuationReason(err))
+	}
+	if fault.runCalls < 2 {
+		t.Fatal("one-shot run-lock contention was not retried")
+	}
+}
+
+func TestRunnerLeaseReleaseReportsPersistentContentionAsBusy(t *testing.T) {
+	store, td, _, _ := terminalContinuationSession(t)
+	failures := make([]error, 1000)
+	for index := range failures {
+		failures[index] = unix.EWOULDBLOCK
+	}
+	store.SetFaultInjector(&releaseLockFault{runFailures: failures})
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	err := requireRunnerLeaseRelease(ctx, td)
+	store.SetFaultInjector(nil)
+	if ContinuationReason(err) != ContinuationPredecessorRunnerLeaseBusy || !errors.Is(err, task.ErrSessionBusy) {
+		t.Fatalf("persistent run-lock ownership was not reported busy: %v (%q)", err, ContinuationReason(err))
+	}
+}
+
 func assertSessionReleaseIdempotent(t *testing.T, store *taskdir.Store, td *taskdir.TaskDir, request *task.TaskRecord, outcome *task.OutcomeRecord) {
 	t.Helper()
 	directory := task.ComputeSHA256([]byte(request.Provider + ":" + request.PriorSession.ConversationID))
