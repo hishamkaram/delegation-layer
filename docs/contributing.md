@@ -118,26 +118,25 @@ platform-specific source and behavior. It omits only the shared static checks
 already run on Linux. Do not dispatch a second full workflow merely to certify
 the first.
 
-Linux checks and native acceptance run as independent jobs from the same
-checkout revision. Each installs its own prerequisites and builds its own
-fixtures. macOS runs platform checks followed by native acceptance in one job,
-preserving their same-VM order and local build cache. Acceptance scenarios stay
-serial on both hosts, including consecutive upgrade and scheduler recovery.
+On each host, checks and native acceptance run as independent jobs from the
+same checkout revision. Each installs its own prerequisites and builds its own
+fixtures. Acceptance scenarios stay serial within their job, including
+consecutive upgrade and scheduler recovery.
 
 On macOS, `make test-race` tests each Go package once, with
 `./internal/app` in a separate invocation after the other packages. The
 app suite uses a 45-minute aggregate watchdog to give it headroom on variable
 hosted runners. Other packages and Linux use 30 minutes. Per-test deadlines
-and race detection still apply in both invocations. The combined macOS job
-has a 110-minute outer limit.
+and race detection still apply in both invocations. Each macOS job has a
+90-minute outer limit.
 
 Existing required Gate checks fold the selected results: full runs need both
-Linux owners and the combined macOS owner to pass; content-only runs need Linux
-documentation checks and skip Linux acceptance and the macOS job. Invalid
+owners on each host to pass; content-only runs need Linux documentation checks
+and skip Linux acceptance and both macOS jobs. Invalid
 selection, failure, cancellation or an unexpected skip cannot satisfy the gate.
-The small fold jobs use Linux; native macOS proof belongs to its macOS owner.
-Linux parallelism can provide earlier feedback but adds setup and runner costs;
-elapsed time depends on runner allocation and the selected work.
+The small fold jobs use Linux; native macOS proof belongs to its macOS owners.
+Parallel owners give earlier feedback but add setup and runner costs; elapsed
+time depends on runner allocation and the selected work.
 
 A newer push to the same PR cancels its obsolete CI run. Main and manual runs
 have distinct concurrency groups and do not cancel each other. Expensive work

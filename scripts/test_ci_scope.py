@@ -148,39 +148,35 @@ class WorkflowSelectionTests(unittest.TestCase):
         for platform in ("linux", "macos"):
             gate = job_text(self.workflow, f"gate-{platform}")
             header = gate.split("    steps:", 1)[0]
-            dependencies = ("changes, checks-linux, acceptance-linux" if platform == "linux"
-                            else "changes, checks-macos")
+            dependencies = f"changes, checks-{platform}, acceptance-{platform}"
             self.assertIn(f"needs: [{dependencies}]", header)
             self.assertIn("if: ${{ always() }}", header)
             self.assertIn("timeout-minutes: 5", header)
             self.assertNotIn("actions/checkout", gate)
             fold = steps(gate)["Require all selected native checks"]
             bindings = [("SELECTION_RESULT", "changes.result"), ("FULL", "changes.outputs.full"),
-                        ("CHECKS_RESULT", f"checks-{platform}.result")]
-            if platform == "linux":
-                bindings.append(("ACCEPTANCE_RESULT", "acceptance-linux.result"))
-            else:
-                self.assertNotIn("ACCEPTANCE_RESULT", fold)
+                        ("CHECKS_RESULT", f"checks-{platform}.result"),
+                        ("ACCEPTANCE_RESULT", f"acceptance-{platform}.result")]
             for variable, expression in bindings:
                 self.assertIn(f"{variable}: ${{{{ needs.{expression} }}}}", fold)
             script = "\n".join(line[10:] for line in fold.split("run: |\n", 1)[1].splitlines())
             cases = [("success", full, checks, acceptance)
                      for full, checks, acceptance in product(
-                         ("true", "false"), outcomes, outcomes if platform == "linux" else ("",))]
+                         ("true", "false"), outcomes, outcomes)]
             cases.extend((selection, full, "success", "success")
                          for selection, full in product(("failure", "cancelled", "skipped", ""),
                                                        ("true", "false", "", "invalid")))
             cases.extend((("success", "", "success", "success"),
                           ("success", "invalid", "success", "success")))
             for selection, full, checks, acceptance in cases:
-                # Full Linux needs both isolated owners; Mac keeps all native
-                # checks/proofs on one VM. Content-only needs Linux docs alone.
+                # Full runs need both isolated owners on each host. Content-only
+                # needs Linux docs alone and skips both macOS owners.
                 if platform == "linux":
                     selected_pass = ((full == "true" and checks == acceptance == "success") or
                                      (full == "false" and checks == "success" and acceptance == "skipped"))
                 else:
-                    selected_pass = ((full == "true" and checks == "success") or
-                                     (full == "false" and checks == "skipped"))
+                    selected_pass = ((full == "true" and checks == acceptance == "success") or
+                                     (full == "false" and checks == acceptance == "skipped"))
                 expected = selection == "success" and selected_pass
                 with self.subTest(platform=platform, selection=selection, full=full,
                                   checks=checks, acceptance=acceptance):
@@ -191,7 +187,7 @@ class WorkflowSelectionTests(unittest.TestCase):
                         capture_output=True, text=True, check=False, timeout=10)
                     self.assertEqual(result.returncode, 0 if expected else 1, result.stderr)
 
-    def test_native_owners_preserve_linux_independence_and_macos_same_vm_order(self):
+    def test_native_owners_keep_checks_and_acceptance_independent_on_each_host(self):
         acceptance_order = (
             "make acceptance-native-lifetime", "make acceptance-protocol",
             "make acceptance-private-cli", "make acceptance-supervisor-handoff",
@@ -199,15 +195,14 @@ class WorkflowSelectionTests(unittest.TestCase):
             "make acceptance-scheduler-upgrade", "make acceptance-private-cli-default-stop",
             "make acceptance-workspaces", "make acceptance-supervisor",
         )
-        for name in ("checks-linux", "acceptance-linux", "checks-macos"):
+        for name in ("checks-linux", "acceptance-linux", "checks-macos", "acceptance-macos"):
             job = job_text(self.workflow, name)
             header = job.split("    steps:", 1)[0]
             self.assertIn("needs: changes", header)
             self.assertIn("!cancelled()", header)
             self.assertNotIn("always()", header)
             self.assertNotIn("continue-on-error", job)
-        self.assertNotIn("\n  acceptance-macos:", self.workflow)
-        for platform, name in (("linux", "acceptance-linux"), ("macos", "checks-macos")):
+        for platform, name in (("linux", "acceptance-linux"), ("macos", "acceptance-macos")):
             native = job_text(self.workflow, name)
             actual = tuple(line.removeprefix("        run: ") for line in native.splitlines()
                            if line.startswith("        run: make acceptance-"))
@@ -218,15 +213,15 @@ class WorkflowSelectionTests(unittest.TestCase):
             self.assertEqual(native.count("run: make tools"), 1)
             self.assertEqual(native.count("run: ./scripts/install-test-supervisor.sh"), 1)
             self.assertNotIn("download-artifact", native)
-            if platform == "linux":
-                self.assertNotIn("DELEGATE_REPAIR_EDITOR_OWNER", native)
-                self.assertNotIn("run: make acceptance-", job_text(self.workflow, "checks-linux"))
-            else:
-                self.assertIn("name: Checks and acceptance (macOS)", native)
-                self.assertLess(native.index("Build native repair control owner"), native.index("run: make check-platform"))
-                self.assertLess(native.index("run: make check-platform"), native.index("Retain native TUI acceptance evidence"))
-                self.assertLess(native.index("Retain native TUI acceptance evidence"),
-                                native.index("run: make acceptance-native-lifetime"))
+            self.assertNotIn("DELEGATE_REPAIR_EDITOR_OWNER", native)
+            self.assertNotIn("run: make check", native)
+            self.assertNotIn("run: make acceptance-", job_text(self.workflow, f"checks-{platform}"))
+            if platform == "macos":
+                self.assertIn("name: Acceptance (macOS)", native)
+                checks = job_text(self.workflow, "checks-macos")
+                self.assertIn("name: Checks (macOS)", checks)
+                self.assertLess(checks.index("Build native repair control owner"), checks.index("run: make check-platform"))
+                self.assertLess(checks.index("run: make check-platform"), checks.index("Retain native TUI acceptance evidence"))
 
     def test_pr_and_main_share_one_selector_and_ccr_has_no_duplicate_auto_triggers(self):
         selector = job_text(self.workflow, "changes")
