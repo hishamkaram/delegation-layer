@@ -985,6 +985,27 @@ jobs:
           --github-auth environment
           --bootstrap-cpu-guard "${BOOTSTRAP_CPU_GUARD}"
 
+      # A failed bootstrap retains its root (HOME/.dl-i*) on the disposable runner,
+      # and the supervisor's own output is discarded, so copy the root's records,
+      # command captures and live processes while they still exist.
+      - name: Capture the retained bootstrap root
+        if: failure()
+        run: |
+          out="${RUNNER_TEMP}/candidate-install-proof/bootstrap-root"
+          mkdir -p "${out}"
+          ps -axo pid,ppid,stat,etime,pcpu,command > "${out}/processes.txt"
+          for root in "${HOME}"/.dl-i*; do
+            [ -d "${root}" ] || continue
+            dest="${out}/$(basename "${root}")"
+            mkdir -p "${dest}"
+            ls -laR "${root}" > "${dest}/tree.txt"
+            (cd "${root}" && find c h/.config/delegation-layer -type f -size -1024k \
+              | while IFS= read -r file; do
+                  mkdir -p "${dest}/files/$(dirname "${file}")"
+                  cp -p "${file}" "${dest}/files/${file}"
+                done)
+          done
+
       - name: Retain the install proof evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -992,9 +1013,12 @@ jobs:
           name: candidate-install-${{ matrix.os }}-${{ matrix.channel }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/candidate-install-proof/receipt.json
+            ${{ runner.temp }}/candidate-install-proof/bootstrap-root/
           if-no-files-found: warn
           retention-days: 90
           overwrite: false
+          # The retained root and its state directories are dot-named.
+          include-hidden-files: true
 
   ccr:
     name: CCR integration
