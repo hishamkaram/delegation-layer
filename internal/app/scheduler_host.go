@@ -24,7 +24,7 @@ func runSchedulerCommand(ctx context.Context, a Arguments, deps Dependencies, st
 	case "migrate":
 		return runSchedulerMigrate(ctx, a, deps)
 	case "serve":
-		return serveScheduler(ctx, a, deps)
+		return serveScheduler(ctx, a, deps, stderr)
 	case "status", "stop":
 		return controlScheduler(ctx, a, deps)
 	default:
@@ -40,7 +40,7 @@ func schedulerExecutable() (string, error) {
 	return verifiedexec.LocatePath(path)
 }
 
-func serveScheduler(ctx context.Context, a Arguments, deps Dependencies) (result commandResult) {
+func serveScheduler(ctx context.Context, a Arguments, deps Dependencies, stderr io.Writer) (result commandResult) {
 	response := newResponse("scheduler")
 	if err := lifetime.CheckIndependentHost(ctx, deps.Environment); err != nil {
 		code := 1
@@ -84,6 +84,7 @@ func serveScheduler(ctx context.Context, a Arguments, deps Dependencies) (result
 	err = host.Serve(ctx, host.Config{
 		Store: store, Executable: self, RunnerExecutable: runner, Args: args,
 		Environment: deps.Environment, Directory: root,
+		Retention: schedulerRetention(root, a, deps, stderr),
 	})
 	if err == nil {
 		response.Scheduler = &SchedulerResponse{State: "stopped"}
@@ -160,6 +161,22 @@ func controlScheduler(ctx context.Context, a Arguments, deps Dependencies) (resu
 	}
 	observed, err := host.Observe(ctx, query)
 	projection := projectSchedulerStatus(observed)
+	if err == nil && observed.Epoch != "" && observed.State != "no_host_observed" && observed.State != "foreground" {
+		projection.Retention = observeSchedulerRetention(ctx, query)
+	}
 	response.Scheduler = &projection
 	return failed(response, err, schedulerHostResultCode(err))
+}
+
+// observeSchedulerRetention reads the live host's retention report. Failure
+// to read it never changes host status: the report is "unknown", not off.
+func observeSchedulerRetention(ctx context.Context, query host.Query) *host.RetentionStatus {
+	retention, err := host.ObserveRetention(ctx, query)
+	switch {
+	case errors.Is(err, host.ErrRetentionInvalid), errors.Is(err, host.ErrIncompatible), errors.Is(err, host.ErrIdentity):
+		return &host.RetentionStatus{State: host.RetentionUnknown, Reason: "retention_report_invalid"}
+	case err != nil:
+		return &host.RetentionStatus{State: host.RetentionUnknown, Reason: "retention_unobserved"}
+	}
+	return &retention
 }

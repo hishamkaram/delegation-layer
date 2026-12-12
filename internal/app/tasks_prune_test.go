@@ -92,8 +92,9 @@ func (f *pruneFixture) environment(observed *atomic.Int32) pruneEnvironment {
 			}
 			return pruneQueueFromJobs(f.store.RootID, f.jobs), nil
 		},
-		batchTasks:    pruneBatchTasks,
-		batchDuration: pruneBatchDuration,
+		transitionPending: privatePruneTransitionPending,
+		batchTasks:        pruneBatchTasks,
+		batchDuration:     pruneBatchDuration,
 	}
 }
 

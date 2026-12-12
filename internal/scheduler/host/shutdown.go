@@ -49,8 +49,12 @@ func (s *service) awaitStoppedExecution(ctx context.Context) (*scheduler.OwnerLe
 
 func (s *service) replyStopping(request controlRequest) {
 	response := controlResponse{wireResponse: wireResponse{Status: statusWire(s.snapshot())}}
-	if request.request.Action == "health" {
+	switch request.request.Action {
+	case "health":
 		response.health = &InstallationHealth{State: "unknown", Reason: "installation_host_stopping"}
+	case "retention":
+		retention := s.retention.status()
+		response.retention = &retention
 	}
 	if request.request.Action == "stop" {
 		response.Accepted = s.status.StopAccepted

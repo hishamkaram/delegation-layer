@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -80,7 +81,7 @@ func TestSchedulerServeInitializesEmptyStorageBeforeHostOwnership(t *testing.T) 
 		var result commandResult
 		go func() {
 			defer close(done)
-			result = serveScheduler(ctx, Arguments{Root: store.Root}, deps)
+			result = serveScheduler(ctx, Arguments{Root: store.Root}, deps, io.Discard)
 		}()
 		defer func() {
 			cancel()

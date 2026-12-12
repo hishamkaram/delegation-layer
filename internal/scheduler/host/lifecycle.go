@@ -153,6 +153,10 @@ func (s *service) control(ctx context.Context, request controlRequest) (bool, er
 	case "status":
 		request.reply <- controlResponse{wireResponse: wireResponse{Status: statusWire(s.snapshot())}}
 		return false, nil
+	case "retention":
+		retention := s.retention.status()
+		request.reply <- controlResponse{wireResponse: wireResponse{Status: statusWire(s.snapshot())}, retention: &retention}
+		return false, nil
 	case "stop":
 		committed, err := s.fenceStop(ctx)
 		response := wireResponse{Status: statusWire(s.snapshot()), Accepted: committed}
@@ -196,7 +200,9 @@ func (s *service) close(ctx context.Context) (closeErr error) {
 	if s.readiness != nil {
 		s.readiness.Stop()
 	}
+	s.retention.stopScheduling()
 	closeErr = s.joinStoppedChild()
+	s.joinRetention()
 	s.joinInstallationProbe()
 	lease, leaseErr := s.awaitStoppedExecution(ctx)
 	closeErr = errors.Join(closeErr, leaseErr)

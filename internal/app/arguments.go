@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand"
 	"github.com/hishamkaram/delegation-layer/internal/resourceadmission"
+	"github.com/hishamkaram/delegation-layer/internal/retention"
 	schedulercontract "github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -21,18 +22,22 @@ import (
 
 // Arguments contains requested values only. Parsing grants no external authority.
 type Arguments struct {
-	TaskRead                     TaskReadArguments
-	NativeRead                   NativeReadArguments
-	NativeAccess                 NativeAccessArguments
-	Filesystem                   FilesystemArguments
-	Models                       ScopedModelArguments
-	SettlementKind               string
-	SettlementPrepare            bool
-	SettlementConfirm            string
-	TasksAction                  string
-	PruneOlderThan               string
-	PruneApply                   bool
-	pruneAge                     time.Duration
+	TaskRead          TaskReadArguments
+	NativeRead        NativeReadArguments
+	NativeAccess      NativeAccessArguments
+	Filesystem        FilesystemArguments
+	Models            ScopedModelArguments
+	SettlementKind    string
+	SettlementPrepare bool
+	SettlementConfirm string
+	TasksAction       string
+	PruneOlderThan    string
+	PruneApply        bool
+	pruneAge          time.Duration
+	// pruneRequireBootstrap makes an apply that cannot hold the root
+	// bootstrap lease stop instead of using the lock-free fallback. Only
+	// automatic retention sets it.
+	pruneRequireBootstrap        bool
 	Gateway                      gatewaycommand.Arguments
 	Connector                    ConnectorArguments
 	LogStream                    string
@@ -76,33 +81,37 @@ type Arguments struct {
 	SupervisorCompleteUpgrade    string
 	SupervisorRefreshOwner       bool
 	SchedulerAction              string
-	Root                         string
-	PueueConfig                  string
-	Runner                       string
-	TaskID                       string
-	Auto                         bool
-	Provider                     string
-	Brief                        string
-	BriefBytes                   []byte
-	Cwd                          string
-	Config                       task.TaskConfig
-	ReviewTarget                 string
-	ResumeTask                   string
-	JSON                         bool
-	Watch                        time.Duration
-	WaitTaskIDs                  []string
-	WaitAll                      bool
-	Isolation                    string
-	WorkspaceID                  string
-	Base                         string
-	WorkspaceBudget              string
-	WorkspaceAction              string
-	WorkspaceOperationID         string
-	WorkspaceAfter               string
-	WorkspaceLimit               int
-	Discard                      bool
-	ExecArguments                []string
-	workspaceBinding             *task.WorkspaceBinding
+	// SchedulerRetentionOlderThan opts scheduler serve into automatic task
+	// history retention; empty leaves it off.
+	SchedulerRetentionOlderThan string
+	schedulerRetentionAge       time.Duration
+	Root                        string
+	PueueConfig                 string
+	Runner                      string
+	TaskID                      string
+	Auto                        bool
+	Provider                    string
+	Brief                       string
+	BriefBytes                  []byte
+	Cwd                         string
+	Config                      task.TaskConfig
+	ReviewTarget                string
+	ResumeTask                  string
+	JSON                        bool
+	Watch                       time.Duration
+	WaitTaskIDs                 []string
+	WaitAll                     bool
+	Isolation                   string
+	WorkspaceID                 string
+	Base                        string
+	WorkspaceBudget             string
+	WorkspaceAction             string
+	WorkspaceOperationID        string
+	WorkspaceAfter              string
+	WorkspaceLimit              int
+	Discard                     bool
+	ExecArguments               []string
+	workspaceBinding            *task.WorkspaceBinding
 
 	// Checkpoint values are requested only; creation targets reuse Cwd and
 	// WorkspaceID, and status reuses Watch.
@@ -270,9 +279,12 @@ func registerResidentCommandFlags(fs *flag.FlagSet, a *Arguments) bool {
 		}
 		return true
 	case "scheduler":
-		if a.SchedulerAction == "run" {
+		switch a.SchedulerAction {
+		case "run":
 			fs.IntVar(&a.schedulerHostReadFD, "scheduler-host-read-fd", 0, "private host channel")
 			fs.IntVar(&a.schedulerHostWriteFD, "scheduler-host-write-fd", 0, "private resident channel")
+		case "serve":
+			fs.StringVar(&a.SchedulerRetentionOlderThan, "retention-older-than", "", "opt in: retire task history older than AGE (e.g. 30d) every 24h while serving")
 		}
 		return true
 	default:
@@ -327,6 +339,13 @@ func (a *Arguments) validateCommand(positional []string, watch string) error {
 func (a *Arguments) validateSchedulerCommand(positional []string) error {
 	if a.schedulerResident && (a.SchedulerAction != "run" || a.schedulerHostReadFD != 3 || a.schedulerHostWriteFD != 4) {
 		return errors.New("scheduler resident requires its exact inherited host channels")
+	}
+	if a.SchedulerRetentionOlderThan != "" {
+		age, err := retention.ParseAge(a.SchedulerRetentionOlderThan)
+		if err != nil {
+			return fmt.Errorf("--retention-older-than: %w", err)
+		}
+		a.schedulerRetentionAge = age
 	}
 	switch a.SchedulerAction {
 	case "serve", "status", "stop", "run", "migrate":

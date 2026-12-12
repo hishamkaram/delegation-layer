@@ -36,6 +36,7 @@ type service struct {
 	failures     int
 	permanent    bool
 	stopIntent   *stopRecord
+	retention    retentionLoop
 }
 
 func Serve(ctx context.Context, config Config) error {
@@ -45,6 +46,9 @@ func Serve(ctx context.Context, config Config) error {
 func serve(ctx context.Context, config Config, clock clockwork.Clock, stat func(string) (os.FileInfo, error)) (resultErr error) {
 	if ctx == nil || config.Store == nil || !filepath.IsAbs(config.Executable) || !filepath.IsAbs(config.RunnerExecutable) || !filepath.IsAbs(config.Directory) || config.Environment == nil {
 		return fmt.Errorf("scheduler host requires an existing root and explicit executable, selected runner, context, cwd and environment")
+	}
+	if config.Retention.enabled() && config.Retention.OlderThan == "" {
+		return fmt.Errorf("scheduler host retention requires its configured age")
 	}
 	config.Args, config.Environment = slices.Clone(config.Args), slices.Clone(config.Environment)
 	lease, err := acquireServeLease(ctx, config.Store)
@@ -58,7 +62,7 @@ func serve(ctx context.Context, config Config, clock clockwork.Clock, stat func(
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, journal.Close()) }()
-	s := &service{config: config, clock: clock, journal: journal, requests: make(chan controlRequest, 1), serverDone: make(chan error, 1)}
+	s := &service{config: config, clock: clock, journal: journal, requests: make(chan controlRequest, 1), serverDone: make(chan error, 1), retention: retentionLoop{config: config.Retention, clock: clock}}
 	if err = s.prepare(ctx); err != nil {
 		return err
 	}
@@ -99,6 +103,7 @@ func (s *service) prepare(ctx context.Context) (resultErr error) {
 
 func (s *service) run(ctx context.Context) error {
 	s.launch(ctx)
+	s.retention.start(ctx)
 	for {
 		var events <-chan childEvent
 		var waited <-chan error
@@ -126,6 +131,10 @@ func (s *service) run(ctx context.Context) error {
 			s.retry.Stop()
 			s.retry = nil
 			s.launch(ctx)
+		case result := <-s.retention.done:
+			s.retention.finish(result)
+		case <-timerChannel(s.retention.timer):
+			s.retention.tick(ctx)
 		}
 	}
 }

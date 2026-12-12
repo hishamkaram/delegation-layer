@@ -179,7 +179,9 @@ No moving/deleting records, direct process killing, manual Pueue repair,
 executable copying/fingerprinting, invented roots or silent replay is a recovery
 step. `delegate tasks prune` is separate maintenance that only the user chooses
 explicitly; it is never an upgrade, deadline or blocker recovery step, and it
-permanently marks the root against older Delegate versions. A concrete refusal
+permanently marks the root against older Delegate versions. A host the user
+started with `--retention-older-than` skips retention while an upgrade or
+migration is unfinished; do not change that flag as an upgrade step. A concrete refusal
 ends that attempt; bounded read-only diagnosis may continue. Preserve actionable
 evidence rather than retrying uncertain work.
 

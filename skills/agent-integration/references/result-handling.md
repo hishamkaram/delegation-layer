@@ -239,6 +239,12 @@ At admission, `task_pruned` (an explicit retired ID) and `predecessor_pruned`
 (`continue` of a task retired before or during its admission inspection) are
 `correct_request`: choose a new ID or continue a retained task.
 
+A `tasks prune --apply` exit `3` with `reason_code: runtime_transition_pending`
+and `next_action: rerun_prune` means an upgrade, migration or supervisor
+restart is unfinished; earlier batches remain. Report it and rerun the same
+command only after that transition completes. `runtime_transition_unobserved`
+is `stop_and_report`.
+
 Keep collection in the foreground until terminal evidence or a reported
 blocker. Detach only when requested. `collect --watch` defaults to `0s`;
 a positive finite interval bounds observation and never extends the task budget.

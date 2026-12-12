@@ -38,6 +38,8 @@ type Config struct {
 	Args             []string
 	Environment      []string
 	Directory        string
+	// Retention is off unless explicitly configured.
+	Retention RetentionConfig
 }
 
 // Query consumes an already opened passive reader. Neither Observe nor Stop

@@ -33,7 +33,7 @@ The main skill owns [root selection](../SKILL.md#3-prepare-separate-paths-and-a-
 | `devices list/probe/trust` | [Remote destination discovery and trust](#remote-tasks) | List is passive; probe/trust contact the selected destination, without launching a provider |
 | `remote list/reconcile` | [Saved remote task references](#remote-tasks) | List is passive; reconcile recovers existing matching work, with no new admission |
 | `remote usage/retire` | [Retained remote bytes](#remote-tasks) | Usage and preview are passive; only explicit `--apply` retires owned byte families |
-| `tasks prune --older-than AGE [--apply]` | Operator retention of closed local task history; run only when the user explicitly asks, never as recovery. See the [operator reference](https://github.com/hishamkaram/delegation-layer/blob/main/docs/cli-reference.md#task-history-retention) | None; preview is passive and only explicit `--apply` retires tasks |
+| `tasks prune --older-than AGE [--apply]` | Operator retention of closed local task history; run only when the user explicitly asks, never as recovery. Automatic retention is the user's opt-in on `scheduler serve`. See the [operator reference](https://github.com/hishamkaram/delegation-layer/blob/main/docs/cli-reference.md#task-history-retention) | None; preview is passive and only explicit `--apply` retires tasks |
 
 The commands below use the CLI default and omit `--root`. The advanced override
 syntax is `delegate --root ABS COMMAND ...`; use it only for an explicitly
@@ -694,11 +694,19 @@ the same CLI default as ordinary schedule commands; preserve an explicit custom
 or historical root when the schedule is bound to one.
 
 ```text
-delegate scheduler serve
+delegate scheduler serve [--retention-older-than AGE]
 delegate scheduler status
 delegate scheduler stop
 delegate scheduler run [--pueue-config ABS] [--json]
 ```
+
+`--retention-older-than AGE` is the user's opt-in to
+[automatic task history retention](https://github.com/hishamkaram/delegation-layer/blob/main/docs/cli-reference.md#automatic-retention) while that host
+runs; it is off by default and irreversible for retired tasks. Add it to a
+`serve` command the user runs only when the user explicitly asks for automatic
+retention with that age. `scheduler status` reports its `retention` state,
+latest run and next due time; a `paused` state or `fault` outcome is
+`stop_and_report`, while `skipped` and `interrupted` retry on their own.
 
 If installed help offers only `scheduler run`, the user runs
 `delegate scheduler run` in an independent terminal or tmux pane and
