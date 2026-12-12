@@ -468,6 +468,34 @@ class SchedulerAcceptanceTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "scheduled task admission"):
                     case.await_admitted(row)
 
+    def test_published_outcome_proves_admission_after_running_window(self):
+        case, row, _admitted = self.admitted_case()
+        # Shape observed in upgrade-chain-macOS-1 (run 48937997554): a short
+        # task published before the first poll and Status reported admission
+        # as unknown beside its committed outcome.
+        published = {"schema_version": 1, "command": "status", "root_id": ROOT_ID, "task_id": row.task_id,
+                     "admission": "unknown", "liveness": "undetermined", "publication": "committed",
+                     "outcome": {"schema_version": 1, "root_id": ROOT_ID, "task_id": row.task_id,
+                                 "verdict": "committed"}}
+        for publication in ("committed", "rejected"):
+            response = {**published, "publication": publication}
+            with self.subTest(publication=publication), patch.object(case, "command", return_value=response):
+                self.assertIs(case.await_admitted(row), response)
+
+    def test_unpublished_or_foreign_outcome_cannot_satisfy_admission(self):
+        case, row, _admitted = self.admitted_case()
+        case.deadline = time.monotonic()
+        outcome = {"schema_version": 1, "root_id": ROOT_ID, "task_id": row.task_id, "verdict": "committed"}
+        base = {"schema_version": 1, "command": "status", "root_id": ROOT_ID, "task_id": row.task_id,
+                "admission": "unknown", "liveness": "undetermined", "publication": "committed", "outcome": outcome}
+        for name, change in (("pending", {"publication": "pending"}), ("unknown", {"publication": "unknown"}),
+                             ("no outcome", {"outcome": None}),
+                             ("foreign task", {"outcome": {**outcome, "task_id": SECOND_ID}}),
+                             ("foreign root", {"outcome": {**outcome, "root_id": SECOND_ID}})):
+            with (self.subTest(name), patch.object(case, "command", return_value={**base, **change})):
+                with self.assertRaisesRegex(RuntimeError, "scheduled task admission"):
+                    case.await_admitted(row)
+
     def test_admitted_status_with_operational_fault_is_rejected(self):
         case, row, response = self.admitted_case()
         for fault in ({"error": "unreadable task evidence"}, {"failure": {"code": "evidence_fault"}}):

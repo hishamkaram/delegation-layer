@@ -39,6 +39,13 @@ SUCCESSIVE_SECONDS = 300
 EXPECTED_PAYLOAD = b"private supervisor acceptance passed"
 
 
+def published_outcome(response: dict[str, object], row: Occurrence) -> bool:
+    """Report whether Status carries this occurrence's terminal outcome."""
+    outcome = response.get("outcome")
+    return (response.get("publication") in ("committed", "rejected") and isinstance(outcome, dict)
+            and outcome.get("task_id") == row.task_id and outcome.get("root_id") == response.get("root_id"))
+
+
 @dataclass
 class SchedulerCase:
     """The fixture owns hosting and discovered task IDs, never task state."""
@@ -248,7 +255,13 @@ class SchedulerCase:
                 self.require_not_refused(row)
                 return None
             response = self.status(row)
-            return response if response.get("admission") == "admitted" else None
+            # Admission, liveness and publication are independent dimensions:
+            # once a short task publishes, Status may report admission as
+            # unknown. Its terminal outcome proves the task ran, so a poll that
+            # misses the brief running window still observes admission.
+            if response.get("admission") == "admitted" or published_outcome(response, row):
+                return response
+            return None
 
         response = wait_until(ready, timeout=self.remaining(), description="scheduled task admission")
         # Status owns the validated admission verdict for these exact IDs;

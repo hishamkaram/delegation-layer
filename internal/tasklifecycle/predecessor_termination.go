@@ -20,7 +20,7 @@ func PredecessorTerminatedContext(ctx context.Context, root string, td *taskdir.
 		return withContinuationFailure(ContinuationPredecessorObservationFailed, err)
 	}
 	if inspection.Terminal() {
-		if err = requireRunnerLeaseRelease(td); err != nil {
+		if err = requireRunnerLeaseRelease(ctx, td); err != nil {
 			return err
 		}
 		return releaseTerminalPredecessor(ctx, td, req, inspection)
@@ -87,7 +87,7 @@ func releaseHandedOffPredecessor(ctx context.Context, td *taskdir.TaskDir, req *
 			return false, withContinuationFailure(ContinuationPredecessorObservationFailed, interruptionErr)
 		}
 	}
-	if err = requireRunnerLeaseRelease(td); err != nil {
+	if err = requireRunnerLeaseRelease(ctx, td); err != nil {
 		return false, err
 	}
 	if req.PriorSession == nil {
@@ -124,13 +124,25 @@ func closureInterruption(ctx context.Context, td *taskdir.TaskDir) (guardian.Clo
 	return proof, true, nil
 }
 
-func requireRunnerLeaseRelease(td *taskdir.TaskDir) error {
-	released, err := td.RunnerLeaseReleased()
-	if err != nil {
-		return withContinuationFailure(ContinuationPredecessorRunnerLeaseObservationFailed, err)
+// requireRunnerLeaseRelease proves the predecessor's runner released its run
+// lease. The probe cannot tell the runner from a brief holder of the same lock,
+// such as a concurrent continuation validating its session release proof, so
+// it retries within the same bound as session release contention before
+// reporting the lease busy.
+func requireRunnerLeaseRelease(ctx context.Context, td *taskdir.TaskDir) error {
+	acquisition, cancel := context.WithTimeout(ctx, sessionReleaseContentionWait)
+	defer cancel()
+	deadline, _ := acquisition.Deadline()
+	for {
+		released, err := td.RunnerLeaseReleased()
+		if err != nil {
+			return withContinuationFailure(ContinuationPredecessorRunnerLeaseObservationFailed, err)
+		}
+		if released {
+			return nil
+		}
+		if !waitForCollectionContext(acquisition, deadline) {
+			return withContinuationFailure(ContinuationPredecessorRunnerLeaseBusy, task.ErrSessionBusy)
+		}
 	}
-	if !released {
-		return withContinuationFailure(ContinuationPredecessorRunnerLeaseBusy, task.ErrSessionBusy)
-	}
-	return nil
 }

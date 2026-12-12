@@ -77,7 +77,7 @@ func TestContinuationFailureSourceBoundaries(t *testing.T) {
 func TestContinuationFailureDistinguishesLeaseObservationFromBusy(t *testing.T) {
 	// The canonical lease observer rejects a missing handle; it does not prove
 	// contention and must never produce a busy diagnostic for that fault.
-	err := requireRunnerLeaseRelease(nil)
+	err := requireRunnerLeaseRelease(t.Context(), nil)
 	if ContinuationReason(err) != "predecessor_runner_lease_observation_failed" || !errors.Is(err, task.ErrInvalidPermit) || errors.Is(err, task.ErrSessionBusy) {
 		t.Fatalf("invalid lease observation became busy: %v (%q)", err, ContinuationReason(err))
 	}
