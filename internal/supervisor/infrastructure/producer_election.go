@@ -102,7 +102,7 @@ func (a *StartupAttempt) elect(ctx context.Context, request EstablishmentRequest
 	if err = a.checkRoot(ctx); err != nil {
 		return err
 	}
-	reference, _, err := a.journal.stageContext(ctx, request.Context)
+	reference, err := a.electionContext(ctx, request)
 	if err != nil {
 		return err
 	}
@@ -111,6 +111,17 @@ func (a *StartupAttempt) elect(ctx context.Context, request EstablishmentRequest
 		return err
 	}
 	return a.acceptAndStart(ctx, intent, source.starter.environment, native)
+}
+
+// electionContext reuses a covering staging proof from this process; the
+// intent publication still reads back and validates the complete context
+// before any Start. Without that proof it stages the context here.
+func (a *StartupAttempt) electionContext(ctx context.Context, request EstablishmentRequest) (LaunchContextReference, error) {
+	if request.Staged.covers(a.journal.pin, request.Context) {
+		return request.Staged.reference, nil
+	}
+	reference, _, err := a.journal.stageContext(ctx, request.Context)
+	return reference, err
 }
 
 func validateRuntimeRestartProducer(initial InitialOperation, kind producerKind) error {

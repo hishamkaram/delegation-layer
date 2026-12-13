@@ -101,8 +101,22 @@ This document establishes the normative operational invariants for the delegatio
   2. Create unique stage file with `O_CREATE|O_EXCL|O_WRONLY` (mode 0600).
   3. Write data, barrier file content (`f.Sync` on Linux, `F_FULLFSYNC` on Darwin), close writable file descriptor before linking.
   4. Hard-link stage file to final destination name (`Root.Link`).
-  5. Barrier destination directory to ensure directory entry persistence.
-  6. Unlink stage file and barrier directory for cleanup.
+  5. Unlink only this attempt's stage file.
+  6. Barrier the destination directory. Publication succeeds only after this
+     one barrier, which makes both the destination entry and the stage removal
+     durable. A failed unlink still attempts the barrier and is reported; a
+     failed barrier leaves publication uncertain. An `EEXIST` loser removes its
+     own stage and barriers the directory, which also repairs a winner whose
+     publisher stopped before its barrier.
+- **Independent record batches**: records that are each valid alone, such as a
+  task's prepared `brief.md`, `task.json` and `meta.json`, may share steps 4–6.
+  Each record keeps its own file barrier and create-once link. All stages are
+  written and barriered before any link, and one directory barrier after the
+  last link covers every link and stage removal. At the first cancellation or
+  failure, the records before the failing one that were written,
+  file-barriered and linked stay published under that barrier; every later
+  stage is removed. Never batch a record with one whose durability it depends
+  on.
 
 ### Ambiguous create-once writes
 

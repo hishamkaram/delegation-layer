@@ -581,25 +581,33 @@ func publishPrivateRecord(base, destination string, data []byte) (resultErr erro
 		if !errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("%w: publish private record: %w", ErrConfiguration, err)
 		}
+		// Every EEXIST loser removes its own stage and barriers the directory,
+		// which also repairs a winner whose publisher stopped before its
+		// barrier; only then is the winner compared.
+		cleanupErr := commitPrivateStage(base, &stagePath, "losing private record stage")
 		existing, readErr := readRegular(destination, MaxControlBytes)
 		if readErr != nil {
-			return errors.Join(ErrBinding, readErr)
+			return errors.Join(ErrBinding, readErr, cleanupErr)
 		}
 		if !bytes.Equal(existing, data) {
-			return ErrBinding
+			return errors.Join(ErrBinding, cleanupErr)
 		}
-		if removeErr := os.Remove(stagePath); removeErr != nil {
-			return fmt.Errorf("%w: discard private record stage: %w", ErrConfiguration, removeErr)
-		}
-		stagePath = ""
-		return syncPrivateDirectory(base)
+		return cleanupErr
 	}
-	if err = syncPrivateDirectory(base); err != nil {
-		return err
+	return commitPrivateStage(base, &stagePath, "private record stage")
+}
+
+// commitPrivateStage unlinks only this attempt's stage, then one directory
+// barrier makes the stage removal and any linked destination durable together.
+// It completes a linked create-once publication and an EEXIST loser alike. The
+// caller's deferred removal is disarmed first, so the stage is never unlinked
+// twice; the barrier is attempted even when the unlink fails.
+func commitPrivateStage(base string, stagePath *string, stageContext string) error {
+	stage := *stagePath
+	*stagePath = ""
+	var removeErr error
+	if err := os.Remove(stage); err != nil {
+		removeErr = fmt.Errorf("%w: remove %s: %w", ErrConfiguration, stageContext, err)
 	}
-	if err = os.Remove(stagePath); err != nil {
-		return fmt.Errorf("%w: remove private record stage: %w", ErrConfiguration, err)
-	}
-	stagePath = ""
-	return syncPrivateDirectory(base)
+	return errors.Join(syncPrivateDirectory(base), removeErr)
 }

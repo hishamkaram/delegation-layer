@@ -196,7 +196,7 @@ func (td *TaskDir) commitPayloadStage(stage *payloadStage) (error, error) {
 }
 
 func (td *TaskDir) commitPayloadStageContext(ctx context.Context, stage *payloadStage) (error, error) {
-	_, cleanup, err := td.store.commitStage(stage.stage, stage.dest, td.store.faultInjector)
+	_, _, cleanup, err := td.store.commitStage(stage.stage, stage.dest, td.store.faultInjector)
 	if errors.Is(err, os.ErrExist) {
 		cleanup = errors.Join(cleanup, stage.discard())
 		err = nil
@@ -211,7 +211,10 @@ func (td *TaskDir) commitPayloadStageContext(ctx context.Context, stage *payload
 	if digest != stage.descriptor().SHA256 || size != stage.size {
 		return cleanup, task.ErrInvariantFault
 	}
-	return cleanup, td.store.barrierDir(filepath.Dir(stage.dest))
+	// The destination directory is already barriered: by commitStage after a
+	// fresh link, or by the discarded loser's cleanup after EEXIST. A cleanup
+	// failure stops the caller before the outcome is published.
+	return cleanup, nil
 }
 
 func (s *payloadStage) writeFailure() error { s.mu.Lock(); defer s.mu.Unlock(); return s.failure }

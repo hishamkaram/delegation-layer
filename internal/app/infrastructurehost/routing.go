@@ -49,6 +49,7 @@ type infrastructureRoutingSelection struct {
 	initial   infrastructure.InitialOperation
 	context   infrastructure.LaunchContext
 	reference infrastructure.LaunchContextReference
+	staged    infrastructure.StagedLaunchContext
 	owner     infrastructure.StartupReference
 	probeErr  error
 }
@@ -92,10 +93,11 @@ func (r Routing) prepare(ctx context.Context, target *taskdir.Store, selected in
 	if err != nil {
 		return outcome, err
 	}
-	selection.reference, err = infrastructure.StageLaunchContext(ctx, target, selected)
+	selection.staged, err = infrastructure.StageLaunchContextForEstablishment(ctx, target, selected)
 	if err != nil {
 		return outcome, err
 	}
+	selection.reference = selection.staged.Reference()
 	established, err := r.establish(ctx, resources, pin, selection, host)
 	if err != nil {
 		return outcome, err
@@ -169,7 +171,7 @@ func (r Routing) establish(ctx context.Context, resources *infrastructureRouting
 	}
 	var err error
 	resources.attempt, err = r.invocation.source.EstablishOutside(ctx, resources.target, infrastructure.EstablishmentRequest{
-		Context: selection.context, Initial: selection.initial, Deadline: deadline,
+		Context: selection.context, Initial: selection.initial, Deadline: deadline, Staged: selection.staged,
 	}, host)
 	return awaitEstablishedOwner(ctx, resources.attempt, err)
 }

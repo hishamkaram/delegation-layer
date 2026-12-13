@@ -62,7 +62,7 @@ func TestRecordTaskCaptureContextCompletesAcceptedWrite(t *testing.T) {
 	if err := RecordTaskCaptureContext(ctx, store, request); err != nil {
 		t.Fatalf("accepted capture staging interrupted: %v", err)
 	}
-	if !observer.staged || !observer.barrier || !observer.cleaned || !errors.Is(ctx.Err(), context.Canceled) {
+	if !observer.staged || !observer.barrier || !observer.cleaned || !observer.published || !errors.Is(ctx.Err(), context.Canceled) {
 		t.Fatalf("accepted write did not complete after cancellation: %+v, %v", observer, ctx.Err())
 	}
 	store.SetFaultInjector(nil)
@@ -99,10 +99,11 @@ func requireTaskCaptureObligation(t *testing.T, resource *workspace.Resource, re
 
 type captureStageCancellation struct {
 	taskdir.BaseFaultInjector
-	cancel  context.CancelFunc
-	staged  bool
-	barrier bool
-	cleaned bool
+	cancel    context.CancelFunc
+	staged    bool
+	barrier   bool
+	cleaned   bool
+	published bool
 }
 
 func (f *captureStageCancellation) OnStageWrite(path string, data []byte) (int, error) {
@@ -120,9 +121,18 @@ func (f *captureStageCancellation) OnStageBarrier(path string) error {
 	return nil
 }
 
-func (f *captureStageCancellation) OnCleanupDirBarrier(string) error {
+// The accepted write unlinks its stage and then completes the single
+// directory barrier that makes the record and the stage removal durable.
+func (f *captureStageCancellation) OnCleanupUnlink(string) error {
 	if f.staged {
 		f.cleaned = true
+	}
+	return nil
+}
+
+func (f *captureStageCancellation) OnAfterLinkDirBarrier(path string) error {
+	if f.cleaned && strings.HasPrefix(filepath.Base(path), "capture-obligation-") {
+		f.published = true
 	}
 	return nil
 }

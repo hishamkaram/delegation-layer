@@ -239,20 +239,20 @@ func testL07(t *testing.T) {
 }
 
 func testL08(t *testing.T) {
-	for _, fault := range []string{"cleanup", "cleanup-barrier"} {
-		t.Run(fault, func(t *testing.T) {
-			c := newCase(t)
-			c.prepare(t)
-			events := filepath.Join(t.TempDir(), "events")
-			c.run(t, 1, "claim", "-kind", "admission", "-checkpoint", "fail-submit-"+fault, "-events", events, "-fake-sink-event", c.sink)
-			before := snapshot(t, c.path("submit.json"))
-			c.run(t, 10, "claim", "-kind", "admission", "-fake-sink-event", c.sink)
-			c.assertSink(t, "admission_sink", 0)
-			c.run(t, 0, "scavenge")
-			assertSnapshot(t, c.path("submit.json"), before)
-			assertEventOrder(t, events, "barrier-complete:submit.json", "cleanup:submit.json")
-		})
-	}
+	// A failed stage unlink still runs the single publication barrier, which
+	// makes submit.json durable, and still denies the guarded handoff. The
+	// success path has no separate cleanup barrier; an EEXIST loser's cleanup
+	// barrier is TestOrderedPersistenceFaults/collision-cleanup-barrier.
+	c := newCase(t)
+	c.prepare(t)
+	events := filepath.Join(t.TempDir(), "events")
+	c.run(t, 1, "claim", "-kind", "admission", "-checkpoint", "fail-submit-cleanup", "-events", events, "-fake-sink-event", c.sink)
+	before := snapshot(t, c.path("submit.json"))
+	c.run(t, 10, "claim", "-kind", "admission", "-fake-sink-event", c.sink)
+	c.assertSink(t, "admission_sink", 0)
+	c.run(t, 0, "scavenge")
+	assertSnapshot(t, c.path("submit.json"), before)
+	assertEventOrder(t, events, "cleanup:submit.json", "barrier-complete:submit.json")
 }
 
 func testL09(t *testing.T) {

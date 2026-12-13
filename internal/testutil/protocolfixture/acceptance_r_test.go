@@ -30,7 +30,7 @@ func TestAcceptance_GroupR(t *testing.T) {
 		{"R09_PayloadDurableBeforeOutcome", "before-outcome-link", 3, true, false},
 		{"R10_OutcomeLinkedBeforeBarrier", "after-outcome-link-before-barrier", 3, true, true},
 		{"R11_OutcomeBarrierFailure", "fail-outcome-barrier", 13, true, true},
-		{"R12_OutcomeDurableBeforeCleanup", "before-outcome-cleanup", 3, true, true},
+		{"R12_OutcomeLinkedBeforeStageUnlink", "before-outcome-cleanup", 3, true, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

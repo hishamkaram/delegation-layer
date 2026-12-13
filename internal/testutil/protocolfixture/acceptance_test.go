@@ -30,7 +30,7 @@ func TestAcceptance_GroupG(t *testing.T) {
 		{"G11_StartBarrierFailure", "runner", "fail-start-barrier", 13, 11, 0, true},
 		{"G12_StartBarrierBeforeHandoff", "runner", "after-start-barrier", 3, 11, 0, true},
 		{"G13_StartSinkBeforeStartedReceipt", "runner", "after-start-sink", 3, 11, 1, true},
-		{"G14_GuardCleanupCrash", "admission", "before-submit-cleanup", 3, 10, 0, true},
+		{"G14_GuardCrashBeforeStageUnlink", "admission", "before-submit-cleanup", 3, 10, 0, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -82,7 +82,7 @@ func runGuardCrash(t *testing.T, tc guardCrashCase) {
 	if tc.exit == 13 {
 		assertEventOrder(t, events, "write:"+record, "file-barrier:"+record, "close:"+record, "link:"+record, "barrier:"+record)
 	}
-	if tc.name == "G14_GuardCleanupCrash" {
+	if tc.name == "G14_GuardCrashBeforeStageUnlink" {
 		c.run(t, 0, "scavenge")
 		assertSnapshot(t, guardPath, before)
 	}
