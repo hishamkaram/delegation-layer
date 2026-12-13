@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -152,7 +153,7 @@ class PrivateCaptureTests(unittest.TestCase):
         self.assertEqual(error.stderr, stderr)
         self.assert_error_receipt(args, error, stdout, stderr, None)
         self.assertEqual(len(children), 1)
-        self.assertIsNotNone(children[0].returncode, "timed-out child was not reaped")
+        self.assertEqual(children[0].returncode, -signal.SIGKILL, "run_json asks for no stack dump by default")
         # The raised timeout names the direct child and the exact capture files of this call.
         self.assertEqual(getattr(error, "process_pid", None), children[0].pid)
         self.assertEqual([Path(path).read_bytes() for path in getattr(error, "capture_paths", ())], [stdout, stderr])
@@ -163,6 +164,82 @@ class PrivateCaptureTests(unittest.TestCase):
         self.assertEqual(receipt["direct_process"], {"pid": children[0].pid, "provenance": "subprocess.Popen.pid"})
         self.assertEqual(receipt["capture_paths"], list(exception_capture_paths(error, "capture_paths")))
         self.assertNotIn("capture_failure", receipt)
+
+    def test_timeout_requests_a_stack_dump_into_the_captured_stderr_before_the_reap(self):
+        """A timed-out Delegate command gets SIGQUIT first; what it writes in answer is in the raised stderr."""
+        error, child = self.time_out_dump_handler(dump_stacks=True)
+        self.assertEqual(error.stderr, b"SIGQUIT: quit\ngoroutine 1 [select]:\n")
+        self.assertEqual(child.returncode, 2, "the dump handler, not the forced reap, ended the child")
+
+    def test_an_interrupted_stack_request_still_kills_and_waits_for_the_child(self):
+        events = []
+
+        class InterruptedProcess:
+            args = ["delegate"]
+            pid = 4545
+            returncode = None
+
+            def poll(self):
+                events.append("poll")
+                return self.returncode
+
+            def send_signal(self, number):
+                events.append(("signal", number))
+                raise KeyboardInterrupt
+
+            def kill(self):
+                events.append("kill")
+                self.returncode = -9
+
+        with patch.object(capture.subprocess, "Popen", return_value=InterruptedProcess()):
+            with self.assertRaises(KeyboardInterrupt):
+                capture.run_captured_command(["delegate"], self.environment, timeout=0,
+                                             capture_root=self.capture_root, dump_stacks=True)
+        signalled = events.index(("signal", signal.SIGQUIT))
+        killed = events.index("kill")
+        self.assertLess(signalled, killed)
+        self.assertIn("poll", events[killed + 1:], "the bounded reap wait did not run after the kill")
+
+    def test_timeout_without_a_dump_request_only_force_reaps(self):
+        """Other control and fixture children keep the plain forced reap: no SIGQUIT reaches them."""
+        error, child = self.time_out_dump_handler(dump_stacks=False)
+        self.assertEqual(error.stderr, b"")
+        self.assertEqual(child.returncode, -signal.SIGKILL)
+
+    def time_out_dump_handler(self, *, dump_stacks):
+        """Time out a real child whose SIGQUIT handler writes a dump-shaped stderr and exits 2."""
+        ready_read, ready_write = os.pipe()
+        self.addCleanup(os.close, ready_read)
+        self.addCleanup(os.close, ready_write)
+        args = ["-c", (
+            "import os, signal, sys, time\n"
+            "def dump(_number, _frame):\n"
+            "    os.write(2, b'SIGQUIT: quit\\ngoroutine 1 [select]:\\n')\n"
+            "    os._exit(2)\n"
+            "signal.signal(signal.SIGQUIT, dump)\n"
+            f"os.write({ready_write}, b'R')\n"
+            "time.sleep(30)\n"
+        )]
+        real_popen = subprocess.Popen
+        children = []
+
+        def start_when_ready(*command, **options):
+            process = real_popen(*command, **options, pass_fds=(ready_write,))
+            children.append(process)
+            self.addCleanup(self.reap_child, process)
+            readable, _, _ = select.select([ready_read], [], [], 10)
+            self.assertEqual(readable, [ready_read], "child did not install its handler")
+            self.assertEqual(os.read(ready_read, 1), b"R")
+            return process
+
+        with patch.object(capture.subprocess, "Popen", side_effect=start_when_ready):
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                capture.run_captured_command(
+                    [sys.executable, *args], self.environment, 0.25, capture_root=self.capture_root,
+                    dump_stacks=dump_stacks,
+                )
+        self.assertEqual(len(children), 1)
+        return raised.exception, children[0]
 
     @staticmethod
     def reap_child(process):
@@ -321,9 +398,14 @@ class PrivateCaptureTests(unittest.TestCase):
                 self.args = args
                 self.killed = False
                 self.returncode = None
+                self.signals = []
 
             def poll(self):
                 return self.returncode
+
+            def send_signal(self, number):
+                # Models a command that ignores the stack-dump request.
+                self.signals.append(number)
 
             def kill(self):
                 self.killed = True
@@ -332,6 +414,7 @@ class PrivateCaptureTests(unittest.TestCase):
         args = ["status", "--json"]
         process = TimedOutProcess([sys.executable, *args])
         with patch.object(capture.subprocess, "Popen", return_value=process), \
+                patch.object(capture, "STACK_DUMP_GRACE_SECONDS", 0.05), \
                 patch.object(
                     capture, "_read_capture",
                     side_effect=OSError("capture read failed"),
@@ -339,10 +422,11 @@ class PrivateCaptureTests(unittest.TestCase):
             with self.assertRaises(subprocess.TimeoutExpired) as raised:
                 private_cli_commands.run_json(
                     sys.executable, self.environment, args, timeout=0,
-                    receipt=self.receipt, capture_root=self.capture_root,
+                    receipt=self.receipt, capture_root=self.capture_root, dump_stacks=True,
                 )
 
         error = raised.exception
+        self.assertEqual(process.signals, [signal.SIGQUIT])
         self.assertTrue(process.killed)
         self.assertEqual(process.returncode, -9)
         self.assertIsInstance(error.__cause__, OSError)
@@ -368,6 +452,7 @@ class PrivateCaptureTests(unittest.TestCase):
     def test_unreaped_cleanup_reports_primary_error_and_retained_capture(self):
         class UnreapedProcess:
             args = ["private-control"]
+            pid = 4343
             returncode = None
 
             def poll(self):
@@ -386,6 +471,7 @@ class PrivateCaptureTests(unittest.TestCase):
                     capture_root=self.capture_root,
                 )
         self.assertIsInstance(raised.exception.__cause__, subprocess.TimeoutExpired)
+        self.assertEqual(getattr(raised.exception.__cause__, "process_pid", None), process.pid)
         message = str(raised.exception)
         for path in self.capture_root.directory.iterdir():
             self.assertIn(str(path), message)

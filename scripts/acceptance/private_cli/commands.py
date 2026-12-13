@@ -59,13 +59,19 @@ def run_json(
     capture_root,
     capture_response=False,
     deadline=None,
+    dump_stacks=False,
 ):
-    """Run one Delegate control command; pass ``timeout=None`` with an absolute ``deadline`` instead."""
+    """Run one Delegate control command; pass ``timeout=None`` with an absolute ``deadline`` instead.
+
+    ``dump_stacks`` asks a timed-out command for its Go runtime stack dump before the forced reap;
+    pass it only when ``delegate`` is the Delegate CLI itself, never a fixture or other program.
+    """
     captured = None
     try:
         command_env = phase_environment(env, phase) if phase is not None else env
         captured = run_captured_command(
-            [str(delegate), *args], command_env, timeout, capture_root=capture_root, deadline=deadline
+            [str(delegate), *args], command_env, timeout, capture_root=capture_root, deadline=deadline,
+            dump_stacks=dump_stacks,
         )
         result = subprocess.CompletedProcess(
             captured.args, captured.returncode, captured.stdout.decode("utf-8"), captured.stderr.decode("utf-8")

@@ -158,6 +158,7 @@ def dispatch_installed_default(installed, cleanup, *, capture_root, run_receipt=
         receipt=Path(installed.response_directory) / "packaged-dispatch.json",
         phase="packaged-default-dispatch",
         capture_root=capture_root,
+        dump_stacks=True,
     )
     if (
         dispatched.get("task_id") != task_id
@@ -205,6 +206,7 @@ def collect_installed_default(installed, admitted, *, capture_root, run_receipt=
         receipt=Path(installed.response_directory) / "packaged-status.json",
         phase="packaged-default-observation",
         capture_root=capture_root,
+        dump_stacks=True,
     )
     _require_task_identity(observed, admitted, "packaged default status observed a different task")
     collected = run_json(
@@ -215,6 +217,7 @@ def collect_installed_default(installed, admitted, *, capture_root, run_receipt=
         receipt=Path(installed.response_directory) / "packaged-collect.json",
         phase="packaged-default-collection",
         capture_root=capture_root,
+        dump_stacks=True,
     )
     outcome = collected.get("outcome", {})
     if outcome.get("verdict") != "committed":
