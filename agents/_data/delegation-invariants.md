@@ -66,8 +66,10 @@ This document establishes the normative operational invariants for the delegatio
   boundary.
 - The sole exception permits a repository acceptance driver to force-reap only
   a control or fixture subprocess it started directly, after its cooperative
-  release and bounded wait have failed. It must report the acceptance failure
-  and retain diagnostic state. This narrow process-ownership cleanup never
+  release and bounded wait have failed. Before that reap, a timed-out Delegate
+  control command may be asked once for its runtime stack dump (`SIGQUIT`) under a
+  short bounded grace; the reap still follows if it has not exited. It must
+  report the acceptance failure and retain diagnostic state. This narrow process-ownership cleanup never
   applies to a provider, worker, supervisor daemon, or native task scope and is
   never terminal task evidence.
 - Acceptance artifact deletion requires an invocation-created directory token

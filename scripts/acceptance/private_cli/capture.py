@@ -8,6 +8,7 @@ from scripts.acceptance.processes.observation import wait_until
 from contextlib import contextmanager
 import io
 import os
+import signal
 import subprocess
 import threading
 import time
@@ -90,14 +91,40 @@ def _wait_private_control_process(process, timeout, description):
     return process.returncode
 
 
-def _reap_private_control_process(process, primary_error, stdout_path, stderr_path):
+# Long enough for the Go runtime to write every goroutine's stack and exit; short beside the 45 s bound.
+STACK_DUMP_GRACE_SECONDS = 5
+
+
+def _request_stack_dump(process):
+    """Ask a timed-out control CLI to write its goroutine stacks to the captured stderr before the forced reap.
+
+    The Go runtime answers SIGQUIT with its goroutine stacks and exit status 2, which shows where the
+    command was blocked. The dump is best-effort diagnostics: the runtime may omit a stack it cannot
+    reach, and a process that cannot be signalled or does not exit within the grace period is left to
+    the forced reap with no dump, or a partial one, in its stderr.
+    """
     try:
-        if process.poll() is None:
-            # This process is the directly spawned private control CLI. It is
-            # never a managed worker, provider, daemon, or native task scope.
-            process.kill()
-        _wait_private_control_process(process, 5, "private control command cleanup")
+        process.send_signal(signal.SIGQUIT)
+        _wait_private_control_process(process, STACK_DUMP_GRACE_SECONDS, "private control stack dump")
+    except (OSError, subprocess.TimeoutExpired):
+        return
+
+
+def _reap_private_control_process(process, primary_error, stdout_path, stderr_path, *, dump_stacks=False):
+    try:
+        try:
+            if dump_stacks and process.poll() is None:
+                _request_stack_dump(process)
+        finally:
+            if process.poll() is None:
+                # This process is the directly spawned private control CLI. It is
+                # never a managed worker, provider, daemon, or native task scope.
+                process.kill()
+            _wait_private_control_process(process, 5, "private control command cleanup")
     except BaseException as cleanup_error:
+        if not isinstance(cleanup_error, Exception) and process.returncode is not None:
+            # An interruption during the stack-dump grace keeps propagating once the reap is verified.
+            raise
         raise RuntimeError(
             "private control command cleanup failed after %s: %s; retained capture files: %s, %s"
             % (primary_error, cleanup_error, stdout_path, stderr_path)
@@ -135,7 +162,7 @@ def _launch_lock(deadline):
         CAPTURE_START_LOCK.release()
 
 
-def run_captured_command(command, env, timeout, *, capture_root, deadline=None):
+def run_captured_command(command, env, timeout, *, capture_root, deadline=None, dump_stacks=False):
     """Run one private control CLI with capture owned by the acceptance root.
 
     Pass exactly one budget. ``timeout`` is relative and starts at launch.
@@ -145,6 +172,8 @@ def run_captured_command(command, env, timeout, *, capture_root, deadline=None):
     capture preparation is refused by a final cooperative check immediately
     before the spawn; that refusal retains its empty capture files in the
     owned capture root and reports them as retained capture paths.
+    ``dump_stacks`` is for the Delegate CLI only: a timed-out one is asked for
+    its Go runtime stack dump before the forced reap.
     """
     _assert_capture_root(capture_root)
     require((timeout is None) != (deadline is None), "private control command needs exactly one of timeout or deadline")
@@ -176,7 +205,9 @@ def run_captured_command(command, env, timeout, *, capture_root, deadline=None):
         return subprocess.CompletedProcess(command, code, captured_stdout, captured_stderr)
     except subprocess.TimeoutExpired as primary_error:
         if process is not None:
-            _reap_private_control_process(process, primary_error, stdout_path, stderr_path)
+            # Bound first, so a reap failure chained from this timeout still names the direct child.
+            _bind_timeout_to_process(primary_error, process, stdout_path, stderr_path)
+            _reap_private_control_process(process, primary_error, stdout_path, stderr_path, dump_stacks=dump_stacks)
         with CAPTURE_START_LOCK:
             try:
                 captured_stdout = _read_capture(capture_root, stdout_name)
