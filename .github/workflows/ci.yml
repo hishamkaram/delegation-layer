@@ -784,6 +784,14 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      # Same runner hygiene as the macOS acceptance job: Spotlight indexing
+      # competes for host CPU and disk with the nested scenarios' timed setup.
+      # Product admission and lifecycle behavior are unchanged.
+      - name: Disable Spotlight indexing
+        if: ${{ matrix.os == 'macos-latest' }}
+        run: |
+          sudo mdutil -a -i off
+          mdutil -a -s
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:

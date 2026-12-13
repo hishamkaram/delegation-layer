@@ -28,11 +28,32 @@ func ObserveTimeoutContinuationWithRecords(root string, td *taskdir.TaskDir, req
 }
 
 func ObserveTimeoutContinuationWithRecordsContext(ctx context.Context, root string, td *taskdir.TaskDir, req *task.TaskRecord, meta *task.MetaRecord, records []taskdir.StopRecord, catalog commonprovider.Catalog) (*ContinuationOffer, error) {
+	ended, err := runnerCannotStart(ctx, td, records)
+	if err != nil || !ended {
+		return nil, err
+	}
 	runnerReleased, err := td.RunnerLeaseReleased()
 	if err != nil {
 		return nil, err
 	}
 	return ObserveTimeoutContinuationWithRunnerContext(ctx, root, td, req, meta, records, catalog, runnerReleased)
+}
+
+// runnerCannotStart reports durable evidence that no runner can still acquire
+// the task's run lease: a terminated deadline stop or a validated lifetime
+// closure. Every continuation offer requires one of them. Without it the lease
+// probe would only compete with a runner reaching PrepareStart, whose single
+// nonblocking acquisition then fails and closes the turn as interrupted, so
+// passive observation does not probe at all.
+func runnerCannotStart(ctx context.Context, td *taskdir.TaskDir, records []taskdir.StopRecord) (bool, error) {
+	if HasTerminatedBudgetStop(records) {
+		return true, nil
+	}
+	_, err := guardian.ReadClosureProof(ctx, td)
+	if errors.Is(err, guardian.ErrProofPending) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // ObserveTimeoutContinuationWithRunner observes the automatic continuation

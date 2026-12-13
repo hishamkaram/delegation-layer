@@ -574,6 +574,13 @@ The guardian owns stop authority and the native scope through finalization.
 It records intent before scope creation, records the worker before acknowledging
 startup, and retains its owner lease while closure is unresolved.
 
+Passive observation (`status`, `collect`, continuation offers) never takes the
+runner's `.run.lock` before the runner has acquired it (`provider.start`,
+`provider.exit` or an outcome exists) or durable evidence shows no runner can
+still start: a terminated deadline stop (budget or output silence) or a
+validated lifetime closure. A probe that collided
+with the runner's single nonblocking start acquisition would end the turn.
+
 Cancellation first records a durable request. The live guardian observes it and
 uses the same finalizer as budget expiry and recovery. A direct supervisor stop
 requires fencing provider startup under the lifetime-owner lease. A queue-row

@@ -100,26 +100,36 @@ func releaseHandedOffPredecessor(ctx context.Context, td *taskdir.TaskDir, req *
 }
 
 // closureInterruption is the single eligibility rule for a closure-proven
-// interruption: publication is unknown with no seal or outcome, and the
-// canonical native lifetime closed. Publication evidence is read first so
-// sealed work is collected rather than handed off. Queue state, elapsed
-// deadlines, and stop-readiness shortcuts are never closure proof. An
-// eligible closure returns its validated proof so callers can read the
-// recorded termination cause. Callers keep their own runner-lease checks.
+// interruption: the canonical native lifetime closed, and publication is then
+// still unknown with no seal or outcome. The closure is read first: the
+// guardian closes the lifetime only after its runner exited, and the runner
+// seals and publishes before exiting, so publication read after the closure is
+// final. Read in the other order, a runner that published and was closed
+// between the two reads would look interrupted. Sealed work is collected
+// rather than handed off. Queue state, elapsed deadlines, and stop-readiness
+// shortcuts are never closure proof. An eligible closure returns its validated
+// proof so callers can read the recorded termination cause. Callers keep their
+// own runner-lease checks.
 func closureInterruption(ctx context.Context, td *taskdir.TaskDir) (guardian.ClosureProof, bool, error) {
+	return closureInterruptionFrom(ctx, td, td)
+}
+
+// closureInterruptionFrom reads the closure through records, which production
+// callers supply as the task itself.
+func closureInterruptionFrom(ctx context.Context, td *taskdir.TaskDir, records guardian.ClosureRecords) (guardian.ClosureProof, bool, error) {
+	proof, err := guardian.ReadClosureProof(ctx, records)
+	if errors.Is(err, guardian.ErrProofPending) {
+		return guardian.ClosureProof{}, false, nil
+	}
+	if err != nil {
+		return guardian.ClosureProof{}, false, err
+	}
 	inspection, err := td.InspectContext(ctx)
 	if err != nil {
 		return guardian.ClosureProof{}, false, err
 	}
 	if inspection.Publication != task.PublicationUnknown || inspection.SealExists || inspection.OutcomeExists {
 		return guardian.ClosureProof{}, false, nil
-	}
-	proof, err := guardian.ReadClosureProof(ctx, td)
-	if errors.Is(err, guardian.ErrProofPending) {
-		return guardian.ClosureProof{}, false, nil
-	}
-	if err != nil {
-		return guardian.ClosureProof{}, false, err
 	}
 	return proof, true, nil
 }

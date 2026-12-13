@@ -128,6 +128,13 @@ func runRunnerOutput(parsed runnerArguments, stdout, stderr io.Writer, deps Depe
 		if _, err := fmt.Fprintf(stderr, "error: %v\n", result.err); err != nil {
 			return 1
 		}
+		// The guardian captures a lifetime worker's stderr in the supervisor
+		// log; this line lets that log attribute the failure without error text.
+		if parsed.LifetimeChild {
+			if err := writeLifetimeCauseDiagnostic(stderr, "worker", result.err); err != nil {
+				return 1
+			}
+		}
 	}
 	return result.code
 }
