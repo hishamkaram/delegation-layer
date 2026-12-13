@@ -27,11 +27,17 @@ const lifetimeGuardianCauseLimit = 16
 // messages may carry paths, arguments, or credentials. Only code-owned
 // identities do.
 func writeLifetimeGuardianFailure(stderr io.Writer, cause error) int {
-	diagnostic := "delegate: lifetime guardian failed: causes=" + strings.Join(lifetimeGuardianCauseIdentities(cause), ",")
-	if err := log.New(stderr, "", log.LstdFlags).Output(1, diagnostic); err != nil {
+	if err := writeLifetimeCauseDiagnostic(stderr, "guardian", cause); err != nil {
 		return 1
 	}
 	return writeCLIError(stderr, errors.New("task lifetime unavailable"), 1)
+}
+
+// writeLifetimeCauseDiagnostic writes one private operational line naming
+// only the code-owned identities of a lifetime role's failure causes.
+func writeLifetimeCauseDiagnostic(stderr io.Writer, role string, cause error) error {
+	diagnostic := "delegate: lifetime " + role + " failed: causes=" + strings.Join(lifetimeGuardianCauseIdentities(cause), ",")
+	return log.New(stderr, "", log.LstdFlags).Output(2, diagnostic)
 }
 
 // lifetimeGuardianCauseIdentities names every concrete cause in the error

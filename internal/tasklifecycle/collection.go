@@ -62,7 +62,7 @@ func collectPrepared(ctx context.Context, root string, td *taskdir.TaskDir, req 
 		}
 		// Durable records can change between passes, so every pass re-derives
 		// the offer, including its absence.
-		if offerErr := refreshContinuation(ctx, &observed.Observation, root, td, req, meta, options.Catalog); offerErr != nil {
+		if offerErr := refreshContinuation(ctx, &observed, root, td, req, meta, options.Catalog); offerErr != nil {
 			return observed, errors.Join(passErr, offerErr)
 		}
 		if collectionAttemptEnded(&observed, inspection, inspectErr) {
@@ -82,15 +82,25 @@ func finishCollectionWatch(ctx context.Context, observed CollectionResult) (Coll
 	return observed, nil
 }
 
-// refreshContinuation replaces the observation's offer with this pass's
-// derived one, including its absence. It reports only a concrete failure.
-func refreshContinuation(ctx context.Context, observed *Observation, root string, td *taskdir.TaskDir, req *task.TaskRecord, meta *task.MetaRecord, catalog commonprovider.Catalog) error {
+// refreshContinuation replaces the pass's offer with its derived one,
+// including its absence, and reports only a concrete failure. An interrupted
+// pass re-reads its raw streams: the interruption was decided from records
+// read after the pass's raw sample, so it reports the streams the closed turn
+// actually left. A concrete evidence fault is then the result, and the
+// optional continuation offer never rides along with it.
+func refreshContinuation(ctx context.Context, observed *CollectionResult, root string, td *taskdir.TaskDir, req *task.TaskRecord, meta *task.MetaRecord, catalog commonprovider.Catalog) error {
 	offer, err := ObserveTimeoutContinuationContext(ctx, root, td, req, meta, catalog)
 	observed.Continuation = offer
 	if err != nil && !IsPureCollectionPendingError(err) {
 		return err
 	}
-	return nil
+	if !observed.Interrupted() {
+		return nil
+	}
+	if observed.Raw, err = td.LogDescriptorsContext(ctx); err != nil {
+		observed.Continuation = nil
+	}
+	return err
 }
 
 // collectionAttemptEnded classifies the observations that end this attempt

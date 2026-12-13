@@ -17,6 +17,7 @@ from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.evidence.validation import require
 from scripts.acceptance.private_cli.admission import observe_created_admission
 from scripts.acceptance.private_cli.commands import run_json
+from scripts.acceptance.private_cli.nested.diagnostics import collection_failure_evidence
 from scripts.acceptance.private_cli.nested.observation import await_record
 from scripts.acceptance.private_cli.nested.observation import observe_native
 from scripts.acceptance.private_cli.nested.observation import await_actor_closure
@@ -212,7 +213,13 @@ class NestedCase:
         return response
 
     def collect(self, state, response, name):
-        result = self.command(state, ["collect", response["task_id"], "--watch", "30s"], name)
+        try:
+            result = self.command(state, ["collect", response["task_id"], "--watch", "30s"], name)
+        except BaseException:
+            # Record why the turn closed before cleanup; the original failure
+            # still propagates unchanged.
+            self.evidence["failed_collection"] = collection_failure_evidence(state, response["root_id"], response["task_id"])
+            raise
         require(result.get("task_id") == response["task_id"] and result.get("root_id") == response["root_id"]
                 and result.get("publication") == "committed", "nested result was not committed for the same task")
         outcome, payload = result.get("outcome"), result.get("payload")
