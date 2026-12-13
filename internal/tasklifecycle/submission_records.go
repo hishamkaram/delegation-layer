@@ -32,4 +32,8 @@ type SubmissionOptions struct {
 	RequestedRunner     string
 	DefaultRunner       string
 	OpenValidationStore admissioncore.SubmissionStoreOpener
+	// ObserveValidationRoot lets new-task validation borrow the open admission
+	// store after re-reading the root metadata; without it, validation opens
+	// its own store through OpenValidationStore.
+	ObserveValidationRoot admissioncore.SubmissionRootObserver
 }

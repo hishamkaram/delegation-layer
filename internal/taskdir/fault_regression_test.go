@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ func (f *orderedFault) OnRawClose(p string) error          { return f.record("ra
 func (f *orderedFault) OnRawDirBarrier(p string) error     { return f.record("raw-directory", p) }
 
 func TestOrderedPersistenceFaults(t *testing.T) {
-	for _, fault := range []string{"write", "short-write", "file-barrier", "close", "link", "post-link", "after-barrier", "cleanup", "cleanup-barrier"} {
+	for _, fault := range []string{"write", "short-write", "file-barrier", "close", "link", "cleanup", "post-link", "after-barrier"} {
 		t.Run(fault, func(t *testing.T) {
 			testSubmissionFault(t, fault)
 		})
@@ -69,18 +70,62 @@ func TestOrderedPersistenceFaults(t *testing.T) {
 		permit, err := td.PrepareSubmission(meta.SupervisorConfig)
 		must(t, err)
 		must(t, permit.Release())
-		var observed []string
-		for _, event := range hook.events {
-			kind := strings.SplitN(event, ":", 2)[0]
-			if kind != "cleanup" && kind != "cleanup-barrier" {
-				observed = append(observed, kind)
-			}
-		}
-		expected := []string{"write", "file-barrier", "close", "link", "post-link", "after-barrier", "cleanup-destination"}
-		if !reflect.DeepEqual(observed, expected) {
+		// The stage is unlinked before the single directory barrier, which
+		// covers both names; success issues no separate cleanup barrier.
+		expected := []string{"write", "file-barrier", "close", "link", "cleanup-destination", "cleanup", "post-link", "after-barrier"}
+		if observed := eventKinds(hook.events); !reflect.DeepEqual(observed, expected) {
 			t.Fatalf("bad order %v", hook.events)
 		}
 	})
+	t.Run("collision-unlink-failure-still-barriers", func(t *testing.T) {
+		s := testStore(t)
+		td := preparedTask(t, s)
+		committed, cleanup, err := s.stageAndCommit(td.Dir, "collision.json", []byte("winner"), nil)
+		must(t, err)
+		must(t, cleanup)
+		if !committed {
+			t.Fatal("missing winner")
+		}
+		// The loser's barrier repairs the winner's durability even when its
+		// own stage removal fails; both outcomes are reported.
+		hook := &orderedFault{fail: "cleanup-destination"}
+		committed, cleanup, err = s.stageAndCommit(td.Dir, "collision.json", []byte("loser"), hook)
+		if committed || !errors.Is(err, os.ErrExist) || cleanup == nil {
+			t.Fatalf("collision committed=%v cleanup=%v err=%v", committed, cleanup, err)
+		}
+		if kinds := eventKinds(hook.events); !slices.Contains(kinds, "cleanup-barrier") {
+			t.Fatalf("failed loser unlink skipped the repairing barrier: %v", hook.events)
+		}
+	})
+	t.Run("collision-cleanup-barrier", func(t *testing.T) {
+		s := testStore(t)
+		td := preparedTask(t, s)
+		committed, cleanup, err := s.stageAndCommit(td.Dir, "collision.json", []byte("winner"), nil)
+		must(t, err)
+		must(t, cleanup)
+		if !committed {
+			t.Fatal("missing winner")
+		}
+		hook := &orderedFault{fail: "cleanup-barrier"}
+		committed, cleanup, err = s.stageAndCommit(td.Dir, "collision.json", []byte("loser"), hook)
+		if committed || !errors.Is(err, os.ErrExist) {
+			t.Fatalf("collision committed=%v err=%v", committed, err)
+		}
+		if cleanup == nil {
+			t.Fatal("failed loser cleanup barrier was not reported")
+		}
+		if string(readTestFile(t, filepath.Join(td.Dir, "collision.json"))) != "winner" {
+			t.Fatal("collision replaced winner bytes")
+		}
+	})
+}
+
+func eventKinds(events []string) []string {
+	kinds := make([]string, 0, len(events))
+	for _, event := range events {
+		kinds = append(kinds, strings.SplitN(event, ":", 2)[0])
+	}
+	return kinds
 }
 
 func TestStartAndSealFaults(t *testing.T) {
@@ -303,7 +348,31 @@ func testSubmissionFault(t *testing.T, fault string) {
 	if fault == "write" || fault == "short-write" || fault == "file-barrier" || fault == "close" || fault == "link" {
 		testAbsent(t, filepath.Join(td.Dir, "submit.json"))
 	}
+	assertFusedBarrierFault(t, td.Dir, hook.events, fault)
 	s.SetFaultInjector(nil)
+}
+
+// assertFusedBarrierFault checks the faults at or after the link, where one
+// directory barrier covers both the link and the stage removal.
+func assertFusedBarrierFault(t *testing.T, dir string, events []string, fault string) {
+	t.Helper()
+	if fault == "cleanup" {
+		// A failed stage unlink still attempts the barrier that makes the
+		// linked destination durable, and the failure still denies the permit.
+		if kinds := eventKinds(events); len(kinds) == 0 || kinds[len(kinds)-1] != "after-barrier" {
+			t.Fatalf("unlink failure skipped the publication barrier: %v", events)
+		}
+	}
+	if fault == "post-link" || fault == "after-barrier" {
+		// The stage was unlinked before the barrier; no stage name remains.
+		entries, readErr := os.ReadDir(dir)
+		must(t, readErr)
+		for _, entry := range entries {
+			if IsRecognizedStageFile(entry.Name()) {
+				t.Fatalf("%s left stage %s", fault, entry.Name())
+			}
+		}
+	}
 }
 
 func testStartSealFault(t *testing.T, record string) {

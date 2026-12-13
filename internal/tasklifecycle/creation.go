@@ -93,7 +93,7 @@ func createTaskContext(ctx context.Context, selection supervisorcore.AdmissionSe
 	if err = workspaces.RecordTaskCaptureContext(ctx, store, req); err != nil {
 		return creationFailure(result, CreationCapture, admissioncore.WithStage("record-workspace-capture", errors.Join(err, td.Close())))
 	}
-	submitted := SubmitWithProfileContext(ctx, td, &req, &meta, supervisor, profile, SubmissionOptions{Supervisor: SupervisorOptions{AdmissionStore: store}, RequestedRunner: runner, DefaultRunner: options.Admission.Supervisor.RunnerExecutable, OpenValidationStore: options.OpenValidationStore})
+	submitted := SubmitWithProfileContext(ctx, td, &req, &meta, supervisor, profile, SubmissionOptions{Supervisor: SupervisorOptions{AdmissionStore: store}, RequestedRunner: runner, DefaultRunner: options.Admission.Supervisor.RunnerExecutable, OpenValidationStore: options.OpenValidationStore, ObserveValidationRoot: options.ObserveValidationRoot})
 	result.Submission = &submitted
 	return result
 }

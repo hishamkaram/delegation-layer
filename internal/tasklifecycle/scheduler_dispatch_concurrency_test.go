@@ -30,7 +30,7 @@ import (
 const schedulerDispatchCallers = 4
 
 // This bounded race case exercises Dispatch through production task creation.
-// The typed validation-store hook then refuses submission deliberately: no
+// The typed validation-root hook then refuses submission deliberately: no
 // queue row or provider runs, and this is not provider-completion coverage.
 func TestSchedulerDispatchConcurrentCreationKeepsInvocationState(t *testing.T) {
 	for _, initialized := range []bool{false, true} {
@@ -181,14 +181,19 @@ func schedulerDispatchOptions(request DispatchRequest, supervisor string, prepar
 					return commonprovider.Description{ID: id, SupportedModes: []string{"read-only"}}, nil
 				},
 			},
-			OpenValidationStore: func(root string) (*taskdir.Store, error) {
+			// Fresh creation borrows its admission store; a second store open
+			// for validation is a regression.
+			OpenValidationStore: func(string) (*taskdir.Store, error) {
+				return nil, errors.New("fresh dispatch opened a second validation store")
+			},
+			ObserveValidationRoot: func(_ context.Context, root string) (taskdir.RootPin, error) {
 				if root != request.Root {
-					return nil, task.ErrIdentityMismatch
+					return taskdir.RootPin{}, task.ErrIdentityMismatch
 				}
 				if err := persisted.wait(); err != nil {
-					return nil, err
+					return taskdir.RootPin{}, err
 				}
-				return nil, stop
+				return taskdir.RootPin{}, stop
 			},
 		},
 	}

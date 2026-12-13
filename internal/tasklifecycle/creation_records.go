@@ -39,7 +39,8 @@ type CreationResult struct {
 }
 
 type CreationOptions struct {
-	Admission           admissioncore.PreparationOptions
-	PublisherVersion    string
-	OpenValidationStore admissioncore.SubmissionStoreOpener
+	Admission             admissioncore.PreparationOptions
+	PublisherVersion      string
+	OpenValidationStore   admissioncore.SubmissionStoreOpener
+	ObserveValidationRoot admissioncore.SubmissionRootObserver
 }

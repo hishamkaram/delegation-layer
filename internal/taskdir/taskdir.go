@@ -274,11 +274,16 @@ func (td *TaskDir) prepareSetContext(ctx context.Context, brief, reqData, metaDa
 		}
 		records[index].exists = exists
 	}
+	missing := make([]independentRecord, 0, len(records))
 	for _, record := range records {
-		if record.exists {
-			continue
+		if !record.exists {
+			missing = append(missing, independentRecord{name: record.name, data: record.data})
 		}
-		_, cleanupErr, err := td.store.stageReaderContext(ctx, td.Dir, record.name, bytes.NewReader(record.data), td.store.faultInjector)
+	}
+	if len(missing) > 0 {
+		// The prepared records are independent immutable fragments: validation
+		// above accepts any durable subset, so they share one batch barrier.
+		cleanupErr, err := td.store.publishIndependentRecordsContext(ctx, td.Dir, missing)
 		if err = errors.Join(err, cleanupErr); err != nil {
 			return err
 		}

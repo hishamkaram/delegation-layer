@@ -18,6 +18,9 @@ import (
 )
 
 // Store manages the root-level delegation store and task directories.
+// maintenanceLockName is the store root's maintenance lock entry.
+const maintenanceLockName = ".maintenance.lock"
+
 type Store struct {
 	predicates    predicate.Registry
 	Root          string
@@ -211,7 +214,7 @@ func openStoreForInitializationContext(ctx context.Context, cleanRoot string, re
 	if rootExists {
 		openLock = tempStore.openExistingLock
 	}
-	mLock, err := openLock(filepath.Join(cleanRoot, ".maintenance.lock"), LockLevelMaintenance)
+	mLock, err := openLock(filepath.Join(cleanRoot, maintenanceLockName), LockLevelMaintenance)
 	if err != nil {
 		closeRootHandleQuietly(rootHandle)
 		return nil, false, fmt.Errorf("initializing maintenance lock: %w", err)
@@ -385,7 +388,7 @@ func readStoreRootRecord(ctx context.Context, store *Store) (*task.RootRecord, e
 }
 
 func openExistingStoreMaintenanceLock(ctx context.Context, store *Store) (*LockFile, error) {
-	mLock, err := store.openExistingLock(filepath.Join(store.Root, ".maintenance.lock"), LockLevelMaintenance)
+	mLock, err := store.openExistingLock(filepath.Join(store.Root, maintenanceLockName), LockLevelMaintenance)
 	if err != nil {
 		return nil, fmt.Errorf("opening maintenance lock: %w", err)
 	}

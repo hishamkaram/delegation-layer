@@ -84,7 +84,7 @@ func SubmitWithProfileContext(ctx context.Context, td *taskdir.TaskDir, req *tas
 	if err != nil {
 		return submissionFailure(SubmissionRunner, err)
 	}
-	if err = admissioncore.ValidateSubmissionRunnerContext(ctx, options.OpenValidationStore, td, req, meta, runner, options.DefaultRunner); err != nil {
+	if err = options.validateNewSubmissionRunner(ctx, td, req, meta, runner); err != nil {
 		return submissionFailure(SubmissionRunnerValidation, err)
 	}
 	if req.PriorSession != nil {
@@ -98,4 +98,14 @@ func SubmitWithProfileContext(ctx context.Context, td *taskdir.TaskDir, req *tas
 	}
 	defer func() { result.PermitReleaseError = permit.Release() }()
 	return SubmitWithClientContext(ctx, td, req, meta, client, runner, permit)
+}
+
+// validateNewSubmissionRunner borrows the open admission store when
+// composition supplies a root observer; otherwise validation opens and closes
+// its own store.
+func (options SubmissionOptions) validateNewSubmissionRunner(ctx context.Context, td *taskdir.TaskDir, req *task.TaskRecord, meta *task.MetaRecord, runner string) error {
+	if options.Supervisor.AdmissionStore != nil && options.ObserveValidationRoot != nil {
+		return admissioncore.ValidateBorrowedSubmissionRunnerContext(ctx, options.Supervisor.AdmissionStore, options.ObserveValidationRoot, td, req, meta, runner, options.DefaultRunner)
+	}
+	return admissioncore.ValidateSubmissionRunnerContext(ctx, options.OpenValidationStore, td, req, meta, runner, options.DefaultRunner)
 }

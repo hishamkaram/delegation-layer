@@ -20,6 +20,10 @@ type EstablishmentRequest struct {
 	Context  LaunchContext
 	Initial  InitialOperation
 	Deadline time.Time
+	// Staged optionally proves this process already staged Context durably in
+	// the target root. Election then skips republishing it; without a covering
+	// proof, election stages the context itself.
+	Staged StagedLaunchContext
 }
 
 // StartupAttempt owns parent-side startup resources, not the resident lifetime.

@@ -33,7 +33,7 @@ func dispatchOptionsContext(ctx context.Context, deps Dependencies, continuation
 		creationDeps = deps.normalized()
 	}
 	return tasklifecycle.DispatchOptions{
-		Creation: tasklifecycle.CreationOptions{Admission: admissionPreparationOptions(creationDeps), PublisherVersion: creationDeps.PublisherVersion, OpenValidationStore: submissionValidationStoreContext(ctx, creationDeps)},
+		Creation: tasklifecycle.CreationOptions{Admission: admissionPreparationOptions(creationDeps), PublisherVersion: creationDeps.PublisherVersion, OpenValidationStore: submissionValidationStoreContext(ctx, creationDeps), ObserveValidationRoot: submissionValidationRootContext(creationDeps)},
 		Catalog:  deps.normalized().Catalog, Workspace: workspaceRuntimeOptions(deps),
 		OpenStore: func(root string, create bool) (*taskdir.Store, error) {
 			return openStoreContext(ctx, root, deps.storeDependencies(), create)

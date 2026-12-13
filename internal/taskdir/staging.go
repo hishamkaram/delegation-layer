@@ -254,11 +254,16 @@ func (s *Store) stageReaderOwned(ctx context.Context, dirPath, filename string, 
 		err = errors.Join(err, f.Close())
 		return false, s.removeFailedStage(removeFailedStage, stage, dest, injector), err
 	}
-	committed, cleanupErr, resultErr = s.commitStage(stage, dest, injector)
-	if !committed && !errors.Is(resultErr, os.ErrExist) {
+	committed, linked, cleanupErr, resultErr := s.commitStage(stage, dest, injector)
+	if linked {
+		// commitStage already removed this attempt's stage, or reported why
+		// it could not, before the barrier that covers both names.
+		return committed, cleanupErr, resultErr
+	}
+	if !errors.Is(resultErr, os.ErrExist) {
 		cleanupErr = errors.Join(cleanupErr, s.removeFailedStage(removeFailedStage, stage, dest, injector))
 	}
-	if !committed && errors.Is(resultErr, os.ErrExist) {
+	if errors.Is(resultErr, os.ErrExist) {
 		// stageReader owns this newly created stage. A competing publisher
 		// owns dest, so clean only this attempt's stage before returning the
 		// publication race to the caller for winner verification.
@@ -290,31 +295,36 @@ func (s *Store) openStageContext(ctx context.Context, stage, dest string, inject
 	return s.openFile(stage, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY)
 }
 
-func (s *Store) commitStage(stage, dest string, injector FaultInjector) (bool, error, error) {
-	var err error
+// commitStage publishes one synced and closed stage under the Durability
+// Algorithm: link the destination, unlink only this attempt's stage, then one
+// destination-directory barrier covers both names. Success is reported only
+// after that barrier. linked reports that the destination name was created,
+// so callers never unlink the stage a second time.
+func (s *Store) commitStage(stage, dest string, injector FaultInjector) (committed, linked bool, cleanupErr, resultErr error) {
 	dirPath := filepath.Dir(dest)
 	if injector != nil {
-		if err = injector.OnLink(stage, dest); err != nil {
-			return false, nil, err
+		if err := injector.OnLink(stage, dest); err != nil {
+			return false, false, nil, err
 		}
 	}
-	if err = s.link(stage, dest); err != nil {
-		return false, nil, err
+	if err := s.link(stage, dest); err != nil {
+		return false, false, nil, err
+	}
+	cleanupErr = s.unlinkStage(stage, dest, injector)
+	if injector != nil {
+		if err := injector.OnPostLinkDirBarrier(dest); err != nil {
+			return false, true, cleanupErr, fmt.Errorf("%w: %w", task.ErrUncertainDurability, err)
+		}
+	}
+	if err := s.barrierDir(dirPath); err != nil {
+		return false, true, cleanupErr, fmt.Errorf("%w: %w", task.ErrUncertainDurability, err)
 	}
 	if injector != nil {
-		if err = injector.OnPostLinkDirBarrier(dest); err != nil {
-			return false, nil, fmt.Errorf("%w: %w", task.ErrUncertainDurability, err)
+		if err := injector.OnAfterLinkDirBarrier(dest); err != nil {
+			return true, true, errors.Join(cleanupErr, err), nil
 		}
 	}
-	if err = s.barrierDir(dirPath); err != nil {
-		return false, nil, fmt.Errorf("%w: %w", task.ErrUncertainDurability, err)
-	}
-	if injector != nil {
-		if err = injector.OnAfterLinkDirBarrier(dest); err != nil {
-			return true, err, nil
-		}
-	}
-	return true, s.cleanupStage(stage, dest, injector), nil
+	return true, true, cleanupErr, nil
 }
 
 func writeStageReader(f *os.File, r io.Reader, dest string, inj FaultInjector) error {
@@ -341,7 +351,24 @@ type CleanupDestinationInjector interface {
 	OnCleanupDestination(destination, stage string) error
 }
 
+// cleanupStage removes this attempt's unpublished stage and barriers its
+// directory. A losing EEXIST publisher's barrier also repairs the durability of
+// a winner whose own publisher stopped before its barrier, so the barrier is
+// attempted even when the unlink fails; both failures are reported.
 func (s *Store) cleanupStage(stage, dest string, inj FaultInjector) error {
+	unlinkErr := s.unlinkStage(stage, dest, inj)
+	dir := filepath.Dir(stage)
+	if inj != nil {
+		if err := inj.OnCleanupDirBarrier(dir); err != nil {
+			return errors.Join(unlinkErr, err)
+		}
+	}
+	return errors.Join(unlinkErr, s.barrierDir(dir))
+}
+
+// unlinkStage removes only this attempt's stage name. The caller owns the
+// directory barrier that makes the removal durable.
+func (s *Store) unlinkStage(stage, dest string, inj FaultInjector) error {
 	if observer, ok := inj.(CleanupDestinationInjector); ok {
 		if err := observer.OnCleanupDestination(dest, stage); err != nil {
 			return err
@@ -352,14 +379,160 @@ func (s *Store) cleanupStage(stage, dest string, inj FaultInjector) error {
 			return err
 		}
 	}
-	if err := s.unlink(stage); err != nil {
-		return err
+	return s.unlink(stage)
+}
+
+// independentRecord is one immutable record of a batch whose records do not
+// depend on each other's durability.
+type independentRecord struct {
+	name string
+	data []byte
+}
+
+// publishIndependentRecordsContext publishes records into one directory with
+// the Durability Algorithm per record, sharing work across the batch: every
+// stage is written before any stage barrier, so one journal commit can cover
+// their content, and one destination-directory barrier covers every link and
+// stage removal. Each record keeps its own file barrier, close and create-once
+// link. Records are attempted in order; at the first cancellation or failure
+// the accepted prefix is still published under that one barrier and the error
+// is returned, matching sequential publication. Unpublished stages of this
+// call are removed under the same barrier. Success is reported only after it.
+func (s *Store) publishIndependentRecordsContext(ctx context.Context, dirPath string, records []independentRecord) (cleanupErr, resultErr error) {
+	ctx, cancel, err := persistenceContext(ctx)
+	if err != nil {
+		return nil, err
 	}
-	dir := filepath.Dir(stage)
-	if inj != nil {
-		if err := inj.OnCleanupDirBarrier(dir); err != nil {
-			return err
+	defer cancel()
+	if err = s.maintLock.LockSH(ctx); err != nil {
+		return nil, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, s.maintLock.Unlock()) }()
+	return s.publishIndependentRecordsOwned(ctx, dirPath, records, s.faultInjector)
+}
+
+type batchStage struct {
+	stage, dest string
+	file        *os.File
+}
+
+func (s *Store) publishIndependentRecordsOwned(ctx context.Context, dirPath string, records []independentRecord, injector FaultInjector) (cleanupErr, resultErr error) {
+	for _, record := range records {
+		if record.name == "." || record.name == ".." || filepath.Base(record.name) != record.name {
+			return nil, errors.New("unsafe record basename")
 		}
 	}
-	return s.barrierDir(dir)
+	dir, err := s.openDir(dirPath)
+	if err != nil {
+		return nil, err
+	}
+	defer closeFileQuietly(dir)
+	stages, created, stopErr := s.writeBatchStages(ctx, dirPath, records, injector)
+	accepted, err := barrierBatchStages(stages, injector)
+	stopErr = errors.Join(stopErr, err)
+	linked, err := s.linkBatchStages(stages[:accepted], injector)
+	stopErr = errors.Join(stopErr, err)
+	for _, staged := range stages {
+		cleanupErr = errors.Join(cleanupErr, s.unlinkStage(staged.stage, staged.dest, injector))
+	}
+	if !created {
+		return cleanupErr, stopErr
+	}
+	if barrierErr := s.barrierLinkedBatch(dirPath, stages[:linked], injector); barrierErr != nil {
+		return cleanupErr, errors.Join(stopErr, barrierErr)
+	}
+	for _, staged := range stages[:linked] {
+		if injector != nil {
+			if err = injector.OnAfterLinkDirBarrier(staged.dest); err != nil {
+				cleanupErr = errors.Join(cleanupErr, err)
+			}
+		}
+	}
+	return cleanupErr, stopErr
+}
+
+// barrierBatchStages barriers and closes each written stage in order and
+// returns the length of the accepted prefix: the stages before the first
+// failed barrier. Every stage's descriptor is closed either way.
+func barrierBatchStages(stages []batchStage, injector FaultInjector) (int, error) {
+	accepted := len(stages)
+	var stopErr error
+	for index := range stages {
+		if index >= accepted {
+			stopErr = errors.Join(stopErr, stages[index].file.Close())
+			continue
+		}
+		if err := barrierAndCloseStage(stages[index].file, stages[index].dest, injector); err != nil {
+			stopErr = errors.Join(err, stages[index].file.Close())
+			accepted = index
+		}
+	}
+	return accepted, stopErr
+}
+
+// linkBatchStages links the accepted stages in order and stops at the first
+// failure; it returns how many destinations were linked.
+func (s *Store) linkBatchStages(accepted []batchStage, injector FaultInjector) (int, error) {
+	for linked, staged := range accepted {
+		if injector != nil {
+			if err := injector.OnLink(staged.stage, staged.dest); err != nil {
+				return linked, err
+			}
+		}
+		if err := s.link(staged.stage, staged.dest); err != nil {
+			return linked, err
+		}
+	}
+	return len(accepted), nil
+}
+
+// writeBatchStages creates and fills stages in record order. Cancellation is
+// observed only before each stage is created; once created, a stage stays
+// owned by the batch. The first failure ends the batch; earlier stages remain
+// the accepted prefix. created reports whether any stage name was created,
+// including one removed after its failed write, so its removal is barriered.
+func (s *Store) writeBatchStages(ctx context.Context, dirPath string, records []independentRecord, injector FaultInjector) (stages []batchStage, created bool, err error) {
+	stages = make([]batchStage, 0, len(records))
+	for _, record := range records {
+		id, idErr := randomid.NewRandomID()
+		if idErr != nil {
+			return stages, created, idErr
+		}
+		staged := batchStage{stage: filepath.Join(dirPath, "stage."+id+".tmp"), dest: filepath.Join(dirPath, record.name)}
+		staged.file, err = s.openStageContext(ctx, staged.stage, staged.dest, injector)
+		if err != nil {
+			return stages, created, err
+		}
+		created = true
+		if err = writeStageContent(staged.file, record.data, staged.dest, injector); err != nil {
+			err = errors.Join(err, staged.file.Close())
+			return stages, created, errors.Join(err, s.unlinkStage(staged.stage, staged.dest, injector))
+		}
+		stages = append(stages, staged)
+	}
+	return stages, created, nil
+}
+
+// barrierLinkedBatch makes every link and stage removal of the batch durable
+// with one directory barrier. A failed barrier leaves linked records uncertain.
+func (s *Store) barrierLinkedBatch(dirPath string, linked []batchStage, injector FaultInjector) error {
+	if injector != nil {
+		for _, staged := range linked {
+			if err := injector.OnPostLinkDirBarrier(staged.dest); err != nil {
+				return fmt.Errorf("%w: %w", task.ErrUncertainDurability, err)
+			}
+		}
+		if len(linked) == 0 {
+			if err := injector.OnCleanupDirBarrier(dirPath); err != nil {
+				return err
+			}
+		}
+	}
+	if err := s.barrierDir(dirPath); err != nil {
+		if len(linked) == 0 {
+			return err
+		}
+		return fmt.Errorf("%w: %w", task.ErrUncertainDurability, err)
+	}
+	return nil
 }

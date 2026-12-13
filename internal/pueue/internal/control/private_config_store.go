@@ -239,23 +239,19 @@ func createPrivateConfig(configPath, base, data string) (resultErr error) {
 		if !errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("%w: publish private supervisor config: %w", ErrConfiguration, err)
 		}
+		// The loser's barrier also repairs the winner's durability, so it is
+		// attempted even when the stage removal fails.
 		if removeErr := os.Remove(stagePath); removeErr != nil {
 			return errors.Join(
 				fmt.Errorf("%w: discard competing private supervisor config: %w", ErrConfiguration, removeErr),
 				err,
+				syncPrivateDirectory(base),
 			)
 		}
 		stagePath = ""
 		return syncPrivateDirectory(base)
 	}
-	if err = syncPrivateDirectory(base); err != nil {
-		return err
-	}
-	if err = os.Remove(stagePath); err != nil {
-		return fmt.Errorf("%w: remove staged private supervisor config: %w", ErrConfiguration, err)
-	}
-	stagePath = ""
-	return syncPrivateDirectory(base)
+	return commitPrivateStage(base, &stagePath, "staged private supervisor config")
 }
 
 func createPrivateConfigStage(base string) (*os.File, string, error) {

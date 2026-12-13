@@ -54,6 +54,10 @@ func TestPrivateDaemonIdentityReplacementKeepsOtherRecordsCreateOnce(t *testing.
 	if err := publishPrivateRecord(base, identityPath, []byte("second")); !errors.Is(err, ErrBinding) {
 		t.Fatalf("create-once publisher accepted replacement: %v", err)
 	}
+	// The conflicting loser still removes its own stage.
+	if stages, err := filepath.Glob(filepath.Join(base, privateRecordStagePrefix+"*")); err != nil || len(stages) != 0 {
+		t.Fatalf("conflicting publication left stages %v: %v", stages, err)
+	}
 	if err := replacePrivateDaemonIdentityRecord(base, []byte("second")); err != nil {
 		t.Fatalf("deliberate record replacement failed: %v", err)
 	}

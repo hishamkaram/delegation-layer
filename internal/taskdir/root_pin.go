@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"golang.org/x/sys/unix"
@@ -70,6 +71,39 @@ func (s *Store) PinRootContext(ctx context.Context) (pin RootPin, resultErr erro
 		return RootPin{}, err
 	}
 	return RootPin{root: s.Root, rootID: s.RootID, device: uint64(pinned.Dev), inode: uint64(pinned.Ino)}, nil
+}
+
+// VerifyMaintenanceLockContext refuses what reopening the store would refuse
+// about its maintenance lock, through the same rooted open, private-file
+// validation and typed evidence errors, without the reopen's barriers. It also
+// requires the visible lock to be the inode this store holds: a replaced lock
+// reports task.ErrIdentityMismatch. It creates and repairs nothing.
+func (s *Store) VerifyMaintenanceLockContext(ctx context.Context) (resultErr error) {
+	if s == nil || ctx == nil {
+		return os.ErrInvalid
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.closed || s.maintLock == nil {
+		return os.ErrClosed
+	}
+	path := filepath.Join(s.Root, maintenanceLockName)
+	visible, err := s.openFile(path, unix.O_RDWR)
+	if err != nil {
+		return fmt.Errorf("opening maintenance lock: %w", s.recordFactError(path, err))
+	}
+	defer func() { resultErr = errors.Join(resultErr, visible.Close()) }()
+	var stat unix.Stat_t
+	if err = unix.Fstat(int(visible.Fd()), &stat); err != nil {
+		return fmt.Errorf("opening maintenance lock: %w", s.recordFactError(path, err))
+	}
+	if uint64(stat.Dev) != s.maintLock.dev || uint64(stat.Ino) != s.maintLock.inode {
+		return fmt.Errorf("%w: store root no longer names its held maintenance lock", task.ErrIdentityMismatch)
+	}
+	return ctx.Err()
 }
 
 func privateRootIdentityMismatch(pinned, visible *unix.Stat_t) bool {

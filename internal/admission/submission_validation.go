@@ -33,6 +33,45 @@ func ValidateSubmissionRunnerContext(ctx context.Context, openStore SubmissionSt
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, store.Close()) }()
+	return validateSubmissionRunnerWithStoreContext(ctx, store, td, req, meta, runner, configuredRole)
+}
+
+// ValidateBorrowedSubmissionRunnerContext validates with the caller's open
+// admission store instead of opening another one for the same root. The store
+// stays owned by the caller. observe re-reads the root's current metadata, and
+// the borrowed store is used only while it still binds that same root
+// identity, so a replaced or changed root is refused before any permit.
+func ValidateBorrowedSubmissionRunnerContext(ctx context.Context, store *taskdir.Store, observe SubmissionRootObserver, td *taskdir.TaskDir, req *task.TaskRecord, meta *task.MetaRecord, runner, configuredRole string) error {
+	if store == nil || observe == nil || td == nil || req == nil {
+		return task.ErrEvidenceFault
+	}
+	if meta != nil && meta.RunnerExecutable != "" && runner != meta.RunnerExecutable {
+		return task.ErrIdentityMismatch
+	}
+	root := filepath.Clean(filepath.Dir(filepath.Dir(td.Dir)))
+	if root != store.Root {
+		return task.ErrIdentityMismatch
+	}
+	borrowed, err := store.PinRootContext(ctx)
+	if err != nil {
+		return err
+	}
+	current, err := observe(ctx, root)
+	if err != nil {
+		return err
+	}
+	if !current.Equal(borrowed) {
+		return task.ErrIdentityMismatch
+	}
+	// A full reopen would refuse a root whose maintenance lock is gone or
+	// replaced; the borrowed store keeps that refusal.
+	if err = store.VerifyMaintenanceLockContext(ctx); err != nil {
+		return err
+	}
+	return validateSubmissionRunnerWithStoreContext(ctx, store, td, req, meta, runner, configuredRole)
+}
+
+func validateSubmissionRunnerWithStoreContext(ctx context.Context, store *taskdir.Store, td *taskdir.TaskDir, req *task.TaskRecord, meta *task.MetaRecord, runner, configuredRole string) (resultErr error) {
 	operation, err := LoadInspectionOperationContext(ctx, store, *req)
 	if task.RecordAbsent(err) {
 		return nil
