@@ -655,5 +655,57 @@ class InstalledUpgradeRecordTests(unittest.TestCase):
         self.assertTrue(any(str(self.root / "pending-package") in note for note in error.exception.__notes__))
 
 
+class ClosureMemoHistoryTests(unittest.TestCase):
+    """Each closure memo version is derived, write-once acceleration, never history."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="delegate-closure-memo-")
+        self.addCleanup(temporary.cleanup)
+        self.task = Path(temporary.name) / ("b" * 32)
+        (self.task / "lifetime").mkdir(parents=True)
+        write_json(self.task / "lifetime" / "terminated.json", {"cause": "completed"})
+
+    def _memo(self, version: int) -> None:
+        reference = self.task / "lifetime" / "terminated.json"
+        write_json(self.task / "lifetime" / f"closure-verified.v{version}.json", {
+            "schema_version": version, "task_id": self.task.name,
+            "reference": "lifetime/terminated.json",
+            "reference_sha256": hashlib.sha256(reference.read_bytes()).hexdigest(),
+            "records": [], "absent": [],
+        })
+
+    def test_upgrade_may_add_its_memo_beside_an_earlier_version(self):
+        self._memo(1)
+        history = upgrade.snapshot(self.task)
+        self._memo(2)
+
+        upgrade.require_committed_history(self.task, history, "history")
+
+    def test_earlier_memo_must_not_be_rewritten(self):
+        self._memo(1)
+        history = upgrade.snapshot(self.task)
+        memo = self.task / "lifetime" / "closure-verified.v1.json"
+        record = read_json(memo)
+        record["records"] = [{"name": "lifetime/terminated.json", "sha256": record["reference_sha256"]}]
+        write_json(memo, record, replace=True)
+
+        with self.assertRaisesRegex(RuntimeError, "closure memo rewritten"):
+            upgrade.require_committed_history(self.task, history, "history")
+
+    def test_memo_schema_must_match_its_name(self):
+        for schema_version in (1, 2.0):
+            with self.subTest(schema_version=schema_version):
+                history = upgrade.snapshot(self.task)
+                self._memo(2)
+                memo = self.task / "lifetime" / "closure-verified.v2.json"
+                record = read_json(memo)
+                record["schema_version"] = schema_version
+                write_json(memo, record, replace=True)
+
+                with self.assertRaisesRegex(RuntimeError, "names another task or version"):
+                    upgrade.require_committed_history(self.task, history, "history")
+                memo.unlink()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -43,6 +43,11 @@ const (
 	// rebootLifetimeClosedRequested is the same native closure after a user
 	// stop won the recorded termination cause.
 	rebootLifetimeClosedRequested
+	// rebootLifetimeClosedUnboundWorker is a cooperative scope whose started
+	// worker's identity was never recorded: the live guardian recorded the
+	// worker's exact Wait without a worker binding, then a recovery
+	// empty-scope termination with no launches.
+	rebootLifetimeClosedUnboundWorker
 )
 
 const (
@@ -70,6 +75,9 @@ type rebootSetup struct {
 	seal bool
 	// sealExitCode selects the sealed invocation result; zero is a successful turn.
 	sealExitCode int
+	// unstarted records no start permit, raw output or provider.start: the
+	// runner stopped before preparing its provider start.
+	unstarted bool
 }
 
 // rebootFixture is the historical private-supervisor fixture whose only queue
@@ -160,6 +168,12 @@ func recordRebootRunnerEvidence(t *testing.T, fixture *historicalSupervisorFixtu
 			t.Fatal(err)
 		}
 	}
+	if setup.unstarted {
+		// The runner prepares its provider start only after the guardian
+		// acknowledges its hello, so it left no start records at all.
+		recordRebootLifetime(t, td, setup.stage)
+		return
+	}
 	permit, err := td.PrepareStart(0)
 	if err != nil {
 		t.Fatal(err)
@@ -231,6 +245,10 @@ func recordRebootLifetime(t *testing.T, td *taskdir.TaskDir, stage rebootLifetim
 		}
 	}()
 	deadline := time.Now().UTC().Add(time.Hour)
+	if stage == rebootLifetimeClosedUnboundWorker {
+		recordUnboundWorkerLifetimeClosure(ctx, t, td, deadline)
+		return
+	}
 	if _, err = td.RecordLifetimeIntentContext(ctx, taskdir.LifetimeIntentFacts{ScopeKind: task.LifetimeScopeCgroupV2, Assurance: task.LifetimeAssuranceExact, ScopePlan: "reboot-plan", BootID: rebootPreviousBootID, Deadline: deadline}); err != nil {
 		t.Fatal(err)
 	}
@@ -240,30 +258,58 @@ func recordRebootLifetime(t *testing.T, td *taskdir.TaskDir, stage rebootLifetim
 	if _, err = td.RecordLifetimeWorkerContext(ctx, taskdir.LifetimeWorkerFacts{PID: rebootWorkerPID, ProcessStart: "reboot-worker-start", BootID: rebootPreviousBootID}); err != nil {
 		t.Fatal(err)
 	}
+	recordExactRebootClosure(ctx, t, td, stage)
+}
+
+// recordExactRebootClosure adds the stage's closing records to an exact-scope
+// lifetime whose worker is already recorded.
+func recordExactRebootClosure(ctx context.Context, t *testing.T, td *taskdir.TaskDir, stage rebootLifetimeStage) {
+	t.Helper()
 	switch stage {
-	case rebootLifetimeNone, rebootLifetimeOpen:
+	case rebootLifetimeOpen:
 		// An open lifetime keeps only intent, registration, and worker.
+	case rebootLifetimeNone, rebootLifetimeClosedUnboundWorker:
+		t.Fatalf("lifetime stage %d records no exact-scope worker", stage)
 	case rebootLifetimeClosedPreviousBoot:
-		if _, err = td.RecordLifetimeTerminationContext(ctx, task.LifetimeTerminationPreviousBoot); err != nil {
+		if _, err := td.RecordLifetimeTerminationContext(ctx, task.LifetimeTerminationPreviousBoot); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = td.RecordLifetimeWorkerAbsenceContext(ctx, task.LifetimeAbsencePreviousBoot, rebootCurrentBootID); err != nil {
+		if _, err := td.RecordLifetimeWorkerAbsenceContext(ctx, task.LifetimeAbsencePreviousBoot, rebootCurrentBootID); err != nil {
 			t.Fatal(err)
 		}
 	case rebootLifetimeClosedBudget:
-		recordNativeLifetimeClosure(t, td, task.LifetimeTerminationBudget)
+		recordNativeLifetimeClosure(ctx, t, td, task.LifetimeTerminationBudget)
 	case rebootLifetimeClosedSilence:
-		recordNativeLifetimeClosure(t, td, task.StopCauseOutputSilence)
+		recordNativeLifetimeClosure(ctx, t, td, task.StopCauseOutputSilence)
 	case rebootLifetimeClosedRequested:
-		recordNativeLifetimeClosure(t, td, task.LifetimeTerminationRequested)
+		recordNativeLifetimeClosure(ctx, t, td, task.LifetimeTerminationRequested)
+	}
+}
+
+// recordUnboundWorkerLifetimeClosure records the durable facts a live guardian
+// leaves when the started worker's process identity could not be observed.
+func recordUnboundWorkerLifetimeClosure(ctx context.Context, t *testing.T, td *taskdir.TaskDir, deadline time.Time) {
+	t.Helper()
+	if _, err := td.RecordLifetimeIntentContext(ctx, taskdir.LifetimeIntentFacts{ScopeKind: task.LifetimeScopeProcessGroup, Assurance: task.LifetimeAssuranceCooperative, ScopePlan: "reboot-plan", BootID: rebootPreviousBootID, Deadline: deadline}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := td.RecordLifetimeRegistrationContext(ctx, taskdir.LifetimeRegistrationFacts{ScopeKind: task.LifetimeScopeProcessGroup, Assurance: task.LifetimeAssuranceCooperative, ScopeID: "reboot-scope", BootID: rebootPreviousBootID, Deadline: deadline}); err != nil {
+		t.Fatal(err)
+	}
+	exitCode := 1
+	wait := taskdir.LifetimeWorkerWaitFacts{ChildPID: rebootWorkerPID, Result: task.LifetimeWorkerWaitExitError, ExitCode: &exitCode}
+	if _, err := td.RecordLifetimeWorkerWaitContext(ctx, wait); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := td.RecordLifetimeTerminationContext(ctx, task.LifetimeTerminationRecovery); err != nil {
+		t.Fatal(err)
 	}
 }
 
 // recordNativeLifetimeClosure records the guardian's empty-scope termination
 // with cause, then the worker's native Wait that exited with an error.
-func recordNativeLifetimeClosure(t *testing.T, td *taskdir.TaskDir, cause string) {
+func recordNativeLifetimeClosure(ctx context.Context, t *testing.T, td *taskdir.TaskDir, cause string) {
 	t.Helper()
-	ctx := t.Context()
 	if _, err := td.RecordLifetimeTerminationContext(ctx, cause); err != nil {
 		t.Fatal(err)
 	}

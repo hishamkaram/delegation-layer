@@ -498,23 +498,29 @@ func recordQualifiedInspectionLifetimeWorkerWait(
 }
 
 func TestInspectionLifetimeWorkerWaitRejectsWrongIdentityAndConflicts(t *testing.T) {
-	t.Run("cooperative-without-worker", testInspectionWaitRejectsUnqualifiedCooperative)
 	t.Run("wrong-worker-and-pid", testInspectionWaitRejectsWrongWorkerAndPID)
 	t.Run("conflicting-replay-and-malformed-winner", testInspectionWaitRejectsConflictAndMalformedWinner)
 }
 
-func testInspectionWaitRejectsUnqualifiedCooperative(t *testing.T) {
-	t.Helper()
+// A started worker whose identity was never persisted still has an exact
+// child Wait. Closure policy, not the store, decides whether it closes.
+func TestInspectionLifetimeWorkerWaitAcceptsUnboundCooperativeWait(t *testing.T) {
 	_, op := openInspectionLifetimeTest(t)
 	facts := inspectionLifetimeRegistrationFacts(op)
 	recordInspectionLifetimeForTest(t, op, facts)
-	_, err := op.RecordLifetimeWorkerWait(taskdir.LifetimeWorkerWaitFacts{
+	first, err := op.RecordLifetimeWorkerWait(taskdir.LifetimeWorkerWaitFacts{
 		ChildPID: 123,
-		Result:   task.LifetimeWorkerWaitSuccess,
-		ExitCode: inspectionIntPointer(0),
+		Result:   task.LifetimeWorkerWaitExitError,
+		ExitCode: inspectionIntPointer(1),
 	})
-	if !errors.Is(err, task.ErrIdentityMismatch) {
-		t.Fatalf("unqualified cooperative wait error = %v, want identity mismatch", err)
+	mustInspection(t, err)
+	if task.LifetimeWorkerWaitIsQualified(first) || first.ChildPID != 123 || first.Result != task.LifetimeWorkerWaitExitError {
+		t.Fatalf("unbound cooperative wait = %+v", first)
+	}
+	read, err := op.ReadLifetimeWorkerWaitContext(t.Context())
+	mustInspection(t, err)
+	if !reflect.DeepEqual(first, read) {
+		t.Fatalf("unbound wait read changed winner: first=%+v read=%+v", first, read)
 	}
 }
 

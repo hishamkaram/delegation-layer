@@ -44,7 +44,11 @@ This document establishes the normative operational invariants for the delegatio
   independently proven empty-scope termination and one durable worker
   completion disposition before native-scope disposal or lifetime-owner
   release: the started worker's exact child-`Wait`, or `not-started` when
-  `Start` failed and no process identity exists.
+  `Start` failed and no process identity exists. When `Start` succeeded but the
+  worker's identity was never persisted, its child-`Wait` carries no worker
+  binding. That worker never received its hello acknowledgement and so could not
+  launch a provider; a cooperative scope closes on such a `Wait` only with an
+  empty durable launch set.
   A crash recovery resumes this order; it never infers termination from a
   queue row, a worker exit, or a missing control connection. A native-scope
   collision enters that same recovery transition under the existing owner

@@ -334,8 +334,8 @@ func (f *closureMemoWriteFailure) OnPostLinkDirBarrier(destination string) error
 // proving canonically and record their own version.
 func TestClosureMemoIgnoresOtherSchemaVersions(t *testing.T) {
 	store, td := memoTask(t, task.LifetimeClosureRegisteredNative)
-	other := filepath.Join(td.Dir, lifetimeDirectory, "closure-verified.v2.json")
-	must(t, os.WriteFile(other, []byte("{\"schema_version\":2}"), 0o600))
+	other := filepath.Join(td.Dir, lifetimeDirectory, "closure-verified.v1.json")
+	must(t, os.WriteFile(other, []byte("{\"schema_version\":1}"), 0o600))
 	observed, err := store.ProveTaskExecutionClosureContext(t.Context(), td.TaskID)
 	if err != nil || observed.Proof == nil {
 		t.Fatalf("other version's memo blocked closure: %+v %v", observed, err)
