@@ -75,15 +75,15 @@ def _validate_managed_lifetime(
         registration_digest=registration_digest, root=root, task=task,
         worker=worker, worker_path=worker_path,
     )
-    _validate_lifetime_wait(
-        assurance=assurance, evidence=evidence, recovered=recovered, registration_digest=registration_digest,
-        root=root, task=task, wait=wait, worker=worker,
-        worker_digest=worker_digest, worker_started=worker_started,
-    )
     launches = _read_lifetime_launches(
         directory=directory, evidence=evidence, owner_kind=owner_kind, recovered=recovered, registration_created=registration_created,
         registration_digest=registration_digest,
         root=root, task=task, window_deadline=window_deadline,
+    )
+    _validate_lifetime_wait(
+        assurance=assurance, evidence=evidence, launches=launches, recovered=recovered,
+        registration_digest=registration_digest, root=root, task=task, wait=wait, worker=worker,
+        worker_digest=worker_digest, worker_started=worker_started,
     )
     termination = _read_control_record(
         directory / _lifetime_record_name(owner_kind, "termination"),

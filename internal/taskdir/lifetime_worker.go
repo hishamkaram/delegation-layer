@@ -117,7 +117,8 @@ func (td *TaskDir) ReadLifetimeWorkerContext(ctx context.Context) (*task.Lifetim
 
 // RecordLifetimeWorkerWait persists the create-once managed-worker completion
 // disposition. An empty WorkerSHA256 is accepted when no worker started or
-// when an exact scope has no persisted worker identity to bind to.
+// when a started worker has no persisted identity to bind to; the closure
+// policy in package task decides which scopes may close on such a Wait.
 func (td *TaskDir) RecordLifetimeWorkerWait(facts LifetimeWorkerWaitFacts) (*task.LifetimeWorkerWaitRecord, error) {
 	return td.RecordLifetimeWorkerWaitContext(context.Background(), facts)
 }

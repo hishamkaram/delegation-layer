@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
 )
 
@@ -92,6 +93,25 @@ func TestStatusAndCollectReportRebootInterruption(t *testing.T) {
 			requireRebootSuccessorBusy(t, fixture)
 		})
 	}
+}
+
+// A cooperative lifetime whose started worker's identity was never recorded
+// closes on the worker's unbound Wait and an empty scope (#249). The turn
+// published nothing, so both controls report the same honest interruption as
+// any other closed, unpublished turn instead of staying pending.
+func TestStatusAndCollectReportUnboundWorkerInterruption(t *testing.T) {
+	t.Parallel()
+	fixture := newRebootFixture(t, rebootSetup{prior: testPriorSession(), stage: rebootLifetimeClosedUnboundWorker, launchEnvironment: true, unstarted: true})
+	evidence, err := taskdir.LoadLifetimeEvidenceContext(t.Context(), fixture.td)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closure, err := task.ResolveLifetimeClosure(evidence)
+	if err != nil || closure.Kind != task.LifetimeClosureRegisteredNative || evidence.Worker != nil || len(evidence.Launches) != 0 {
+		t.Fatalf("fixture closure = %+v err=%v worker=%+v launches=%d, want unbound registered-native", closure, err, evidence.Worker, len(evidence.Launches))
+	}
+	requireInterruptedExitCodes(t, fixture, "recorded_input", "continue_task")
+	requireRebootNoProviderPublication(t, fixture)
 }
 
 func TestStatusAndCollectKeepPendingWithoutClosedReleasedLifetime(t *testing.T) {

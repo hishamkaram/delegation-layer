@@ -107,6 +107,7 @@ type lifetimeGuardianTestRecords struct {
 	intentReadErr             error
 	existingTermination       *task.LifetimeTerminationRecord
 	terminationReadErr        error
+	unlaunchedReadErr         error
 	invalidLaunchRecord       bool
 	ownerKind                 string
 	intentRecordContext       context.Context

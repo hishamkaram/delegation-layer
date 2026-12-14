@@ -148,6 +148,7 @@ def _validate_lifetime_registration(
 def _validate_lifetime_wait(
         *, assurance: str,
         evidence: str,
+        launches: list[dict[str, object]],
         recovered: bool,
         registration_digest: str,
         root: str,
@@ -179,8 +180,12 @@ def _validate_lifetime_wait(
                 type(child_pid) is int and (started_wait or not_started)):
             raise AcceptanceFailure(f"{evidence} lifetime worker Wait binding mismatch for {task}")
         if worker is None:
-            require(not_started or
-                    (assurance == "exact" and worker_sha == "" and child_pid > 0),
+            # A started child Wait without a bound worker identity: the worker
+            # never received its hello acknowledgement, so it launched nothing.
+            # Only an exact scope proves that independently of the launch set.
+            unbound_started = (started_wait and "worker_sha256" not in wait and child_pid > 0 and
+                               (assurance == "exact" or not launches))
+            require(not_started or unbound_started,
                     f"{evidence} lifetime worker Wait binding mismatch for {task}")
         else:
             require(worker_sha == worker_digest and child_pid == worker["pid"] and started_wait,
@@ -223,7 +228,10 @@ def _validate_lifetime_termination(
             f"{evidence} lifetime termination binding mismatch for {task}")
     terminated_at = _canonical_timestamp(
         termination.get("observed_at"), f"{evidence} lifetime termination observed_at for {task}")
-    require(recovered or _timestamp_at_or_after(terminated_at, registration_created),
+    # A previous-boot termination is recorded on a later boot, whose clock
+    # carries no ordering against the registration's boot.
+    require(recovered or cause == "previous-boot" or
+            _timestamp_at_or_after(terminated_at, registration_created),
             f"{evidence} lifetime termination time is invalid for {task}")
     require(wait is not None or termination.get("cause") == "previous-boot",
             f"{evidence} lifetime worker Wait is missing for {task}")

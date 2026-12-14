@@ -524,7 +524,14 @@ func TestLifetimeWorkerRequiresRegistrationAndIsCreateOnce(t *testing.T) {
 
 func TestLifetimeWorkerWaitRecordsValidResultsAndQualification(t *testing.T) {
 	observedAt := time.Date(2026, time.October, 11, 11, 30, 0, 0, time.UTC)
-	t.Run("exact-unqualified", func(t *testing.T) { assertUnqualifiedLifetimeWorkerWait(t, observedAt) })
+	t.Run("exact-unqualified", func(t *testing.T) {
+		assertUnqualifiedLifetimeWorkerWait(t, task.LifetimeScopeCgroupV2, task.LifetimeAssuranceExact, observedAt)
+	})
+	// A started worker whose identity was never persisted still has an exact
+	// child Wait. Closure policy, not the store, decides whether it closes.
+	t.Run("cooperative-unqualified", func(t *testing.T) {
+		assertUnqualifiedLifetimeWorkerWait(t, task.LifetimeScopeProcessGroup, task.LifetimeAssuranceCooperative, observedAt)
+	})
 	t.Run("cooperative-not-started", func(t *testing.T) {
 		td, worker, workerDigest := prepareTaskLifetimeWorkerWait(t, task.LifetimeScopeProcessGroup, task.LifetimeAssuranceCooperative, false)
 		if worker != nil || workerDigest != "" {
@@ -580,11 +587,11 @@ func TestStopTerminationReadyAcceptsDurableNotStartedDisposition(t *testing.T) {
 	}
 }
 
-func assertUnqualifiedLifetimeWorkerWait(t *testing.T, observedAt time.Time) {
+func assertUnqualifiedLifetimeWorkerWait(t *testing.T, scopeKind, assurance string, observedAt time.Time) {
 	t.Helper()
-	td, worker, workerDigest := prepareTaskLifetimeWorkerWait(t, task.LifetimeScopeCgroupV2, task.LifetimeAssuranceExact, false)
+	td, worker, workerDigest := prepareTaskLifetimeWorkerWait(t, scopeKind, assurance, false)
 	if worker != nil || workerDigest != "" {
-		t.Fatal("exact fixture unexpectedly persisted a worker")
+		t.Fatalf("%s fixture unexpectedly persisted a worker", assurance)
 	}
 	first, err := td.RecordLifetimeWorkerWait(LifetimeWorkerWaitFacts{
 		ChildPID: 701, Result: task.LifetimeWorkerWaitSuccess,
@@ -592,7 +599,7 @@ func assertUnqualifiedLifetimeWorkerWait(t *testing.T, observedAt time.Time) {
 	})
 	must(t, err)
 	if task.LifetimeWorkerWaitIsQualified(first) || first.WorkerSHA256 != "" {
-		t.Fatalf("exact wait unexpectedly qualified: %+v", first)
+		t.Fatalf("%s wait unexpectedly qualified: %+v", assurance, first)
 	}
 	if first.ObservedAt != observedAt.Format(time.RFC3339Nano) {
 		t.Fatalf("observed timestamp = %q, want %q", first.ObservedAt, observedAt.Format(time.RFC3339Nano))
@@ -625,22 +632,7 @@ func assertQualifiedLifetimeWorkerWait(t *testing.T, observedAt time.Time, resul
 	}
 }
 
-func TestLifetimeWorkerWaitRejectsWrongIdentityAndUnqualifiedCooperative(t *testing.T) {
-	t.Run("cooperative-without-worker", func(t *testing.T) {
-		td, worker, workerDigest := prepareTaskLifetimeWorkerWait(t, task.LifetimeScopeProcessGroup, task.LifetimeAssuranceCooperative, false)
-		if worker != nil || workerDigest != "" {
-			t.Fatal("cooperative fixture unexpectedly persisted a worker")
-		}
-		_, err := td.RecordLifetimeWorkerWait(LifetimeWorkerWaitFacts{
-			ChildPID: 123,
-			Result:   task.LifetimeWorkerWaitSuccess,
-			ExitCode: taskdirIntPointer(0),
-		})
-		if !errors.Is(err, task.ErrIdentityMismatch) {
-			t.Fatalf("unqualified cooperative wait error = %v, want identity mismatch", err)
-		}
-	})
-
+func TestLifetimeWorkerWaitRejectsWrongIdentity(t *testing.T) {
 	t.Run("wrong-worker-digest", func(t *testing.T) {
 		td, worker, _ := prepareTaskLifetimeWorkerWait(t, task.LifetimeScopeProcessGroup, task.LifetimeAssuranceCooperative, true)
 		_, err := td.RecordLifetimeWorkerWait(LifetimeWorkerWaitFacts{

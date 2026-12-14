@@ -129,6 +129,13 @@ func (o *Operation) readManagedWorkerResultContext(ctx context.Context) (*contra
 			return nil, false, os.ErrNotExist
 		}
 		if evidence.Termination == nil {
+			// A started worker without a recorded identity publishes its exact
+			// Wait before the guardian proves the scope empty, so that
+			// termination is still pending. Every other Wait follows its
+			// termination.
+			if task.LifetimeWorkerWaitIsUnbound(evidence.WorkerWait) {
+				return nil, false, os.ErrNotExist
+			}
 			return nil, false, lifetimeDependencyError(os.ErrNotExist)
 		}
 		return nil, false, task.ErrEvidenceFault

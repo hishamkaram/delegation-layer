@@ -110,22 +110,33 @@ func reconcileOwnedLifetime(ctx context.Context, evidence task.LifetimeEvidence,
 	}
 	switch lifetime.CompareBootIDs(evidence.Registration.BootID, bootID) {
 	case lifetime.BootDifferent:
-		if err = reconcilePreviousBootLifetime(ctx, evidence.Termination != nil, func(ctx context.Context, cause string) (*task.LifetimeTerminationRecord, error) {
-			record, writeErr := recordTermination(ctx, cause)
-			if writeErr == nil {
-				evidence.Termination = record
-			}
-			return record, writeErr
-		}); err != nil {
-			return err
-		}
-		return persistRecoveredLifetimeAbsence(ctx, &evidence, task.LifetimeAbsencePreviousBoot, bootID, recordAbsence)
+		return reconcileRegisteredPreviousBootLifetime(ctx, &evidence, bootID, recordTermination, recordAbsence)
 	case lifetime.BootUnknown:
 		return fmt.Errorf("%w: stored boot identity cannot prove native lifetime recovery", task.ErrEvidenceFault)
 	case lifetime.BootSame:
 		return reconcileCurrentBootLifetime(ctx, &evidence, bootID, recordTermination, recordAbsence)
 	}
 	return task.ErrEvidenceFault
+}
+
+// reconcileRegisteredPreviousBootLifetime records the previous-boot empty-scope
+// termination, then completes the worker disposition. A Wait the live guardian
+// already recorded stays authoritative; otherwise the previous boot proves the
+// worker absent.
+func reconcileRegisteredPreviousBootLifetime(ctx context.Context, evidence *task.LifetimeEvidence, bootID string, recordTermination lifetimeTerminationWriter, recordAbsence lifetimeAbsenceWriter) error {
+	if err := reconcilePreviousBootLifetime(ctx, evidence.Termination != nil, func(ctx context.Context, cause string) (*task.LifetimeTerminationRecord, error) {
+		record, writeErr := recordTermination(ctx, cause)
+		if writeErr == nil {
+			evidence.Termination = record
+		}
+		return record, writeErr
+	}); err != nil {
+		return err
+	}
+	if evidence.WorkerWait != nil {
+		return requireRecoveredLifetimeClosure(*evidence)
+	}
+	return persistRecoveredLifetimeAbsence(ctx, evidence, task.LifetimeAbsencePreviousBoot, bootID, recordAbsence)
 }
 
 func reconcileCurrentBootLifetime(ctx context.Context, evidence *task.LifetimeEvidence, bootID string, recordTermination lifetimeTerminationWriter, recordAbsence lifetimeAbsenceWriter) (resultErr error) {
@@ -186,7 +197,11 @@ func persistRecoveredLifetimeAbsence(ctx context.Context, evidence *task.Lifetim
 		return err
 	}
 	evidence.WorkerWait = completion
-	closure, err := task.ResolveLifetimeClosure(*evidence)
+	return requireRecoveredLifetimeClosure(*evidence)
+}
+
+func requireRecoveredLifetimeClosure(evidence task.LifetimeEvidence) error {
+	closure, err := task.ResolveLifetimeClosure(evidence)
 	if err != nil {
 		return err
 	}

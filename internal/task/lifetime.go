@@ -113,8 +113,9 @@ type LifetimeWorkerRecord struct {
 
 // LifetimeWorkerWaitRecord binds one create-once managed-worker completion
 // disposition to its registration or prepared intent. WorkerSHA256 is
-// optional only when no child started, an exact scope has an unqualified Wait
-// observation, or a previous-boot absence witness has no worker record.
+// optional only when no child started, a started child's exact Wait has no
+// persisted worker identity to bind to, or a previous-boot absence witness has
+// no worker record.
 type LifetimeWorkerWaitRecord struct {
 	SchemaVersion      int                      `json:"schema_version"`
 	RootID             string                   `json:"root_id"`
@@ -330,6 +331,14 @@ func LifetimeWorkerWaitMatchesWorker(wait *LifetimeWorkerWaitRecord, worker *Lif
 // canonical worker identity needed for qualified proof.
 func LifetimeWorkerWaitIsQualified(wait *LifetimeWorkerWaitRecord) bool {
 	return wait != nil && wait.Result != LifetimeWorkerWaitAbsent && wait.WorkerSHA256 != ""
+}
+
+// LifetimeWorkerWaitIsUnbound reports whether the durable disposition is the
+// exact Wait of a started worker whose process identity was never recorded.
+// The guardian publishes such a Wait before it proves the scope empty.
+func LifetimeWorkerWaitIsUnbound(wait *LifetimeWorkerWaitRecord) bool {
+	return wait != nil && wait.WorkerSHA256 == "" && wait.ChildPID > 0 &&
+		wait.Result != LifetimeWorkerWaitAbsent && wait.Result != LifetimeWorkerWaitNotStarted
 }
 
 // LifetimeWorkerWaitProvesNotStarted reports whether the durable disposition

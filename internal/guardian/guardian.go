@@ -68,7 +68,9 @@ func (g *Guardian) Run(ctx context.Context) (resultErr error) {
 // runOwned holds the lifetime-owner lease across scope creation, worker
 // execution, and finalization. Native termination becomes durable before the
 // guardian waits for the worker, because that worker may itself be waiting for
-// a provider process owned by the scope.
+// a provider process owned by the scope. The exception is a started worker
+// whose identity was never recorded: it was never acknowledged and launched
+// nothing, so its Wait becomes durable before the empty-scope termination.
 func (g *Guardian) runOwned(ctx context.Context) (resultErr error) {
 	startupCtx, cancelStartup := g.startupContext(ctx)
 	defer cancelStartup()
@@ -149,19 +151,12 @@ func (g *Guardian) refuseTerminalReplay(ctx context.Context) error {
 	if ctx == nil {
 		return context.Canceled
 	}
-	if g.options.OwnerKind == task.LifetimeOwnerTask {
-		reader, ok := g.options.Records.(lifetimeTaskLaunchRefusalReader)
-		if !ok {
-			return fmt.Errorf("%w: task lifetime records do not expose launch refusal", errLifetimeGuardianInvalid)
-		}
-		refused, err := reader.TaskLaunchRefusedContext(ctx)
-		if err != nil {
-			return err
-		}
-		if refused {
-			return task.ErrTerminalTask
-		}
+	if err := g.refuseRefusedTaskLaunch(ctx); err != nil {
+		return err
 	}
+	// Any durable completion disposition decides this lifetime's single worker:
+	// an absence witness, or the Wait of a worker that already started. A
+	// second worker's Wait could never be recorded over that create-once winner.
 	completion, completionErr := g.options.Records.ReadLifetimeWorkerWaitContext(ctx)
 	if completionErr == nil && task.LifetimeWorkerWaitProvesAbsence(completion) {
 		return task.ErrTerminalTask
@@ -172,6 +167,9 @@ func (g *Guardian) refuseTerminalReplay(ctx context.Context) error {
 	if err := g.refuseAuxiliaryUnlaunchedReplay(ctx); err != nil {
 		return err
 	}
+	if completionErr == nil && completion != nil {
+		return g.reconcileDecidedLifetime(ctx)
+	}
 	record, err := g.options.Records.ReadLifetimeTerminationContext(ctx)
 	if task.RecordAbsent(err) {
 		return nil
@@ -181,6 +179,49 @@ func (g *Guardian) refuseTerminalReplay(ctx context.Context) error {
 	}
 	if record == nil || !record.ScopeEmpty {
 		return fmt.Errorf("%w: termination reader returned invalid record", task.ErrEvidenceFault)
+	}
+	return task.ErrTerminalTask
+}
+
+// refuseRefusedTaskLaunch refuses a task whose launch was durably refused.
+// Other owner kinds have no task launch refusal.
+func (g *Guardian) refuseRefusedTaskLaunch(ctx context.Context) error {
+	if g.options.OwnerKind != task.LifetimeOwnerTask {
+		return nil
+	}
+	reader, ok := g.options.Records.(lifetimeTaskLaunchRefusalReader)
+	if !ok {
+		return fmt.Errorf("%w: task lifetime records do not expose launch refusal", errLifetimeGuardianInvalid)
+	}
+	refused, err := reader.TaskLaunchRefusedContext(ctx)
+	if err != nil {
+		return err
+	}
+	if refused {
+		return task.ErrTerminalTask
+	}
+	return nil
+}
+
+// reconcileDecidedLifetime refuses a replay whose worker is already decided.
+// An earlier owner can stop after recording a started worker's Wait and before
+// its empty-scope termination, so the unfinished lifetime is first reconciled
+// under this owner lease: the same owned recovery a scope collision runs.
+func (g *Guardian) reconcileDecidedLifetime(ctx context.Context) error {
+	termination, err := g.options.Records.ReadLifetimeTerminationContext(ctx)
+	if err == nil {
+		if termination == nil || !termination.ScopeEmpty {
+			return fmt.Errorf("%w: termination reader returned invalid record", task.ErrEvidenceFault)
+		}
+		return task.ErrTerminalTask
+	}
+	if !task.RecordAbsent(err) {
+		return fmt.Errorf("read lifetime termination before launch: %w", err)
+	}
+	recoveryCtx, cancel := g.recoveryContext(ctx)
+	defer cancel()
+	if err = g.options.ReconcileOwned(recoveryCtx); err != nil {
+		return errors.Join(task.ErrTerminalTask, fmt.Errorf("reconcile decided lifetime: %w", err))
 	}
 	return task.ErrTerminalTask
 }

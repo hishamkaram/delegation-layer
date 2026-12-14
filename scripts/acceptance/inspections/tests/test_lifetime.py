@@ -397,6 +397,23 @@ class InspectionHarnessTests(unittest.TestCase):
         with self.assertRaisesRegex(AcceptanceFailure, "worker Wait binding mismatch"):
             self.fixture.ops.validate_inspection_journals()
 
+    def test_managed_guardian_wait_without_worker_identity_cannot_prove_success(self):
+        directory = self.fixture.inspection_records(managed_exit_proof=True)
+        (directory / "lifetime-worker.json").unlink()
+        (directory / "lifetime-launch-00000000000000000001.json").unlink()
+        termination_path = directory / "lifetime-termination.json"
+        termination = read_json(termination_path)
+        termination.update(launch_count=0, cause="recovery", launch_set_sha256=evidence_digests.sha(
+            evidence_encoding.canonical_go_json([])))
+        write_json(termination_path, termination, replace=True)
+        wait_path = directory / "lifetime-worker-wait.json"
+        wait = read_json(wait_path)
+        del wait["worker_sha256"]
+        write_json(wait_path, wait, replace=True)
+
+        with self.assertRaisesRegex(AcceptanceFailure, "lacks a bound worker identity"):
+            self.fixture.ops.validate_inspection_journals()
+
     def test_managed_guardian_proof_survives_failed_or_removed_queue_row(self):
         self.fixture.inspection_records(managed_exit_proof=True)
         self.fixture.durable_ordinary_admission()
@@ -528,6 +545,75 @@ class InspectionHarnessTests(unittest.TestCase):
             scope_kind="cgroup-v2")
 
         self.assertTrue(self.fixture.ops.failure_queue_finished(
+            self.fixture.ordinary_only_status({"Failed": 17})))
+
+    def test_managed_ordinary_cooperative_unbound_failure_is_valid(self):
+        directory = self.fixture.ordinary_only_admission("managed")
+        self.fixture.managed_ordinary_lifetime(
+            directory, wait_result="exit-error", with_worker=False,
+            termination_cause="recovery")
+
+        self.assertTrue(self.fixture.ops.failure_queue_finished(
+            self.fixture.ordinary_only_status({"Failed": 17})))
+
+    def test_managed_ordinary_cooperative_unbound_wait_rejects_noncanonical_worker_digest(self):
+        self._assert_unbound_wait_rejects_noncanonical_worker_digest("process-group")
+
+    def test_managed_ordinary_exact_unbound_wait_rejects_noncanonical_worker_digest(self):
+        self._assert_unbound_wait_rejects_noncanonical_worker_digest("cgroup-v2")
+
+    def _assert_unbound_wait_rejects_noncanonical_worker_digest(self, scope_kind: str) -> None:
+        # Canonical Go encoding omits an empty worker digest; an explicit empty
+        # one is evidence Go never wrote.
+        directory = self.fixture.ordinary_only_admission("managed")
+        lifetime = self.fixture.managed_ordinary_lifetime(
+            directory, wait_result="exit-error", with_worker=False,
+            termination_cause="recovery", scope_kind=scope_kind)
+        wait_path = lifetime / "worker-wait.json"
+        wait = read_json(wait_path)
+        wait["worker_sha256"] = ""
+        write_json(wait_path, wait, replace=True)
+
+        self.assertFalse(self.fixture.ops.failure_queue_finished(
+            self.fixture.ordinary_only_status({"Failed": 17})))
+
+    def test_managed_ordinary_unbound_wait_with_previous_boot_termination_ignores_clock_rollback(self):
+        # The live guardian recorded the unbound Wait; the next boot recorded
+        # the termination. A clock corrected backward across that reboot does
+        # not order the two boots, so the termination time is not compared.
+        directory = self.fixture.ordinary_only_admission("managed")
+        lifetime = self.fixture.managed_ordinary_lifetime(
+            directory, wait_result="exit-error", with_worker=False,
+            termination_cause="previous-boot")
+        termination_path = lifetime / "terminated.json"
+        termination = read_json(termination_path)
+        termination["observed_at"] = "2026-09-15T00:00:01Z"
+        write_json(termination_path, termination, replace=True)
+
+        self.assertTrue(self.fixture.ops.failure_queue_finished(
+            self.fixture.ordinary_only_status({"Failed": 17})))
+
+    def test_managed_ordinary_cooperative_unbound_wait_rejects_launches(self):
+        directory = self.fixture.ordinary_only_admission("managed")
+        lifetime = self.fixture.managed_ordinary_lifetime(
+            directory, wait_result="exit-error", with_worker=False,
+            termination_cause="recovery")
+        registration = read_json(lifetime / "registration.json")
+        launch = {
+            "schema_version": 1, "root_id": registration["root_id"], "task_id": registration["task_id"],
+            "registration_sha256": digest(lifetime / "registration.json"), "sequence": 1,
+            "pid": 2002, "process_start": "fixture-ordinary-launch", "pgid": 2002,
+            "started_at": "2026-09-15T00:00:07Z",
+        }
+        write_json(lifetime / "00000000000000000001.launch.json", launch)
+        termination_path = lifetime / "terminated.json"
+        termination = read_json(termination_path)
+        termination["launch_count"] = 1
+        termination["launch_set_sha256"] = evidence_digests.sha(
+            evidence_encoding.canonical_go_json([launch]))
+        write_json(termination_path, termination, replace=True)
+
+        self.assertFalse(self.fixture.ops.failure_queue_finished(
             self.fixture.ordinary_only_status({"Failed": 17})))
 
     def test_managed_ordinary_previous_boot_termination_does_not_require_wait(self):

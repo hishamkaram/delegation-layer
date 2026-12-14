@@ -116,16 +116,7 @@ func validateLifetimeNativeCompletionBinding(record *LifetimeWorkerWaitRecord, e
 		return ErrIdentityMismatch
 	}
 	if worker == nil {
-		if LifetimeWorkerWaitProvesNotStarted(record) {
-			if len(evidence.Launches) != 0 {
-				return ErrIdentityMismatch
-			}
-			return nil
-		}
-		if LifetimeWorkerWaitIsQualified(record) || registration.Assurance != LifetimeAssuranceExact {
-			return ErrIdentityMismatch
-		}
-		return nil
+		return validateLifetimeWorkerlessCompletion(record, registration, evidence.Launches)
 	}
 	workerDigest, err := lifetimeCompletionDigest(worker)
 	if err != nil {
@@ -136,6 +127,28 @@ func validateLifetimeNativeCompletionBinding(record *LifetimeWorkerWaitRecord, e
 		return ErrIdentityMismatch
 	}
 	return nil
+}
+
+// validateLifetimeWorkerlessCompletion binds a native completion that has no
+// persisted worker identity. A not-started disposition launched nothing. An
+// unbound Wait belongs to a started worker that never received its hello
+// acknowledgement, so it could not launch a provider: an exact scope proves
+// that independently, and a cooperative scope requires an empty launch set.
+func validateLifetimeWorkerlessCompletion(record *LifetimeWorkerWaitRecord, registration *LifetimeRegistrationRecord, launches []LifetimeLaunchRecord) error {
+	switch {
+	case LifetimeWorkerWaitProvesNotStarted(record):
+		if len(launches) != 0 {
+			return ErrIdentityMismatch
+		}
+		return nil
+	case LifetimeWorkerWaitIsUnbound(record):
+		if registration.Assurance != LifetimeAssuranceExact && len(launches) != 0 {
+			return ErrIdentityMismatch
+		}
+		return nil
+	default:
+		return ErrIdentityMismatch
+	}
 }
 
 // ResolveLifetimeClosure returns the single closure decision for complete or

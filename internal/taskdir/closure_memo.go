@@ -28,8 +28,8 @@ import (
 // ignored rather than treated as invalid, and upgrades or downgrades never
 // fail closed on a memo they did not write.
 const (
-	closureMemoSchemaVersion = 1
-	closureMemoName          = "closure-verified.v1.json"
+	closureMemoSchemaVersion = 2
+	closureMemoName          = "closure-verified.v2.json"
 	closureMemoNamePrefix    = "closure-verified.v"
 	closureMemoNameSuffix    = ".json"
 )

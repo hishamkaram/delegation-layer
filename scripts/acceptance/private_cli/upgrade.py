@@ -39,30 +39,42 @@ import uuid
 from scripts.acceptance.processes.observation import wait_until
 
 
-# Mutating maintenance owners may add this derived, write-once closure memo to
-# a closed task. It is never task history: every canonical record must stay
-# byte-identical, and every record and absence the memo binds must match them.
-CLOSURE_MEMO = "lifetime/closure-verified.v1.json"
+# Mutating maintenance owners may add a derived, write-once closure memo to a
+# closed task. It is never task history: every canonical record must stay
+# byte-identical, and every record and absence a memo binds must match them.
+# Each schema version owns its own memo name, so an upgraded binary may add its
+# version's memo beside one an earlier binary wrote; neither is rewritten.
+CLOSURE_MEMO = re.compile(r"lifetime/closure-verified\.v([1-9][0-9]*)\.json")
+
+
+def _split_closure_memos(entries: dict[str, dict[str, object]]) -> dict[str, dict[str, object]]:
+    return {name: entries.pop(name) for name in list(entries) if CLOSURE_MEMO.fullmatch(name)}
 
 
 def require_committed_history(directory: Path, history: dict[str, dict[str, object]], message: str) -> None:
     current = snapshot(directory)
-    memo = current.pop(CLOSURE_MEMO, None)
+    memos = _split_closure_memos(current)
     baseline = dict(history)
-    baseline_memo = baseline.pop(CLOSURE_MEMO, None)
+    baseline_memos = _split_closure_memos(baseline)
     require(current == baseline, message)
-    require(baseline_memo is None or memo == baseline_memo, message + " (closure memo rewritten)")
-    if memo is None:
-        return
-    record = read_json(directory / CLOSURE_MEMO)
-    require(record.get("schema_version") == 1 and record.get("task_id") == directory.name,
-            message + " (closure memo names another task)")
-    bound = [record.get("reference"), *(entry.get("name") for entry in record.get("records", []))]
-    digests = [record.get("reference_sha256"), *(entry.get("sha256") for entry in record.get("records", []))]
-    require(all(name in current and current[name]["sha256"] == digest for name, digest in zip(bound, digests)),
-            message + " (closure memo does not bind current records)")
-    require(all(name not in current for name in record.get("absent", [])),
-            message + " (closure memo absence contradicts current records)")
+    require(all(memos.get(name) == entry for name, entry in baseline_memos.items()),
+            message + " (closure memo rewritten)")
+    for name in memos:
+        named = CLOSURE_MEMO.fullmatch(name)
+        if named is None:
+            raise RuntimeError(message + " (closure memo name is invalid)")
+        record = read_json(directory / name)
+        schema_version = record.get("schema_version")
+        require(type(schema_version) is int and schema_version == int(named.group(1)) and
+                record.get("task_id") == directory.name,
+                message + " (closure memo names another task or version)")
+        bound = [record.get("reference"), *(entry.get("name") for entry in record.get("records", []))]
+        digests = [record.get("reference_sha256"), *(entry.get("sha256") for entry in record.get("records", []))]
+        require(all(item in current and current[item]["sha256"] == digest for item, digest in zip(bound, digests)),
+                message + " (closure memo does not bind current records)")
+        require(all(item not in current for item in record.get("absent", [])),
+                message + " (closure memo absence contradicts current records)")
+
 
 def observe_installed_package(state, libexec):
     """Read the actual current generation without fabricating historical provenance."""

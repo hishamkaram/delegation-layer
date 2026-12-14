@@ -934,6 +934,9 @@ func (r *lifetimeGuardianTestRecords) ReadLifetimeUnlaunchedContext(ctx context.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if r.unlaunchedReadErr != nil {
+		return nil, r.unlaunchedReadErr
+	}
 	return nil, os.ErrNotExist
 }
 
@@ -942,4 +945,82 @@ func (r *lifetimeGuardianTestRecords) TaskLaunchRefusedContext(ctx context.Conte
 		return false, context.Canceled
 	}
 	return false, ctx.Err()
+}
+
+// A replay whose earlier owner recorded a started worker's unbound Wait but
+// stopped before termination is decided: it must start no scope or worker, yet
+// reconcile the unfinished lifetime under its lease, as a scope collision
+// would, instead of leaving the lifetime open (#249). A termination that cannot
+// be read is reported, not hidden behind the refusal.
+func TestLifetimeGuardianDecidedReplayReconcilesBeforeRefusing(t *testing.T) {
+	reconcileErr := errors.New("owned recovery could not prove the scope empty")
+	for _, tc := range []decidedReplayCase{
+		{name: "reconciled", ownerKind: task.LifetimeOwnerTask, wantErr: task.ErrTerminalTask, wantReconciles: 1},
+		{name: "reconcile-failure", ownerKind: task.LifetimeOwnerTask, reconcileErr: reconcileErr, wantErr: reconcileErr, wantReconciles: 1},
+		{name: "unreadable-termination", ownerKind: task.LifetimeOwnerTask, terminationErr: task.ErrIdentityMismatch, wantErr: task.ErrIdentityMismatch},
+		// An auxiliary journal's unlaunched fence is validated before any
+		// reconciliation, so a corrupt fence is reported, never closed over.
+		{name: "corrupt-auxiliary-fence", ownerKind: task.LifetimeOwnerWorkspace, unlaunchedErr: task.ErrEvidenceFault, wantErr: task.ErrEvidenceFault},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertLifetimeGuardianDecidedReplay(t, tc)
+		})
+	}
+}
+
+type decidedReplayCase struct {
+	name           string
+	ownerKind      string
+	reconcileErr   error
+	terminationErr error
+	unlaunchedErr  error
+	wantErr        error
+	wantReconciles int
+}
+
+func assertLifetimeGuardianDecidedReplay(t *testing.T, tc decidedReplayCase) {
+	t.Helper()
+	serverConn, clientConn := net.Pipe()
+	t.Cleanup(func() {
+		if closeErr := errors.Join(serverConn.Close(), clientConn.Close()); closeErr != nil {
+			t.Errorf("close connections: %v", closeErr)
+		}
+	})
+	timeline := &lifetimeGuardianTestTimeline{}
+	owner := &lifetimeGuardianTestOwner{timeline: timeline}
+	exitCode := 1
+	records := &lifetimeGuardianTestRecords{
+		timeline:           timeline,
+		terminationReadErr: tc.terminationErr,
+		unlaunchedReadErr:  tc.unlaunchedErr,
+		existingCompletion: &task.LifetimeWorkerWaitRecord{ChildPID: 303, Result: task.LifetimeWorkerWaitExitError, ExitCode: &exitCode},
+	}
+	reconciles, scopeCalls, startCalls := 0, 0, 0
+	guardian, err := New(Options{
+		RootID: lifetimeGuardianTestRootID, TaskID: lifetimeGuardianTestTaskID,
+		OwnerKind: tc.ownerKind, Deadline: time.Now().Add(time.Hour), Records: records,
+		AcquireOwner: func(context.Context) (Owner, error) { return owner, nil },
+		ReconcileOwned: func(context.Context) error {
+			reconciles++
+			return tc.reconcileErr
+		},
+		Worker: exec.Command("unused-lifetime-worker"), Connection: serverConn,
+		ScopeFactory: func(lifetime.Plan) (Scope, error) {
+			scopeCalls++
+			return nil, errors.New("scope must not be created")
+		},
+		StartWorker: func(*exec.Cmd) error {
+			startCalls++
+			return errors.New("worker must not start")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = guardian.Run(t.Context()); !errors.Is(err, tc.wantErr) {
+		t.Fatalf("Run error = %v, want %v", err, tc.wantErr)
+	}
+	if reconciles != tc.wantReconciles || scopeCalls != 0 || startCalls != 0 || owner.releases != 1 {
+		t.Fatalf("decided replay: reconciles=%d scope=%d start=%d releases=%d, want %d/0/0/1", reconciles, scopeCalls, startCalls, owner.releases, tc.wantReconciles)
+	}
 }

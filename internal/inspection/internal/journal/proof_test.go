@@ -368,3 +368,39 @@ func completedManagedProofOperation(t *testing.T) (*taskdir.Store, *Operation) {
 	}
 	return store, op
 }
+
+// A started worker whose identity was never recorded has its exact Wait
+// published before the guardian proves the scope empty (#249). Until that
+// termination is durable the inspection is pending, not corrupt evidence; once
+// it is durable the worker's exit is a failure, never an eligible result.
+func TestManagedUnboundWorkerWaitAwaitsTermination(t *testing.T) {
+	store, request, binding := inspectionFixture(t)
+	binding.RunnerOwnership = task.RunnerOwnershipManaged
+	binding.WorkerExitProof = WorkerExitProofGuardianWaitV1
+	op, err := OpenOperation(store, request, binding, time.Now().UTC())
+	mustInspection(t, err)
+	t.Cleanup(func() { mustInspection(t, op.Close()) })
+	owner, err := op.AcquireLifetimeOwner(t.Context())
+	mustInspection(t, err)
+	t.Cleanup(func() { mustInspection(t, owner.Release()) })
+	recordInspectionLifetimeForTest(t, op, inspectionLifetimeRegistrationFacts(op))
+	mustInspection(t, op.RecordReceipt(42))
+	_, err = op.RecordLifetimeWorkerWait(taskdir.LifetimeWorkerWaitFacts{
+		ChildPID: 1001, Result: task.LifetimeWorkerWaitExitError,
+		ExitCode: inspectionIntPointer(1), ObservedAt: time.Now().UTC(),
+	})
+	mustInspection(t, err)
+
+	result, succeeded, err := op.ReadWorkerResultContext(t.Context())
+	if result != nil || succeeded || !task.RecordAbsent(err) {
+		t.Fatalf("unbound Wait before termination: result=%+v succeeded=%t error=%v, want pending", result, succeeded, err)
+	}
+
+	_, err = op.RecordLifetimeTermination(task.LifetimeTerminationRecovery)
+	mustInspection(t, err)
+	result, succeeded, err = op.ReadWorkerResultContext(t.Context())
+	mustInspection(t, err)
+	if succeeded || (result != nil && result.Reason == ResultEligible) {
+		t.Fatalf("unbound Wait after termination: result=%+v succeeded=%t, want worker failure", result, succeeded)
+	}
+}

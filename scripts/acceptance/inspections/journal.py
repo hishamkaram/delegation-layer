@@ -261,9 +261,12 @@ def _read_inspection_completion(
             raise AcceptanceFailure(f"inspection exit authority is invalid for {task}")
         managed_wait = managed_lifetime["worker_wait"]
         # The shared lifetime validator owns valid missing-Wait recovery
-        # variants. A validated absence is never projected as success.
+        # variants. A validated absence is never projected as success, and a
+        # Wait without a bound worker identity cannot prove a worker success.
         managed_worker_succeeded = (isinstance(managed_wait, dict) and
                                     managed_wait.get("result") == "success")
+        require(not managed_worker_succeeded or bool(managed_wait.get("worker_sha256")),
+                f"inspection worker success lacks a bound worker identity for {task}")
     if result is not None or completion is not None or observation is not None or ordinary_matches:
         require(start is not None, f"inspection start guard is missing for {task}")
     start_created: tuple[datetime, int] | None = None

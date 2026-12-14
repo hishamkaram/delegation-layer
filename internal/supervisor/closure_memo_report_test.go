@@ -16,7 +16,7 @@ import (
 type closureMemoLinkFailure struct{ taskdir.BaseFaultInjector }
 
 func (*closureMemoLinkFailure) OnLink(_, destination string) error {
-	if filepath.Base(destination) == "closure-verified.v1.json" {
+	if name := filepath.Base(destination); strings.HasPrefix(name, "closure-verified.v") && strings.HasSuffix(name, ".json") {
 		return errors.New("fixture memo link failure")
 	}
 	return nil

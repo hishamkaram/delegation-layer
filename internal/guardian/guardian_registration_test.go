@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
+	"reflect"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -635,6 +638,72 @@ func TestLifetimeGuardianWaitPublicationRetriesBeforeReleasingAuthority(t *testi
 	}
 	if destroy, release := f.scope.disposalCounts(); destroy != 1 || release != 1 {
 		t.Fatalf("durable Wait disposal = destroy %d release %d, want 1/1", destroy, release)
+	}
+	assertTimelineOrder(t, f.timeline.snapshot(), "worker-wait-record", "scope-destroy", "scope-release", "release")
+}
+
+// A started worker whose identity could not be observed still owns an exact
+// child Wait. A transient failure to publish that unbound Wait, even one that
+// also carries an identity-mismatch cause, keeps the owner and scope until the
+// Wait is durable, then the lifetime closes (#249).
+func TestLifetimeGuardianUnboundWaitPublicationRetriesBeforeReleasingAuthority(t *testing.T) {
+	observeErr := errors.New("worker identity unobservable")
+	transient := errors.Join(task.ErrIdentityMismatch, syscall.EIO)
+	retryEntered := make(chan struct{})
+	retryRelease := make(chan struct{})
+	// The retry waits on an uncancellable cleanup context, so it is released
+	// on every exit; otherwise a failed assertion would leave the fixture
+	// cleanup waiting for the guardian forever.
+	var releaseOnce sync.Once
+	releaseRetry := func() { releaseOnce.Do(func() { close(retryRelease) }) }
+	f := newLifetimeGuardianTestFixtureWithOptions(
+		t,
+		nil,
+		lifetime.KindProcessGroup,
+		lifetime.AssuranceCooperative,
+		nil,
+		nil,
+		func(options *Options) {
+			options.ObserveWorker = func(*exec.Cmd) (lifetime.ProcessRef, error) {
+				return lifetime.ProcessRef{}, observeErr
+			}
+			lifetimeGuardianTestRecordsFromOptions(t, options).workerWaitErrors = []error{transient, nil}
+			options.WaitRecordRetry = func(ctx context.Context) error {
+				close(retryEntered)
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-retryRelease:
+					return nil
+				}
+			}
+		},
+	)
+	// Registered after the fixture, so it runs before the fixture's cleanup.
+	t.Cleanup(releaseRetry)
+	f.worker.release()
+	select {
+	case <-retryEntered:
+	case <-time.After(time.Second):
+		t.Fatal("guardian did not retry unbound Wait publication")
+	}
+	if destroy, release := f.scope.disposalCounts(); destroy != 0 || release != 0 {
+		t.Fatalf("unpublished unbound Wait disposal = destroy %d release %d, want 0/0", destroy, release)
+	}
+	if events := f.timeline.snapshot(); timelineIndex(events, "release") >= 0 {
+		t.Fatalf("unpublished unbound Wait released lifetime owner: %v", events)
+	}
+	releaseRetry()
+	if err := f.waitRun(t); !errors.Is(err, observeErr) {
+		t.Fatalf("Run error after durable unbound Wait = %v, want observation failure", err)
+	}
+	waits := f.records.recordedWorkerWaits()
+	// Compare values: each candidate's exit code is a separate pointer.
+	if len(waits) != 2 || !reflect.DeepEqual(waits[0], waits[1]) || waits[0].WorkerSHA256 != "" || waits[0].ChildPID <= 0 {
+		t.Fatalf("unbound Wait retry = %+v, want two identical unbound child Waits", waits)
+	}
+	if destroy, release := f.scope.disposalCounts(); destroy != 1 || release != 1 {
+		t.Fatalf("durable unbound Wait disposal = destroy %d release %d, want 1/1", destroy, release)
 	}
 	assertTimelineOrder(t, f.timeline.snapshot(), "worker-wait-record", "scope-destroy", "scope-release", "release")
 }

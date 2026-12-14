@@ -517,7 +517,7 @@ supervisor maintenance owners mark only their own interrupted scans, so a
 deadline from any other step, or one joined to an evidence fault, keeps
 fail-closed guidance. Owners reserve part of the caller's deadline for the reply.
 
-Taskdir can record one write-once `lifetime/closure-verified.v1.json` per eligible closed task.
+Taskdir can record one write-once `lifetime/closure-verified.v2.json` per eligible closed task.
 It is a derived acceleration memo, never closure authority: it binds the root,
 task, closure kind, reference digest, the digest of every prepared and lifetime
 record the canonical proof read, and the records that must stay absent. Only
@@ -572,7 +572,13 @@ Recovery and cleanup share their existing owners rather than a second policy.
 The execution runner owns one provider `Start` and its corresponding `Wait`.
 The guardian owns stop authority and the native scope through finalization.
 It records intent before scope creation, records the worker before acknowledging
-startup, and retains its owner lease while closure is unresolved.
+startup, and retains its owner lease while closure is unresolved. If the started
+worker's process identity cannot be observed, the guardian never acknowledges its
+hello, records the worker's exact `Wait` without a worker binding, proves the
+scope empty and closes the lifetime; the unpublished turn then reports
+`interrupted` like any other closed turn without an outcome. Earlier releases
+reject that cooperative closure as an evidence fault, so keep a compatible build
+for a root that holds one.
 
 Passive observation (`status`, `collect`, continuation offers) never takes the
 runner's `.run.lock` before the runner has acquired it (`provider.start`,
