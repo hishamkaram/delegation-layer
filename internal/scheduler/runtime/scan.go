@@ -6,7 +6,12 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/skipping"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
+	runfailure "github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/failure"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/tick"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
@@ -16,7 +21,7 @@ func (l *loop) scan(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	bySchedule := make(map[string]contract.Occurrence, len(active))
+	bySchedule := make(map[string]scheduleoccurrence.Occurrence, len(active))
 	activeTasks := make(map[string]bool, len(active))
 	for _, occurrence := range active {
 		bySchedule[occurrence.ScheduleID] = occurrence
@@ -54,8 +59,8 @@ func (l *loop) refreshObservationRound() {
 	}
 }
 
-func (l *loop) readActive(ctx context.Context) ([]contract.Occurrence, error) {
-	var active []contract.Occurrence
+func (l *loop) readActive(ctx context.Context) ([]scheduleoccurrence.Occurrence, error) {
+	var active []scheduleoccurrence.Occurrence
 	page := contract.ActivePage{Limit: contract.MaxPageLimit}
 	for ctx.Err() == nil {
 		result, err := l.config.Store.ActiveOccurrences(ctx, page)
@@ -63,8 +68,8 @@ func (l *loop) readActive(ctx context.Context) ([]contract.Occurrence, error) {
 			return nil, fmt.Errorf("scheduler active occurrences: %w", err)
 		}
 		for _, occurrence := range result.Occurrences {
-			if err := contract.ValidateOccurrence(occurrence); err != nil {
-				return nil, storeError("active occurrence", occurrence, err)
+			if err := scheduleoccurrence.ValidateOccurrence(occurrence); err != nil {
+				return nil, runfailure.StoreError("active occurrence", occurrence, err)
 			}
 			if occurrence.ScheduleID <= page.AfterScheduleID || occurrence.Release != nil {
 				return nil, fmt.Errorf("%w: invalid active occurrence page", task.ErrInvariantFault)
@@ -82,7 +87,7 @@ func (l *loop) readActive(ctx context.Context) ([]contract.Occurrence, error) {
 	return nil, ctx.Err()
 }
 
-func (l *loop) scanRange(ctx context.Context, after, through string, active map[string]contract.Occurrence, priority map[string]bool) error {
+func (l *loop) scanRange(ctx context.Context, after, through string, active map[string]scheduleoccurrence.Occurrence, priority map[string]bool) error {
 	page := contract.SchedulePage{AfterScheduleID: after, Limit: contract.MaxPageLimit}
 	for ctx.Err() == nil {
 		result, err := l.config.Store.ListSchedules(ctx, page)
@@ -112,7 +117,7 @@ func (l *loop) scanRange(ctx context.Context, after, through string, active map[
 	return ctx.Err()
 }
 
-func (l *loop) consider(ctx context.Context, summary contract.ScheduleSummary, active map[string]contract.Occurrence, priority map[string]bool) error {
+func (l *loop) consider(ctx context.Context, summary contract.ScheduleSummary, active map[string]scheduleoccurrence.Occurrence, priority map[string]bool) error {
 	if err := contract.ValidateSummary(summary); err != nil {
 		return fmt.Errorf("scheduler metadata %s: %w", summary.Header.ScheduleID, err)
 	}
@@ -123,12 +128,12 @@ func (l *loop) consider(ctx context.Context, summary contract.ScheduleSummary, a
 	return l.considerReady(ctx, summary, active, priority)
 }
 
-func (l *loop) considerReady(ctx context.Context, summary contract.ScheduleSummary, active map[string]contract.Occurrence, priority map[string]bool) error {
+func (l *loop) considerReady(ctx context.Context, summary contract.ScheduleSummary, active map[string]scheduleoccurrence.Occurrence, priority map[string]bool) error {
 	id := summary.Header.ScheduleID
 	if summary.State != contract.StateEnabled || !l.held[id].After(summary.Cursor) {
 		delete(l.held, id)
 	}
-	var prior *contract.Occurrence
+	var prior *scheduleoccurrence.Occurrence
 	if occurrence, found := active[id]; found {
 		prior = &occurrence
 	}
@@ -138,69 +143,48 @@ func (l *loop) considerReady(ctx context.Context, summary contract.ScheduleSumma
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		decision, err := decideTick(tickInput{
-			summary: summary, startup: l.startup,
-			now: l.config.Clock.Now().UTC(), held: l.held[id], active: prior, admissionAvailable: l.admissions < AdmissionLimit,
+		decision, err := tick.Decide(tick.Input{
+			Summary: summary, Startup: l.startup,
+			Now: l.config.Clock.Now().UTC(), Held: l.held[id], Active: prior, AdmissionAvailable: l.admissions < AdmissionLimit,
 		})
 		if err != nil {
 			return fmt.Errorf("scheduler recurrence %s: %w", id, err)
 		}
-		if decision.skip != nil {
-			proceed, skipErr := l.skipTick(ctx, &summary, *decision.skip)
+		if decision.Skip != nil {
+			proceed, skipErr := l.skipTick(ctx, &summary, *decision.Skip)
 			if skipErr != nil || !proceed {
 				return skipErr
 			}
 			continue
 		}
-		if decision.due.IsZero() {
+		if decision.Due.IsZero() {
 			return nil
 		}
-		if decision.hold {
-			l.held[id] = decision.due
+		if decision.Hold {
+			l.held[id] = decision.Due
 			priority[prior.TaskID] = true
 			return nil
 		}
-		return l.admit(ctx, summary, decision.due)
+		return l.admit(ctx, summary, decision.Due)
 	}
 	return nil
 }
 
 func (l *loop) skipTick(ctx context.Context, summary *contract.ScheduleSummary, span contract.SkipSpan) (bool, error) {
-	err := l.recordSkip(ctx, *summary, span)
-	if errors.Is(err, errSkipConflict) {
+	err := skipping.Record(ctx, l.config.Store, *summary, span)
+	if errors.Is(err, skipping.ErrConflict) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
+	l.event(scheduleoccurrence.Occurrence{ScheduleID: summary.Header.ScheduleID}, "skip", string(span.Reason))
 	delete(l.held, summary.Header.ScheduleID)
 	summary.Cursor = span.To
 	return true, nil
 }
 
-func (l *loop) recordSkip(ctx context.Context, summary contract.ScheduleSummary, span contract.SkipSpan) error {
-	id := summary.Header.ScheduleID
-	err := l.config.Store.RecordSkip(ctx, contract.Skip{ScheduleID: id, ExpectedCursor: summary.Cursor, Span: span})
-	if err == nil {
-		l.event(contract.Occurrence{ScheduleID: id}, "skip", string(span.Reason))
-		return nil
-	}
-	// Pause/delete and cursor races are normal. Read the committed state before
-	// returning to metadata discovery; never overwrite its cursor or paused span.
-	if _, readErr := l.config.Store.GetSchedule(ctx, id); readErr != nil {
-		return fmt.Errorf("scheduler skip readback %s: %w", id, readErr)
-	}
-	if onlyCauses(err, contract.ErrConflict) {
-		return errSkipConflict
-	}
-	return fmt.Errorf("scheduler skip %s: %w", id, err)
-}
-
-// errSkipConflict is consumed by the scan, so a lost skip CAS does not use its
-// uncommitted cursor to make another decision in the same pass.
-var errSkipConflict = errors.New("scheduler skip state changed")
-
-func (l *loop) startObservation(ctx context.Context, active []contract.Occurrence, priority map[string]bool) {
+func (l *loop) startObservation(ctx context.Context, active []scheduleoccurrence.Occurrence, priority map[string]bool) {
 	if l.reconciling != "" || ctx.Err() != nil {
 		return
 	}

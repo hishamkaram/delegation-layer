@@ -5,14 +5,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
+	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 )
 
 func executableBindingFixture() Binding {
 	return Binding{
 		DefinitionRevision: "fixture-v1", DefinitionSHA256: strings.Repeat("a", 64),
 		HelperExecutable: "/installed/helper", WorkerExecutable: "/installed/worker", WorkerSHA256: strings.Repeat("b", 64),
-		Supervisor: task.SupervisorRef{
+		Supervisor: supervisorref.SupervisorRef{
 			ClientExecutable: "/installed/pueue", ClientSHA256: strings.Repeat("c", 64),
 			ResolvedConfigSHA256: strings.Repeat("d", 64), Endpoint: "unix:/state/socket", ConfigPath: "/state/pueue.yml", ConfigDigest: strings.Repeat("e", 64), ObservedVersion: "pueue 4.0.4",
 		},
@@ -21,12 +23,12 @@ func executableBindingFixture() Binding {
 
 func TestInspectionBindingInstalledExecutableIdentity(t *testing.T) {
 	marked := executableBindingFixture()
-	marked.ExecutableIdentity = task.ExecutableIdentityInstalledPathV1
+	marked.ExecutableIdentity = execidentity.ExecutableIdentityInstalledPathV1
 	marked.WorkerSHA256 = ""
 	if err := ValidateBinding(marked); err != nil {
 		t.Fatalf("installed binding requires executable digest: %v", err)
 	}
-	data, err := task.MarshalCanonical(marked)
+	data, err := controlrecord.MarshalCanonical(marked)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +36,7 @@ func TestInspectionBindingInstalledExecutableIdentity(t *testing.T) {
 		t.Fatalf("fresh installed binding emitted executable digest fields: %s", data)
 	}
 	var roundTrip Binding
-	if err = task.DecodeStrict(data, &roundTrip); err != nil {
+	if err = controlrecord.DecodeStrict(data, &roundTrip); err != nil {
 		t.Fatal(err)
 	}
 	if roundTrip.ExecutableIdentity != marked.ExecutableIdentity || roundTrip.HelperExecutable != marked.HelperExecutable || roundTrip.WorkerExecutable != marked.WorkerExecutable {
@@ -50,11 +52,11 @@ func TestInspectionBindingIdentityRejectsUnknownMixedAndTruncatedLegacy(t *testi
 			case "unknown":
 				binding.ExecutableIdentity = "unknown"
 			case "mixed helper":
-				binding.ExecutableIdentity = task.ExecutableIdentityInstalledPathV1
+				binding.ExecutableIdentity = execidentity.ExecutableIdentityInstalledPathV1
 				binding.WorkerSHA256 = ""
 				binding.HelperSHA256 = strings.Repeat("f", 64)
 			case "mixed worker":
-				binding.ExecutableIdentity = task.ExecutableIdentityInstalledPathV1
+				binding.ExecutableIdentity = execidentity.ExecutableIdentityInstalledPathV1
 			case "truncated legacy":
 				binding.WorkerSHA256 = ""
 			}
@@ -71,7 +73,7 @@ func TestInspectionBindingLegacyEmptyHelperBytesStayCanonical(t *testing.T) {
 	if err := ValidateBinding(binding); err != nil {
 		t.Fatal(err)
 	}
-	data, err := task.MarshalCanonical(binding)
+	data, err := controlrecord.MarshalCanonical(binding)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,10 +81,10 @@ func TestInspectionBindingLegacyEmptyHelperBytesStayCanonical(t *testing.T) {
 		t.Fatalf("legacy canonical bytes changed: %s", data)
 	}
 	var decoded Binding
-	if err = task.DecodeStrict(data, &decoded); err != nil {
+	if err = controlrecord.DecodeStrict(data, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	again, err := task.MarshalCanonical(decoded)
+	again, err := controlrecord.MarshalCanonical(decoded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,22 +95,22 @@ func TestInspectionBindingLegacyEmptyHelperBytesStayCanonical(t *testing.T) {
 
 func TestInstalledInspectionBindingWireEmptyDigestSemantics(t *testing.T) {
 	marked := executableBindingFixture()
-	marked.ExecutableIdentity = task.ExecutableIdentityInstalledPathV1
+	marked.ExecutableIdentity = execidentity.ExecutableIdentityInstalledPathV1
 	marked.WorkerSHA256 = ""
-	canonical, err := task.MarshalCanonical(marked)
+	canonical, err := controlrecord.MarshalCanonical(marked)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, field := range []string{"helper_sha256", "worker_sha256"} {
 		encoded := append([]byte(`{"`+field+`":"",`), canonical[1:]...)
 		var decoded Binding
-		if err = task.DecodeStrict(encoded, &decoded); err != nil {
+		if err = controlrecord.DecodeStrict(encoded, &decoded); err != nil {
 			t.Fatal(err)
 		}
 		if err = ValidateBinding(decoded); err != nil {
 			t.Fatalf("explicit empty %s rejected: %v", field, err)
 		}
-		again, marshalErr := task.MarshalCanonical(decoded)
+		again, marshalErr := controlrecord.MarshalCanonical(decoded)
 		if marshalErr != nil {
 			t.Fatal(marshalErr)
 		}
@@ -116,7 +118,7 @@ func TestInstalledInspectionBindingWireEmptyDigestSemantics(t *testing.T) {
 			t.Fatal("empty digest presence changed canonical installed representation")
 		}
 		nullField := append([]byte(`{"`+field+`":null,`), canonical[1:]...)
-		if err = task.DecodeStrict(nullField, &decoded); err == nil {
+		if err = controlrecord.DecodeStrict(nullField, &decoded); err == nil {
 			t.Fatalf("null %s accepted", field)
 		}
 	}
@@ -124,17 +126,17 @@ func TestInstalledInspectionBindingWireEmptyDigestSemantics(t *testing.T) {
 
 func TestLegacyInspectionBindingRequiresHistoricalDigestFields(t *testing.T) {
 	legacy := executableBindingFixture()
-	encoded, err := task.MarshalCanonical(legacy)
+	encoded, err := controlrecord.MarshalCanonical(legacy)
 	if err != nil {
 		t.Fatal(err)
 	}
 	missing := bytes.Replace(encoded, []byte(`"helper_sha256":"",`), nil, 1)
 	var decoded Binding
-	if err = task.DecodeStrict(missing, &decoded); err == nil {
+	if err = controlrecord.DecodeStrict(missing, &decoded); err == nil {
 		t.Fatal("missing required legacy helper digest field accepted")
 	}
 	withNull := bytes.Replace(encoded, []byte(`"helper_sha256":""`), []byte(`"helper_sha256":null`), 1)
-	if err = task.DecodeStrict(withNull, &decoded); err == nil {
+	if err = controlrecord.DecodeStrict(withNull, &decoded); err == nil {
 		t.Fatal("legacy null helper digest accepted")
 	}
 }

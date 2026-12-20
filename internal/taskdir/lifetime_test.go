@@ -12,141 +12,187 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	stopfacts "github.com/hishamkaram/delegation-layer/internal/task/stoprecord"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/launchinventory"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/lifetimefixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/lifetimepath"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/persisttime"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/taskfixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testfiles"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
 )
 
+func TestLifetimeLegacyRegistrationReadRemainsCompatible(t *testing.T) {
+	store := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+	_, _, spec, meta, err := td.loadAndValidatePreparedSet()
+	testassert.Must(t, err)
+	owner, err := lifetimerecord.LifetimeTaskOwnerSHA256(spec, meta)
+	testassert.Must(t, err)
+	legacy := lifetimerecord.LifetimeRegistrationRecord{
+		SchemaVersion: task.SchemaVersion,
+		RootID:        store.RootID,
+		TaskID:        td.TaskID,
+		OwnerKind:     lifetimerecord.LifetimeOwnerTask,
+		OwnerSHA256:   owner,
+		ScopeKind:     lifetimerecord.LifetimeScopeProcessGroup,
+		Assurance:     lifetimerecord.LifetimeAssuranceCooperative,
+		ScopeID:       "process-group:legacy",
+		BootID:        "boot-token",
+		Deadline:      time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano),
+		CreatedAt:     time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	testassert.Must(t, lifetimerecord.ValidateLifetimeRegistrationRecord(&legacy))
+	testassert.Must(t, td.store.mkdir(filepath.Join(td.Dir, lifetimepath.Directory), td.store.faultInjector))
+	testassert.Must(t, td.recordSame(filepath.Join(lifetimepath.Directory, lifetimepath.RegistrationName), legacy, func() (bool, error) {
+		return false, os.ErrNotExist
+	}))
+	read, err := td.ReadLifetimeRegistration()
+	testassert.Must(t, err)
+	if *read != legacy {
+		t.Fatalf("legacy registration changed on read: got=%+v want=%+v", read, legacy)
+	}
+}
+
 func TestLifetimeRecordsBindLaunchSetAndFenceTermination(t *testing.T) {
-	store := testStore(t)
-	td := preparedTask(t, store)
-	owner, err := td.AcquireLifetimeOwner(t.Context())
-	must(t, err)
-	t.Cleanup(func() { must(t, owner.Release()) })
+	store := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+	owner, err := ownerlease.Acquire(t.Context(), t, td.AcquireLifetimeOwner)
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, owner.Release()) })
 
 	deadline := time.Now().Add(time.Minute).UTC()
-	recordTaskLifetimeIntent(t, td, LifetimeIntentFacts{
-		ScopeKind: task.LifetimeScopeCgroupV2,
-		Assurance: task.LifetimeAssuranceExact,
+	lifetimefixture.Intent(t, td, lifetimefacts.LifetimeIntentFacts{
+		ScopeKind: lifetimerecord.LifetimeScopeCgroupV2,
+		Assurance: lifetimerecord.LifetimeAssuranceExact,
 		ScopePlan: "cgroup-plan-v1",
 		BootID:    "boot-token",
 		Deadline:  deadline,
 	})
-	registration, err := td.RecordLifetimeRegistration(LifetimeRegistrationFacts{
-		ScopeKind: task.LifetimeScopeCgroupV2,
-		Assurance: task.LifetimeAssuranceExact,
+	registration, err := td.RecordLifetimeRegistration(lifetimefacts.LifetimeRegistrationFacts{
+		ScopeKind: lifetimerecord.LifetimeScopeCgroupV2,
+		Assurance: lifetimerecord.LifetimeAssuranceExact,
 		ScopeID:   "/sys/fs/cgroup/delegate-test",
 		BootID:    "boot-token",
 		Deadline:  deadline,
 	})
-	must(t, err)
+	testassert.Must(t, err)
 	if registration.TaskID != td.TaskID || registration.Deadline != deadline.Format(time.RFC3339Nano) {
 		t.Fatalf("unexpected registration: %+v", registration)
 	}
 
 	for sequence := uint64(1); sequence <= 2; sequence++ {
-		_, err = td.RecordLifetimeLaunch(LifetimeLaunchFacts{
+		_, err = td.RecordLifetimeLaunch(lifetimefacts.LifetimeLaunchFacts{
 			Sequence: sequence, PID: 100 + int(sequence), ProcessStart: "native:start", PGID: 100 + int(sequence),
 		})
-		must(t, err)
+		testassert.Must(t, err)
 	}
 	launches, err := td.ReadLifetimeLaunches()
-	must(t, err)
+	testassert.Must(t, err)
 	if len(launches) != 2 || launches[0].Sequence != 1 || launches[1].Sequence != 2 {
 		t.Fatalf("unexpected lifetime launches: %+v", launches)
 	}
 
-	termination, err := td.RecordLifetimeTermination(task.LifetimeTerminationBudget)
-	must(t, err)
+	termination, err := td.RecordLifetimeTermination(lifetimerecord.LifetimeTerminationBudget)
+	testassert.Must(t, err)
 	if termination.LaunchCount != 2 || !termination.ScopeEmpty {
 		t.Fatalf("unexpected termination: %+v", termination)
 	}
-	terminated, err := td.HasTerminatedLifetime(task.LifetimeTerminationBudget)
-	must(t, err)
+	terminated, err := td.HasTerminatedLifetime(lifetimerecord.LifetimeTerminationBudget)
+	testassert.Must(t, err)
 	if !terminated {
 		t.Fatal("budget lifetime termination was not authoritative")
 	}
-	if _, err = td.RecordLifetimeLaunch(LifetimeLaunchFacts{Sequence: 3, PID: 103, ProcessStart: "native:start", PGID: 103}); !errors.Is(err, task.ErrTerminalTask) {
+	if _, err = td.RecordLifetimeLaunch(lifetimefacts.LifetimeLaunchFacts{Sequence: 3, PID: 103, ProcessStart: "native:start", PGID: 103}); !errors.Is(err, task.ErrTerminalTask) {
 		t.Fatalf("launch after termination error = %v, want ErrTerminalTask", err)
 	}
 }
 
 func TestLifetimePresentRecordsWithMissingPreparedInputAreNotAbsent(t *testing.T) {
-	store := testStore(t)
-	td := preparedTask(t, store)
+	store := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
 	deadline := time.Now().Add(time.Minute).UTC()
-	recordTaskLifetimeIntent(t, td, LifetimeIntentFacts{
-		ScopeKind: task.LifetimeScopeProcessGroup,
-		Assurance: task.LifetimeAssuranceCooperative,
+	lifetimefixture.Intent(t, td, lifetimefacts.LifetimeIntentFacts{
+		ScopeKind: lifetimerecord.LifetimeScopeProcessGroup,
+		Assurance: lifetimerecord.LifetimeAssuranceCooperative,
 		ScopePlan: "process-group-plan-missing-prepared-input",
 		BootID:    "missing-prepared-input-boot",
 		Deadline:  deadline,
 	})
-	mustRecordLifetimeRegistration(t, td, LifetimeRegistrationFacts{
-		ScopeKind: task.LifetimeScopeProcessGroup,
-		Assurance: task.LifetimeAssuranceCooperative,
+	lifetimefixture.Registration(t, td, lifetimefacts.LifetimeRegistrationFacts{
+		ScopeKind: lifetimerecord.LifetimeScopeProcessGroup,
+		Assurance: lifetimerecord.LifetimeAssuranceCooperative,
 		ScopeID:   "process-group:missing-prepared-input",
 		BootID:    "missing-prepared-input-boot",
 		Deadline:  deadline,
 	})
-	must(t, os.Remove(filepath.Join(td.Dir, "brief.md")))
+	testassert.Must(t, os.Remove(filepath.Join(td.Dir, "brief.md")))
 
 	ready, err := td.StopTerminationReady()
 	if ready {
 		t.Fatal("present lifetime records with missing prepared input were treated as queue-only absence")
 	}
-	if !errors.Is(err, task.ErrIdentityMismatch) || !errors.Is(err, os.ErrNotExist) {
+	if !errors.Is(err, taskfault.ErrIdentityMismatch) || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing prepared input error = %v, want identity mismatch and os.ErrNotExist", err)
 	}
 }
 
 func TestLifetimeLaunchAndTerminationRetainIdentityOnMissingRegistration(t *testing.T) {
-	store := testStore(t)
-	td := preparedTask(t, store)
+	store := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
 	deadline := time.Now().Add(time.Minute).UTC()
-	recordTaskLifetimeIntent(t, td, LifetimeIntentFacts{
-		ScopeKind: task.LifetimeScopeProcessGroup,
-		Assurance: task.LifetimeAssuranceCooperative,
+	lifetimefixture.Intent(t, td, lifetimefacts.LifetimeIntentFacts{
+		ScopeKind: lifetimerecord.LifetimeScopeProcessGroup,
+		Assurance: lifetimerecord.LifetimeAssuranceCooperative,
 		ScopePlan: "process-group-plan-missing-registration",
 		BootID:    "missing-registration-boot",
 		Deadline:  deadline,
 	})
-	mustRecordLifetimeRegistration(t, td, LifetimeRegistrationFacts{
-		ScopeKind: task.LifetimeScopeProcessGroup,
-		Assurance: task.LifetimeAssuranceCooperative,
+	lifetimefixture.Registration(t, td, lifetimefacts.LifetimeRegistrationFacts{
+		ScopeKind: lifetimerecord.LifetimeScopeProcessGroup,
+		Assurance: lifetimerecord.LifetimeAssuranceCooperative,
 		ScopeID:   "process-group:missing-registration",
 		BootID:    "missing-registration-boot",
 		Deadline:  deadline,
 	})
-	_, err := td.RecordLifetimeLaunch(LifetimeLaunchFacts{Sequence: 1, PID: 1201, ProcessStart: "missing-registration-start", PGID: 1201})
-	must(t, err)
-	_, err = td.RecordLifetimeTermination(task.LifetimeTerminationCompleted)
-	must(t, err)
-	must(t, os.Remove(filepath.Join(td.Dir, lifetimeDirectory, lifetimeRegistrationName)))
+	_, err := td.RecordLifetimeLaunch(lifetimefacts.LifetimeLaunchFacts{Sequence: 1, PID: 1201, ProcessStart: "missing-registration-start", PGID: 1201})
+	testassert.Must(t, err)
+	_, err = td.RecordLifetimeTermination(lifetimerecord.LifetimeTerminationCompleted)
+	testassert.Must(t, err)
+	testassert.Must(t, os.Remove(filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.RegistrationName)))
 
-	if _, err = td.ReadLifetimeLaunches(); !errors.Is(err, task.ErrIdentityMismatch) || !errors.Is(err, os.ErrNotExist) {
+	if _, err = td.ReadLifetimeLaunches(); !errors.Is(err, taskfault.ErrIdentityMismatch) || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("launch read error = %v, want identity mismatch and os.ErrNotExist", err)
 	}
-	if _, err = td.ReadLifetimeTermination(); !errors.Is(err, task.ErrIdentityMismatch) || !errors.Is(err, os.ErrNotExist) {
+	if _, err = td.ReadLifetimeTermination(); !errors.Is(err, taskfault.ErrIdentityMismatch) || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("termination read error = %v, want identity mismatch and os.ErrNotExist", err)
 	}
 }
 
 func TestRecordLifetimeLaunchContextPreservesCancellation(t *testing.T) {
 	t.Run("canceled during staging", func(t *testing.T) {
-		store := testStore(t)
-		td := preparedTask(t, store)
-		owner, err := td.AcquireLifetimeOwner(t.Context())
-		must(t, err)
-		t.Cleanup(func() { must(t, owner.Release()) })
+		store := storefixture.Open(t, InitStore)
+		td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+		owner, err := ownerlease.Acquire(t.Context(), t, td.AcquireLifetimeOwner)
+		testassert.Must(t, err)
+		t.Cleanup(func() { testassert.Must(t, owner.Release()) })
 		deadline := time.Now().Add(time.Minute).UTC()
-		recordTaskLifetimeIntent(t, td, LifetimeIntentFacts{
-			ScopeKind: task.LifetimeScopeProcessGroup,
-			Assurance: task.LifetimeAssuranceCooperative,
+		lifetimefixture.Intent(t, td, lifetimefacts.LifetimeIntentFacts{
+			ScopeKind: lifetimerecord.LifetimeScopeProcessGroup,
+			Assurance: lifetimerecord.LifetimeAssuranceCooperative,
 			ScopePlan: "process-group-plan-context-cancel",
 			BootID:    "context-cancel-boot",
 			Deadline:  deadline,
 		})
-		mustRecordLifetimeRegistration(t, td, LifetimeRegistrationFacts{
-			ScopeKind: task.LifetimeScopeProcessGroup,
-			Assurance: task.LifetimeAssuranceCooperative,
+		lifetimefixture.Registration(t, td, lifetimefacts.LifetimeRegistrationFacts{
+			ScopeKind: lifetimerecord.LifetimeScopeProcessGroup,
+			Assurance: lifetimerecord.LifetimeAssuranceCooperative,
 			ScopeID:   "process-group:context-cancel",
 			BootID:    "context-cancel-boot",
 			Deadline:  deadline,
@@ -154,35 +200,35 @@ func TestRecordLifetimeLaunchContextPreservesCancellation(t *testing.T) {
 
 		ctx, cancel := context.WithCancel(t.Context())
 		store.SetFaultInjector(&cancelBeforeLifetimeStage{cancel: cancel})
-		_, err = td.RecordLifetimeLaunchContext(ctx, LifetimeLaunchFacts{
+		_, err = td.RecordLifetimeLaunchContext(ctx, lifetimefacts.LifetimeLaunchFacts{
 			Sequence: 1, PID: 701, ProcessStart: "context-cancel-start", PGID: 701,
 		})
 		store.SetFaultInjector(nil)
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("canceled launch error = %v, want context.Canceled", err)
 		}
-		if _, statErr := os.Stat(filepath.Join(td.Dir, lifetimeDirectory, lifetimeLaunchName(1))); !errors.Is(statErr, os.ErrNotExist) {
+		if _, statErr := os.Stat(filepath.Join(td.Dir, lifetimepath.Directory, launchinventory.TaskName(1))); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("canceled launch record exists: %v", statErr)
 		}
 	})
 
 	t.Run("expired before nested reads", func(t *testing.T) {
-		store := testStore(t)
-		td := preparedTask(t, store)
-		owner, err := td.AcquireLifetimeOwner(t.Context())
-		must(t, err)
-		t.Cleanup(func() { must(t, owner.Release()) })
+		store := storefixture.Open(t, InitStore)
+		td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+		owner, err := ownerlease.Acquire(t.Context(), t, td.AcquireLifetimeOwner)
+		testassert.Must(t, err)
+		t.Cleanup(func() { testassert.Must(t, owner.Release()) })
 		deadline := time.Now().Add(time.Minute).UTC()
-		recordTaskLifetimeIntent(t, td, LifetimeIntentFacts{
-			ScopeKind: task.LifetimeScopeProcessGroup,
-			Assurance: task.LifetimeAssuranceCooperative,
+		lifetimefixture.Intent(t, td, lifetimefacts.LifetimeIntentFacts{
+			ScopeKind: lifetimerecord.LifetimeScopeProcessGroup,
+			Assurance: lifetimerecord.LifetimeAssuranceCooperative,
 			ScopePlan: "process-group-plan-context-deadline",
 			BootID:    "context-deadline-boot",
 			Deadline:  deadline,
 		})
-		mustRecordLifetimeRegistration(t, td, LifetimeRegistrationFacts{
-			ScopeKind: task.LifetimeScopeProcessGroup,
-			Assurance: task.LifetimeAssuranceCooperative,
+		lifetimefixture.Registration(t, td, lifetimefacts.LifetimeRegistrationFacts{
+			ScopeKind: lifetimerecord.LifetimeScopeProcessGroup,
+			Assurance: lifetimerecord.LifetimeAssuranceCooperative,
 			ScopeID:   "process-group:context-deadline",
 			BootID:    "context-deadline-boot",
 			Deadline:  deadline,
@@ -190,20 +236,20 @@ func TestRecordLifetimeLaunchContextPreservesCancellation(t *testing.T) {
 
 		ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 		defer cancel()
-		_, err = td.RecordLifetimeLaunchContext(ctx, LifetimeLaunchFacts{
+		_, err = td.RecordLifetimeLaunchContext(ctx, lifetimefacts.LifetimeLaunchFacts{
 			Sequence: 1, PID: 702, ProcessStart: "context-deadline-start", PGID: 702,
 		})
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("expired launch error = %v, want context.DeadlineExceeded", err)
 		}
-		if _, statErr := os.Stat(filepath.Join(td.Dir, lifetimeDirectory, lifetimeLaunchName(1))); !errors.Is(statErr, os.ErrNotExist) {
+		if _, statErr := os.Stat(filepath.Join(td.Dir, lifetimepath.Directory, launchinventory.TaskName(1))); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("expired launch record exists: %v", statErr)
 		}
 	})
 }
 
 type cancelBeforeLifetimeStage struct {
-	BaseFaultInjector
+	faultfixture.BaseFaultInjector
 	cancel context.CancelFunc
 	stage  string
 	once   sync.Once
@@ -231,7 +277,7 @@ func TestRecordLifetimeTerminationContextRejectsCancellationBeforeIO(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var td *TaskDir
-			record, err := td.RecordLifetimeTerminationContext(tc.ctx, task.LifetimeTerminationRecovery)
+			record, err := td.RecordLifetimeTerminationContext(tc.ctx, lifetimerecord.LifetimeTerminationRecovery)
 			if record != nil || !errors.Is(err, tc.want) {
 				t.Fatalf("termination = %+v, %v; want %v before I/O", record, err, tc.want)
 			}
@@ -240,14 +286,16 @@ func TestRecordLifetimeTerminationContextRejectsCancellationBeforeIO(t *testing.
 }
 
 func TestRecordLifetimeTerminationContextCancellationBeforeStage(t *testing.T) {
-	td, _, _ := prepareTaskLifetimeWorkerWait(t, task.LifetimeScopeProcessGroup, task.LifetimeAssuranceCooperative, false)
-	_, err := td.RecordLifetimeLaunch(LifetimeLaunchFacts{Sequence: 1, PID: 702, ProcessStart: "termination-context-launch", PGID: 702})
-	must(t, err)
+	workerStore := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, workerStore.RootID, workerStore.CreateTask)
+	lifetimefixture.AwaitingWait(t, td, lifetimerecord.LifetimeScopeProcessGroup, lifetimerecord.LifetimeAssuranceCooperative, false)
+	_, err := td.RecordLifetimeLaunch(lifetimefacts.LifetimeLaunchFacts{Sequence: 1, PID: 702, ProcessStart: "termination-context-launch", PGID: 702})
+	testassert.Must(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	hook := &cancelBeforeControlStage{cancel: cancel}
 	td.store.SetFaultInjector(hook)
-	record, err := td.RecordLifetimeTerminationContext(ctx, task.LifetimeTerminationRecovery)
+	record, err := td.RecordLifetimeTerminationContext(ctx, lifetimerecord.LifetimeTerminationRecovery)
 	td.store.SetFaultInjector(nil)
 	if record != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("termination = %+v, %v; want cancellation before staging", record, err)
@@ -255,25 +303,27 @@ func TestRecordLifetimeTerminationContextCancellationBeforeStage(t *testing.T) {
 	if hook.stage == "" {
 		t.Fatal("cancellation did not reach the nested staging boundary")
 	}
-	for _, path := range []string{hook.stage, filepath.Join(td.Dir, lifetimeDirectory, lifetimeTerminationName)} {
+	for _, path := range []string{hook.stage, filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.TerminationName)} {
 		if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("canceled termination left %s: %v", path, statErr)
 		}
 	}
-	record, err = td.RecordLifetimeTerminationContext(t.Context(), task.LifetimeTerminationRecovery)
-	must(t, err)
+	record, err = td.RecordLifetimeTerminationContext(t.Context(), lifetimerecord.LifetimeTerminationRecovery)
+	testassert.Must(t, err)
 	if record.LaunchCount != 1 || !record.ScopeEmpty {
 		t.Fatalf("retry lost the termination binding: %+v", record)
 	}
 }
 
 func TestRecordLifetimeTerminationContextCompletesStartedWriteAndPreservesReplay(t *testing.T) {
-	td, _, _ := prepareTaskLifetimeWorkerWait(t, task.LifetimeScopeProcessGroup, task.LifetimeAssuranceCooperative, false)
+	workerStore := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, workerStore.RootID, workerStore.CreateTask)
+	lifetimefixture.AwaitingWait(t, td, lifetimerecord.LifetimeScopeProcessGroup, lifetimerecord.LifetimeAssuranceCooperative, false)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	hook := &cancelAtLifetimeStageBarrier{cancel: cancel}
 	td.store.SetFaultInjector(hook)
-	record, err := td.RecordLifetimeTerminationContext(ctx, task.LifetimeTerminationRecovery)
+	record, err := td.RecordLifetimeTerminationContext(ctx, lifetimerecord.LifetimeTerminationRecovery)
 	td.store.SetFaultInjector(nil)
 	if record != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("termination = %+v, %v; want canceled final observation", record, err)
@@ -285,24 +335,24 @@ func TestRecordLifetimeTerminationContextCompletesStartedWriteAndPreservesReplay
 		t.Fatalf("cancellation interrupted owned stage cleanup: %v", statErr)
 	}
 	winner, err := td.ReadLifetimeTermination()
-	must(t, err)
-	path := filepath.Join(td.Dir, lifetimeDirectory, lifetimeTerminationName)
-	before := readTestFile(t, path)
-	replayed, err := td.RecordLifetimeTerminationContext(t.Context(), task.LifetimeTerminationRecovery)
-	must(t, err)
+	testassert.Must(t, err)
+	path := filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.TerminationName)
+	before := testfiles.Read(t, path)
+	replayed, err := td.RecordLifetimeTerminationContext(t.Context(), lifetimerecord.LifetimeTerminationRecovery)
+	testassert.Must(t, err)
 	if !reflect.DeepEqual(replayed, winner) {
 		t.Fatalf("termination replay changed winner: first=%+v replay=%+v", winner, replayed)
 	}
-	if _, err = td.RecordLifetimeTerminationContext(t.Context(), task.LifetimeTerminationBudget); !errors.Is(err, task.ErrIdentityMismatch) {
+	if _, err = td.RecordLifetimeTerminationContext(t.Context(), lifetimerecord.LifetimeTerminationBudget); !errors.Is(err, taskfault.ErrIdentityMismatch) {
 		t.Fatalf("conflicting termination replay error = %v, want identity mismatch", err)
 	}
-	if !reflect.DeepEqual(readTestFile(t, path), before) {
+	if !reflect.DeepEqual(testfiles.Read(t, path), before) {
 		t.Fatal("termination replay changed persisted winner bytes")
 	}
 }
 
 type cancelAtLifetimeStageBarrier struct {
-	BaseFaultInjector
+	faultfixture.BaseFaultInjector
 	cancel context.CancelFunc
 	stage  string
 }
@@ -325,10 +375,10 @@ type lifetimeContextWriter struct {
 }
 
 type lifetimeContextWriterFacts struct {
-	intent       LifetimeIntentFacts
-	registration LifetimeRegistrationFacts
-	worker       LifetimeWorkerFacts
-	wait         LifetimeWorkerWaitFacts
+	intent       lifetimefacts.LifetimeIntentFacts
+	registration lifetimefacts.LifetimeRegistrationFacts
+	worker       lifetimefacts.LifetimeWorkerFacts
+	wait         lifetimefacts.LifetimeWorkerWaitFacts
 }
 
 func lifetimeContextWriters() []lifetimeContextWriter {
@@ -339,25 +389,25 @@ func lifetimeContextWriters() []lifetimeContextWriter {
 
 func newLifetimeContextWriterFacts() lifetimeContextWriterFacts {
 	deadline := time.Date(2026, time.October, 11, 12, 0, 0, 0, time.UTC)
-	intent := LifetimeIntentFacts{
-		ScopeKind: task.LifetimeScopeProcessGroup,
-		Assurance: task.LifetimeAssuranceCooperative,
+	intent := lifetimefacts.LifetimeIntentFacts{
+		ScopeKind: lifetimerecord.LifetimeScopeProcessGroup,
+		Assurance: lifetimerecord.LifetimeAssuranceCooperative,
 		ScopePlan: "context-writer-plan",
 		BootID:    "context-writer-boot",
 		Deadline:  deadline,
 	}
-	registration := LifetimeRegistrationFacts{
-		ScopeKind: task.LifetimeScopeProcessGroup,
-		Assurance: task.LifetimeAssuranceCooperative,
+	registration := lifetimefacts.LifetimeRegistrationFacts{
+		ScopeKind: lifetimerecord.LifetimeScopeProcessGroup,
+		Assurance: lifetimerecord.LifetimeAssuranceCooperative,
 		ScopeID:   "context-writer-scope",
 		BootID:    intent.BootID,
 		Deadline:  deadline,
 	}
-	worker := LifetimeWorkerFacts{PID: 913, ProcessStart: "context-writer-start", BootID: intent.BootID}
-	wait := LifetimeWorkerWaitFacts{
+	worker := lifetimefacts.LifetimeWorkerFacts{PID: 913, ProcessStart: "context-writer-start", BootID: intent.BootID}
+	wait := lifetimefacts.LifetimeWorkerWaitFacts{
 		WorkerSHA256: "",
 		ChildPID:     0,
-		Result:       task.LifetimeWorkerWaitNotStarted,
+		Result:       lifetimerecord.LifetimeWorkerWaitNotStarted,
 		ObservedAt:   time.Date(2026, time.October, 11, 12, 1, 0, 0, time.UTC),
 	}
 	return lifetimeContextWriterFacts{intent: intent, registration: registration, worker: worker, wait: wait}
@@ -369,8 +419,9 @@ func lifetimeContextIntentWriters(facts lifetimeContextWriterFacts) []lifetimeCo
 			name: "intent",
 			setup: func(t *testing.T) (*TaskDir, string) {
 				t.Helper()
-				td := preparedTask(t, testStore(t))
-				return td, filepath.Join(td.Dir, lifetimeDirectory, lifetimeIntentName)
+				fixtureStore := storefixture.Open(t, InitStore)
+				td := taskfixture.Prepared(t, fixtureStore.RootID, fixtureStore.CreateTask)
+				return td, filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.IntentName)
 			},
 			write: func(ctx context.Context, td *TaskDir) error {
 				_, err := td.RecordLifetimeIntentContext(ctx, facts.intent)
@@ -385,9 +436,10 @@ func lifetimeContextIntentWriters(facts lifetimeContextWriterFacts) []lifetimeCo
 			name: "registration",
 			setup: func(t *testing.T) (*TaskDir, string) {
 				t.Helper()
-				td := preparedTask(t, testStore(t))
-				recordTaskLifetimeIntent(t, td, facts.intent)
-				return td, filepath.Join(td.Dir, lifetimeDirectory, lifetimeRegistrationName)
+				fixtureStore := storefixture.Open(t, InitStore)
+				td := taskfixture.Prepared(t, fixtureStore.RootID, fixtureStore.CreateTask)
+				lifetimefixture.Intent(t, td, facts.intent)
+				return td, filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.RegistrationName)
 			},
 			write: func(ctx context.Context, td *TaskDir) error {
 				_, err := td.RecordLifetimeRegistrationContext(ctx, facts.registration)
@@ -407,10 +459,11 @@ func lifetimeContextWorkerWriters(facts lifetimeContextWriterFacts) []lifetimeCo
 			name: "worker",
 			setup: func(t *testing.T) (*TaskDir, string) {
 				t.Helper()
-				td := preparedTask(t, testStore(t))
-				recordTaskLifetimeIntent(t, td, facts.intent)
-				mustRecordLifetimeRegistration(t, td, facts.registration)
-				return td, filepath.Join(td.Dir, lifetimeDirectory, lifetimeWorkerName)
+				fixtureStore := storefixture.Open(t, InitStore)
+				td := taskfixture.Prepared(t, fixtureStore.RootID, fixtureStore.CreateTask)
+				lifetimefixture.Intent(t, td, facts.intent)
+				lifetimefixture.Registration(t, td, facts.registration)
+				return td, filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.WorkerName)
 			},
 			write: func(ctx context.Context, td *TaskDir) error {
 				_, err := td.RecordLifetimeWorkerContext(ctx, facts.worker)
@@ -425,10 +478,11 @@ func lifetimeContextWorkerWriters(facts lifetimeContextWriterFacts) []lifetimeCo
 			name: "worker-wait",
 			setup: func(t *testing.T) (*TaskDir, string) {
 				t.Helper()
-				td := preparedTask(t, testStore(t))
-				recordTaskLifetimeIntent(t, td, facts.intent)
-				mustRecordLifetimeRegistration(t, td, facts.registration)
-				return td, filepath.Join(td.Dir, lifetimeDirectory, lifetimeWorkerWaitName)
+				fixtureStore := storefixture.Open(t, InitStore)
+				td := taskfixture.Prepared(t, fixtureStore.RootID, fixtureStore.CreateTask)
+				lifetimefixture.Intent(t, td, facts.intent)
+				lifetimefixture.Registration(t, td, facts.registration)
+				return td, filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.WorkerWaitName)
 			},
 			write: func(ctx context.Context, td *TaskDir) error {
 				_, err := td.RecordLifetimeWorkerWaitContext(ctx, facts.wait)
@@ -514,11 +568,11 @@ func TestRecordLifetimeContextWritersCompleteStartedWriteAndReplayImmutable(t *t
 			if err := writer.read(t.Context(), td); err != nil {
 				t.Fatalf("durable winner could not be replayed: %v", err)
 			}
-			before := readTestFile(t, path)
+			before := testfiles.Read(t, path)
 			if err := writer.write(t.Context(), td); err != nil {
 				t.Fatalf("exact replay failed: %v", err)
 			}
-			if after := readTestFile(t, path); !reflect.DeepEqual(after, before) {
+			if after := testfiles.Read(t, path); !reflect.DeepEqual(after, before) {
 				t.Fatal("exact replay changed persisted winner bytes")
 			}
 		})
@@ -530,8 +584,8 @@ func TestRecordLifetimeContextWritersPreservePersistenceDeadline(t *testing.T) {
 		name    string
 		timeout time.Duration
 	}{
-		{name: "shorter caller deadline", timeout: controlOperationTimeout / 2},
-		{name: "longer caller deadline", timeout: 2 * controlOperationTimeout},
+		{name: "shorter caller deadline", timeout: persisttime.Fallback / 2},
+		{name: "longer caller deadline", timeout: 2 * persisttime.Fallback},
 		{name: "background fallback", timeout: 0},
 	} {
 		for _, writer := range lifetimeContextWriters() {
@@ -547,9 +601,9 @@ func testLifetimeContextWriterDeadline(t *testing.T, writer lifetimeContextWrite
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		td, path := writer.setup(t)
-		must(t, td.store.maintLock.LockEX(t.Context()))
+		testassert.Must(t, td.store.maintLock.LockEX(t.Context()))
 		ctx := context.Background()
-		timeout := controlOperationTimeout
+		timeout := persisttime.Fallback
 		if callerTimeout > 0 {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithTimeout(ctx, callerTimeout)
@@ -564,7 +618,7 @@ func testLifetimeContextWriterDeadline(t *testing.T, writer lifetimeContextWrite
 			if !joined {
 				<-completed
 			}
-			must(t, unlockErr)
+			testassert.Must(t, unlockErr)
 		}()
 		synctest.Wait()
 		time.Sleep(timeout / 2)
@@ -597,8 +651,8 @@ func TestRecordLifetimeTerminationContextPreservesPersistenceDeadline(t *testing
 		name    string
 		timeout time.Duration
 	}{
-		{"shorter caller deadline", controlOperationTimeout / 2},
-		{"longer caller deadline", 2 * controlOperationTimeout},
+		{"shorter caller deadline", persisttime.Fallback / 2},
+		{"longer caller deadline", 2 * persisttime.Fallback},
 		{"background fallback", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) { testLifetimeTerminationDeadline(t, tc.timeout) })
@@ -608,10 +662,12 @@ func TestRecordLifetimeTerminationContextPreservesPersistenceDeadline(t *testing
 func testLifetimeTerminationDeadline(t *testing.T, callerTimeout time.Duration) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		td, _, _ := prepareTaskLifetimeWorkerWait(t, task.LifetimeScopeProcessGroup, task.LifetimeAssuranceCooperative, false)
-		must(t, td.store.maintLock.LockEX(t.Context()))
+		workerStore := storefixture.Open(t, InitStore)
+		td := taskfixture.Prepared(t, workerStore.RootID, workerStore.CreateTask)
+		lifetimefixture.AwaitingWait(t, td, lifetimerecord.LifetimeScopeProcessGroup, lifetimerecord.LifetimeAssuranceCooperative, false)
+		testassert.Must(t, td.store.maintLock.LockEX(t.Context()))
 		ctx := context.Background()
-		timeout := controlOperationTimeout
+		timeout := persisttime.Fallback
 		if callerTimeout > 0 {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithTimeout(ctx, callerTimeout)
@@ -620,7 +676,7 @@ func testLifetimeTerminationDeadline(t *testing.T, callerTimeout time.Duration) 
 		}
 		completed := make(chan error, 1)
 		go func() {
-			_, err := td.RecordLifetimeTerminationContext(ctx, task.LifetimeTerminationRecovery)
+			_, err := td.RecordLifetimeTerminationContext(ctx, lifetimerecord.LifetimeTerminationRecovery)
 			completed <- err
 		}()
 		joined := false
@@ -629,7 +685,7 @@ func testLifetimeTerminationDeadline(t *testing.T, callerTimeout time.Duration) 
 			if !joined {
 				<-completed
 			}
-			must(t, unlockErr)
+			testassert.Must(t, unlockErr)
 		}()
 		// Wait establishes lock contention. Sleep advances only synctest's
 		// clock, so host scheduling cannot consume the operation's deadline.
@@ -653,7 +709,7 @@ func testLifetimeTerminationDeadline(t *testing.T, callerTimeout time.Duration) 
 		default:
 			t.Fatal("termination ignored its selected deadline")
 		}
-		if _, err := os.Lstat(filepath.Join(td.Dir, lifetimeDirectory, lifetimeTerminationName)); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.TerminationName)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("expired termination published a record: %v", err)
 		}
 	})
@@ -713,7 +769,7 @@ func lifetimeContextReads(td *TaskDir) []lifetimeContextRead {
 		{"worker-digest", func(ctx context.Context) error { _, err := td.LifetimeWorkerDigestContext(ctx); return err }},
 		{"worker-wait", func(ctx context.Context) error { _, err := td.ReadLifetimeWorkerWaitContext(ctx); return err }},
 		{"worker-wait-binding", func(ctx context.Context) error {
-			_, _, _, _, err := td.lifetimeWorkerWaitBindingContext(ctx)
+			_, err := td.lifetimeWorkerWaitBindingContext(ctx)
 			return err
 		}},
 		{"launch", func(ctx context.Context) error { _, err := td.readLifetimeLaunchContext(ctx, 1); return err }},
@@ -754,81 +810,90 @@ func TestLifetimeContextReadsRejectCancellationBeforeIO(t *testing.T) {
 
 func TestLifetimeDigestRereadAbsenceIsValidationDependency(t *testing.T) {
 	t.Run("registration-digest", func(t *testing.T) {
-		td, _, _ := prepareTaskLifetimeWorkerWait(t, task.LifetimeScopeProcessGroup, task.LifetimeAssuranceCooperative, false)
-		path := filepath.Join(td.Dir, lifetimeDirectory, lifetimeRegistrationName)
+		workerStore := storefixture.Open(t, InitStore)
+		td := taskfixture.Prepared(t, workerStore.RootID, workerStore.CreateTask)
+		lifetimefixture.AwaitingWait(t, td, lifetimerecord.LifetimeScopeProcessGroup, lifetimerecord.LifetimeAssuranceCooperative, false)
+		path := filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.RegistrationName)
 		err := readLifetimeAfterRemovingDependency(t, path, 2, func(ctx context.Context) error {
 			_, err := td.LifetimeRegistrationDigestContext(ctx)
 			return err
 		})
-		if !errors.Is(err, task.ErrIdentityMismatch) || !errors.Is(err, os.ErrNotExist) {
+		if !errors.Is(err, taskfault.ErrIdentityMismatch) || !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("registration digest error = %v, want identity mismatch and os.ErrNotExist", err)
 		}
 	})
 
 	t.Run("worker-digest", func(t *testing.T) {
-		td, _, _ := prepareTaskLifetimeWorkerWait(t, task.LifetimeScopeProcessGroup, task.LifetimeAssuranceCooperative, true)
-		path := filepath.Join(td.Dir, lifetimeDirectory, lifetimeWorkerName)
+		workerStore := storefixture.Open(t, InitStore)
+		td := taskfixture.Prepared(t, workerStore.RootID, workerStore.CreateTask)
+		lifetimefixture.AwaitingWait(t, td, lifetimerecord.LifetimeScopeProcessGroup, lifetimerecord.LifetimeAssuranceCooperative, true)
+		path := filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.WorkerName)
 		err := readLifetimeAfterRemovingDependency(t, path, 1, func(ctx context.Context) error {
 			_, err := td.LifetimeWorkerDigestContext(ctx)
 			return err
 		})
-		if !errors.Is(err, task.ErrIdentityMismatch) || !errors.Is(err, os.ErrNotExist) {
+		if !errors.Is(err, taskfault.ErrIdentityMismatch) || !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("worker digest error = %v, want identity mismatch and os.ErrNotExist", err)
 		}
 	})
 
 	t.Run("worker-registration-binding", func(t *testing.T) {
-		td, _, _ := prepareTaskLifetimeWorkerWait(t, task.LifetimeScopeProcessGroup, task.LifetimeAssuranceCooperative, true)
-		path := filepath.Join(td.Dir, lifetimeDirectory, lifetimeRegistrationName)
+		workerStore := storefixture.Open(t, InitStore)
+		td := taskfixture.Prepared(t, workerStore.RootID, workerStore.CreateTask)
+		lifetimefixture.AwaitingWait(t, td, lifetimerecord.LifetimeScopeProcessGroup, lifetimerecord.LifetimeAssuranceCooperative, true)
+		path := filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.RegistrationName)
 		err := readLifetimeAfterRemovingDependency(t, path, 2, func(ctx context.Context) error {
 			_, err := td.ReadLifetimeWorkerContext(ctx)
 			return err
 		})
-		if !errors.Is(err, task.ErrIdentityMismatch) || !errors.Is(err, os.ErrNotExist) {
+		if !errors.Is(err, taskfault.ErrIdentityMismatch) || !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("worker registration binding error = %v, want identity mismatch and os.ErrNotExist", err)
 		}
 	})
 }
 
 func TestLifetimeContextReadsPreserveDurableBindings(t *testing.T) {
-	td, worker, workerDigest := prepareTaskLifetimeWorkerWait(t, task.LifetimeScopeProcessGroup, task.LifetimeAssuranceCooperative, true)
-	_, err := td.RecordLifetimeLaunch(LifetimeLaunchFacts{Sequence: 1, PID: 701, ProcessStart: "context-read-launch", PGID: 701})
-	must(t, err)
-	wait, err := td.RecordLifetimeWorkerWait(LifetimeWorkerWaitFacts{
+	workerStore := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, workerStore.RootID, workerStore.CreateTask)
+	worker, workerDigest := lifetimefixture.AwaitingWait(t, td, lifetimerecord.LifetimeScopeProcessGroup, lifetimerecord.LifetimeAssuranceCooperative, true)
+	_, err := td.RecordLifetimeLaunch(lifetimefacts.LifetimeLaunchFacts{Sequence: 1, PID: 701, ProcessStart: "context-read-launch", PGID: 701})
+	testassert.Must(t, err)
+	wait, err := td.RecordLifetimeWorkerWait(lifetimefacts.LifetimeWorkerWaitFacts{
 		WorkerSHA256: workerDigest, ChildPID: worker.PID,
-		Result: task.LifetimeWorkerWaitSuccess, ExitCode: taskdirIntPointer(0),
+		Result: lifetimerecord.LifetimeWorkerWaitSuccess, ExitCode: new(0),
 	})
-	must(t, err)
-	_, err = td.RecordLifetimeTermination(task.LifetimeTerminationRecovery)
-	must(t, err)
+	testassert.Must(t, err)
+	_, err = td.RecordLifetimeTermination(lifetimerecord.LifetimeTerminationRecovery)
+	testassert.Must(t, err)
 	for _, operation := range lifetimeContextReads(td) {
-		t.Run(operation.name, func(t *testing.T) { must(t, operation.read(t.Context())) })
+		t.Run(operation.name, func(t *testing.T) { testassert.Must(t, operation.read(t.Context())) })
 	}
 	readWorker, err := td.ReadLifetimeWorkerContext(t.Context())
-	must(t, err)
+	testassert.Must(t, err)
 	readWait, err := td.ReadLifetimeWorkerWaitContext(t.Context())
-	must(t, err)
+	testassert.Must(t, err)
 	digest, err := td.LifetimeWorkerDigestContext(t.Context())
-	must(t, err)
+	testassert.Must(t, err)
 	if !reflect.DeepEqual(worker, readWorker) || !reflect.DeepEqual(wait, readWait) || digest != workerDigest {
 		t.Fatalf("context reads changed the durable worker/Wait binding: worker=%+v wait=%+v digest=%q", readWorker, readWait, digest)
 	}
-	terminated, err := td.HasTerminatedLifetimeContext(t.Context(), task.LifetimeTerminationRecovery)
-	must(t, err)
+	terminated, err := td.HasTerminatedLifetimeContext(t.Context(), lifetimerecord.LifetimeTerminationRecovery)
+	testassert.Must(t, err)
 	ready, err := td.StopTerminationReadyContext(t.Context())
-	must(t, err)
+	testassert.Must(t, err)
 	if !terminated || !ready {
 		t.Fatalf("context reads lost completed lifetime authority: terminated=%t ready=%t", terminated, ready)
 	}
-	terminated, err = td.HasTerminatedLifetimeContext(t.Context(), task.LifetimeTerminationBudget)
-	must(t, err)
+	terminated, err = td.HasTerminatedLifetimeContext(t.Context(), lifetimerecord.LifetimeTerminationBudget)
+	testassert.Must(t, err)
 	if terminated {
 		t.Fatal("context read accepted the wrong termination cause")
 	}
 }
 
 func TestLifetimeMissingReadCannotEstablishAbsenceAfterCancellation(t *testing.T) {
-	td := preparedTask(t, testStore(t))
+	fixtureStore := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, fixtureStore.RootID, fixtureStore.CreateTask)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	_, err := td.ReadLifetimeTerminationContext(ctx)
@@ -848,24 +913,26 @@ func TestStopObservationContextRejectsCancellationBeforeLifetimeRead(t *testing.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	var td *TaskDir
-	if err := td.recordStopObservationOwned(ctx, "budget", task.StopObservationFacts{}); !errors.Is(err, context.Canceled) {
+	if err := td.recordStopObservationOwned(ctx, "budget", stopfacts.StopObservationFacts{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("stop observation error = %v, want cancellation before lifetime I/O", err)
 	}
 }
 
 func TestRecordLifetimeLaunchContextRetainsMaintenanceDeadline(t *testing.T) {
-	td, _, _ := prepareTaskLifetimeWorkerWait(t, task.LifetimeScopeProcessGroup, task.LifetimeAssuranceCooperative, false)
+	workerStore := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, workerStore.RootID, workerStore.CreateTask)
+	lifetimefixture.AwaitingWait(t, td, lifetimerecord.LifetimeScopeProcessGroup, lifetimerecord.LifetimeAssuranceCooperative, false)
 	store := td.store
-	must(t, store.maintLock.LockEX(t.Context()))
+	testassert.Must(t, store.maintLock.LockEX(t.Context()))
 	locked := true
 	defer func() {
 		if locked {
-			must(t, store.maintLock.Unlock())
+			testassert.Must(t, store.maintLock.Unlock())
 		}
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	facts := LifetimeLaunchFacts{Sequence: 1, PID: 702, ProcessStart: "context-lock-deadline", PGID: 702}
+	facts := lifetimefacts.LifetimeLaunchFacts{Sequence: 1, PID: 702, ProcessStart: "context-lock-deadline", PGID: 702}
 	completed := make(chan error, 1)
 	go func() {
 		_, err := td.RecordLifetimeLaunchContext(ctx, facts)
@@ -874,10 +941,10 @@ func TestRecordLifetimeLaunchContextRetainsMaintenanceDeadline(t *testing.T) {
 	var got error
 	select {
 	case got = <-completed:
-		must(t, store.maintLock.Unlock())
+		testassert.Must(t, store.maintLock.Unlock())
 		locked = false
 	case <-time.After(2 * time.Second):
-		must(t, store.maintLock.Unlock())
+		testassert.Must(t, store.maintLock.Unlock())
 		locked = false
 		<-completed
 		t.Fatal("lifetime launch ignored the caller deadline while maintenance was held")
@@ -885,11 +952,11 @@ func TestRecordLifetimeLaunchContextRetainsMaintenanceDeadline(t *testing.T) {
 	if !errors.Is(got, context.DeadlineExceeded) || !errors.Is(got, task.ErrLockBusy) {
 		t.Fatalf("contended lifetime launch error = %v, want bounded lock deadline", got)
 	}
-	if _, err := os.Stat(filepath.Join(td.Dir, lifetimeDirectory, lifetimeLaunchName(1))); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(td.Dir, lifetimepath.Directory, launchinventory.TaskName(1))); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expired launch published a record: %v", err)
 	}
 	recorded, err := td.RecordLifetimeLaunchContext(t.Context(), facts)
-	must(t, err)
+	testassert.Must(t, err)
 	if recorded.Sequence != facts.Sequence || recorded.PID != facts.PID {
 		t.Fatalf("retry changed the launch identity: %+v", recorded)
 	}

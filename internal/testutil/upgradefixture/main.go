@@ -13,13 +13,19 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/execution"
-	"github.com/hishamkaram/delegation-layer/internal/inspection"
+	"github.com/hishamkaram/delegation-layer/internal/execution/scopedcmd"
+	inspectionop "github.com/hishamkaram/delegation-layer/internal/inspection/operation"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
+	lifetimebackend "github.com/hishamkaram/delegation-layer/internal/lifetime/backend"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/bootid"
+	launchidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/launch"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/bindingrecord"
+	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
 )
 
 type fixtureScope struct {
@@ -49,7 +55,7 @@ func seed(ctx context.Context, root, workspace, id, admissionID string, admissio
 	if !admissionOnly && runtime.GOOS != "darwin" {
 		return result, errors.New("native cooperative settlement fixture requires macOS")
 	}
-	if err := task.ValidateTaskID(id); err != nil {
+	if err := recordid.ValidateTaskID(id); err != nil {
 		return result, err
 	}
 	store, err := taskdir.OpenStoreWithPredicatesContext(ctx, root, predicate.Default())
@@ -74,7 +80,7 @@ func seed(ctx context.Context, root, workspace, id, admissionID string, admissio
 }
 
 func seedLocked(ctx context.Context, store *taskdir.Store, workspace, id string) (result proof, resultErr error) {
-	binding, found, err := pueue.ReadPrivateSupervisorBinding(store.Root)
+	binding, found, err := bindingrecord.Read(store.Root)
 	if err != nil || !found {
 		return result, errors.Join(errors.New("fixture requires an existing private supervisor binding"), err)
 	}
@@ -101,12 +107,12 @@ func seedLocked(ctx context.Context, store *taskdir.Store, workspace, id string)
 		return result, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, native.DestroyEmpty(), native.Release()) }()
-	var observed lifetime.LaunchRef
+	var observed launchidentity.LaunchRef
 	// A finite one-second child leaves a native observation window before Wait.
 	cmd := exec.Command(worker, "1")
 	cmd.Dir = workspace
 	cmd.Env = []string{}
-	err = execution.RunScopedCommand(fixtureScope{ctx: ctx, native: native}, cmd, execution.CommandHooks{
+	err = scopedcmd.Run(fixtureScope{ctx: ctx, native: native}, cmd, scopedcmd.Hooks{
 		NullOutput: true,
 		Started: func() error {
 			var observeErr error
@@ -114,7 +120,7 @@ func seedLocked(ctx context.Context, store *taskdir.Store, workspace, id string)
 			if observeErr != nil {
 				return observeErr
 			}
-			_, observeErr = op.RecordLifetimeWorkerContext(ctx, taskdir.LifetimeWorkerFacts{
+			_, observeErr = op.RecordLifetimeWorkerContext(ctx, lifetimefacts.LifetimeWorkerFacts{
 				PID: observed.PID(), ProcessStart: observed.StartToken(), BootID: boot,
 			})
 			return observeErr
@@ -123,7 +129,7 @@ func seedLocked(ctx context.Context, store *taskdir.Store, workspace, id string)
 	if err != nil {
 		return result, err
 	}
-	empty, err := native.EmptyContext(ctx, []lifetime.LaunchRef{observed})
+	empty, err := native.EmptyContext(ctx, []launchidentity.LaunchRef{observed})
 	if err != nil || !empty {
 		return result, errors.Join(errors.New("owned finite worker scope did not close"), err)
 	}
@@ -169,19 +175,19 @@ func main() {
 	}
 }
 
-func createFixtureScope(ctx context.Context, rootID, id string, op *inspection.Operation) (*lifetime.Scope, string, error) {
-	plan, err := lifetime.Prepare(rootID, task.LifetimeOwnerInspection, id)
+func createFixtureScope(ctx context.Context, rootID, id string, op *inspectionop.Operation) (*lifetime.Scope, string, error) {
+	plan, err := lifetime.Prepare(rootID, lifetimerecord.LifetimeOwnerInspection, id)
 	if err != nil {
 		return nil, "", err
 	}
-	if plan.Kind() != lifetime.KindProcessGroup || plan.Assurance() != lifetime.AssuranceCooperative {
+	if plan.Kind() != lifetimebackend.KindProcessGroup || plan.Assurance() != lifetimebackend.AssuranceCooperative {
 		return nil, "", errors.New("fixture selected a non-cooperative native backend")
 	}
-	boot, err := lifetime.BootID()
+	boot, err := bootid.Current()
 	if err != nil {
 		return nil, "", err
 	}
-	if _, err = op.RecordLifetimeIntentContext(ctx, taskdir.LifetimeIntentFacts{
+	if _, err = op.RecordLifetimeIntentContext(ctx, lifetimefacts.LifetimeIntentFacts{
 		ScopeKind: string(plan.Kind()), Assurance: string(plan.Assurance()), ScopePlan: plan.Identifier(),
 		BootID: boot, Deadline: op.Deadline(),
 	}); err != nil {
@@ -197,7 +203,7 @@ func createFixtureScope(ctx context.Context, rootID, id string, op *inspection.O
 		return nil, "", errors.Join(fmt.Errorf("bind fixture scope owner: %w", err), native.DestroyEmpty(), native.Release())
 	}
 	ref := native.Reference()
-	if _, err = op.RecordLifetimeRegistrationContext(ctx, taskdir.LifetimeRegistrationFacts{
+	if _, err = op.RecordLifetimeRegistrationContext(ctx, lifetimefacts.LifetimeRegistrationFacts{
 		ScopeKind: string(ref.Kind()), Assurance: string(ref.Assurance()), ScopeID: ref.Identifier(),
 		BootID: boot, Deadline: op.Deadline(),
 	}); err != nil {

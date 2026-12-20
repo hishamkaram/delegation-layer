@@ -8,9 +8,15 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/execution"
-	"github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	providerinspection "github.com/hishamkaram/delegation-layer/internal/provider/inspection"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/harnesscli"
 )
 
@@ -47,13 +53,13 @@ func NewDependenciesForExecutable(executable string) app.Dependencies {
 	inspectionPath := filepath.Join(filepath.Dir(main.ConfigPath()), ConfigName)
 	// The fixture owns its launch environment through the ordinary finite
 	// profile; the caller's selected environment must not replace it.
-	deps.PrepareCandidate = func(request task.TaskRecord, _ []string) (provider.ProfileCandidate, error) {
+	deps.PrepareCandidate = func(request taskspec.TaskRecord, _ []string) (providercandidate.ProfileCandidate, error) {
 		if prepare == nil {
-			return provider.ProfileCandidate{}, provider.ErrProfileUnavailable
+			return providercandidate.ProfileCandidate{}, providercontract.ErrProfileUnavailable
 		}
 		profile, err := prepare(request)
 		if err != nil {
-			return provider.ProfileCandidate{}, err
+			return providercandidate.ProfileCandidate{}, err
 		}
 		return prepareInspectionCandidate(request, profile, inspectionPath)
 	}
@@ -62,26 +68,26 @@ func NewDependenciesForExecutable(executable string) app.Dependencies {
 	return deps
 }
 
-func prepareInspectionCandidate(request task.TaskRecord, profile provider.PreparedProfile, inspectionPath string) (provider.ProfileCandidate, error) {
+func prepareInspectionCandidate(request taskspec.TaskRecord, profile providerprofile.PreparedProfile, inspectionPath string) (providercandidate.ProfileCandidate, error) {
 	if err := profile.Validate(request); err != nil {
-		return provider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	loaded, err := loadConfig(inspectionPath)
 	if err != nil {
-		return provider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	helper, err := loadHelperConfig(loaded.Config.HelperConfig)
 	if err != nil || helper.SHA256 != loaded.Config.HelperConfigSHA256 {
-		return provider.ProfileCandidate{}, ErrInvalidConfig
+		return providercandidate.ProfileCandidate{}, ErrInvalidConfig
 	}
 	sentinel, err := readCanonicalRegular(helper.Config.SentinelPath, maxSentinelBytes)
 	if err != nil {
-		return provider.ProfileCandidate{}, ErrInvalidHelper
+		return providercandidate.ProfileCandidate{}, ErrInvalidHelper
 	}
-	sentinelSHA256 := task.ComputeSHA256(sentinel)
+	sentinelSHA256 := taskdigest.ComputeSHA256(sentinel)
 	clear(sentinel)
 
-	definition := provider.InspectionDefinition{
+	definition := providerinspection.InspectionDefinition{
 		Revision:    HelperRevision,
 		Executable:  loaded.Config.HelperExecutable,
 		Arguments:   []string{loaded.Config.HelperConfig},
@@ -94,17 +100,17 @@ func prepareInspectionCandidate(request task.TaskRecord, profile provider.Prepar
 	}
 	snapshot, definitionSHA256, err := definition.Snapshot()
 	if err != nil {
-		return provider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	base := clonePreparedProfile(profile)
-	return provider.ProfileCandidate{
+	return providercandidate.ProfileCandidate{
 		Directory:     base.Plan.Directory,
 		WritableRoots: slices.Clone(base.WritableRoots),
 		Inspection:    &snapshot,
-		Finalize: func(facts json.RawMessage, _ time.Time) (provider.PreparedProfile, error) {
+		Finalize: func(facts json.RawMessage, _ time.Time) (providerprofile.PreparedProfile, error) {
 			canonical, err := canonicalFacts(facts)
 			if err != nil {
-				return provider.PreparedProfile{}, err
+				return providerprofile.PreparedProfile{}, err
 			}
 			binding := effectiveBinding{
 				BaseDigest:         base.Effective.Digest,
@@ -112,14 +118,14 @@ func prepareInspectionCandidate(request task.TaskRecord, profile provider.Prepar
 				HelperConfigSHA256: loaded.Config.HelperConfigSHA256,
 				Facts:              canonical,
 			}
-			bindingBytes, err := task.MarshalCanonical(binding)
+			bindingBytes, err := controlrecord.MarshalCanonical(binding)
 			if err != nil {
-				return provider.PreparedProfile{}, provider.ErrProfileUnavailable
+				return providerprofile.PreparedProfile{}, providercontract.ErrProfileUnavailable
 			}
 			prepared := clonePreparedProfile(base)
-			prepared.Effective.Digest = task.ComputeSHA256(bindingBytes)
+			prepared.Effective.Digest = taskdigest.ComputeSHA256(bindingBytes)
 			if err = prepared.Validate(request); err != nil {
-				return provider.PreparedProfile{}, err
+				return providerprofile.PreparedProfile{}, err
 			}
 			return prepared, nil
 		},
@@ -131,35 +137,35 @@ func projectHelper(native []byte, sentinelSHA256 string, eligible bool) (json.Ra
 		return nil, ErrHelperOutput
 	}
 	var output helperOutput
-	if err := task.DecodeStrict(native, &output); err != nil || output.SchemaVersion != SchemaVersion || !eligible || !output.Eligible || task.ComputeSHA256([]byte(output.Sentinel)) != sentinelSHA256 {
+	if err := controlrecord.DecodeStrict(native, &output); err != nil || output.SchemaVersion != SchemaVersion || !eligible || !output.Eligible || taskdigest.ComputeSHA256([]byte(output.Sentinel)) != sentinelSHA256 {
 		return nil, ErrHelperOutput
 	}
-	return task.MarshalCanonical(fixtureFacts{Eligible: true})
+	return controlrecord.MarshalCanonical(fixtureFacts{Eligible: true})
 }
 
 func canonicalFacts(facts []byte) (json.RawMessage, error) {
 	if len(facts) == 0 || int64(len(facts)) > 4<<10 {
-		return nil, provider.ErrProfileUnavailable
+		return nil, providercontract.ErrProfileUnavailable
 	}
 	var decoded fixtureFacts
-	if err := task.DecodeStrict(facts, &decoded); err != nil || !decoded.Eligible {
-		return nil, provider.ErrProfileUnavailable
+	if err := controlrecord.DecodeStrict(facts, &decoded); err != nil || !decoded.Eligible {
+		return nil, providercontract.ErrProfileUnavailable
 	}
-	canonical, err := task.MarshalCanonical(decoded)
+	canonical, err := controlrecord.MarshalCanonical(decoded)
 	if err != nil {
-		return nil, provider.ErrProfileUnavailable
+		return nil, providercontract.ErrProfileUnavailable
 	}
 	return canonical, nil
 }
 
-func clonePreparedProfile(profile provider.PreparedProfile) provider.PreparedProfile {
+func clonePreparedProfile(profile providerprofile.PreparedProfile) providerprofile.PreparedProfile {
 	clone := profile
 	clone.Plan.Arguments = slices.Clone(profile.Plan.Arguments)
 	clone.Plan.Environment = slices.Clone(profile.Plan.Environment)
 	clone.Plan.InputFiles = slices.Clone(profile.Plan.InputFiles)
 	clone.Plan.OutputArtifacts = slices.Clone(profile.Plan.OutputArtifacts)
 	clone.WritableRoots = slices.Clone(profile.WritableRoots)
-	clone.Effective = task.CloneEffectiveConfig(profile.Effective)
+	clone.Effective = effectivepolicy.CloneEffectiveConfig(profile.Effective)
 	return clone
 }
 

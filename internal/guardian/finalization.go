@@ -5,8 +5,13 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	guardiancontainment "github.com/hishamkaram/delegation-layer/internal/guardian/containment"
+	guardianbackoff "github.com/hishamkaram/delegation-layer/internal/guardian/internal/backoff"
+	guardiansetup "github.com/hishamkaram/delegation-layer/internal/guardian/setup"
+	launchidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/launch"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
+	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
+	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
 )
 
 // finalizeOwnedRun is the only release boundary for a live guardian. A
@@ -19,7 +24,7 @@ func (g *Guardian) finalizeOwnedRun(parent context.Context) error {
 		return nil
 	}
 	if parent == nil {
-		return errLifetimeGuardianInvalid
+		return guardiansetup.ErrInvalid
 	}
 	finalizationCtx := context.WithoutCancel(parent)
 	if g.scope == nil {
@@ -40,7 +45,7 @@ func (g *Guardian) finalizeOwnedRun(parent context.Context) error {
 // durable registration. It reports finalized after an unregistered scope was
 // safely disposed and both owners were released.
 func (g *Guardian) finalizeScopeRegistration(ctx context.Context) (bool, error) {
-	backoff := defaultLifetimeFinalizationBackoff
+	backoff := guardianbackoff.Initial
 	for {
 		if g.unregisteredDisposed {
 			if err := g.releaseScopeUntilDone(ctx); err != nil {
@@ -55,20 +60,20 @@ func (g *Guardian) finalizeScopeRegistration(ctx context.Context) (bool, error) 
 		err := g.resolveCreatedScopeFailure(attemptCtx, g.bootID)
 		cancel()
 		if err == nil {
-			backoff = defaultLifetimeFinalizationBackoff
+			backoff = guardianbackoff.Initial
 			continue
 		}
 		if g.registrationRecorded || g.unregisteredDisposed {
 			continue
 		}
 		g.waitFinalizationRetry(ctx, backoff, g.options.TerminationRecordRetry)
-		backoff = nextLifetimeFinalizationBackoff(backoff)
+		backoff = guardianbackoff.Next(backoff)
 	}
 }
 
 func (g *Guardian) persistFinalLifetimeEvidence(ctx context.Context) (waitErr, recordErr error) {
 	if g.terminationCause == "" {
-		g.terminationCause = task.LifetimeTerminationRecovery
+		g.terminationCause = lifetimerecord.LifetimeTerminationRecovery
 	}
 	if err := g.persistTermination(ctx); err != nil {
 		return nil, err
@@ -80,19 +85,35 @@ func (g *Guardian) persistFinalLifetimeEvidence(ctx context.Context) (waitErr, r
 		if err := g.persistWorkerWait(ctx); err != nil {
 			return waitErr, err
 		}
+		// A kept conflicting winner is reported with the Wait outcome, so the
+		// release boundary still runs exactly once.
+		waitErr = errors.Join(waitErr, g.workerWaitConflict)
 	}
 	return waitErr, nil
 }
 
+// awaitWorkerWaitUntilDone observes the worker's exact Wait. A worker that
+// never received its hello acknowledgement is aborted first; while that abort
+// keeps failing, each Wait attempt is bounded by the backoff and the abort is
+// retried, so a transient abort failure cannot hold the owner lease forever.
+// Only the last abort failure is reported with the Wait outcome.
 func (g *Guardian) awaitWorkerWaitUntilDone(ctx context.Context) error {
-	backoff := defaultLifetimeFinalizationBackoff
+	backoff := guardianbackoff.Initial
 	for {
-		observed, err := g.awaitWorkerWait(ctx)
-		if observed {
-			return err
+		abortErr := g.abortUnacknowledgedWorker(ctx)
+		waitCtx, cancel := ctx, context.CancelFunc(func() {})
+		if g.workerAbortPending() {
+			waitCtx, cancel = context.WithTimeout(ctx, backoff)
 		}
-		g.waitFinalizationBackoff(ctx, backoff)
-		backoff = nextLifetimeFinalizationBackoff(backoff)
+		observed, err := g.awaitWorkerWait(waitCtx)
+		cancel()
+		if observed {
+			return errors.Join(abortErr, err)
+		}
+		if !g.workerAbortPending() {
+			g.waitFinalizationBackoff(ctx, backoff)
+		}
+		backoff = guardianbackoff.Next(backoff)
 	}
 }
 
@@ -115,17 +136,17 @@ func (g *Guardian) destroyScopeUntilDone(ctx context.Context) error {
 	if g.scope == nil || g.scopeDestroyed {
 		return nil
 	}
-	backoff := defaultLifetimeFinalizationBackoff
+	backoff := guardianbackoff.Initial
 	for !g.scopeDestroyed {
 		attemptCtx, cancel := g.cleanupContext(ctx)
-		err := destroyLifetimeScope(attemptCtx, g.scope)
+		err := guardiancontainment.Destroy(attemptCtx, g.scope)
 		cancel()
 		if err == nil {
 			g.scopeDestroyed = true
 			return nil
 		}
 		g.waitFinalizationBackoff(ctx, backoff)
-		backoff = nextLifetimeFinalizationBackoff(backoff)
+		backoff = guardianbackoff.Next(backoff)
 	}
 	return nil
 }
@@ -134,17 +155,17 @@ func (g *Guardian) releaseScopeUntilDone(ctx context.Context) error {
 	if g.scope == nil || g.scopeReleased {
 		return nil
 	}
-	backoff := defaultLifetimeFinalizationBackoff
+	backoff := guardianbackoff.Initial
 	for !g.scopeReleased {
 		attemptCtx, cancel := g.cleanupContext(ctx)
-		err := releaseLifetimeScope(attemptCtx, g.scope)
+		err := guardiancontainment.Release(attemptCtx, g.scope)
 		cancel()
 		if err == nil {
 			g.scopeReleased = true
 			return nil
 		}
 		g.waitFinalizationBackoff(ctx, backoff)
-		backoff = nextLifetimeFinalizationBackoff(backoff)
+		backoff = guardianbackoff.Next(backoff)
 	}
 	return nil
 }
@@ -153,14 +174,14 @@ func (g *Guardian) releaseOwnerUntilDone(ctx context.Context) error {
 	if g.owner == nil || g.ownerReleased {
 		return nil
 	}
-	backoff := defaultLifetimeFinalizationBackoff
+	backoff := guardianbackoff.Initial
 	for !g.ownerReleased {
 		if err := g.owner.Release(); err == nil {
 			g.ownerReleased = true
 			return nil
 		}
 		g.waitFinalizationBackoff(ctx, backoff)
-		backoff = nextLifetimeFinalizationBackoff(backoff)
+		backoff = guardianbackoff.Next(backoff)
 	}
 	return nil
 }
@@ -174,7 +195,7 @@ func (g *Guardian) terminateAndRecord(ctx context.Context, cause string) error {
 		return err
 	}
 	if !g.registrationRecorded {
-		return fmt.Errorf("%w: registration is not durable", errLifetimeGuardianInvalid)
+		return fmt.Errorf("%w: registration is not durable", guardiansetup.ErrInvalid)
 	}
 	if !g.terminationEmptyProven {
 		if err := g.fencePendingStart(ctx); err != nil {
@@ -194,20 +215,20 @@ func (g *Guardian) recordTermination(ctx context.Context) error {
 		return context.Canceled
 	}
 	record, err := g.options.Records.RecordLifetimeTerminationContext(ctx, g.terminationCause)
+	g.reportStageCleanup(err)
+	if err != nil && ctx.Err() == nil {
+		// A failed publication may have linked a winner before its directory
+		// barrier. Visibility is not durability: replay the exact candidate
+		// through the create-once writer, which classifies the winner and
+		// repeats the barrier before acknowledging a match.
+		record, err = g.options.Records.RecordLifetimeTerminationContext(ctx, g.terminationCause)
+		g.reportStageCleanup(err)
+	}
 	if err != nil {
-		existing, readErr := g.options.Records.ReadLifetimeTerminationContext(ctx)
-		if readErr == nil && g.terminationRecordMatches(existing) {
-			g.activeSequence = 0
-			g.terminationRecorded = true
-			return nil
-		}
-		if task.RecordAbsent(readErr) {
-			readErr = nil
-		}
-		return errors.Join(fmt.Errorf("record lifetime termination: %w", err), readErr)
+		return fmt.Errorf("record lifetime termination: %w", err)
 	}
 	if !g.terminationRecordMatches(record) {
-		return fmt.Errorf("%w: termination writer returned invalid record", errLifetimeGuardianInvalid)
+		return fmt.Errorf("%w: termination writer returned invalid record", guardiansetup.ErrInvalid)
 	}
 	g.activeSequence = 0
 	g.terminationRecorded = true
@@ -216,12 +237,12 @@ func (g *Guardian) recordTermination(ctx context.Context) error {
 
 func (g *Guardian) freezeTerminationCause(cause string) error {
 	switch cause {
-	case task.StopCauseOutputSilence, task.LifetimeTerminationCompleted,
-		task.LifetimeTerminationBudget,
-		task.LifetimeTerminationRequested,
-		task.LifetimeTerminationRecovery:
+	case silencepolicy.StopCauseOutputSilence, lifetimerecord.LifetimeTerminationCompleted,
+		lifetimerecord.LifetimeTerminationBudget,
+		lifetimerecord.LifetimeTerminationRequested,
+		lifetimerecord.LifetimeTerminationRecovery:
 	default:
-		return fmt.Errorf("%w: invalid termination cause", errLifetimeGuardianInvalid)
+		return fmt.Errorf("%w: invalid termination cause", guardiansetup.ErrInvalid)
 	}
 	if g.terminationCause == "" {
 		g.terminationCause = cause
@@ -229,7 +250,7 @@ func (g *Guardian) freezeTerminationCause(cause string) error {
 	return nil
 }
 
-func (g *Guardian) terminationRecordMatches(record *task.LifetimeTerminationRecord) bool {
+func (g *Guardian) terminationRecordMatches(record *lifetimerecord.LifetimeTerminationRecord) bool {
 	return record != nil && record.ScopeEmpty && record.Cause == g.terminationCause
 }
 
@@ -237,7 +258,7 @@ func (g *Guardian) persistTermination(ctx context.Context) error {
 	if ctx == nil {
 		return context.Canceled
 	}
-	backoff := defaultLifetimeFinalizationBackoff
+	backoff := guardianbackoff.Initial
 	for {
 		if g.terminationRecorded {
 			return nil
@@ -253,7 +274,7 @@ func (g *Guardian) persistTermination(ctx context.Context) error {
 				return nil
 			}
 			g.waitFinalizationBackoff(ctx, backoff)
-			backoff = nextLifetimeFinalizationBackoff(backoff)
+			backoff = guardianbackoff.Next(backoff)
 			continue
 		}
 
@@ -271,7 +292,7 @@ func (g *Guardian) persistTermination(ctx context.Context) error {
 			}
 		}
 		g.waitFinalizationBackoff(ctx, backoff)
-		backoff = nextLifetimeFinalizationBackoff(backoff)
+		backoff = guardianbackoff.Next(backoff)
 	}
 }
 
@@ -295,7 +316,7 @@ func (g *Guardian) fencePendingStart(ctx context.Context) error {
 	// exiting. Killing only the worker would leave a provider process group
 	// alive and would violate the lifetime owner's stopping boundary.
 	if g.codec == nil {
-		return errLifetimeGuardianInvalid
+		return guardiansetup.ErrInvalid
 	}
 	if err := g.codec.Close(); err != nil {
 		return fmt.Errorf("close lifetime control channel: %w", err)
@@ -313,7 +334,7 @@ func (g *Guardian) fencePendingStart(ctx context.Context) error {
 
 func (g *Guardian) verifyPendingStartFence(ctx context.Context) error {
 	if g.scope == nil {
-		return fmt.Errorf("%w: pending-start scope is unavailable", lifetime.ErrUnverifiableLaunch)
+		return fmt.Errorf("%w: pending-start scope is unavailable", scopeerr.ErrUnverifiableLaunch)
 	}
 	empty, err := g.scope.PendingStartEmptyContext(ctx)
 	if err != nil {
@@ -322,12 +343,12 @@ func (g *Guardian) verifyPendingStartFence(ctx context.Context) error {
 	if empty {
 		return nil
 	}
-	if err = finalizeLifetimeScope(ctx, g.scope, g.launchRefs); err != nil {
+	if err = guardiancontainment.Finalize(ctx, g.scope, g.launchRefs); err != nil {
 		return fmt.Errorf("terminate pending lifetime start: %w", err)
 	}
 	return nil
 }
 
-func (g *Guardian) ensureScopeEmpty(ctx context.Context, refs []lifetime.LaunchRef) error {
-	return finalizeLifetimeScope(ctx, g.scope, refs)
+func (g *Guardian) ensureScopeEmpty(ctx context.Context, refs []launchidentity.LaunchRef) error {
+	return guardiancontainment.Finalize(ctx, g.scope, refs)
 }

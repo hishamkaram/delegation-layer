@@ -1,0 +1,133 @@
+package connectorrequest_test
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/app"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/connectorfixture"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/readresponse"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/taskfiles"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
+
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+)
+
+func interactiveConnectorFixture(t *testing.T) *connectorfixture.State {
+	t.Helper()
+	f := connectorfixture.Open(t)
+	request, meta, err := f.Task.PreparedRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.TaskID = strings.Repeat("f", 32)
+	request.RequestedConfig.Interactive = true
+	meta.TaskID, meta.RequestedConfig = request.TaskID, request.RequestedConfig
+	td, err := f.Store.CreateTask(request.TaskID, request, []byte("brief"), meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := td.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	permit, err := td.PrepareStart(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := permit.Release(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	for _, operation := range []func() error{permit.Consume, func() error { return td.RecordStarted(0) }, td.BeginInteraction, func() error {
+		return td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn", Capabilities: &taskinteraction.InteractionCapabilities{Clarification: true, Steering: true}})
+	}, func() error {
+		return td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "question", TurnID: "turn", Blocking: true, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose", Options: []string{"Blue", "Red"}}}}})
+	}} {
+		if err = operation(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.Task, f.Request = td, request
+	return f
+}
+
+func TestGuardedInteractionReplySteerEventsAndExactLogsUseCanonicalTask(t *testing.T) {
+	f := interactiveConnectorFixture(t)
+	answers := filepath.Join(t.TempDir(), "answers.json")
+	testfile.Write(t, answers, []byte(`{"color":["Blue"]}`))
+	first, code := f.Public(t, invoke, "reply", f.Request.TaskID, "--request", "question", "--answers", answers, "--id", strings.Repeat("a", 32))
+	assertGuardedDelivery(t, first, code, strings.Repeat("a", 32))
+	replay, code := f.Public(t, invoke, "reply", f.Request.TaskID, "--request", "question", "--answers", answers, "--id", strings.Repeat("a", 32))
+	assertGuardedDelivery(t, replay, code, strings.Repeat("a", 32))
+	brief := filepath.Join(t.TempDir(), "guidance.txt")
+	testfile.Write(t, brief, []byte("continue with the existing task"))
+	steered, code := f.Public(t, invoke, "steer", f.Request.TaskID, "--brief", brief, "--id", strings.Repeat("b", 32))
+	assertGuardedDelivery(t, steered, code, strings.Repeat("b", 32))
+	if err := f.Task.WriteRawFiles(string([]byte{'a', 0xff, 0, 'z'}), ""); err != nil {
+		t.Fatal(err)
+	}
+	before := taskfiles.Snapshot(t, f.Task.Dir)
+	events, code := f.Public(t, invoke, "events", f.Request.TaskID, "--after", "0")
+	if code != 0 || events.TaskRead == nil || events.TaskRead.Events == nil || events.Cursor == nil || len(*events.TaskRead.Events) < 4 {
+		t.Fatalf("guarded events lost bounded journal: %+v exit=%d", events, code)
+	}
+	logs, code := f.Public(t, invoke, "logs", f.Request.TaskID, "--stream", "stdout", "--offset", "1", "--limit", "2")
+	if code != 0 || logs.TaskRead == nil || logs.TaskRead.LogRange == nil || !bytes.Equal(logs.TaskRead.LogRange.Data, []byte{0xff, 0}) {
+		t.Fatalf("guarded log bytes changed: %+v exit=%d", logs, code)
+	}
+	if after := taskfiles.Snapshot(t, f.Task.Dir); !reflect.DeepEqual(before, after) {
+		t.Fatal("guarded reads changed canonical task records")
+	}
+	if _, err := f.Task.ReadSubmission(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("interaction journey enqueued task: %v", err)
+	}
+}
+
+func assertGuardedDelivery(t *testing.T, response controlresponse.Envelope, code int, id string) {
+	t.Helper()
+	if code != 0 || response.Delivery == nil || response.Delivery.MessageID != id || response.Delivery.State != "queued" {
+		t.Fatalf("guarded inbox did not preserve idempotent delivery: %+v exit=%d", response, code)
+	}
+}
+
+func TestGuardedInteractionConflictReturnsTypedSafeFailure(t *testing.T) {
+	f := interactiveConnectorFixture(t)
+	answers := filepath.Join(t.TempDir(), "private-answers.json")
+	testfile.Write(t, answers, []byte(`{"color":["Blue"]}`))
+	id := strings.Repeat("a", 32)
+	first, code := f.Public(t, invoke, "reply", f.Request.TaskID, "--request", "question", "--answers", answers, "--id", id)
+	assertGuardedDelivery(t, first, code, id)
+	testfile.Write(t, answers, []byte(`{"color":["Red"]}`))
+	refused, code := f.Public(t, invoke, "reply", f.Request.TaskID, "--request", "question", "--answers", answers, "--id", id)
+	if code == 0 || refused.Failure == nil || refused.Failure.Code != "interaction_conflict" || refused.Delivery != nil {
+		t.Fatalf("changed reply did not return typed conflict: %+v exit=%d", refused, code)
+	}
+	if strings.Contains(refused.Error, answers) || strings.Contains(refused.Error, "Red") {
+		t.Fatalf("guarded error exposed private input: %q", refused.Error)
+	}
+}
+
+func TestGuardedInteractionOriginReadFaultReturnsSafeTypedFailure(t *testing.T) {
+	f := connectorfixture.Open(t)
+	privatePath := filepath.Join(t.TempDir(), "private-origin.json")
+	var stdout, stderr bytes.Buffer
+	code := app.Run([]string{"steer", f.Request.TaskID, "--id", strings.Repeat("a", 32), "--brief", privatePath, "--root", f.Store.Root, "--expected-root", f.RootToken, "--expected-project", f.ProjectToken, "--expected-origin", privatePath, "--json"}, &stdout, &stderr, connectorDependencies())
+	var response controlresponse.Envelope
+	if err := readresponse.Decode(stdout.Bytes(), &response); err != nil {
+		t.Fatalf("structured failure missing: exit=%d stdout=%s stderr=%s: %v", code, stdout.Bytes(), stderr.Bytes(), err)
+	}
+	if code == 0 || response.Failure == nil || response.Failure.Code != "observation_failed" || strings.Contains(response.Error, privatePath) {
+		t.Fatalf("origin read fault leaked input or lost typed category: %+v", response)
+	}
+}

@@ -5,9 +5,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"io/fs"
 	"path/filepath"
 	"strings"
+
+	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
 // gitMarker is deliberately structural and performs no Git discovery upward.
@@ -21,7 +22,7 @@ func (s *selection) gitMarker(path string) *GitResult {
 		}
 		return result
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
+	if !task.RecordAbsent(err) {
 		return &GitResult{Status: GitFault, Reason: "marker_unreadable"}
 	}
 	return s.bareMarker(path)
@@ -30,7 +31,7 @@ func (s *selection) gitMarker(path string) *GitResult {
 func (s *selection) bareMarker(path string) *GitResult {
 	for _, name := range []string{"HEAD", "objects", "refs"} {
 		info, err := s.stat(childPath(path, name))
-		if errors.Is(err, fs.ErrNotExist) {
+		if task.RecordAbsent(err) {
 			return &GitResult{Status: GitNotRepository}
 		}
 		if err != nil {
@@ -133,7 +134,7 @@ func (s *selection) inspectGitMetadata(metadata string, result *GitResult) *GitR
 			result.Status, result.Reason = GitPartial, "external_common_metadata"
 			return result
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	} else if !task.RecordAbsent(err) {
 		result.Status, result.Reason = GitPartial, "common_metadata_unavailable"
 		return result
 	}

@@ -7,27 +7,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testsupport/storefixture"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testsupport/testgate"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testsupport/wakefixture"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	runfailure "github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/failure"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testclock"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
 
-func nextWait(t *testing.T, waker *controlledWaker) wakeWait {
-	t.Helper()
-	for {
-		wait := receive(t, waker.waits)
-		if wait.ctx.Err() == nil {
-			return wait
-		}
-	}
-}
-
 func TestSchedulerRunShutdownJoinsHeldPendingControl(t *testing.T) {
-	store, taskStore, lease := databaseWithOwner(t)
-	created := instant("2026-01-01T00:00:00Z")
-	create(t, store, 1, created)
-	clock := newClock(created.Add(30 * time.Second))
-	waker := newWaker()
+	store, taskStore, lease := storefixture.DatabaseWithOwner(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	storefixture.Create(t, store, 1, created)
+	clock := testclock.New(created.Add(30 * time.Second))
+	waker := wakefixture.New()
 	started := make(chan DispatchRequest, 4)
 	settle := make(chan struct{})
 	ownerCtx := t.Context()
@@ -57,18 +54,18 @@ func TestSchedulerRunShutdownJoinsHeldPendingControl(t *testing.T) {
 	}()
 	t.Cleanup(func() {
 		cancel()
-		receive(t, finished)
+		testgate.Receive(t, finished)
 	})
-	wait := nextWait(t, waker)
-	clock.set(created.Add(time.Minute))
-	close(wait.wake)
-	request := receive(t, started)
-	wait = nextWait(t, waker)
+	wait := wakefixture.Next(t, waker)
+	clock.Set(created.Add(time.Minute))
+	close(wait.Wake)
+	request := testgate.Receive(t, started)
+	wait = wakefixture.Next(t, waker)
 	cancel()
-	receive(t, wait.ctx.Done())
-	assertOwnerHeld(t, taskStore)
+	testgate.Receive(t, wait.Context.Done())
+	storefixture.AssertOwnerHeld(t, taskStore)
 	close(settle)
-	result := receive(t, done)
+	result := testgate.Receive(t, done)
 	if result.err != nil || !result.settled {
 		t.Fatalf("Run returned before control settlement: %+v", result)
 	}
@@ -85,12 +82,12 @@ func TestSchedulerRunShutdownJoinsHeldPendingControl(t *testing.T) {
 }
 
 func TestSchedulerRunJoinsObservationOnCancellation(t *testing.T) {
-	store := database(t)
-	created := instant("2026-01-01T00:00:00Z")
-	create(t, store, 1, created)
-	prior := claimPrior(t, store, 1, 90, created, created.Add(time.Minute))
-	clock := newClock(created.Add(90 * time.Second))
-	waker := newWaker()
+	store := storefixture.Database(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	storefixture.Create(t, store, 1, created)
+	prior := storefixture.ClaimPrior(t, store, 1, 90, created, created.Add(time.Minute))
+	clock := testclock.New(created.Add(90 * time.Second))
+	waker := wakefixture.New()
 	observed := make(chan string, 1)
 	settle := make(chan struct{})
 	ownerCtx := t.Context()
@@ -118,15 +115,15 @@ func TestSchedulerRunJoinsObservationOnCancellation(t *testing.T) {
 		err := Run(ctx, Config{Store: store, Tasks: tasks, Clock: clock, Waker: waker})
 		done <- runResult{err: err, settled: settled.Load()}
 	}()
-	t.Cleanup(func() { cancel(); receive(t, finished) })
-	if got := receive(t, observed); got != prior.TaskID {
+	t.Cleanup(func() { cancel(); testgate.Receive(t, finished) })
+	if got := testgate.Receive(t, observed); got != prior.TaskID {
 		t.Fatalf("observed %s", got)
 	}
-	wait := nextWait(t, waker)
+	wait := wakefixture.Next(t, waker)
 	cancel()
-	receive(t, wait.ctx.Done())
+	testgate.Receive(t, wait.Context.Done())
 	close(settle)
-	result := receive(t, done)
+	result := testgate.Receive(t, done)
 	if result.err != nil || !result.settled {
 		t.Fatalf("unjoined observation: %+v", result)
 	}
@@ -141,7 +138,7 @@ func TestSchedulerNativeClockCancellationAndRequiredOwners(t *testing.T) {
 	if err := Run(ctx, Config{}); err == nil {
 		t.Fatal("missing owners accepted")
 	}
-	store := database(t)
+	store := storefixture.Database(t)
 	if err := Run(ctx, Config{Store: store, Tasks: blockedTasks(t.Context(), make(chan DispatchRequest, 4))}); err != nil {
 		t.Fatalf("canceled Run: %v", err)
 	}
@@ -151,11 +148,11 @@ func TestSchedulerNativeClockCancellationAndRequiredOwners(t *testing.T) {
 }
 
 func TestSchedulerRunPreservesRootIdentityFaultOnShutdown(t *testing.T) {
-	store := database(t)
-	created := instant("2026-01-01T00:00:00Z")
-	create(t, store, 1, created)
-	clock := newClock(created.Add(30 * time.Second))
-	waker := newWaker()
+	store := storefixture.Database(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	storefixture.Create(t, store, 1, created)
+	clock := testclock.New(created.Add(30 * time.Second))
+	waker := wakefixture.New()
 	started := make(chan DispatchRequest, 1)
 	settle := make(chan struct{})
 	ownerCtx := t.Context()
@@ -167,7 +164,7 @@ func TestSchedulerRunPreservesRootIdentityFaultOnShutdown(t *testing.T) {
 		case <-ownerCtx.Done():
 			return TaskState{}, ownerCtx.Err()
 		}
-		return TaskState{}, errors.Join(ErrRootIdentity, task.ErrIdentityMismatch)
+		return TaskState{}, errors.Join(runfailure.ErrRootIdentity, taskfault.ErrIdentityMismatch)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -176,16 +173,16 @@ func TestSchedulerRunPreservesRootIdentityFaultOnShutdown(t *testing.T) {
 		defer close(finished)
 		done <- Run(ctx, Config{Store: store, Tasks: tasks, Clock: clock, Waker: waker})
 	}()
-	t.Cleanup(func() { cancel(); receive(t, finished) })
-	wait := nextWait(t, waker)
-	clock.set(created.Add(time.Minute))
-	close(wait.wake)
-	receive(t, started)
-	wait = nextWait(t, waker)
+	t.Cleanup(func() { cancel(); testgate.Receive(t, finished) })
+	wait := wakefixture.Next(t, waker)
+	clock.Set(created.Add(time.Minute))
+	close(wait.Wake)
+	testgate.Receive(t, started)
+	wait = wakefixture.Next(t, waker)
 	cancel()
-	receive(t, wait.ctx.Done())
+	testgate.Receive(t, wait.Context.Done())
 	close(settle)
-	if err := receive(t, done); !errors.Is(err, ErrRootIdentity) || !errors.Is(err, task.ErrIdentityMismatch) {
+	if err := testgate.Receive(t, done); !errors.Is(err, runfailure.ErrRootIdentity) || !errors.Is(err, taskfault.ErrIdentityMismatch) {
 		t.Fatalf("shutdown hid root identity fault: %v", err)
 	}
 }

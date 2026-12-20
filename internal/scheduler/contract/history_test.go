@@ -5,18 +5,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract/internal/testsupport/contractfixture"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
+
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
 
 func TestHistoryEntryHoldsExactlyOneKind(t *testing.T) {
 	occurrence := OccurrenceEntry(testOccurrence())
-	if got, ok := occurrence.Occurrence(); !ok || got.TaskID != testTaskID {
+	if got, ok := occurrence.Occurrence(); !ok || got.TaskID != contractfixture.TaskID {
 		t.Fatalf("occurrence entry = %+v, %v", got, ok)
 	}
 	if _, ok := occurrence.Skip(); ok {
 		t.Fatal("occurrence entry is also a skip")
 	}
-	span := SkipSpan{From: at(1_000), To: at(1_500), Reason: SkipMissedCapacity}
+	span := SkipSpan{From: contractfixture.At(1_000), To: contractfixture.At(1_500), Reason: SkipMissedCapacity}
 	skip := SkipEntry(span)
 	if got, ok := skip.Skip(); !ok || got != span {
 		t.Fatalf("skip entry = %+v, %v", got, ok)
@@ -30,25 +33,25 @@ func TestHistoryEntryHoldsExactlyOneKind(t *testing.T) {
 	if _, err := empty.Endpoint(); err == nil || isOccurrence || isSkip {
 		t.Fatal("zero history entry has a kind or endpoint")
 	}
-	if err := ValidateHistoryEntry(testScheduleID, empty); err == nil {
+	if err := ValidateHistoryEntry(contractfixture.ScheduleID, empty); err == nil {
 		t.Fatal("zero history entry accepted")
 	}
 }
 
 func TestHistoryEntryDoesNotAliasItsOccurrence(t *testing.T) {
 	input := testOccurrence()
-	input.Observation = &Observation{ObservedAt: at(2_100)}
-	input.Release = &Release{ReleasedAt: at(2_200), Kind: ReleaseNotCreated, Ref: "resource_pressure"}
+	input.Observation = &scheduleoccurrence.Observation{ObservedAt: contractfixture.At(2_100)}
+	input.Release = &scheduleoccurrence.Release{ReleasedAt: contractfixture.At(2_200), Kind: scheduleoccurrence.ReleaseNotCreated, Ref: "resource_pressure"}
 	entry := OccurrenceEntry(input)
-	input.Observation.ObservedAt = at(9_999)
+	input.Observation.ObservedAt = contractfixture.At(9_999)
 	input.Release.Ref = "changed"
 	read, _ := entry.Occurrence()
 	read.Release.Ref = "mutated"
 	again, _ := entry.Occurrence()
-	if !again.Observation.ObservedAt.Equal(at(2_100)) || again.Release.Ref != "resource_pressure" {
+	if !again.Observation.ObservedAt.Equal(contractfixture.At(2_100)) || again.Release.Ref != "resource_pressure" {
 		t.Fatalf("entry aliased caller memory: %+v %+v", again.Observation, again.Release)
 	}
-	if err := ValidateHistoryEntry(testScheduleID, entry); err != nil {
+	if err := ValidateHistoryEntry(contractfixture.ScheduleID, entry); err != nil {
 		t.Fatalf("released occurrence entry rejected: %v", err)
 	}
 }
@@ -57,11 +60,11 @@ func TestHistoryEntryDoesNotAliasItsOccurrence(t *testing.T) {
 // claim, and a resume that each passed validation against the previous cursor.
 func mixedHistory(t *testing.T) []HistoryEntry {
 	t.Helper()
-	cursor := at(1_000)
-	first := Skip{ScheduleID: testScheduleID, ExpectedCursor: cursor, Span: SkipSpan{From: cursor, To: at(1_500), Reason: SkipMissedUnavailable}}
-	claim := Claim{ScheduleID: testScheduleID, ExpectedCursor: first.Span.To, Due: at(2_000), TaskID: testTaskID, ArmedAt: at(2_000)}
-	resume := Resume{ExpectedCursor: claim.Due, From: claim.Due, To: at(3_000)}
-	if err := errors.Join(ValidateSkip(first), ValidateClaim(claim), ValidateStateChange(StateChange{ScheduleID: testScheduleID, From: StatePaused, To: StateEnabled, Resume: &resume})); err != nil {
+	cursor := contractfixture.At(1_000)
+	first := Skip{ScheduleID: contractfixture.ScheduleID, ExpectedCursor: cursor, Span: SkipSpan{From: cursor, To: contractfixture.At(1_500), Reason: SkipMissedUnavailable}}
+	claim := scheduleoccurrence.Claim{ScheduleID: contractfixture.ScheduleID, ExpectedCursor: first.Span.To, Due: contractfixture.At(2_000), TaskID: contractfixture.TaskID, ArmedAt: contractfixture.At(2_000)}
+	resume := Resume{ExpectedCursor: claim.Due, From: claim.Due, To: contractfixture.At(3_000)}
+	if err := errors.Join(ValidateSkip(first), scheduleoccurrence.ValidateClaim(claim), ValidateStateChange(StateChange{ScheduleID: contractfixture.ScheduleID, From: StatePaused, To: StateEnabled, Resume: &resume})); err != nil {
 		t.Fatalf("cursor sequence rejected: %v", err)
 	}
 	occurrence := testOccurrence()
@@ -70,13 +73,13 @@ func mixedHistory(t *testing.T) []HistoryEntry {
 }
 
 func TestMixedHistoryEndpointsAreUniqueUnderStrictCursorAdvance(t *testing.T) {
-	want := []time.Time{at(3_000), at(2_000), at(1_500)}
+	want := []time.Time{contractfixture.At(3_000), contractfixture.At(2_000), contractfixture.At(1_500)}
 	for i, entry := range mixedHistory(t) {
 		endpoint, err := entry.Endpoint()
 		if err != nil || !endpoint.Equal(want[i]) {
 			t.Fatalf("entry %d endpoint %v err=%v, want %v", i, endpoint, err, want[i])
 		}
-		if err := ValidateHistoryEntry(testScheduleID, entry); err != nil {
+		if err := ValidateHistoryEntry(contractfixture.ScheduleID, entry); err != nil {
 			t.Fatalf("entry %d rejected: %v", i, err)
 		}
 	}
@@ -97,9 +100,9 @@ func TestMixedHistoryAccountsForEachEndpointOnce(t *testing.T) {
 
 func TestHistoryNextPageUsesTheExclusiveLastEndpoint(t *testing.T) {
 	newestFirst := mixedHistory(t)
-	page := HistoryPage{ScheduleID: testScheduleID, Limit: 2}
+	page := HistoryPage{ScheduleID: contractfixture.ScheduleID, Limit: 2}
 	next, ok, err := HistoryPageResult{Entries: newestFirst[:2], More: true}.Next(page)
-	if err != nil || !ok || next.ScheduleID != testScheduleID || next.Limit != 2 || !next.Before.Equal(at(2_000)) {
+	if err != nil || !ok || next.ScheduleID != contractfixture.ScheduleID || next.Limit != 2 || !next.Before.Equal(contractfixture.At(2_000)) {
 		t.Fatalf("next page %+v ok=%v err=%v", next, ok, err)
 	}
 	oldest, err := newestFirst[2].Endpoint()
@@ -116,26 +119,26 @@ func TestHistoryNextPageUsesTheExclusiveLastEndpoint(t *testing.T) {
 
 func TestHistoryRejectsAnotherSchedulesOccurrence(t *testing.T) {
 	other := testOccurrence()
-	other.ScheduleID = testTaskID
-	if err := ValidateHistoryEntry(testScheduleID, OccurrenceEntry(other)); !errors.Is(err, task.ErrIdentityMismatch) {
+	other.ScheduleID = contractfixture.TaskID
+	if err := ValidateHistoryEntry(contractfixture.ScheduleID, OccurrenceEntry(other)); !errors.Is(err, taskfault.ErrIdentityMismatch) {
 		t.Fatalf("foreign occurrence err=%v, want ErrIdentityMismatch", err)
 	}
 	invalid := testOccurrence()
-	invalid.Release = &Release{ReleasedAt: at(1), Kind: ReleaseClosed, Ref: "not-a-digest"}
-	if err := ValidateHistoryEntry(testScheduleID, OccurrenceEntry(invalid)); err == nil {
+	invalid.Release = &scheduleoccurrence.Release{ReleasedAt: contractfixture.At(1), Kind: scheduleoccurrence.ReleaseClosed, Ref: "not-a-digest"}
+	if err := ValidateHistoryEntry(contractfixture.ScheduleID, OccurrenceEntry(invalid)); err == nil {
 		t.Fatal("invalid occurrence entry accepted")
 	}
 }
 
 func TestPageRequestsAreBounded(t *testing.T) {
-	before := at(5_000)
+	before := contractfixture.At(5_000)
 	local := time.Unix(5_000, 0)
 	for _, limit := range []int{1, MaxPageLimit} {
 		if err := errors.Join(
 			ValidateSchedulePage(SchedulePage{Limit: limit}),
-			ValidateSchedulePage(SchedulePage{AfterScheduleID: testScheduleID, Limit: limit}),
-			ValidateActivePage(ActivePage{AfterScheduleID: testScheduleID, Limit: limit}),
-			ValidateHistoryPage(HistoryPage{ScheduleID: testScheduleID, Before: &before, Limit: limit}),
+			ValidateSchedulePage(SchedulePage{AfterScheduleID: contractfixture.ScheduleID, Limit: limit}),
+			ValidateActivePage(ActivePage{AfterScheduleID: contractfixture.ScheduleID, Limit: limit}),
+			ValidateHistoryPage(HistoryPage{ScheduleID: contractfixture.ScheduleID, Before: &before, Limit: limit}),
 		); err != nil {
 			t.Fatalf("limit %d rejected: %v", limit, err)
 		}
@@ -147,8 +150,8 @@ func TestPageRequestsAreBounded(t *testing.T) {
 		"active negative limit":  ValidateActivePage(ActivePage{Limit: -1}),
 		"active invalid after":   ValidateActivePage(ActivePage{AfterScheduleID: "x", Limit: 1}),
 		"history missing id":     ValidateHistoryPage(HistoryPage{Limit: 1}),
-		"history local before":   ValidateHistoryPage(HistoryPage{ScheduleID: testScheduleID, Before: &local, Limit: 1}),
-		"history limit over":     ValidateHistoryPage(HistoryPage{ScheduleID: testScheduleID, Limit: MaxPageLimit + 1}),
+		"history local before":   ValidateHistoryPage(HistoryPage{ScheduleID: contractfixture.ScheduleID, Before: &local, Limit: 1}),
+		"history limit over":     ValidateHistoryPage(HistoryPage{ScheduleID: contractfixture.ScheduleID, Limit: MaxPageLimit + 1}),
 	}
 	for name, err := range refused {
 		if err == nil {

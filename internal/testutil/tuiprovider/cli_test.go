@@ -7,18 +7,22 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/execution"
-	"github.com/hishamkaram/delegation-layer/internal/provider"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	providercli "github.com/hishamkaram/delegation-layer/internal/provider/cli"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	providerinspection "github.com/hishamkaram/delegation-layer/internal/provider/inspection"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
 )
 
 func TestFixtureRuntimeSurvivesCanonicalInspectionAndProviderScopes(t *testing.T) {
-	definition, err := provider.NewRuntimeInspectionDefinition(provider.CLIInfo{Path: "/fixture/provider"}, "/fixture/work", []string{}, provider.RuntimeCapability{RequiredFlags: []string{"--output"}})
+	definition, err := providerinspection.NewRuntimeInspectionDefinition(providercli.CLIInfo{Path: "/fixture/provider"}, "/fixture/work", []string{}, providercontract.RuntimeCapability{RequiredFlags: []string{"--output"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := provider.ProfileCandidate{
+	original := providercandidate.ProfileCandidate{
 		Inspection: &definition,
-		Finalize: func(json.RawMessage, time.Time) (provider.PreparedProfile, error) {
-			return provider.PreparedProfile{Plan: execution.Plan{Environment: []string{}}}, nil
+		Finalize: func(json.RawMessage, time.Time) (providerprofile.PreparedProfile, error) {
+			return providerprofile.PreparedProfile{Plan: execution.Plan{Environment: []string{}}}, nil
 		},
 	}
 	bound, err := bindFixtureRuntime(original, "/fixture/private runtime")

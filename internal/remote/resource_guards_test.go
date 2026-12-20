@@ -4,25 +4,29 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"reflect"
 	"testing"
 	"time"
 
+	peercheck "github.com/hishamkaram/delegation-layer/internal/remote/capability"
+	connretry "github.com/hishamkaram/delegation-layer/internal/remote/connection"
+	"github.com/hishamkaram/delegation-layer/internal/remote/intentrecord"
+	"github.com/hishamkaram/delegation-layer/internal/remote/internal/testsupport/remotetest"
+	"github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/resourceadmission"
 )
 
 func TestOverrideSupportIsCheckedBeforeSendAndReusedAfterPreparation(t *testing.T) {
 	ref, _ := testReference(t)
-	var operations []Operation
+	var operations []protocol.Operation
 	policy := resourceadmission.GuardPolicy{DisableCPU: true}
-	c := Coordinator{ResourceGuards: policy, Exchange: exchangeFunc(func(_ context.Context, r Request) (Response, error) {
+	c := Coordinator{ResourceGuards: policy, Exchange: exchangeFunc(func(_ context.Context, r protocol.Request) (protocol.Response, error) {
 		operations = append(operations, r.Operation)
-		response := responseFor(r)
-		if r.Operation == Hello {
-			response.Capabilities = []string{ResourceGuardCapability}
+		response := remotetest.ResponseFor(r)
+		if r.Operation == protocol.Hello {
+			response.Capabilities = []string{peercheck.ResourceGuardCapability}
 		}
-		if r.Operation == Admit && (r.ResourceGuards == nil || *r.ResourceGuards != policy) {
+		if r.Operation == protocol.Admit && (r.ResourceGuards == nil || *r.ResourceGuards != policy) {
 			t.Errorf("admission lost requested policy: %+v", r.ResourceGuards)
 		}
 		return response, nil
@@ -35,11 +39,11 @@ func TestOverrideSupportIsCheckedBeforeSendAndReusedAfterPreparation(t *testing.
 	if _, err = prepared.Dispatch(t.Context(), ref); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(operations, []Operation{Hello, Admit}) {
+	if !reflect.DeepEqual(operations, []protocol.Operation{protocol.Hello, protocol.Admit}) {
 		t.Fatalf("capability check duplicated or skipped: %v", operations)
 	}
-	saved, readErr := ref.Intent()
-	if readErr != nil || !reflect.DeepEqual(saved, testIntent()) {
+	saved, readErr := ref.Intent(t.Context())
+	if readErr != nil || !reflect.DeepEqual(saved, remotetest.BriefIntent()) {
 		t.Fatalf("invocation policy changed durable intent/config: %+v %v", saved, readErr)
 	}
 }
@@ -49,12 +53,12 @@ func TestUnsupportedOverrideLeavesReferenceUnsentAndUnrejected(t *testing.T) {
 		t.Run(map[bool]string{false: "direct", true: "prepared"}[prepare], func(t *testing.T) {
 			ref, _ := testReference(t)
 			calls := 0
-			c := Coordinator{ResourceGuards: resourceadmission.GuardPolicy{DisableMemory: true}, Exchange: exchangeFunc(func(_ context.Context, r Request) (Response, error) {
+			c := Coordinator{ResourceGuards: resourceadmission.GuardPolicy{DisableMemory: true}, Exchange: exchangeFunc(func(_ context.Context, r protocol.Request) (protocol.Response, error) {
 				calls++
-				if r.Operation != Hello {
+				if r.Operation != protocol.Hello {
 					t.Fatalf("unsupported peer received %s", r.Operation)
 				}
-				return responseFor(r), nil
+				return remotetest.ResponseFor(r), nil
 			})}
 			var err error
 			if prepare {
@@ -62,7 +66,7 @@ func TestUnsupportedOverrideLeavesReferenceUnsentAndUnrejected(t *testing.T) {
 			} else {
 				_, err = c.Dispatch(t.Context(), ref)
 			}
-			if !errors.Is(err, ErrResourceGuardUnsupported) || errors.Is(err, ErrAcceptanceUnknown) {
+			if !errors.Is(err, peercheck.ErrResourceGuardUnsupported) || errors.Is(err, protocol.ErrAcceptanceUnknown) {
 				t.Fatalf("unsupported error=%v", err)
 			}
 			assertNotSent(t, ref)
@@ -75,38 +79,34 @@ func TestUnsupportedOverrideLeavesReferenceUnsentAndUnrejected(t *testing.T) {
 
 func assertNotSent(t *testing.T, ref *Reference) {
 	t.Helper()
-	digest, err := IntentDigest(testIntent())
-	if err != nil {
-		t.Fatal(err)
+	read, err := ref.readAdmission(t.Context(), false, true)
+	if err != nil || read.sent {
+		t.Fatalf("unexpected send marker sent=%t err=%v", read.sent, err)
 	}
-	sent, err := ref.sendRecorded(digest)
-	if err != nil || sent {
-		t.Fatalf("unexpected send marker sent=%t err=%v", sent, err)
-	}
-	if _, err = ref.rejectedResponse(testIntent(), digest); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("unexpected rejection: %v", err)
+	if read.rejection != nil {
+		t.Fatalf("unexpected rejection: %+v", read.rejection)
 	}
 }
 
 func TestLostOverrideAcknowledgmentReconcilesWithoutPolicyOrNewHello(t *testing.T) {
 	ref, _ := testReference(t)
-	var operations []Operation
-	c := Coordinator{ResourceGuards: resourceadmission.GuardPolicy{DisableCPU: true}, Retry: RetryPolicy{Sleep: func(context.Context, time.Duration) error { return nil }}, Exchange: exchangeFunc(func(_ context.Context, r Request) (Response, error) {
+	var operations []protocol.Operation
+	c := Coordinator{ResourceGuards: resourceadmission.GuardPolicy{DisableCPU: true}, Retry: connretry.RetryPolicy{Sleep: func(context.Context, time.Duration) error { return nil }}, Exchange: exchangeFunc(func(_ context.Context, r protocol.Request) (protocol.Response, error) {
 		operations = append(operations, r.Operation)
-		if r.Operation == Admit {
-			return Response{}, io.ErrUnexpectedEOF
+		if r.Operation == protocol.Admit {
+			return protocol.Response{}, io.ErrUnexpectedEOF
 		}
-		if r.Operation == Reconcile && (r.ResourceGuards != nil || r.BeforeWrite != nil) {
+		if r.Operation == protocol.Reconcile && (r.ResourceGuards != nil || r.BeforeWrite != nil) {
 			t.Fatal("reconciliation retained admitting fields")
 		}
-		response := responseFor(r)
-		response.Capabilities = []string{ResourceGuardCapability}
+		response := remotetest.ResponseFor(r)
+		response.Capabilities = []string{peercheck.ResourceGuardCapability}
 		return response, nil
 	})}
 	if _, err := c.Dispatch(t.Context(), ref); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(operations, []Operation{Hello, Admit, Reconcile}) {
+	if !reflect.DeepEqual(operations, []protocol.Operation{protocol.Hello, protocol.Admit, protocol.Reconcile}) {
 		t.Fatalf("operations=%v", operations)
 	}
 	operations = nil
@@ -117,19 +117,19 @@ func TestLostOverrideAcknowledgmentReconcilesWithoutPolicyOrNewHello(t *testing.
 	if _, err = prepared.Dispatch(t.Context(), ref); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(operations, []Operation{Reconcile}) {
+	if !reflect.DeepEqual(operations, []protocol.Operation{protocol.Reconcile}) {
 		t.Fatalf("recorded send renegotiated or replayed: %v", operations)
 	}
 }
 
 func TestGuardOverrideIsAdmissionOnly(t *testing.T) {
 	policy := resourceadmission.GuardPolicy{DisableCPU: true}
-	for _, op := range []Operation{Hello, Prepare, Reconcile, Status, Collect, Cancel, Events, Reply, Steer, StageBegin, StageChunk, StageCommit, Download} {
-		if err := (Request{Version: ProtocolVersion, Operation: op, ResourceGuards: &policy}).Validate(); !errors.Is(err, ErrProtocol) {
+	for _, op := range []protocol.Operation{protocol.Hello, protocol.Prepare, protocol.Reconcile, protocol.Status, protocol.Collect, protocol.Cancel, protocol.Events, protocol.Reply, protocol.Steer, protocol.StageBegin, protocol.StageChunk, protocol.StageCommit, protocol.Download} {
+		if err := (protocol.Request{Version: protocol.ProtocolVersion, Operation: op, ResourceGuards: &policy}).Validate(); !errors.Is(err, protocol.ErrProtocol) {
 			t.Errorf("%s accepted override: %v", op, err)
 		}
 	}
-	if err := (Request{Version: ProtocolVersion, Operation: Admit, ResourceGuards: &policy}).Validate(); err != nil {
+	if err := (protocol.Request{Version: protocol.ProtocolVersion, Operation: protocol.Admit, ResourceGuards: &policy}).Validate(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -137,12 +137,12 @@ func TestGuardOverrideIsAdmissionOnly(t *testing.T) {
 func TestPreparedOverrideCannotBeReusedForAnotherPolicy(t *testing.T) {
 	ref, _ := testReference(t)
 	hellos := 0
-	c := Coordinator{ResourceGuards: resourceadmission.GuardPolicy{DisableCPU: true}, Exchange: exchangeFunc(func(_ context.Context, r Request) (Response, error) {
-		if r.Operation == Hello {
+	c := Coordinator{ResourceGuards: resourceadmission.GuardPolicy{DisableCPU: true}, Exchange: exchangeFunc(func(_ context.Context, r protocol.Request) (protocol.Response, error) {
+		if r.Operation == protocol.Hello {
 			hellos++
 		}
-		response := responseFor(r)
-		response.Capabilities = []string{ResourceGuardCapability}
+		response := remotetest.ResponseFor(r)
+		response.Capabilities = []string{peercheck.ResourceGuardCapability}
 		return response, nil
 	})}
 	prepared, err := c.PrepareDispatch(t.Context(), ref)
@@ -160,18 +160,18 @@ func TestPreparedOverrideCannotBeReusedForAnotherPolicy(t *testing.T) {
 
 func TestChangingGuardsCannotRescueDurablyRejectedReference(t *testing.T) {
 	ref, _ := testReference(t)
-	digest, err := IntentDigest(testIntent())
+	digest, err := intentrecord.Digest(remotetest.BriefIntent())
 	if err != nil {
 		t.Fatal(err)
 	}
-	rejection := responseFor(Request{})
+	rejection := remotetest.ResponseFor(protocol.Request{})
 	rejection.TaskRecord = "not_created"
 	if err = ref.recordRejection(t.Context(), digest, rejection); err != nil {
 		t.Fatal(err)
 	}
-	c := Coordinator{ResourceGuards: resourceadmission.GuardPolicy{DisableCPU: true}, Exchange: exchangeFunc(func(context.Context, Request) (Response, error) {
+	c := Coordinator{ResourceGuards: resourceadmission.GuardPolicy{DisableCPU: true}, Exchange: exchangeFunc(func(context.Context, protocol.Request) (protocol.Response, error) {
 		t.Fatal("durable rejection contacted peer")
-		return Response{}, nil
+		return protocol.Response{}, nil
 	})}
 	c, err = c.PrepareDispatch(t.Context(), ref)
 	if err != nil {

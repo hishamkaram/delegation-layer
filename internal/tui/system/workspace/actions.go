@@ -12,6 +12,9 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
+	uidefaults "github.com/hishamkaram/delegation-layer/internal/tui/ui/defaults"
+	uifield "github.com/hishamkaram/delegation-layer/internal/tui/ui/field"
+	uiresult "github.com/hishamkaram/delegation-layer/internal/tui/ui/result"
 )
 
 type Backend interface {
@@ -21,8 +24,7 @@ type Backend interface {
 func Actions(backend Backend, base app.Arguments) []ui.Action {
 	var result []ui.Action
 	for _, operation := range []string{"list", "status", "exec", "release", "forget"} {
-		a := ui.Defaults("workspace", operation)
-		a.Root = base.Root
+		a := uidefaults.Scoped(base.Root, "workspace", operation)
 		result = append(result, ui.Action{ID: "workspace-" + operation, Label: "Workspace: " + operation, Description: description(operation), Arguments: a, Kind: session.Effect, Confirm: operation == "exec" || operation == "release" || operation == "forget", Fields: fields(operation), Reconciliation: readback, Run: func(ctx context.Context, a app.Arguments) ui.Feedback { return present(backend.Workspace(ctx, a)) }})
 	}
 	return result
@@ -40,13 +42,13 @@ func description(operation string) string {
 
 func fields(operation string) []ui.Field {
 	if operation == "list" {
-		return []ui.Field{ui.TextField("After", "optional workspace cursor", "", func(a *app.Arguments, s string) { a.WorkspaceAfter = s })}
+		return []ui.Field{uifield.Text("After", "optional workspace cursor", "", func(a *app.Arguments, s string) { a.WorkspaceAfter = s })}
 	}
-	result := []ui.Field{ui.TextField("Workspace ID", "exact managed workspace ID", "", func(a *app.Arguments, s string) { a.WorkspaceID = s })}
+	result := []ui.Field{uifield.Text("Workspace ID", "exact managed workspace ID", "", func(a *app.Arguments, s string) { a.WorkspaceID = s })}
 	if operation == "status" {
-		return append(result, ui.TextField("Operation ID", "optional acknowledged operation", "", func(a *app.Arguments, s string) { a.WorkspaceOperationID = s }))
+		return append(result, uifield.Text("Operation ID", "optional acknowledged operation", "", func(a *app.Arguments, s string) { a.WorkspaceOperationID = s }))
 	}
-	result = append(result, ui.TextField("Budget", "finite operation duration; blank keeps existing default", "", func(a *app.Arguments, s string) { a.WorkspaceBudget = s }))
+	result = append(result, uifield.Text("Budget", "finite operation duration; blank keeps existing default", "", func(a *app.Arguments, s string) { a.WorkspaceBudget = s }))
 	if operation == "release" {
 		result = append(result, ui.Field{Label: "Discard uncaptured content", Hint: "true explicitly accepts loss of uncaptured checkout content", Value: "false", Apply: func(a *app.Arguments, s string) error {
 			value, err := strconv.ParseBool(s)
@@ -85,7 +87,7 @@ func readback(a app.Arguments) []string {
 }
 
 func present(result app.OperationResult) ui.Feedback {
-	feedback := ui.Result(result)
+	feedback := uiresult.Describe(result)
 	var text strings.Builder
 	for _, item := range result.Response.Workspaces {
 		fmt.Fprintf(&text, "%s  %s  %s\n", item.ID, item.State, item.Path)

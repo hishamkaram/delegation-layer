@@ -14,7 +14,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/boundedio"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/contributorprovider/protocol"
 )
 
@@ -85,7 +87,7 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	if flags.NArg() != 0 {
 		return opts, errors.New("unexpected positional argument")
 	}
-	if err := task.ValidateTaskID(opts.taskID); err != nil {
+	if err := recordid.ValidateTaskID(opts.taskID); err != nil {
 		return opts, err
 	}
 	if !sessionPattern.MatchString(opts.sessionID) {
@@ -177,7 +179,7 @@ func marshalEnvelope(name string, envelope protocol.Envelope) ([]byte, error) {
 	if name == "malformed" {
 		return []byte("{\"protocol\":"), nil
 	}
-	data, err := task.MarshalCanonical(envelope)
+	data, err := controlrecord.MarshalCanonical(envelope)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +195,7 @@ func marshalEnvelope(name string, envelope protocol.Envelope) ([]byte, error) {
 	// Every normal case is checked after JSON marshaling, so escaping overhead
 	// cannot turn an admitted brief into an over-limit successful envelope.
 	if name != "oversized-envelope" && len(data) > protocol.MaxEnvelopeBytes {
-		return nil, task.ErrControlRecordTooBig
+		return nil, controlrecord.ErrControlRecordTooBig
 	}
 	return data, nil
 }
@@ -235,11 +237,11 @@ func readJSON(reader io.Reader, value any) error {
 }
 
 func readBoundedJSON(reader io.Reader, value any, maximum int64) error {
-	data, err := task.ReadBounded(reader, maximum)
+	data, err := boundedio.ReadBounded(reader, maximum)
 	if err != nil {
 		return err
 	}
-	return task.DecodeStrict(data, value)
+	return controlrecord.DecodeStrict(data, value)
 }
 
 func readJSONFile(path string, value any) error {

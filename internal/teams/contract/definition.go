@@ -8,7 +8,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/hishamkaram/delegation-layer/internal/config/policy"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 )
 
 var ErrInvalidDefinition = errors.New("invalid team definition")
@@ -51,9 +53,9 @@ type Team struct {
 }
 
 type Record struct {
-	Reference  task.TeamReference `json:"reference"`
-	Revision   int64              `json:"revision"`
-	Definition Team               `json:"definition"`
+	Reference  taskteam.TeamReference `json:"reference"`
+	Revision   int64                  `json:"revision"`
+	Definition Team                   `json:"definition"`
 }
 
 type ResolvedMember struct {
@@ -66,7 +68,7 @@ func Validate(team Team) error {
 	if team.SchemaVersion != 1 || team.Roles == nil || team.Members == nil {
 		return invalid("schema_version/roles/members", errors.New("version 1 and explicit arrays are required"))
 	}
-	if err := task.ValidateTeamID(team.ID); err != nil {
+	if err := taskteam.ValidateTeamID(team.ID); err != nil {
 		return invalid("id", err)
 	}
 	if !validText(team.Name) || !validText(team.Purpose) {
@@ -95,7 +97,7 @@ func Validate(team Team) error {
 }
 
 func validateRole(role Role, seen map[string]bool) error {
-	if err := task.ValidateTeamID(role.ID); err != nil {
+	if err := taskteam.ValidateTeamID(role.ID); err != nil {
 		return invalid("roles.id", err)
 	}
 	if seen[role.ID] || !validText(role.Name) || !validText(role.Responsibility) {
@@ -105,7 +107,7 @@ func validateRole(role Role, seen map[string]bool) error {
 }
 
 func validateMember(member Member, roles, seen map[string]bool) error {
-	if err := task.ValidateTeamID(member.ID); err != nil {
+	if err := taskteam.ValidateTeamID(member.ID); err != nil {
 		return invalid("members.id", err)
 	}
 	if seen[member.ID] || !validText(member.Name) || len(member.RoleIDs) == 0 {
@@ -131,7 +133,7 @@ func validateDefaults(defaults ExecutionDefaults) error {
 	if !utf8.ValidString(defaults.Model) || !utf8.ValidString(defaults.Effort) {
 		return invalid("members.execution_defaults", errors.New("invalid UTF-8 option"))
 	}
-	if err := task.ValidateRequestedOptions(task.TaskConfig{Model: defaults.Model, Effort: defaults.Effort}); err != nil {
+	if err := taskrequest.ValidateRequestedOptions(taskrequest.TaskConfig{Model: defaults.Model, Effort: defaults.Effort}); err != nil {
 		return invalid("members.execution_defaults", err)
 	}
 	return nil
@@ -148,7 +150,7 @@ func Decode(data []byte) (Team, error) {
 		return Team{}, invalid("definition", err)
 	}
 	var team Team
-	if err := task.DecodeStrict(data, &team); err != nil {
+	if err := controlrecord.DecodeStrict(data, &team); err != nil {
 		return Team{}, invalid("definition", err)
 	}
 	if err := Validate(team); err != nil {
@@ -161,12 +163,12 @@ func Encode(team Team) ([]byte, error) {
 	if err := Validate(team); err != nil {
 		return nil, err
 	}
-	data, err := task.MarshalCanonical(team)
+	data, err := controlrecord.MarshalCanonical(team)
 	if err != nil {
 		return nil, invalid("definition", err)
 	}
-	if len(data) > task.MaxControlRecordSize {
-		return nil, invalid("definition", task.ErrControlRecordTooBig)
+	if len(data) > controlrecord.MaxControlRecordSize {
+		return nil, invalid("definition", controlrecord.ErrControlRecordTooBig)
 	}
 	return data, nil
 }

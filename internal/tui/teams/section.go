@@ -4,105 +4,57 @@ package teams
 import (
 	"context"
 	"fmt"
-	"io"
-	"strings"
-	"sync"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
-	"github.com/hishamkaram/delegation-layer/internal/tui/session"
+	"github.com/hishamkaram/delegation-layer/internal/tui/teams/internal/definition"
+	"github.com/hishamkaram/delegation-layer/internal/tui/teams/internal/project"
+	"github.com/hishamkaram/delegation-layer/internal/tui/teams/internal/projectdefault"
+	"github.com/hishamkaram/delegation-layer/internal/tui/teams/internal/teamrun"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
+	uidefaults "github.com/hishamkaram/delegation-layer/internal/tui/ui/defaults"
+	"github.com/hishamkaram/delegation-layer/internal/tui/ui/match"
 )
 
-type (
-	Backend interface {
-		Teams(context.Context, app.Arguments, io.Reader) (app.TeamsResponse, error)
-	}
-	views struct {
-		backend Backend
-		base    app.Arguments
-		project *projectContext
-	}
-)
-
-func NewSection(backend Backend, base app.Arguments, cwd string) ui.Section {
-	v := views{backend: backend, base: base, project: &projectContext{cwd: cwd}}
-	return ui.Section{Name: "Teams", Load: v.loadTeams}
-}
-
-func (v views) defaults(path ...string) app.Arguments {
-	a := ui.Defaults(path...)
-	a.Root = v.base.Root
-	return a
-}
-
-func matching(search string, fields ...string) bool {
-	return search == "" || strings.Contains(strings.ToLower(strings.Join(fields, " ")), strings.ToLower(search))
-}
-
-func scopedReadback(a app.Arguments, command ...string) []string {
-	result := []string{"delegate", "--root", a.Root}
-	return append(result, command...)
-}
-
-// projectContext is owned by this Team view session. Only a successfully
-// validated Select action publishes it; loads read immutable snapshots and
-// freeze both paths into row actions. The mutex also protects context changes
-// against background loads; no persisted or execution-root state lives here.
-type projectContext struct {
-	mu        sync.RWMutex
-	cwd, root string
-	version   uint64
-}
-
-type projectSnapshot struct {
-	cwd, root string
-	version   uint64
-}
-
-func (p *projectContext) snapshot() projectSnapshot {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return projectSnapshot{p.cwd, p.root, p.version}
-}
-
-func (p *projectContext) publish(cwd, root string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.cwd, p.root = cwd, root
-	p.version++
-}
-
-func (v views) selectProject() ui.Action {
-	selected := v.project.snapshot()
-	a := v.defaults("teams", "list")
-	a.Cwd, a.ProjectRoot = selected.cwd, selected.root
-	return ui.Action{
-		ID: "team-project-context", Label: "Select Team project", Description: "Validate an explicit project context for Team listing and new actions. Existing row actions keep their original project.", Arguments: a, Kind: session.Read,
-		Fields: projectFields(selected.cwd, selected.root), Run: func(ctx context.Context, a app.Arguments) ui.Feedback {
-			if a.Cwd == "" {
-				return ui.Feedback{Err: fmt.Errorf("choose an explicit project directory")}
+func NewSection(backend teamrun.Backend, base app.Arguments, cwd string) ui.Section {
+	selectedProject := project.New(cwd)
+	run := teamrun.Handler(backend)
+	root := base.Root
+	load := func(ctx context.Context, page ui.PageRequest) (ui.Page, error) {
+		a := uidefaults.Scoped(root, "teams", "list")
+		selected := selectedProject.Current()
+		a.Cwd, a.ProjectRoot = selected.Cwd, selected.Root
+		a.TeamAfter = page.After
+		response, err := backend.Teams(ctx, a, nil)
+		if err != nil {
+			return ui.Page{}, err
+		}
+		if selectedProject.Current().Version != selected.Version {
+			return ui.Page{}, context.Canceled
+		}
+		result := ui.Page{Next: response.NextCursor, Actions: []ui.Action{selectedProject.Action(backend, root), definition.Register(root, run, selected), projectdefault.Action(root, run, "show", selected), projectdefault.Action(root, run, "set", selected), projectdefault.Action(root, run, "clear", selected)}, Summary: "Optional scoped configuration; search filters this page. Defaults never auto-route tasks."}
+		result.Summary += "\nTeam project: " + selected.Cwd
+		if selected.Root != "" {
+			result.Summary += "\nNon-Git root: " + selected.Root
+		}
+		if response.Teams == nil {
+			return result, nil
+		}
+		for _, row := range *response.Teams {
+			if !match.Fields(page.Search, row.Reference.TeamID, row.Name, row.Purpose, row.Reference.Scope) {
+				continue
 			}
-			response, err := v.backend.Teams(ctx, a, nil)
-			if err != nil {
-				return ui.Feedback{Err: err}
-			}
-			for _, diagnostic := range response.Diagnostics {
-				if diagnostic.Code == "project_context" {
-					return ui.Feedback{Err: fmt.Errorf("%s", diagnostic.Message)}
-				}
-			}
-			if err := ctx.Err(); err != nil {
-				return ui.Feedback{Err: err}
-			}
-			v.project.publish(a.Cwd, a.ProjectRoot)
-			return ui.Feedback{Title: "Team project selected", Body: a.Cwd, ResetPage: true}
-		},
+			result.Entries = append(result.Entries, ui.Entry{
+				ID: row.Reference.Scope + ":" + row.Reference.TeamID, Title: row.Name,
+				Subtitle: fmt.Sprintf("%s • revision %d • %d members", row.Reference.Scope, row.Revision, row.MemberCount),
+				Detail:   fmt.Sprintf("Team: %s\nScope: %s\nRevision: %d\n%s\n\nProvider readiness is not implied by a Team definition.", row.Reference.TeamID, row.Reference.Scope, row.Revision, row.Purpose),
+				Actions:  []ui.Action{definition.ForRow(root, run, "show", row, selected), definition.ForRow(root, run, "update", row, selected), definition.ForRow(root, run, "delete", row, selected)},
+			})
+		}
+		for _, diagnostic := range response.Diagnostics {
+			result.Summary += "\n" + diagnostic.Code + ": " + diagnostic.Message
+		}
+		return result, nil
 	}
-}
 
-func projectFields(cwd, root string) []ui.Field {
-	return []ui.Field{
-		ui.TextField("Project directory", "explicit absolute project context", cwd, func(a *app.Arguments, s string) { a.Cwd = s }),
-		ui.TextField("Non-Git project root", "absolute containing root outside Git; empty for Git", root, func(a *app.Arguments, s string) { a.ProjectRoot = s }),
-	}
+	return ui.Section{Name: "Teams", Load: load}
 }

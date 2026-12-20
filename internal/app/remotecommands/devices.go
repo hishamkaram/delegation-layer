@@ -3,13 +3,13 @@ package remotecommands
 import (
 	"context"
 	"errors"
-	"os"
 
-	"github.com/hishamkaram/delegation-layer/internal/remote"
+	connretry "github.com/hishamkaram/delegation-layer/internal/remote/connection"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/sshconfig"
 	"github.com/hishamkaram/delegation-layer/internal/sshtransport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
+
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
@@ -27,22 +27,22 @@ func enrollRemoteDevice(ctx context.Context, connection sshconfig.Connection, op
 	options.WithTrustLock = func(parent context.Context, operation func() error) error {
 		return journal.WithLock(parent, func(_ *taskdir.ControlTransaction) error { return operation() })
 	}
-	return retryRemoteEnrollment(ctx, remote.RetryPolicy{}, func(attempt context.Context) error {
+	return retryRemoteEnrollment(ctx, connretry.RetryPolicy{}, func(attempt context.Context) error {
 		return sshtransport.Enroll(attempt, connection, options, fingerprint)
 	})
 }
 
 // Enrollment retries only transient failures before a host key was accepted.
 // SSH verification and the create-once trust commit keep their existing owner.
-func retryRemoteEnrollment(ctx context.Context, policy remote.RetryPolicy, enroll func(context.Context) error) error {
+func retryRemoteEnrollment(ctx context.Context, policy connretry.RetryPolicy, enroll func(context.Context) error) error {
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		bounded, cancel := context.WithTimeout(ctx, remote.DefaultOperationTimeout)
+		bounded, cancel := context.WithTimeout(ctx, remoteprotocol.DefaultOperationTimeout)
 		err := enroll(bounded)
 		cancel()
-		if err == nil || attempt == remote.MaxAttempts || !retryableEnrollmentFailure(err) {
+		if err == nil || attempt == connretry.MaxAttempts || !retryableEnrollmentFailure(err) {
 			return err
 		}
 		if err = policy.Wait(ctx, attempt); err != nil {
@@ -56,12 +56,12 @@ func retryableEnrollmentFailure(err error) bool {
 	if !errors.As(err, &transport) {
 		return false
 	}
-	return (transport.Code == "unreachable" || transport.Code == "host_key_enrollment_failed") && remote.Transient(err)
+	return (transport.Code == "unreachable" || transport.Code == "host_key_enrollment_failed") && connretry.Transient(err)
 }
 
 func listRemoteReferences(ctx context.Context, root, after string, c Client) (report Report, resultErr error) {
 	reader, err := c.Stores.Read(ctx, root, c.pin)
-	if errors.Is(err, os.ErrNotExist) {
+	if task.RecordAbsent(err) {
 		report.References = []string{}
 		return report, nil
 	}
@@ -75,34 +75,8 @@ func listRemoteReferences(ctx context.Context, root, after string, c Client) (re
 	}
 	report.References = make([]string, 0, len(ids))
 	for _, id := range ids {
-		report.References = append(report.References, remote.Handle(id))
+		report.References = append(report.References, remoteprotocol.Handle(id))
 	}
 	report.NextCursor = next
 	return report, nil
-}
-
-func remoteCancellationID(ctx context.Context, store *taskdir.Store, id string) (requestID string, resultErr error) {
-	journal, err := store.OpenRemoteReferenceContext(ctx, id, false)
-	if err != nil {
-		return "", err
-	}
-	defer func() { resultErr = errors.Join(resultErr, journal.Close()) }()
-	resultErr = journal.WithLock(ctx, func(tx *taskdir.ControlTransaction) error {
-		var control remote.Control
-		err := tx.Read("cancel-intent.json", &control)
-		if err == nil {
-			requestID = control.ID
-			return task.ValidateTaskID(requestID)
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		requestID, err = randomid.NewTaskID()
-		if err != nil {
-			return err
-		}
-		_, err = tx.Put("cancel-intent.json", remote.Control{ID: requestID})
-		return err
-	})
-	return requestID, resultErr
 }

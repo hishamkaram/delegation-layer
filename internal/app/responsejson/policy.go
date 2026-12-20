@@ -1,0 +1,56 @@
+package responsejson
+
+import (
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	"github.com/hishamkaram/delegation-layer/internal/app/connectorview"
+	commandoutput "github.com/hishamkaram/delegation-layer/internal/app/output"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/taskread"
+)
+
+type Policy struct {
+	Limit     int
+	Connector connectorview.Policy
+}
+
+func SelectPolicy(arguments commandinput.Values, response controlresponse.Envelope, policy connectorview.Policy) Policy {
+	limit := OrdinaryLimit(response)
+	if arguments.Connector.HasGuards() || response.Connector != nil || response.TaskRead != nil || response.NativeRead != nil {
+		limit = 4 * controlrecord.MaxControlRecordSize
+	}
+	return Policy{Limit: limit, Connector: policy}
+}
+
+func OrdinaryLimit(response controlresponse.Envelope) int {
+	if response.Command == "schedule" && response.Schedule != nil && response.Schedule.Request != nil {
+		return 2 * controlrecord.MaxControlRecordSize
+	}
+	return commandoutput.MaxJSONResponseBytes
+}
+
+// Binding calls use the same public DTO with the control consumer's fields.
+// Every changed nested value is copied; canonical evidence stays read-only.
+func ProjectConnectorOutput(response controlresponse.Envelope, policy connectorview.Policy) controlresponse.Envelope {
+	if policy != connectorview.Binding {
+		return response
+	}
+	projection := controlresponse.Envelope{
+		SchemaVersion: response.SchemaVersion, Command: response.Command, RootID: response.RootID, TaskID: response.TaskID,
+		TaskRecord: response.TaskRecord, Status: response.Status, Admission: response.Admission, Liveness: response.Liveness, Publication: response.Publication,
+		Connector: response.Connector, ExecutionAssurance: response.ExecutionAssurance, Outcome: response.Outcome, Payload: response.Payload,
+		ResultRange: response.ResultRange, Stop: response.Stop, Failure: response.Failure, Error: response.Error, ErrorTruncated: response.ErrorTruncated,
+		TaskObservation: response.TaskObservation, TaskRead: response.TaskRead, NativeRead: response.NativeRead,
+		Interaction: response.Interaction, Delivery: response.Delivery, Events: response.Events, Cursor: response.Cursor,
+	}
+	if response.Command == "logs" && response.TaskRead != nil && response.TaskRead.Operation == taskread.Logs {
+		projection.Raw = response.Raw
+	}
+	projection.Connector = response.Connector.BindingCopy()
+	if response.Failure != nil {
+		failure := *response.Failure
+		failure.RecoveryCommand = ""
+		projection.Failure = &failure
+	}
+	return projection
+}

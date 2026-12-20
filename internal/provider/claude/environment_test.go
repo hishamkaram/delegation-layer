@@ -2,197 +2,190 @@ package claude
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/execution"
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	clcontract "github.com/hishamkaram/delegation-layer/internal/provider/claude/contract"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 )
 
-func TestEnvironmentPreservesNativeLoginAndDropsUnrelatedValues(t *testing.T) {
-	home := t.TempDir()
-	input := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "USER=fixture", "LOGNAME=fixture", "LANG=en_US.UTF-8", "UNRELATED_SECRET=fixture-secret", "DYLD_INSERT_LIBRARIES=/untrusted/library", "NODE_OPTIONS=--require=/untrusted/module"}
-	environment, err := prepareEnvironment(input)
+// selectedClaudeEnvironment is a complete caller-selected environment: its own
+// HOME and a PATH holding only a fixture claude executable that differs from
+// the ambient one. It returns the HOME and that executable's path.
+func selectedClaudeEnvironment(t *testing.T) ([]string, string, string) {
+	t.Helper()
+	directory, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(environment.Values, "HOME="+home) || !slices.Contains(environment.Values, "PATH=/usr/bin:/bin") {
-		t.Fatal("native home/path changed")
+	cliPath := filepath.Join(directory, "claude")
+	if err = os.WriteFile(cliPath, []byte("selected claude fixture"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if !slices.Contains(environment.Values, storageBackendPin) {
-		t.Fatal("native storage backend is not pinned")
+	return []string{"HOME=" + directory, "PATH=" + directory}, directory, cliPath
+}
+
+func requireSelectedClaude(t *testing.T, label string, candidate providercandidate.ProfileCandidate, home, cliPath, otherHome string) {
+	t.Helper()
+	if candidate.Inspection == nil {
+		t.Fatalf("%s has no runtime inspection", label)
 	}
-	for _, value := range environment.Values {
-		if strings.Contains(value, "fixture-secret") || strings.HasPrefix(value, "DYLD_") || strings.HasPrefix(value, "NODE_") {
-			t.Fatal("unrelated environment inherited")
+	if !slices.Contains(candidate.Inspection.Environment, "HOME="+home) {
+		t.Fatalf("%s did not read the expected HOME (%d entries)", label, len(candidate.Inspection.Environment))
+	}
+	for _, entry := range candidate.Inspection.Environment {
+		if strings.Contains(entry, otherHome) {
+			t.Fatalf("%s leaked an unselected HOME into %q", label, strings.SplitN(entry, "=", 2)[0])
 		}
 	}
-	if !slices.IsSorted(environment.Values) || !slices.IsSorted(environment.WritableRoots) {
-		t.Fatal("environment is nondeterministic")
-	}
-	if !slices.Contains(environment.WritableRoots, environment.ClaudeHome) {
-		t.Fatal("native runtime storage omitted")
+	if candidate.Inspection.Executable != cliPath {
+		t.Fatalf("%s executable %q want the selected PATH's %q", label, candidate.Inspection.Executable, cliPath)
 	}
 }
 
-func TestNativeEnvironmentKeepsDiscoverySessionPathsWithoutSecrets(t *testing.T) {
-	home, err := filepath.EvalSymlinks(t.TempDir())
+func TestFreshCandidateReadsProvidedEnvironmentNotAmbient(t *testing.T) {
+	fixture := newSuccessorFixture(t, clcontract.Mode)
+	ambientHome := os.Getenv("HOME")
+	environment, home, cliPath := selectedClaudeEnvironment(t)
+	candidate, err := PrepareCandidate(fixture.request, environment)
 	if err != nil {
 		t.Fatal(err)
 	}
-	configHome := filepath.Join(home, "config")
-	dataHome := filepath.Join(home, "data")
-	runtimeDir := filepath.Join(home, "runtime")
-	input := []string{
-		"HOME=" + home, "PATH=/usr/bin:/bin", "XDG_CONFIG_HOME=" + configHome,
-		"XDG_DATA_HOME=" + dataHome, "XDG_RUNTIME_DIR=" + runtimeDir,
-		"DBUS_SESSION_BUS_ADDRESS=unix:path=" + filepath.Join(runtimeDir, "bus"),
-		"CLAUDE_CONFIG_DIR=" + filepath.Join(home, "claude-config"),
-		"CLAUDE_CODE_OAUTH_TOKEN=fixture-secret", "ANTHROPIC_API_KEY=fixture-secret",
-		"CLAUDE_CODE_HOVER_REST=1", "UNRELATED_SECRET=fixture-secret",
-	}
-	environment, err := prepareNativeEnvironment(input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"XDG_CONFIG_HOME=" + configHome, "XDG_DATA_HOME=" + dataHome, "XDG_RUNTIME_DIR=" + runtimeDir, "DBUS_SESSION_BUS_ADDRESS=unix:path=" + filepath.Join(runtimeDir, "bus"), "CLAUDE_CONFIG_DIR=" + filepath.Join(home, "claude-config")} {
-		if !slices.Contains(environment.Values, want) {
-			t.Fatalf("native discovery value %q was dropped: %v", want, environment.Values)
-		}
-	}
-	if slices.Contains(environment.Values, storageBackendPin) {
-		t.Fatal("native environment retained the historical storage pin")
-	}
-	for _, value := range environment.Values {
-		if strings.Contains(value, "fixture-secret") {
-			t.Fatal("native environment copied a secret")
-		}
-	}
-	if slices.Contains(environment.WritableRoots, configHome) {
-		t.Fatalf("shared XDG config root was classified as writable: %v", environment.WritableRoots)
-	}
-	if !slices.Contains(environment.WritableRoots, filepath.Join(configHome, "claude")) ||
-		!slices.Contains(environment.WritableRoots, filepath.Join(home, "claude-config")) ||
-		!slices.Contains(environment.WritableRoots, environment.ClaudeHome) {
-		t.Fatalf("native discovery roots=%v", environment.WritableRoots)
+	requireSelectedClaude(t, "fresh candidate", candidate, home, cliPath, ambientHome)
+	if admitted := requireStaticAdmission(t, candidate); !slices.Contains(admitted.Plan.Environment, "HOME="+home) || admitted.Plan.Executable != cliPath {
+		t.Fatalf("admitted plan did not select the provided HOME and executable (%d entries)", len(admitted.Plan.Environment))
 	}
 }
 
-func TestNativeEnvironmentScopesXDGRootsAndAdmitsDefaultState(t *testing.T) {
-	home := "/fixture/home"
-	configHome := filepath.Join(home, "config:personal")
-	configA := filepath.Join(home, "config-a")
-	configB := filepath.Join(home, "config-b")
-	dataHome := filepath.Join(home, "data")
-	dataA := filepath.Join(home, "data-a")
-	dataB := filepath.Join(home, "data-b")
-	stateHome := filepath.Join(home, "state")
-	cacheHome := filepath.Join(home, "cache")
-	input := []string{
-		"HOME=" + home,
-		"PATH=/usr/bin:/bin",
-		"XDG_CONFIG_HOME=" + configHome,
-		"XDG_CONFIG_DIRS=" + configA + string(filepath.ListSeparator) + configB,
-		"XDG_DATA_HOME=" + dataHome,
-		"XDG_DATA_DIRS=" + dataA + string(filepath.ListSeparator) + dataB,
-		"XDG_STATE_HOME=" + stateHome,
-		"XDG_CACHE_HOME=" + cacheHome,
-		"XDG_RUNTIME_DIR=" + filepath.Join(home, "runtime"),
-		"CLAUDE_CONFIG_DIR=" + filepath.Join(home, "claude-config"),
+func TestPrepareDoesNotResolveExecutableFromAmbientPath(t *testing.T) {
+	fixture := newSuccessorFixture(t, clcontract.Mode)
+	environment, _, _ := selectedClaudeEnvironment(t)
+	withoutPath := slices.DeleteFunc(slices.Clone(environment), func(entry string) bool { return strings.HasPrefix(entry, "PATH=") })
+	if _, err := PrepareCandidate(fixture.request, withoutPath); !errors.Is(err, clcontract.ErrUnsupportedProfile) {
+		t.Fatalf("fresh candidate without a provided PATH error=%v want ErrUnsupportedProfile although the ambient PATH has claude", err)
 	}
-	environment, err := prepareNativeEnvironment(input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shared := []string{configHome, configA, configB, dataHome, dataA, dataB, stateHome, cacheHome}
-	for _, root := range shared {
-		if slices.Contains(environment.WritableRoots, root) {
-			t.Fatalf("shared XDG root was classified as writable: %q in %q", root, environment.WritableRoots)
+}
+
+// The provided scope owns executable lookup, as the ambient process scope did
+// before environments were explicit; the record owns only the launch
+// environment of its own reconstruction. A new successor launches from the
+// provided scope whatever its predecessor recorded.
+func TestRecordedLaunchEnvironmentResolvesExecutableFromProvidedScope(t *testing.T) {
+	fixture := newSuccessorFixture(t, clcontract.Mode)
+	ambientHome := os.Getenv("HOME")
+	provided, providedHome, providedCLI := selectedClaudeEnvironment(t)
+	withoutPath := fixture.meta
+	withoutPath.Environment = slices.DeleteFunc(slices.Clone(fixture.meta.Environment), func(entry string) bool { return strings.HasPrefix(entry, "PATH=") })
+	for recordedName, recorded := range map[string]taskmeta.MetaRecord{"recorded": fixture.meta, "recorded without PATH": withoutPath} {
+		candidate, err := PrepareExistingCandidate(fixture.request, recorded, provided)
+		if err != nil {
+			t.Fatalf("%s existing: %v", recordedName, err)
 		}
+		requireRecordedLaunchWithProvidedExecutable(t, recordedName+" existing", candidate, recorded.Environment, providedCLI, providedHome)
+		successor, err := PrepareSuccessorCandidate(fixture.request, recorded, provided)
+		if err != nil {
+			t.Fatalf("%s successor: %v", recordedName, err)
+		}
+		requireSelectedClaude(t, recordedName+" successor", successor, providedHome, providedCLI, ambientHome)
 	}
-	for _, root := range []string{
-		filepath.Join(configHome, "claude"), filepath.Join(configA, "claude"), filepath.Join(configB, "claude"),
-		filepath.Join(dataHome, "claude"), filepath.Join(dataA, "claude"), filepath.Join(dataB, "claude"),
-		filepath.Join(stateHome, "claude"), filepath.Join(cacheHome, "claude"), filepath.Join(home, "claude-config"),
+	invalid := fixture.meta
+	invalid.Environment = []string{}
+	providedWithoutPath := slices.DeleteFunc(slices.Clone(provided), func(entry string) bool { return strings.HasPrefix(entry, "PATH=") })
+	if _, err := PrepareExistingCandidate(fixture.request, invalid, providedWithoutPath); !errors.Is(err, clcontract.ErrUnsupportedProfile) || strings.Contains(err.Error(), "provider executable") {
+		t.Fatalf("invalid recorded environment error=%v want its validation error before executable lookup", err)
+	}
+	if _, err := PrepareSuccessorCandidate(fixture.request, fixture.meta, providedWithoutPath); !errors.Is(err, clcontract.ErrUnsupportedProfile) {
+		t.Fatalf("successor without a provided PATH error=%v want ErrUnsupportedProfile although its predecessor recorded one", err)
+	}
+}
+
+func TestExistingAndSuccessorUseProvidedEnvironmentWhenNoneIsRecorded(t *testing.T) {
+	fixture := newSuccessorFixture(t, clcontract.Mode)
+	ambientHome := os.Getenv("HOME")
+	environment, home, cliPath := selectedClaudeEnvironment(t)
+	unrecorded := fixture.meta
+	unrecorded.Environment, unrecorded.EnvironmentRecorded = nil, false
+
+	for name, prepare := range map[string]providercandidate.PrepareExistingCandidate{
+		"existing":  PrepareExistingCandidate,
+		"successor": PrepareSuccessorCandidate,
 	} {
-		if !slices.Contains(environment.WritableRoots, root) {
-			t.Fatalf("provider-owned discovery root was omitted: %q in %q", root, environment.WritableRoots)
+		candidate, err := prepare(fixture.request, unrecorded, environment)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
-	}
-	if slices.Contains(environment.WritableRoots, filepath.Join(home, "runtime")) {
-		t.Fatalf("shared XDG runtime root was classified as writable: %q", environment.WritableRoots)
-	}
-	defaultState := filepath.Join(configHome, "delegation-layer")
-	profile := commonprovider.PreparedProfile{
-		Plan:          execution.Plan{Directory: filepath.Join(home, "workspace")},
-		WritableRoots: environment.WritableRoots,
-	}
-	if err := profile.ValidateStatePlacement(defaultState); err != nil {
-		t.Fatalf("default delegation state was rejected by Claude roots: %v", err)
+		requireSelectedClaude(t, name+" candidate", candidate, home, cliPath, ambientHome)
 	}
 }
 
-func TestNativeEnvironmentRejectsRelativeDiscoveryPaths(t *testing.T) {
-	home := t.TempDir()
-	for _, entry := range []string{
-		"XDG_CONFIG_HOME=relative",
-		"XDG_CONFIG_DIRS=relative:/absolute",
-		"CLAUDE_CONFIG_DIR=relative",
-		"ANTHROPIC_CONFIG_DIR=relative",
-	} {
-		if _, err := prepareNativeEnvironment([]string{"HOME=" + home, entry}); !errors.Is(err, ErrUnsupportedProfile) {
-			t.Fatalf("relative discovery path accepted: %s; err=%v", entry, err)
-		}
-	}
-}
-
-func TestStorageBackendPinCannotBeOverriddenOrDuplicated(t *testing.T) {
-	home := t.TempDir()
-	for _, value := range []string{"", "1", "true", "false", "unknown"} {
-		if _, err := prepareEnvironment([]string{"HOME=" + home, "CLAUDE_CODE_HOVER_REST=" + value}); !errors.Is(err, ErrUnsupportedProfile) {
-			t.Fatal("unqualified backend selector accepted")
-		}
-	}
-	environment, err := prepareEnvironment([]string{"HOME=" + home, storageBackendPin})
+func TestPortableExistingCandidateFallsBackToProvidedEnvironment(t *testing.T) {
+	fixture := newSuccessorFixture(t, clcontract.Mode)
+	ambientHome := os.Getenv("HOME")
+	environment, home, cliPath := selectedClaudeEnvironment(t)
+	candidate, err := PrepareExistingCandidate(fixture.request, taskmeta.MetaRecord{}, environment)
 	if err != nil {
 		t.Fatal(err)
 	}
-	count := 0
-	for _, value := range environment.Values {
-		if value == storageBackendPin {
-			count++
+	requireSelectedClaude(t, "portable existing candidate", candidate, home, cliPath, ambientHome)
+}
+
+func TestExistingKeepsRecordedEnvironmentOverProvided(t *testing.T) {
+	fixture := newSuccessorFixture(t, clcontract.Mode)
+	provided, providedHome, _ := selectedClaudeEnvironment(t)
+	recorded := fixture.meta
+	candidate, err := PrepareExistingCandidate(fixture.request, recorded, provided)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidate.Inspection == nil || !slices.Equal(candidate.Inspection.Environment, recorded.Environment) {
+		t.Fatal("existing did not keep the recorded environment")
+	}
+	for _, entry := range candidate.Inspection.Environment {
+		if strings.Contains(entry, providedHome) {
+			t.Fatalf("existing leaked the provided HOME into %q", strings.SplitN(entry, "=", 2)[0])
 		}
-	}
-	if count != 1 {
-		t.Fatalf("storage pin count=%d", count)
-	}
-	if _, err = parseEnvironment(environment.Values); err != nil {
-		t.Fatal("compiled native environment cannot be revalidated")
 	}
 }
 
-func TestEnvironmentRejectsAlternateAuthenticationAndConfiguration(t *testing.T) {
-	home := t.TempDir()
-	for _, key := range []string{"CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_EVAL_CONFINED", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_REMOTE", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"} {
-		t.Run(key, func(t *testing.T) {
-			for _, value := range []string{"", "fixture-secret"} {
-				_, err := prepareEnvironment([]string{"HOME=" + home, key + "=" + value})
-				if !errors.Is(err, ErrUnsupportedProfile) {
-					t.Fatalf("got %v", err)
-				}
-				if strings.Contains(err.Error(), "fixture-secret") {
-					t.Fatal("rejected value exposed")
-				}
-			}
-		})
+func TestSuccessorUsesProvidedEnvironmentOverRecorded(t *testing.T) {
+	fixture := newSuccessorFixture(t, clcontract.Mode)
+	recordedHome := os.Getenv("HOME")
+	provided, providedHome, providedCLI := selectedClaudeEnvironment(t)
+	candidate, err := PrepareSuccessorCandidate(fixture.request, fixture.meta, provided)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, values := range map[string][]string{"duplicate": {"HOME=" + home, "HOME=" + home}, "malformed": {"HOME=" + home, "broken"}, "NUL": {"HOME=" + home, "OTHER=x\x00y"}, "missing HOME": {"PATH=/bin"}} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := prepareEnvironment(values); !errors.Is(err, ErrUnsupportedProfile) {
-				t.Fatalf("got %v", err)
-			}
-		})
+	requireSelectedClaude(t, "successor", candidate, providedHome, providedCLI, recordedHome)
+}
+
+func TestRecordedEmptyEnvironmentDoesNotFallBackToProvided(t *testing.T) {
+	fixture := newSuccessorFixture(t, clcontract.Mode)
+	provided, _, _ := selectedClaudeEnvironment(t)
+	recorded := fixture.meta
+	recorded.Environment = []string{}
+	if _, err := PrepareExistingCandidate(fixture.request, recorded, provided); !errors.Is(err, clcontract.ErrUnsupportedProfile) {
+		t.Fatalf("existing with a recorded empty environment error=%v want ErrUnsupportedProfile instead of the provided HOME", err)
+	}
+}
+
+// requireRecordedLaunchWithProvidedExecutable asserts that candidate launches
+// with exactly the recorded environment while its executable, by path and
+// fingerprint, comes from the provided scope.
+func requireRecordedLaunchWithProvidedExecutable(t *testing.T, label string, candidate providercandidate.ProfileCandidate, recorded []string, providedCLI, providedHome string) {
+	t.Helper()
+	if candidate.Inspection == nil || !slices.Equal(candidate.Inspection.Environment, recorded) {
+		t.Fatalf("%s did not launch with the recorded environment", label)
+	}
+	if candidate.Inspection.Executable != providedCLI || candidate.Inspection.ExecutableSHA256 != "" {
+		t.Fatalf("%s executable %q want the provided scope's %q", label, candidate.Inspection.Executable, providedCLI)
+	}
+	for _, entry := range candidate.Inspection.Environment {
+		if strings.Contains(entry, providedHome) {
+			t.Fatalf("%s leaked the provided scope into %q", label, strings.SplitN(entry, "=", 2)[0])
+		}
 	}
 }

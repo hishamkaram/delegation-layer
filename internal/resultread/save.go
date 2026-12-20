@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskpayload "github.com/hishamkaram/delegation-layer/internal/task/payload"
 	"golang.org/x/sys/unix"
 )
 
@@ -69,7 +70,7 @@ func (d *resultDestination) cleanup() error {
 // Save owns source and closes it exactly once on every return. It verifies the
 // complete payload into a private stage, then publishes without replacing any
 // existing destination. A non-nil Saved remains authoritative if cleanup fails.
-func Save(ctx context.Context, root, output string, descriptor task.PayloadDescriptor, source io.ReadCloser) (saved *Saved, err error) {
+func Save(ctx context.Context, root, output string, descriptor taskpayload.PayloadDescriptor, source io.ReadCloser) (saved *Saved, err error) {
 	if source == nil {
 		return nil, errors.New("result source is required")
 	}
@@ -100,7 +101,7 @@ func Save(ctx context.Context, root, output string, descriptor task.PayloadDescr
 	return destination.publish(ctx, root, output, descriptor)
 }
 
-func (d *resultDestination) publish(ctx context.Context, root, output string, descriptor task.PayloadDescriptor) (*Saved, error) {
+func (d *resultDestination) publish(ctx context.Context, root, output string, descriptor taskpayload.PayloadDescriptor) (*Saved, error) {
 	if err := d.requireOutsideState(ctx, root); err != nil {
 		return nil, err
 	}

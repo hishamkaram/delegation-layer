@@ -8,12 +8,23 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	agyapproval "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/approval"
+	agycontract "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/contract"
+	agyenv "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/environment"
+	"github.com/hishamkaram/delegation-layer/internal/provider/antigravity/printstream"
+	agyfixture "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/testsupport"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	providerfacts "github.com/hishamkaram/delegation-layer/internal/provider/facts"
+	providernative "github.com/hishamkaram/delegation-layer/internal/provider/native"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 func TestNativePreparationLeavesProviderConfigurationAlone(t *testing.T) {
-	home, workspace := profileFixture(t)
+	home, workspace := agyfixture.Profile(t)
 	executable := filepath.Join(t.TempDir(), "agy")
 	if err := os.WriteFile(executable, []byte("fixture executable"), 0o700); err != nil {
 		t.Fatal(err)
@@ -24,14 +35,14 @@ func TestNativePreparationLeavesProviderConfigurationAlone(t *testing.T) {
 	t.Setenv("GEMINI_API_KEY", "fixture-secret")
 	configPath := filepath.Join(home, ".gemini", "config", "mcp_config.json")
 	content := []byte(`{"mcpServers":{"example":{"command":"example"}}}`)
-	writeSourceTestFile(t, configPath, content)
-	request := argumentRequest()
+	agyfixture.Write(t, configPath, content)
+	request := agyfixture.Request()
 	request.CanonicalCwd = workspace
 	candidate, err := PrepareCandidate(request, os.Environ())
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts, err := commonprovider.EncodeInspectionFacts(commonprovider.RuntimeFacts{Executable: candidate.Inspection.Executable, SHA256: candidate.Inspection.ExecutableSHA256}, nil)
+	facts, err := providerfacts.EncodeInspectionFacts(providerfacts.RuntimeFacts{Executable: candidate.Inspection.Executable, SHA256: candidate.Inspection.ExecutableSHA256}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,10 +50,10 @@ func TestNativePreparationLeavesProviderConfigurationAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !profile.Plan.Predicate.Equal(NewRecordPrintInterpreter(ModeWorkspaceWrite).Reference()) {
+	if !profile.Plan.Predicate.Equal(printstream.NewRecordPrintInterpreter(agycontract.ModeWorkspaceWrite).Reference()) {
 		t.Fatalf("fresh workspace profile selected predicate=%+v", profile.Plan.Predicate)
 	}
-	if profile.Effective.Policy.ProfileRevision != commonprovider.NativeProfileRevision || len(profile.Effective.Policy.Sources) != 0 {
+	if profile.Effective.Policy.ProfileRevision != providernative.NativeProfileRevision || len(profile.Effective.Policy.Sources) != 0 {
 		t.Fatal("native configuration was inventoried")
 	}
 	if slices.Contains(profile.Plan.Arguments, "--disable-slash-commands") {
@@ -68,18 +79,18 @@ func TestNativeReadOnlyUsesPlanWithoutBypass(t *testing.T) {
 	assertReadOnlyReconstruction(t, request, profile, facts)
 }
 
-func prepareReadOnlyNativeCandidate(t *testing.T) (task.TaskRecord, commonprovider.ProfileCandidate) {
+func prepareReadOnlyNativeCandidate(t *testing.T) (taskspec.TaskRecord, providercandidate.ProfileCandidate) {
 	t.Helper()
-	home, workspace := profileFixture(t)
+	home, workspace := agyfixture.Profile(t)
 	executable := filepath.Join(t.TempDir(), "agy")
 	if err := os.WriteFile(executable, []byte("fixture executable"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", filepath.Dir(executable))
-	request := argumentRequest()
-	request.Mode = ModeReadOnly
-	request.RequestedConfig.Permission = ModeReadOnly
+	request := agyfixture.Request()
+	request.Mode = agycontract.ModeReadOnly
+	request.RequestedConfig.Permission = agycontract.ModeReadOnly
 	request.CanonicalCwd = workspace
 	candidate, err := PrepareCandidate(request, os.Environ())
 	if err != nil {
@@ -88,23 +99,23 @@ func prepareReadOnlyNativeCandidate(t *testing.T) (task.TaskRecord, commonprovid
 	return request, candidate
 }
 
-func readOnlyRuntimeFacts(t *testing.T, candidate commonprovider.ProfileCandidate) []byte {
+func readOnlyRuntimeFacts(t *testing.T, candidate providercandidate.ProfileCandidate) []byte {
 	t.Helper()
-	facts, err := commonprovider.EncodeInspectionFacts(commonprovider.RuntimeFacts{Executable: candidate.Inspection.Executable, SHA256: candidate.Inspection.ExecutableSHA256}, nil)
+	facts, err := providerfacts.EncodeInspectionFacts(providerfacts.RuntimeFacts{Executable: candidate.Inspection.Executable, SHA256: candidate.Inspection.ExecutableSHA256}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return facts
 }
 
-func assertReadOnlyProbe(t *testing.T, candidate commonprovider.ProfileCandidate) {
+func assertReadOnlyProbe(t *testing.T, candidate providercandidate.ProfileCandidate) {
 	t.Helper()
 	if slices.Contains(candidate.Inspection.Runtime.RequiredFlags, "--dangerously-skip-permissions") {
 		t.Fatal("read-only runtime probe retained bypass capability")
 	}
 }
 
-func finalizeReadOnlyProfile(t *testing.T, candidate commonprovider.ProfileCandidate, facts []byte) commonprovider.PreparedProfile {
+func finalizeReadOnlyProfile(t *testing.T, candidate providercandidate.ProfileCandidate, facts []byte) providerprofile.PreparedProfile {
 	t.Helper()
 	profile, err := candidate.Finalize(facts, time.Now())
 	if err != nil {
@@ -113,7 +124,7 @@ func finalizeReadOnlyProfile(t *testing.T, candidate commonprovider.ProfileCandi
 	return profile
 }
 
-func assertReadOnlyProfile(t *testing.T, profile commonprovider.PreparedProfile) {
+func assertReadOnlyProfile(t *testing.T, profile providerprofile.PreparedProfile) {
 	t.Helper()
 	if !slices.Contains(profile.Plan.Arguments, "--sandbox") {
 		t.Fatal("read-only native argv omitted sandbox")
@@ -124,20 +135,20 @@ func assertReadOnlyProfile(t *testing.T, profile commonprovider.PreparedProfile)
 	if slices.Contains(profile.Plan.Arguments, "--dangerously-skip-permissions") {
 		t.Fatalf("read-only native argv=%q", profile.Plan.Arguments)
 	}
-	if profile.Effective.Containment != ModeReadOnly {
+	if profile.Effective.Containment != agycontract.ModeReadOnly {
 		t.Fatalf("read-only containment=%q", profile.Effective.Containment)
 	}
 	if profile.Effective.Approval != "plan" {
 		t.Fatalf("read-only approval=%q", profile.Effective.Approval)
 	}
-	if !profile.Plan.Predicate.Equal(NewRecordPrintInterpreter(ModeReadOnly).Reference()) {
+	if !profile.Plan.Predicate.Equal(printstream.NewRecordPrintInterpreter(agycontract.ModeReadOnly).Reference()) {
 		t.Fatalf("read-only predicate=%+v", profile.Plan.Predicate)
 	}
 }
 
-func assertReadOnlyReconstruction(t *testing.T, request task.TaskRecord, profile commonprovider.PreparedProfile, facts []byte) {
+func assertReadOnlyReconstruction(t *testing.T, request taskspec.TaskRecord, profile providerprofile.PreparedProfile, facts []byte) {
 	t.Helper()
-	reconstructed, err := PrepareExistingCandidate(request, task.MetaRecord{Predicate: profile.Plan.Predicate, EffectiveConfig: profile.Effective}, os.Environ())
+	reconstructed, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{Predicate: profile.Plan.Predicate, EffectiveConfig: profile.Effective}, os.Environ())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +156,7 @@ func assertReadOnlyReconstruction(t *testing.T, request task.TaskRecord, profile
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !task.CompareEffectiveConfigs(profile.Effective, replay.Effective) {
+	if !effectivepolicy.CompareEffectiveConfigs(profile.Effective, replay.Effective) {
 		t.Fatal("read-only effective configuration changed during reconstruction")
 	}
 	if !slices.Equal(profile.Plan.Arguments, replay.Plan.Arguments) {
@@ -154,11 +165,11 @@ func assertReadOnlyReconstruction(t *testing.T, request task.TaskRecord, profile
 	if !profile.Plan.Predicate.Equal(replay.Plan.Predicate) {
 		t.Fatal("read-only predicate changed during reconstruction")
 	}
-	for _, historicalPredicate := range []task.PredicateRef{
-		newHistoricalCurrentPrintInterpreterForMode(ModeReadOnly).Reference(),
-		newHistoricalRecordPrintInterpreter(ModeReadOnly).Reference(),
+	for _, historicalPredicate := range []predicateref.PredicateRef{
+		printstream.NewHistoricalCurrentPrintInterpreterForMode(agycontract.ModeReadOnly).Reference(),
+		printstream.NewHistoricalRecordPrintInterpreter(agycontract.ModeReadOnly).Reference(),
 	} {
-		reconstructed, err := PrepareExistingCandidate(request, task.MetaRecord{Predicate: historicalPredicate, EffectiveConfig: profile.Effective, Environment: profile.Plan.Environment}, os.Environ())
+		reconstructed, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{Predicate: historicalPredicate, EffectiveConfig: profile.Effective, Environment: profile.Plan.Environment}, os.Environ())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,40 +180,40 @@ func assertReadOnlyReconstruction(t *testing.T, request task.TaskRecord, profile
 	}
 }
 
-func assertUnattendedNativeApproval(t *testing.T, profile commonprovider.PreparedProfile, requiredFlags []string) {
+func assertUnattendedNativeApproval(t *testing.T, profile providerprofile.PreparedProfile, requiredFlags []string) {
 	t.Helper()
 	if !slices.Contains(profile.Plan.Arguments, "--dangerously-skip-permissions") ||
-		!slices.Contains(profile.Plan.Arguments, "--sandbox") || profile.Effective.Approval != unattendedApproval ||
+		!slices.Contains(profile.Plan.Arguments, "--sandbox") || profile.Effective.Approval != agyapproval.Unattended ||
 		!slices.Contains(requiredFlags, "--dangerously-skip-permissions") {
 		t.Fatal("unattended native execution was not requested and recorded")
 	}
 }
 
-func assertNativeReconstruction(t *testing.T, request task.TaskRecord, profile commonprovider.PreparedProfile, facts []byte) {
+func assertNativeReconstruction(t *testing.T, request taskspec.TaskRecord, profile providerprofile.PreparedProfile, facts []byte) {
 	t.Helper()
-	reconstructed, err := PrepareExistingCandidate(request, task.MetaRecord{Predicate: profile.Plan.Predicate, EffectiveConfig: profile.Effective}, os.Environ())
+	reconstructed, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{Predicate: profile.Plan.Predicate, EffectiveConfig: profile.Effective}, os.Environ())
 	if err != nil {
 		t.Fatal(err)
 	}
 	replay, err := reconstructed.Finalize(facts, time.Now())
-	if err != nil || !task.CompareEffectiveConfigs(profile.Effective, replay.Effective) || !slices.Equal(profile.Plan.Arguments, replay.Plan.Arguments) {
+	if err != nil || !effectivepolicy.CompareEffectiveConfigs(profile.Effective, replay.Effective) || !slices.Equal(profile.Plan.Arguments, replay.Plan.Arguments) {
 		t.Fatal("native profile reconstruction changed")
 	}
-	assertHistoricalPredicateReconstruction(t, request, profile, facts, []task.PredicateRef{
-		NewPrintInterpreter().Reference(),
-		newHistoricalCurrentPrintInterpreterForMode(ModeWorkspaceWrite).Reference(),
-		newHistoricalRecordPrintInterpreter(ModeWorkspaceWrite).Reference(),
+	assertHistoricalPredicateReconstruction(t, request, profile, facts, []predicateref.PredicateRef{
+		printstream.NewPrintInterpreter().Reference(),
+		printstream.NewHistoricalCurrentPrintInterpreterForMode(agycontract.ModeWorkspaceWrite).Reference(),
+		printstream.NewHistoricalRecordPrintInterpreter(agycontract.ModeWorkspaceWrite).Reference(),
 	})
-	historical, err := commonprovider.NativeEffectiveConfig(request, profile.WritableRoots, profile.Effective.Policy.RuntimeSHA256, "accept-edits")
+	historical, err := providernative.NativeEffectiveConfig(request, profile.WritableRoots, profile.Effective.Policy.RuntimeSHA256, "accept-edits")
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldCandidate, err := PrepareExistingCandidate(request, task.MetaRecord{EffectiveConfig: historical, Environment: profile.Plan.Environment}, os.Environ())
+	oldCandidate, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{EffectiveConfig: historical, Environment: profile.Plan.Environment}, os.Environ())
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldProfile, err := oldCandidate.Finalize(facts, time.Now())
-	if err != nil || !task.CompareEffectiveConfigs(historical, oldProfile.Effective) ||
+	if err != nil || !effectivepolicy.CompareEffectiveConfigs(historical, oldProfile.Effective) ||
 		slices.Contains(oldProfile.Plan.Arguments, "--dangerously-skip-permissions") ||
 		slices.Contains(oldCandidate.Inspection.Runtime.RequiredFlags, "--dangerously-skip-permissions") {
 		t.Fatal("historical native task approval was escalated")
@@ -211,15 +222,15 @@ func assertNativeReconstruction(t *testing.T, request task.TaskRecord, profile c
 	if !slices.Equal(oldProfile.Plan.Arguments, wantOldArguments) {
 		t.Fatal("historical native launch arguments changed")
 	}
-	if _, err = PrepareExistingCandidate(request, task.MetaRecord{}, os.Environ()); err == nil {
+	if _, err = PrepareExistingCandidate(request, taskmeta.MetaRecord{}, os.Environ()); err == nil {
 		t.Fatal("historical configuration restrictions silently relaxed")
 	}
 }
 
-func assertHistoricalPredicateReconstruction(t *testing.T, request task.TaskRecord, profile commonprovider.PreparedProfile, facts []byte, predicates []task.PredicateRef) {
+func assertHistoricalPredicateReconstruction(t *testing.T, request taskspec.TaskRecord, profile providerprofile.PreparedProfile, facts []byte, predicates []predicateref.PredicateRef) {
 	t.Helper()
 	for _, predicate := range predicates {
-		candidate, err := PrepareExistingCandidate(request, task.MetaRecord{Predicate: predicate, EffectiveConfig: profile.Effective, Environment: profile.Plan.Environment}, os.Environ())
+		candidate, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{Predicate: predicate, EffectiveConfig: profile.Effective, Environment: profile.Plan.Environment}, os.Environ())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -232,11 +243,11 @@ func assertHistoricalPredicateReconstruction(t *testing.T, request task.TaskReco
 
 func TestNativeEnvironmentReconstructsRuntimePaths(t *testing.T) {
 	home := t.TempDir()
-	initial, err := prepareProfileEnvironment([]string{"HOME=" + home, "GOPATH=" + filepath.Join(home, "custom-go"), "GOCACHE=" + filepath.Join(home, "custom-cache"), "XDG_DATA_DIRS=/usr/share", "XDG_DATA_HOME=" + filepath.Join(home, "native-data")}, true)
+	initial, err := agyenv.Prepare([]string{"HOME=" + home, "GOPATH=" + filepath.Join(home, "custom-go"), "GOCACHE=" + filepath.Join(home, "custom-cache"), "XDG_DATA_DIRS=/usr/share", "XDG_DATA_HOME=" + filepath.Join(home, "native-data")}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reconstructed, err := prepareProfileEnvironment(initial.Values, true)
+	reconstructed, err := agyenv.Prepare(initial.Values, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,12 +258,12 @@ func TestNativeEnvironmentReconstructsRuntimePaths(t *testing.T) {
 
 func TestSSHSessionIndicatorsLeaveNonNativeEnvironmentUnchanged(t *testing.T) {
 	values := []string{"HOME=" + t.TempDir()}
-	want, err := prepareProfileEnvironment(values, false)
+	want, err := agyenv.Prepare(values, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	values = append(values, testSSHConnectionEntry, testSSHClientEntry, testSSHTTYEntry)
-	got, err := prepareProfileEnvironment(values, false)
+	got, err := agyenv.Prepare(values, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +293,7 @@ func TestNativeEnvironmentReservesDiscoveryRootsAndRejectsRelativePaths(t *testi
 		"GEMINI_HOME=" + geminiHome,
 		"AGY_HOME=" + agyHome,
 	}
-	environment, err := prepareProfileEnvironment(values, true)
+	environment, err := agyenv.Prepare(values, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,14 +304,14 @@ func TestNativeEnvironmentReservesDiscoveryRootsAndRejectsRelativePaths(t *testi
 		}
 	}
 	for _, entry := range []string{"XDG_CONFIG_HOME=relative", "XDG_DATA_DIRS=relative:/absolute", "GEMINI_HOME=relative"} {
-		if _, err := prepareProfileEnvironment([]string{"HOME=" + home, entry}, true); err == nil {
+		if _, err := agyenv.Prepare([]string{"HOME=" + home, entry}, true); err == nil {
 			t.Fatalf("relative discovery path accepted: %s", entry)
 		}
 	}
 }
 
 func TestNativeReconstructionRetainsRecordedWritableRoots(t *testing.T) {
-	home, workspace := profileFixture(t)
+	home, workspace := agyfixture.Profile(t)
 	executable := filepath.Join(t.TempDir(), "agy")
 	if err := os.WriteFile(executable, []byte("fixture executable"), 0o700); err != nil {
 		t.Fatal(err)
@@ -313,12 +324,12 @@ func TestNativeReconstructionRetainsRecordedWritableRoots(t *testing.T) {
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", filepath.Dir(executable))
-	request := argumentRequest()
+	request := agyfixture.Request()
 	request.CanonicalCwd = workspace
-	candidate, err := PrepareExistingCandidate(request, task.MetaRecord{
+	candidate, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{
 		Environment: values,
-		EffectiveConfig: task.EffectiveConfig{Approval: "accept-edits", Policy: &task.PolicyDetails{
-			ProfileRevision: commonprovider.NativeProfileRevision,
+		EffectiveConfig: effectivepolicy.EffectiveConfig{Approval: "accept-edits", Policy: &effectivepolicy.PolicyDetails{
+			ProfileRevision: providernative.NativeProfileRevision,
 			WritableRoots:   []string{"/tmp", filepath.Join(home, ".gemini")},
 		}},
 	}, os.Environ())

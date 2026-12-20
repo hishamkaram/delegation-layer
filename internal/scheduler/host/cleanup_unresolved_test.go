@@ -10,7 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
+
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
+	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
+	hostproc "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/process"
+	hostwire "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/wire"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
+
 	"github.com/jonboulle/clockwork"
 )
 
@@ -37,11 +44,11 @@ func hostDrainPolicyFixture(t *testing.T, buffered bool) (*service, func()) {
 			t.Error(closeErr)
 		}
 	})
-	self, err := lifetime.ObserveProcess(os.Getpid())
+	self, err := processwatch.ObserveProcess(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &service{clock: clockwork.NewFakeClock(), epoch: epochRecord{Protocol: ProtocolVersion, RootID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Epoch: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", BuildID: "native-test-build", Host: identity(self)}, status: Status{Attempt: 1, State: "ready"}, child: &childProcess{identity: identity(self), control: control}}
+	s := &service{clock: clockwork.NewFakeClock(), epoch: hostjournal.Epoch{Protocol: protocol.ProtocolVersion, RootID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Epoch: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", BuildID: "native-test-build", Host: hostproc.Identity(self)}, status: protocol.Status{Attempt: 1, State: "ready"}, child: &childProcess{identity: hostproc.Identity(self), control: control}}
 	t.Cleanup(func() {
 		if s.retry != nil {
 			s.retry.Stop()
@@ -76,7 +83,7 @@ func exerciseHostTerminalDrain(t *testing.T, buffered, wrong bool, kind string) 
 		s.exited(nil)
 	} else {
 		finished := make(chan struct{})
-		t.Cleanup(func() { finishReader(); receive(t, finished) })
+		t.Cleanup(func() { finishReader(); hostgate.Receive(t, finished) })
 		go func() { defer close(finished); s.exited(nil) }()
 		// The unbuffered send proves the still-running reader drain consumed it.
 		select {
@@ -85,7 +92,7 @@ func exerciseHostTerminalDrain(t *testing.T, buffered, wrong bool, kind string) 
 			t.Fatal("reader drain did not accept terminal frame")
 		}
 		finishReader()
-		receive(t, finished)
+		hostgate.Receive(t, finished)
 	}
 	expected := "cleanup_unresolved"
 	if kind == "incompatible" {
@@ -125,17 +132,17 @@ func TestHostReportsOneCleanupFrameBeforeIncompatibility(t *testing.T) {
 	s, _ := hostDrainPolicyFixture(t, true)
 	binding := s.binding("ready")
 	owner := errors.New("retained cleanup graph")
-	graph := errors.Join(ErrCleanupUnresolved, ErrIncompatible, owner)
+	graph := errors.Join(protocol.ErrCleanupUnresolved, protocol.ErrIncompatible, owner)
 	control := s.child.control
-	if err := reportChildFailure(control, binding, graph); !errors.Is(err, owner) || !errors.Is(err, ErrCleanupUnresolved) || !errors.Is(err, ErrIncompatible) {
+	if err := reportChildFailure(control, binding, graph); !errors.Is(err, owner) || !errors.Is(err, protocol.ErrCleanupUnresolved) || !errors.Is(err, protocol.ErrIncompatible) {
 		t.Fatalf("report lost original graph: %v", err)
 	}
 	if err := control.stopSending(); err != nil {
 		t.Fatal(err)
 	}
 	input := bufio.NewReader(control.reader)
-	var frame childFrame
-	if err := readFrame(input, &frame); err != nil {
+	var frame hostwire.Child
+	if err := hostwire.Read(input, &frame); err != nil {
 		t.Fatal(err)
 	}
 	expected := binding
@@ -143,7 +150,7 @@ func TestHostReportsOneCleanupFrameBeforeIncompatibility(t *testing.T) {
 	if frame != expected {
 		t.Fatalf("wrong terminal binding/code: %+v", frame)
 	}
-	if err := readFrame(input, &frame); !errors.Is(err, io.EOF) {
+	if err := hostwire.Read(input, &frame); !errors.Is(err, io.EOF) {
 		t.Fatalf("child sent more than one terminal frame: %v", err)
 	}
 }
@@ -155,8 +162,8 @@ func TestHostCleanupFrameWriteFailurePreservesGraph(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := errors.New("cleanup remains owned")
-	err := reportChildFailure(control, s.binding("ready"), errors.Join(ErrCleanupUnresolved, ErrIncompatible, owner))
-	for _, cause := range []error{ErrCleanupUnresolved, ErrIncompatible, owner, os.ErrClosed} {
+	err := reportChildFailure(control, s.binding("ready"), errors.Join(protocol.ErrCleanupUnresolved, protocol.ErrIncompatible, owner))
+	for _, cause := range []error{protocol.ErrCleanupUnresolved, protocol.ErrIncompatible, owner, os.ErrClosed} {
 		if !errors.Is(err, cause) {
 			t.Fatalf("failed frame lost cause %v: %v", cause, err)
 		}

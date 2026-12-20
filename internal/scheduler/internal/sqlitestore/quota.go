@@ -7,15 +7,20 @@ import (
 	"fmt"
 	"time"
 
+	schedulequota "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/quota"
+	scheduleresume "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/resume"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	scheduleinstant "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/instant"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/storedvalue"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
-func (s *Store) QuotaPolicy(ctx context.Context, id string) (contract.QuotaPolicy, error) {
-	if err := task.ValidateTaskID(id); err != nil {
-		return contract.QuotaPolicy{}, err
+func (s *Store) QuotaPolicy(ctx context.Context, id string) (schedulequota.QuotaPolicy, error) {
+	if err := recordid.ValidateTaskID(id); err != nil {
+		return schedulequota.QuotaPolicy{}, err
 	}
-	var policy contract.QuotaPolicy
+	var policy schedulequota.QuotaPolicy
 	err := s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
 		_, _, err := scheduleState(ctx, tx, id)
 		if err != nil {
@@ -27,8 +32,8 @@ func (s *Store) QuotaPolicy(ctx context.Context, id string) (contract.QuotaPolic
 	return policy, err
 }
 
-func readQuotaPolicy(ctx context.Context, tx *sql.Tx, id string) (contract.QuotaPolicy, int64, error) {
-	p := contract.DefaultQuotaPolicy()
+func readQuotaPolicy(ctx context.Context, tx *sql.Tx, id string) (schedulequota.QuotaPolicy, int64, error) {
+	p := schedulequota.DefaultQuotaPolicy()
 	var enabled int
 	var maxHold, floor int64
 	err := tx.QueryRowContext(ctx, "SELECT enabled,max_hold,revision,source_floor FROM schedule_policy WHERE schedule_id = ?", id).Scan(&enabled, &maxHold, &p.Revision, &floor)
@@ -40,17 +45,17 @@ func readQuotaPolicy(ctx context.Context, tx *sql.Tx, id string) (contract.Quota
 	}
 	p.Enabled = enabled == 1
 	p.MaxHold = time.Duration(maxHold)
-	if err := contract.ValidateQuotaPolicy(p); err != nil {
-		return p, 0, storedFault("quota policy", err)
+	if err := schedulequota.ValidateQuotaPolicy(p); err != nil {
+		return p, 0, storedvalue.Fault("quota policy", err)
 	}
 	return p, floor, nil
 }
 
-func (s *Store) SetQuotaPolicy(ctx context.Context, id string, p contract.QuotaPolicy) error {
-	if err := task.ValidateTaskID(id); err != nil {
+func (s *Store) SetQuotaPolicy(ctx context.Context, id string, p schedulequota.QuotaPolicy) error {
+	if err := recordid.ValidateTaskID(id); err != nil {
 		return err
 	}
-	if err := contract.ValidateQuotaPolicy(p); err != nil {
+	if err := schedulequota.ValidateQuotaPolicy(p); err != nil {
 		return err
 	}
 	return s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
@@ -76,11 +81,11 @@ func (s *Store) SetQuotaPolicy(ctx context.Context, id string, p contract.QuotaP
 	})
 }
 
-func (s *Store) QuotaHold(ctx context.Context, id string) (*contract.QuotaHold, error) {
-	if err := task.ValidateTaskID(id); err != nil {
+func (s *Store) QuotaHold(ctx context.Context, id string) (*schedulequota.QuotaHold, error) {
+	if err := recordid.ValidateTaskID(id); err != nil {
 		return nil, err
 	}
-	var hold *contract.QuotaHold
+	var hold *schedulequota.QuotaHold
 	err := s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
 		var err error
 		hold, err = readQuotaHold(ctx, tx, id)
@@ -89,8 +94,8 @@ func (s *Store) QuotaHold(ctx context.Context, id string) (*contract.QuotaHold, 
 	return hold, err
 }
 
-func readQuotaHold(ctx context.Context, tx *sql.Tx, id string) (*contract.QuotaHold, error) {
-	var h contract.QuotaHold
+func readQuotaHold(ctx context.Context, tx *sql.Tx, id string) (*schedulequota.QuotaHold, error) {
+	var h schedulequota.QuotaHold
 	var created, until int64
 	var capped int
 	err := tx.QueryRowContext(ctx, "SELECT source_task_id,created_at,until_at,capped FROM schedule_holds WHERE schedule_id = ?", id).Scan(&h.SourceTaskID, &created, &until, &capped)
@@ -101,17 +106,17 @@ func readQuotaHold(ctx context.Context, tx *sql.Tx, id string) (*contract.QuotaH
 		return nil, classify(err)
 	}
 	h.Reason = "provider_quota_exhausted"
-	h.CreatedAt = contract.InstantFromUnixNanos(created)
-	h.Until = contract.InstantFromUnixNanos(until)
+	h.CreatedAt = scheduleinstant.InstantFromUnixNanos(created)
+	h.Until = scheduleinstant.InstantFromUnixNanos(until)
 	h.Capped = capped == 1
-	if err := task.ValidateTaskID(h.SourceTaskID); err != nil {
-		return nil, storedFault("quota hold", err)
+	if err := recordid.ValidateTaskID(h.SourceTaskID); err != nil {
+		return nil, storedvalue.Fault("quota hold", err)
 	}
-	if err := contract.ValidateInstant("hold created", h.CreatedAt); err != nil {
-		return nil, storedFault("quota hold", err)
+	if err := scheduleinstant.ValidateInstant("hold created", h.CreatedAt); err != nil {
+		return nil, storedvalue.Fault("quota hold", err)
 	}
 	if !h.Until.After(h.CreatedAt) {
-		return nil, storedFault("quota hold", errors.New("invalid hold interval"))
+		return nil, storedvalue.Fault("quota hold", errors.New("invalid hold interval"))
 	}
 	return &h, nil
 }
@@ -144,10 +149,10 @@ func quotaCoverageAllows(ctx context.Context, tx *sql.Tx, source quotaSource) (b
 }
 
 func (s *Store) ConsiderQuotaHold(ctx context.Context, taskID string, now time.Time) error {
-	if err := task.ValidateTaskID(taskID); err != nil {
+	if err := recordid.ValidateTaskID(taskID); err != nil {
 		return err
 	}
-	if err := contract.ValidateInstant("hold now", now); err != nil {
+	if err := scheduleinstant.ValidateInstant("hold now", now); err != nil {
 		return err
 	}
 	return s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
@@ -184,7 +189,7 @@ func installQuotaHold(ctx context.Context, tx *sql.Tx, source quotaSource, maxHo
 	if hold != nil && hold.Until.After(now) {
 		return nil
 	}
-	resetTime := contract.InstantFromUnixNanos(source.Reset)
+	resetTime := scheduleinstant.InstantFromUnixNanos(source.Reset)
 	capEnd := now.Add(maxHold)
 	untilTime := resetTime
 	if capEnd.Before(resetTime) {
@@ -196,10 +201,10 @@ func installQuotaHold(ctx context.Context, tx *sql.Tx, source quotaSource, maxHo
 }
 
 func (s *Store) ResumeWithHold(ctx context.Context, id string, now time.Time) error {
-	if err := task.ValidateTaskID(id); err != nil {
+	if err := recordid.ValidateTaskID(id); err != nil {
 		return err
 	}
-	if err := contract.ValidateInstant("resume now", now); err != nil {
+	if err := scheduleinstant.ValidateInstant("resume now", now); err != nil {
 		return err
 	}
 	return s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
@@ -211,7 +216,7 @@ func (s *Store) ResumeWithHold(ctx context.Context, id string, now time.Time) er
 		if err != nil {
 			return err
 		}
-		span, err := contract.PlanOperationalResume(state, contract.InstantFromUnixNanos(cursor), now, hold)
+		span, err := scheduleresume.PlanOperationalResume(state, scheduleinstant.InstantFromUnixNanos(cursor), now, hold)
 		if err != nil {
 			return err
 		}
@@ -268,10 +273,10 @@ func quotaClaimAllowed(ctx context.Context, tx *sql.Tx, id string, due time.Time
 // ReconsiderQuotaHolds reads already validated advice from the ledger; it never
 // reopens terminal captures merely because coverage or policy has advanced.
 func (s *Store) ReconsiderQuotaHolds(ctx context.Context, id string, now time.Time) error {
-	if err := task.ValidateTaskID(id); err != nil {
+	if err := recordid.ValidateTaskID(id); err != nil {
 		return err
 	}
-	if err := contract.ValidateInstant("quota now", now); err != nil {
+	if err := scheduleinstant.ValidateInstant("quota now", now); err != nil {
 		return err
 	}
 	var taskID string

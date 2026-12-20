@@ -1,17 +1,21 @@
 package migration
 
-import "github.com/hishamkaram/delegation-layer/internal/task"
+import (
+	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
+	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
+	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+)
 
 // DaemonIdentity is the immutable executable and logical endpoint identity
 // saved while a private supervisor generation changes.
 type DaemonIdentity struct {
-	Executable           string                  `json:"executable"`
-	SHA256               string                  `json:"sha256,omitempty"`
-	ExecutableIdentity   task.ExecutableIdentity `json:"executable_identity,omitempty"`
-	ConfigPath           string                  `json:"config_path,omitempty"`
-	ConfigDigest         string                  `json:"config_digest,omitempty"`
-	ResolvedConfigSHA256 string                  `json:"resolved_config_sha256,omitempty"`
-	Endpoint             string                  `json:"endpoint,omitempty"`
+	Executable           string                          `json:"executable"`
+	SHA256               string                          `json:"sha256,omitempty"`
+	ExecutableIdentity   execidentity.ExecutableIdentity `json:"executable_identity,omitempty"`
+	ConfigPath           string                          `json:"config_path,omitempty"`
+	ConfigDigest         string                          `json:"config_digest,omitempty"`
+	ResolvedConfigSHA256 string                          `json:"resolved_config_sha256,omitempty"`
+	Endpoint             string                          `json:"endpoint,omitempty"`
 }
 
 type Record struct {
@@ -37,30 +41,21 @@ type UpgradeRoot struct {
 	Inode  uint64 `json:"inode"`
 }
 
-type UpgradeOperationID string
-
-type UpgradeMode string
-
-const (
-	UpgradeReactive          UpgradeMode = "reactive"
-	UpgradeOperationRequired UpgradeMode = "operation_required"
-)
-
 // UpgradeGeneration links progress to one authorized bootstrap drain. Target
 // is the config projection of Drain's pinned pair, never a second selection.
 // AcceptedStart survives an unknown Start/birth result and forbids relaunch.
 type UpgradeGeneration struct {
-	OperationID           UpgradeOperationID `json:"operation_id"`
-	Root                  UpgradeRoot        `json:"root"`
-	Predecessor           task.SupervisorRef `json:"predecessor"`
-	Mode                  UpgradeMode        `json:"mode"`
-	Target                task.SupervisorRef `json:"target"`
-	LegacyBootID          string             `json:"legacy_boot_id"`
-	AcceptedStart         bool               `json:"accepted_start,omitempty"`
-	SuccessorBootID       string             `json:"successor_boot_id,omitempty"`
-	SuccessorPID          int                `json:"successor_pid,omitempty"`
-	SuccessorProcessStart string             `json:"successor_process_start,omitempty"`
-	Completed             bool               `json:"completed,omitempty"`
+	OperationID           upgradestate.UpgradeOperationID `json:"operation_id"`
+	Root                  UpgradeRoot                     `json:"root"`
+	Predecessor           supervisorref.SupervisorRef     `json:"predecessor"`
+	Mode                  upgradestate.UpgradeMode        `json:"mode"`
+	Target                supervisorref.SupervisorRef     `json:"target"`
+	LegacyBootID          string                          `json:"legacy_boot_id"`
+	AcceptedStart         bool                            `json:"accepted_start,omitempty"`
+	SuccessorBootID       string                          `json:"successor_boot_id,omitempty"`
+	SuccessorPID          int                             `json:"successor_pid,omitempty"`
+	SuccessorProcessStart string                          `json:"successor_process_start,omitempty"`
+	Completed             bool                            `json:"completed,omitempty"`
 }
 
 type History struct {

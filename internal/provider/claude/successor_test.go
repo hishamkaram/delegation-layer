@@ -9,8 +9,17 @@ import (
 	"strings"
 	"testing"
 
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	clcontract "github.com/hishamkaram/delegation-layer/internal/provider/claude/contract"
+	clenv "github.com/hishamkaram/delegation-layer/internal/provider/claude/environment"
+	clidentity "github.com/hishamkaram/delegation-layer/internal/provider/claude/identity"
+	clrequestfixture "github.com/hishamkaram/delegation-layer/internal/provider/claude/internal/requestfixture"
+	clrevisionfixture "github.com/hishamkaram/delegation-layer/internal/provider/claude/internal/revisionfixture"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 const successorPredecessorTask = "0123456789abcdef0123456789abcdef"
@@ -18,8 +27,8 @@ const successorPredecessorTask = "0123456789abcdef0123456789abcdef"
 // successorFixture is the admitted native record of a predecessor and the
 // continuation request built from it. Only the stored predicate varies.
 type successorFixture struct {
-	request task.TaskRecord
-	meta    task.MetaRecord
+	request taskspec.TaskRecord
+	meta    taskmeta.MetaRecord
 }
 
 func newSuccessorFixture(t *testing.T, mode string) successorFixture {
@@ -33,25 +42,25 @@ func newSuccessorFixture(t *testing.T, mode string) successorFixture {
 	}
 	t.Setenv("HOME", directory)
 	t.Setenv("PATH", directory)
-	request := profileRequest()
+	request := clrequestfixture.Request()
 	request.CanonicalCwd, request.Mode, request.RequestedConfig.Permission = directory, mode, mode
-	session, err := FreshSessionID(request.RootID, successorPredecessorTask)
+	session, err := clidentity.FreshSessionID(request.RootID, successorPredecessorTask)
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.PriorSession = &task.PriorSession{Provider: Provider, ConversationID: session, PredecessorTaskID: successorPredecessorTask}
+	request.PriorSession = &taskspec.PriorSession{Provider: clcontract.Provider, ConversationID: session, PredecessorTaskID: successorPredecessorTask}
 	candidate, err := PrepareCandidate(request, os.Environ())
 	if err != nil {
 		t.Fatal(err)
 	}
 	admitted := requireStaticAdmission(t, candidate)
-	return successorFixture{request: request, meta: task.MetaRecord{
+	return successorFixture{request: request, meta: taskmeta.MetaRecord{
 		EffectiveConfig: admitted.Effective, RuntimePreflightSHA256: admitted.RuntimePreflightSHA256,
 		Environment: slices.Clone(admitted.Plan.Environment), EnvironmentRecorded: true, Predicate: admitted.Plan.Predicate,
 	}}
 }
 
-func (f successorFixture) admit(t *testing.T, prepare commonprovider.PrepareExistingCandidate, reference task.PredicateRef, environment []string) commonprovider.PreparedProfile {
+func (f successorFixture) admit(t *testing.T, prepare providercandidate.PrepareExistingCandidate, reference predicateref.PredicateRef, environment []string) providerprofile.PreparedProfile {
 	t.Helper()
 	meta := f.meta
 	meta.Predicate = reference
@@ -65,8 +74,8 @@ func (f successorFixture) admit(t *testing.T, prepare commonprovider.PrepareExis
 // eligibleSuccessorSources are the exact print predicates the current
 // predicate of the same mode corrects: pre-attribution, the retained unscoped
 // and scoped revisions, and the frozen projection revision.
-func eligibleSuccessorSources(mode string) []task.PredicateRef {
-	return []task.PredicateRef{preAttributionReferenceForMode(mode), unscopedReference(mode), scopedReference(mode), projectionReference(mode)}
+func eligibleSuccessorSources(mode string) []predicateref.PredicateRef {
+	return []predicateref.PredicateRef{clcontract.PreAttributionReferenceForMode(mode), clcontract.UnscopedReference(mode), clcontract.ScopedReference(mode), clcontract.ProjectionReference(mode)}
 }
 
 // TestSuccessorCandidateSelectsCurrentPredicateUnderCallerPreparation pairs
@@ -75,7 +84,7 @@ func eligibleSuccessorSources(mode string) []task.PredicateRef {
 // launch, while the successor is exactly the current admission under its
 // caller.
 func TestSuccessorCandidateSelectsCurrentPredicateUnderCallerPreparation(t *testing.T) {
-	for _, mode := range []string{Mode, WorkspaceWriteMode} {
+	for _, mode := range []string{clcontract.Mode, clcontract.WorkspaceWriteMode} {
 		fixture := newSuccessorFixture(t, mode)
 		caller := newSuccessorCaller(t, "successor")
 		fresh := freshCallerAdmission(t, fixture.request, caller)
@@ -83,15 +92,15 @@ func TestSuccessorCandidateSelectsCurrentPredicateUnderCallerPreparation(t *test
 			t.Run(mode+"/"+source.Version+"/"+source.SHA256[:8], func(t *testing.T) {
 				successor := fixture.admit(t, PrepareSuccessorCandidate, source, caller.values)
 				reconstructed := fixture.admit(t, PrepareExistingCandidate, source, os.Environ())
-				if !successor.Plan.Predicate.Equal(ReferenceForMode(mode)) {
-					t.Errorf("successor predicate %+v, want %+v", successor.Plan.Predicate, ReferenceForMode(mode))
+				if !successor.Plan.Predicate.Equal(clcontract.ReferenceForMode(mode)) {
+					t.Errorf("successor predicate %+v, want %+v", successor.Plan.Predicate, clcontract.ReferenceForMode(mode))
 				}
 				if !reconstructed.Plan.Predicate.Equal(source) {
 					t.Errorf("reconstruction predicate %+v, want its source %+v", reconstructed.Plan.Predicate, source)
 				}
 				requireSameAdmission(t, "successor", successor, fresh)
 				if !slices.Equal(reconstructed.Plan.Environment, fixture.meta.Environment) || !slices.Equal(reconstructed.WritableRoots, fixture.meta.EffectiveConfig.Policy.WritableRoots) ||
-					!task.CompareEffectiveConfigs(reconstructed.Effective, fixture.meta.EffectiveConfig) {
+					!effectivepolicy.CompareEffectiveConfigs(reconstructed.Effective, fixture.meta.EffectiveConfig) {
 					t.Error("reconstruction did not keep the record's own launch environment, roots, and policy")
 				}
 			})
@@ -100,8 +109,8 @@ func TestSuccessorCandidateSelectsCurrentPredicateUnderCallerPreparation(t *test
 }
 
 func TestSuccessorCandidateDoesNotModifyThePredecessorRecord(t *testing.T) {
-	fixture := newSuccessorFixture(t, WorkspaceWriteMode)
-	fixture.meta.Predicate = preAttributionReferenceForMode(WorkspaceWriteMode)
+	fixture := newSuccessorFixture(t, clcontract.WorkspaceWriteMode)
+	fixture.meta.Predicate = clcontract.PreAttributionReferenceForMode(clcontract.WorkspaceWriteMode)
 	before := fixture.meta
 	before.Environment = slices.Clone(fixture.meta.Environment)
 	encoded := canonicalRecord(t, fixture.meta)
@@ -118,27 +127,27 @@ func TestSuccessorCandidateDoesNotModifyThePredecessorRecord(t *testing.T) {
 // record: the successor must reach the same eligibility and predicate, error
 // included, while launching from its caller.
 func TestSuccessorCandidateLeavesEveryOtherRecordAsReconstructed(t *testing.T) {
-	for _, mode := range []string{Mode, WorkspaceWriteMode} {
+	for _, mode := range []string{clcontract.Mode, clcontract.WorkspaceWriteMode} {
 		fixture := newSuccessorFixture(t, mode)
 		caller := newSuccessorCaller(t, "successor")
-		altered := preAttributionReferenceForMode(mode)
+		altered := clcontract.PreAttributionReferenceForMode(mode)
 		altered.SHA256 = strings.Repeat("0", 64)
-		alteredCurrent := ReferenceForMode(mode)
+		alteredCurrent := clcontract.ReferenceForMode(mode)
 		alteredCurrent.SHA256 = strings.Repeat("1", 64)
-		cases := map[string]task.PredicateRef{
-			"current":                ReferenceForMode(mode),
-			"previous probe":         previousNativeProbeReferenceForMode(mode),
-			"historical":             historicalNativeReferenceForMode(mode),
-			"legacy native":          legacyNativeReferenceForMode(mode),
-			"portable":               legacyPortableReferenceForMode(mode),
-			"interactive":            interactionReference(mode),
-			"scoped interactive":     scopedInteractionReference(mode),
-			"other mode scoped":      scopedReference(otherMode(mode)),
+		cases := map[string]predicateref.PredicateRef{
+			"current":                clcontract.ReferenceForMode(mode),
+			"previous probe":         clcontract.PreviousNativeProbeReferenceForMode(mode),
+			"historical":             clcontract.HistoricalNativeReferenceForMode(mode),
+			"legacy native":          clcontract.LegacyNativeReferenceForMode(mode),
+			"portable":               clcontract.LegacyPortableReferenceForMode(mode),
+			"interactive":            clcontract.InteractionReference(mode),
+			"scoped interactive":     clcontract.ScopedInteractionReference(mode),
+			"other mode scoped":      clcontract.ScopedReference(clrevisionfixture.OtherMode(mode)),
 			"altered digest":         altered,
 			"altered current digest": alteredCurrent,
-			"unknown":                {Adapter: Provider, Mode: mode, Version: "native-permissions-v9", SHA256: strings.Repeat("2", 64)},
+			"unknown":                {Adapter: clcontract.Provider, Mode: mode, Version: "native-permissions-v9", SHA256: strings.Repeat("2", 64)},
 			"zero":                   {},
-			"other mode unscoped":    unscopedReference(otherMode(mode)),
+			"other mode unscoped":    clcontract.UnscopedReference(clrevisionfixture.OtherMode(mode)),
 		}
 		for name, source := range cases {
 			t.Run(mode+"/"+name, func(t *testing.T) {
@@ -150,16 +159,16 @@ func TestSuccessorCandidateLeavesEveryOtherRecordAsReconstructed(t *testing.T) {
 		t.Run(mode+"/non-native profile", func(t *testing.T) {
 			meta := fixture.meta
 			policy := *meta.EffectiveConfig.Policy
-			policy.ProfileRevision = ProfileRevision
+			policy.ProfileRevision = clcontract.ProfileRevision
 			meta.EffectiveConfig.Policy = &policy
-			meta.Predicate = preAttributionReferenceForMode(mode)
+			meta.Predicate = clcontract.PreAttributionReferenceForMode(mode)
 			requireSameCandidateOutcome(t, fixture.request, meta, caller)
 		})
 		t.Run(mode+"/interactive request", func(t *testing.T) {
 			request := fixture.request
 			request.RequestedConfig.Interactive = true
 			meta := fixture.meta
-			meta.Predicate = preAttributionReferenceForMode(mode)
+			meta.Predicate = clcontract.PreAttributionReferenceForMode(mode)
 			requireSameCandidateOutcome(t, request, meta, caller)
 		})
 	}
@@ -169,7 +178,7 @@ func TestSuccessorCandidateLeavesEveryOtherRecordAsReconstructed(t *testing.T) {
 // reach the outcome and predicate of reconstructing meta under the same
 // hermetic caller, and to prepare exactly what reconstructing the same record
 // admitted under caller would.
-func requireSameCandidateOutcome(t *testing.T, request task.TaskRecord, meta task.MetaRecord, caller successorCaller) {
+func requireSameCandidateOutcome(t *testing.T, request taskspec.TaskRecord, meta taskmeta.MetaRecord, caller successorCaller) {
 	t.Helper()
 	reconstructed, existingErr := PrepareExistingCandidate(request, meta, caller.values)
 	successor, successorErr := PrepareSuccessorCandidate(request, meta, caller.values)
@@ -199,9 +208,9 @@ func requireSameCandidateOutcome(t *testing.T, request task.TaskRecord, meta tas
 
 // recordAdmittedUnder is meta as its own admission under caller would have
 // saved it: the caller's filtered launch environment and writable roots.
-func recordAdmittedUnder(t *testing.T, meta task.MetaRecord, caller successorCaller) task.MetaRecord {
+func recordAdmittedUnder(t *testing.T, meta taskmeta.MetaRecord, caller successorCaller) taskmeta.MetaRecord {
 	t.Helper()
-	environment, err := prepareNativeEnvironment(caller.values)
+	environment, err := clenv.PrepareNative(caller.values)
 	if err != nil {
 		t.Fatal(err)
 	}

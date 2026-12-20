@@ -5,7 +5,6 @@ package ui
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
@@ -33,6 +32,8 @@ type Preview struct {
 	Summary   string
 }
 
+type Handler func(context.Context, app.Arguments) Feedback
+
 type Action struct {
 	KindFor                func(app.Arguments) session.Kind
 	Preview                func(context.Context, app.Arguments) (Preview, error)
@@ -45,7 +46,7 @@ type Action struct {
 	Reconcile              []string
 	Capture                func(*app.Arguments) error
 	Reconciliation         func(app.Arguments) []string
-	Run                    func(context.Context, app.Arguments) Feedback
+	Run                    Handler
 }
 
 func (a Action) Prepare(values []string) (app.Arguments, error) {
@@ -125,40 +126,4 @@ type Section struct {
 	Name    string
 	Load    func(context.Context, PageRequest) (Page, error)
 	Actions []Action
-}
-
-// Defaults derives defaults from the same actual registration used by CLI/help.
-func Defaults(path ...string) app.Arguments {
-	a, err := app.CommandDefaults(path)
-	if err != nil {
-		panic(fmt.Sprintf("invalid built-in UI action %v: %v", path, err))
-	}
-	return a
-}
-
-func Result(result app.OperationResult) Feedback {
-	response := result.Response
-	var lines []string
-	if response.TaskID != "" {
-		lines = append(lines, "Task: "+response.TaskID)
-	}
-	if response.Admission != "" {
-		lines = append(lines, "Admission: "+response.Admission, "Liveness: "+response.Liveness, "Publication: "+response.Publication)
-	}
-	if response.Status != "" {
-		lines = append(lines, "Status: "+response.Status)
-	}
-	if response.Failure != nil {
-		lines = append(lines, "Failure: "+response.Failure.Code, "Next action: "+response.Failure.NextAction)
-	}
-	if response.Pending != nil {
-		lines = append(lines, fmt.Sprintf("Pending: %+v", *response.Pending))
-	}
-	if result.Remote != nil {
-		lines = append(lines, "Remote: "+result.Remote.TaskID, "Connectivity: "+result.Remote.Connectivity)
-	}
-	if result.Err != nil {
-		lines = append(lines, result.Err.Error())
-	}
-	return Feedback{Title: response.Command, Body: strings.Join(lines, "\n"), Err: result.Err, RestartRequired: result.RestartRequired}
 }

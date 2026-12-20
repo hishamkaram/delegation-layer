@@ -7,22 +7,22 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 	"github.com/hishamkaram/delegation-layer/internal/teams/contract"
 )
 
-func (c *Catalog) Register(ctx context.Context, ref task.TeamReference, definition contract.Team) (contract.Record, string, error) {
+func (c *Catalog) Register(ctx context.Context, ref taskteam.TeamReference, definition contract.Team) (contract.Record, string, error) {
 	return c.save(ctx, ref, 0, definition)
 }
 
-func (c *Catalog) Update(ctx context.Context, ref task.TeamReference, expected int64, definition contract.Team) (contract.Record, string, error) {
+func (c *Catalog) Update(ctx context.Context, ref taskteam.TeamReference, expected int64, definition contract.Team) (contract.Record, string, error) {
 	if expected < 1 {
 		return contract.Record{}, "", fmt.Errorf("%w: expected revision must be positive", ErrConflict)
 	}
 	return c.save(ctx, ref, expected, definition)
 }
 
-func (c *Catalog) save(ctx context.Context, ref task.TeamReference, expected int64, definition contract.Team) (contract.Record, string, error) {
+func (c *Catalog) save(ctx context.Context, ref taskteam.TeamReference, expected int64, definition contract.Team) (contract.Record, string, error) {
 	data, err := c.definition(ref, definition)
 	if err != nil {
 		return contract.Record{}, "", err
@@ -61,7 +61,7 @@ DO UPDATE SET revision = excluded.revision, definition = excluded.definition`,
 
 // nextRevision runs under BEGIN IMMEDIATE. A tombstone is unavailable to update
 // but remains the revision authority when registering that identity again.
-func nextRevision(ctx context.Context, tx *sql.Tx, ref task.TeamReference, expected int64) (int64, error) {
+func nextRevision(ctx context.Context, tx *sql.Tx, ref taskteam.TeamReference, expected int64) (int64, error) {
 	key := keyFor(ref)
 	var revision int64
 	var active bool
@@ -89,8 +89,8 @@ WHERE scope = ? AND project_kind = ? AND project_path = ? AND team_id = ?`,
 	return revision + 1, nil
 }
 
-func (c *Catalog) Delete(ctx context.Context, ref task.TeamReference, expected int64) (int64, error) {
-	if err := task.ValidateTeamReference(ref); err != nil {
+func (c *Catalog) Delete(ctx context.Context, ref taskteam.TeamReference, expected int64) (int64, error) {
+	if err := taskteam.ValidateTeamReference(ref); err != nil {
 		return 0, err
 	}
 	if expected < 1 {

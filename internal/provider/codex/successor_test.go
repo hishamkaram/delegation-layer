@@ -11,15 +11,28 @@ import (
 	"time"
 
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	cxargs "github.com/hishamkaram/delegation-layer/internal/provider/codex/arguments"
+	cxcontract "github.com/hishamkaram/delegation-layer/internal/provider/codex/contract"
+	cxinteraction "github.com/hishamkaram/delegation-layer/internal/provider/codex/interaction"
+	cxfixture "github.com/hishamkaram/delegation-layer/internal/provider/codex/internal/evidencefixture"
+	cxprofile "github.com/hishamkaram/delegation-layer/internal/provider/codex/internal/profilefixture"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	providerinspection "github.com/hishamkaram/delegation-layer/internal/provider/inspection"
+	providernative "github.com/hishamkaram/delegation-layer/internal/provider/native"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 // successorFixture is one predecessor admitted under caller A's launch
 // environment and the environment of caller B that continues it. The two
 // callers differ in every launch selector and in the executable on PATH.
 type successorFixture struct {
-	request     task.TaskRecord
-	meta        task.MetaRecord
+	request     taskspec.TaskRecord
+	meta        taskmeta.MetaRecord
 	saved       launchHome
 	provided    launchHome
 	recorded    []string
@@ -29,7 +42,7 @@ type successorFixture struct {
 
 func newSuccessorFixture(t *testing.T, mode string) successorFixture {
 	t.Helper()
-	request, _ := profileReconstructionFixture(t)
+	request, _ := cxprofile.Reconstruction(t)
 	request.Mode, request.RequestedConfig.Permission = mode, mode
 	saved, provided := newLaunchHome(t, "saved"), newLaunchHome(t, "provided")
 	recorded, _ := saved.selectedEnvironment(t)
@@ -42,11 +55,11 @@ func newSuccessorFixture(t *testing.T, mode string) successorFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.PriorSession = &task.PriorSession{Provider: Provider, ConversationID: testThreadID, PredecessorTaskID: testTaskID}
+	request.PriorSession = &taskspec.PriorSession{Provider: cxcontract.Provider, ConversationID: cxfixture.ThreadID, PredecessorTaskID: cxfixture.TaskID}
 	newLaunchHome(t, "ambient").apply(t)
 	return successorFixture{
 		request: request,
-		meta: task.MetaRecord{
+		meta: taskmeta.MetaRecord{
 			EffectiveConfig: admitted.Effective, RuntimePreflightSHA256: admitted.RuntimePreflightSHA256,
 			Environment: slices.Clone(admitted.Plan.Environment), EnvironmentRecorded: true, Predicate: admitted.Plan.Predicate,
 		},
@@ -56,20 +69,20 @@ func newSuccessorFixture(t *testing.T, mode string) successorFixture {
 
 // snapshotMeta deep-copies the predecessor record so a test can prove the
 // preparation under test never changed it.
-func snapshotMeta(meta task.MetaRecord) task.MetaRecord {
+func snapshotMeta(meta taskmeta.MetaRecord) taskmeta.MetaRecord {
 	meta.Environment = slices.Clone(meta.Environment)
-	meta.EffectiveConfig = task.CloneEffectiveConfig(meta.EffectiveConfig)
+	meta.EffectiveConfig = effectivepolicy.CloneEffectiveConfig(meta.EffectiveConfig)
 	return meta
 }
 
-func requireMetaUnchanged(t *testing.T, got, want task.MetaRecord) {
+func requireMetaUnchanged(t *testing.T, got, want taskmeta.MetaRecord) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("predecessor record changed by successor preparation")
 	}
 }
 
-func successorViaCatalog(t *testing.T, request task.TaskRecord, meta task.MetaRecord, environment []string) (commonprovider.ProfileCandidate, error) {
+func successorViaCatalog(t *testing.T, request taskspec.TaskRecord, meta taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
 	t.Helper()
 	catalog, err := commonprovider.NewCatalog(Registration())
 	if err != nil {
@@ -79,7 +92,7 @@ func successorViaCatalog(t *testing.T, request task.TaskRecord, meta task.MetaRe
 }
 
 func TestCatalogSuccessorUsesCurrentEnvironmentNotPredecessorRecord(t *testing.T) {
-	for _, mode := range []string{Mode, WorkspaceWriteMode} {
+	for _, mode := range []string{cxcontract.Mode, cxcontract.WorkspaceWriteMode} {
 		t.Run(mode, func(t *testing.T) {
 			fixture := newSuccessorFixture(t, mode)
 			before := snapshotMeta(fixture.meta)
@@ -112,14 +125,14 @@ func withoutKey(environment []string, key string) []string {
 	return slices.DeleteFunc(slices.Clone(environment), func(entry string) bool { return strings.HasPrefix(entry, key+"=") })
 }
 
-func nativePolicyMeta(predicate task.PredicateRef, preflight string) task.MetaRecord {
-	return task.MetaRecord{
-		EffectiveConfig:        task.EffectiveConfig{Policy: &task.PolicyDetails{ProfileRevision: commonprovider.NativeProfileRevision}},
+func nativePolicyMeta(predicate predicateref.PredicateRef, preflight string) taskmeta.MetaRecord {
+	return taskmeta.MetaRecord{
+		EffectiveConfig:        effectivepolicy.EffectiveConfig{Policy: &effectivepolicy.PolicyDetails{ProfileRevision: providernative.NativeProfileRevision}},
 		RuntimePreflightSHA256: preflight, Predicate: predicate,
 	}
 }
 
-func inspectionDigest(t *testing.T, candidate commonprovider.ProfileCandidate) string {
+func inspectionDigest(t *testing.T, candidate providercandidate.ProfileCandidate) string {
 	t.Helper()
 	_, digest, err := candidate.Inspection.Snapshot()
 	if err != nil {
@@ -138,7 +151,7 @@ func TestSuccessorRegistrationDeclaresOnlyExecSuccessor(t *testing.T) {
 }
 
 func TestSuccessorSelectsDefaultOrExplicitCodexHomeFromCurrentEnvironment(t *testing.T) {
-	fixture := newSuccessorFixture(t, Mode)
+	fixture := newSuccessorFixture(t, cxcontract.Mode)
 	defaultHome := filepath.Join(fixture.provided.home, ".codex")
 	if err := os.MkdirAll(defaultHome, 0o700); err != nil {
 		t.Fatal(err)
@@ -169,27 +182,27 @@ func TestSuccessorSelectsDefaultOrExplicitCodexHomeFromCurrentEnvironment(t *tes
 }
 
 func TestSuccessorEnvironmentIsIndependentOfPredecessorRecording(t *testing.T) {
-	for name, record := range map[string]func(task.MetaRecord) task.MetaRecord{
-		"recorded": func(meta task.MetaRecord) task.MetaRecord { return meta },
-		"recorded without PATH": func(meta task.MetaRecord) task.MetaRecord {
+	for name, record := range map[string]func(taskmeta.MetaRecord) taskmeta.MetaRecord{
+		"recorded": func(meta taskmeta.MetaRecord) taskmeta.MetaRecord { return meta },
+		"recorded without PATH": func(meta taskmeta.MetaRecord) taskmeta.MetaRecord {
 			meta.Environment = withoutKey(meta.Environment, "PATH")
 			return meta
 		},
-		"unrecorded legacy": func(meta task.MetaRecord) task.MetaRecord {
+		"unrecorded legacy": func(meta taskmeta.MetaRecord) taskmeta.MetaRecord {
 			meta.Environment, meta.EnvironmentRecorded = nil, false
 			return meta
 		},
-		"recorded empty": func(meta task.MetaRecord) task.MetaRecord {
+		"recorded empty": func(meta taskmeta.MetaRecord) taskmeta.MetaRecord {
 			meta.Environment, meta.EnvironmentRecorded = []string{}, true
 			return meta
 		},
-		"recorded nil with flag": func(meta task.MetaRecord) task.MetaRecord {
+		"recorded nil with flag": func(meta taskmeta.MetaRecord) taskmeta.MetaRecord {
 			meta.Environment, meta.EnvironmentRecorded = nil, true
 			return meta
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fixture := newSuccessorFixture(t, Mode)
+			fixture := newSuccessorFixture(t, cxcontract.Mode)
 			meta := record(fixture.meta)
 			before := snapshotMeta(meta)
 			candidate, err := PrepareSuccessorCandidate(fixture.request, meta, fixture.providedEnv)
@@ -206,7 +219,7 @@ func TestSuccessorEnvironmentIsIndependentOfPredecessorRecording(t *testing.T) {
 }
 
 func TestSuccessorInvalidCurrentEnvironmentNeverFallsBackToPredecessor(t *testing.T) {
-	fixture := newSuccessorFixture(t, Mode)
+	fixture := newSuccessorFixture(t, cxcontract.Mode)
 	for name, environment := range map[string][]string{
 		"empty":           {},
 		"malformed entry": append(slices.Clone(fixture.providedEnv), "BROKEN"),
@@ -218,10 +231,10 @@ func TestSuccessorInvalidCurrentEnvironmentNeverFallsBackToPredecessor(t *testin
 		t.Run(name, func(t *testing.T) {
 			// The recorded predecessor environment is complete and valid, so any
 			// success here would be a silent fallback to it.
-			if _, err := PrepareSuccessorCandidate(fixture.request, fixture.meta, environment); !errors.Is(err, ErrUnsupportedProfile) {
+			if _, err := PrepareSuccessorCandidate(fixture.request, fixture.meta, environment); !errors.Is(err, cxcontract.ErrUnsupportedProfile) {
 				t.Fatalf("direct error=%v want ErrUnsupportedProfile", err)
 			}
-			if _, err := successorViaCatalog(t, fixture.request, fixture.meta, environment); !errors.Is(err, commonprovider.ErrProfileUnavailable) {
+			if _, err := successorViaCatalog(t, fixture.request, fixture.meta, environment); !errors.Is(err, providercontract.ErrProfileUnavailable) {
 				t.Fatalf("catalog error=%v want ErrProfileUnavailable", err)
 			}
 		})
@@ -231,7 +244,7 @@ func TestSuccessorInvalidCurrentEnvironmentNeverFallsBackToPredecessor(t *testin
 	}
 	unrecorded := fixture.meta
 	unrecorded.Environment, unrecorded.EnvironmentRecorded = nil, false
-	if _, err := PrepareSuccessorCandidate(fixture.request, unrecorded, withoutKey(fixture.providedEnv, "HOME")); !errors.Is(err, ErrUnsupportedProfile) {
+	if _, err := PrepareSuccessorCandidate(fixture.request, unrecorded, withoutKey(fixture.providedEnv, "HOME")); !errors.Is(err, cxcontract.ErrUnsupportedProfile) {
 		t.Fatalf("unrecorded predecessor with invalid current error=%v want ErrUnsupportedProfile", err)
 	}
 }
@@ -239,7 +252,7 @@ func TestSuccessorInvalidCurrentEnvironmentNeverFallsBackToPredecessor(t *testin
 // Reconstruction of an admitted task stays on its own saved metadata while a
 // new successor of that same record takes the caller's environment.
 func TestExistingReconstructionStillUsesOwnRecordedMetadata(t *testing.T) {
-	fixture := newSuccessorFixture(t, Mode)
+	fixture := newSuccessorFixture(t, cxcontract.Mode)
 	before := snapshotMeta(fixture.meta)
 	existing, err := PrepareExistingCandidate(fixture.request, fixture.meta, fixture.providedEnv)
 	if err != nil {
@@ -263,7 +276,7 @@ func TestExistingReconstructionStillUsesOwnRecordedMetadata(t *testing.T) {
 }
 
 func TestSuccessorDerivesFreshCapabilityOnlyForEligibleRecords(t *testing.T) {
-	fixture := newSuccessorFixture(t, Mode)
+	fixture := newSuccessorFixture(t, cxcontract.Mode)
 	candidate, err := PrepareSuccessorCandidate(fixture.request, fixture.meta, fixture.providedEnv)
 	if err != nil {
 		t.Fatal(err)
@@ -272,7 +285,7 @@ func TestSuccessorDerivesFreshCapabilityOnlyForEligibleRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	capability, err := commonprovider.RuntimeCapabilityDigest(*candidate.Inspection)
+	capability, err := providerinspection.RuntimeCapabilityDigest(*candidate.Inspection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,15 +308,15 @@ func TestSuccessorDerivesFreshCapabilityOnlyForEligibleRecords(t *testing.T) {
 }
 
 func TestSuccessorMatchesReconstructionWhereTheRecordHoldsNoEnvironment(t *testing.T) {
-	fixture := newSuccessorFixture(t, Mode)
+	fixture := newSuccessorFixture(t, cxcontract.Mode)
 	fixture.request.RequestedConfig.Model, fixture.request.RequestedConfig.Effort = "custom-model", "high"
-	for name, predicateFor := range map[string]func(string) task.PredicateRef{
-		"current":            ReferenceForMode,
-		"historical v3":      historicalV3ReferenceForMode,
-		"historical current": historicalCurrentRuntimeReferenceForMode,
-		"historical runtime": historicalRuntimeReferenceForMode,
+	for name, predicateFor := range map[string]func(string) predicateref.PredicateRef{
+		"current":            cxcontract.ReferenceForMode,
+		"historical v3":      cxcontract.HistoricalV3ReferenceForMode,
+		"historical current": cxcontract.HistoricalCurrentRuntimeReferenceForMode,
+		"historical runtime": cxcontract.HistoricalRuntimeReferenceForMode,
 	} {
-		for _, mode := range []string{Mode, WorkspaceWriteMode} {
+		for _, mode := range []string{cxcontract.Mode, cxcontract.WorkspaceWriteMode} {
 			t.Run(name+"/"+mode, func(t *testing.T) {
 				request := fixture.request
 				request.Mode, request.RequestedConfig.Permission = mode, mode
@@ -316,9 +329,9 @@ func TestSuccessorMatchesReconstructionWhereTheRecordHoldsNoEnvironment(t *testi
 // requireSuccessorMatchesReconstruction proves that, for a record holding no
 // environment, a successor differs from reconstruction of that record in no
 // compatibility choice: predicate, launch dialect, eligibility, or options.
-func requireSuccessorMatchesReconstruction(t *testing.T, request task.TaskRecord, reference task.PredicateRef, environment []string) {
+func requireSuccessorMatchesReconstruction(t *testing.T, request taskspec.TaskRecord, reference predicateref.PredicateRef, environment []string) {
 	t.Helper()
-	meta := nativePolicyMeta(reference, testSpecHash)
+	meta := nativePolicyMeta(reference, cxfixture.SpecHash)
 	successor, err := PrepareSuccessorCandidate(request, meta, environment)
 	if err != nil {
 		t.Fatal(err)
@@ -341,32 +354,32 @@ func requireSuccessorMatchesReconstruction(t *testing.T, request task.TaskRecord
 	if !got.Plan.Predicate.Equal(reference) || !slices.Equal(got.Plan.Arguments, want.Plan.Arguments) || got.RuntimePreflightSHA256 != want.RuntimePreflightSHA256 {
 		t.Fatalf("successor predicate=%+v args=%q", got.Plan.Predicate, got.Plan.Arguments)
 	}
-	for _, argument := range []string{"--model", "custom-model", "model_reasoning_effort=\"high\"", "resume", testThreadID} {
+	for _, argument := range []string{"--model", "custom-model", "model_reasoning_effort=\"high\"", "resume", cxfixture.ThreadID} {
 		if !slices.Contains(got.Plan.Arguments, argument) {
 			t.Fatalf("successor argv %q lost %q", got.Plan.Arguments, argument)
 		}
 	}
-	if skip := slices.Contains(got.Plan.Arguments, "--skip-git-repo-check"); skip != reference.Equal(ReferenceForMode(request.Mode)) {
+	if skip := slices.Contains(got.Plan.Arguments, "--skip-git-repo-check"); skip != reference.Equal(cxcontract.ReferenceForMode(request.Mode)) {
 		t.Fatalf("git-check flag=%t for predicate %+v", skip, reference)
 	}
 }
 
 func TestSuccessorRequiresTheExactRequestedPriorSession(t *testing.T) {
-	fixture := newSuccessorFixture(t, Mode)
-	for name, prior := range map[string]*task.PriorSession{
-		"foreign provider":  {Provider: "other", ConversationID: testThreadID, PredecessorTaskID: testTaskID},
-		"invalid thread":    {Provider: Provider, ConversationID: "not-a-thread", PredecessorTaskID: testTaskID},
-		"invalid predecess": {Provider: Provider, ConversationID: testThreadID, PredecessorTaskID: "bad"},
+	fixture := newSuccessorFixture(t, cxcontract.Mode)
+	for name, prior := range map[string]*taskspec.PriorSession{
+		"foreign provider":  {Provider: "other", ConversationID: cxfixture.ThreadID, PredecessorTaskID: cxfixture.TaskID},
+		"invalid thread":    {Provider: cxcontract.Provider, ConversationID: "not-a-thread", PredecessorTaskID: cxfixture.TaskID},
+		"invalid predecess": {Provider: cxcontract.Provider, ConversationID: cxfixture.ThreadID, PredecessorTaskID: "bad"},
 	} {
 		request := fixture.request
 		request.PriorSession = prior
-		if _, err := PrepareSuccessorCandidate(request, fixture.meta, fixture.providedEnv); !errors.Is(err, ErrUnsupportedProfile) {
+		if _, err := PrepareSuccessorCandidate(request, fixture.meta, fixture.providedEnv); !errors.Is(err, cxcontract.ErrUnsupportedProfile) {
 			t.Fatalf("%s: error=%v want ErrUnsupportedProfile", name, err)
 		}
 	}
 	other := "0199a213-81c0-7800-8aa1-bbab2a035a54"
 	request := fixture.request
-	request.PriorSession = &task.PriorSession{Provider: Provider, ConversationID: other, PredecessorTaskID: testTaskID}
+	request.PriorSession = &taskspec.PriorSession{Provider: cxcontract.Provider, ConversationID: other, PredecessorTaskID: cxfixture.TaskID}
 	candidate, err := PrepareSuccessorCandidate(request, fixture.meta, fixture.providedEnv)
 	if err != nil {
 		t.Fatal(err)
@@ -375,17 +388,17 @@ func TestSuccessorRequiresTheExactRequestedPriorSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(profile.Plan.Arguments, other) || slices.Contains(profile.Plan.Arguments, testThreadID) {
+	if !slices.Contains(profile.Plan.Arguments, other) || slices.Contains(profile.Plan.Arguments, cxfixture.ThreadID) {
 		t.Fatalf("successor argv %q is not bound to the requested session", profile.Plan.Arguments)
 	}
 }
 
 func TestSuccessorOfLegacyRecordUsesCurrentEnvironment(t *testing.T) {
-	fixture := newSuccessorFixture(t, Mode)
+	fixture := newSuccessorFixture(t, cxcontract.Mode)
 	fixture.provided.writeAuth(t)
-	meta := task.MetaRecord{
-		EffectiveConfig: task.EffectiveConfig{Policy: &task.PolicyDetails{ProfileRevision: ProfileRevision}},
-		Predicate:       LegacyReference(), Environment: slices.Clone(fixture.recorded), EnvironmentRecorded: true,
+	meta := taskmeta.MetaRecord{
+		EffectiveConfig: effectivepolicy.EffectiveConfig{Policy: &effectivepolicy.PolicyDetails{ProfileRevision: cxcontract.ProfileRevision}},
+		Predicate:       cxcontract.LegacyReference(), Environment: slices.Clone(fixture.recorded), EnvironmentRecorded: true,
 	}
 	before := snapshotMeta(meta)
 	candidate, err := PrepareSuccessorCandidate(fixture.request, meta, fixture.providedEnv)
@@ -398,36 +411,36 @@ func TestSuccessorOfLegacyRecordUsesCurrentEnvironment(t *testing.T) {
 		t.Fatal("legacy successor gained static admission")
 	}
 	now := time.Now()
-	profile := finalizeProfile(t, candidate, now)
-	wantArguments, _, err := legacyExecArguments(fixture.request)
+	profile := cxprofile.Finalize(t, candidate, now)
+	wantArguments, _, err := cxargs.LegacyExecArguments(fixture.request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(profile.Plan.Arguments, wantArguments) || !profile.Plan.Predicate.Equal(LegacyReference()) {
+	if !slices.Equal(profile.Plan.Arguments, wantArguments) || !profile.Plan.Predicate.Equal(cxcontract.LegacyReference()) {
 		t.Fatalf("legacy successor argv=%q predicate=%+v", profile.Plan.Arguments, profile.Plan.Predicate)
 	}
 	if !slices.Contains(profile.Plan.Environment, "HOME="+fixture.provided.home) {
 		t.Fatalf("legacy successor left the current HOME (%s)", summarizeValues(profile.Plan.Environment))
 	}
 	requireNoPath(t, "legacy successor environment", profile.Plan.Environment, fixture.saved.paths())
-	if profile.Effective.Policy == nil || profile.Effective.Policy.ProfileRevision != ProfileRevision {
+	if profile.Effective.Policy == nil || profile.Effective.Policy.ProfileRevision != cxcontract.ProfileRevision {
 		t.Fatalf("legacy successor effective policy=%+v", profile.Effective.Policy)
 	}
 
 	rejected := append(slices.Clone(fixture.providedEnv), "OPENAI_API_KEY=redacted")
-	if _, err = PrepareSuccessorCandidate(fixture.request, meta, rejected); !errors.Is(err, ErrUnsupportedProfile) {
+	if _, err = PrepareSuccessorCandidate(fixture.request, meta, rejected); !errors.Is(err, cxcontract.ErrUnsupportedProfile) {
 		t.Fatalf("legacy successor with alternate authentication error=%v want ErrUnsupportedProfile", err)
 	}
 }
 
 func TestSuccessorKeepsInteractivePredicateGuard(t *testing.T) {
-	fixture := newSuccessorFixture(t, Mode)
+	fixture := newSuccessorFixture(t, cxcontract.Mode)
 	fixture.request.RequestedConfig.Interactive = true
-	if _, err := PrepareSuccessorCandidate(fixture.request, nativePolicyMeta(Reference(), ""), fixture.providedEnv); !errors.Is(err, ErrUnsupportedProfile) {
+	if _, err := PrepareSuccessorCandidate(fixture.request, nativePolicyMeta(cxcontract.Reference(), ""), fixture.providedEnv); !errors.Is(err, cxcontract.ErrUnsupportedProfile) {
 		t.Fatalf("noninteractive predecessor predicate error=%v want ErrUnsupportedProfile", err)
 	}
-	reference := interactionReference(Mode)
-	candidate, err := PrepareSuccessorCandidate(fixture.request, nativePolicyMeta(reference, testSpecHash), fixture.providedEnv)
+	reference := cxinteraction.CurrentReference(cxcontract.Mode)
+	candidate, err := PrepareSuccessorCandidate(fixture.request, nativePolicyMeta(reference, cxfixture.SpecHash), fixture.providedEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,18 +458,18 @@ func TestSuccessorKeepsInteractivePredicateGuard(t *testing.T) {
 // preparing from it must reproduce the definition prepared from the raw one.
 func TestSuccessorInspectionIsStableAcrossFilteredEnvironmentRoundTrip(t *testing.T) {
 	t.Run("native", func(t *testing.T) {
-		fixture := newSuccessorFixture(t, Mode)
+		fixture := newSuccessorFixture(t, cxcontract.Mode)
 		first := requireStableRoundTrip(t, fixture, fixture.meta)
 		if !slices.Contains(first.WritableRoots, filepath.Join(fixture.provided.tmpDir, "cache")) {
 			t.Fatalf("native successor roots (%s) lack the selected cache home", summarizeValues(first.WritableRoots))
 		}
 	})
 	t.Run("legacy", func(t *testing.T) {
-		fixture := newSuccessorFixture(t, Mode)
+		fixture := newSuccessorFixture(t, cxcontract.Mode)
 		fixture.provided.writeAuth(t)
-		requireStableRoundTrip(t, fixture, task.MetaRecord{
-			EffectiveConfig: task.EffectiveConfig{Policy: &task.PolicyDetails{ProfileRevision: ProfileRevision}},
-			Predicate:       LegacyReference(),
+		requireStableRoundTrip(t, fixture, taskmeta.MetaRecord{
+			EffectiveConfig: effectivepolicy.EffectiveConfig{Policy: &effectivepolicy.PolicyDetails{ProfileRevision: cxcontract.ProfileRevision}},
+			Predicate:       cxcontract.LegacyReference(),
 		})
 	})
 }
@@ -464,7 +477,7 @@ func TestSuccessorInspectionIsStableAcrossFilteredEnvironmentRoundTrip(t *testin
 // requireStableRoundTrip prepares a successor from a raw environment holding
 // unselected variables, rebuilds it from the filtered inspection environment,
 // and requires the same inspection definition and roots. It returns the first.
-func requireStableRoundTrip(t *testing.T, fixture successorFixture, meta task.MetaRecord) commonprovider.ProfileCandidate {
+func requireStableRoundTrip(t *testing.T, fixture successorFixture, meta taskmeta.MetaRecord) providercandidate.ProfileCandidate {
 	t.Helper()
 	cacheHome := filepath.Join(fixture.provided.tmpDir, "cache")
 	if err := os.MkdirAll(cacheHome, 0o700); err != nil {
@@ -494,7 +507,7 @@ func requireStableRoundTrip(t *testing.T, fixture successorFixture, meta task.Me
 // same resume argv as a finite successor; a historical isolated predecessor
 // is refused explicitly instead of switching the successor's profile.
 func TestSuccessorCandidateBudgetIntentFollowsPredecessorProfile(t *testing.T) {
-	fixture := newSuccessorFixture(t, Mode)
+	fixture := newSuccessorFixture(t, cxcontract.Mode)
 	unlimited := fixture.request
 	unlimited.RequestedConfig.Budget, unlimited.BudgetNanos = "unlimited", 0
 	finiteCandidate, err := PrepareSuccessorCandidate(fixture.request, fixture.meta, fixture.providedEnv)
@@ -513,15 +526,15 @@ func TestSuccessorCandidateBudgetIntentFollowsPredecessorProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(got.Plan.Arguments, want.Plan.Arguments) || !slices.Contains(got.Plan.Arguments, testThreadID) || !got.Plan.Predicate.Equal(want.Plan.Predicate) {
+	if !slices.Equal(got.Plan.Arguments, want.Plan.Arguments) || !slices.Contains(got.Plan.Arguments, cxfixture.ThreadID) || !got.Plan.Predicate.Equal(want.Plan.Predicate) {
 		t.Fatalf("unlimited successor argv=%q predicate=%+v, want %q", got.Plan.Arguments, got.Plan.Predicate, want.Plan.Arguments)
 	}
 
-	historical := task.MetaRecord{Predicate: historicalRuntimeReferenceForMode(Mode)}
-	if commonprovider.HasNativeProfile(historical) {
+	historical := taskmeta.MetaRecord{Predicate: cxcontract.HistoricalRuntimeReferenceForMode(cxcontract.Mode)}
+	if providernative.HasNativeProfile(historical) {
 		t.Fatal("fixture predecessor unexpectedly uses the native profile")
 	}
-	if _, err = PrepareSuccessorCandidate(unlimited, historical, fixture.providedEnv); !errors.Is(err, ErrUnsupportedProfile) || !strings.Contains(err.Error(), "requires a finite task budget") {
+	if _, err = PrepareSuccessorCandidate(unlimited, historical, fixture.providedEnv); !errors.Is(err, cxcontract.ErrUnsupportedProfile) || !strings.Contains(err.Error(), "requires a finite task budget") {
 		t.Fatalf("historical successor with unlimited budget error = %v", err)
 	}
 }

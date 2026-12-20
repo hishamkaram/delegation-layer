@@ -2,38 +2,26 @@ package taskdir
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/task/rawmanifest"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/logdescriptor"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/taskfacts"
 )
-
-// PreparedIdentity returns the exact validated on-disk byte identities. A
-// caller must not reserialize decoded records to reconstruct these digests.
-func (td *TaskDir) PreparedIdentity() (*task.TaskRecord, *task.MetaRecord, string, string, error) {
-	request, meta, specHash, metaHash, err := td.loadAndValidatePreparedSet()
-	return request, meta, specHash, metaHash, err
-}
-
-// LogDescriptor describes a raw stream without returning its bytes or a file
-// handle. A live stream has a location and availability, never a final digest.
-type LogDescriptor struct {
-	Path      string `json:"path"`
-	Available bool   `json:"available"`
-	Sealed    bool   `json:"sealed"`
-	Size      *int64 `json:"size,omitempty"`
-	SHA256    string `json:"sha256,omitempty"`
-}
 
 // LogDescriptors is observation-only and does not acquire an execution permit.
 // A seal or validated terminal winner supplies final raw identities. Otherwise
 // each regular raw file is only reported as an available, potentially live path.
-func (td *TaskDir) LogDescriptors() ([]LogDescriptor, error) {
+func (td *TaskDir) LogDescriptors() ([]logdescriptor.LogDescriptor, error) {
 	return td.LogDescriptorsContext(context.Background())
 }
 
-func (td *TaskDir) LogDescriptorsContext(ctx context.Context) ([]LogDescriptor, error) {
+func (td *TaskDir) LogDescriptorsContext(ctx context.Context) ([]logdescriptor.LogDescriptor, error) {
 	inspection, err := td.InspectContext(ctx)
 	if err != nil {
 		return nil, err
@@ -43,16 +31,16 @@ func (td *TaskDir) LogDescriptorsContext(ctx context.Context) ([]LogDescriptor, 
 		if err != nil {
 			return nil, err
 		}
-		return td.sealedLogDescriptors(manifest), nil
+		return logdescriptor.Sealed(td.Dir, manifest), nil
 	}
-	descriptors := make([]LogDescriptor, 0, 2)
+	descriptors := make([]logdescriptor.LogDescriptor, 0, 2)
 	for _, name := range []string{"stderr", "stdout"} {
 		path := filepath.Join(td.Dir, "raw", name)
 		file, err := td.store.openFile(path, os.O_RDONLY)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err != nil && !task.RecordAbsent(err) {
 			return nil, err
 		}
-		descriptor := LogDescriptor{Path: path, Available: err == nil}
+		descriptor := logdescriptor.LogDescriptor{Path: path, Available: err == nil}
 		if file != nil {
 			if err = file.Close(); err != nil {
 				return nil, err
@@ -63,7 +51,7 @@ func (td *TaskDir) LogDescriptorsContext(ctx context.Context) ([]LogDescriptor, 
 	return descriptors, nil
 }
 
-func (td *TaskDir) descriptorManifestContext(ctx context.Context, inspection *TaskInspection) ([]task.RawManifestEntry, error) {
+func (td *TaskDir) descriptorManifestContext(ctx context.Context, inspection *taskfacts.TaskInspection) ([]rawmanifest.RawManifestEntry, error) {
 	if inspection.Outcome != nil {
 		manifest, digest, err := td.rawManifestContext(ctx)
 		if err != nil {
@@ -85,14 +73,51 @@ func (td *TaskDir) descriptorManifestContext(ctx context.Context, inspection *Ta
 	return seal.RawManifest, nil
 }
 
-func (td *TaskDir) sealedLogDescriptors(manifest []task.RawManifestEntry) []LogDescriptor {
-	descriptors := make([]LogDescriptor, 0, len(manifest))
-	for _, entry := range manifest {
-		size := entry.Size
-		descriptors = append(descriptors, LogDescriptor{
-			Path: filepath.Join(td.Dir, entry.Path), Available: true,
-			Sealed: true, Size: &size, SHA256: entry.SHA256,
-		})
+// ReadTaskLogDescriptors observes raw stream availability and expected seal
+// metadata. It does not validate captured bytes or terminal publication.
+func (r *ReadOnlyStore) ReadTaskLogDescriptors(ctx context.Context, id string) (_ []logdescriptor.LogDescriptor, resultErr error) {
+	defer r.classifyTaskRead(ctx, id, &resultErr)
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	if err := r.checkReadContext(ctx); err != nil {
+		return nil, err
 	}
-	return descriptors
+	if err := recordid.ValidateTaskID(id); err != nil {
+		return nil, err
+	}
+	td := &TaskDir{store: r.store, TaskID: id, Dir: filepath.Join(r.store.Root, "tasks", id)}
+	return td.logObservationDescriptors(ctx)
+}
+
+func (td *TaskDir) logObservationDescriptors(ctx context.Context) ([]logdescriptor.LogDescriptor, error) {
+	_, meta, specHash, metaHash, err := td.loadAndValidatePreparedSetContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seal, err := td.readSealMetadata(ctx, meta.Predicate, specHash, metaHash)
+	if err != nil && !prooferr.DecisionIs(err, task.ErrNoSeal) {
+		return nil, err
+	}
+	var descriptors []logdescriptor.LogDescriptor
+	for _, name := range []string{"stderr", "stdout"} {
+		descriptor, observeErr := td.observeLogDescriptor(name, seal)
+		if observeErr != nil {
+			return nil, observeErr
+		}
+		descriptors = append(descriptors, descriptor)
+	}
+	return descriptors, ctx.Err()
+}
+
+func (td *TaskDir) observeLogDescriptor(name string, seal *exitrecord.ProviderExitRecord) (logdescriptor.LogDescriptor, error) {
+	descriptor := logdescriptor.Stream(td.Dir, name, seal)
+	file, err := td.store.openFile(descriptor.Path, os.O_RDONLY)
+	if err != nil && !task.RecordAbsent(err) {
+		return descriptor, err
+	}
+	descriptor.Available = err == nil
+	if file != nil {
+		return descriptor, file.Close()
+	}
+	return descriptor, nil
 }

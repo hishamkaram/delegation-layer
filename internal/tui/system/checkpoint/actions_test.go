@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
 )
 
@@ -21,7 +22,7 @@ func (p *backendProbe) Checkpoint(_ context.Context, a app.Arguments) app.Operat
 
 func TestCreationKeepsUnknownIdentityAndExplicitTarget(t *testing.T) {
 	probe := &backendProbe{}
-	action := Actions(probe, app.Arguments{Root: "/state"}, "/project")[0]
+	action := Actions(probe, app.Arguments{Values: commandinput.Values{Root: "/state"}}, "/project")[0]
 	values := make([]string, len(action.Fields))
 	for i, f := range action.Fields {
 		values[i] = f.Value
@@ -49,7 +50,7 @@ func TestCreationKeepsUnknownIdentityAndExplicitTarget(t *testing.T) {
 func TestCreateFormCannotBypassConflictingTargetValidation(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "absent-state")
 	backend := app.NewWorkbench(app.Dependencies{Environment: []string{}})
-	action := Actions(backend, app.Arguments{Root: root}, t.TempDir())[0]
+	action := Actions(backend, app.Arguments{Values: commandinput.Values{Root: root}}, t.TempDir())[0]
 	values := make([]string, len(action.Fields))
 	for i, field := range action.Fields {
 		values[i] = field.Value

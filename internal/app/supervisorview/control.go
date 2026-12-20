@@ -1,0 +1,56 @@
+package supervisorview
+
+import (
+	"errors"
+
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	supervisordiagnostic "github.com/hishamkaram/delegation-layer/internal/supervisor/diagnostic"
+	supervisormaintenance "github.com/hishamkaram/delegation-layer/internal/supervisor/maintenance"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/supervisorfailure"
+)
+
+func New(action string) controlresponse.Envelope {
+	response := controlresponse.New("supervisor")
+	response.SupervisorControl = &controlresponse.SupervisorControl{
+		Action: action, State: "unknown", LegacyReachability: "unknown",
+		ActiveWork: "unknown", NextAction: "stop_and_report", MigrationReadiness: "unknown",
+	}
+	return response
+}
+
+func Failure(response controlresponse.Envelope, message string, code int) (controlresponse.Envelope, int, error) {
+	markFailure(&response, message)
+	return response, code, errors.New(message)
+}
+
+func markFailure(response *controlresponse.Envelope, message string) {
+	response.Error = message
+	if response.SupervisorControl != nil && response.SupervisorControl.State == "unknown" {
+		response.SupervisorControl.State = "unavailable"
+	}
+}
+
+func Cause(response controlresponse.Envelope, message string, cause error, code int) (controlresponse.Envelope, int, error) {
+	markFailure(&response, message)
+	err := supervisorfailure.Public(message, cause)
+	if response.SupervisorControl != nil {
+		response.SupervisorControl.ReasonCode = supervisordiagnostic.FailureReason(cause)
+	}
+	return response, code, err
+}
+
+// Maintenance reports a failed ordinary maintenance
+// observation. A marked interruption is projected locally with its own reason;
+// a deadline may be repeated as the same observation, cancellation may not.
+func Maintenance(response controlresponse.Envelope, message string, cause error) (controlresponse.Envelope, int, error) {
+	response, code, err := Cause(response, message, cause, 1)
+	control := response.SupervisorControl
+	if reason, interrupted := supervisormaintenance.MaintenanceObservationInterrupted(cause); interrupted && control != nil {
+		control.ReasonCode, control.NextAction = reason, "stop_and_report"
+		if reason == supervisormaintenance.MaintenanceDeadlineReason {
+			control.NextAction = "retry_later"
+		}
+	}
+	return response, code, err
+}

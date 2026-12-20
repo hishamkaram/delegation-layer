@@ -8,7 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
+
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -48,7 +51,7 @@ func fixtureFDProbe() error {
 	if len(facts) != 3 {
 		return fmt.Errorf("fixture did not identify both channel ends and E: %d", len(facts))
 	}
-	data, err := task.MarshalCanonical(facts)
+	data, err := controlrecord.MarshalCanonical(facts)
 	if err != nil {
 		return err
 	}
@@ -63,7 +66,7 @@ func fixtureFDProbe() error {
 
 func fixtureFDProbeResult() int {
 	var facts []descriptorFact
-	if err := task.DecodeStrict([]byte(os.Getenv("DL_HOST_FD_FACTS")), &facts); err != nil || len(facts) != 3 {
+	if err := controlrecord.DecodeStrict([]byte(os.Getenv("DL_HOST_FD_FACTS")), &facts); err != nil || len(facts) != 3 {
 		return 100
 	}
 	for _, fact := range facts {
@@ -108,7 +111,7 @@ func pinLostHostEndpoint(t *testing.T, process *fixtureProcess, path string) {
 		if closeErr := process.release(); closeErr != nil {
 			t.Error(closeErr)
 		}
-		receive(t, process.done)
+		hostgate.Receive(t, process.done)
 		if _, statErr := parent.Lstat(token.name); errors.Is(statErr, os.ErrNotExist) {
 			if closeErr := errors.Join(directory.Close(), parent.Close()); closeErr != nil {
 				t.Error(closeErr)

@@ -3,7 +3,11 @@
 // filesystem authority.
 package plan
 
-import "github.com/hishamkaram/delegation-layer/internal/task"
+import (
+	"github.com/hishamkaram/delegation-layer/internal/task/launchfiles"
+	"github.com/hishamkaram/delegation-layer/internal/task/launchstamp"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+)
 
 // Plan is constructed by a trusted compiled adapter, never from public raw argv.
 type Plan struct {
@@ -19,12 +23,12 @@ type Plan struct {
 	// ProviderRuntime is the identity observed for this plan. It is populated
 	// by the app after provider finalization and recorded at start/seal so a
 	// runtime upgrade remains reconstructable without mutating meta.json.
-	ProviderRuntime      task.ProviderRuntimeIdentity
+	ProviderRuntime      launchstamp.ProviderRuntimeIdentity
 	Arguments            []string
 	Directory            string
 	Environment          []string
-	Predicate            task.PredicateRef
-	InputFiles           []task.InputFile
-	OutputArtifacts      []task.OutputArtifact
+	Predicate            predicateref.PredicateRef
+	InputFiles           []launchfiles.InputFile
+	OutputArtifacts      []launchfiles.OutputArtifact
 	OutputWriterContract string
 }

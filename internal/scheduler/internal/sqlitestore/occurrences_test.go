@@ -7,32 +7,34 @@ import (
 	"strings"
 	"testing"
 
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
-func claimed(t *testing.T, store *Store, claim contract.Claim) {
+func claimed(t *testing.T, store *Store, claim scheduleoccurrence.Claim) {
 	t.Helper()
 	result, err := store.ClaimAndArm(testContext(t), claim)
-	if err != nil || result != (contract.ClaimResult{Outcome: contract.ClaimNewlyCommitted, TaskID: claim.TaskID}) {
+	if err != nil || result != (scheduleoccurrence.ClaimResult{Outcome: scheduleoccurrence.ClaimNewlyCommitted, TaskID: claim.TaskID}) {
 		t.Fatalf("claim %+v = %+v, %v", claim, result, err)
 	}
 }
 
-func testObservation(taskID string, observedAt int64) contract.OccurrenceObservation {
-	return contract.OccurrenceObservation{TaskID: taskID, Observation: contract.Observation{
+func testObservation(taskID string, observedAt int64) scheduleoccurrence.OccurrenceObservation {
+	return scheduleoccurrence.OccurrenceObservation{TaskID: taskID, Observation: scheduleoccurrence.Observation{
 		ObservedAt: at(observedAt), Admission: task.AdmissionAdmitted, Liveness: task.LivenessRunning, Publication: task.PublicationPending,
 	}}
 }
 
-func testRelease(taskID string, releasedAt int64) contract.OccurrenceRelease {
-	return contract.OccurrenceRelease{TaskID: taskID, Release: contract.Release{ReleasedAt: at(releasedAt), Kind: contract.ReleaseClosed, Ref: testClosureSHA256}}
+func testRelease(taskID string, releasedAt int64) scheduleoccurrence.OccurrenceRelease {
+	return scheduleoccurrence.OccurrenceRelease{TaskID: taskID, Release: scheduleoccurrence.Release{ReleasedAt: at(releasedAt), Kind: scheduleoccurrence.ReleaseClosed, Ref: testClosureSHA256}}
 }
 
-func requireClaimRefused(t *testing.T, store *Store, claim contract.Claim, want error) {
+func requireClaimRefused(t *testing.T, store *Store, claim scheduleoccurrence.Claim, want error) {
 	t.Helper()
 	result, err := store.ClaimAndArm(testContext(t), claim)
-	if !errors.Is(err, want) || result != (contract.ClaimResult{}) {
+	if !errors.Is(err, want) || result != (scheduleoccurrence.ClaimResult{}) {
 		t.Fatalf("claim %+v = %+v, %v; want zero ClaimUnknown and %v", claim, result, err, want)
 	}
 }
@@ -41,8 +43,8 @@ func TestClaimAndArmGrantsOnlyItsOwnNewCommit(t *testing.T) {
 	store, _ := initializedStore(t)
 	createSchedule(t, store, testScheduleID)
 	claimed(t, store, testClaim(testScheduleID, testTaskID, 1_000, 2_000))
-	existing := contract.ClaimResult{Outcome: contract.ClaimExisting, TaskID: testTaskID}
-	for _, retry := range []contract.Claim{
+	existing := scheduleoccurrence.ClaimResult{Outcome: scheduleoccurrence.ClaimExisting, TaskID: testTaskID}
+	for _, retry := range []scheduleoccurrence.Claim{
 		testClaim(testScheduleID, testTaskID, 1_000, 2_000),
 		testClaim(testScheduleID, otherTaskID, 1_000, 2_000),
 	} {
@@ -78,19 +80,19 @@ func TestObservationReplacesOnlyAStrictlyNewerOne(t *testing.T) {
 	if err := store.RecordObservation(testContext(t), stored); err != nil {
 		t.Fatal(err)
 	}
-	committed := contract.Observation{
+	committed := scheduleoccurrence.Observation{
 		Admission: task.AdmissionAdmitted, Liveness: task.LivenessEnded,
 		Publication: task.PublicationCommitted, OutcomeSHA256: testOutcomeSHA256, FaultCode: "late_reader",
 	}
 	for _, observedAt := range []int64{3_000, 2_999} {
 		committed.ObservedAt = at(observedAt)
-		if err := store.RecordObservation(testContext(t), contract.OccurrenceObservation{TaskID: testTaskID, Observation: committed}); err != nil {
+		if err := store.RecordObservation(testContext(t), scheduleoccurrence.OccurrenceObservation{TaskID: testTaskID, Observation: committed}); err != nil {
 			t.Fatalf("stale observation at %d: %v", observedAt, err)
 		}
 		requireObservation(t, store, stored.Observation)
 	}
 	committed.ObservedAt = at(3_001)
-	if err := store.RecordObservation(testContext(t), contract.OccurrenceObservation{TaskID: testTaskID, Observation: committed}); err != nil {
+	if err := store.RecordObservation(testContext(t), scheduleoccurrence.OccurrenceObservation{TaskID: testTaskID, Observation: committed}); err != nil {
 		t.Fatal(err)
 	}
 	requireObservation(t, store, committed)
@@ -99,7 +101,7 @@ func TestObservationReplacesOnlyAStrictlyNewerOne(t *testing.T) {
 	}
 }
 
-func requireObservation(t *testing.T, store *Store, want contract.Observation) {
+func requireObservation(t *testing.T, store *Store, want scheduleoccurrence.Observation) {
 	t.Helper()
 	occurrence, err := store.GetOccurrence(testContext(t), testTaskID)
 	if err != nil || occurrence.Observation == nil || !reflect.DeepEqual(*occurrence.Observation, want) {
@@ -121,7 +123,7 @@ func TestReleaseIsOneImmutableFact(t *testing.T) {
 		t.Fatalf("idempotent repeat: %v", err)
 	}
 	different := release
-	different.Release = contract.Release{ReleasedAt: at(3_000), Kind: contract.ReleaseNotCreated, Ref: "admission_refused"}
+	different.Release = scheduleoccurrence.Release{ReleasedAt: at(3_000), Kind: scheduleoccurrence.ReleaseNotCreated, Ref: "admission_refused"}
 	if err := store.Release(testContext(t), different); !errors.Is(err, contract.ErrConflict) {
 		t.Fatalf("different release err=%v, want ErrConflict", err)
 	}
@@ -150,7 +152,7 @@ func TestGetOccurrenceReturnsItsCachedResult(t *testing.T) {
 	if err = store.Release(testContext(t), testRelease(testTaskID, 3_000)); err != nil {
 		t.Fatal(err)
 	}
-	fact := contract.ResultFact{TaskID: testTaskID, ObservedAt: at(4_000), Verdict: "committed", OutcomeSHA256: strings.Repeat("a", 64)}
+	fact := scheduleoccurrence.ResultFact{TaskID: testTaskID, ObservedAt: at(4_000), Verdict: "committed", OutcomeSHA256: strings.Repeat("a", 64)}
 	if err = store.RecordResult(testContext(t), fact); err != nil {
 		t.Fatal(err)
 	}

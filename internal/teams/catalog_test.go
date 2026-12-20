@@ -9,7 +9,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 	"github.com/hishamkaram/delegation-layer/internal/teams/contract"
 )
 
@@ -24,14 +25,16 @@ func testTeam(id string) contract.Team {
 	}
 }
 
-func userRef(id string) task.TeamReference { return task.TeamReference{Scope: "user", TeamID: id} }
+func userRef(id string) taskteam.TeamReference {
+	return taskteam.TeamReference{Scope: "user", TeamID: id}
+}
 
 func testCatalog(t *testing.T) *Catalog {
 	t.Helper()
 	return New(filepath.Join(t.TempDir(), "catalog", "teams.sqlite"), nil)
 }
 
-func registerTeam(t *testing.T, catalog *Catalog, ref task.TeamReference) (contract.Record, string) {
+func registerTeam(t *testing.T, catalog *Catalog, ref taskteam.TeamReference) (contract.Record, string) {
 	t.Helper()
 	record, id, err := catalog.Register(t.Context(), ref, testTeam(ref.TeamID))
 	if err != nil {
@@ -58,7 +61,7 @@ func TestCatalogRegistrationAndCompareAndSwap(t *testing.T) {
 	catalog := testCatalog(t)
 	ref := userRef("review")
 	first, id := registerTeam(t, catalog, ref)
-	if first.Revision != 1 || task.ValidateRootID(id) != nil {
+	if first.Revision != 1 || recordid.ValidateRootID(id) != nil {
 		t.Fatalf("invalid first revision/identity: %+v %q", first, id)
 	}
 	if _, _, err := catalog.Register(t.Context(), ref, testTeam(ref.TeamID)); !errors.Is(err, ErrConflict) {
@@ -120,7 +123,7 @@ func TestResolveMemberPinsCatalogIdentity(t *testing.T) {
 	if id == otherID {
 		t.Fatal("independent catalogs share identity")
 	}
-	target := task.TeamTarget{Team: ref, MemberID: "primary", CatalogID: id}
+	target := taskteam.TeamTarget{Team: ref, MemberID: "primary", CatalogID: id}
 	resolved, err := first.ResolveMember(t.Context(), target)
 	if err != nil || resolved.CatalogID != id || !reflect.DeepEqual(resolved.Record, record) || resolved.Member.ID != "primary" {
 		t.Fatalf("resolve: %+v %v", resolved, err)

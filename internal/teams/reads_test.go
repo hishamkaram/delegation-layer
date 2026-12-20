@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 	"github.com/hishamkaram/delegation-layer/internal/teams/contract"
 )
 
@@ -20,7 +20,7 @@ func assertAbsent(t *testing.T, path string) {
 
 func TestPassiveMissingReadsNeverInitialize(t *testing.T) {
 	catalog := testCatalog(t)
-	project := task.TeamProject{Kind: "directory", Path: t.TempDir()}
+	project := taskteam.TeamProject{Kind: "directory", Path: t.TempDir()}
 	assertAbsent(t, filepath.Dir(catalog.path))
 	listing, err := catalog.List(t.Context(), &project)
 	if err != nil || listing.CatalogID != "" || len(listing.Records) != 0 {
@@ -29,7 +29,7 @@ func TestPassiveMissingReadsNeverInitialize(t *testing.T) {
 	if _, _, err := catalog.Lookup(t.Context(), userRef("review")); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing lookup: %v", err)
 	}
-	target := task.TeamTarget{Team: userRef("review"), MemberID: "primary"}
+	target := taskteam.TeamTarget{Team: userRef("review"), MemberID: "primary"}
 	if _, err := catalog.ResolveMember(t.Context(), target); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing resolution: %v", err)
 	}

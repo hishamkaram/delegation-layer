@@ -9,15 +9,16 @@ import (
 	"syscall"
 	"unicode/utf8"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskdirectory "github.com/hishamkaram/delegation-layer/internal/task/directory"
 )
 
-func directoryObservation(info os.FileInfo, path string) (task.DirectoryIdentity, error) {
+func directoryObservation(info os.FileInfo, path string) (taskdirectory.DirectoryIdentity, error) {
 	native, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.IsDir() || native.Ino == 0 {
-		return task.DirectoryIdentity{}, failure(Changed, "scope_identity", nil)
+		return taskdirectory.DirectoryIdentity{}, failure(Changed, "scope_identity", nil)
 	}
-	return task.DirectoryIdentity{Path: path, Device: uint64(native.Dev), Inode: uint64(native.Ino)}, nil
+	return taskdirectory.DirectoryIdentity{Path: path, Device: uint64(native.Dev), Inode: uint64(native.Ino)}, nil
 }
 
 func metadataVersion(info os.FileInfo) (string, error) {
@@ -74,7 +75,7 @@ func requireVersion(expected, observed string) error {
 	if expected == "" {
 		return nil
 	}
-	if task.ValidateSHA256(expected) != nil {
+	if taskdigest.ValidateSHA256(expected) != nil {
 		return failure(InvalidRequest, "version", nil)
 	}
 	if expected != observed {

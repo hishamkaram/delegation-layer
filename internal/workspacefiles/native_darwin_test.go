@@ -9,21 +9,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/execution"
-	"github.com/hishamkaram/delegation-layer/internal/guardian"
+	isolatedcmd "github.com/hishamkaram/delegation-layer/internal/execution/isolated"
+	guardianlaunchgate "github.com/hishamkaram/delegation-layer/internal/guardian/launchgate"
 	"golang.org/x/sys/unix"
 )
 
 // The test executable supplies the same finite child owner as the installed
 // Native executable. This exercises getconf through the real process boundary.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == guardian.LaunchGateMode {
-		if err := guardian.RunLaunchGate(os.Args[2:], unix.Exec); err != nil {
+	if len(os.Args) > 1 && os.Args[1] == guardianlaunchgate.LaunchGateMode {
+		if err := guardianlaunchgate.RunLaunchGate(os.Args[2:], unix.Exec); err != nil {
 			os.Exit(31)
 		}
 		os.Exit(0)
 	}
-	if code, handled := execution.RunCommandOwnerMode(os.Args[1:]); handled {
+	if code, handled := isolatedcmd.RunOwnerMode(os.Args[1:]); handled {
 		os.Exit(code)
 	}
 	os.Exit(m.Run())

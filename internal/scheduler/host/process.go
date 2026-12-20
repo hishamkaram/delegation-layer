@@ -7,12 +7,16 @@ import (
 	"os/exec"
 	"slices"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
+	hostproc "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/process"
+
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
+	lifetimesession "github.com/hishamkaram/delegation-layer/internal/lifetime/session"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
 )
 
 type childProcess struct {
-	identity Identity
+	identity protocol.Identity
 	control  *channel
 	wait     <-chan error
 }
@@ -25,7 +29,7 @@ func startChild(config Config) (*childProcess, error) {
 		return nil, err
 	}
 	if selected != config.Executable {
-		return nil, ErrIdentity
+		return nil, protocol.ErrIdentity
 	}
 	controlRead, controlWrite, err := os.Pipe()
 	if err != nil {
@@ -39,17 +43,17 @@ func startChild(config Config) (*childProcess, error) {
 	cmd := exec.Command(config.Executable, args...)
 	cmd.Env, cmd.Dir = slices.Clone(config.Environment), config.Directory
 	cmd.ExtraFiles = []*os.File{controlRead, eventWrite}
-	if err = lifetime.ConfigureIndependentSession(cmd); err == nil {
+	if err = lifetimesession.ConfigureIndependentSession(cmd); err == nil {
 		err = cmd.Start()
 	}
 	parentCloseErr := errors.Join(controlRead.Close(), eventWrite.Close())
 	if err != nil {
 		return nil, errors.Join(err, parentCloseErr, controlWrite.Close(), eventRead.Close())
 	}
-	ref, identityErr := lifetime.ObserveStartedProcess(cmd.Process.Pid)
+	ref, identityErr := processwatch.ObserveStartedProcess(cmd.Process.Pid)
 	wait := make(chan error, 1)
 	go func() { wait <- cmd.Wait() }()
-	child := &childProcess{identity: identity(ref), control: newChannel(eventRead, controlWrite), wait: wait}
+	child := &childProcess{identity: hostproc.Identity(ref), control: newChannel(eventRead, controlWrite), wait: wait}
 	if identityErr != nil {
 		return child, errors.Join(fmt.Errorf("observe started scheduler child: %w", identityErr), parentCloseErr)
 	}

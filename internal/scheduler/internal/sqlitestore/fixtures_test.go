@@ -11,8 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/testsupport/txfixture"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
+	schedulerequest "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/request"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	"github.com/hishamkaram/delegation-layer/internal/task/reviewtarget"
+
 	"modernc.org/sqlite"
 )
 
@@ -83,10 +89,10 @@ func testDefinition(scheduleID string) contract.Definition {
 			CreatedAt:  at(1_000),
 			Cron:       "0 9 * * 1-5",
 			Timezone:   "Europe/Berlin",
-			Request: contract.Request{
+			Request: schedulerequest.Request{
 				Auto:         true,
 				CanonicalCwd: "/work/repository",
-				Config:       task.TaskConfig{Permission: "read-only", ReviewTarget: &task.ReviewTarget{Kind: task.ReviewTargetBase, Value: "main"}},
+				Config:       taskrequest.TaskConfig{Permission: "read-only", ReviewTarget: &reviewtarget.ReviewTarget{Kind: reviewtarget.ReviewTargetBase, Value: "main"}},
 			},
 		},
 		Brief: []byte("summarize open issues"),
@@ -100,8 +106,8 @@ func createSchedule(t *testing.T, store *Store, scheduleID string) {
 	}
 }
 
-func testClaim(scheduleID, taskID string, cursor, due int64) contract.Claim {
-	return contract.Claim{ScheduleID: scheduleID, ExpectedCursor: at(cursor), Due: at(due), TaskID: taskID, ArmedAt: at(due)}
+func testClaim(scheduleID, taskID string, cursor, due int64) scheduleoccurrence.Claim {
+	return scheduleoccurrence.Claim{ScheduleID: scheduleID, ExpectedCursor: at(cursor), Due: at(due), TaskID: taskID, ArmedAt: at(due)}
 }
 
 // rawURI opens path with only a busy timeout and default deferred
@@ -162,11 +168,11 @@ func rawText(t *testing.T, conn *sql.Conn, query string) string {
 	return value
 }
 
-func storeConnector(t *testing.T, path string) *faultConnector {
+func storeConnector(t *testing.T, path string) *txfixture.Connector {
 	t.Helper()
 	base, err := sqlite.NewConnector(databaseURI(path, runtime.GOOS))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &faultConnector{base: base}
+	return &txfixture.Connector{Base: base}
 }

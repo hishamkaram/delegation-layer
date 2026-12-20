@@ -13,13 +13,36 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/admission"
+	admissionfailure "github.com/hishamkaram/delegation-layer/internal/admission/failure"
+	admissioninspectionid "github.com/hishamkaram/delegation-layer/internal/admission/inspectionid"
+	admissionprofile "github.com/hishamkaram/delegation-layer/internal/admission/profile"
+	admissionrequest "github.com/hishamkaram/delegation-layer/internal/admission/request"
+	"github.com/hishamkaram/delegation-layer/internal/app/exitcode"
+	"github.com/hishamkaram/delegation-layer/internal/app/failureview"
+	"github.com/hishamkaram/delegation-layer/internal/app/inspectionresult"
+	"github.com/hishamkaram/delegation-layer/internal/app/nativecatalog"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/app/responsejson"
+	"github.com/hishamkaram/delegation-layer/internal/app/shellword"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/ccrfacts"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/providerinstall"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/upgradepreparation"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/upgradetarget"
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/execution"
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/provider/ccr"
+	execoutcome "github.com/hishamkaram/delegation-layer/internal/execution/outcome"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	ccrcontract "github.com/hishamkaram/delegation-layer/internal/provider/ccr/contract"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	execfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/executable"
 	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	"github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
+	tasktaskmeta "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/taskmeta"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 )
 
 // ccrNativeFactsHelp is the CCR launch help without the route-preserving flag.
@@ -48,9 +71,9 @@ func newCCRNativeFactsFixture(t *testing.T, route bool) *ccrNativeFactsFixture {
 	fixture.advertiseRoute(t, route)
 	// Shell builtins only: the provider scope's PATH holds no other tools.
 	// "$0" and "$@" are the logical argv the provider itself receives.
-	writeRunnerFixture(t, filepath.Join(fixture.cliDir, "ccr"), fmt.Sprintf(
+	execfixture.WriteExecutable(t, filepath.Join(fixture.cliDir, "ccr"), fmt.Sprintf(
 		"#!/bin/sh\n{ printf '%%s\\n' \"$0\" \"$@\"; printf '%%s\\n' %s; } >> %s\ncase \"$1\" in\n  version|--version) printf '%%s\\n' '1.0.0' ;;\n  *) while IFS= read -r line; do printf '%%s\\n' \"$line\"; done < %s ;;\nesac\n",
-		ccrNativeFactsInvocationEnd, shellQuote(fixture.argvPath), shellQuote(fixture.helpPath)))
+		ccrNativeFactsInvocationEnd, shellword.Quote(fixture.argvPath), shellword.Quote(fixture.helpPath)))
 	return fixture
 }
 
@@ -89,29 +112,29 @@ func (f *ccrNativeFactsFixture) advertiseRoute(t *testing.T, route bool) {
 
 // admit records a fresh CCR task exactly as dispatch admits it: the catalog
 // candidate, the managed worker's inspection proof, and its finalization.
-func (f *ccrNativeFactsFixture) admit(t *testing.T) (task.TaskRecord, task.MetaRecord, []byte) {
+func (f *ccrNativeFactsFixture) admit(t *testing.T) (taskspec.TaskRecord, metarecord.MetaRecord, []byte) {
 	t.Helper()
 	brief := []byte("queued brief")
-	request, err := admission.BuildRequest(f.store.RootID, strings.Repeat("e", 32), ccr.Provider, f.workspace, task.TaskConfig{
+	request, err := admissionrequest.BuildRequest(f.store.RootID, strings.Repeat("e", 32), ccrcontract.Provider, f.workspace, taskrequest.TaskConfig{
 		Model: "recorded-alias", Permission: config.ModeReadOnly, Budget: "1m0s",
 	}, brief, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	candidate, err := NativeCatalog().Candidate(request, os.Environ())
+	candidate, err := nativecatalog.New().Candidate(request, os.Environ())
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.queueInspection(t, request, candidate)
-	if err = f.runWorker(t, request.TaskID, Dependencies{ResourceChecker: fixtureResources}); err != nil {
-		t.Fatalf("worker refused the admission inspection: stage=%s", inspectionWorkerFailureStage(err, "unknown"))
+	if err = f.runWorker(t, request.TaskID, Dependencies{ResourceChecker: resourcecheck.Clear()}); err != nil {
+		t.Fatalf("worker refused the admission inspection: stage=%s", inspectionresult.Stage(err, "unknown"))
 	}
 	facts := f.proof(t, request, true)
-	profile, err := admission.FinalizeCandidate(candidate, request, facts)
+	profile, err := admissionprofile.FinalizeCandidate(candidate, request, facts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	meta := tasklifecycle.NewMeta(request, profile, f.supervisor, "/task/delegate-run", task.RunnerOwnershipManaged, "app-test")
+	meta := tasktaskmeta.NewMeta(request, profile, f.supervisor, "/task/delegate-run", metarecord.RunnerOwnershipManaged, "app-test")
 	td, err := f.store.CreateTask(request.TaskID, &request, brief, &meta)
 	if err != nil {
 		t.Fatal(err)
@@ -124,9 +147,9 @@ func (f *ccrNativeFactsFixture) admit(t *testing.T) (task.TaskRecord, task.MetaR
 
 // proof reads the stored admission facts, first recording the supervisor's
 // worker-success observation when record is set.
-func (f *ccrNativeFactsFixture) proof(t *testing.T, request task.TaskRecord, record bool) []byte {
+func (f *ccrNativeFactsFixture) proof(t *testing.T, request taskspec.TaskRecord, record bool) []byte {
 	t.Helper()
-	operation, err := admission.LoadInspectionOperationContext(t.Context(), f.store, request)
+	operation, err := admissioninspectionid.LoadInspectionOperationContext(t.Context(), f.store, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,18 +171,18 @@ func (f *ccrNativeFactsFixture) proof(t *testing.T, request task.TaskRecord, rec
 type ccrNativeFactsLaunch struct {
 	admitted execution.Plan
 	launched [][]string
-	result   execution.Result
+	result   execoutcome.Result
 	dir      string
 }
 
 // ccrNativeFactsDependencies is the production composition the runner uses.
 func ccrNativeFactsDependencies() Dependencies {
-	return Dependencies{ResourceChecker: fixtureResources, Environment: os.Environ(), Catalog: NativeCatalog()}
+	return Dependencies{ResourceChecker: resourcecheck.Clear(), Environment: os.Environ(), Catalog: nativecatalog.New()}
 }
 
 // launch starts the queued task through the runner's own reconstruction and
 // the fresh supervised preflight composed by preflight.
-func (f *ccrNativeFactsFixture) launch(t *testing.T, request task.TaskRecord, preflight Dependencies) ccrNativeFactsLaunch {
+func (f *ccrNativeFactsFixture) launch(t *testing.T, request taskspec.TaskRecord, preflight Dependencies) ccrNativeFactsLaunch {
 	t.Helper()
 	td, err := f.store.OpenTask(request.TaskID)
 	if err != nil {
@@ -199,15 +222,6 @@ func (f *ccrNativeFactsFixture) launch(t *testing.T, request task.TaskRecord, pr
 	return launch
 }
 
-func readTaskFile(t *testing.T, dir, name string) []byte {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return data
-}
-
 // TestQueuedModeledCCRLaunchesAfterGainingRouteCapability admits a modeled
 // task on a CCR without --resume-route and launches it after the same
 // executable starts advertising the flag. The modeled launch never uses that
@@ -219,7 +233,7 @@ func TestQueuedModeledCCRLaunchesAfterGainingRouteCapability(t *testing.T) {
 	if meta.Predicate.Version != "ccr-foreground-v7-modeled" {
 		t.Fatalf("admission selected %s, want the modeled contract", meta.Predicate.Version)
 	}
-	metaBefore := readTaskFile(t, filepath.Join(fixture.store.Root, "tasks", request.TaskID), "meta.json")
+	metaBefore := testfile.Read(t, filepath.Join(filepath.Join(fixture.store.Root, "tasks", request.TaskID), "meta.json"))
 	fixture.advertiseRoute(t, true)
 	// Keep only the invocations made while this queued task starts.
 	if err := os.WriteFile(fixture.argvPath, nil, 0o600); err != nil {
@@ -234,7 +248,7 @@ func TestQueuedModeledCCRLaunchesAfterGainingRouteCapability(t *testing.T) {
 	if !launch.result.Outcome.Predicate.Equal(meta.Predicate) {
 		t.Fatalf("sealed predicate %+v, want recorded %+v", launch.result.Outcome.Predicate, meta.Predicate)
 	}
-	if !bytes.Equal(readTaskFile(t, launch.dir, "meta.json"), metaBefore) {
+	if !bytes.Equal(testfile.Read(t, filepath.Join(launch.dir, "meta.json")), metaBefore) {
 		t.Fatal("launch rewrote the admission metadata")
 	}
 	if !bytes.Equal(fixture.proof(t, request, false), facts) {
@@ -291,8 +305,8 @@ func TestQueuedRouteCCRRefusesAfterLosingRouteCapability(t *testing.T) {
 	if collected.Publication != task.PublicationRejected.String() || collected.Outcome == nil || !collected.Outcome.Predicate.Equal(meta.Predicate) || payload == nil {
 		t.Fatalf("collect publication=%s outcome=%+v, want rejected under %+v", collected.Publication, collected.Outcome, meta.Predicate)
 	}
-	refusal := readTaskFile(t, launch.dir, payload.Basename)
-	if int64(len(refusal)) != payload.Length || task.ComputeSHA256(refusal) != payload.SHA256 {
+	refusal := testfile.Read(t, filepath.Join(launch.dir, payload.Basename))
+	if int64(len(refusal)) != payload.Length || taskdigest.ComputeSHA256(refusal) != payload.SHA256 {
 		t.Fatalf("collected descriptor %+v does not identify the sealed refusal", *payload)
 	}
 	if want := "provider-failed: start_failed: provider inspection facts changed after this task was admitted, so Delegate did not launch it"; string(refusal) != want {
@@ -303,14 +317,14 @@ func TestQueuedRouteCCRRefusesAfterLosingRouteCapability(t *testing.T) {
 // collect runs the public collect command and returns its JSON response,
 // which must exit 4 for a rejected publication and carry only the payload
 // descriptor, never the payload bytes.
-func (f *ccrNativeFactsFixture) collect(t *testing.T, request task.TaskRecord) Response {
+func (f *ccrNativeFactsFixture) collect(t *testing.T, request taskspec.TaskRecord) controlresponse.Envelope {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"collect", request.TaskID, "--root", f.store.Root, "--json"}, &stdout, &stderr, ccrNativeFactsDependencies())
 	if code != 4 || bytes.Contains(stdout.Bytes(), []byte("did not launch it")) {
 		t.Fatalf("collect exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
-	var response Response
+	var response controlresponse.Envelope
 	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
@@ -321,13 +335,15 @@ func (f *ccrNativeFactsFixture) collect(t *testing.T, request task.TaskRecord) R
 // CCR catalog, then replaces its refreshed-facts decision with one that
 // accepts any difference and alters each finalized profile with mutate. A
 // finite profile factory routes reconstruction through PrepareCandidate.
-func relaxedCCRDependencies(meta task.MetaRecord, decisions *int, mutate func(*PreparedProfile)) Dependencies {
+func relaxedCCRDependencies(meta metarecord.MetaRecord, decisions *int, mutate func(*PreparedProfile)) Dependencies {
 	deps := ccrNativeFactsDependencies()
-	deps.PrepareProfile = func(task.TaskRecord) (PreparedProfile, error) { return PreparedProfile{}, ErrProfileUnavailable }
-	deps.PrepareCandidate = func(request task.TaskRecord, environment []string) (commonprovider.ProfileCandidate, error) {
-		candidate, err := NativeCatalog().ExistingCandidate(request, meta, environment)
+	deps.PrepareProfile = func(taskspec.TaskRecord) (PreparedProfile, error) {
+		return PreparedProfile{}, providercontract.ErrProfileUnavailable
+	}
+	deps.PrepareCandidate = func(request taskspec.TaskRecord, environment []string) (providercandidate.ProfileCandidate, error) {
+		candidate, err := nativecatalog.New().ExistingCandidate(request, meta, environment)
 		if err != nil {
-			return commonprovider.ProfileCandidate{}, err
+			return providercandidate.ProfileCandidate{}, err
 		}
 		finalize := candidate.Finalize
 		candidate.AcceptRefreshedNativeFacts = func(json.RawMessage, json.RawMessage) error {
@@ -391,37 +407,37 @@ func TestRefreshedNativeFactsDecisionCannotRelaxRecordedBindings(t *testing.T) {
 // identity, exit code, and stop guidance; the public envelope adds a fixed
 // reason code and detail naming the missing capability.
 func TestRouteCCRSuccessorWithoutRouteCapabilityReportsTheCause(t *testing.T) {
-	for _, testCase := range outputUpgradeCCRCases(t) {
-		if !testCase.route {
+	for _, testCase := range upgradetarget.CCR(t) {
+		if !testCase.Route {
 			continue
 		}
-		t.Run(testCase.name, func(t *testing.T) { requireRouteSuccessorCapabilityFailure(t, testCase) })
+		t.Run(testCase.Name, func(t *testing.T) { requireRouteSuccessorCapabilityFailure(t, testCase) })
 	}
 }
 
 // requireRouteSuccessorCapabilityFailure finalizes a route-preserving
 // successor without the route capability and renders the public continue
 // envelope for that admission failure.
-func requireRouteSuccessorCapabilityFailure(t *testing.T, testCase outputUpgradeCase) {
+func requireRouteSuccessorCapabilityFailure(t *testing.T, testCase upgradetarget.Case) {
 	t.Helper()
-	environment := installOutputUpgradeProvider(t, testCase.executable())
-	request := outputUpgradeSuccessorRequest(t, testCase)
-	candidate, err := NativeCatalog().SuccessorCandidate(request, task.MetaRecord{Predicate: testCase.source, EnvironmentRecorded: true}, environment)
+	environment := providerinstall.Inert(t, testCase.Executable())
+	request := upgradepreparation.SuccessorRequest(t, testCase)
+	candidate, err := nativecatalog.New().SuccessorCandidate(request, metarecord.MetaRecord{Predicate: testCase.Source, EnvironmentRecorded: true}, environment)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = admission.FinalizeCandidate(candidate, request, outputUpgradeCCRFacts(t, candidate, false))
-	err = admission.WithStage("finalize-provider", err)
-	if !errors.Is(err, ErrProfileUnavailable) || classifyCode(err, 1) != 2 {
-		t.Fatalf("missing route capability error=%v exit=%d, want %v/2", err, classifyCode(err, 1), ErrProfileUnavailable)
+	_, err = admissionprofile.FinalizeCandidate(candidate, request, ccrfacts.Encode(t, candidate, false))
+	err = admissionfailure.WithStage("finalize-provider", err)
+	if !errors.Is(err, providercontract.ErrProfileUnavailable) || exitcode.Classify(err, 1) != 2 {
+		t.Fatalf("missing route capability error=%v exit=%d, want %v/2", err, exitcode.Classify(err, 1), providercontract.ErrProfileUnavailable)
 	}
-	response := newResponse("continue")
+	response := controlresponse.New("continue")
 	response.TaskRecord = "not_created"
 	var output bytes.Buffer
-	if err = writeJSONResponse(&output, "continue", &response, err); err != nil {
+	if err = responsejson.WriteResponse(&output, "continue", &response, err); err != nil {
 		t.Fatal(err)
 	}
-	var public Response
+	var public controlresponse.Envelope
 	if err = json.Unmarshal(output.Bytes(), &public); err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +446,7 @@ func requireRouteSuccessorCapabilityFailure(t *testing.T, testCase outputUpgrade
 		failure.NextAction != "stop_and_report" || failure.ReasonCode != "provider_capability_changed" {
 		t.Fatalf("public failure=%+v", failure)
 	}
-	if want := dispatchFailureMessage("provider_unavailable") + " The installed provider CLI no longer offers a capability that this task's recorded launch requires."; public.Error != want {
+	if want := failureview.Message("provider_unavailable") + " The installed provider CLI no longer offers a capability that this task's recorded launch requires."; public.Error != want {
 		t.Fatalf("public error=%q, want %q", public.Error, want)
 	}
 }

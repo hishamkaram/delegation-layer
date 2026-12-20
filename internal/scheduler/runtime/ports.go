@@ -5,27 +5,18 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/notification"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/projection"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
 )
-
-// ErrRootIdentity is a root-owner fault, unlike uncertainty confined to one
-// task. Continuing against a different root would violate the held lease.
-var ErrRootIdentity = errors.New("scheduler state root identity changed")
-
-// ErrTaskCleanupUnresolved marks a task invocation whose real cleanup owners
-// remain in its error graph. The runtime must stop admission and join workers.
-var ErrTaskCleanupUnresolved = errors.New("scheduler task cleanup unresolved")
-
-var ErrAttemptPersistence = errors.New("scheduler admission diagnostic could not be persisted")
 
 const (
 	// AdmissionLimit bounds unfinished admissions, including retained control work.
 	AdmissionLimit = 4
-	// ClaimWindow permits ordinary timer jitter without accumulating a backlog.
-	ClaimWindow = 5 * time.Second
 	// IdleInterval is a maximum idle wait, not a dispatch latency guarantee.
 	IdleInterval = time.Second
 )
@@ -42,9 +33,9 @@ type DispatchRequest struct {
 // or a permanent fenced-never-started disposition. The complete proof is checked
 // there; the release's reference alone never proves closure.
 type TaskState struct {
-	Observation contract.Observation
-	Release     *contract.Release
-	Attempt     *contract.AttemptFailure
+	Observation scheduleoccurrence.Observation
+	Release     *scheduleoccurrence.Release
+	Attempt     *scheduleoccurrence.AttemptFailure
 }
 
 // Tasks is the loop's consumer-owned execution boundary. Once admitted by the
@@ -95,6 +86,6 @@ type Config struct {
 	NewTaskID         func() (string, error)
 	NewNotificationID func() (string, error)
 	Report            func(Event)
-	Evidence          ResultReader
-	Hooks             HookRunner
+	Evidence          projection.Reader
+	Hooks             notification.HookRunner
 }

@@ -8,7 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	supervisorfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport"
+	fixtureexecutable "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/executable"
+	fixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
 )
 
 func TestSupervisorLookupResolvesPathFromSelectedScope(t *testing.T) {
@@ -40,9 +41,9 @@ func TestSupervisorLookupResolvesPathFromSelectedScope(t *testing.T) {
 
 func writeScopeSupervisorPair(t *testing.T, label string) string {
 	t.Helper()
-	directory := supervisorfixture.CanonicalTempDir(t)
+	directory := fixturepaths.CanonicalTempDir(t)
 	for _, name := range []string{"pueue", "pueued"} {
-		supervisorfixture.WriteExecutable(t, filepath.Join(directory, name), label+" "+name)
+		fixtureexecutable.WriteExecutable(t, filepath.Join(directory, name), label+" "+name)
 	}
 	return directory
 }

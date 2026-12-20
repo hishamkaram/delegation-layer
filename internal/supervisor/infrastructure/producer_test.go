@@ -15,14 +15,22 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/contextread"
+	ownerargs "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/invocation"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/recordpath"
+	startupsettlement "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/settlement"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/startupfixture"
+	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
+	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
 // The host below supplies data fixtures only. Native eligibility belongs to
 // the fixed app host; no native command is executed in these election tests.
 type producerTestHost struct {
-	artifacts Artifacts
+	artifacts infrastartup.Artifacts
 	calls     int
 	prepare   func(context.Context, *taskdir.Store) error
 }
@@ -62,7 +70,7 @@ func producerFixture(t *testing.T) producerDataFixture {
 
 func producerFixtureWithJournal(t *testing.T, j *intentJournal, lease *Lease) producerDataFixture {
 	t.Helper()
-	artifacts := Artifacts{Runner: filepath.Join(j.pin.Root(), "runner")}
+	artifacts := infrastartup.Artifacts{Runner: filepath.Join(j.pin.Root(), "runner")}
 	record := contextForJournal(t, j)
 	record.OS = runtime.GOOS
 	request := EstablishmentRequest{Context: record, Deadline: time.Now().Add(time.Minute)}
@@ -80,7 +88,7 @@ func ownProducerAttempt(t *testing.T, attempt *StartupAttempt) {
 	}
 }
 
-func seedProducerIntent(t *testing.T, f producerDataFixture, sequence uint64, expired bool) StartupIntent {
+func seedProducerIntent(t *testing.T, f producerDataFixture, sequence uint64, expired bool) infrastartup.StartupIntent {
 	t.Helper()
 	intent := journalIntent(t, f.journal, sequence)
 	intent.Inputs.Artifacts = f.host.artifacts
@@ -89,13 +97,13 @@ func seedProducerIntent(t *testing.T, f producerDataFixture, sequence uint64, ex
 		t.Fatal(err)
 	}
 	intent.Inputs.Context = reference
-	intent.Epoch = task.ComputeSHA256([]byte(intent.Epoch + string(rune(sequence))))[:32]
+	intent.Epoch = taskdigest.ComputeSHA256([]byte(intent.Epoch + string(rune(sequence))))[:32]
 	intent.AcceptedAt = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
 	intent.Deadline = time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
 	if expired {
 		intent.Deadline = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
 	}
-	refreshIntentDigest(t, &intent)
+	startupfixture.RefreshIntentDigest(t, &intent)
 	requireJournalPut(t, f.journal, f.lease, intent)
 	return intent
 }
@@ -115,7 +123,7 @@ func TestProducerBusyEquivalentJoinsWithoutPreparation(t *testing.T) {
 	request.Deadline = time.Now().Add(30 * time.Second)
 	attempt, err := producerInvocation(t).EstablishOutside(t.Context(), f.journal.store, request, f.host)
 	ownProducerAttempt(t, attempt)
-	if err != nil || attempt == nil || attempt.Reference() != settlementReference(t, intent) || f.host.calls != 0 || attempt.NativeCompletion() != nil {
+	if err != nil || attempt == nil || attempt.Reference() != startupfixture.SettlementReference(t, intent) || f.host.calls != 0 || attempt.NativeCompletion() != nil {
 		t.Fatalf("busy join: host calls=%d err=%v", f.host.calls, err)
 	}
 	if attempt.intent.Deadline != intent.Deadline {
@@ -130,7 +138,7 @@ func TestProducerFreeFutureIntentJoinsWithoutNewStart(t *testing.T) {
 	starts := 0
 	attempt, err := producerInvocation(t).establishOutside(t.Context(), f.journal.store, f.request, f.host, producerNative{start: func(*exec.Cmd) error { starts++; return errors.New("unexpected Start") }})
 	ownProducerAttempt(t, attempt)
-	if err != nil || attempt == nil || attempt.Reference() != settlementReference(t, intent) || starts != 0 || f.host.calls != 0 {
+	if err != nil || attempt == nil || attempt.Reference() != startupfixture.SettlementReference(t, intent) || starts != 0 || f.host.calls != 0 {
 		t.Fatalf("future join: starts=%d prepare=%d err=%v", starts, f.host.calls, err)
 	}
 	lease, acquired, err := f.journal.tryAcquire(t.Context())
@@ -160,8 +168,8 @@ func TestProducerBirthUsesCheckedRawScopeNotSelectedConfiguration(t *testing.T) 
 		if len(command.ExtraFiles) != 1 || command.SysProcAttr == nil {
 			t.Error("birth lost fixed FD3 or independent native session")
 		}
-		invocation, handled, parseErr := parseOwnerInvocation(command.Args[1:])
-		if parseErr != nil || !handled || invocation.root != f.journal.pin.Root() {
+		invocation, handled, parseErr := ownerargs.Parse(command.Args[1:])
+		if parseErr != nil || !handled || invocation.Root != f.journal.pin.Root() {
 			t.Error("birth changed fixed owner argv")
 		}
 		return refused
@@ -174,7 +182,7 @@ func TestProducerBirthUsesCheckedRawScopeNotSelectedConfiguration(t *testing.T) 
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	contextRecord, readErr := readLaunchContext(t.Context(), attempt.reader, stored.Inputs.Context)
+	contextRecord, readErr := contextread.Passive(t.Context(), attempt.reader, stored.Inputs.Context)
 	if readErr != nil || !slices.Equal(contextRecord.ControlEnvironment, original.ControlEnvironment) {
 		t.Fatalf("accepted selected context changed: %v", readErr)
 	}
@@ -206,8 +214,8 @@ func TestProducerExpiredUnassumedSettlesBeforeNewAcceptance(t *testing.T) {
 	if !errors.Is(err, refusal) || attempt == nil || attempt.Reference().Sequence != 2 {
 		t.Fatalf("expired successor: %v", err)
 	}
-	record, readErr := f.journal.readSettlement(t.Context(), settlementReference(t, old))
-	if readErr != nil || record.Reason != settlementUnassumedExpired {
+	record, readErr := f.journal.readSettlement(t.Context(), startupfixture.SettlementReference(t, old))
+	if readErr != nil || record.Reason != startupsettlement.UnassumedExpired {
 		t.Fatalf("prior attempt not canonically settled: %v", readErr)
 	}
 }
@@ -237,12 +245,12 @@ func TestProducerMismatchAndCancellationRefuseWithoutPreparation(t *testing.T) {
 }
 
 func TestProducerObservedChildUsesNativeIdentitySemantics(t *testing.T) {
-	attempt := &StartupAttempt{child: &producerChild{pid: 7, identity: ProcessIdentity{PID: 7, StartToken: "darwin-v2:10:20:77"}}}
-	if err := attempt.matchObservedChild(StartupAssumption{Process: ProcessIdentity{PID: 7, StartToken: "darwin-v2:11:21:77"}}); err != nil {
+	attempt := &StartupAttempt{child: &producerChild{pid: 7, identity: infrastartup.ProcessIdentity{PID: 7, StartToken: "darwin-v2:10:20:77"}}}
+	if err := attempt.matchObservedChild(infrastartup.StartupAssumption{Process: infrastartup.ProcessIdentity{PID: 7, StartToken: "darwin-v2:11:21:77"}}); err != nil {
 		t.Fatalf("same native uniqueid after exec refused: %v", err)
 	}
-	for _, identity := range []ProcessIdentity{{PID: 8, StartToken: "darwin-v2:11:21:77"}, {PID: 7, StartToken: "darwin-v2:10:20:78"}, {PID: 7, StartToken: "darwin-v2:10:20:bad"}} {
-		if err := attempt.matchObservedChild(StartupAssumption{Process: identity}); err == nil {
+	for _, identity := range []infrastartup.ProcessIdentity{{PID: 8, StartToken: "darwin-v2:11:21:77"}, {PID: 7, StartToken: "darwin-v2:10:20:78"}, {PID: 7, StartToken: "darwin-v2:10:20:bad"}} {
+		if err := attempt.matchObservedChild(infrastartup.StartupAssumption{Process: identity}); err == nil {
 			t.Fatal("different or malformed incarnation accepted")
 		}
 	}
@@ -254,7 +262,7 @@ func TestProducerBusyTerminalAttemptRefusesJoin(t *testing.T) {
 			f := producerFixture(t)
 			intent := seedProducerIntent(t, f, 1, true)
 			if settled {
-				if _, _, err := f.journal.settleStartup(t.Context(), f.lease, settlementReference(t, intent)); err != nil {
+				if _, _, err := f.journal.settleStartup(t.Context(), f.lease, startupfixture.SettlementReference(t, intent)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -288,7 +296,7 @@ func TestProducerBusyCorruptSettlementPreservesFault(t *testing.T) {
 	f := producerFixture(t)
 	seedProducerIntent(t, f, 1, false)
 	if err := f.journal.control.WithLock(t.Context(), func(tx *taskdir.ControlTransaction) error {
-		_, putErr := tx.Put(settlementName(1), startupSettlement{Protocol: RecordProtocolVersion})
+		_, putErr := tx.Put(recordpath.SettlementName(1), startupsettlement.Record{Protocol: infraprotocol.RecordProtocolVersion})
 		return putErr
 	}); err != nil {
 		t.Fatal(err)
@@ -348,34 +356,4 @@ func producerBudgetTree(t *testing.T, root string) map[string]producerBudgetPath
 		t.Fatal(err)
 	}
 	return result
-}
-
-func TestProducerDeadlineValidity(t *testing.T) {
-	now := time.Date(2026, time.November, 4, 12, 0, 0, 0, time.UTC)
-	for _, offset := range []time.Duration{time.Nanosecond, 85 * time.Second, 24 * time.Hour} {
-		if err := validateProducerDeadline(now.Add(offset), now); err != nil {
-			t.Fatalf("valid finite deadline refused: %v", err)
-		}
-	}
-	for _, deadline := range []time.Time{now, now.Add(-time.Nanosecond)} {
-		if err := validateProducerDeadline(deadline, now); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("elapsed deadline accepted: %v", err)
-		}
-	}
-	if err := validateProducerDeadline(time.Time{}, now); !errors.Is(err, ErrIdentity) {
-		t.Fatalf("zero deadline accepted: %v", err)
-	}
-	if err := validateProducerDeadline(time.Date(10000, time.January, 1, 0, 0, 0, 0, time.UTC), now); !errors.Is(err, ErrIdentity) {
-		t.Fatalf("non-canonical deadline accepted: %v", err)
-	}
-}
-
-func TestProducerDeadlineAcceptsCanonicalMigrationControlBudget(t *testing.T) {
-	now := time.Date(2026, time.November, 5, 12, 0, 0, 0, time.UTC)
-	// PrivateControlTimeout covers 17 phases. A supported 17-second
-	// observation timeout therefore gives the caller a 289-second deadline.
-	deadline := now.Add(289 * time.Second)
-	if err := validateProducerDeadline(deadline, now); err != nil {
-		t.Fatalf("canonical control deadline rejected by the startup owner: %v", err)
-	}
 }

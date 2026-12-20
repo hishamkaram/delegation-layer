@@ -10,15 +10,64 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/instancefile"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/originfixture"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/recordpath"
+	startupsettlement "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/settlement"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/startupfixture"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/startupread"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/transactionread"
+	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
+	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
 )
+
+// journalRecords runs use inside one journal record transaction, the only
+// place production readers of the canonical journal exist.
+func journalRecords(t testing.TB, j *intentJournal, use func(*taskdir.ControlTransaction, transactionread.Reader)) {
+	t.Helper()
+	err := j.withRecords(t.Context(), func(tx *taskdir.ControlTransaction, reader transactionread.Reader) error {
+		use(tx, reader)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("journal record transaction: %v", err)
+	}
+}
+
+func (j *intentJournal) readIntent(ctx context.Context, sequence uint64) (intent infrastartup.StartupIntent, resultErr error) {
+	resultErr = j.withHistoricalRecords(ctx, func(_ *taskdir.ControlTransaction, reader startupread.OwnerReader, pin taskdir.RootPin) error {
+		var err error
+		intent, err = startupread.ReadPinnedIntent(ctx, reader, pin, sequence)
+		return err
+	})
+	return intent, resultErr
+}
+
+func (j *intentJournal) readSettlement(ctx context.Context, reference infrastartup.StartupReference) (startupsettlement.Record, error) {
+	_, record, err := j.readSettlementEvidence(ctx, reference)
+	if err != nil {
+		return startupsettlement.Record{}, err
+	}
+	if record == nil {
+		return startupsettlement.Record{}, os.ErrNotExist
+	}
+	return *record, nil
+}
+
+func (j *intentJournal) reobserveSettlement(ctx context.Context, reference infrastartup.StartupReference, boot string) error {
+	return j.withHistoricalRecords(ctx, func(tx *taskdir.ControlTransaction, reader startupread.OwnerReader, pin taskdir.RootPin) error {
+		return startupsettlement.ReobserveSettlement(ctx, transactionread.Borrow(tx), reader, pin, reference, boot)
+	})
+}
 
 func journalStore(t *testing.T) *taskdir.Store {
 	t.Helper()
-	store, err := taskdir.InitStore(filepath.Join(testOrigin(t).Root(), "state"))
+	store, err := taskdir.InitStore(filepath.Join(originfixture.TestOrigin(t).Root(), "state"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,9 +107,9 @@ func journalFixtureWithStore(t *testing.T, store *taskdir.Store) (*intentJournal
 	return journal, lease
 }
 
-func journalIntent(t *testing.T, journal *intentJournal, sequence uint64) StartupIntent {
+func journalIntent(t *testing.T, journal *intentJournal, sequence uint64) infrastartup.StartupIntent {
 	t.Helper()
-	intent := startupIntentFixture(t)
+	intent := startupfixture.StartupIntentFixture(t)
 	intent.Sequence = sequence
 	record := contextForJournal(t, journal)
 	reference, _, err := journal.stageContext(t.Context(), record)
@@ -71,23 +120,11 @@ func journalIntent(t *testing.T, journal *intentJournal, sequence uint64) Startu
 	intent.Inputs.BootID = journal.bootID
 	intent.Inputs.Root, intent.Inputs.RootID = journal.pin.Root(), journal.pin.RootID()
 	intent.Inputs.RootDevice, intent.Inputs.RootInode = journal.pin.Device(), journal.pin.Inode()
-	refreshIntentDigest(t, &intent)
+	startupfixture.RefreshIntentDigest(t, &intent)
 	return intent
 }
 
-func refreshIntentDigest(t *testing.T, intent *StartupIntent) {
-	t.Helper()
-	digest, err := intent.Inputs.Digest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	intent.InputsSHA256 = digest
-	if err := intent.Validate(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func requireJournalPut(t *testing.T, journal *intentJournal, lease *Lease, intent StartupIntent) {
+func requireJournalPut(t *testing.T, journal *intentJournal, lease *Lease, intent infrastartup.StartupIntent) {
 	t.Helper()
 	created, err := journal.putIntent(t.Context(), lease, intent)
 	if err != nil || !created {
@@ -112,7 +149,7 @@ func TestIntentJournalCanonicalPublication(t *testing.T) {
 	if err != nil || saved != intent {
 		t.Fatalf("canonical winner changed: %v", err)
 	}
-	path := filepath.Join(journal.pin.Root(), "infrastructure", intentName(1))
+	path := filepath.Join(journal.pin.Root(), "infrastructure", recordpath.IntentName(1))
 	if err = os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +172,7 @@ func TestIntentJournalRejectsWrongIdentity(t *testing.T) {
 		t.Fatalf("refused intent was written: %v", err)
 	}
 	other, otherLease := journalFixture(t)
-	if created, err := journal.putIntent(t.Context(), otherLease, journalIntent(t, journal, 1)); created || !errors.Is(err, ErrIdentity) {
+	if created, err := journal.putIntent(t.Context(), otherLease, journalIntent(t, journal, 1)); created || !errors.Is(err, infraorigin.ErrIdentity) {
 		t.Fatalf("foreign lease accepted: %v", err)
 	}
 	if _, acquired, err := journal.tryAcquire(t.Context()); err != nil || acquired {
@@ -183,22 +220,24 @@ func TestIntentJournalMissingRequestVersusListedRecord(t *testing.T) {
 		t.Fatalf("requested missing record: %v", err)
 	}
 	requireJournalPut(t, journal, lease, journalIntent(t, journal, 1))
-	reader := vanishingIntentReader{controlIntentReader{journal.control}, filepath.Join(journal.pin.Root(), "infrastructure", intentName(1))}
-	if _, found, err := latestPinnedIntent(t.Context(), reader, journal.pin); found || !errors.Is(err, task.ErrEvidenceFault) || !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("listed record disappearance: found=%v err=%v", found, err)
-	}
+	journalRecords(t, journal, func(_ *taskdir.ControlTransaction, real transactionread.Reader) {
+		reader := vanishingIntentReader{real, filepath.Join(journal.pin.Root(), "infrastructure", recordpath.IntentName(1))}
+		if _, found, err := startupread.LatestPinnedIntent(t.Context(), reader, journal.pin); found || !errors.Is(err, task.ErrEvidenceFault) || !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("listed record disappearance: found=%v err=%v", found, err)
+		}
+	})
 }
 
 type vanishingIntentReader struct {
-	controlIntentReader
+	startupread.IntentReader
 	path string
 }
 
-func (r vanishingIntentReader) read(ctx context.Context, name string) (StartupIntent, error) {
+func (r vanishingIntentReader) ReadIntent(ctx context.Context, name string) (infrastartup.StartupIntent, error) {
 	if err := os.Remove(r.path); err != nil {
-		return StartupIntent{}, err
+		return infrastartup.StartupIntent{}, err
 	}
-	return r.controlIntentReader.read(ctx, name)
+	return r.IntentReader.ReadIntent(ctx, name)
 }
 
 func TestIntentJournalPassiveAbsenceAndRead(t *testing.T) {
@@ -213,7 +252,7 @@ func TestIntentJournalPassiveAbsenceAndRead(t *testing.T) {
 		}
 	})
 	var found bool
-	if _, found, err = readLatestIntent(t.Context(), reader); err != nil || found {
+	if _, found, err = startupread.LatestIntent(t.Context(), reader); err != nil || found {
 		t.Fatalf("passive absence: found=%v err=%v", found, err)
 	}
 	if _, err = os.Lstat(filepath.Join(store.Root, "infrastructure")); !errors.Is(err, os.ErrNotExist) {
@@ -239,7 +278,7 @@ func TestIntentJournalPassiveAbsenceAndRead(t *testing.T) {
 	})
 	intent := journalIntent(t, journal, 1)
 	requireJournalPut(t, journal, lease, intent)
-	latest, found, err := readLatestIntent(t.Context(), reader)
+	latest, found, err := startupread.LatestIntent(t.Context(), reader)
 	if err != nil || !found || latest != intent {
 		t.Fatalf("passive canonical intent: found=%v err=%v", found, err)
 	}
@@ -277,13 +316,13 @@ func TestIntentJournalRejectsReplacedRoot(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(journal.pin.Root(), "root.json"), metadata, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = journal.tryAcquire(t.Context()); !errors.Is(err, task.ErrIdentityMismatch) {
+	if _, _, err = journal.tryAcquire(t.Context()); !errors.Is(err, taskfault.ErrIdentityMismatch) {
 		t.Fatalf("replacement election: %v", err)
 	}
 	if created, putErr := journal.putIntent(t.Context(), lease, intent); created || putErr == nil {
 		t.Fatalf("replacement write: created=%v err=%v", created, putErr)
 	}
-	if _, err = os.Lstat(filepath.Join(journal.pin.Root(), instanceLeaseName)); !errors.Is(err, os.ErrNotExist) {
+	if _, err = os.Lstat(filepath.Join(journal.pin.Root(), instancefile.Name)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("election mutated clone: %v", err)
 	}
 }
@@ -317,22 +356,22 @@ func checkIntentWrongIdentity(t *testing.T, journal *intentJournal, lease *Lease
 	intent := journalIntent(t, journal, 1)
 	switch field {
 	case "root":
-		intent.Inputs.Root = testOrigin(t).Root()
+		intent.Inputs.Root = originfixture.TestOrigin(t).Root()
 	case "root-id":
-		intent.Inputs.RootID = originTestRootID
+		intent.Inputs.RootID = originfixture.OriginTestRootID
 	case "device":
 		intent.Inputs.RootDevice++
 	case "inode":
 		intent.Inputs.RootInode++
 	}
-	refreshIntentDigest(t, &intent)
-	if created, err := journal.putIntent(t.Context(), lease, intent); created || !errors.Is(err, ErrIdentity) {
+	startupfixture.RefreshIntentDigest(t, &intent)
+	if created, err := journal.putIntent(t.Context(), lease, intent); created || !errors.Is(err, infraorigin.ErrIdentity) {
 		t.Fatalf("wrong %s accepted: created=%v err=%v", field, created, err)
 	}
 }
 
 type replaceRootAtJournalOpen struct {
-	taskdir.BaseFaultInjector
+	faultfixture.BaseFaultInjector
 	root string
 }
 
@@ -363,7 +402,7 @@ func TestIntentJournalOpeningRechecksRoot(t *testing.T) {
 		}
 		t.Error("opening returned a journal after root replacement")
 	}
-	if !errors.Is(err, task.ErrIdentityMismatch) {
+	if !errors.Is(err, taskfault.ErrIdentityMismatch) {
 		t.Fatalf("post-open replacement: %v", err)
 	}
 }
@@ -373,7 +412,7 @@ func TestIntentJournalReadRejectsMismatchedSequence(t *testing.T) {
 	intent := journalIntent(t, journal, 2)
 	putHistoricalFixture(t, journal, intent)
 	directory := filepath.Join(journal.pin.Root(), "infrastructure")
-	if err := os.Rename(filepath.Join(directory, intentName(2)), filepath.Join(directory, intentName(1))); err != nil {
+	if err := os.Rename(filepath.Join(directory, recordpath.IntentName(2)), filepath.Join(directory, recordpath.IntentName(1))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := journal.readIntent(t.Context(), 1); !errors.Is(err, task.ErrEvidenceFault) {
@@ -382,7 +421,7 @@ func TestIntentJournalReadRejectsMismatchedSequence(t *testing.T) {
 }
 
 type blockIntentStage struct {
-	taskdir.BaseFaultInjector
+	faultfixture.BaseFaultInjector
 	entered chan struct{}
 	release chan struct{}
 }
@@ -428,26 +467,10 @@ func TestIntentJournalCloseJoinsGuardedPublication(t *testing.T) {
 	}
 }
 
-func otherStableBoot(t *testing.T, current string) string {
-	t.Helper()
-	for _, candidate := range []string{
-		"linux:11111111-2222-3333-4444-555555555555",
-		"linux:22222222-3333-4444-5555-666666666666",
-		"darwin:boot-session:11111111-2222-3333-4444-555555555555",
-		"darwin:boot-session:22222222-3333-4444-5555-666666666666",
-	} {
-		if lifetime.CompareBootIDs(candidate, current) == lifetime.BootDifferent {
-			return candidate
-		}
-	}
-	t.Fatal("current native boot has no comparable stable fixture")
-	return ""
-}
-
-func putHistoricalFixture(t *testing.T, journal *intentJournal, intent StartupIntent) string {
+func putHistoricalFixture(t *testing.T, journal *intentJournal, intent infrastartup.StartupIntent) string {
 	t.Helper()
 	err := journal.control.WithLock(t.Context(), func(tx *taskdir.ControlTransaction) error {
-		created, err := tx.Put(intentName(intent.Sequence), intent)
+		created, err := tx.Put(recordpath.IntentName(intent.Sequence), intent)
 		if err == nil && !created {
 			return errors.New("historical fixture was not created")
 		}
@@ -456,7 +479,7 @@ func putHistoricalFixture(t *testing.T, journal *intentJournal, intent StartupIn
 	if err != nil {
 		t.Fatal(err)
 	}
-	return filepath.Join(journal.pin.Root(), "infrastructure", intentName(intent.Sequence))
+	return filepath.Join(journal.pin.Root(), "infrastructure", recordpath.IntentName(intent.Sequence))
 }
 
 func journalEntryNames(t *testing.T, root string) []string {
@@ -475,10 +498,10 @@ func journalEntryNames(t *testing.T, root string) []string {
 func TestIntentJournalReadsHistoricalBootWithoutRebinding(t *testing.T) {
 	journal, lease := journalFixture(t)
 	historical := journalIntent(t, journal, 1)
-	historical.Inputs.BootID = otherStableBoot(t, journal.bootID)
+	historical.Inputs.BootID = startupfixture.OtherStableBoot(t, journal.bootID)
 	historical.Inputs.RootDevice++
 	historical.Inputs.RootInode++
-	refreshIntentDigest(t, &historical)
+	startupfixture.RefreshIntentDigest(t, &historical)
 	path := putHistoricalFixture(t, journal, historical)
 	before, err := os.ReadFile(path)
 	if err != nil {
@@ -486,7 +509,7 @@ func TestIntentJournalReadsHistoricalBootWithoutRebinding(t *testing.T) {
 	}
 	names := journalEntryNames(t, journal.pin.Root())
 	requireHistoricalIntentReads(t, journal, historical)
-	if created, putErr := journal.putIntent(t.Context(), lease, historical); created || !errors.Is(putErr, ErrIdentity) {
+	if created, putErr := journal.putIntent(t.Context(), lease, historical); created || !errors.Is(putErr, infraorigin.ErrIdentity) {
 		t.Fatalf("historical intent reused as current: %v %v", created, putErr)
 	}
 	after, err := os.ReadFile(path)
@@ -501,9 +524,9 @@ func TestIntentJournalReadsHistoricalBootWithoutRebinding(t *testing.T) {
 func TestIntentJournalRefusesOldBootBeforeNewPublication(t *testing.T) {
 	journal, lease := journalFixture(t)
 	intent := journalIntent(t, journal, 1)
-	intent.Inputs.BootID = otherStableBoot(t, journal.bootID)
-	refreshIntentDigest(t, &intent)
-	if created, err := journal.putIntent(t.Context(), lease, intent); created || !errors.Is(err, ErrIdentity) {
+	intent.Inputs.BootID = startupfixture.OtherStableBoot(t, journal.bootID)
+	startupfixture.RefreshIntentDigest(t, &intent)
+	if created, err := journal.putIntent(t.Context(), lease, intent); created || !errors.Is(err, infraorigin.ErrIdentity) {
 		t.Fatalf("old boot publication: %v %v", created, err)
 	}
 	if _, err := journal.readIntent(t.Context(), 1); !errors.Is(err, os.ErrNotExist) {
@@ -516,7 +539,7 @@ func TestIntentJournalRejectsUnknownBootHistory(t *testing.T) {
 	intent := journalIntent(t, journal, 1)
 	intent.Inputs.BootID = "unknown"
 	putHistoricalFixture(t, journal, intent)
-	if _, err := journal.readIntent(t.Context(), 1); !errors.Is(err, ErrIdentity) {
+	if _, err := journal.readIntent(t.Context(), 1); !errors.Is(err, infraorigin.ErrIdentity) {
 		t.Fatalf("unknown boot history accepted: %v", err)
 	}
 	reader, err := taskdir.OpenReadOnlyStoreContext(t.Context(), journal.pin.Root(), predicate.Default())
@@ -528,12 +551,12 @@ func TestIntentJournalRejectsUnknownBootHistory(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	if _, _, err = readLatestIntent(t.Context(), reader); !errors.Is(err, ErrIdentity) {
+	if _, _, err = startupread.LatestIntent(t.Context(), reader); !errors.Is(err, infraorigin.ErrIdentity) {
 		t.Fatalf("passive unknown boot accepted: %v", err)
 	}
 }
 
-func requireHistoricalIntentReads(t *testing.T, journal *intentJournal, historical StartupIntent) {
+func requireHistoricalIntentReads(t *testing.T, journal *intentJournal, historical infrastartup.StartupIntent) {
 	t.Helper()
 	reader, err := taskdir.OpenReadOnlyStoreContext(t.Context(), journal.pin.Root(), predicate.Default())
 	if err != nil {
@@ -552,13 +575,13 @@ func requireHistoricalIntentReads(t *testing.T, journal *intentJournal, historic
 	if err != nil || !found || latest != historical {
 		t.Fatalf("historical latest read: %v %v", found, err)
 	}
-	latest, found, err = readLatestIntent(t.Context(), reader)
+	latest, found, err = startupread.LatestIntent(t.Context(), reader)
 	if err != nil || !found || latest != historical {
 		t.Fatalf("passive historical read: %v %v", found, err)
 	}
 }
 
-func appendIntentFixture(t *testing.T, journal *intentJournal, sequence uint64) StartupIntent {
+func appendIntentFixture(t *testing.T, journal *intentJournal, sequence uint64) infrastartup.StartupIntent {
 	t.Helper()
 	intent := journalIntent(t, journal, sequence)
 	intent.Epoch = fmt.Sprintf("%032x", sequence)
@@ -567,12 +590,12 @@ func appendIntentFixture(t *testing.T, journal *intentJournal, sequence uint64) 
 
 func TestIntentJournalAppendsAndReplaysWithoutReplacing(t *testing.T) {
 	journal, lease := journalFixture(t)
-	if created, err := journal.putIntent(t.Context(), lease, appendIntentFixture(t, journal, 2)); created || !errors.Is(err, ErrIdentity) {
+	if created, err := journal.putIntent(t.Context(), lease, appendIntentFixture(t, journal, 2)); created || !errors.Is(err, infraorigin.ErrIdentity) {
 		t.Fatalf("initial gap accepted: %v %v", created, err)
 	}
 	first := appendIntentFixture(t, journal, 1)
 	requireJournalPut(t, journal, lease, first)
-	if created, err := journal.putIntent(t.Context(), lease, appendIntentFixture(t, journal, 3)); created || !errors.Is(err, ErrIdentity) {
+	if created, err := journal.putIntent(t.Context(), lease, appendIntentFixture(t, journal, 3)); created || !errors.Is(err, infraorigin.ErrIdentity) {
 		t.Fatalf("later gap accepted: %v %v", created, err)
 	}
 	requireJournalPut(t, journal, lease, appendIntentFixture(t, journal, 2))
@@ -594,7 +617,7 @@ func TestIntentJournalRefusesDescendingAndReusedEpoch(t *testing.T) {
 	t.Run("descending", func(t *testing.T) {
 		journal, lease := journalFixture(t)
 		putHistoricalFixture(t, journal, appendIntentFixture(t, journal, 2))
-		if created, err := journal.putIntent(t.Context(), lease, appendIntentFixture(t, journal, 1)); created || !errors.Is(err, ErrIdentity) {
+		if created, err := journal.putIntent(t.Context(), lease, appendIntentFixture(t, journal, 1)); created || !errors.Is(err, infraorigin.ErrIdentity) {
 			t.Fatalf("descending invisible intent accepted: %v %v", created, err)
 		}
 	})
@@ -604,7 +627,7 @@ func TestIntentJournalRefusesDescendingAndReusedEpoch(t *testing.T) {
 		requireJournalPut(t, journal, lease, first)
 		next := appendIntentFixture(t, journal, 2)
 		next.Epoch = first.Epoch
-		if created, err := journal.putIntent(t.Context(), lease, next); created || !errors.Is(err, ErrIdentity) {
+		if created, err := journal.putIntent(t.Context(), lease, next); created || !errors.Is(err, infraorigin.ErrIdentity) {
 			t.Fatalf("epoch reuse accepted: %v %v", created, err)
 		}
 	})
@@ -617,7 +640,7 @@ func TestIntentJournalSequenceExhaustionRetainsHistory(t *testing.T) {
 	if created, err := journal.putIntent(t.Context(), lease, last); created || err != nil {
 		t.Fatalf("max-sequence exact replay: %v %v", created, err)
 	}
-	if created, err := journal.putIntent(t.Context(), lease, appendIntentFixture(t, journal, 1)); created || !errors.Is(err, ErrIdentity) {
+	if created, err := journal.putIntent(t.Context(), lease, appendIntentFixture(t, journal, 1)); created || !errors.Is(err, infraorigin.ErrIdentity) {
 		t.Fatalf("exhausted sequence wrapped: %v %v", created, err)
 	}
 	latest, found, err := journal.latestIntent(t.Context())
@@ -632,7 +655,7 @@ func (j *intentJournal) tryAcquire(ctx context.Context) (lease *Lease, acquired 
 			return err
 		}
 		var err error
-		lease, acquired, err = TryAcquireLease(ctx, filepath.Join(j.pin.Root(), instanceLeaseName))
+		lease, acquired, err = TryAcquireLease(ctx, filepath.Join(j.pin.Root(), instancefile.Name))
 		if err != nil {
 			return err
 		}

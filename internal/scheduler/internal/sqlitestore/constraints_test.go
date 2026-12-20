@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"strings"
 	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/schema"
 )
 
 const (
@@ -14,9 +16,9 @@ const (
 // schemaSQL returns the exact production text of one schema object.
 func schemaSQL(t *testing.T, name string) string {
 	t.Helper()
-	for _, object := range schemaObjects() {
-		if object.name == name {
-			return object.sql
+	for _, object := range schema.Current() {
+		if object.Name == name {
+			return object.SQL
 		}
 	}
 	t.Fatalf("no schema object %q", name)

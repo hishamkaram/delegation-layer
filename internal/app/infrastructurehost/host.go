@@ -3,8 +3,13 @@ package infrastructurehost
 import (
 	"context"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/hostoptions"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/preparationfailure"
+	infraobservation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/observation"
+	infrapreparation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/preparation"
+
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
-	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
@@ -17,23 +22,21 @@ type StoreAccess interface {
 
 // Migration reuses the public migration policy before closing its transition.
 type Migration interface {
-	MigrateOwn(context.Context, *taskdir.Store, installation.ExecutableLookup, pueue.Options, *infrastructure.PreparationObservation) (infrastructure.ManualMigrationReport, error)
+	MigrateOwn(context.Context, *taskdir.Store, installation.ExecutableLookup, pueue.Options, *infraobservation.PreparationObservation) (infrapreparation.ManualMigrationReport, error)
 }
 
 // Host supplies fixed native composition; protocol records retain authority.
 type Host struct {
-	callbacks Callbacks
+	callbacks hostoptions.Callbacks
 	stores    StoreAccess
 	migration Migration
 }
 
-func NewHost(callbacks Callbacks, stores StoreAccess, migration Migration) Host {
+func NewHost(callbacks hostoptions.Callbacks, stores StoreAccess, migration Migration) Host {
 	return Host{callbacks: callbacks, stores: stores, migration: migration}
 }
 
-func NewRouting(invocation *Invocation, defaultRunner string) Routing {
-	return Routing{invocation: invocation, defaultRunner: defaultRunner}
+// ClassifyPreparation binds the resident protocol to the application's failure codec.
+func (Host) ClassifyPreparation(err error) infrapreparation.PreparationFailure {
+	return preparationfailure.Classify(err)
 }
-
-func (i *Invocation) Origin() (infrastructure.Origin, bool) { return i.source.Origin() }
-func (i *Invocation) Err() error                            { return i.err }

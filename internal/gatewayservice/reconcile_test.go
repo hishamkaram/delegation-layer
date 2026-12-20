@@ -9,17 +9,22 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/managerstate"
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/servicefault"
+
+	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
 )
 
 func TestServiceLinuxReloadRecoveryAfterFailedOwnedUnlink(t *testing.T) {
-	f := newServiceFixture(t, Linux)
+	f := newServiceFixture(t, servicedef.Linux)
 	if _, err := f.manager.Install(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	f.runner.failed = true
 	f.runner.faultOperation = "daemon-reload"
 	f.runner.faultResult = Result{ExitCode: 1}
-	if _, err := f.manager.Uninstall(f.ctx); !errors.Is(err, ErrManager) {
+	if _, err := f.manager.Uninstall(f.ctx); !errors.Is(err, servicefault.ErrManager) {
 		t.Fatalf("original reload failure was lost: %v", err)
 	}
 	if _, err := os.Lstat(f.manager.unitPath()); !errors.Is(err, os.ErrNotExist) {
@@ -44,7 +49,7 @@ func TestServiceLinuxReloadRecoveryAfterFailedOwnedUnlink(t *testing.T) {
 
 func cachedMissingService(t *testing.T) *serviceFixture {
 	t.Helper()
-	f := newServiceFixture(t, Linux)
+	f := newServiceFixture(t, servicedef.Linux)
 	if _, err := f.manager.Install(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +112,7 @@ func testCrashCacheMutation(t *testing.T, action string) {
 		}
 		return nil
 	}
-	var status Status
+	var status managerstate.Status
 	var err error
 	switch action {
 	case "stop":
@@ -128,7 +133,7 @@ func testCrashCacheMutation(t *testing.T, action string) {
 		}
 		assertPublishedSingleLink(t, f.manager)
 	} else {
-		if status.Installed || status.State != StateAbsent {
+		if status.Installed || status.State != managerstate.StateAbsent {
 			t.Fatalf("failed history was not an absent definition: %+v", status)
 		}
 		assertRecoveryCalls(t, f.runner, before, 1)
@@ -139,8 +144,8 @@ func testCrashCacheMutation(t *testing.T, action string) {
 func TestServiceLinuxStatusAndMissingStartNeverReconcileCache(t *testing.T) {
 	f := cachedMissingService(t)
 	before := len(f.runner.calls)
-	for _, action := range []func(context.Context) (Status, error){f.manager.Status, f.manager.Start} {
-		if _, err := action(f.ctx); !errors.Is(err, ErrManagerCacheStale) {
+	for _, action := range []func(context.Context) (managerstate.Status, error){f.manager.Status, f.manager.Start} {
+		if _, err := action(f.ctx); !errors.Is(err, servicefault.ErrManagerCacheStale) {
 			t.Fatalf("unowned cached definition was accepted: %v", err)
 		}
 	}
@@ -206,7 +211,7 @@ func TestServiceLinuxCacheReloadFailureTimeoutAndStillLoadedFailClosed(t *testin
 			case "failure":
 				f.runner.faultOperation = "daemon-reload"
 				f.runner.faultResult = Result{ExitCode: 1}
-				expected = ErrManager
+				expected = servicefault.ErrManager
 			case "timeout":
 				f.runner.blockOperation = "daemon-reload"
 				var cancel context.CancelFunc
@@ -215,7 +220,7 @@ func TestServiceLinuxCacheReloadFailureTimeoutAndStillLoadedFailClosed(t *testin
 				expected = context.DeadlineExceeded
 			case "still-loaded":
 				f.runner.holdReload = true
-				expected = ErrManagerCacheStale
+				expected = servicefault.ErrManagerCacheStale
 			default:
 				t.Fatal("unknown fixture condition")
 			}
@@ -237,10 +242,10 @@ func TestServiceLinuxCacheReloadReappearingDefinitionIsNeverAdopted(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			f := cachedMissingService(t)
 			contents := []byte("foreign concurrent definition\n")
-			expected := ErrForeignService
+			expected := servicedef.ErrForeignService
 			if valid {
 				contents = slices.Clone(f.manager.rendered)
-				expected = ErrServiceChanged
+				expected = servicefault.ErrServiceChanged
 			}
 			f.runner.afterReload = func() error { return os.WriteFile(f.manager.unitPath(), contents, 0o600) }
 			before := len(f.runner.calls)
@@ -289,9 +294,9 @@ func testLateCacheDefinition(t *testing.T, phase string, valid bool) {
 	t.Helper()
 	f := cachedMissingService(t)
 	contents := []byte("foreign late replacement\n")
-	expected := ErrForeignService
+	expected := servicedef.ErrForeignService
 	if valid {
-		contents, expected = slices.Clone(f.manager.rendered), ErrServiceChanged
+		contents, expected = slices.Clone(f.manager.rendered), servicefault.ErrServiceChanged
 	}
 	show := 0
 	trigger := 2
@@ -333,7 +338,7 @@ func TestServiceLinuxCacheRecoveryStillRequiresRuntimeAndDurableAbsence(t *testi
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, 2*time.Second)
 				defer cancel()
-				expected = ErrPending
+				expected = servicefault.ErrPending
 			} else {
 				fault := &serviceBarrierFault{path: f.manager.config.Directory, err: expected}
 				f.manager.directoryBarrier = fault.barrier
@@ -365,7 +370,7 @@ func TestServiceLinuxCacheRecoveryRefusesLinkedExistingDefinitions(t *testing.T)
 				t.Fatal(err)
 			}
 			before := len(f.runner.calls)
-			if _, err = f.manager.Uninstall(f.ctx); !errors.Is(err, ErrForeignService) {
+			if _, err = f.manager.Uninstall(f.ctx); !errors.Is(err, servicedef.ErrForeignService) {
 				t.Fatalf("linked existing definition admitted cache recovery: %v", err)
 			}
 			assertRecoveryCalls(t, f.runner, before, 0)

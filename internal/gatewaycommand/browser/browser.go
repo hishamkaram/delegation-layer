@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/gatewayservice"
+	gatewayrunner "github.com/hishamkaram/delegation-layer/internal/gatewayservice/runner"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
 )
 
@@ -34,7 +34,7 @@ func Open(ctx context.Context, owner string, environment []string, uri string) e
 	if err != nil {
 		return err
 	}
-	runner, err := gatewayservice.NewNativeRunner(owner, environment)
+	runner, err := gatewayrunner.NewNativeRunner(owner, environment)
 	if err != nil {
 		return err
 	}

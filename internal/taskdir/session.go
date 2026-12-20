@@ -12,10 +12,21 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	"github.com/hishamkaram/delegation-layer/internal/task/lockcontention"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	"github.com/hishamkaram/delegation-layer/internal/task/sessionclaim"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/persisttime"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordfault"
 )
 
 func (td *TaskDir) sessionDirectory(provider, conversation string) string {
-	return filepath.Join(td.store.Root, "sessions", task.ComputeSHA256([]byte(provider+":"+conversation)))
+	return filepath.Join(td.store.Root, "sessions", taskdigest.ComputeSHA256([]byte(provider+":"+conversation)))
 }
 
 func (td *TaskDir) withSession(provider, conversation string, fn func(string) error) (resultErr error) {
@@ -23,7 +34,7 @@ func (td *TaskDir) withSession(provider, conversation string, fn func(string) er
 }
 
 func (td *TaskDir) withSessionContext(ctx context.Context, provider, conversation string, fn func(string) error) (resultErr error) {
-	if err := lifetimeContextErr(ctx); err != nil {
+	if err := persisttime.Err(ctx); err != nil {
 		return err
 	}
 	if err := td.store.maintLock.LockSHNonblockingContext(ctx); err != nil {
@@ -45,37 +56,40 @@ func (td *TaskDir) withSessionContext(ctx context.Context, provider, conversatio
 	acquisition, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err = lock.LockEX(acquisition); err != nil {
-		return fmt.Errorf("%w: %w", task.ErrSessionBusy, err)
+		return prooferr.Classify(task.ErrSessionBusy, err)
 	}
 	return fn(dir)
 }
 
-func (td *TaskDir) readClaim(dir, id, provider, conversation string) (*task.SessionClaimRecord, error) {
-	var claim task.SessionClaimRecord
+func (td *TaskDir) readClaim(dir, id, provider, conversation string) (*sessionclaim.SessionClaimRecord, error) {
+	var claim sessionclaim.SessionClaimRecord
 	if err := td.store.readRecord(filepath.Join(dir, id+".claim.json"), &claim); err != nil {
 		return nil, err
 	}
-	if err := task.ValidateSessionClaimRecord(&claim); err != nil {
-		return nil, err
+	if err := sessionclaim.ValidateSessionClaimRecord(&claim); err != nil {
+		return nil, recordfault.Content(err)
 	}
 	if claim.TaskID != id || claim.RootID != td.store.RootID || claim.Provider != provider || claim.ConversationID != conversation {
-		return nil, task.ErrIdentityMismatch
+		return nil, taskfault.ErrIdentityMismatch
 	}
 	return &claim, nil
 }
 
-func (td *TaskDir) readReleaseContext(ctx context.Context, dir string, claim *task.SessionClaimRecord) (*task.SessionReleaseRecord, error) {
-	var release task.SessionReleaseRecord
+func (td *TaskDir) readReleaseContext(ctx context.Context, dir string, claim *sessionclaim.SessionClaimRecord) (*sessionclaim.SessionReleaseRecord, error) {
+	var release sessionclaim.SessionReleaseRecord
 	if err := td.store.readRecord(filepath.Join(dir, claim.TaskID+".release.json"), &release); err != nil {
-		return nil, err
+		return nil, td.store.visibleRecordRefusal(dir, err)
 	}
-	if err := task.ValidateSessionReleaseRecord(&release); err != nil {
-		return nil, err
+	if err := sessionclaim.ValidateSessionReleaseRecord(&release); err != nil {
+		return nil, td.store.visibleRecordRefusal(dir, recordfault.Content(err))
 	}
 	if release.TaskID != claim.TaskID || release.RootID != claim.RootID || release.Provider != claim.Provider || release.ConversationID != claim.ConversationID {
-		return nil, task.ErrIdentityMismatch
+		return nil, td.store.visibleRecordRefusal(dir, taskfault.ErrIdentityMismatch)
 	}
-	owner, err := td.store.OpenTask(claim.TaskID)
+	if err := recordid.ValidateTaskID(claim.TaskID); err != nil {
+		return nil, err
+	}
+	owner, run, err := td.store.beginTaskHandle(claim.TaskID, false)
 	if task.RecordAbsent(err) {
 		// A retired claimant stays released only when its retirement record
 		// attests this exact recorded release; otherwise absence keeps its
@@ -92,49 +106,55 @@ func (td *TaskDir) readReleaseContext(ctx context.Context, dir string, claim *ta
 	if err != nil {
 		return nil, err
 	}
-	defer closeTaskQuietly(owner)
-	if err = owner.terminalProofContext(ctx, release.PredecessorEvidenceSHA256); err != nil {
+	// This handle belongs to this proof alone. Settle both descriptors
+	// before the release can authorize another claim.
+	err = owner.terminalProofContext(ctx, release.PredecessorEvidenceSHA256)
+	if err = prooferr.JoinOutcome(err, run.Discard(), owner.admissionLock.CloseIdle()); err != nil {
 		return nil, err
 	}
 	return &release, nil
 }
 
-func (td *TaskDir) activeSessionOwnerContext(ctx context.Context, dir, provider, conversation string) (string, error) {
+// activeSessionOwnerContext names the task whose claim has no release, and
+// reports whether the session holds any claim at all.
+func (td *TaskDir) activeSessionOwnerContext(ctx context.Context, dir, provider, conversation string) (owner string, claimed bool, _ error) {
 	f, err := td.store.openDir(dir)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	entries, err := f.ReadDir(-1)
 	err = errors.Join(err, f.Close())
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	owner := ""
 	if err = td.validateReleaseNames(dir, provider, conversation, entries); err != nil {
-		return "", err
+		return "", false, err
 	}
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".claim.json") {
 			continue
 		}
+		claimed = true
 		id := strings.TrimSuffix(entry.Name(), ".claim.json")
 		claim, e := td.readClaim(dir, id, provider, conversation)
 		if e != nil {
-			return "", e
+			return "", false, td.store.visibleRecordRefusal(dir, e)
 		}
 		_, e = td.readReleaseContext(ctx, dir, claim)
 		if e == nil {
 			continue
 		}
-		if !errors.Is(e, os.ErrNotExist) {
-			return "", e
+		// Only a release that is plainly absent leaves the claim active. A
+		// release whose proof could not be made durable is a fault.
+		if !task.RecordAbsent(e) {
+			return "", false, e
 		}
 		if owner != "" {
-			return "", task.ErrInvariantFault
+			return "", false, td.store.visibleRecordRefusal(dir, task.ErrInvariantFault)
 		}
 		owner = id
 	}
-	return owner, nil
+	return owner, claimed, nil
 }
 
 func (td *TaskDir) ClaimSession(provider, conversation string) error {
@@ -142,20 +162,20 @@ func (td *TaskDir) ClaimSession(provider, conversation string) error {
 }
 
 func (td *TaskDir) ClaimSessionContext(ctx context.Context, provider, conversation string) error {
-	if err := lifetimeContextErr(ctx); err != nil {
+	if err := persisttime.Err(ctx); err != nil {
 		return err
 	}
 
-	rec := task.SessionClaimRecord{SchemaVersion: task.SchemaVersion, RootID: td.store.RootID, TaskID: td.TaskID, Provider: provider, ConversationID: conversation, ClaimedAt: timestamp()}
-	if err := task.ValidateSessionClaimRecord(&rec); err != nil {
+	rec := sessionclaim.SessionClaimRecord{SchemaVersion: task.SchemaVersion, RootID: td.store.RootID, TaskID: td.TaskID, Provider: provider, ConversationID: conversation, ClaimedAt: persisttime.Timestamp()}
+	if err := sessionclaim.ValidateSessionClaimRecord(&rec); err != nil {
 		return err
 	}
 	req, _, err := td.PreparedRecords()
 	if err != nil {
-		return err
+		return td.ProvePreparedRefusal(err)
 	}
 	if req.Provider != provider || (req.PriorSession != nil && req.PriorSession.ConversationID != conversation) {
-		return task.ErrIdentityMismatch
+		return td.ProvePreparedConflict(taskfault.ErrIdentityMismatch)
 	}
 	return td.withSessionContext(ctx, provider, conversation, func(dir string) error {
 		return td.claimSessionRecordContext(ctx, dir, rec)
@@ -170,11 +190,33 @@ func (td *TaskDir) terminalProofContext(ctx context.Context, digest string) (res
 		return td.sessionProofAcquisitionError(ctx, digest, err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, td.runLock.Unlock()) }()
-	record, err := td.sessionProofRecordContext(ctx, digest)
-	if err != nil || record == "" {
+	return td.terminalProofOwnedContext(ctx, digest)
+}
+
+// Only the run lease owner can prove a release. Lock contention permits
+// advisory validation for diagnosis and never enters this path.
+func (td *TaskDir) terminalProofOwnedContext(ctx context.Context, digest string) error {
+	witness, err := td.sessionProofWitnessContext(ctx, digest, ProveControlReads)
+	if err != nil {
 		return err
 	}
-	return td.acknowledgeRecord(record)
+	// The release outlives the witness that authorizes it, so the witness is
+	// proven durable first: the exact record, or the handoff family's
+	// directory, whichever digest matched.
+	if witness.record != "" {
+		return td.acknowledgeRecord(witness.record)
+	}
+	if witness.directory == "" {
+		return fmt.Errorf("%w: release proof has no witness", task.ErrInvariantFault)
+	}
+	return td.store.acknowledgeDirectory(filepath.Join(td.Dir, witness.directory))
+}
+
+// sessionProofWitness locates the record a release digest is proven by: one
+// named record in the task directory, or a handoff family's directory.
+type sessionProofWitness struct {
+	record    string
+	directory string
 }
 
 func (td *TaskDir) localSessionRunnerError() error {
@@ -187,7 +229,7 @@ func (td *TaskDir) localSessionRunnerError() error {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if state.releaseErr != nil {
-		return errors.Join(task.ErrSessionBusy, state.releaseErr)
+		return prooferr.Classify(task.ErrSessionBusy, state.releaseErr)
 	}
 	if !state.released {
 		return task.ErrSessionBusy
@@ -197,7 +239,7 @@ func (td *TaskDir) localSessionRunnerError() error {
 
 func (td *TaskDir) sessionProofAcquisitionError(ctx context.Context, digest string, acquisitionErr error) error {
 	labelled := &sessionProofLockError{cause: acquisitionErr}
-	if !task.AllErrorCauses(acquisitionErr, func(cause error) bool { return errors.Is(cause, task.ErrLockBusy) }) {
+	if !lockcontention.Only(acquisitionErr) {
 		return labelled
 	}
 	// Start advisory validation only after the outcome name is already visible:
@@ -208,59 +250,72 @@ func (td *TaskDir) sessionProofAcquisitionError(ctx context.Context, digest stri
 		return errors.Join(labelled, presenceErr)
 	}
 	if !present {
-		return fmt.Errorf("%w: active runner: %w", task.ErrSessionBusy, acquisitionErr)
+		return prooferr.Classify(task.ErrSessionBusy, fmt.Errorf("active runner: %w", acquisitionErr))
 	}
 	// Proof reads grant no release authority or durability acknowledgement.
-	_, proofErr := td.sessionProofRecordContext(ctx, digest)
+	_, proofErr := td.sessionProofWitnessContext(ctx, digest, ObserveControlReads)
 	return errors.Join(labelled, proofErr)
 }
 
-// sessionProofRecordContext resolves immutable proof to the record requiring a
+// sessionProofWitnessContext resolves immutable proof to the witness requiring a
 // durability acknowledgement. Its caller must acquire run EX and validate again
-// before acknowledging or releasing; an empty name denotes a handoff witness.
-func (td *TaskDir) sessionProofRecordContext(ctx context.Context, digest string) (string, error) {
+// before acknowledging or releasing.
+func (td *TaskDir) sessionProofWitnessContext(ctx context.Context, digest string, onRefusal ControlReading) (sessionProofWitness, error) {
 	_, meta, spec, metaHash, err := td.loadAndValidatePreparedSetContext(ctx)
 	if err != nil {
-		return "", err
+		return sessionProofWitness{}, td.publicationRefusal(onRefusal, err)
 	}
-	winner, err := td.readWinnerContext(ctx, meta, spec, metaHash)
+	winner, err := td.readWinnerContext(ctx, meta, spec, metaHash, onRefusal)
 	if err == nil {
 		if winner.EvidenceSHA256 == digest || winner.Payload.SHA256 == digest {
-			return "outcome.json", nil
+			return sessionProofWitness{record: "outcome.json"}, nil
 		}
 		// A handoff release is a valid proof even when the provider publishes
 		// its terminal outcome after the release. Keep the recorded handoff
-		// valid while outcome.json remains the terminal authority.
-		if matches, matchErr := td.matchesHandoffProofContext(ctx, digest); matchErr != nil {
-			return "", matchErr
-		} else if matches {
-			return "outcome.json", nil
+		// valid while outcome.json remains the terminal authority. The
+		// release records the handoff digest, so the handoff is its witness.
+		if directory, matchErr := td.handoffWitnessDirectoryContext(ctx, digest); matchErr != nil {
+			return sessionProofWitness{}, matchErr
+		} else if directory != "" {
+			return sessionProofWitness{directory: directory}, nil
 		}
-		return "", task.ErrEvidenceFault
+		return sessionProofWitness{}, td.publicationRefusal(onRefusal, task.ErrEvidenceFault)
 	}
 	if !errors.Is(err, errNoOutcome) {
-		return "", err
+		return sessionProofWitness{}, err
 	}
 	exists, err := td.store.exists(filepath.Join(td.Dir, "outcome.json"))
 	if err != nil {
-		return "", err
+		return sessionProofWitness{}, err
 	}
 	if exists {
-		return "", task.ErrEvidenceFault
+		return sessionProofWitness{}, td.publicationRefusal(onRefusal, task.ErrEvidenceFault)
 	}
-	if matches, matchErr := td.matchesHandoffProofContext(ctx, digest); matchErr != nil {
-		return "", matchErr
-	} else if matches {
-		return "", nil
+	return td.unpublishedSessionWitness(ctx, digest, meta.Predicate, spec, metaHash, onRefusal)
+}
+
+func (td *TaskDir) unpublishedSessionWitness(ctx context.Context, digest string, predicate predicateref.PredicateRef, spec, metaHash string, onRefusal ControlReading) (sessionProofWitness, error) {
+	directory, matchErr := td.handoffWitnessDirectoryContext(ctx, digest)
+	if directory != "" {
+		return sessionProofWitness{directory: directory}, nil
 	}
-	seal, err := td.readSealContext(ctx, meta.Predicate, spec, metaHash)
+	if prooferr.ContextInterruptionOnly(matchErr) {
+		return sessionProofWitness{}, matchErr
+	}
+	seal, err := td.readSealForDecision(ctx, predicate, spec, metaHash, onRefusal)
+	if err == nil && seal.ManifestSHA256 == digest {
+		return sessionProofWitness{record: "provider.exit"}, nil
+	}
+	if matchErr != nil {
+		if prooferr.DecisionIs(err, task.ErrNoSeal) {
+			return sessionProofWitness{}, matchErr
+		}
+		return sessionProofWitness{}, prooferr.JoinOutcome(matchErr, err)
+	}
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", task.ErrSessionBusy, err)
+		return sessionProofWitness{}, prooferr.Classify(task.ErrSessionBusy, err)
 	}
-	if seal.ManifestSHA256 == digest {
-		return "provider.exit", nil
-	}
-	return "", task.ErrSessionBusy
+	return sessionProofWitness{}, td.publicationRefusal(onRefusal, task.ErrSessionBusy)
 }
 
 // sessionProofLockError labels a failed acquisition without adding active
@@ -271,6 +326,8 @@ type sessionProofLockError struct{ cause error }
 func (e *sessionProofLockError) Error() string {
 	return fmt.Sprintf("%s: active runner: %v", task.ErrSessionBusy, e.cause)
 }
+
+func (*sessionProofLockError) DurabilityVerdict() {}
 
 func (e *sessionProofLockError) Is(target error) bool {
 	return target == task.ErrSessionBusy
@@ -288,7 +345,7 @@ func (td *TaskDir) ReleaseSessionAfterTimeout(provider, conversation string) err
 }
 
 func (td *TaskDir) ReleaseSessionAfterTimeoutContext(ctx context.Context, provider, conversation string) error {
-	if err := lifetimeContextErr(ctx); err != nil {
+	if err := persisttime.Err(ctx); err != nil {
 		return err
 	}
 
@@ -304,12 +361,12 @@ func (td *TaskDir) ReleaseSession(provider, conversation, digest string) error {
 }
 
 func (td *TaskDir) ReleaseSessionContext(ctx context.Context, provider, conversation, digest string) error {
-	if err := lifetimeContextErr(ctx); err != nil {
+	if err := persisttime.Err(ctx); err != nil {
 		return err
 	}
 
-	rec := task.SessionReleaseRecord{SchemaVersion: task.SchemaVersion, RootID: td.store.RootID, TaskID: td.TaskID, Provider: provider, ConversationID: conversation, PredecessorEvidenceSHA256: digest, ReleasedAt: timestamp()}
-	if err := task.ValidateSessionReleaseRecord(&rec); err != nil {
+	rec := sessionclaim.SessionReleaseRecord{SchemaVersion: task.SchemaVersion, RootID: td.store.RootID, TaskID: td.TaskID, Provider: provider, ConversationID: conversation, PredecessorEvidenceSHA256: digest, ReleasedAt: persisttime.Timestamp()}
+	if err := sessionclaim.ValidateSessionReleaseRecord(&rec); err != nil {
 		return err
 	}
 	return td.withSessionContext(ctx, provider, conversation, func(dir string) error {
@@ -317,24 +374,31 @@ func (td *TaskDir) ReleaseSessionContext(ctx context.Context, provider, conversa
 	})
 }
 
-func (td *TaskDir) releaseSessionRecordContext(ctx context.Context, dir string, rec task.SessionReleaseRecord) error {
+func (td *TaskDir) releaseSessionRecordContext(ctx context.Context, dir string, rec sessionclaim.SessionReleaseRecord) error {
 	claim, err := td.readClaim(dir, rec.TaskID, rec.Provider, rec.ConversationID)
 	if err != nil {
-		return err
+		return td.store.visibleRecordRefusal(dir, err)
 	}
 	existing, err := td.readReleaseContext(ctx, dir, claim)
 	if err == nil {
 		return td.reconcileSessionReleaseContext(ctx, dir, existing, rec.PredecessorEvidenceSHA256)
 	}
-	if !errors.Is(err, os.ErrNotExist) {
+	// Only a plainly absent release permits a new one; a failed proof of an
+	// existing release stays uncertain rather than reading as absence.
+	if !task.RecordAbsent(err) {
 		return err
 	}
-	owner, err := td.activeSessionOwnerContext(ctx, dir, rec.Provider, rec.ConversationID)
+	owner, _, err := td.activeSessionOwnerContext(ctx, dir, rec.Provider, rec.ConversationID)
 	if err != nil {
 		return err
 	}
 	if owner != rec.TaskID {
 		return task.ErrSessionBusy
+	}
+	// The release rests on the claims and releases just read, as a new
+	// claim does: they are proven before the release is linked.
+	if err := td.store.acknowledgeDirectory(dir); err != nil {
+		return err
 	}
 	if err := td.terminalProofContext(ctx, rec.PredecessorEvidenceSHA256); err != nil {
 		return err
@@ -342,27 +406,29 @@ func (td *TaskDir) releaseSessionRecordContext(ctx context.Context, dir string, 
 	return td.commitSessionReleaseContext(ctx, dir, rec)
 }
 
-func (td *TaskDir) reconcileSessionReleaseContext(ctx context.Context, dir string, existing *task.SessionReleaseRecord, digest string) error {
-	if existing.PredecessorEvidenceSHA256 == digest {
-		return td.store.barrierDir(dir)
+func (td *TaskDir) reconcileSessionReleaseContext(ctx context.Context, dir string, existing *sessionclaim.SessionReleaseRecord, digest string) error {
+	// Both the idempotent and conflicting retry depend on the release
+	// read under this session lock, even if a later witness also exists.
+	if err := td.store.acknowledgeDirectory(dir); err != nil {
+		return err
 	}
-	if matches, matchErr := td.matchesHandoffProofContext(ctx, existing.PredecessorEvidenceSHA256); matchErr != nil {
+	if existing.PredecessorEvidenceSHA256 == digest {
+		return nil
+	}
+	if directory, matchErr := td.handoffWitnessDirectoryContext(ctx, existing.PredecessorEvidenceSHA256); matchErr != nil {
 		return matchErr
-	} else if !matches {
+	} else if directory == "" {
 		return task.ErrEvidenceFault
 	}
 	// A handoff can be recorded before the provider publishes its
 	// terminal outcome, or before another compatible witness appears.
 	// Accept the later digest as the same completed release after
 	// validating it independently.
-	if err := td.terminalProofContext(ctx, digest); err != nil {
-		return err
-	}
-	return td.store.barrierDir(dir)
+	return td.terminalProofContext(ctx, digest)
 }
 
-func (td *TaskDir) commitSessionReleaseContext(ctx context.Context, dir string, rec task.SessionReleaseRecord) error {
-	data, err := marshalControlRecord(rec)
+func (td *TaskDir) commitSessionReleaseContext(ctx context.Context, dir string, rec sessionclaim.SessionReleaseRecord) error {
+	data, err := recordcodec.MarshalControl(rec)
 	if err != nil {
 		return err
 	}
@@ -377,13 +443,17 @@ func (td *TaskDir) validateReleaseNames(dir, provider, conversation string, entr
 		}
 		id := strings.TrimSuffix(entry.Name(), ".release.json")
 		if _, err := td.readClaim(dir, id, provider, conversation); err != nil {
-			return fmt.Errorf("%w: release without valid claim: %w", task.ErrEvidenceFault, err)
+			if recordfault.IOFailed(err) {
+				return err
+			}
+			fault := prooferr.Classify(task.ErrEvidenceFault, fmt.Errorf("release without valid claim: %w", err))
+			return td.store.visibleRecordRefusal(dir, fault)
 		}
 	}
 	return nil
 }
 
-func (td *TaskDir) openSessionLock(dir string) (*LockFile, error) {
+func (td *TaskDir) openSessionLock(dir string) (*filelease.LockFile, error) {
 	f, err := td.store.openDir(dir)
 	if err != nil {
 		return nil, err
@@ -397,36 +467,46 @@ func (td *TaskDir) openSessionLock(dir string) (*LockFile, error) {
 		return nil, closeErr
 	}
 	if len(entries) == 0 {
-		return td.store.openLock(filepath.Join(dir, ".session.lock"), LockLevelSession)
+		return td.store.openLock(filepath.Join(dir, ".session.lock"), filelease.LockLevelSession)
 	}
-	return td.store.openExistingLock(filepath.Join(dir, ".session.lock"), LockLevelSession)
+	return td.store.openExistingLock(filepath.Join(dir, ".session.lock"), filelease.LockLevelSession)
 }
 
-func (td *TaskDir) claimSessionRecordContext(ctx context.Context, dir string, rec task.SessionClaimRecord) error {
+func (td *TaskDir) claimSessionRecordContext(ctx context.Context, dir string, rec sessionclaim.SessionClaimRecord) error {
 	provider, conversation := rec.Provider, rec.ConversationID
 
-	owner, e := td.activeSessionOwnerContext(ctx, dir, provider, conversation)
+	owner, claimed, e := td.activeSessionOwnerContext(ctx, dir, provider, conversation)
 	if e != nil {
 		return e
 	}
+	if claimed {
+		// Every outcome below rests on the claims and releases just read: a
+		// repeated claim, a refusal, or a new claim admitted because each
+		// earlier one is released. They are proven before any of them, so a
+		// crash cannot keep the new claim and drop a release it relied on.
+		// A session without claims has nothing to prove.
+		if e = td.store.acknowledgeDirectory(dir); e != nil {
+			return e
+		}
+	}
 	if owner == td.TaskID {
-		return td.store.barrierDir(dir)
+		return nil
 	}
 	if owner != "" {
 		return task.ErrSessionBusy
 	}
-	old, e := td.readClaim(dir, td.TaskID, provider, conversation)
-	if e == nil {
+	old, claimErr := td.readClaim(dir, td.TaskID, provider, conversation)
+	if claimErr == nil {
 		// A released task cannot reclaim its predecessor's session.
 		if _, e = td.readReleaseContext(ctx, dir, old); e == nil {
 			return task.ErrSessionBusy
 		}
 		return e
 	}
-	if !errors.Is(e, os.ErrNotExist) {
-		return e
+	if !task.RecordAbsent(claimErr) {
+		return td.store.visibleRecordRefusal(dir, claimErr)
 	}
-	data, e := marshalControlRecord(rec)
+	data, e := recordcodec.MarshalControl(rec)
 	if e != nil {
 		return e
 	}

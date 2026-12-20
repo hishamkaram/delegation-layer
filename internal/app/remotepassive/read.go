@@ -1,0 +1,77 @@
+package remotepassive
+
+import (
+	"context"
+	"errors"
+	"os"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/remoteview"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/app/taskview"
+
+	"github.com/hishamkaram/delegation-layer/internal/config"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+
+	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+)
+
+func Observe(ctx context.Context, request remoteprotocol.Request, response remoteprotocol.Response, expected *taskdir.RootPin, open func(context.Context, string, *taskdir.RootPin) (*taskdir.ReadOnlyStore, error)) remoteprotocol.Response {
+	reader, err := open(ctx, request.Root, expected)
+	if err != nil {
+		response.Failure = remoteprotocol.FailureResponse("state_unavailable", err)
+		return response
+	}
+	envelope, readErr := read(ctx, reader, request, response)
+	readErr = errors.Join(readErr, reader.Close())
+	if readErr != nil {
+		response.Failure = remoteprotocol.FailureResponse("evidence_unavailable", readErr)
+		return response
+	}
+	return remoteview.Encode(response, envelope, nil)
+}
+
+func read(ctx context.Context, reader *taskdir.ReadOnlyStore, request remoteprotocol.Request, response remoteprotocol.Response) (controlresponse.Envelope, error) {
+	envelope := controlresponse.New(string(request.Operation))
+	saved, err := reader.ReadTaskRequest(ctx, request.TaskID)
+	if err != nil {
+		return envelope, err
+	}
+	if request.IntentSHA256 == "" || saved.Remote == nil || saved.Remote.IntentSHA256 != request.IntentSHA256 {
+		return envelope, remoteprotocol.ErrIdentity
+	}
+	evidence, err := reader.ReadTaskEvidence(ctx, request.TaskID)
+	if err != nil {
+		return envelope, err
+	}
+	if !evidence.Exists {
+		return envelope, remoteprotocol.ErrAcceptanceUnknown
+	}
+	envelope.RootID, envelope.TaskID = response.Identity.RootID, request.TaskID
+	taskview.FillInspection(&envelope, evidence.Inspection)
+	if request.Operation == remoteprotocol.Events {
+		state, events, cursor, readErr := reader.ReadTaskInteraction(ctx, request.TaskID, request.After)
+		if readErr != nil {
+			return envelope, readErr
+		}
+		envelope.Interaction, envelope.Events, envelope.Cursor = &state, events, &cursor
+	}
+	return envelope, nil
+}
+
+func Retired(ctx context.Context, pin taskdir.RootPin, request remoteprotocol.Request, response remoteprotocol.Response, cause error, open func(context.Context, string, *taskdir.RootPin) (*taskdir.ReadOnlyStore, error)) remoteprotocol.Response {
+	reader, err := open(ctx, request.Root, &pin)
+	envelope := controlresponse.New("dispatch")
+	envelope.RootID, envelope.TaskID, envelope.TaskRecord = response.Identity.RootID, request.TaskID, "created"
+	if err == nil {
+		var readErr error
+		envelope, readErr = read(ctx, reader, request, response)
+		err = errors.Join(readErr, reader.Close())
+		envelope.Command = "dispatch"
+		envelope.TaskRecord = "created"
+	}
+	if errors.Is(cause, config.ErrInvalidCwd) && prooferr.AllErrorCauses(cause, func(leaf error) bool { return errors.Is(leaf, config.ErrInvalidCwd) || errors.Is(leaf, os.ErrNotExist) }) {
+		cause = nil
+	}
+	return remoteview.Encode(response, envelope, errors.Join(cause, err))
+}

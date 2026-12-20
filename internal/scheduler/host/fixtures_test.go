@@ -14,11 +14,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/statefixture"
+
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
+	hostclient "github.com/hishamkaram/delegation-layer/internal/scheduler/host/client"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/goroutinecheck"
+
 	"github.com/jonboulle/clockwork"
 	"golang.org/x/sys/unix"
 )
@@ -100,7 +106,7 @@ func fixtureChild() (exit int) {
 func fixturePreflight(ctx context.Context) error {
 	switch os.Getenv("DL_HOST_MODE") {
 	case "permanent":
-		return fmt.Errorf("fixture schema fault: %w", ErrIncompatible)
+		return fmt.Errorf("fixture schema fault: %w", protocol.ErrIncompatible)
 	case "unready":
 		<-ctx.Done()
 		return ctx.Err()
@@ -113,7 +119,7 @@ func fixturePreflight(ctx context.Context) error {
 		}
 		for {
 			if _, err := os.Stat(filepath.Join(directory, "preflight-release")); err == nil {
-				return ErrIncompatible
+				return protocol.ErrIncompatible
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -142,11 +148,11 @@ func fixtureRuntime(ctx context.Context) error {
 	}
 	switch os.Getenv("DL_HOST_MODE") {
 	case "runtime_cleanup":
-		return errors.Join(ErrCleanupUnresolved, errors.New("fixture retained cleanup owner"))
+		return errors.Join(protocol.ErrCleanupUnresolved, errors.New("fixture retained cleanup owner"))
 	case "runtime_cleanup_incompatible":
-		return errors.Join(ErrCleanupUnresolved, fmt.Errorf("fixture joined invariant: %w", ErrIncompatible))
+		return errors.Join(protocol.ErrCleanupUnresolved, fmt.Errorf("fixture joined invariant: %w", protocol.ErrIncompatible))
 	case "runtime_permanent":
-		return fmt.Errorf("fixture runtime invariant: %w", ErrIncompatible)
+		return fmt.Errorf("fixture runtime invariant: %w", protocol.ErrIncompatible)
 	case "crash":
 		os.Exit(23)
 	case "exit":
@@ -214,7 +220,7 @@ func fixtureHost() (exit int) {
 	return 0
 }
 
-func queryFor(t *testing.T, config Config) Query {
+func queryFor(t *testing.T, config Config) hostclient.Query {
 	t.Helper()
 	reader, err := taskdir.OpenReadOnlyStoreContext(t.Context(), config.Store.Root, predicate.Default())
 	if err != nil {
@@ -225,12 +231,12 @@ func queryFor(t *testing.T, config Config) Query {
 			t.Error(closeErr)
 		}
 	})
-	return Query{Store: reader}
+	return hostclient.Query{Store: reader}
 }
 
 func testConfig(t *testing.T, mode string) Config {
 	t.Helper()
-	config, err := fixtureConfig(stateStore(t))
+	config, err := fixtureConfig(statefixture.StateStore(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,14 +244,14 @@ func testConfig(t *testing.T, mode string) Config {
 	return config
 }
 
-func eventuallyStatus(t *testing.T, query Query, predicate func(Status) bool) Status {
+func eventuallyStatus(t *testing.T, query hostclient.Query, predicate func(protocol.Status) bool) protocol.Status {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	var last Status
+	var last protocol.Status
 	var lastErr error
 	for ctx.Err() == nil {
-		last, lastErr = Observe(ctx, query)
+		last, lastErr = hostclient.Observe(ctx, query)
 		if lastErr == nil && predicate(last) {
 			return last
 		}
@@ -257,19 +263,7 @@ func eventuallyStatus(t *testing.T, query Query, predicate func(Status) bool) St
 		}
 	}
 	t.Fatalf("host state gate did not arrive: status=%+v err=%v", last, lastErr)
-	return Status{}
-}
-
-func receive[T any](t *testing.T, ch <-chan T) T {
-	t.Helper()
-	select {
-	case result := <-ch:
-		return result
-	case <-time.After(15 * time.Second):
-		t.Fatal("timed out waiting for host ownership gate")
-	}
-	var zero T
-	return zero
+	return protocol.Status{}
 }
 
 func runLocalHost(t *testing.T, config Config, clock clockwork.Clock) <-chan error {
@@ -282,7 +276,7 @@ func runLocalHostWithStat(t *testing.T, config Config, clock clockwork.Clock, st
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	joined := make(chan struct{})
-	t.Cleanup(func() { cancel(); receive(t, joined) })
+	t.Cleanup(func() { cancel(); hostgate.Receive(t, joined) })
 	go func() { defer close(joined); done <- serve(ctx, config, clock, stat) }()
 	return done
 }
@@ -317,7 +311,7 @@ func startHostFixture(t *testing.T, config Config) *fixtureProcess {
 		if closeErr := process.release(); closeErr != nil {
 			t.Error(closeErr)
 		}
-		receive(t, process.done)
+		hostgate.Receive(t, process.done)
 	})
 	if err = input.Close(); err != nil {
 		t.Fatal(err)

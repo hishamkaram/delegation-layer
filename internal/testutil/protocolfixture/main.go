@@ -3,6 +3,19 @@ package main
 import (
 	"fmt"
 	"os"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/candidate"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/claim"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/cleanup"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/collection"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/inspection"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/lockhold"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/prepare"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/reconcile"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/scavenge"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/seal"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/session"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/waitfile"
 )
 
 const usageText = `protocolfixture - test helper exercising internal/taskdir durable protocol
@@ -35,23 +48,25 @@ func executeFixture(args []string) int {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		return printUsage()
 	}
-	commands := map[string]func([]string) int{
-		"prepare": runPrepare, "claim": runClaim, "seal": runSeal, "collect": runCollect,
-		"candidate": runCandidate, "inspect": runInspect, "scavenge": runScavenge,
-		"lock-hold": runLockHold, "session": runSession, "reconcile": runReconcile, "wait": runWait,
+	commands := map[string]func([]string, *cleanup.Result) int{
+		"prepare": prepare.Run, "claim": claim.Run, "seal": seal.Run, "collect": collection.Run,
+		"candidate": candidate.Run, "inspect": inspection.Run, "scavenge": scavenge.Run,
+		"lock-hold": lockhold.Run, "session": session.Run, "reconcile": reconcile.Run,
+	}
+	if args[0] == "wait" {
+		return waitfile.Run(args[1:])
 	}
 	command, ok := commands[args[0]]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "unknown subcommand: %s\n", args[0])
 		return 2
 	}
-	return command(args[1:])
+	var result cleanup.Result
+	code := command(args[1:], &result)
+	return result.Exit(code)
 }
 
 func main() {
 	code := executeFixture(os.Args[1:])
-	if cleanupFailed.Load() && code == 0 {
-		code = 1
-	}
 	os.Exit(code)
 }

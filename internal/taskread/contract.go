@@ -4,8 +4,11 @@ package taskread
 
 import (
 	"github.com/hishamkaram/delegation-layer/internal/resultread"
-	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	taskpayload "github.com/hishamkaram/delegation-layer/internal/task/payload"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/logdescriptor"
 )
 
 type Operation string
@@ -35,17 +38,17 @@ type Request struct {
 	Stream       string
 	Offset       int64
 	OffsetSet    bool
-	Descriptor   *task.PayloadDescriptor
+	Descriptor   *taskpayload.PayloadDescriptor
 }
 
 type TaskDetails struct {
-	Request         *task.TaskRecord     `json:"request"`
-	EffectiveConfig task.EffectiveConfig `json:"effective_config"`
-	Containment     string               `json:"containment"`
-	Approval        string               `json:"approval"`
-	CreatedAt       string               `json:"created_at"`
-	SpecSHA256      string               `json:"spec_sha256"`
-	MetaSHA256      string               `json:"meta_sha256"`
+	Request         *taskspec.TaskRecord            `json:"request"`
+	EffectiveConfig effectivepolicy.EffectiveConfig `json:"effective_config"`
+	Containment     string                          `json:"containment"`
+	Approval        string                          `json:"approval"`
+	CreatedAt       string                          `json:"created_at"`
+	SpecSHA256      string                          `json:"spec_sha256"`
+	MetaSHA256      string                          `json:"meta_sha256"`
 }
 
 type HistoryEntry struct {
@@ -98,18 +101,18 @@ type LogRange struct {
 }
 
 type Response struct {
-	Version     int                      `json:"version"`
-	Operation   Operation                `json:"operation"`
-	RootToken   string                   `json:"root_token"`
-	TaskID      string                   `json:"task_id,omitempty"`
-	Task        *TaskDetails             `json:"task,omitempty"`
-	History     *HistoryPage             `json:"history,omitempty"`
-	Interaction *task.InteractionState   `json:"interaction,omitempty"`
-	Events      *[]task.InteractionEvent `json:"events,omitempty"`
-	EventCursor *uint64                  `json:"event_cursor,omitempty"`
-	Logs        *[]taskdir.LogDescriptor `json:"logs,omitempty"`
-	LogRange    *LogRange                `json:"log_range,omitempty"`
-	ResultRange *resultread.Range        `json:"result_range,omitempty"`
+	Version     int                                 `json:"version"`
+	Operation   Operation                           `json:"operation"`
+	RootToken   string                              `json:"root_token"`
+	TaskID      string                              `json:"task_id,omitempty"`
+	Task        *TaskDetails                        `json:"task,omitempty"`
+	History     *HistoryPage                        `json:"history,omitempty"`
+	Interaction *taskinteraction.InteractionState   `json:"interaction,omitempty"`
+	Events      *[]taskinteraction.InteractionEvent `json:"events,omitempty"`
+	EventCursor *uint64                             `json:"event_cursor,omitempty"`
+	Logs        *[]logdescriptor.LogDescriptor      `json:"logs,omitempty"`
+	LogRange    *LogRange                           `json:"log_range,omitempty"`
+	ResultRange *resultread.Range                   `json:"result_range,omitempty"`
 }
 
 type CatalogOperation string

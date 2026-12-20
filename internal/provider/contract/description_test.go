@@ -5,12 +5,12 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 )
 
 func TestDescriptionSerializesDiscoveryMetadata(t *testing.T) {
 	description := Description{
-		Interaction:      task.InteractionCapabilities{},
+		Interaction:      taskinteraction.InteractionCapabilities{},
 		ID:               "alpha",
 		SupportedModes:   []string{"read-only"},
 		SupportedOptions: []string{OptionModel, OptionEffort},

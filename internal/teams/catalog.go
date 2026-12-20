@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 	"github.com/hishamkaram/delegation-layer/internal/teams/contract"
 )
 
@@ -33,9 +33,9 @@ func New(path string, validateDefaults func(contract.ExecutionDefaults) error) *
 }
 
 type Diagnostic struct {
-	Code      string              `json:"code"`
-	Message   string              `json:"message"`
-	Reference *task.TeamReference `json:"reference,omitempty"`
+	Code      string                  `json:"code"`
+	Message   string                  `json:"message"`
+	Reference *taskteam.TeamReference `json:"reference,omitempty"`
 }
 
 type Listing struct {
@@ -45,14 +45,14 @@ type Listing struct {
 }
 
 type DefaultResult struct {
-	Status    string              `json:"status"`
-	Reference *task.TeamReference `json:"reference,omitempty"`
-	Record    *contract.Record    `json:"record,omitempty"`
+	Status    string                  `json:"status"`
+	Reference *taskteam.TeamReference `json:"reference,omitempty"`
+	Record    *contract.Record        `json:"record,omitempty"`
 }
 
-func validateProject(project task.TeamProject) error {
-	ref := task.TeamReference{Scope: "project", TeamID: "validation", Project: &project}
-	if err := task.ValidateTeamReference(ref); err != nil {
+func validateProject(project taskteam.TeamProject) error {
+	ref := taskteam.TeamReference{Scope: "project", TeamID: "validation", Project: &project}
+	if err := taskteam.ValidateTeamReference(ref); err != nil {
 		return fmt.Errorf("%w: %w", ErrProjectContext, err)
 	}
 	return nil
@@ -62,7 +62,7 @@ type teamKey struct {
 	scope, kind, path, id string
 }
 
-func keyFor(ref task.TeamReference) teamKey {
+func keyFor(ref taskteam.TeamReference) teamKey {
 	key := teamKey{scope: ref.Scope, id: ref.TeamID}
 	if ref.Project != nil {
 		key.kind, key.path = ref.Project.Kind, ref.Project.Path
@@ -70,16 +70,16 @@ func keyFor(ref task.TeamReference) teamKey {
 	return key
 }
 
-func (key teamKey) reference() task.TeamReference {
-	ref := task.TeamReference{Scope: key.scope, TeamID: key.id}
+func (key teamKey) reference() taskteam.TeamReference {
+	ref := taskteam.TeamReference{Scope: key.scope, TeamID: key.id}
 	if key.scope == "project" {
-		ref.Project = &task.TeamProject{Kind: key.kind, Path: key.path}
+		ref.Project = &taskteam.TeamProject{Kind: key.kind, Path: key.path}
 	}
 	return ref
 }
 
-func (c *Catalog) definition(ref task.TeamReference, definition contract.Team) ([]byte, error) {
-	if err := task.ValidateTeamReference(ref); err != nil {
+func (c *Catalog) definition(ref taskteam.TeamReference, definition contract.Team) ([]byte, error) {
+	if err := taskteam.ValidateTeamReference(ref); err != nil {
 		return nil, err
 	}
 	if ref.TeamID != definition.ID {

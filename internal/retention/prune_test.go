@@ -60,4 +60,8 @@ func TestTallyCountsEachExaminedTaskOnce(t *testing.T) {
 	if tally.Examined != 5 || tally.Eligible != 1 || tally.Faulted != 1 || tally.Refused() != 3 || tally.Refusals[ReasonTooRecent] != 2 {
 		t.Fatalf("tally = %+v refused=%d", tally, tally.Refused())
 	}
+	tally.RecordSizeFault()
+	if tally.Examined != 5 || tally.Eligible != 1 || tally.Faulted != 2 {
+		t.Fatalf("size fault counted another task: %+v", tally)
+	}
 }

@@ -7,15 +7,43 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/managerstate"
+
+	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
 )
 
+func TestGUIUpgradeRuntimePATHUsesValidatedInstalledConfiguration(t *testing.T) {
+	f := newServiceFixture(t, servicedef.MacOS)
+	if _, err := f.manager.Install(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := f.manager.config.Path
+	c := f.manager.config
+	c.Path = "/ambient/gui/only"
+	reader, err := New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, found, err := reader.RuntimePATH(f.ctx)
+	if err != nil || !found || path != want {
+		t.Fatalf("installed configuration lost to ambient PATH: found=%t path=%q err=%v", found, path, err)
+	}
+	if err = os.WriteFile(f.manager.unitPath(), []byte("foreign definition"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = reader.RuntimePATH(f.ctx); !errors.Is(err, servicedef.ErrForeignService) {
+		t.Fatalf("foreign definition permitted PATH fallback: %v", err)
+	}
+}
+
 func TestServiceInstalledPathRemainsAuthoritativeAcrossCallerEnvironmentChanges(t *testing.T) {
-	for _, platform := range []Platform{Linux, MacOS} {
+	for _, platform := range []servicedef.Platform{servicedef.Linux, servicedef.MacOS} {
 		t.Run(string(platform), func(t *testing.T) { testInstalledServicePath(t, platform) })
 	}
 }
 
-func testInstalledServicePath(t *testing.T, platform Platform) {
+func testInstalledServicePath(t *testing.T, platform servicedef.Platform) {
 	t.Helper()
 	f := newServiceFixture(t, platform)
 	c := f.manager.config
@@ -37,7 +65,7 @@ func testInstalledServicePath(t *testing.T, platform Platform) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, action := range []func(context.Context) (Status, error){manager.Status, manager.Install, manager.Start, manager.Stop} {
+		for _, action := range []func(context.Context) (managerstate.Status, error){manager.Status, manager.Install, manager.Start, manager.Stop} {
 			if _, err = action(f.ctx); err != nil {
 				t.Fatalf("caller PATH changed saved installation: %v", err)
 			}
@@ -55,7 +83,7 @@ func testInstalledServicePath(t *testing.T, platform Platform) {
 func TestServiceAtomicPublicationReconcilesOnlyPrivateUnpublishedStage(t *testing.T) {
 	for _, content := range []string{"partial", "complete"} {
 		t.Run(content, func(t *testing.T) {
-			f := newServiceFixture(t, Linux)
+			f := newServiceFixture(t, servicedef.Linux)
 			if err := os.Mkdir(f.manager.config.Directory, 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +122,7 @@ func assertPublishedSingleLink(t *testing.T, manager *Manager) {
 }
 
 func TestServiceAtomicPublicationNeverReplacesForeignWinner(t *testing.T) {
-	f := newServiceFixture(t, Linux)
+	f := newServiceFixture(t, servicedef.Linux)
 	if err := os.Mkdir(f.manager.config.Directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +146,7 @@ func TestServiceAtomicPublicationNeverReplacesForeignWinner(t *testing.T) {
 func TestServiceUnpublishedStageRefusesSymlinksAndExtraLinks(t *testing.T) {
 	for _, link := range []string{"symlink", "hardlink"} {
 		t.Run(link, func(t *testing.T) {
-			f := newServiceFixture(t, Linux)
+			f := newServiceFixture(t, servicedef.Linux)
 			if err := os.Mkdir(f.manager.config.Directory, 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -136,7 +164,7 @@ func TestServiceUnpublishedStageRefusesSymlinksAndExtraLinks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = f.manager.Install(f.ctx); !errors.Is(err, ErrForeignService) {
+			if _, err = f.manager.Install(f.ctx); !errors.Is(err, servicedef.ErrForeignService) {
 				t.Fatalf("ambiguous staging accepted: %v", err)
 			}
 			if _, err = os.Lstat(stage); err != nil {
@@ -147,7 +175,7 @@ func TestServiceUnpublishedStageRefusesSymlinksAndExtraLinks(t *testing.T) {
 }
 
 func TestServiceStillRefusesPreexistingMultiLinkedUnit(t *testing.T) {
-	f := newServiceFixture(t, Linux)
+	f := newServiceFixture(t, servicedef.Linux)
 	if _, err := f.manager.Install(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +183,7 @@ func TestServiceStillRefusesPreexistingMultiLinkedUnit(t *testing.T) {
 	if err := os.Link(f.manager.unitPath(), alias); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.manager.Uninstall(f.ctx); !errors.Is(err, ErrForeignService) {
+	if _, err := f.manager.Uninstall(f.ctx); !errors.Is(err, servicedef.ErrForeignService) {
 		t.Fatalf("multi-linked installed unit was adopted: %v", err)
 	}
 	if _, err := os.Stat(alias); err != nil {

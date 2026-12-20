@@ -1,6 +1,6 @@
 package contract
 
-import "github.com/hishamkaram/delegation-layer/internal/task"
+import taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 
 // RuntimeCapability describes the command-level contract of a launch
 // profile's capability probe. VersionArgs is stored contract data that keeps
@@ -18,14 +18,14 @@ type RuntimeCapability struct {
 // Description is the bounded metadata exposed by the providers command.
 // Discoverable controls whether this registration appears in that response.
 type Description struct {
-	Interaction      task.InteractionCapabilities `json:"interaction"`
-	ID               string                       `json:"id"`
-	SupportedModes   []string                     `json:"supported_modes"`
-	SupportedOptions []string                     `json:"supported_options"`
-	RequiredOptions  []string                     `json:"required_options,omitempty"`
-	Continuation     ContinuationMode             `json:"continuation"`
-	ReadOnly         ReadOnlyCapability           `json:"read_only"`
-	Runtime          RuntimeCapability            `json:"runtime"`
-	Discoverable     bool                         `json:"-"`
-	ByteCwd          bool                         `json:"byte_cwd,omitempty"`
+	Interaction      taskinteraction.InteractionCapabilities `json:"interaction"`
+	ID               string                                  `json:"id"`
+	SupportedModes   []string                                `json:"supported_modes"`
+	SupportedOptions []string                                `json:"supported_options"`
+	RequiredOptions  []string                                `json:"required_options,omitempty"`
+	Continuation     ContinuationMode                        `json:"continuation"`
+	ReadOnly         ReadOnlyCapability                      `json:"read_only"`
+	Runtime          RuntimeCapability                       `json:"runtime"`
+	Discoverable     bool                                    `json:"-"`
+	ByteCwd          bool                                    `json:"byte_cwd,omitempty"`
 }

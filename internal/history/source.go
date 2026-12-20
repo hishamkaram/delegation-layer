@@ -8,15 +8,19 @@ import (
 	"os"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/remote"
+	"github.com/hishamkaram/delegation-layer/internal/remote/intentrecord"
+	obscache "github.com/hishamkaram/delegation-layer/internal/remote/observation"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
+	taskreadiness "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/readiness"
 )
 
 func (c *Catalog) readMetadata(ctx context.Context, id Identity) (Row, error) {
 	value := Row{Identity: id}
-	if id.Kind == taskdir.IndexLocal {
+	if id.Kind == indexrecord.IndexLocal {
 		metadata, err := c.reader.ReadTaskIndexMetadata(ctx, id.TaskID)
 		value.Metadata = metadata
 		return value, err
@@ -25,11 +29,11 @@ func (c *Catalog) readMetadata(ctx context.Context, id Identity) (Row, error) {
 	if err != nil {
 		return value, err
 	}
-	digest, err := remote.IntentDigest(intent)
+	digest, err := intentrecord.Digest(intent)
 	if err != nil {
 		return value, err
 	}
-	value.Metadata = taskdir.IndexMetadata{
+	value.Metadata = indexrecord.IndexMetadata{
 		TaskID: id.TaskID, Provider: intent.Provider, Model: intent.Config.Model,
 		Effort: intent.Config.Effort, Cwd: intent.RemoteCwd, RequestDigest: digest,
 	}
@@ -37,8 +41,8 @@ func (c *Catalog) readMetadata(ctx context.Context, id Identity) (Row, error) {
 	return value, nil
 }
 
-func readIntent(ctx context.Context, reader *taskdir.ReadOnlyStore, id string) (remote.Intent, error) {
-	var intent remote.Intent
+func readIntent(ctx context.Context, reader *taskdir.ReadOnlyStore, id string) (remoteprotocol.Intent, error) {
+	var intent remoteprotocol.Intent
 	if err := reader.ReadRemoteRecord(ctx, id, true, false, "intent.json", &intent); err != nil {
 		return intent, err
 	}
@@ -46,7 +50,7 @@ func readIntent(ctx context.Context, reader *taskdir.ReadOnlyStore, id string) (
 		return intent, err
 	}
 	if intent.TaskID != id || intent.OriginRootID != reader.RootID() {
-		return intent, task.ErrIdentityMismatch
+		return intent, taskfault.ErrIdentityMismatch
 	}
 	return intent, nil
 }
@@ -97,10 +101,10 @@ func (c *Catalog) ObserveBatch(ctx context.Context, ids []Identity) ([]Observati
 }
 
 func observeSource(ctx context.Context, reader *taskdir.ReadOnlyStore, id Identity) (Observation, error) {
-	if id.Kind == taskdir.IndexRemote {
+	if id.Kind == indexrecord.IndexRemote {
 		return observeRemote(ctx, reader, id.TaskID)
 	}
-	facts, observed, err := tasklifecycle.ReadPassiveTaskObservation(ctx, reader, id.TaskID)
+	facts, observed, err := taskreadiness.ReadPassiveTaskObservation(ctx, reader, id.TaskID)
 	if err != nil {
 		return Observation{}, err
 	}
@@ -118,7 +122,7 @@ func observeRemote(ctx context.Context, reader *taskdir.ReadOnlyStore, id string
 	if err != nil {
 		return Observation{}, err
 	}
-	value, err := remote.ReadLastObservation(ctx, reader, id, intent)
+	value, err := obscache.ReadLast(ctx, reader, id, intent)
 	if err != nil {
 		return Observation{}, err
 	}
@@ -141,7 +145,7 @@ func observeRemote(ctx context.Context, reader *taskdir.ReadOnlyStore, id string
 		return Observation{}, err
 	}
 	if envelope.TaskID != intent.TaskID || envelope.RootID != intent.Destination.RootID {
-		return Observation{}, task.ErrIdentityMismatch
+		return Observation{}, taskfault.ErrIdentityMismatch
 	}
 	observation := Observation{At: at, Status: envelope.Status, Source: "origin-cache"}
 	if envelope.Failure != nil {
@@ -159,13 +163,13 @@ func parseObservation(value *Observation, admission, liveness, publication strin
 	publications := map[string]task.Publication{"unknown": task.PublicationUnknown, "pending": task.PublicationPending, "committed": task.PublicationCommitted, "rejected": task.PublicationRejected}
 	var ok bool
 	if value.Admission, ok = admissions[admission]; !ok {
-		return fmt.Errorf("%w: invalid cached admission", remote.ErrProtocol)
+		return fmt.Errorf("%w: invalid cached admission", remoteprotocol.ErrProtocol)
 	}
 	if value.Liveness, ok = livenesses[liveness]; !ok {
-		return fmt.Errorf("%w: invalid cached liveness", remote.ErrProtocol)
+		return fmt.Errorf("%w: invalid cached liveness", remoteprotocol.ErrProtocol)
 	}
 	if value.Publication, ok = publications[publication]; !ok {
-		return fmt.Errorf("%w: invalid cached publication", remote.ErrProtocol)
+		return fmt.Errorf("%w: invalid cached publication", remoteprotocol.ErrProtocol)
 	}
 	if len(value.Status) > 128 || len(value.FailureCode) > 128 {
 		return errors.New("cached observation fields exceed bounds")

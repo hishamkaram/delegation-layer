@@ -4,12 +4,14 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	agycontract "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/contract"
+	"github.com/hishamkaram/delegation-layer/internal/provider/antigravity/printstream"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 )
 
 func TestDescriptionExposesRuntimeCapabilities(t *testing.T) {
 	description := Description()
-	if description.ID != Provider || !description.Discoverable || len(description.SupportedModes) != 2 || description.SupportedModes[0] != ModeReadOnly || description.SupportedModes[1] != ModeWorkspaceWrite {
+	if description.ID != agycontract.Provider || !description.Discoverable || len(description.SupportedModes) != 2 || description.SupportedModes[0] != agycontract.ModeReadOnly || description.SupportedModes[1] != agycontract.ModeWorkspaceWrite {
 		t.Fatalf("unexpected description: %+v", description)
 	}
 	if len(description.Runtime.RequiredFlags) == 0 {
@@ -23,15 +25,15 @@ func TestDescriptionExposesRuntimeCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatalf("invalid or duplicate registered reference: %v", err)
 	}
-	if _, err := registry.Resolve(NewPrintInterpreter().Reference()); err != nil {
+	if _, err := registry.Resolve(printstream.NewPrintInterpreter().Reference()); err != nil {
 		t.Fatalf("legacy envelope predicate is not resolvable: %v", err)
 	}
-	for _, mode := range []string{ModeReadOnly, ModeWorkspaceWrite} {
-		for _, ref := range []task.PredicateRef{
-			newHistoricalCurrentPrintInterpreterForMode(mode).Reference(),
-			NewCurrentPrintInterpreterForMode(mode).Reference(),
-			newHistoricalRecordPrintInterpreter(mode).Reference(),
-			NewRecordPrintInterpreter(mode).Reference(),
+	for _, mode := range []string{agycontract.ModeReadOnly, agycontract.ModeWorkspaceWrite} {
+		for _, ref := range []predicateref.PredicateRef{
+			printstream.NewHistoricalCurrentPrintInterpreterForMode(mode).Reference(),
+			printstream.NewCurrentPrintInterpreterForMode(mode).Reference(),
+			printstream.NewHistoricalRecordPrintInterpreter(mode).Reference(),
+			printstream.NewRecordPrintInterpreter(mode).Reference(),
 		} {
 			if _, err := registry.Resolve(ref); err != nil {
 				t.Fatalf("required predicate %+v is not resolvable: %v", ref, err)

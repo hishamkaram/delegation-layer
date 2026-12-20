@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir/retirementtest"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/retirementtest"
 )
 
 func (f sourceFixture) retire(t *testing.T, id string) {
@@ -25,7 +25,7 @@ func TestCatalogScanTreatsTaskRetiredAfterListingAsAbsent(t *testing.T) {
 	c := openCatalog(t, f.options)
 	f.retire(t, retired)
 	require(t, os.Rename(filepath.Join(f.store.Root, "tasks", vanished), filepath.Join(t.TempDir(), "moved")))
-	batch, _, invalid := c.readMetadataBatch(t.Context(), taskdir.IndexLocal, []taskdir.IndexCandidate{{ID: retired}, {ID: vanished}})
+	batch, _, invalid := c.readMetadataBatch(t.Context(), indexrecord.IndexLocal, []indexrecord.IndexCandidate{{ID: retired}, {ID: vanished}})
 	if invalid != 0 || len(batch) != 1 || batch[0].TaskID != vanished || batch[0].Fault == "" {
 		t.Fatalf("metadata batch = %+v, want only the unrecorded vanished task as a fault", batch)
 	}

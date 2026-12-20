@@ -5,7 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
 )
 
 type ViolationCode string
@@ -65,7 +66,7 @@ func ValidateDaemonIdentity(identity DaemonIdentity) *ViolationError {
 		return invalid
 	}
 	if !LogicalIdentityPresent(identity) {
-		if identity.ExecutableIdentity == task.ExecutableIdentityInstalledPathV1 {
+		if identity.ExecutableIdentity == execidentity.ExecutableIdentityInstalledPathV1 {
 			return violation(ViolationLogicalIdentity, nil)
 		}
 		return nil
@@ -76,10 +77,10 @@ func ValidateDaemonIdentity(identity DaemonIdentity) *ViolationError {
 	if !filepath.IsAbs(identity.ConfigPath) || filepath.Clean(identity.ConfigPath) != identity.ConfigPath || strings.ContainsRune(identity.ConfigPath, 0) {
 		return violation(ViolationConfigPath, nil)
 	}
-	if err := task.ValidateSHA256(identity.ConfigDigest); err != nil {
+	if err := taskdigest.ValidateSHA256(identity.ConfigDigest); err != nil {
 		return violation(ViolationConfigDigest, err)
 	}
-	if err := task.ValidateSHA256(identity.ResolvedConfigSHA256); err != nil {
+	if err := taskdigest.ValidateSHA256(identity.ResolvedConfigSHA256); err != nil {
 		return violation(ViolationResolvedDigest, err)
 	}
 	_, endpointViolation := UnixSocketPath(identity.Endpoint)
@@ -139,11 +140,11 @@ func validateDaemonExecutable(identity DaemonIdentity) *ViolationError {
 	if err := identity.ExecutableIdentity.Validate(); err != nil {
 		return violation(ViolationExecutableIdentity, err)
 	}
-	if identity.ExecutableIdentity == task.ExecutableIdentityInstalledPathV1 {
+	if identity.ExecutableIdentity == execidentity.ExecutableIdentityInstalledPathV1 {
 		if identity.SHA256 != "" {
 			return violation(ViolationExecutableIdentity, errors.New("installed daemon identity contains an executable digest"))
 		}
-	} else if err := task.ValidateSHA256(identity.SHA256); err != nil {
+	} else if err := taskdigest.ValidateSHA256(identity.SHA256); err != nil {
 		return violation(ViolationExecutableDigest, err)
 	}
 	return nil

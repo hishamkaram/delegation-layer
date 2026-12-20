@@ -3,53 +3,52 @@
 package harnesscli
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
-	"github.com/hishamkaram/delegation-layer/internal/execution"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
-	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/testutil/fakeprovider"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/harnesscli/internal/catalog"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/harnesscli/internal/environment"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/harnesscli/internal/profile"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/harnesscli/internal/recording"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/harnesscli/internal/reference"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/harnesscli/internal/settings"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 )
 
 const (
-	publisherVersion       = "fixture-v2"
-	invalidSupervisorPath  = "/__supervisor_fixture_invalid__/supervisor"
-	delegateRunnerName     = "delegate-run"
-	fixtureObservedVersion = "fixture-v2"
+	publisherVersion      = "fixture-v2"
+	invalidSupervisorPath = "/__supervisor_fixture_invalid__/supervisor"
+	delegateRunnerName    = "delegate-run"
 )
 
-var acceptanceRegistry = buildAcceptanceRegistry()
+var acceptanceRegistry = catalog.Registry()
 
-// Main owns one wrapper process's immutable event recorder and its compiled
+// Main owns one wrapper process's event recorder and its compiled
 // application dependencies.
 type Main struct {
-	executable string
-	configPath string
-	deps       app.Dependencies
-	recorder   *eventRecorder
+	source   profile.Source
+	deps     app.Dependencies
+	recorder *recording.Recorder
 }
 
 // NewMain resolves the canonical wrapper executable and its sibling config.
 // Config errors remain lazy so collect/status/logs can recover saved evidence
 // without requiring current fixture files.
 func NewMain(executable string) *Main {
-	canonical, err := canonicalExecutable(executable)
+	canonical, err := reference.Executable(executable)
 	if err != nil {
 		canonical = invalidSupervisorPath
 	}
-	configPath := filepath.Join(filepath.Dir(canonical), fixtureConfigName)
-	m := &Main{executable: canonical, configPath: configPath}
+	configPath := filepath.Join(filepath.Dir(canonical), settings.FileName)
+	m := &Main{source: profile.Source(configPath)}
 	m.deps = app.Dependencies{
-		Catalog:                     buildAcceptanceCatalog(m.prepareProfile),
-		PrepareProfile:              m.prepareProfile,
+		Catalog:                     catalog.Build(m.source.Prepare),
+		PrepareProfile:              m.source.Prepare,
 		PredicateRegistry:           func() predicate.Registry { return acceptanceRegistry },
 		InitialSupervisorExecutable: invalidSupervisorPath,
 		RunnerExecutable:            filepath.Join(filepath.Dir(canonical), delegateRunnerName),
@@ -57,14 +56,14 @@ func NewMain(executable string) *Main {
 		// Acceptance fixtures measure supervisor behavior, not host load.
 		ResourceChecker: resourcecheck.Clear(),
 	}
-	if loaded, loadErr := loadHarnessConfig(configPath); loadErr == nil {
+	if loaded, loadErr := settings.Load(configPath); loadErr == nil {
 		m.deps.InitialSupervisorExecutable = loaded.Config.SupervisorExecutable
-		m.recorder = newEventRecorder(loaded.Config)
+		m.recorder = recording.New(loaded.Config)
 		m.deps.SupervisorOptions = pueue.Options{
-			Environment: cloneStrings(loaded.Config.Environment),
-			Observer:    m.recorder.supervisorEvent,
+			Environment: environment.Clone(loaded.Config.Environment),
+			Observer:    m.recorder.SupervisorEvent,
 		}
-		m.deps.ExecutionHooks = m.recorder.executionHooks(loaded.Config.Hooks)
+		m.deps.ExecutionHooks = m.recorder.ExecutionHooks(loaded.Config.Hooks)
 	}
 	return m
 }
@@ -84,7 +83,7 @@ func NewDependenciesForExecutable(executable string) app.Dependencies {
 func (m *Main) Dependencies() app.Dependencies { return m.deps }
 
 // ConfigPath returns the canonical sibling config path used by this wrapper.
-func (m *Main) ConfigPath() string { return m.configPath }
+func (m *Main) ConfigPath() string { return string(m.source) }
 
 // RunDelegate executes app.Run and closes this wrapper's process receipt.
 func (m *Main) RunDelegate(args []string, stdout, stderr io.Writer) int {
@@ -110,12 +109,12 @@ func (m *Main) run(call func() int, stderr io.Writer) int {
 	if m.recorder == nil {
 		return call()
 	}
-	if err := m.recorder.begin(os.Args); err != nil {
+	if err := m.recorder.Begin(os.Args); err != nil {
 		writeWrapperError(stderr, err)
 		return 1
 	}
 	code := call()
-	if err := m.recorder.finish(code, ""); err != nil {
+	if err := m.recorder.Finish(code, ""); err != nil {
 		writeWrapperError(stderr, err)
 		return 1
 	}
@@ -130,115 +129,4 @@ func writeWrapperError(stderr io.Writer, err error) {
 	}
 }
 
-func (m *Main) prepareProfile(request task.TaskRecord) (app.PreparedProfile, error) {
-	if request.Provider != fakeprovider.Provider || request.Mode != fakeprovider.Mode {
-		return app.PreparedProfile{}, fmt.Errorf("%w: fixture profile requires %s/%s", task.ErrIdentityMismatch, fakeprovider.Provider, fakeprovider.Mode)
-	}
-	if request.RequestedConfig.Model != "" || request.RequestedConfig.Effort != "" || request.RequestedConfig.NativeTimeout != "" {
-		return app.PreparedProfile{}, errors.New("fixture profile does not accept model, effort, or native timeout")
-	}
-	loaded, err := loadHarnessConfig(m.configPath)
-	if err != nil {
-		return app.PreparedProfile{}, err
-	}
-	providerExecutable, err := canonicalExecutable(loaded.Config.ProviderExecutable)
-	if err != nil {
-		return app.PreparedProfile{}, err
-	}
-	providerConfig, err := canonicalFileReference(loaded.Config.ProviderConfig)
-	if err != nil {
-		return app.PreparedProfile{}, err
-	}
-	configData, err := readRegular(providerConfig, maxConfigBytes)
-	if err != nil {
-		return app.PreparedProfile{}, err
-	}
-	if task.ComputeSHA256(configData) != loaded.Config.ProviderConfigSHA256 {
-		return app.PreparedProfile{}, errors.New("supervisor provider config digest mismatch")
-	}
-	providerConfigValue, err := fakeprovider.ParseProviderConfig(configData)
-	if err != nil {
-		return app.PreparedProfile{}, err
-	}
-	if providerConfigValue.TaskID != request.TaskID {
-		return app.PreparedProfile{}, task.ErrIdentityMismatch
-	}
-	predicateRef := fakeprovider.Predicate().Reference()
-	plan := execution.Plan{
-		Executable:  providerExecutable,
-		Arguments:   append([]string{providerConfig}, providerConfigValue.Argv...),
-		Directory:   request.CanonicalCwd,
-		Environment: cloneStrings(loaded.Config.Environment),
-		Predicate:   predicateRef,
-	}
-	effective := task.EffectiveConfig{Containment: "finite-fixture-process", Approval: "fixture-no-tools", Digest: task.ComputeSHA256(loaded.Raw)}
-	return app.PreparedProfile{
-		Plan:            plan,
-		ObservedVersion: fixtureObservedVersion,
-		Effective:       effective,
-		Identity: func(expected task.SessionExpectation, record func(task.SessionIdentity) error) (execution.IdentityObserver, error) {
-			return fakeprovider.NewIdentityObserver(request.TaskID, expected, record)
-		},
-	}, nil
-}
-
-func canonicalFileReference(path string) (string, error) {
-	if err := validateCleanAbsolute(path); err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return "", err
-	}
-	if filepath.Clean(resolved) != path {
-		return "", fmt.Errorf("supervisor path must be canonical: %w", errInvalidHarnessReference)
-	}
-	return path, nil
-}
-
-func cloneStrings(values []string) []string {
-	if values == nil {
-		return nil
-	}
-	cloned := make([]string, len(values))
-	copy(cloned, values)
-	return cloned
-}
-
-func buildAcceptanceRegistry() predicate.Registry {
-	fixtureInterpreter, err := predicate.Default().Resolve(task.FixturePredicateRef())
-	if err != nil {
-		panic(err)
-	}
-	registry, err := predicate.New(fixtureInterpreter, fakeprovider.Predicate())
-	if err != nil {
-		panic(err)
-	}
-	return registry
-}
-
-func buildAcceptanceCatalog(prepare app.PrepareProfile) commonprovider.Catalog {
-	catalog, err := commonprovider.NewCatalog(commonprovider.Registration{
-		Description: commonprovider.Description{
-			ID:               fakeprovider.Provider,
-			SupportedModes:   []string{fakeprovider.Mode},
-			SupportedOptions: []string{commonprovider.OptionContinuation},
-			Continuation:     commonprovider.ContinuationNative,
-			ReadOnly: commonprovider.ReadOnlyCapability{
-				Supported:   true,
-				Mechanism:   commonprovider.ReadOnlyNativePlan,
-				Containment: commonprovider.ReadOnlyProviderOwned,
-			},
-			Runtime:      commonprovider.RuntimeCapability{RequiredFlags: []string{"--fixture"}},
-			Discoverable: true,
-		},
-		Prepare:      commonprovider.ReadyCandidate(prepare),
-		Interpreters: []predicate.Interpreter{fakeprovider.Predicate()},
-	})
-	if err != nil {
-		panic(err)
-	}
-	return catalog
-}
-
-var _ app.PrepareProfile = (*Main)(nil).prepareProfile
+var _ app.PrepareProfile = profile.Source("").Prepare

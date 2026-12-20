@@ -7,9 +7,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	provider "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	pueue "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskenv "github.com/hishamkaram/delegation-layer/internal/task/environment"
+	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
+	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 )
 
 const (
@@ -31,7 +41,7 @@ const (
 )
 
 var (
-	ErrAdmissionExpired     = errors.New("inspection admission deadline expired")
+	ErrAdmissionExpired     = prooferr.NewVerdict("inspection admission deadline expired")
 	ErrInvalidAdmissionTime = errors.New("invalid inspection admission time")
 )
 
@@ -47,31 +57,31 @@ type Binding struct {
 	HelperExecutable string `json:"helper_executable"`
 	// Executable SHA fields are historical data only. New installed-path
 	// bindings omit both; the definition digest still covers command metadata.
-	HelperSHA256        string                  `json:"helper_sha256,omitempty"`
-	WorkerExecutable    string                  `json:"worker_executable"`
-	WorkerSHA256        string                  `json:"worker_sha256,omitempty"`
-	ExecutableIdentity  task.ExecutableIdentity `json:"executable_identity,omitempty"`
-	RunnerOwnership     string                  `json:"runner_ownership,omitempty"`
-	WorkerExitProof     string                  `json:"worker_exit_proof,omitempty"`
-	Environment         []string                `json:"environment,omitempty"`
-	EnvironmentRecorded bool                    `json:"environment_recorded,omitempty"`
-	Supervisor          task.SupervisorRef      `json:"supervisor"`
+	HelperSHA256        string                          `json:"helper_sha256,omitempty"`
+	WorkerExecutable    string                          `json:"worker_executable"`
+	WorkerSHA256        string                          `json:"worker_sha256,omitempty"`
+	ExecutableIdentity  execidentity.ExecutableIdentity `json:"executable_identity,omitempty"`
+	RunnerOwnership     string                          `json:"runner_ownership,omitempty"`
+	WorkerExitProof     string                          `json:"worker_exit_proof,omitempty"`
+	Environment         []string                        `json:"environment,omitempty"`
+	EnvironmentRecorded bool                            `json:"environment_recorded,omitempty"`
+	Supervisor          supervisorref.SupervisorRef     `json:"supervisor"`
 }
 
 // RequestRecord is the immutable admission request persisted outside ordinary
 // task directories. Task is the complete normalized task request.
 type RequestRecord struct {
-	SchemaVersion int             `json:"schema_version"`
-	RootID        string          `json:"root_id"`
-	TaskID        string          `json:"task_id"`
-	OperationID   string          `json:"operation_id,omitempty"`
-	Task          task.TaskRecord `json:"task"`
-	TaskSHA256    string          `json:"task_sha256"`
-	Binding       Binding         `json:"binding"`
-	Group         string          `json:"group"`
-	Label         string          `json:"label"`
-	CreatedAt     string          `json:"created_at"`
-	Deadline      string          `json:"deadline"`
+	SchemaVersion int                 `json:"schema_version"`
+	RootID        string              `json:"root_id"`
+	TaskID        string              `json:"task_id"`
+	OperationID   string              `json:"operation_id,omitempty"`
+	Task          taskspec.TaskRecord `json:"task"`
+	TaskSHA256    string              `json:"task_sha256"`
+	Binding       Binding             `json:"binding"`
+	Group         string              `json:"group"`
+	Label         string              `json:"label"`
+	CreatedAt     string              `json:"created_at"`
+	Deadline      string              `json:"deadline"`
 }
 
 // IdentityID names this journal, queue worker and lifetime. TaskID and the
@@ -111,12 +121,12 @@ type ManagedWorkerUpgradeRecord struct {
 	RequestSHA256 string `json:"request_sha256"`
 }
 
-func validText(value string) bool {
+func ValidText(value string) bool {
 	return value != "" && strings.TrimSpace(value) == value && !strings.ContainsRune(value, '\x00')
 }
 
 func validateAbsoluteCleanPath(name, value string) error {
-	if !validText(value) || !filepath.IsAbs(value) || filepath.Clean(value) != value {
+	if !ValidText(value) || !filepath.IsAbs(value) || filepath.Clean(value) != value {
 		return fmt.Errorf("%s must be a clean absolute path", name)
 	}
 	return nil
@@ -129,24 +139,24 @@ func ValidateBinding(binding Binding) error {
 	if err := validateWorkerAuthority(binding); err != nil {
 		return err
 	}
-	if err := task.ValidateEnvironment(binding.Environment); err != nil {
+	if err := taskenv.ValidateEnvironment(binding.Environment); err != nil {
 		return fmt.Errorf("inspection environment: %w", err)
 	}
-	if !validText(binding.DefinitionRevision) {
+	if !ValidText(binding.DefinitionRevision) {
 		return errors.New("missing inspection definition revision")
 	}
-	if err := task.ValidateSHA256(binding.DefinitionSHA256); err != nil {
+	if err := taskdigest.ValidateSHA256(binding.DefinitionSHA256); err != nil {
 		return fmt.Errorf("inspection definition digest: %w", err)
 	}
 	if binding.CapabilitySHA256 != "" {
-		if err := task.ValidateSHA256(binding.CapabilitySHA256); err != nil {
+		if err := taskdigest.ValidateSHA256(binding.CapabilitySHA256); err != nil {
 			return fmt.Errorf("inspection capability digest: %w", err)
 		}
 	}
 	if err := validateBindingExecutables(binding); err != nil {
 		return err
 	}
-	if err := task.ValidateFreshSupervisorRef(binding.Supervisor); err != nil {
+	if err := supervisorref.ValidateFreshSupervisorRef(binding.Supervisor); err != nil {
 		return fmt.Errorf("inspection supervisor binding: %w", err)
 	}
 	return nil
@@ -154,14 +164,14 @@ func ValidateBinding(binding Binding) error {
 
 func validateWorkerAuthority(binding Binding) error {
 	switch binding.RunnerOwnership {
-	case "", task.RunnerOwnershipManaged, task.RunnerOwnershipCustom:
+	case "", taskmeta.RunnerOwnershipManaged, taskmeta.RunnerOwnershipCustom:
 	default:
 		return errors.New("invalid inspection runner ownership")
 	}
 	switch binding.WorkerExitProof {
 	case "":
 	case WorkerExitProofGuardianWaitV1:
-		if binding.RunnerOwnership != task.RunnerOwnershipManaged && binding.RunnerOwnership != task.RunnerOwnershipCustom {
+		if binding.RunnerOwnership != taskmeta.RunnerOwnershipManaged && binding.RunnerOwnership != taskmeta.RunnerOwnershipCustom {
 			return errors.New("guardian Wait proof requires explicit runner ownership")
 		}
 	default:
@@ -171,7 +181,7 @@ func validateWorkerAuthority(binding Binding) error {
 }
 
 func CanonicalTimestamp(name, value string) (time.Time, error) {
-	if !validText(value) {
+	if !ValidText(value) {
 		return time.Time{}, fmt.Errorf("missing %s", name)
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, value)
@@ -186,38 +196,38 @@ func CanonicalTimestamp(name, value string) (time.Time, error) {
 
 func validateRequestIdentity(record RequestRecord, expectedRoot string) error {
 	if record.SchemaVersion != task.SchemaVersion {
-		return fmt.Errorf("%w: inspection request schema %d", task.ErrUnsupportedSchema, record.SchemaVersion)
+		return fmt.Errorf("%w: inspection request schema %d", taskfault.ErrUnsupportedSchema, record.SchemaVersion)
 	}
-	if err := task.ValidateRootID(record.RootID); err != nil {
+	if err := recordid.ValidateRootID(record.RootID); err != nil {
 		return err
 	}
-	if err := task.ValidateTaskID(record.IdentityID()); err != nil {
+	if err := recordid.ValidateTaskID(record.IdentityID()); err != nil {
 		return err
 	}
 	if expectedRoot != "" && record.RootID != expectedRoot {
-		return task.ErrIdentityMismatch
+		return taskfault.ErrIdentityMismatch
 	}
 	if record.Task.RootID != record.RootID || record.Task.TaskID != record.TaskID {
-		return task.ErrIdentityMismatch
+		return taskfault.ErrIdentityMismatch
 	}
-	if err := task.ValidateTaskRecord(&record.Task); err != nil {
+	if err := taskspec.ValidateTaskRecord(&record.Task); err != nil {
 		return err
 	}
-	taskBytes, err := task.MarshalCanonical(record.Task)
+	taskBytes, err := controlrecord.MarshalCanonical(record.Task)
 	if err != nil {
 		return err
 	}
-	if taskDigestErr := task.ValidateSHA256(record.TaskSHA256); taskDigestErr != nil {
+	if taskDigestErr := taskdigest.ValidateSHA256(record.TaskSHA256); taskDigestErr != nil {
 		return taskDigestErr
 	}
-	if task.ComputeSHA256(taskBytes) != record.TaskSHA256 {
+	if taskdigest.ComputeSHA256(taskBytes) != record.TaskSHA256 {
 		return task.ErrEvidenceFault
 	}
 	if bindingErr := ValidateBinding(record.Binding); bindingErr != nil {
 		return bindingErr
 	}
 	if record.Label != LabelForIdentity(record.RootID, record.IdentityID()) {
-		return task.ErrIdentityMismatch
+		return taskfault.ErrIdentityMismatch
 	}
 	return ValidateRequestGroup(record)
 }
@@ -227,7 +237,7 @@ func ValidateRequestGroup(record RequestRecord) error {
 		return nil
 	}
 	if record.Group != "default" {
-		return task.ErrIdentityMismatch
+		return taskfault.ErrIdentityMismatch
 	}
 	if record.Binding.DefinitionRevision != provider.RuntimeInspectionRevision || record.Binding.CapabilitySHA256 == "" {
 		return fmt.Errorf("%w: default inspection group requires a runtime capability binding", task.ErrEvidenceFault)
@@ -267,9 +277,9 @@ func ValidateRequestRecord(record RequestRecord, expectedRoot string) error {
 
 func ValidateClaimRecord(schema int, digest, createdAt string) error {
 	if schema != task.SchemaVersion {
-		return fmt.Errorf("%w: inspection claim schema %d", task.ErrUnsupportedSchema, schema)
+		return fmt.Errorf("%w: inspection claim schema %d", taskfault.ErrUnsupportedSchema, schema)
 	}
-	if err := task.ValidateSHA256(digest); err != nil {
+	if err := taskdigest.ValidateSHA256(digest); err != nil {
 		return err
 	}
 	_, err := CanonicalTimestamp("inspection claim created_at", createdAt)
@@ -280,7 +290,7 @@ func GroupForRoot(rootID string) string { return groupPrefix + rootID }
 
 func LabelForIdentity(rootID, taskID string) string { return GroupForRoot(rootID) + "-" + taskID }
 
-func CloneTaskRecord(record task.TaskRecord) task.TaskRecord {
+func CloneTaskRecord(record taskspec.TaskRecord) taskspec.TaskRecord {
 	copy := record
 	copy.Workspace = record.Workspace.Clone()
 	copy.Origin = record.Origin.Clone()

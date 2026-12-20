@@ -1,0 +1,106 @@
+[
+  {
+    "path": "internal/app/migration_test.go",
+    "sha256": "e0e43aed5d387947fb00498f3f5d84c1db6080d2177eb95c7f6413d44a27c46e",
+    "owner": "Application migration of historical supervisor bindings",
+    "invariant": "A retry must preserve the selected installation, task bytes and group identity across partial transitions, including refusal before shutdown.",
+    "consumers": "Explicit supervisor migration and inspection callback recovery scenarios",
+    "constraint": "The application fixture replaces its private current client and the scenario's successor under the same bootstrap lock. It must register the client even on a failed preparation. Moving the scenarios outside app would expose the live lookup, command outcome and authority to replace the fixture's client. Separate fixtures own historical pair files, restart intent, group alternatives and callback installation."
+  },
+  {
+    "path": "internal/gatewayservice/job_test.go",
+    "sha256": "06f27271457ca1b55df62ba81d3db8b394faa20c9fc9fef4e683ad8405e0e7dc",
+    "owner": "gatewayservice.Manager GUI job lifecycle",
+    "invariant": "One invocation can start at most one GUI child. A retry with uncertain evidence must retain the accepted seed.",
+    "consumers": "RunGUIUpgrade, ClaimGUIUpgrade and retained-current recovery tests",
+    "constraint": "The race harness pauses the manager's private slot between publication, child claim and observation. Exposing that slot to an external fixture would let it bypass the profile lock. The launch registry and crash stimuli have separate owners."
+  },
+  {
+    "path": "internal/pueue/callback_test.go",
+    "sha256": "94ee47d6f4a9cb367adf9b551674d1aacd6b394239b19f9afffc3d089f922a17",
+    "owner": "pueue installed callback migration",
+    "invariant": "A prepared journal and a stopped predecessor confer different authority. A retry must preserve callback identity until every daemon is accounted for.",
+    "consumers": "Historical and installed-pair callback recovery tests",
+    "constraint": "These tests change the candidate client's private migration authorizer at the prepared journal. The fixture owns daemon waits through teardown, including when a failed binding still has a live probe. Client closure and pinned directory disposal belong to clientfixture. Standalone callback policy cases use callbackfixture."
+  },
+  {
+    "path": "internal/pueue/relaunch_test.go",
+    "sha256": "f33c8f7cba0ba592b7d4188dd66386997e149a9ef527713ca00013eb39155227",
+    "owner": "pueue runtime restart integration",
+    "invariant": "A restarted daemon may acquire only the accepted generation. Recovery must observe the old daemon's exit before disposing its endpoint.",
+    "consumers": "Runtime restart tests with native Pueue processes and restart records",
+    "constraint": "Staging an interrupted restart requires installing the private process observer and inspecting the pinned candidate generation. Moving the harness would expose a client mutation path to callers outside pueue."
+  },
+  {
+    "path": "internal/pueue/restart.go",
+    "sha256": "c182bcd9ba1e54d79f4ae2a0472a14606253a52d79e2d46fa42c47d6adeab196",
+    "owner": "pueue restart under the exclusive bootstrap lock",
+    "invariant": "A recorded successor and the active bootstrap must still match when reserving a single daemon birth.",
+    "consumers": "Private restart, startup recovery and successor launch",
+    "constraint": "The lock identity and the consumable launch capability are private to pueue. Moving one phase outside this owner would require exporting those capabilities. Record matching and birth reservation remain in the record owners."
+  },
+  {
+    "path": "internal/pueue/upgrade.go",
+    "sha256": "ead378c59c9464c477d59337115e08e681998b01d196bbf2f8290de5932aaf2d",
+    "owner": "pueue private installation transition",
+    "invariant": "Advance only under the pinned root, generation guard and bootstrap lock. Preserve the existing operation and accepted pair across retries.",
+    "consumers": "Private upgrade preparation, reselection, completion and recovery",
+    "constraint": "The generation callback must recheck pueue's bootstrap lock and retain the client through pending commands. Releasing it between validation and state change would allow a competing pair to replace the observed one. The drain record and reselection rules are separate."
+  },
+  {
+    "path": "internal/taskdir/auxiliary.go",
+    "sha256": "8d76d673544b13d9fd42ffd92737e607eaf7a90a526c83af1d47274a1d0d525b",
+    "owner": "taskdir.ControlLifetime",
+    "invariant": "Each control lifetime record belongs to one pinned operation. A reporting view may neither prove a record nor authorize a write.",
+    "consumers": "Control lifetimes used by inspection and workspace operations",
+    "constraint": "The handle carries a private control directory, binding and read mode. All nested reads share its transaction. Moving those methods would expose transaction selection or permit a reporting handle to request a stronger mode."
+  },
+  {
+    "path": "internal/taskdir/connector_test.go",
+    "sha256": "65dc6abdd6fcbf4e47976b9e945303cde59df1d9f4865fa0a694ec9c8c471521",
+    "owner": "taskdir connector inventory fencing",
+    "invariant": "No partial task, changed request or unverified owner may authorize a connector decision.",
+    "consumers": "Connector inventory, origin reads and recovery tests",
+    "constraint": "The tests contend on the store's private namespace lock and inject failures through the exact reader store, including the assertion that cleanup retains a distinct handle. The creation gate is owned separately."
+  },
+  {
+    "path": "internal/taskdir/custody_test.go",
+    "sha256": "d36055cce7adbd65602f834663653098d2b76402174c9e1b0049da7e24ea62a8",
+    "owner": "taskdir lifetime owner arbitration",
+    "invariant": "Busy, canceled and partially acquired leases must retain all live lock obligations. Only release may unblock a competing owner.",
+    "consumers": "Task and control lifetime owner, existing-only acquisition and stop observation tests",
+    "constraint": "The tests hold the store's own maintenance lock and interleave release, duplication and control close. A separate package would need privileged access to the native lock and close state. Shared cleanup belongs to ownerlease."
+  },
+  {
+    "path": "internal/taskdir/lifetime.go",
+    "sha256": "f1dbf3a3ac8b2dc898873c530753f580470d2b8d2953d77d77368ebc2d82c830",
+    "owner": "taskdir.TaskDir lifetime persistence",
+    "invariant": "Keep intent, registration, launch, worker, termination and Wait bound to the same prepared task and observed winner.",
+    "consumers": "Guardian registration, queue closure and worker recovery",
+    "constraint": "The record methods validate the private prepared snapshot and commit through TaskDir's create-once path under its leases. Exposing the raw recorder would let callers bypass that binding. Record validity and comparison stay with their domain owners."
+  },
+  {
+    "path": "internal/taskdir/lifetime_test.go",
+    "sha256": "6619a27e4e11d26d947d55974ecbeeb3cbea9fb6c30cfcd0b39d18300b95c7d3",
+    "owner": "taskdir task lifetime journal tests",
+    "invariant": "No record may outlive its required binding or claim a failed proof. Legacy records must remain readable without rewriting them.",
+    "consumers": "Task registration, launch, cancellation and worker Wait tests",
+    "constraint": "The suite seeds legacy records through the private recorder and gates reads and writes on the store's maintenance lock. Those capabilities cannot safely be offered to production callers for fixture construction."
+  },
+  {
+    "path": "internal/taskdir/retirement.go",
+    "sha256": "9f46a774badb6752d52c7b374dc6b3b55535ccf374abb68ea40eb368048a6e45",
+    "owner": "taskdir.Store task retirement commit and recovery",
+    "invariant": "A tombstone must describe the exact task moved under namespace and session exclusion. An ambiguous commit must be provable on retry.",
+    "consumers": "Retention assessment, retirement, task lookup and session recovery",
+    "constraint": "A candidate holds the private task, session witness and namespace authority from assessment through the rename and parent barriers. Exporting any phase would let the candidate escape its lease. Eligibility, record shape and persisted paths have separate owners."
+  },
+  {
+    "path": "internal/taskdir/retirement_test.go",
+    "sha256": "75cb51021421b14adf71ccc3ce1de5f7eb807870e87da4089b915a070c9a9889",
+    "owner": "taskdir retirement integration",
+    "invariant": "Assessment stays passive. Publication and recovery preserve a live claimant and refuse conflicting evidence.",
+    "consumers": "Store retirement, absence classification and session release tests",
+    "constraint": "Real competing run and maintenance locks are acquired directly on private store and task handles. These cases must observe those locks during the same transaction. Reusable guards and fault injectors live in retirement test support."
+  }
+]

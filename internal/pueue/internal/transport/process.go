@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 )
 
 type cappedCapture struct {
@@ -19,7 +20,7 @@ type cappedCapture struct {
 // Write drains even excess output; returning a short write would abandon a pipe.
 func (w *cappedCapture) Write(p []byte) (int, error) {
 	n := len(p)
-	remaining := MaxControlBytes - len(w.data)
+	remaining := protocol.MaxControlBytes - len(w.data)
 	if len(p) > remaining {
 		w.overflow = true
 		p = p[:remaining]
@@ -29,33 +30,29 @@ func (w *cappedCapture) Write(p []byte) (int, error) {
 }
 
 func StartOwned(cmd *exec.Cmd) *Pending {
-	return StartOwnedObserved(cmd, "", nil)
-}
-
-func StartOwnedObserved(cmd *exec.Cmd, commandID string, observer func(CommandEvent)) *Pending {
-	return StartOwnedCaptured(cmd, commandID, observer, "", nil)
+	return StartOwnedCaptured(cmd, "", nil, "", nil)
 }
 
 // statusVersion selects streaming status projection while preserving the same
 // Start/Wait owner and pending-command lifetime as every other control command.
-func StartOwnedCaptured(cmd *exec.Cmd, commandID string, observer func(CommandEvent), statusVersion string, report func(error)) *Pending {
+func StartOwnedCaptured(cmd *exec.Cmd, commandID string, observer func(protocol.CommandEvent), statusVersion string, report func(error)) *Pending {
 	p := NewPending(cmd.Args, report)
 	go func() {
-		emitCommand(observer, commandID, "entry", cmd, CommandResult{ExitCode: -1})
-		result := exactStartWait(cmd, statusVersion, func(started CommandResult) {
-			emitCommand(observer, commandID, "started", cmd, started)
+		EmitCommand(observer, commandID, "entry", cmd, CommandResult{ExitCode: -1})
+		result := RunOwnedCommand(cmd, statusVersion, func(started CommandResult) {
+			EmitCommand(observer, commandID, "started", cmd, started)
 		})
-		emitCommand(observer, commandID, "completed", cmd, result)
+		EmitCommand(observer, commandID, "completed", cmd, result)
 		CompletePending(p, result)
 	}()
 	return p
 }
 
-// exactStartWait is the sole Start/Wait implementation for supervisor
+// RunOwnedCommand is the sole Start/Wait implementation for supervisor
 // controls. Both the in-process test owner and the one-shot external owner use
 // it so output draining, status projection, and completion semantics cannot
 // drift.
-func exactStartWait(cmd *exec.Cmd, statusVersion string, onStarted func(CommandResult)) CommandResult {
+func RunOwnedCommand(cmd *exec.Cmd, statusVersion string, onStarted func(CommandResult)) CommandResult {
 	stdout, stderr := &cappedCapture{}, &cappedCapture{}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	var status *statusCapture
@@ -90,7 +87,7 @@ func exactStartWait(cmd *exec.Cmd, statusVersion string, onStarted func(CommandR
 	}
 	result.Stdout, result.Stderr = stdout.data, stderr.data
 	if stdout.overflow || stderr.overflow {
-		result.Err = errors.Join(result.Err, ErrControlLimit)
+		result.Err = errors.Join(result.Err, protocol.ErrControlLimit)
 	}
 	return result
 }
@@ -102,7 +99,7 @@ type statusCapture struct {
 	reader   *os.File
 	writer   *os.File
 	done     chan struct{}
-	snapshot QueueSnapshot
+	snapshot queuestatus.QueueSnapshot
 	err      error
 }
 
@@ -113,7 +110,7 @@ func newStatusCapture(version string) (*statusCapture, error) {
 	}
 	capture := &statusCapture{reader: reader, writer: writer, done: make(chan struct{})}
 	go func() {
-		capture.snapshot, capture.err = protocol.ParseQueueSnapshotStream(reader, version)
+		capture.snapshot, capture.err = queuestatus.ParseQueueSnapshotStream(reader, version)
 		_, drainErr := io.Copy(io.Discard, reader)
 		capture.err = errors.Join(capture.err, drainErr, reader.Close())
 		close(capture.done)
@@ -121,20 +118,16 @@ func newStatusCapture(version string) (*statusCapture, error) {
 	return capture, nil
 }
 
-func (c *statusCapture) finish() (QueueSnapshot, error) {
+func (c *statusCapture) finish() (queuestatus.QueueSnapshot, error) {
 	closeErr := c.writer.Close()
 	<-c.done
 	return c.snapshot, errors.Join(c.err, closeErr)
 }
 
-func emitCommand(observer func(CommandEvent), id, stage string, cmd *exec.Cmd, result CommandResult) {
+func EmitCommand(observer func(protocol.CommandEvent), id, stage string, cmd *exec.Cmd, result CommandResult) {
 	if observer != nil {
-		observer(CommandEvent{CommandID: id, Stage: stage, Argv: append([]string(nil), cmd.Args...), PID: result.PID, ExitCode: result.ExitCode})
+		observer(protocol.CommandEvent{CommandID: id, Stage: stage, Argv: append([]string(nil), cmd.Args...), PID: result.PID, ExitCode: result.ExitCode})
 	}
-}
-
-func EmitCommand(observer func(CommandEvent), id, stage string, cmd *exec.Cmd, result CommandResult) {
-	emitCommand(observer, id, stage, cmd, result)
 }
 
 func ObserveCommand(ctx context.Context, p *Pending, timeout time.Duration) (CommandResult, error) {
@@ -242,8 +235,4 @@ func ReapPending(pending *Pending) CommandResult {
 	<-pending.Done()
 	result, _ := pending.Result()
 	return result
-}
-
-func RunOwnedCommand(cmd *exec.Cmd, statusVersion string, onStarted func(CommandResult)) CommandResult {
-	return exactStartWait(cmd, statusVersion, onStarted)
 }

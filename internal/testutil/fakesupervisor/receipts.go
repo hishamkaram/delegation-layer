@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 )
 
 func newInvocationID() (string, error) {
@@ -23,7 +23,7 @@ func writeEntryReceipt(dir string, receipt EntryReceipt) error {
 	if err := ensureReceiptDir(dir); err != nil {
 		return err
 	}
-	data, err := task.MarshalCanonical(receipt)
+	data, err := controlrecord.MarshalCanonical(receipt)
 	if err != nil {
 		return err
 	}
@@ -34,7 +34,7 @@ func writeCompletionReceipt(dir string, receipt CompletionReceipt) error {
 	if err := ensureReceiptDir(dir); err != nil {
 		return err
 	}
-	data, err := task.MarshalCanonical(receipt)
+	data, err := controlrecord.MarshalCanonical(receipt)
 	if err != nil {
 		return err
 	}

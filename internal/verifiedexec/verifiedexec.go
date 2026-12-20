@@ -1,4 +1,4 @@
-// Package verifiedexec owns metadata lookup and disposal of historical executable pools.
+// Package verifiedexec resolves installed executable paths from selected environments and file metadata.
 package verifiedexec
 
 import (

@@ -17,7 +17,7 @@ type Target struct {
 	CgroupPath string
 }
 
-func (t Target) valid() bool {
+func (t Target) Valid() bool {
 	return t.Identity != "" && (t.PID > 0 || t.CgroupPath != "")
 }
 

@@ -12,7 +12,9 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/history"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/remote"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
@@ -197,16 +199,16 @@ func TestSessionScanIncludesPassiveObservations(t *testing.T) {
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	must(t, err)
 	id := strings.Repeat("a", 32)
-	destination := remote.Identity{Host: "fixture", Port: 22, User: "fixture", HostKey: "pinned", Root: home, RootID: strings.Repeat("b", 32)}
+	destination := remoteprotocol.Identity{Host: "fixture", Port: 22, User: "fixture", HostKey: "pinned", Root: home, RootID: strings.Repeat("b", 32)}
 	brief := []byte("brief")
-	intent := remote.Intent{Version: remote.ProtocolVersion, OriginRootID: store.RootID, TaskID: id, Device: "fixture-device", Executable: "delegate", Destination: destination, Provider: "fixture:test", Config: task.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: home, Brief: remote.Descriptor{Name: "brief.md", Length: int64(len(brief)), SHA256: task.ComputeSHA256(brief)}}
+	intent := remoteprotocol.Intent{Version: remoteprotocol.ProtocolVersion, OriginRootID: store.RootID, TaskID: id, Device: "fixture-device", Executable: "delegate", Destination: destination, Provider: "fixture:test", Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: home, Brief: remoteprotocol.Descriptor{Name: "brief.md", Length: int64(len(brief)), SHA256: taskdigest.ComputeSHA256(brief)}}
 	reference, err := remote.OpenReference(t.Context(), store, id, true)
 	must(t, err)
 	t.Cleanup(func() { must(t, reference.Close()) })
 	must(t, reference.SaveIntent(t.Context(), intent, brief))
 	envelope, err := json.Marshal(map[string]string{"task_id": id, "root_id": destination.RootID, "admission": "admitted", "liveness": "undetermined", "publication": "committed"})
 	must(t, err)
-	must(t, reference.Observe(t.Context(), remote.Response{Version: remote.ProtocolVersion, Identity: destination, Envelope: envelope}))
+	must(t, reference.Observe(t.Context(), remoteprotocol.Response{Version: remoteprotocol.ProtocolVersion, Identity: destination, Envelope: envelope}))
 	s := New(history.Options{Root: store.Root, Environment: []string{"HOME=" + home, "XDG_CACHE_HOME=" + filepath.Join(home, "cache")}, Registry: predicate.Default()})
 	t.Cleanup(func() { must(t, s.Close()) })
 	must(t, s.open(t.Context()))

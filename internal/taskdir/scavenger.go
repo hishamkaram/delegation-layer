@@ -1,23 +1,11 @@
 package taskdir
 
 import (
-	"encoding/hex"
 	"errors"
 	"path/filepath"
-	"strings"
-)
 
-func IsRecognizedStageFile(name string) bool {
-	if len(name) != 42 || !strings.HasPrefix(name, "stage.") || !strings.HasSuffix(name, ".tmp") {
-		return false
-	}
-	id := name[6:38]
-	if strings.ToLower(id) != id {
-		return false
-	}
-	_, err := hex.DecodeString(id)
-	return err == nil
-}
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/stagename"
+)
 
 func (s *Store) Scavenge() (cleaned int, resultErr error) {
 	if err := s.maintLock.LockEXNonblocking(); err != nil {
@@ -48,19 +36,23 @@ func (s *Store) scavengeDirectory(path string) (int, error) {
 			}
 			continue
 		}
-		if !IsRecognizedStageFile(entry.Name()) {
+		if !stagename.Recognized(entry.Name()) {
 			continue
 		}
 		if _, e := s.exists(name); e != nil {
 			return cleaned, e
 		}
-		if e := s.unlink(name); e != nil {
-			return cleaned, e
+		closeErr, unlinkErr := s.unlink(name)
+		if unlinkErr != nil {
+			return cleaned, errors.Join(unlinkErr, closeErr)
 		}
-		if e := s.barrierDir(path); e != nil {
-			return cleaned, e
+		if barrierErr := s.barrierDir(path); barrierErr != nil {
+			return cleaned, errors.Join(barrierErr, closeErr)
 		}
 		cleaned++
+		if closeErr != nil {
+			return cleaned, closeErr
+		}
 	}
 	return cleaned, nil
 }

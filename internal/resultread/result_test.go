@@ -8,11 +8,13 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskpayload "github.com/hishamkaram/delegation-layer/internal/task/payload"
 )
 
 func TestReadVerifiesHiddenTailBeforeReleasingRange(t *testing.T) {
 	data := []byte("zero: selected range; hidden authoritative tail")
-	descriptor := task.PayloadDescriptor{Basename: "result.txt", Length: int64(len(data)), SHA256: task.ComputeSHA256(data)}
+	descriptor := taskpayload.PayloadDescriptor{Basename: "result.txt", Length: int64(len(data)), SHA256: taskdigest.ComputeSHA256(data)}
 	got, err := Read(t.Context(), bytes.NewReader(data), descriptor, 6, 8)
 	if err != nil || string(got.Data) != "selected" || got.NextOffset != 14 || got.EOF {
 		t.Fatalf("range=%+v error=%v", got, err)
@@ -39,7 +41,7 @@ func (r finalCancelReader) Read(data []byte) (int, error) {
 
 func TestReadCancellationAtEOFReturnsNoTrustedBytes(t *testing.T) {
 	data := []byte("complete")
-	descriptor := task.PayloadDescriptor{Basename: "result.txt", Length: int64(len(data)), SHA256: task.ComputeSHA256(data)}
+	descriptor := taskpayload.PayloadDescriptor{Basename: "result.txt", Length: int64(len(data)), SHA256: taskdigest.ComputeSHA256(data)}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	got, err := Read(ctx, finalCancelReader{bytes.NewReader(data), cancel}, descriptor, 0, 5)
@@ -50,7 +52,7 @@ func TestReadCancellationAtEOFReturnsNoTrustedBytes(t *testing.T) {
 
 func TestReadRepresentative64MiBPayloadWithBoundedRange(t *testing.T) {
 	data := bytes.Repeat([]byte("abcdefgh"), 8<<20)
-	descriptor := task.PayloadDescriptor{Basename: "result.txt", Length: int64(len(data)), SHA256: task.ComputeSHA256(data)}
+	descriptor := taskpayload.PayloadDescriptor{Basename: "result.txt", Length: int64(len(data)), SHA256: taskdigest.ComputeSHA256(data)}
 	got, err := Read(t.Context(), bytes.NewReader(data), descriptor, descriptor.Length-8, 65536)
 	if err != nil || string(got.Data) != "abcdefgh" || !got.EOF {
 		t.Fatalf("64MiB final range=%+v %v", got, err)
@@ -65,7 +67,7 @@ func TestReadRepresentative64MiBPayloadWithBoundedRange(t *testing.T) {
 
 func TestCopyVerifiesCompletePayload(t *testing.T) {
 	data := bytes.Repeat([]byte("answer€"), 15000)
-	descriptor := task.PayloadDescriptor{Basename: "result.txt", Length: int64(len(data)), SHA256: task.ComputeSHA256(data)}
+	descriptor := taskpayload.PayloadDescriptor{Basename: "result.txt", Length: int64(len(data)), SHA256: taskdigest.ComputeSHA256(data)}
 	for _, scenario := range []struct {
 		name  string
 		data  []byte
@@ -101,7 +103,7 @@ type shortWriter struct{}
 func (shortWriter) Write(data []byte) (int, error) { return len(data) - 1, nil }
 
 func TestCopyRejectsEmptyPayload(t *testing.T) {
-	descriptor := task.PayloadDescriptor{Basename: "result.txt", SHA256: task.ComputeSHA256(nil)}
+	descriptor := taskpayload.PayloadDescriptor{Basename: "result.txt", SHA256: taskdigest.ComputeSHA256(nil)}
 	var output bytes.Buffer
 	if err := copyVerified(t.Context(), bytes.NewReader(nil), descriptor, &output); !errors.Is(err, task.ErrInvariantFault) || output.Len() != 0 {
 		t.Fatalf("empty invalid payload accepted: %v", err)

@@ -3,12 +3,14 @@ package host
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"os"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
+	hostproc "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/process"
+
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
@@ -19,14 +21,14 @@ type Foreground struct {
 	owner   *Lease
 	store   *taskdir.Store
 	journal *taskdir.ControlDir
-	epoch   epochRecord
+	epoch   hostjournal.Epoch
 }
 
 func (l *Lease) AnnounceForeground(ctx context.Context, store *taskdir.Store) (result *Foreground, resultErr error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.lock == nil || store == nil || l.rootID != store.RootID || l.root != store.Root {
-		return nil, ErrIdentity
+		return nil, protocol.ErrIdentity
 	}
 	journal, err := store.OpenSchedulerHostContext(ctx, true)
 	if err != nil {
@@ -37,7 +39,7 @@ func (l *Lease) AnnounceForeground(ctx context.Context, store *taskdir.Store) (r
 			resultErr = errors.Join(resultErr, journal.Close())
 		}
 	}()
-	sequence, err := nextSequence(ctx, journal)
+	sequence, err := hostjournal.NextSequence(ctx, journal)
 	if err != nil {
 		return nil, err
 	}
@@ -45,12 +47,12 @@ func (l *Lease) AnnounceForeground(ctx context.Context, store *taskdir.Store) (r
 	if err != nil {
 		return nil, err
 	}
-	ref, err := lifetime.ObserveProcess(os.Getpid())
+	ref, err := processwatch.ObserveProcess(os.Getpid())
 	if err != nil {
 		return nil, err
 	}
-	record := epochRecord{Protocol: ProtocolVersion, RootID: store.RootID, Sequence: sequence, Epoch: epoch, Host: identity(ref), UID: os.Geteuid(), Kind: foregroundController}
-	if _, err = publishRecord(ctx, journal, epochName(sequence), record); err != nil {
+	record := hostjournal.Epoch{Protocol: protocol.ProtocolVersion, RootID: store.RootID, Sequence: sequence, Epoch: epoch, Host: hostproc.Identity(ref), UID: os.Geteuid(), Kind: hostjournal.Foreground}
+	if _, err = hostjournal.Publish(ctx, journal, hostjournal.EpochName(sequence), record); err != nil {
 		return nil, err
 	}
 	return &Foreground{owner: l, store: store, journal: journal, epoch: record}, nil
@@ -67,37 +69,9 @@ func (f *Foreground) Finish(ctx context.Context) (resultErr error) {
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, execution.Close()) }()
-	finished := foregroundDoneRecord{RootID: f.epoch.RootID, Epoch: f.epoch.Epoch, Host: f.epoch.Host}
-	_, err = publishRecord(ctx, f.journal, foregroundDoneName(f.epoch.Sequence), finished)
+	finished := hostjournal.ForegroundDone{RootID: f.epoch.RootID, Epoch: f.epoch.Epoch, Host: f.epoch.Host}
+	_, err = hostjournal.Publish(ctx, f.journal, hostjournal.ForegroundDoneName(f.epoch.Sequence), finished)
 	return err
 }
 
 func (f *Foreground) Close() error { return f.journal.Close() }
-
-func observeForeground(ctx context.Context, query Query, epoch epochRecord) (Status, error) {
-	status := Status{State: "foreground", Epoch: epoch.Epoch, Protocol: epoch.Protocol, BuildID: epoch.BuildID, Host: epoch.Host, LastError: "foreground_stop_required"}
-	present, err := identityPresent(epoch.Host)
-	if err != nil {
-		return status, err
-	}
-	if !present {
-		status.State, status.LastError = "no_host_observed", ""
-		return status, nil
-	}
-	data, err := query.Store.ReadSchedulerHostRecordContext(ctx, foregroundDoneName(epoch.Sequence))
-	if task.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, fs.ErrNotExist) }) {
-		return status, nil
-	}
-	if err != nil {
-		return status, err
-	}
-	var record foregroundDoneRecord
-	if err = task.DecodeStrict(data, &record); err != nil {
-		return status, err
-	}
-	if record.RootID != epoch.RootID || record.Epoch != epoch.Epoch || record.Host != epoch.Host {
-		return status, ErrIdentity
-	}
-	status.State, status.LastError = "no_host_observed", ""
-	return status, nil
-}

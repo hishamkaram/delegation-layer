@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
+	commandoutput "github.com/hishamkaram/delegation-layer/internal/app/output"
+	"github.com/hishamkaram/delegation-layer/internal/app/providerview"
 )
 
 func TestCatalogCompositionRunsProvidersWithoutSupervisorConfig(t *testing.T) {
@@ -36,11 +38,11 @@ func TestCatalogCompositionRunsProvidersWithoutSupervisorConfig(t *testing.T) {
 	if code := app.Run([]string{"providers", "--json"}, &stdout, &stderr, deps); code != 0 {
 		t.Fatalf("providers returned %d: stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
-	var response app.ProviderResponse
+	var response providerview.Response
 	if err = json.Unmarshal(stdout.Bytes(), &response); err != nil {
 		t.Fatalf("providers response was not JSON: %v (%q)", err, stdout.String())
 	}
-	if response.SchemaVersion != app.OutputSchemaVersion || len(response.Providers) != len(deps.Catalog.Descriptions()) || response.Error != "" {
+	if response.SchemaVersion != commandoutput.SchemaVersion || len(response.Providers) != len(deps.Catalog.Descriptions()) || response.Error != "" {
 		t.Fatalf("unexpected provider response: %+v", response)
 	}
 }

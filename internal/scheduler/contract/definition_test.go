@@ -6,7 +6,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/config/policy"
+	schedulehookcontract "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/hook"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract/internal/testsupport/contractfixture"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract/internal/testsupport/selectionfixture"
+	schedulerequest "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/request"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	"github.com/hishamkaram/delegation-layer/internal/task/reviewtarget"
 )
 
 // goldenDefinitionSHA256 pins the canonical digest record of testDefinition. It
@@ -17,8 +25,8 @@ func TestValidateDefinitionBoundsEveryImmutableField(t *testing.T) {
 	cases := map[string]func(*Definition){
 		"empty brief":                func(d *Definition) { d.Brief = nil },
 		"brief over limit":           func(d *Definition) { d.Brief = make([]byte, task.MaxBriefSize+1) },
-		"uppercase schedule id":      func(d *Definition) { d.ScheduleID = strings.ToUpper(testScheduleID) },
-		"short schedule id":          func(d *Definition) { d.ScheduleID = testScheduleID[:31] },
+		"uppercase schedule id":      func(d *Definition) { d.ScheduleID = strings.ToUpper(contractfixture.ScheduleID) },
+		"short schedule id":          func(d *Definition) { d.ScheduleID = contractfixture.ScheduleID[:31] },
 		"local created_at":           func(d *Definition) { d.CreatedAt = time.Unix(1_000, 0) },
 		"zero created_at":            func(d *Definition) { d.CreatedAt = time.Time{} },
 		"empty cron":                 func(d *Definition) { d.Cron = "" },
@@ -52,7 +60,7 @@ func TestDefinitionDigestBindsEveryImmutableField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("digest: %v", err)
 	}
-	if base.BriefSHA256 != task.ComputeSHA256(testDefinition().Brief) {
+	if base.BriefSHA256 != taskdigest.ComputeSHA256(testDefinition().Brief) {
 		t.Fatalf("brief digest %s is not the brief's SHA-256", base.BriefSHA256)
 	}
 	if base.DefinitionSHA256 != goldenDefinitionSHA256 {
@@ -67,7 +75,7 @@ func TestDefinitionDigestBindsEveryImmutableField(t *testing.T) {
 		"cwd":         func(d *Definition) { d.Request.CanonicalCwd = "/work/other" },
 		"model":       func(d *Definition) { d.Request.Config.Model = "other" },
 		"review target value": func(d *Definition) {
-			d.Request.Config.ReviewTarget = &task.ReviewTarget{Kind: task.ReviewTargetBase, Value: "dev"}
+			d.Request.Config.ReviewTarget = &reviewtarget.ReviewTarget{Kind: reviewtarget.ReviewTargetBase, Value: "dev"}
 		},
 		"brief": func(d *Definition) { d.Brief = []byte("summarize closed issues") },
 	}
@@ -112,11 +120,11 @@ func TestVerifyDefinitionDigestsReportsTamperingAsInvariantFault(t *testing.T) {
 	}
 	tampered := definition.Clone()
 	tampered.Brief[0] ^= 1
-	wrongDefinition := Digests{BriefSHA256: stored.BriefSHA256, DefinitionSHA256: digestOf('0')}
+	wrongDefinition := Digests{BriefSHA256: stored.BriefSHA256, DefinitionSHA256: contractfixture.DigestOf('0')}
 	for name, check := range map[string]error{
 		"tampered brief":            VerifyDefinitionDigests(tampered, stored),
 		"wrong definition digest":   VerifyDefinitionDigests(definition, wrongDefinition),
-		"wrong brief digest":        VerifyDefinitionDigests(definition, Digests{BriefSHA256: digestOf('0'), DefinitionSHA256: stored.DefinitionSHA256}),
+		"wrong brief digest":        VerifyDefinitionDigests(definition, Digests{BriefSHA256: contractfixture.DigestOf('0'), DefinitionSHA256: stored.DefinitionSHA256}),
 		"empty stored brief digest": VerifyDefinitionDigests(definition, Digests{DefinitionSHA256: stored.DefinitionSHA256}),
 	} {
 		if !errors.Is(check, task.ErrInvariantFault) {
@@ -125,5 +133,77 @@ func TestVerifyDefinitionDigestsReportsTamperingAsInvariantFault(t *testing.T) {
 	}
 	if _, err := HeaderSHA256(definition.DefinitionHeader, "ABC"); err == nil {
 		t.Fatal("malformed brief digest accepted")
+	}
+}
+
+func TestRequestRejectsInvalidSuppliedOptions(t *testing.T) {
+	cases := []struct {
+		name   string
+		config taskrequest.TaskConfig
+		is     error
+	}{
+		{name: "unknown permission", config: taskrequest.TaskConfig{Permission: "admin"}, is: policy.ErrInvalidMode},
+		{name: "unparsable budget", config: taskrequest.TaskConfig{Budget: "soon"}, is: policy.ErrInvalidBudget},
+		{name: "nonpositive budget", config: taskrequest.TaskConfig{Budget: "0s"}, is: policy.ErrInvalidBudget},
+		{name: "unparsable native timeout", config: taskrequest.TaskConfig{NativeTimeout: "later"}},
+		{name: "nonpositive native timeout", config: taskrequest.TaskConfig{NativeTimeout: "-1m"}},
+		{name: "native timeout over budget", config: taskrequest.TaskConfig{Budget: "30m", NativeTimeout: "31m"}},
+		{name: "padded model", config: taskrequest.TaskConfig{Model: " gpt"}},
+		{name: "model with NUL", config: taskrequest.TaskConfig{Model: "gpt\x00"}},
+		{name: "padded effort", config: taskrequest.TaskConfig{Effort: "high\n"}},
+		{name: "unknown review target", config: taskrequest.TaskConfig{ReviewTarget: &reviewtarget.ReviewTarget{Kind: "branch", Value: "main"}}},
+		{name: "uncommitted target value", config: taskrequest.TaskConfig{ReviewTarget: &reviewtarget.ReviewTarget{Kind: reviewtarget.ReviewTargetUncommitted, Value: "x"}}},
+		{name: "empty base target", config: taskrequest.TaskConfig{ReviewTarget: &reviewtarget.ReviewTarget{Kind: reviewtarget.ReviewTargetBase}}},
+	}
+	for _, testCase := range cases {
+		request := selectionfixture.Options(testCase.config)
+		_, err := schedulerequest.MarshalRequest(request)
+		if err == nil || (testCase.is != nil && !errors.Is(err, testCase.is)) {
+			t.Errorf("%s: err=%v, want rejection identifying %v", testCase.name, err, testCase.is)
+		}
+		definition := testDefinition()
+		definition.Request = request
+		if err := ValidateDefinition(definition); err == nil {
+			t.Errorf("%s: definition accepted", testCase.name)
+		}
+	}
+}
+
+// encoding/json replaces invalid UTF-8 with U+FFFD, so such a value would be
+// stored, digested, and later replayed as a different string than supplied.
+func TestRequestRejectsStringsThatCanonicalJSONWouldCoerce(t *testing.T) {
+	invalid := "\xff"
+	cases := map[string]schedulerequest.Request{
+		"cwd":    {Auto: true, CanonicalCwd: "/work/" + invalid},
+		"model":  selectionfixture.Options(taskrequest.TaskConfig{Model: "gpt" + invalid}),
+		"effort": selectionfixture.Options(taskrequest.TaskConfig{Effort: invalid + "high"}),
+	}
+	for name, request := range cases {
+		if encoded, err := schedulerequest.MarshalRequest(request); err == nil {
+			t.Errorf("%s: invalid UTF-8 accepted and stored as %q", name, encoded)
+		}
+		definition := testDefinition()
+		definition.Request = request
+		if _, err := DefinitionDigests(definition); err == nil {
+			t.Errorf("%s: invalid UTF-8 digested", name)
+		}
+	}
+}
+
+func TestDefinitionHookIsClonedAndBoundToDigest(t *testing.T) {
+	d := testDefinition()
+	d.Hook = &schedulehookcontract.FailureHook{Executable: "/installed/hook", Threshold: 2, Timeout: time.Second}
+	before, err := DefinitionDigests(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy := d.Clone()
+	copy.Hook.Threshold = 3
+	if d.Hook.Threshold != 2 {
+		t.Fatal("hook clone aliases original")
+	}
+	after, err := DefinitionDigests(copy)
+	if err != nil || before.DefinitionSHA256 == after.DefinitionSHA256 {
+		t.Fatal("hook change not bound to definition digest")
 	}
 }

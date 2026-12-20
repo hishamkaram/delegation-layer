@@ -6,24 +6,24 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
+	"github.com/hishamkaram/delegation-layer/internal/execution/internal/budgetctx"
+	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
 )
-
-var errBudgetExpiredBeforeStart = errors.New("execution budget expired before provider start")
 
 // budgetOwner linearizes observed completion versus observed expiry. It owns
 // exactly one observer, with a completion channel. Cancellation only ends the
 // supervisor observation; the supervisor retains any already-started process.
 type budgetOwner struct {
 	mu        sync.Mutex
-	clock     Clock
+	clock     expiry.Clock
 	deadline  time.Time
 	completed bool
 	// expired records the arbitration decision; prepared records that the
 	// observer has durably prepared the single supervisor request.
 	expired         bool
 	prepared        bool
-	timer           Timer
+	timer           expiry.Timer
 	cancel          context.CancelFunc
 	workContext     context.Context
 	workCancel      context.CancelFunc
@@ -38,16 +38,16 @@ type budgetOwner struct {
 	activity        chan struct{}
 }
 
-func armBudget(clock Clock, budget time.Duration, opts Options) (*budgetOwner, time.Time) {
+func armBudget(clock expiry.Clock, budget time.Duration, opts Options) (*budgetOwner, time.Time) {
 	started := clock.Now()
 	return armBudgetUntil(clock, started.Add(budget), opts), started
 }
 
-func armBudgetUntil(clock Clock, deadline time.Time, opts Options) *budgetOwner {
+func armBudgetUntil(clock expiry.Clock, deadline time.Time, opts Options) *budgetOwner {
 	return armBudgetUntilContext(context.Background(), clock, deadline, opts)
 }
 
-func armBudgetUntilContext(parent context.Context, clock Clock, deadline time.Time, opts Options) *budgetOwner {
+func armBudgetUntilContext(parent context.Context, clock expiry.Clock, deadline time.Time, opts Options) *budgetOwner {
 	// Stop observation is independently joined by the budget owner. Stop
 	// requests receive caller cancellation; native owners detach bounded cleanup.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
@@ -55,11 +55,8 @@ func armBudgetUntilContext(parent context.Context, clock Clock, deadline time.Ti
 	if inherited, ok := parent.Deadline(); ok && (deadline.IsZero() || inherited.Before(deadline)) {
 		deadline = inherited
 	}
-	if deadline.IsZero() {
-		parent = context.WithValue(parent, unlimitedExecutionKey{}, true)
-	}
-	workContext, workCancel := context.WithCancel(deadlineContext{Context: parent, deadline: deadline})
-	var timer Timer = inactiveTimer{}
+	workContext, workCancel := budgetctx.Bind(parent, deadline)
+	var timer expiry.Timer = expiry.InactiveTimer{}
 	if !deadline.IsZero() {
 		timer = clock.NewTimer(max(0, deadline.Sub(clock.Now())))
 	}
@@ -102,7 +99,7 @@ func (b *budgetOwner) observe(observerContext, ctx context.Context, deadline tim
 	}
 }
 
-func (b *budgetOwner) prepareExpiry(deadline time.Time, opts Options) (BudgetRequest, error) {
+func (b *budgetOwner) prepareExpiry(deadline time.Time, opts Options) (expiry.BudgetRequest, error) {
 	b.mu.Lock()
 	if b.completed || b.prepared {
 		b.mu.Unlock()
@@ -119,10 +116,10 @@ func (b *budgetOwner) prepareExpiry(deadline time.Time, opts Options) (BudgetReq
 		b.mu.Unlock()
 		return nil, errors.New("budget expired without a supervisor stop capability")
 	}
-	var request BudgetRequest
+	var request expiry.BudgetRequest
 	var err error
-	if b.cause == task.StopCauseOutputSilence {
-		if stopper, ok := opts.Stopper.(CauseStopper); ok {
+	if b.cause == silencepolicy.StopCauseOutputSilence {
+		if stopper, ok := opts.Stopper.(expiry.CauseStopper); ok {
 			request, err = stopper.PrepareStop(b.lastOutput.Add(b.silenceDuration), b.cause)
 		} else {
 			err = errors.New("output silence expired without a cause-aware stop capability")
@@ -155,7 +152,7 @@ func (b *budgetOwner) authorizeStart(opts Options) error {
 // cancel the already-authorized callback; it only routes through supervision.
 func (b *budgetOwner) authorizeAndStart(opts Options, start func() error) error {
 	if start == nil {
-		return errBudgetExpiredBeforeStart
+		return budgetctx.ErrExpiredBeforeStart
 	}
 	b.mu.Lock()
 	if b.completed || b.expired || b.prepared || b.observeClockExpiryLocked(opts) {
@@ -176,7 +173,7 @@ func (b *budgetOwner) authorize(opts Options, event string) error {
 	b.mu.Lock()
 	if b.completed {
 		b.mu.Unlock()
-		return errBudgetExpiredBeforeStart
+		return budgetctx.ErrExpiredBeforeStart
 	}
 	clockExpired := b.observeClockExpiryLocked(opts)
 	if b.expired || b.prepared || clockExpired {
@@ -195,7 +192,7 @@ func (b *budgetOwner) authorize(opts Options, event string) error {
 			}
 		}
 		<-prepared
-		return errBudgetExpiredBeforeStart
+		return budgetctx.ErrExpiredBeforeStart
 	}
 	if err := b.workContext.Err(); err != nil {
 		b.mu.Unlock()
@@ -257,7 +254,7 @@ func (b *budgetOwner) await() error {
 // awaitExpiry is the sole timer observer for wall and output-silence expiry.
 // Activity changes only its monotonic deadline; it cannot revoke a selected stop.
 func (b *budgetOwner) awaitExpiry(ctx context.Context, opts Options) bool {
-	var silence Timer
+	var silence expiry.Timer
 	var silenceC <-chan time.Time
 	defer func() {
 		if silence != nil {
@@ -287,7 +284,7 @@ func (b *budgetOwner) awaitExpiry(ctx context.Context, opts Options) bool {
 			if !now.Before(deadline) {
 				b.expired = true
 				if !b.wallExpired(now) {
-					b.cause = task.StopCauseOutputSilence
+					b.cause = silencepolicy.StopCauseOutputSilence
 				}
 				b.workCancel()
 				opts.emit("output-silence-observed")
@@ -358,7 +355,7 @@ func (b *budgetOwner) observeClockExpiryLocked(opts Options) bool {
 	if !b.expired {
 		b.expired = true
 		if !wall {
-			b.cause = task.StopCauseOutputSilence
+			b.cause = silencepolicy.StopCauseOutputSilence
 		}
 		b.workCancel()
 		opts.emit("deadline-observed")

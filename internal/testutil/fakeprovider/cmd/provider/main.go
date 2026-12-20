@@ -5,18 +5,18 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/hishamkaram/delegation-layer/internal/testutil/fakeprovider"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/fakeprovider/run"
 )
 
 func main() {
 	if len(os.Args) == 3 && os.Args[1] == "--child" {
-		if err := fakeprovider.RunChild(os.Args[2], os.Stdin, os.Stdout, os.Stderr); err != nil {
+		if err := run.RunChild(os.Args[2], os.Stdin, os.Stdout, os.Stderr); err != nil {
 			finish(err)
 		}
 		return
 	}
 	if len(os.Args) >= 2 {
-		if err := fakeprovider.RunProviderArgs(os.Args[1], os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+		if err := run.RunProviderArgs(os.Args[1], os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 			finish(err)
 		}
 		return
@@ -28,7 +28,7 @@ func main() {
 }
 
 func finish(err error) {
-	var exitErr *fakeprovider.ExitError
+	var exitErr *run.ExitError
 	if errors.As(err, &exitErr) && exitErr.Code >= 1 && exitErr.Code <= 125 {
 		os.Exit(exitErr.Code)
 	}

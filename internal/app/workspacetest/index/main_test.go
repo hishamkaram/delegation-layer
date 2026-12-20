@@ -1,0 +1,18 @@
+package index_test
+
+import (
+	"os"
+	"testing"
+
+	launchgate "github.com/hishamkaram/delegation-layer/internal/app/launchgate"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/goroutinecheck"
+)
+
+func TestMain(m *testing.M) {
+	if exit, handled := launchgate.RunMode(os.Args[1:], os.Stderr); handled {
+		os.Exit(exit)
+	}
+	os.Exit(goroutinecheck.Run(m))
+}
+
+func TestGoroutineLeakGuard(t *testing.T) { goroutinecheck.VerifyInstalled(t) }

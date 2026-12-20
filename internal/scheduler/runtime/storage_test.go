@@ -7,55 +7,32 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testsupport/mutationfixture"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testclock"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testsupport/storefixture"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
-
-type mutationStore struct {
-	contract.Store
-	release     func(context.Context, contract.OccurrenceRelease) error
-	observation func(context.Context, contract.OccurrenceObservation) error
-	skip        func(context.Context, contract.Skip) error
-}
-
-func (s mutationStore) Release(ctx context.Context, candidate contract.OccurrenceRelease) error {
-	if s.release != nil {
-		return s.release(ctx, candidate)
-	}
-	return s.Store.Release(ctx, candidate)
-}
-
-func (s mutationStore) RecordObservation(ctx context.Context, candidate contract.OccurrenceObservation) error {
-	if s.observation != nil {
-		return s.observation(ctx, candidate)
-	}
-	return s.Store.RecordObservation(ctx, candidate)
-}
-
-func (s mutationStore) RecordSkip(ctx context.Context, candidate contract.Skip) error {
-	if s.skip != nil {
-		return s.skip(ctx, candidate)
-	}
-	return s.Store.RecordSkip(ctx, candidate)
-}
 
 func TestSchedulerReleaseReadbackPreservesImmutableWinner(t *testing.T) {
 	for _, conflict := range []bool{false, true} {
 		t.Run(map[bool]string{false: "matching", true: "conflicting"}[conflict], func(t *testing.T) {
-			store := database(t)
-			created := instant("2026-01-01T00:00:00Z")
-			create(t, store, 1, created)
-			prior := claimPrior(t, store, 1, 90, created, created.Add(time.Minute))
-			clock := newClock(created.Add(90 * time.Second))
+			store := storefixture.Database(t)
+			created := testclock.Instant("2026-01-01T00:00:00Z")
+			storefixture.Create(t, store, 1, created)
+			prior := storefixture.ClaimPrior(t, store, 1, 90, created, created.Add(time.Minute))
+			clock := testclock.New(created.Add(90 * time.Second))
 			state := absent(clock.Now())
-			state.Release.Kind = contract.ReleaseClosed
+			state.Release.Kind = scheduleoccurrence.ReleaseClosed
 			state.Release.Ref = strings.Repeat("a", 64)
 			winner := *state.Release
 			if conflict {
 				winner.Ref = strings.Repeat("b", 64)
 			}
 			calls := 0
-			wrapped := mutationStore{Store: store, release: func(ctx context.Context, candidate contract.OccurrenceRelease) error {
+			wrapped := mutationfixture.Store{Store: store, OnRelease: func(ctx context.Context, candidate scheduleoccurrence.OccurrenceRelease) error {
 				calls++
 				candidate.Release = winner
 				if err := store.Release(ctx, candidate); err != nil {
@@ -79,16 +56,16 @@ func TestSchedulerReleaseReadbackPreservesImmutableWinner(t *testing.T) {
 }
 
 func TestSchedulerAbsentReleaseRetriesCapturedCandidate(t *testing.T) {
-	store := database(t)
-	created := instant("2026-01-01T00:00:00Z")
-	create(t, store, 1, created)
-	prior := claimPrior(t, store, 1, 90, created, created.Add(time.Minute))
-	clock := newClock(created.Add(90 * time.Second))
-	var candidates []contract.OccurrenceRelease
-	wrapped := mutationStore{Store: store, release: func(ctx context.Context, candidate contract.OccurrenceRelease) error {
+	store := storefixture.Database(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	storefixture.Create(t, store, 1, created)
+	prior := storefixture.ClaimPrior(t, store, 1, 90, created, created.Add(time.Minute))
+	clock := testclock.New(created.Add(90 * time.Second))
+	var candidates []scheduleoccurrence.OccurrenceRelease
+	wrapped := mutationfixture.Store{Store: store, OnRelease: func(ctx context.Context, candidate scheduleoccurrence.OccurrenceRelease) error {
 		candidates = append(candidates, candidate)
 		if len(candidates) == 1 {
-			clock.set(clock.Now().Add(time.Second))
+			clock.Set(clock.Now().Add(time.Second))
 			return errors.New("uncommitted release")
 		}
 		return store.Release(ctx, candidate)
@@ -107,14 +84,14 @@ func TestSchedulerAbsentReleaseRetriesCapturedCandidate(t *testing.T) {
 }
 
 func TestSchedulerObservationReadbackRespectsNewerStoreCache(t *testing.T) {
-	store := database(t)
-	created := instant("2026-01-01T00:00:00Z")
-	create(t, store, 1, created)
-	prior := claimPrior(t, store, 1, 90, created, created.Add(time.Minute))
-	clock := newClock(created.Add(90 * time.Second))
+	store := storefixture.Database(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	storefixture.Create(t, store, 1, created)
+	prior := storefixture.ClaimPrior(t, store, 1, 90, created, created.Add(time.Minute))
+	clock := testclock.New(created.Add(90 * time.Second))
 	calls := 0
 	winner := pending(clock.Now().Add(time.Second), task.AdmissionAdmitted).Observation
-	wrapped := mutationStore{Store: store, observation: func(ctx context.Context, candidate contract.OccurrenceObservation) error {
+	wrapped := mutationfixture.Store{Store: store, OnObservation: func(ctx context.Context, candidate scheduleoccurrence.OccurrenceObservation) error {
 		calls++
 		candidate.Observation = winner
 		if err := store.RecordObservation(ctx, candidate); err != nil {
@@ -135,12 +112,12 @@ func TestSchedulerObservationReadbackRespectsNewerStoreCache(t *testing.T) {
 func TestSchedulerSkipPauseRaceAndJoinedStorageFault(t *testing.T) {
 	for _, storageFault := range []bool{false, true} {
 		t.Run(map[bool]string{false: "pause", true: "joined_fault"}[storageFault], func(t *testing.T) {
-			store := database(t)
-			created := instant("2026-01-01T00:00:00Z")
-			create(t, store, 1, created)
-			clock := newClock(created.Add(time.Minute))
+			store := storefixture.Database(t)
+			created := testclock.Instant("2026-01-01T00:00:00Z")
+			storefixture.Create(t, store, 1, created)
+			clock := testclock.New(created.Add(time.Minute))
 			fault := errors.New("storage fault")
-			wrapped := mutationStore{Store: store, skip: func(ctx context.Context, skip contract.Skip) error {
+			wrapped := mutationfixture.Store{Store: store, OnSkip: func(ctx context.Context, skip contract.Skip) error {
 				if err := store.ChangeState(ctx, contract.StateChange{ScheduleID: skip.ScheduleID, From: contract.StateEnabled, To: contract.StatePaused}); err != nil {
 					return err
 				}
@@ -158,7 +135,7 @@ func TestSchedulerSkipPauseRaceAndJoinedStorageFault(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if len(history(t, store, id(1))) != 0 {
+			if len(storefixture.History(t, store, storefixture.ID(1))) != 0 {
 				t.Fatal("skip advanced a paused schedule")
 			}
 		})
@@ -166,12 +143,12 @@ func TestSchedulerSkipPauseRaceAndJoinedStorageFault(t *testing.T) {
 }
 
 func TestSchedulerInvariantFaultRemainsFatalAfterMatchingReadback(t *testing.T) {
-	store := database(t)
-	created := instant("2026-01-01T00:00:00Z")
-	create(t, store, 1, created)
-	prior := claimPrior(t, store, 1, 90, created, created.Add(time.Minute))
-	clock := newClock(created.Add(90 * time.Second))
-	wrapped := mutationStore{Store: store, observation: func(ctx context.Context, candidate contract.OccurrenceObservation) error {
+	store := storefixture.Database(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	storefixture.Create(t, store, 1, created)
+	prior := storefixture.ClaimPrior(t, store, 1, 90, created, created.Add(time.Minute))
+	clock := testclock.New(created.Add(90 * time.Second))
+	wrapped := mutationfixture.Store{Store: store, OnObservation: func(ctx context.Context, candidate scheduleoccurrence.OccurrenceObservation) error {
 		if err := store.RecordObservation(ctx, candidate); err != nil {
 			return err
 		}
@@ -182,7 +159,7 @@ func TestSchedulerInvariantFaultRemainsFatalAfterMatchingReadback(t *testing.T) 
 	if !errors.Is(err, task.ErrInvariantFault) {
 		t.Fatalf("invariant fault hidden by matching cache: %v", err)
 	}
-	l.config.Store = mutationStore{Store: store, release: func(ctx context.Context, candidate contract.OccurrenceRelease) error {
+	l.config.Store = mutationfixture.Store{Store: store, OnRelease: func(ctx context.Context, candidate scheduleoccurrence.OccurrenceRelease) error {
 		if releaseErr := store.Release(ctx, candidate); releaseErr != nil {
 			return releaseErr
 		}

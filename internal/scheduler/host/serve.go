@@ -10,22 +10,30 @@ import (
 	"slices"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
+	hostproc "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/process"
+
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/cadence"
+	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
+	hostprobe "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/probe"
+	hostwire "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/wire"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+
 	"github.com/jonboulle/clockwork"
 )
 
 // service is the sole writer of host state. Pipe readers and control handlers
 // return immutable messages. Only an exact successful Wait permits replacement.
 type service struct {
-	installation *installationProbe
+	installation *hostprobe.Probe
 	config       Config
 	clock        clockwork.Clock
 	journal      *taskdir.ControlDir
 	endpoint     *endpoint
-	epoch        epochRecord
-	status       Status
+	epoch        hostjournal.Epoch
+	status       protocol.Status
 	child        *childProcess
 	requests     chan controlRequest
 	serverDone   chan error
@@ -35,8 +43,8 @@ type service struct {
 	retry        clockwork.Timer
 	failures     int
 	permanent    bool
-	stopIntent   *stopRecord
-	retention    retentionLoop
+	stopIntent   *hostjournal.Stop
+	retention    cadence.Loop
 }
 
 func Serve(ctx context.Context, config Config) error {
@@ -47,7 +55,7 @@ func serve(ctx context.Context, config Config, clock clockwork.Clock, stat func(
 	if ctx == nil || config.Store == nil || !filepath.IsAbs(config.Executable) || !filepath.IsAbs(config.RunnerExecutable) || !filepath.IsAbs(config.Directory) || config.Environment == nil {
 		return fmt.Errorf("scheduler host requires an existing root and explicit executable, selected runner, context, cwd and environment")
 	}
-	if config.Retention.enabled() && config.Retention.OlderThan == "" {
+	if config.Retention.Enabled() && config.Retention.OlderThan == "" {
 		return fmt.Errorf("scheduler host retention requires its configured age")
 	}
 	config.Args, config.Environment = slices.Clone(config.Args), slices.Clone(config.Environment)
@@ -62,7 +70,7 @@ func serve(ctx context.Context, config Config, clock clockwork.Clock, stat func(
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, journal.Close()) }()
-	s := &service{config: config, clock: clock, journal: journal, requests: make(chan controlRequest, 1), serverDone: make(chan error, 1), retention: retentionLoop{config: config.Retention, clock: clock}}
+	s := &service{config: config, clock: clock, journal: journal, requests: make(chan controlRequest, 1), serverDone: make(chan error, 1), retention: cadence.New(config.Retention, clock)}
 	if err = s.prepare(ctx); err != nil {
 		return err
 	}
@@ -70,13 +78,13 @@ func serve(ctx context.Context, config Config, clock clockwork.Clock, stat func(
 	serverCtx, cancelServer := context.WithCancel(context.WithoutCancel(ctx))
 	s.cancelServer = cancelServer
 	go s.endpoint.accept(serverCtx, s.epoch, s.requests, s.serverDone)
-	s.installation = newInstallationProbe(config, stat)
-	s.installation.start()
+	s.installation = hostprobe.New(config.Executable, config.RunnerExecutable, stat)
+	s.installation.Start()
 	return s.run(ctx)
 }
 
 func (s *service) prepare(ctx context.Context) (resultErr error) {
-	sequence, err := nextSequence(ctx, s.journal)
+	sequence, err := hostjournal.NextSequence(ctx, s.journal)
 	if err != nil {
 		return err
 	}
@@ -84,7 +92,7 @@ func (s *service) prepare(ctx context.Context) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	host, err := lifetime.ObserveProcess(os.Getpid())
+	host, err := processwatch.ObserveProcess(os.Getpid())
 	if err != nil {
 		return err
 	}
@@ -93,17 +101,17 @@ func (s *service) prepare(ctx context.Context) (resultErr error) {
 		return err
 	}
 	s.endpoint = endpoint
-	s.epoch = epochRecord{Protocol: ProtocolVersion, RootID: s.config.Store.RootID, Sequence: sequence, Epoch: epoch, Host: identity(host), UID: os.Geteuid(), Endpoint: endpoint.path}
-	if _, err = publishRecord(ctx, s.journal, epochName(sequence), s.epoch); err != nil {
+	s.epoch = hostjournal.Epoch{Protocol: protocol.ProtocolVersion, RootID: s.config.Store.RootID, Sequence: sequence, Epoch: epoch, Host: hostproc.Identity(host), UID: os.Geteuid(), Endpoint: endpoint.path}
+	if _, err = hostjournal.Publish(ctx, s.journal, hostjournal.EpochName(sequence), s.epoch); err != nil {
 		return errors.Join(err, endpoint.close())
 	}
-	s.status = Status{State: "starting", Epoch: epoch, Protocol: ProtocolVersion, Host: s.epoch.Host}
+	s.status = protocol.Status{State: "starting", Epoch: epoch, Protocol: protocol.ProtocolVersion, Host: s.epoch.Host}
 	return nil
 }
 
 func (s *service) run(ctx context.Context) error {
 	s.launch(ctx)
-	s.retention.start(ctx)
+	s.retention.Start(ctx)
 	for {
 		var events <-chan childEvent
 		var waited <-chan error
@@ -131,10 +139,10 @@ func (s *service) run(ctx context.Context) error {
 			s.retry.Stop()
 			s.retry = nil
 			s.launch(ctx)
-		case result := <-s.retention.done:
-			s.retention.finish(result)
-		case <-timerChannel(s.retention.timer):
-			s.retention.tick(ctx)
+		case result := <-s.retention.Results():
+			s.retention.Finish(result)
+		case <-s.retention.Ticks():
+			s.retention.Tick(ctx)
 		}
 	}
 }
@@ -154,9 +162,9 @@ func (s *service) launch(ctx context.Context) {
 		s.degrade("root_identity_fault")
 		return
 	}
-	intent := attemptRecord{RootID: s.epoch.RootID, Epoch: s.epoch.Epoch, Attempt: s.status.Attempt}
-	name := fmt.Sprintf("attempt-%020d-%020d.json", s.epoch.Sequence, s.status.Attempt)
-	if _, err := publishRecord(ctx, s.journal, name, intent); err != nil {
+	intent := hostjournal.Attempt{RootID: s.epoch.RootID, Epoch: s.epoch.Epoch, Attempt: s.status.Attempt}
+	name := hostjournal.AttemptIntentName(s.epoch.Sequence, s.status.Attempt)
+	if _, err := hostjournal.Publish(ctx, s.journal, name, intent); err != nil {
 		s.degrade("storage_fault")
 		return
 	}
@@ -168,7 +176,7 @@ func (s *service) launch(ctx context.Context) {
 	}
 	intent.Child = child.identity
 	if err == nil {
-		_, err = publishRecord(ctx, s.journal, attemptName(s.epoch.Sequence, s.status.Attempt), intent)
+		_, err = hostjournal.Publish(ctx, s.journal, hostjournal.AttemptName(s.epoch.Sequence, s.status.Attempt), intent)
 	}
 	if err != nil {
 		s.degrade("child_registration_failed")
@@ -178,7 +186,7 @@ func (s *service) launch(ctx context.Context) {
 		return
 	}
 	hello := s.binding("hello")
-	if err = writeFrame(child.control.writer, hello); err != nil {
+	if err = hostwire.Write(child.control.writer, hello); err != nil {
 		s.status.State, s.status.LastError = "degraded", "child_channel_failed"
 	}
 	s.readiness = s.clock.NewTimer(10 * time.Second)

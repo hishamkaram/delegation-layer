@@ -5,55 +5,31 @@ package lifetime
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
 	"sync"
 	"time"
-)
 
-// Kind identifies the operating-system scope backend.
-type Kind string
-
-const (
-	KindCgroupV2     Kind = "cgroup-v2"
-	KindProcessGroup Kind = "process-group"
-)
-
-// Assurance describes the containment guarantee provided by a scope.
-type Assurance string
-
-const (
-	AssuranceExact       Assurance = "exact"
-	AssuranceCooperative Assurance = "cooperative"
-)
-
-var (
-	ErrInvalidRef         = errors.New("lifetime: invalid scope reference")
-	ErrInvalidLaunchRef   = errors.New("lifetime: invalid launch reference")
-	ErrUnsupported        = errors.New("lifetime: unsupported process scope")
-	ErrClosed             = errors.New("lifetime: scope is closed")
-	ErrScopeAbsent        = errors.New("lifetime: scope is absent")
-	ErrScopeExists        = errors.New("lifetime: scope already exists")
-	ErrNilContext         = errors.New("lifetime: nil context")
-	ErrNotEmpty           = errors.New("lifetime: scope is not empty")
-	ErrConflictingSysProc = errors.New("lifetime: conflicting SysProcAttr")
-	ErrUnverifiableLaunch = errors.New("lifetime: launch identity is stale or unverifiable")
+	lifetimebackend "github.com/hishamkaram/delegation-layer/internal/lifetime/backend"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/incarnation"
+	launchidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/launch"
+	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 )
 
 // Ref is an immutable value identifying one process scope. Its fields are
 // private so callers cannot mutate a reference after it has been validated.
 type Ref struct {
-	kind       Kind
-	assurance  Assurance
+	kind       lifetimebackend.Kind
+	assurance  lifetimebackend.Assurance
 	identifier string
 }
 
 // NewRef constructs a value reference. Platform-specific validation is
 // deferred to Open, which also verifies that the referenced OS object still
 // has the recorded identity.
-func NewRef(kind Kind, assurance Assurance, identifier string) (Ref, error) {
+func NewRef(kind lifetimebackend.Kind, assurance lifetimebackend.Assurance, identifier string) (Ref, error) {
 	ref := Ref{kind: kind, assurance: assurance, identifier: identifier}
 	if err := validateRefShape(ref); err != nil {
 		return Ref{}, err
@@ -61,39 +37,15 @@ func NewRef(kind Kind, assurance Assurance, identifier string) (Ref, error) {
 	return ref, nil
 }
 
-func (r Ref) Kind() Kind           { return r.kind }
-func (r Ref) Assurance() Assurance { return r.assurance }
-func (r Ref) Identifier() string   { return r.identifier }
-
-// LaunchRef is an immutable identity observed immediately after a command
-// starts. PGID is zero for cgroup launches and positive for process-group
-// launches.
-type LaunchRef struct {
-	pid        int
-	startToken string
-	pgid       int
-}
-
-// NewLaunchRef is useful when reopening a process-group scope from persisted
-// launch evidence. Identity is checked against the live process before any
-// destructive operation.
-func NewLaunchRef(pid int, startToken string, pgid int) (LaunchRef, error) {
-	ref := LaunchRef{pid: pid, startToken: startToken, pgid: pgid}
-	if err := validateLaunchRefShape(ref); err != nil {
-		return LaunchRef{}, err
-	}
-	return ref, nil
-}
-
-func (r LaunchRef) PID() int           { return r.pid }
-func (r LaunchRef) StartToken() string { return r.startToken }
-func (r LaunchRef) PGID() int          { return r.pgid }
+func (r Ref) Kind() lifetimebackend.Kind           { return r.kind }
+func (r Ref) Assurance() lifetimebackend.Assurance { return r.assurance }
+func (r Ref) Identifier() string                   { return r.identifier }
 
 type platformScope interface {
 	configure(*exec.Cmd) error
-	observeStarted(int) (LaunchRef, error)
-	terminate(context.Context, []LaunchRef) error
-	empty([]LaunchRef) (bool, error)
+	observeStarted(int) (launchidentity.LaunchRef, error)
+	terminate(context.Context, []launchidentity.LaunchRef) error
+	empty([]launchidentity.LaunchRef) (bool, error)
 	release() error
 	destroyEmpty() error
 }
@@ -119,12 +71,12 @@ type Scope struct {
 // Exact scopes and platforms without an owner primitive need no extra state.
 func (s *Scope) BindOwnerProcess() error {
 	if s == nil {
-		return ErrClosed
+		return scopeerr.ErrClosed
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.released {
-		return ErrClosed
+		return scopeerr.ErrClosed
 	}
 	if binder, ok := s.impl.(interface{ bindOwnerProcess() error }); ok {
 		return binder.bindOwnerProcess()
@@ -135,19 +87,21 @@ func (s *Scope) BindOwnerProcess() error {
 // TrackOwnerProcess records another exact infrastructure process as a
 // topology anchor. Anchors are never returned as launch references and are
 // therefore never signal targets.
-func (s *Scope) TrackOwnerProcess(ref ProcessRef) error {
+func (s *Scope) TrackOwnerProcess(ref processidentity.ProcessRef) error {
 	if s == nil {
-		return ErrClosed
+		return scopeerr.ErrClosed
 	}
-	if err := validateProcessRef(ref); err != nil {
+	if err := incarnation.Validate(ref.PID(), ref.StartToken()); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.released {
-		return ErrClosed
+		return scopeerr.ErrClosed
 	}
-	if tracker, ok := s.impl.(interface{ trackOwnerProcess(ProcessRef) error }); ok {
+	if tracker, ok := s.impl.(interface {
+		trackOwnerProcess(processidentity.ProcessRef) error
+	}); ok {
 		return tracker.trackOwnerProcess(ref)
 	}
 	return nil
@@ -163,7 +117,7 @@ func Open(ref Ref) (*Scope, error) {
 // cancellation and deadline through platform-specific identity checks.
 func OpenContext(ctx context.Context, ref Ref) (*Scope, error) {
 	if ctx == nil {
-		return nil, ErrNilContext
+		return nil, scopeerr.ErrNilContext
 	}
 	if err := validateRefShape(ref); err != nil {
 		return nil, err
@@ -191,61 +145,61 @@ func (s *Scope) Reference() Ref {
 // called before cmd.Start.
 func (s *Scope) Configure(cmd *exec.Cmd) error {
 	if s == nil {
-		return ErrClosed
+		return scopeerr.ErrClosed
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.released {
-		return ErrClosed
+		return scopeerr.ErrClosed
 	}
 	return s.impl.configure(cmd)
 }
 
 // ObserveStarted records a stable process identity and verifies scope
 // membership where the platform exposes that observation.
-func (s *Scope) ObserveStarted(pid int) (LaunchRef, error) {
+func (s *Scope) ObserveStarted(pid int) (launchidentity.LaunchRef, error) {
 	if s == nil {
-		return LaunchRef{}, ErrClosed
+		return launchidentity.LaunchRef{}, scopeerr.ErrClosed
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.released {
-		return LaunchRef{}, ErrClosed
+		return launchidentity.LaunchRef{}, scopeerr.ErrClosed
 	}
 	return s.impl.observeStarted(pid)
 }
 
 // Terminate stops only the exact scope and waits for independent emptiness.
 // Repeating it after the scope is already empty is safe.
-func (s *Scope) Terminate(ctx context.Context, launchRefs []LaunchRef) error {
+func (s *Scope) Terminate(ctx context.Context, launchRefs []launchidentity.LaunchRef) error {
 	if s == nil {
-		return ErrClosed
+		return scopeerr.ErrClosed
 	}
 	if ctx == nil {
-		return ErrNilContext
+		return scopeerr.ErrNilContext
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.released {
-		return ErrClosed
+		return scopeerr.ErrClosed
 	}
 	return s.impl.terminate(ctx, cloneLaunchRefs(launchRefs))
 }
 
 // Empty reports only an independently observed empty scope. Observation
 // errors are returned to the caller and are never converted to true.
-func (s *Scope) Empty(launchRefs []LaunchRef) (bool, error) {
+func (s *Scope) Empty(launchRefs []launchidentity.LaunchRef) (bool, error) {
 	return s.EmptyContext(context.Background(), launchRefs)
 }
 
 // EmptyContext is Empty with a caller-owned observation lifetime. Backends
 // that perform a process census stop that work when ctx expires.
-func (s *Scope) EmptyContext(ctx context.Context, launchRefs []LaunchRef) (bool, error) {
+func (s *Scope) EmptyContext(ctx context.Context, launchRefs []launchidentity.LaunchRef) (bool, error) {
 	if s == nil {
-		return false, ErrClosed
+		return false, scopeerr.ErrClosed
 	}
 	if ctx == nil {
-		return false, ErrNilContext
+		return false, scopeerr.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -253,10 +207,10 @@ func (s *Scope) EmptyContext(ctx context.Context, launchRefs []LaunchRef) (bool,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.released {
-		return false, ErrClosed
+		return false, scopeerr.ErrClosed
 	}
 	if contextual, ok := s.impl.(interface {
-		emptyContext(context.Context, []LaunchRef) (bool, error)
+		emptyContext(context.Context, []launchidentity.LaunchRef) (bool, error)
 	}); ok {
 		return contextual.emptyContext(ctx, cloneLaunchRefs(launchRefs))
 	}
@@ -273,10 +227,10 @@ func (s *Scope) EmptyContext(ctx context.Context, launchRefs []LaunchRef) (bool,
 // proof because the launch may have happened before acknowledgement.
 func (s *Scope) PendingStartEmptyContext(ctx context.Context) (bool, error) {
 	if s == nil {
-		return false, ErrClosed
+		return false, scopeerr.ErrClosed
 	}
 	if ctx == nil {
-		return false, ErrNilContext
+		return false, scopeerr.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -284,13 +238,13 @@ func (s *Scope) PendingStartEmptyContext(ctx context.Context) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.released {
-		return false, ErrClosed
+		return false, scopeerr.ErrClosed
 	}
 	if pending, ok := s.impl.(pendingStartScope); ok {
 		return pending.pendingStartEmpty(ctx)
 	}
-	if s.ref.assurance != AssuranceExact {
-		return false, fmt.Errorf("%w: cooperative scope has no pending-start proof", ErrUnverifiableLaunch)
+	if s.ref.assurance != lifetimebackend.AssuranceExact {
+		return false, fmt.Errorf("%w: cooperative scope has no pending-start proof", scopeerr.ErrUnverifiableLaunch)
 	}
 	return s.impl.empty(nil)
 }
@@ -330,7 +284,7 @@ func (s *Scope) DestroyEmpty() error {
 		return nil
 	}
 	if s.released {
-		return ErrClosed
+		return scopeerr.ErrClosed
 	}
 	if !s.destroyed {
 		if err := s.impl.destroyEmpty(); err != nil {
@@ -348,7 +302,7 @@ func newScope(ref Ref, impl platformScope) *Scope {
 func validateCreateIDs(rootID, taskID string) error {
 	for name, value := range map[string]string{"root ID": rootID, "task ID": taskID} {
 		if value == "" || strings.TrimSpace(value) == "" || strings.ContainsRune(value, '\x00') {
-			return fmt.Errorf("%w: %s is empty or contains NUL", ErrInvalidRef, name)
+			return fmt.Errorf("%w: %s is empty or contains NUL", scopeerr.ErrInvalidRef, name)
 		}
 	}
 	return nil
@@ -356,73 +310,28 @@ func validateCreateIDs(rootID, taskID string) error {
 
 func validateRefShape(ref Ref) error {
 	switch ref.kind {
-	case KindCgroupV2:
-		if ref.assurance != AssuranceExact {
-			return fmt.Errorf("%w: cgroup-v2 requires exact assurance", ErrInvalidRef)
+	case lifetimebackend.KindCgroupV2:
+		if ref.assurance != lifetimebackend.AssuranceExact {
+			return fmt.Errorf("%w: cgroup-v2 requires exact assurance", scopeerr.ErrInvalidRef)
 		}
-	case KindProcessGroup:
-		if ref.assurance != AssuranceCooperative {
-			return fmt.Errorf("%w: process-group requires cooperative assurance", ErrInvalidRef)
+	case lifetimebackend.KindProcessGroup:
+		if ref.assurance != lifetimebackend.AssuranceCooperative {
+			return fmt.Errorf("%w: process-group requires cooperative assurance", scopeerr.ErrInvalidRef)
 		}
 	default:
-		return fmt.Errorf("%w: unknown scope kind %q", ErrInvalidRef, ref.kind)
+		return fmt.Errorf("%w: unknown scope kind %q", scopeerr.ErrInvalidRef, ref.kind)
 	}
 	if ref.identifier == "" || strings.ContainsRune(ref.identifier, '\x00') {
-		return fmt.Errorf("%w: empty or NUL scope identifier", ErrInvalidRef)
+		return fmt.Errorf("%w: empty or NUL scope identifier", scopeerr.ErrInvalidRef)
 	}
 	return nil
 }
 
-func validateLaunchRefShape(ref LaunchRef) error {
-	if ref.pid <= 0 || ref.startToken == "" || strings.ContainsRune(ref.startToken, '\x00') || ref.pgid < 0 {
-		return ErrInvalidLaunchRef
-	}
-	return nil
-}
-
-func cloneLaunchRefs(refs []LaunchRef) []LaunchRef {
-	return append([]LaunchRef(nil), refs...)
+func cloneLaunchRefs(refs []launchidentity.LaunchRef) []launchidentity.LaunchRef {
+	return append([]launchidentity.LaunchRef(nil), refs...)
 }
 
 const (
 	processGroupTerminationLimit = 5 * time.Second
 	processGroupTermGrace        = 250 * time.Millisecond
-	processScopePollInterval     = 10 * time.Millisecond
 )
-
-type sleepFunc func(context.Context, time.Duration) error
-
-func waitForEmpty(ctx context.Context, pollInterval time.Duration, empty func() (bool, error), sleep sleepFunc) error {
-	if ctx == nil {
-		return ErrNilContext
-	}
-	if pollInterval <= 0 || empty == nil || sleep == nil {
-		return fmt.Errorf("%w: invalid empty polling arguments", ErrInvalidRef)
-	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		isEmpty, err := empty()
-		if err != nil {
-			return err
-		}
-		if isEmpty {
-			return nil
-		}
-		if err := sleep(ctx, pollInterval); err != nil {
-			return err
-		}
-	}
-}
-
-func sleepContext(ctx context.Context, duration time.Duration) error {
-	timer := time.NewTimer(duration)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}

@@ -2,11 +2,16 @@
 
 package lifetime
 
-import "context"
+import (
+	"context"
+
+	lifetimebackend "github.com/hishamkaram/delegation-layer/internal/lifetime/backend"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
+)
 
 func openPlatformScope(ctx context.Context, ref Ref) (*Scope, error) {
-	if ref.kind == KindProcessGroup {
+	if ref.kind == lifetimebackend.KindProcessGroup {
 		return openProcessGroupScope(ctx, ref)
 	}
-	return nil, ErrUnsupported
+	return nil, scopeerr.ErrUnsupported
 }

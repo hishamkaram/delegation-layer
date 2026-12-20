@@ -3,53 +3,12 @@ package installation
 import (
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime/debug"
 
-	"github.com/hishamkaram/delegation-layer/internal/pueue"
-	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
+	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	installlayout "github.com/hishamkaram/delegation-layer/internal/supervisor/installation/internal/layout"
+	installrole "github.com/hishamkaram/delegation-layer/internal/supervisor/installation/role"
 )
-
-// DiscoverControlOwnerExecutable selects the trusted default role. A selected
-// explicit path remains nonempty on failure so the command owner can report it;
-// optional default discovery declines only a missing installation or old copy.
-func DiscoverControlOwnerExecutable(configuredRole string) string {
-	if configuredRole != "" {
-		if selected, err := ResolveRunner(configuredRole, ""); err == nil {
-			return selected
-		}
-		return configuredRole
-	}
-	self, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	image, _ := debug.ReadBuildInfo()
-	return discoverControlOwnerForImage(canonicalExecutablePath(self), image)
-}
-
-func discoverControlOwnerForImage(self string, image *debug.BuildInfo) string {
-	if pueue.IsLegacyStateRunnerPath(filepath.Dir(filepath.Dir(self)), self) {
-		return ""
-	}
-	candidate := managedRunnerFromExecutable(self)
-	if ManagedRunnerBuildInfo(image) {
-		candidate = self
-	}
-	selected, err := ResolveRunner(candidate, "")
-	if err == nil {
-		return selected
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		return ""
-	}
-	// A malformed or inaccessible selected role must not enable direct launch.
-	// Control rechecks metadata before duplication and permit consumption.
-	return candidate
-}
 
 // ExecutableLookup locates a supervisor pair that no binding records: the
 // explicit initial executable, else the bundled installation, else PATH from
@@ -71,18 +30,11 @@ type BootstrapPair struct {
 	Daemon string
 }
 
-func (lookup ExecutableLookup) lookPath(name string) (string, error) {
-	if lookup.Environment == nil {
-		return exec.LookPath(name)
-	}
-	return verifiedexec.LookPath(name, lookup.Environment)
-}
-
 func ResolveInitialExecutable(lookup ExecutableLookup) (string, error) {
 	path := lookup.InitialExecutable
 	if path == "" {
 		var err error
-		path, err = lookup.lookPath("pueue")
+		path, err = installlayout.LookPath(lookup.Environment, "pueue")
 		if err != nil {
 			return "", fmt.Errorf("resolving pueue executable: %w", err)
 		}
@@ -103,152 +55,47 @@ func ResolvePrivateSupervisorExecutables(lookup ExecutableLookup) (client, daemo
 	if lookup.AcceptedBootstrapPair != (BootstrapPair{}) {
 		return resolveAcceptedSupervisorPair(lookup.AcceptedBootstrapPair)
 	}
-	directory, err := bundledSupervisorDirectory(lookup.InitialExecutable)
+	directory, err := installlayout.BundledSupervisorDirectory(lookup.InitialExecutable)
 	if err != nil {
 		return "", "", err
 	}
-	selectedDirectory := selectBundledSupervisorDirectory(directory, lookup.InitialExecutable != "")
+	selectedDirectory := installlayout.SelectBundledSupervisorDirectory(directory, lookup.InitialExecutable != "")
 	client, daemon, clientErr := resolveSupervisorPair(selectedDirectory)
 	if clientErr == nil {
 		return client, daemon, nil
 	}
 	clientErr = classifyUnavailableBundledPair(clientErr)
-	if lookup.InitialExecutable != "" || bundledSupervisorPairHasEntry(selectedDirectory) {
+	if lookup.InitialExecutable != "" || installlayout.BundledSupervisorPairHasEntry(selectedDirectory) {
 		return "", "", clientErr
 	}
 
-	pathClient, pathErr := lookup.lookPath("pueue")
+	pathClient, pathErr := installlayout.LookPath(lookup.Environment, "pueue")
 	if pathErr != nil {
 		// Preserve closed-scope PATH diagnostics alongside bundle absence.
 		// The absence classifier, not this lookup, owns optional recovery.
 		return "", "", errors.Join(clientErr, pathErr)
 	}
-	client, err = ResolveSupervisorExecutable(pathClient, "pueue")
+	client, err = installrole.ResolveSupervisorExecutable(pathClient, "pueue")
 	if err != nil {
 		return "", "", err
 	}
-	daemon, err = ResolveSupervisorExecutable(filepath.Join(filepath.Dir(client), "pueued"), "pueued")
+	daemon, err = installrole.ResolveSupervisorExecutable(filepath.Join(filepath.Dir(client), "pueued"), "pueued")
 	if err != nil {
-		return "", "", fmt.Errorf("%w: pueue and pueued must be installed as one executable pair: %w", pueue.ErrConfiguration, err)
+		return "", "", fmt.Errorf("%w: pueue and pueued must be installed as one executable pair: %w", queueprotocol.ErrConfiguration, err)
 	}
 	return client, daemon, nil
 }
 
 func resolveSupervisorPair(directory string) (client, daemon string, resultErr error) {
-	client, err := ResolveSupervisorExecutable(filepath.Join(directory, "pueue"), "pueue")
+	client, err := installrole.ResolveSupervisorExecutable(filepath.Join(directory, "pueue"), "pueue")
 	if err != nil {
 		return "", "", err
 	}
-	daemon, err = ResolveSupervisorExecutable(filepath.Join(directory, "pueued"), "pueued")
+	daemon, err = installrole.ResolveSupervisorExecutable(filepath.Join(directory, "pueued"), "pueued")
 	if err != nil {
-		return "", "", fmt.Errorf("%w: pueue and pueued must be installed as one executable pair: %w", pueue.ErrConfiguration, err)
+		return "", "", fmt.Errorf("%w: pueue and pueued must be installed as one executable pair: %w", queueprotocol.ErrConfiguration, err)
 	}
 	return client, daemon, nil
-}
-
-func bundledSupervisorPairHasEntry(directory string) bool {
-	for _, name := range []string{"pueue", "pueued"} {
-		if _, err := os.Lstat(filepath.Join(directory, name)); err == nil || !errors.Is(err, os.ErrNotExist) {
-			return true
-		}
-	}
-	return false
-}
-
-// selectBundledSupervisorDirectory owns bundle layout selection for runtime
-// resolution and passive metadata observation. Any colocated entry wins.
-func selectBundledSupervisorDirectory(directory string, explicit bool) string {
-	if explicit || bundledSupervisorPairHasEntry(directory) {
-		return directory
-	}
-	libexec := filepath.Clean(filepath.Join(directory, "..", "libexec"))
-	if bundledSupervisorPairHasEntry(libexec) {
-		return libexec
-	}
-	return directory
-}
-
-func bundledSupervisorDirectory(initialSupervisorExecutable string) (string, error) {
-	if initialSupervisorExecutable != "" {
-		return filepath.Dir(initialSupervisorExecutable), nil
-	}
-	self, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	self = canonicalExecutablePath(self)
-	return filepath.Dir(self), nil
-}
-
-func canonicalExecutablePath(path string) string {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return resolved
-	}
-	return path
-}
-
-func managedRunnerFromExecutable(self string) string {
-	return filepath.Join(filepath.Dir(canonicalExecutablePath(self)), managedRunnerName)
-}
-
-// ResolveSupervisorExecutable validates one selected installed role without fallback.
-func ResolveSupervisorExecutable(candidate, name string) (string, error) {
-	path, err := filepath.EvalSymlinks(candidate)
-	if err != nil {
-		return "", fmt.Errorf("%w: %s executable is unavailable: %w", pueue.ErrConfiguration, name, err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", fmt.Errorf("%w: inspect %s executable: %w", pueue.ErrConfiguration, name, err)
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return "", fmt.Errorf("%w: %s executable must be executable regular file", pueue.ErrConfiguration, name)
-	}
-	return path, nil
-}
-
-func ResolveRunner(raw string, runnerExecutable string) (string, error) {
-	if raw == "" {
-		raw = runnerExecutable
-	}
-	if raw == "" {
-		self, err := os.Executable()
-		if err != nil {
-			return "", err
-		}
-		raw = managedRunnerFromExecutable(self)
-	}
-	if !filepath.IsAbs(raw) || filepath.Clean(raw) != raw {
-		return "", pueue.ErrConfiguration
-	}
-	resolved, err := filepath.EvalSymlinks(raw)
-	if err != nil {
-		return "", err
-	}
-	info, err := os.Stat(resolved)
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return "", pueue.ErrConfiguration
-	}
-	return resolved, nil
-}
-
-func ResolveTaskRunner(raw string, runnerExecutable string, meta *task.MetaRecord) (string, error) {
-	if raw != "" || meta == nil || meta.RunnerExecutable == "" {
-		return ResolveRunner(raw, runnerExecutable)
-	}
-	recorded := meta.RunnerExecutable
-	root := filepath.Dir(filepath.Dir(recorded))
-	if meta.RunnerOwnership != task.RunnerOwnershipCustom && pueue.IsLegacyStateRunnerPath(root, recorded) {
-		return ResolveRunner("", runnerExecutable)
-	}
-	selected, err := ResolveRunner(recorded, "")
-	if err == nil || !errors.Is(err, os.ErrNotExist) || meta.RunnerOwnership != task.RunnerOwnershipManaged {
-		return selected, err
-	}
-	return ResolveRunner("", runnerExecutable)
 }
 
 // The accepted context stores resolved native paths. Re-observation may refuse
@@ -256,16 +103,16 @@ func ResolveTaskRunner(raw string, runnerExecutable string, meta *task.MetaRecor
 func resolveAcceptedSupervisorPair(accepted BootstrapPair) (string, string, error) {
 	for _, path := range []string{accepted.Client, accepted.Daemon} {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-			return "", "", pueue.ErrConfiguration
+			return "", "", queueprotocol.ErrConfiguration
 		}
 	}
-	client, clientErr := ResolveSupervisorExecutable(accepted.Client, "pueue")
-	daemon, daemonErr := ResolveSupervisorExecutable(accepted.Daemon, "pueued")
+	client, clientErr := installrole.ResolveSupervisorExecutable(accepted.Client, "pueue")
+	daemon, daemonErr := installrole.ResolveSupervisorExecutable(accepted.Daemon, "pueued")
 	if err := errors.Join(clientErr, daemonErr); err != nil {
 		return "", "", err
 	}
 	if client != accepted.Client || daemon != accepted.Daemon {
-		return "", "", errors.Join(pueue.ErrConfiguration, ErrSupervisorSelectionChanged)
+		return "", "", errors.Join(queueprotocol.ErrConfiguration, ErrSupervisorSelectionChanged)
 	}
 	return client, daemon, nil
 }

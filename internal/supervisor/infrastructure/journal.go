@@ -6,16 +6,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"sync"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/bootid"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/instancefile"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/recordpath"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/rootidentity"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/startupread"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/transactionread"
+	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
+	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
-
-const instanceLeaseName = ".infrastructure-owner.lock"
 
 // intentJournal owns only its ControlDir and closure state. The caller owns
 // the borrowed Store and closes it afterward. RootPin is an observation; this
@@ -37,12 +40,12 @@ func openIntentJournal(ctx context.Context, store *taskdir.Store, create bool) (
 	if err != nil {
 		return nil, err
 	}
-	bootID, err := lifetime.BootID()
+	bootID, err := bootid.Current()
 	if err != nil {
 		return nil, err
 	}
-	if lifetime.CompareBootIDs(bootID, bootID) != lifetime.BootSame {
-		return nil, fmt.Errorf("%w: journal requires a known stable boot identity", ErrIdentity)
+	if bootid.Compare(bootID, bootID) != bootid.Same {
+		return nil, fmt.Errorf("%w: journal requires a known stable boot identity", infraorigin.ErrIdentity)
 	}
 	control, err := store.OpenInfrastructureContext(ctx, create)
 	if err != nil {
@@ -50,7 +53,7 @@ func openIntentJournal(ctx context.Context, store *taskdir.Store, create bool) (
 	}
 	current, err := store.PinRootContext(ctx)
 	if err == nil && !pin.Equal(current) {
-		err = task.ErrIdentityMismatch
+		err = taskfault.ErrIdentityMismatch
 	}
 	if err != nil {
 		return nil, errors.Join(err, control.Close())
@@ -92,81 +95,37 @@ func (j *intentJournal) checkRoot(ctx context.Context) error {
 		return err
 	}
 	if !j.pin.Equal(current) {
-		return task.ErrIdentityMismatch
+		return taskfault.ErrIdentityMismatch
 	}
 	return nil
 }
 
 // putIntent performs only a short canonical record transaction. created=false
 // is never permission to replace an intent or perform a fresh native Start.
-func (j *intentJournal) putIntent(ctx context.Context, lease *Lease, intent StartupIntent) (created bool, resultErr error) {
+func (j *intentJournal) putIntent(ctx context.Context, lease *Lease, intent infrastartup.StartupIntent) (created bool, resultErr error) {
+	// created is recovery ownership, not a positive answer: the producer keeps
+	// an intent it wrote as its accepted reference even when the transaction
+	// then fails, so the caller reconciles that record instead of starting again.
 	resultErr = j.withLeaseTransaction(ctx, lease, func(tx *taskdir.ControlTransaction) error {
-		if err := validateCurrentIntent(intent, j.pin, j.bootID); err != nil {
+		if err := rootidentity.ValidateCurrentIntent(intent, j.pin, j.bootID); err != nil {
 			return err
 		}
-		if err := validateIntentAppend(ctx, controlIntentReader{j.control}, j.pin, intent); err != nil {
+		if err := startupread.ValidateAppend(ctx, transactionread.Borrow(tx), j.pin, intent); err != nil {
 			return err
 		}
-		if _, err := readContextRecords(ctx, transactionContextReader{tx}, intent.Inputs.Context, j.pin); err != nil {
+		if _, err := transactionread.Borrow(tx).LaunchContext(ctx, intent.Inputs.Context, j.pin); err != nil {
 			return err
 		}
+		// A native pin fault rests on none of the records read; a root
+		// identity verdict does, so only the former survives a failed proof.
 		if err := j.checkRoot(ctx); err != nil {
-			return err
+			return tx.IndependentNative(err)
 		}
 		var err error
-		created, err = tx.Put(intentName(intent.Sequence), intent)
+		created, err = tx.Put(recordpath.IntentName(intent.Sequence), intent)
 		return err
 	})
 	return created, resultErr
-}
-
-// Sequence and epoch facts are derived from immutable records while the same
-// canonical transaction serializes writers. Existing equal records remain
-// retries; neither historical replay nor gap filling elects a fresh attempt.
-func validateIntentAppend(ctx context.Context, reader intentRecordReader, pin taskdir.RootPin, intent StartupIntent) error {
-	latest, found, err := latestPinnedIntent(ctx, reader, pin)
-	if err != nil {
-		return err
-	}
-	names, err := reader.names(ctx)
-	if err != nil {
-		return err
-	}
-	existing := false
-	for _, name := range names {
-		if !strings.HasPrefix(name, "intent-") {
-			continue
-		}
-		sequence, parseErr := intentSequence(name)
-		if parseErr != nil {
-			return parseErr
-		}
-		saved, readErr := readPinnedIntent(ctx, reader, pin, sequence)
-		if readErr != nil {
-			return startupEvidenceFault(readErr)
-		}
-		if sequence == intent.Sequence {
-			existing = true
-			continue
-		}
-		if saved.Epoch == intent.Epoch {
-			return fmt.Errorf("%w: startup epoch already belongs to another sequence", ErrIdentity)
-		}
-	}
-	if existing {
-		return nil
-	}
-	var last uint64
-	if found {
-		last = latest.Sequence
-	}
-	if last == ^uint64(0) {
-		return fmt.Errorf("%w: startup sequence exhausted", ErrIdentity)
-	}
-	if intent.Sequence != last+1 {
-		return fmt.Errorf("%w: new startup intent must append the next sequence", ErrIdentity)
-	}
-	return nil
 }
 
 // Startup record mutators borrow the same actual instance lease and current root
@@ -174,8 +133,8 @@ func validateIntentAppend(ctx context.Context, reader intentRecordReader, pin ta
 // or wait for readiness; the runtime coordinator owns those decisions.
 func (j *intentJournal) withLeaseTransaction(ctx context.Context, lease *Lease, callback func(*taskdir.ControlTransaction) error) error {
 	return j.withOpen(ctx, func() error {
-		if lease == nil || lease.path != filepath.Join(j.pin.Root(), instanceLeaseName) {
-			return ErrIdentity
+		if lease == nil || lease.identity.Path() != filepath.Join(j.pin.Root(), instancefile.Name) {
+			return infraorigin.ErrIdentity
 		}
 		return lease.WithHeld(ctx, func() error {
 			if err := j.checkRoot(ctx); err != nil {
@@ -191,182 +150,77 @@ func (j *intentJournal) withLeaseTransaction(ctx context.Context, lease *Lease, 
 	})
 }
 
-func (j *intentJournal) readIntent(ctx context.Context, sequence uint64) (intent StartupIntent, resultErr error) {
-	resultErr = j.withOpen(ctx, func() error {
+// withRecords runs one proving record transaction. Its callers act on what
+// they read, so every record the callback read is durable before the result
+// returns. The callback must not enter another journal transaction.
+func (j *intentJournal) withRecords(ctx context.Context, callback func(*taskdir.ControlTransaction, transactionread.Reader) error) error {
+	return j.control.WithLock(ctx, func(tx *taskdir.ControlTransaction) error {
+		return callback(tx, transactionread.Borrow(tx))
+	})
+}
+
+// The value forms run one journal transaction through taskdir.ControlValue:
+// the caller receives what read returned only after the transaction and its
+// final proof succeed, and the zero value beside any error.
+
+// leaseValue is the value form of withLeaseTransaction.
+func leaseValue[T any](ctx context.Context, j *intentJournal, lease *Lease, read func(*taskdir.ControlTransaction) (T, error)) (T, error) {
+	return taskdir.ControlValue(func(fn func(*taskdir.ControlTransaction) error) error {
+		return j.withLeaseTransaction(ctx, lease, fn)
+	}, read)
+}
+
+// lockedValue is the value form of one proving control.WithLock transaction.
+func lockedValue[T any](ctx context.Context, j *intentJournal, read func(*taskdir.ControlTransaction) (T, error)) (T, error) {
+	return taskdir.ControlValue(func(fn func(*taskdir.ControlTransaction) error) error {
+		return j.control.WithLock(ctx, fn)
+	}, read)
+}
+
+// recordsValue is the value form of withRecords.
+func recordsValue[T any](ctx context.Context, j *intentJournal, read func(*taskdir.ControlTransaction, transactionread.Reader) (T, error)) (T, error) {
+	return lockedValue(ctx, j, func(tx *taskdir.ControlTransaction) (T, error) {
+		return read(tx, transactionread.Borrow(tx))
+	})
+}
+
+// historicalValue is the value form of withHistoricalRecords.
+func historicalValue[T any](ctx context.Context, j *intentJournal, read func(*taskdir.ControlTransaction, startupread.OwnerReader, taskdir.RootPin) (T, error)) (T, error) {
+	return taskdir.ControlValue(func(fn func(*taskdir.ControlTransaction) error) error {
+		return j.withHistoricalRecords(ctx, func(tx *taskdir.ControlTransaction, _ startupread.OwnerReader, _ taskdir.RootPin) error {
+			return fn(tx)
+		})
+	}, func(tx *taskdir.ControlTransaction) (T, error) {
+		return read(tx, transactionread.Borrow(tx), j.pin)
+	})
+}
+
+// pinnedIntent is the latest intent and whether one exists.
+type pinnedIntent struct {
+	intent infrastartup.StartupIntent
+	found  bool
+}
+
+func (j *intentJournal) latestIntent(ctx context.Context) (infrastartup.StartupIntent, bool, error) {
+	latest, err := historicalValue(ctx, j, func(_ *taskdir.ControlTransaction, reader startupread.OwnerReader, pin taskdir.RootPin) (pinnedIntent, error) {
+		intent, found, err := startupread.LatestPinnedIntent(ctx, reader, pin)
+		return pinnedIntent{intent: intent, found: found}, err
+	})
+	return latest.intent, latest.found, err
+}
+
+// withHistoricalRecords reads history for a caller that acts on it: the one
+// record transaction proves every record the callback read before returning.
+func (j *intentJournal) withHistoricalRecords(ctx context.Context, callback func(*taskdir.ControlTransaction, startupread.OwnerReader, taskdir.RootPin) error) error {
+	return j.withOpen(ctx, func() error {
 		if err := j.checkRoot(ctx); err != nil {
 			return err
 		}
-		var err error
-		intent, err = readPinnedIntent(ctx, controlIntentReader{j.control}, j.pin, sequence)
-		return err
-	})
-	return intent, resultErr
-}
-
-func (j *intentJournal) latestIntent(ctx context.Context) (intent StartupIntent, found bool, resultErr error) {
-	resultErr = j.withOpen(ctx, func() error {
-		if err := j.checkRoot(ctx); err != nil {
+		if err := j.withRecords(ctx, func(tx *taskdir.ControlTransaction, reader transactionread.Reader) error {
+			return callback(tx, reader, j.pin)
+		}); err != nil {
 			return err
 		}
-		var err error
-		intent, found, err = latestPinnedIntent(ctx, controlIntentReader{j.control}, j.pin)
-		return err
+		return j.checkRoot(ctx)
 	})
-	return intent, found, resultErr
-}
-
-// readLatestIntent is passive. Missing journal storage is absence; a listed
-// record that disappears while being read is instead an evidence fault.
-func readLatestIntent(ctx context.Context, store *taskdir.ReadOnlyStore) (StartupIntent, bool, error) {
-	if store == nil {
-		return StartupIntent{}, false, os.ErrInvalid
-	}
-	pin, err := store.PinRootContext(ctx)
-	if err != nil {
-		return StartupIntent{}, false, err
-	}
-	intent, found, err := latestPinnedIntent(ctx, passiveIntentReader{store}, pin)
-	if err != nil {
-		return StartupIntent{}, false, err
-	}
-	current, err := store.PinRootContext(ctx)
-	if err == nil && !pin.Equal(current) {
-		err = task.ErrIdentityMismatch
-	}
-	if err != nil {
-		return StartupIntent{}, false, err
-	}
-	return intent, found, nil
-}
-
-type intentRecordReader interface {
-	names(context.Context) ([]string, error)
-	read(context.Context, string) (StartupIntent, error)
-}
-
-type controlIntentReader struct{ control *taskdir.ControlDir }
-
-func (r controlIntentReader) names(ctx context.Context) ([]string, error) {
-	return r.control.RecordNamesContext(ctx)
-}
-
-func (r controlIntentReader) read(ctx context.Context, name string) (StartupIntent, error) {
-	if err := ctx.Err(); err != nil {
-		return StartupIntent{}, err
-	}
-	var intent StartupIntent
-	if err := r.control.Read(name, &intent); err != nil {
-		return StartupIntent{}, err
-	}
-	return intent, ctx.Err()
-}
-
-type passiveIntentReader struct{ store *taskdir.ReadOnlyStore }
-
-func (r passiveIntentReader) names(ctx context.Context) ([]string, error) {
-	return r.store.InfrastructureRecordNamesContext(ctx)
-}
-
-func (r passiveIntentReader) read(ctx context.Context, name string) (StartupIntent, error) {
-	data, err := r.store.ReadInfrastructureRecordContext(ctx, name)
-	if err != nil {
-		return StartupIntent{}, err
-	}
-	var intent StartupIntent
-	if err = task.DecodeStrict(data, &intent); err != nil {
-		return StartupIntent{}, err
-	}
-	return intent, nil
-}
-
-func intentName(sequence uint64) string { return fmt.Sprintf("intent-%020d.json", sequence) }
-
-func intentSequence(name string) (uint64, error) {
-	raw := strings.TrimSuffix(strings.TrimPrefix(name, "intent-"), ".json")
-	sequence, err := strconv.ParseUint(raw, 10, 64)
-	if err != nil || sequence == 0 || name != intentName(sequence) {
-		return 0, errors.Join(task.ErrEvidenceFault, err)
-	}
-	return sequence, nil
-}
-
-func validateHistoricalIntent(intent StartupIntent, pin taskdir.RootPin) error {
-	if _, err := intent.Digest(); err != nil {
-		return err
-	}
-	inputs := intent.Inputs
-	if inputs.Root != pin.Root() || inputs.RootID != pin.RootID() {
-		return fmt.Errorf("%w: startup intent does not match journal root", ErrIdentity)
-	}
-	return nil
-}
-
-// Historical records belong to the namespace even after a reboot changes native
-// coordinates. Only a current writer additionally binds the live boot and pin.
-func validateCurrentIntent(intent StartupIntent, pin taskdir.RootPin, bootID string) error {
-	if err := validateHistoricalIntent(intent, pin); err != nil {
-		return err
-	}
-	inputs := intent.Inputs
-	if lifetime.CompareBootIDs(inputs.BootID, bootID) != lifetime.BootSame || inputs.RootDevice != pin.Device() || inputs.RootInode != pin.Inode() {
-		return fmt.Errorf("%w: startup intent does not match current boot and native root", ErrIdentity)
-	}
-	return nil
-}
-
-func readPinnedIntent(ctx context.Context, reader intentRecordReader, pin taskdir.RootPin, sequence uint64) (StartupIntent, error) {
-	if sequence == 0 {
-		return StartupIntent{}, ErrIdentity
-	}
-	intent, err := reader.read(ctx, intentName(sequence))
-	if err != nil {
-		return StartupIntent{}, err
-	}
-	if err = validateHistoricalIntent(intent, pin); err != nil {
-		return StartupIntent{}, err
-	}
-	if intent.Sequence != sequence {
-		return StartupIntent{}, task.ErrEvidenceFault
-	}
-	return intent, nil
-}
-
-// startupEvidenceFault marks a failed read of listed or referenced startup
-// evidence as an evidence fault. An interrupted read did not complete a
-// validated observation, so a pure context interruption passes through
-// unchanged; callers still own cleanup and retry classification.
-func startupEvidenceFault(err error) error {
-	if err == nil || task.ContextInterruptionOnly(err) {
-		return err
-	}
-	return errors.Join(task.ErrEvidenceFault, err)
-}
-
-func latestPinnedIntent(ctx context.Context, reader intentRecordReader, pin taskdir.RootPin) (StartupIntent, bool, error) {
-	names, err := reader.names(ctx)
-	if errors.Is(err, os.ErrNotExist) {
-		return StartupIntent{}, false, nil
-	}
-	if err != nil {
-		return StartupIntent{}, false, err
-	}
-	var latest uint64
-	for _, name := range names {
-		if !strings.HasPrefix(name, "intent-") {
-			continue
-		}
-		sequence, parseErr := intentSequence(name)
-		if parseErr != nil {
-			return StartupIntent{}, false, parseErr
-		}
-		latest = max(latest, sequence)
-	}
-	if latest == 0 {
-		return StartupIntent{}, false, nil
-	}
-	intent, err := readPinnedIntent(ctx, reader, pin, latest)
-	if err != nil {
-		return StartupIntent{}, false, startupEvidenceFault(err)
-	}
-	return intent, true, nil
 }

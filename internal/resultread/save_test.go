@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskpayload "github.com/hishamkaram/delegation-layer/internal/task/payload"
 )
 
 type observedSource struct {
@@ -27,8 +29,8 @@ func (s *observedSource) Close() error {
 	return nil
 }
 
-func saveDescriptor(data string) task.PayloadDescriptor {
-	return task.PayloadDescriptor{Basename: "result.txt", Length: int64(len(data)), SHA256: task.ComputeSHA256([]byte(data))}
+func saveDescriptor(data string) taskpayload.PayloadDescriptor {
+	return taskpayload.PayloadDescriptor{Basename: "result.txt", Length: int64(len(data)), SHA256: taskdigest.ComputeSHA256([]byte(data))}
 }
 
 func requireNoSavedOutput(t *testing.T, output string) {

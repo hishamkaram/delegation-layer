@@ -9,15 +9,18 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
 )
 
 // Lease owns H only. Compatibility run takes it before E and releases it after
 // E; the managed host retains it through all writes, controls, readers and Wait.
 type Lease struct {
 	mu     sync.Mutex
-	lock   *taskdir.LockFile
+	lock   *filelease.LockFile
 	rootID string
 	root   string
 }
@@ -26,7 +29,7 @@ func AcquireHostLease(ctx context.Context, store *taskdir.Store) (*Lease, error)
 	if err := validateStore(ctx, store); err != nil {
 		return nil, err
 	}
-	lock, err := taskdir.OpenLockFileContext(ctx, filepath.Join(store.Root, ".scheduler-host.lock"), taskdir.LockLevelNone)
+	lock, err := filelease.OpenLockFileContext(ctx, filepath.Join(store.Root, ".scheduler-host.lock"), filelease.LockLevelNone)
 	if err != nil {
 		return nil, err
 	}
@@ -61,14 +64,14 @@ func acquireServeLease(ctx context.Context, store *taskdir.Store) (*Lease, error
 		select {
 		case <-bounded.Done():
 			timer.Stop()
-			return nil, errors.Join(ErrPending, err, bounded.Err())
+			return nil, errors.Join(protocol.ErrPending, err, bounded.Err())
 		case <-timer.C:
 		}
 	}
 }
 
 func lockBusyOnly(err error) bool {
-	return task.AllErrorCauses(err, func(cause error) bool {
+	return prooferr.AllErrorCauses(err, func(cause error) bool {
 		return errors.Is(cause, task.ErrLockBusy) || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded)
 	}) && errors.Is(err, task.ErrLockBusy)
 }
@@ -83,7 +86,7 @@ func validateStore(ctx context.Context, store *taskdir.Store) (resultErr error) 
 	}
 	defer func() { resultErr = errors.Join(resultErr, reader.Close()) }()
 	if reader.RootID() != store.RootID {
-		return ErrIdentity
+		return protocol.ErrIdentity
 	}
 	return nil
 }

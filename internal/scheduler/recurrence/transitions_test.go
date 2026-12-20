@@ -1,6 +1,10 @@
 package recurrence
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/recurrence/internal/testsupport/testtime"
+)
 
 func TestNextFirstFoldIncludingQueriesBetweenRealizations(t *testing.T) {
 	for _, test := range []struct {
@@ -22,8 +26,8 @@ func TestNextFirstFoldIncludingQueriesBetweenRealizations(t *testing.T) {
 		{"repeated date", "0 12 * * *", "Pacific/Kwajalein", "1969-09-30T13:00:00Z", "1969-10-02T00:00:00Z"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := Next(test.expression, test.zone, instant(t, test.after))
-			if err != nil || !got.Equal(instant(t, test.want)) {
+			got, err := Next(test.expression, test.zone, testtime.Parse(t, test.after))
+			if err != nil || !got.Equal(testtime.Parse(t, test.want)) {
 				t.Fatalf("Next = %s, %v; want %s", got, err, test.want)
 			}
 		})
@@ -42,8 +46,8 @@ func TestNextSkipsAbsentMinutesAndDates(t *testing.T) {
 		{"date skip boundary", "* * * * *", "Pacific/Apia", "2011-12-30T09:59:59.999999999Z", "2011-12-30T10:00:00Z"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := Next(test.expression, test.zone, instant(t, test.after))
-			if err != nil || !got.Equal(instant(t, test.want)) {
+			got, err := Next(test.expression, test.zone, testtime.Parse(t, test.after))
+			if err != nil || !got.Equal(testtime.Parse(t, test.want)) {
 				t.Fatalf("Next = %s, %v; want %s", got, err, test.want)
 			}
 		})
@@ -59,8 +63,8 @@ func TestNextNativeCalendarBoundaries(t *testing.T) {
 		{"0 0 * * *", "2028-12-31T05:00:00Z", "2029-01-01T05:00:00Z"},
 		{"0 0 * * *", "1860-01-01T00:00:00Z", "1860-01-01T04:56:02Z"},
 	} {
-		got, err := Next(test.expression, "America/New_York", instant(t, test.after))
-		if err != nil || !got.Equal(instant(t, test.want)) {
+		got, err := Next(test.expression, "America/New_York", testtime.Parse(t, test.after))
+		if err != nil || !got.Equal(testtime.Parse(t, test.want)) {
 			t.Fatalf("Next(%q, %s) = %s, %v; want %s", test.expression, test.after, got, err, test.want)
 		}
 	}

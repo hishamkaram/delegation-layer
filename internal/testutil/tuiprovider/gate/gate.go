@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/contributorprovider/protocol"
 )
 
@@ -31,15 +31,15 @@ func BeforeProvider(args []string) error {
 	if err != nil {
 		return err
 	}
-	data, readErr := io.ReadAll(io.LimitReader(file, task.MaxControlRecordSize+1))
+	data, readErr := io.ReadAll(io.LimitReader(file, controlrecord.MaxControlRecordSize+1))
 	if err = errors.Join(readErr, file.Close()); err != nil {
 		return err
 	}
-	if len(data) > task.MaxControlRecordSize {
-		return task.ErrControlRecordTooBig
+	if len(data) > controlrecord.MaxControlRecordSize {
+		return controlrecord.ErrControlRecordTooBig
 	}
 	var configuration protocol.RuntimeConfig
-	if err := task.DecodeStrict(data, &configuration); err != nil {
+	if err := controlrecord.DecodeStrict(data, &configuration); err != nil {
 		return err
 	}
 	return Wait(configuration.RuntimeDir, Provider, "provider-started")

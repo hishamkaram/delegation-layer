@@ -6,28 +6,29 @@ import (
 	"errors"
 	"os"
 
-	"github.com/hishamkaram/delegation-layer/internal/app"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/app/nativecatalog"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/executionclosure"
 )
 
 type taskClosureObservation struct {
-	RootID          string                                `json:"root_id"`
-	TaskID          string                                `json:"task_id"`
-	Closed          bool                                  `json:"closed"`
-	Kind            taskdir.ConnectorClosureKind          `json:"kind,omitempty"`
-	ReferenceSHA256 string                                `json:"reference_sha256,omitempty"`
-	PendingReason   taskdir.ConnectorClosurePendingReason `json:"pending_reason,omitempty"`
+	RootID          string                                         `json:"root_id"`
+	TaskID          string                                         `json:"task_id"`
+	Closed          bool                                           `json:"closed"`
+	Kind            executionclosure.ConnectorClosureKind          `json:"kind,omitempty"`
+	ReferenceSHA256 string                                         `json:"reference_sha256,omitempty"`
+	PendingReason   executionclosure.ConnectorClosurePendingReason `json:"pending_reason,omitempty"`
 }
 
 // observeTaskClosure delegates closure authority and existing-inode exclusions
 // to taskdir. The production compiled registry includes actual Pi and retained
 // fixture predicates; this observer cannot prepare or execute any provider.
 func observeTaskClosure(ctx context.Context, root, id string) (result taskClosureObservation, resultErr error) {
-	if err := task.ValidateTaskID(id); err != nil {
+	if err := recordid.ValidateTaskID(id); err != nil {
 		return result, err
 	}
-	store, err := taskdir.OpenExistingStoreMetadataContext(ctx, root, app.NativePredicates())
+	store, err := taskdir.OpenExistingStoreMetadataContext(ctx, root, nativecatalog.Predicates())
 	if err != nil {
 		return result, err
 	}

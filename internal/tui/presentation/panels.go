@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/hishamkaram/delegation-layer/internal/tui/presentation/style"
 )
 
 // Panel gives every section the same bounded, rounded content surface. Its
@@ -42,8 +43,8 @@ func panelCaption(title string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	caption := ansi.Truncate("─ "+flat(title)+" ", width, "…")
-	return accent(caption) + strings.Repeat("─", max(0, width-ansi.StringWidth(caption)))
+	caption := ansi.Truncate("─ "+style.Flat(title)+" ", width, "…")
+	return style.Accent(caption) + strings.Repeat("─", max(0, width-ansi.StringWidth(caption)))
 }
 
 func panelRows(content string, width, height int) []string {
@@ -51,10 +52,22 @@ func panelRows(content string, width, height int) []string {
 	rows := make([]string, max(0, height))
 	for i := range rows {
 		if i < len(lines) {
-			rows[i] = padLine(lines[i], width)
+			rows[i] = style.PadLine(lines[i], width)
 		} else {
 			rows[i] = strings.Repeat(" ", max(0, width))
 		}
 	}
 	return rows
+}
+
+func FitLines(s string, width, height int) string {
+	lines := strings.Split(s, "\n")
+	height = max(0, height)
+	if len(lines) > height {
+		lines = lines[:height]
+	}
+	for i, line := range lines {
+		lines[i] = ansi.Truncate(line, max(1, width), "…")
+	}
+	return strings.Join(lines, "\n")
 }

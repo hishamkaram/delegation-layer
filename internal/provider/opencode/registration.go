@@ -3,22 +3,26 @@ package opencode
 import (
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	acpprotocol "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp"
+	oclaunch "github.com/hishamkaram/delegation-layer/internal/provider/opencode/launch"
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/runstream"
 )
 
 // Description returns static OpenCode request capabilities. The executable
 // and its command flags are checked by the shared supervised runtime probe.
-func Description() commonprovider.Description {
-	return commonprovider.Description{
-		ID:             Provider,
-		SupportedModes: []string{ModeReadOnly, ModeWorkspaceWrite},
+func Description() providercontract.Description {
+	return providercontract.Description{
+		ID:             oclaunch.Provider,
+		SupportedModes: []string{oclaunch.ModeReadOnly, oclaunch.ModeWorkspaceWrite},
 		SupportedOptions: []string{
-			commonprovider.OptionContinuation,
-			commonprovider.OptionEffort,
-			commonprovider.OptionModel,
+			providercontract.OptionContinuation,
+			providercontract.OptionEffort,
+			providercontract.OptionModel,
 		},
-		Continuation: commonprovider.ContinuationNative,
-		ReadOnly:     commonprovider.ReadOnlyCapability{Supported: true, Mechanism: commonprovider.ReadOnlyNativePlan, Containment: commonprovider.ReadOnlyProviderOwned},
-		Runtime:      RuntimeRequirements(),
+		Continuation: providercontract.ContinuationNative,
+		ReadOnly:     providercontract.ReadOnlyCapability{Supported: true, Mechanism: providercontract.ReadOnlyNativePlan, Containment: providercontract.ReadOnlyProviderOwned},
+		Runtime:      oclaunch.RuntimeRequirements(),
 		Discoverable: true,
 	}
 }
@@ -35,20 +39,20 @@ func Registration() commonprovider.Registration {
 		PrepareExisting:  PrepareExistingCandidate,
 		PrepareSuccessor: PrepareSuccessorCandidate,
 		Interpreters: []predicate.Interpreter{
-			NewInterpreter(ModeReadOnly),
-			NewInterpreter(ModeWorkspaceWrite),
-			newACPV1Interpreter(ModeReadOnly),
-			newACPV1Interpreter(ModeWorkspaceWrite),
-			newRunInterpreter(ModeReadOnly),
-			newRunInterpreter(ModeWorkspaceWrite),
-			newHistoricalCurrentV4Interpreter(ModeReadOnly),
-			newHistoricalCurrentV4Interpreter(ModeWorkspaceWrite),
-			newHistoricalCurrentV3Interpreter(ModeReadOnly),
-			newHistoricalCurrentV3Interpreter(ModeWorkspaceWrite),
-			newHistoricalCurrentInterpreter(ModeReadOnly),
-			newHistoricalCurrentInterpreter(ModeWorkspaceWrite),
-			newLegacyInterpreter(ModeReadOnly),
-			newLegacyInterpreter(ModeWorkspaceWrite),
+			acpprotocol.NewInterpreter(oclaunch.ModeReadOnly),
+			acpprotocol.NewInterpreter(oclaunch.ModeWorkspaceWrite),
+			acpprotocol.NewV1Interpreter(oclaunch.ModeReadOnly),
+			acpprotocol.NewV1Interpreter(oclaunch.ModeWorkspaceWrite),
+			runstream.NewInterpreter(oclaunch.ModeReadOnly),
+			runstream.NewInterpreter(oclaunch.ModeWorkspaceWrite),
+			runstream.NewHistoricalCurrentV4Interpreter(oclaunch.ModeReadOnly),
+			runstream.NewHistoricalCurrentV4Interpreter(oclaunch.ModeWorkspaceWrite),
+			runstream.NewHistoricalCurrentV3Interpreter(oclaunch.ModeReadOnly),
+			runstream.NewHistoricalCurrentV3Interpreter(oclaunch.ModeWorkspaceWrite),
+			runstream.NewHistoricalCurrentInterpreter(oclaunch.ModeReadOnly),
+			runstream.NewHistoricalCurrentInterpreter(oclaunch.ModeWorkspaceWrite),
+			runstream.NewLegacyInterpreter(oclaunch.ModeReadOnly),
+			runstream.NewLegacyInterpreter(oclaunch.ModeWorkspaceWrite),
 		},
 	}
 }

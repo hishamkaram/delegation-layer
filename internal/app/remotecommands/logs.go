@@ -8,10 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hishamkaram/delegation-layer/internal/remote"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/internal/peer"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	peercheck "github.com/hishamkaram/delegation-layer/internal/remote/capability"
+	"github.com/hishamkaram/delegation-layer/internal/remote/intentrecord"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/logrange"
+	taskstatepath "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
 )
 
 type LogInput struct {
@@ -22,31 +27,31 @@ type LogInput struct {
 	OffsetSet bool
 }
 
-func readRemoteIntent(ctx context.Context, reader *taskdir.ReadOnlyStore, id string) (remote.Intent, error) {
-	var intent remote.Intent
+func readRemoteIntent(ctx context.Context, reader *taskdir.ReadOnlyStore, id string) (remoteprotocol.Intent, error) {
+	var intent remoteprotocol.Intent
 	data, err := reader.ReadRemoteIntentBytes(ctx, id)
 	if err != nil {
 		return intent, err
 	}
-	if err = task.DecodeStrict(data, &intent); err != nil {
+	if err = controlrecord.DecodeStrict(data, &intent); err != nil {
 		return intent, err
 	}
 	if err = intent.Validate(); err != nil {
 		return intent, err
 	}
 	if intent.OriginRootID != reader.RootID() || intent.TaskID != id {
-		return intent, remote.ErrIdentity
+		return intent, remoteprotocol.ErrIdentity
 	}
 	return intent, nil
 }
 
 func (c Client) remoteLogs(ctx context.Context, root, handle string, input LogInput) (report Report, resultErr error) {
 	report.TaskID, report.Connectivity = handle, "not_connected"
-	id, err := remote.ParseHandle(handle)
+	id, err := remoteprotocol.ParseHandle(handle)
 	if err != nil {
 		return report, err
 	}
-	resolved, err := tasklifecycle.ResolveRoot(root)
+	resolved, err := taskstatepath.ResolveRoot(root)
 	if err != nil {
 		return report, err
 	}
@@ -60,18 +65,14 @@ func (c Client) remoteLogs(ctx context.Context, root, handle string, input LogIn
 	if err != nil {
 		return report, err
 	}
-	configuration, err := loadSSHConfiguration(intent.SSHConfig)
+	coordinator, err := peer.Recorded(root, intent, c.environment)
 	if err != nil {
 		return report, err
 	}
-	coordinator, err := c.recordedRemoteCoordinator(configuration, root, intent)
-	if err != nil {
+	if err = peercheck.Require(ctx, coordinator, intent.Destination, remoteprotocol.LogsCapability); err != nil {
 		return report, err
 	}
-	if err = coordinator.RequireCapability(ctx, intent.Destination, remote.LogsCapability); err != nil {
-		return report, err
-	}
-	digest, err := remote.IntentDigest(intent)
+	digest, err := intentrecord.Digest(intent)
 	if err != nil {
 		return report, err
 	}
@@ -79,7 +80,7 @@ func (c Client) remoteLogs(ctx context.Context, root, handle string, input LogIn
 	if err != nil {
 		return report, err
 	}
-	response, err := coordinator.Call(ctx, remote.Request{Version: remote.ProtocolVersion, Operation: remote.Download, Expected: &intent.Destination, Root: intent.Destination.Root, TaskID: id, IntentSHA256: digest, Transfer: &transfer})
+	response, err := coordinator.Call(ctx, remoteprotocol.Request{Version: remoteprotocol.ProtocolVersion, Operation: remoteprotocol.Download, Expected: &intent.Destination, Root: intent.Destination.Root, TaskID: id, IntentSHA256: digest, Transfer: &transfer})
 	report.Remote = &response
 	if err != nil {
 		return report, err
@@ -93,49 +94,49 @@ func (c Client) remoteLogs(ctx context.Context, root, handle string, input LogIn
 	return report, nil
 }
 
-func (input LogInput) transfer() (remote.TransferRequest, error) {
-	transfer := remote.TransferRequest{Selector: "log:descriptors"}
+func (input LogInput) transfer() (remoteprotocol.TransferRequest, error) {
+	transfer := remoteprotocol.TransferRequest{Selector: "log:descriptors"}
 	if input.Stream == "" {
 		return transfer, nil
 	}
 	if input.Stream != "stdout" && input.Stream != "stderr" {
-		return transfer, remote.ErrProtocol
+		return transfer, remoteprotocol.ErrProtocol
 	}
 	if input.Limit == 0 {
-		input.Limit = remote.MaxDataBytes
+		input.Limit = remoteprotocol.MaxDataBytes
 	}
 	if input.Cursor != "" {
-		offset, cursorErr := taskdir.LogCursorOffset(input.Cursor)
+		offset, cursorErr := logrange.Offset(input.Cursor)
 		if cursorErr != nil {
 			return transfer, cursorErr
 		}
 		if input.OffsetSet && input.Offset != offset {
-			return transfer, taskdir.ErrLogCursor
+			return transfer, logrange.ErrCursor
 		}
 		input.Offset = offset
 	}
-	if input.Offset < 0 || input.Limit < 1 || input.Limit > remote.MaxDataBytes {
-		return transfer, remote.ErrProtocol
+	if input.Offset < 0 || input.Limit < 1 || input.Limit > remoteprotocol.MaxDataBytes {
+		return transfer, remoteprotocol.ErrProtocol
 	}
-	transfer = remote.TransferRequest{Selector: "log:" + input.Stream, Offset: input.Offset, Length: input.Limit, Cursor: input.Cursor}
+	transfer = remoteprotocol.TransferRequest{Selector: "log:" + input.Stream, Offset: input.Offset, Length: input.Limit, Cursor: input.Cursor}
 	return transfer, nil
 }
 
-func logResponse(response remote.Response, transfer remote.TransferRequest, intent remote.Intent) (remote.LogReport, error) {
-	var logs remote.LogReport
+func logResponse(response remoteprotocol.Response, transfer remoteprotocol.TransferRequest, intent remoteprotocol.Intent) (remoteprotocol.LogReport, error) {
+	var logs remoteprotocol.LogReport
 	if transfer.Selector == "log:descriptors" {
-		err := task.DecodeStrict(response.Envelope, &logs)
+		err := controlrecord.DecodeStrict(response.Envelope, &logs)
 		return logs, err
 	}
 	if response.Transfer == nil || response.Transfer.Range == nil {
-		return logs, remote.ErrProtocol
+		return logs, remoteprotocol.ErrProtocol
 	}
 	rangeInfo := response.Transfer.Range
 	stream := strings.TrimPrefix(transfer.Selector, "log:")
-	if rangeInfo.Stream != stream || rangeInfo.Offset != transfer.Offset || rangeInfo.Length != int64(len(response.Data)) || rangeInfo.Length > transfer.Length || (len(response.Data) > 0 && rangeInfo.RangeSHA256 != task.ComputeSHA256(response.Data)) {
-		return logs, remote.ErrProtocol
+	if rangeInfo.Stream != stream || rangeInfo.Offset != transfer.Offset || rangeInfo.Length != int64(len(response.Data)) || rangeInfo.Length > transfer.Length || (len(response.Data) > 0 && rangeInfo.RangeSHA256 != taskdigest.ComputeSHA256(response.Data)) {
+		return logs, remoteprotocol.ErrProtocol
 	}
-	if err := taskdir.ValidateLogCursor(rangeInfo.Cursor, intent.Destination.RootID, intent.TaskID, stream, transfer.Offset+rangeInfo.Length); err != nil {
+	if err := logrange.Validate(rangeInfo.Cursor, intent.Destination.RootID, intent.TaskID, stream, transfer.Offset+rangeInfo.Length); err != nil {
 		return logs, err
 	}
 	data := base64.StdEncoding.EncodeToString(response.Data)
@@ -143,16 +144,16 @@ func logResponse(response remote.Response, transfer remote.TransferRequest, inte
 	return logs, nil
 }
 
-func remoteLogDownload(ctx context.Context, reader *taskdir.ReadOnlyStore, request remote.Request, response remote.Response) remote.Response {
+func remoteLogDownload(ctx context.Context, reader *taskdir.ReadOnlyStore, request remoteprotocol.Request, response remoteprotocol.Response) remoteprotocol.Response {
 	if request.Transfer == nil {
-		return logFailure(response, remote.ErrProtocol)
+		return logFailure(response, remoteprotocol.ErrProtocol)
 	}
 	stored, err := reader.ReadTaskRequest(ctx, request.TaskID)
 	if err != nil {
 		return logFailure(response, err)
 	}
 	if stored.Remote == nil || request.IntentSHA256 == "" || stored.Remote.IntentSHA256 != request.IntentSHA256 {
-		return logFailure(response, remote.ErrIdentity)
+		return logFailure(response, remoteprotocol.ErrIdentity)
 	}
 	selector := strings.TrimPrefix(request.Transfer.Selector, "log:")
 	if selector == "descriptors" {
@@ -162,27 +163,27 @@ func remoteLogDownload(ctx context.Context, reader *taskdir.ReadOnlyStore, reque
 	if err != nil {
 		return logFailure(response, err)
 	}
-	rangeInfo := remote.LogRange{Stream: observed.Stream, Offset: observed.Offset, Length: observed.Length, ObservedSize: observed.ObservedSize, Sealed: observed.Sealed, WholeSHA256: observed.WholeSHA256, RangeSHA256: observed.RangeSHA256, Cursor: observed.Cursor}
+	rangeInfo := remoteprotocol.LogRange{Stream: observed.Stream, Offset: observed.Offset, Length: observed.Length, ObservedSize: observed.ObservedSize, Sealed: observed.Sealed, WholeSHA256: observed.WholeSHA256, RangeSHA256: observed.RangeSHA256, Cursor: observed.Cursor}
 	response.Data = observed.Data
-	response.Transfer = &remote.TransferReceipt{Availability: "available", Length: observed.Length, Offset: observed.Offset + observed.Length, Range: &rangeInfo, Complete: observed.Sealed && observed.Offset+observed.Length == observed.ObservedSize}
+	response.Transfer = &remoteprotocol.TransferReceipt{Availability: "available", Length: observed.Length, Offset: observed.Offset + observed.Length, Range: &rangeInfo, Complete: observed.Sealed && observed.Offset+observed.Length == observed.ObservedSize}
 	return response
 }
 
-func remoteLogDescriptors(ctx context.Context, reader *taskdir.ReadOnlyStore, request remote.Request, response remote.Response) remote.Response {
+func remoteLogDescriptors(ctx context.Context, reader *taskdir.ReadOnlyStore, request remoteprotocol.Request, response remoteprotocol.Response) remoteprotocol.Response {
 	if request.Transfer.Offset != 0 || request.Transfer.Length != 0 || request.Transfer.Cursor != "" {
-		return logFailure(response, remote.ErrProtocol)
+		return logFailure(response, remoteprotocol.ErrProtocol)
 	}
 	descriptors, readErr := reader.ReadTaskLogDescriptors(ctx, request.TaskID)
 	if readErr != nil {
 		return logFailure(response, readErr)
 	}
-	logs := remote.LogReport{}
+	logs := remoteprotocol.LogReport{}
 	for _, d := range descriptors {
 		name := filepath.Base(d.Path)
 		if name != "stdout" && name != "stderr" {
 			continue
 		}
-		logs.Streams = append(logs.Streams, remote.LogStream{Stream: name, Available: d.Available, Sealed: d.Sealed, Size: d.Size, SHA256: d.SHA256})
+		logs.Streams = append(logs.Streams, remoteprotocol.LogStream{Stream: name, Available: d.Available, Sealed: d.Sealed, Size: d.Size, SHA256: d.SHA256})
 	}
 	data, encodeErr := json.Marshal(logs)
 	if encodeErr != nil {
@@ -192,16 +193,16 @@ func remoteLogDescriptors(ctx context.Context, reader *taskdir.ReadOnlyStore, re
 	return response
 }
 
-func logFailure(response remote.Response, cause error) remote.Response {
+func logFailure(response remoteprotocol.Response, cause error) remoteprotocol.Response {
 	code := "log_read_failed"
 	switch {
-	case errors.Is(cause, taskdir.ErrLogCursor):
+	case errors.Is(cause, logrange.ErrCursor):
 		code = "log_cursor_invalid"
-	case errors.Is(cause, taskdir.ErrLogObjectReplaced):
+	case errors.Is(cause, logrange.ErrObjectReplaced):
 		code = "log_object_replaced"
-	case errors.Is(cause, taskdir.ErrLogTruncated):
+	case errors.Is(cause, logrange.ErrTruncated):
 		code = "log_truncated"
 	}
-	response.Failure = remote.FailureResponse(code, cause)
+	response.Failure = remoteprotocol.FailureResponse(code, cause)
 	return response
 }

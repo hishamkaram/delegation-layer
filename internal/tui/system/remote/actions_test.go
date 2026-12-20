@@ -9,10 +9,15 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	remotecontract "github.com/hishamkaram/delegation-layer/internal/remote"
-	"github.com/hishamkaram/delegation-layer/internal/remote/payload"
-	"github.com/hishamkaram/delegation-layer/internal/remotefiles"
+	"github.com/hishamkaram/delegation-layer/internal/remote/intentrecord"
+	remotesnapshot "github.com/hishamkaram/delegation-layer/internal/remote/payload/snapshot"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	filemanifest "github.com/hishamkaram/delegation-layer/internal/remotefiles/manifest"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
 )
@@ -26,7 +31,7 @@ func (p *backendProbe) Remote(_ context.Context, a app.Arguments) app.OperationR
 
 func TestRetirementPreviewAndApplyRemainDistinct(t *testing.T) {
 	probe := &backendProbe{}
-	for _, action := range Actions(probe, app.Arguments{Root: "/state"}) {
+	for _, action := range Actions(probe, app.Arguments{Values: commandinput.Values{Root: "/state"}}) {
 		if action.ID != "remote-retire-preview" && action.ID != "remote-retire-apply" {
 			continue
 		}
@@ -85,7 +90,7 @@ func TestRetirementActionCannotDeleteUploadLeasedOriginBytes(t *testing.T) {
 	if !errors.Is(feedback.Err, task.ErrLockBusy) {
 		t.Fatalf("retirement bypassed upload lease: %+v", feedback)
 	}
-	_, snapshot, loadErr := payload.LoadSnapshot(t.Context(), store, id)
+	_, snapshot, loadErr := remotesnapshot.LoadSnapshot(t.Context(), store, id)
 	if loadErr != nil {
 		t.Fatalf("refused retirement removed owned bytes: %v", loadErr)
 	}
@@ -96,7 +101,7 @@ func TestRetirementActionCannotDeleteUploadLeasedOriginBytes(t *testing.T) {
 
 func retirementAction(t *testing.T, backend *app.Workbench, root, id string) ui.Action {
 	t.Helper()
-	for _, action := range Actions(backend, app.Arguments{Root: root}) {
+	for _, action := range Actions(backend, app.Arguments{Values: commandinput.Values{Root: root}}) {
 		if action.ID == id {
 			return action
 		}
@@ -124,19 +129,19 @@ func originBytes(t *testing.T) (*taskdir.Store, string) {
 	if err = os.WriteFile(filepath.Join(source, "input"), []byte("frozen bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	manifest, snapshot, err := payload.PrepareSnapshot(t.Context(), store, id, source, []string{"input"})
+	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(t.Context(), store, id, source, []string{"input"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = snapshot.Close(); err != nil {
 		t.Fatal(err)
 	}
-	inputSHA, err := remotefiles.ManifestSHA256(manifest)
+	inputSHA, err := filemanifest.ManifestSHA256(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	brief := []byte("brief")
-	intent := remotecontract.Intent{Version: remotecontract.ProtocolVersion, OriginRootID: store.RootID, TaskID: id, Device: "fixture", Executable: "delegate", Destination: remotecontract.Identity{Host: "fixture", User: "fixture", HostKey: "SHA256:fixture", Port: 22, Root: store.Root, RootID: store.RootID}, Provider: "claude:print", Config: task.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: source, Brief: remotecontract.Descriptor{Name: "brief", Length: int64(len(brief)), SHA256: task.ComputeSHA256(brief)}, InputSHA256: inputSHA}
+	intent := remoteprotocol.Intent{Version: remoteprotocol.ProtocolVersion, OriginRootID: store.RootID, TaskID: id, Device: "fixture", Executable: "delegate", Destination: remoteprotocol.Identity{Host: "fixture", User: "fixture", HostKey: "SHA256:fixture", Port: 22, Root: store.Root, RootID: store.RootID}, Provider: "claude:print", Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: source, Brief: remoteprotocol.Descriptor{Name: "brief", Length: int64(len(brief)), SHA256: taskdigest.ComputeSHA256(brief)}, InputSHA256: inputSHA}
 	reference, err := remotecontract.OpenReference(t.Context(), store, id, false)
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +154,7 @@ func originBytes(t *testing.T) (*taskdir.Store, string) {
 	if err = reference.SaveIntent(t.Context(), intent, brief); err != nil {
 		t.Fatal(err)
 	}
-	digest, err := remotecontract.IntentDigest(intent)
+	digest, err := intentrecord.Digest(intent)
 	if err != nil {
 		t.Fatal(err)
 	}

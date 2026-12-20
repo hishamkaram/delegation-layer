@@ -1,0 +1,67 @@
+package prunecommand
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/nativecatalog"
+	prunetest "github.com/hishamkaram/delegation-layer/internal/app/prunecommand/testsupport"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/predicate"
+
+	taskprune "github.com/hishamkaram/delegation-layer/internal/app/prune"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/prunefacts"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+)
+
+type pruneFixture struct{ *prunetest.State }
+
+func newPruneFixture(t *testing.T) *pruneFixture {
+	t.Helper()
+	return &pruneFixture{State: prunetest.New(t)}
+}
+
+func (f *pruneFixture) environment(observed *atomic.Int32) Environment {
+	return Environment{
+		now: func() time.Time { return f.Clock },
+		observeQueue: func(context.Context, *taskdir.Store) (prunefacts.Queue, error) {
+			if observed != nil {
+				observed.Add(1)
+			}
+			return prunefacts.QueueFromJobs(f.Store.RootID, f.Jobs), nil
+		},
+		transitionPending: privatePruneTransitionPending,
+		batchTasks:        pruneBatchTasks,
+		batchDuration:     pruneBatchDuration,
+	}
+}
+
+// A pruneObservation captures all three outputs for assertions and retries.
+type pruneObservation struct {
+	response controlresponse.Envelope
+	code     int
+	err      error
+}
+
+func observedPrune(response controlresponse.Envelope, code int, err error) pruneObservation {
+	return pruneObservation{response: response, code: code, err: err}
+}
+
+func fixtureRegistry() predicate.Registry { return nativecatalog.New().Registry() }
+
+func (f *pruneFixture) prune(t *testing.T, ctx context.Context, apply bool, env Environment) pruneObservation {
+	t.Helper()
+	return observedPrune(env.Run(ctx, f.Root, time.Hour, apply, fixtureRegistry))
+}
+
+func requirePruneReport(t *testing.T, result pruneObservation, code int) *taskprune.Response {
+	t.Helper()
+	report := result.response.TaskPrune
+	if result.code != code || report == nil {
+		t.Fatalf("prune code=%d want %d err=%v report=%+v", result.code, code, result.err, report)
+	}
+	return report
+}

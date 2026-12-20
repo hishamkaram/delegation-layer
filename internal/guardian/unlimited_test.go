@@ -3,19 +3,20 @@ package guardian
 import (
 	"context"
 	"errors"
-	"net"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/guardian/internal/scopefixture"
+	guardianwire "github.com/hishamkaram/delegation-layer/internal/guardian/internal/wire"
+	guardiansetup "github.com/hishamkaram/delegation-layer/internal/guardian/setup"
+	lifetimebackend "github.com/hishamkaram/delegation-layer/internal/lifetime/backend"
+	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 )
 
 func TestUnlimitedGuardianSeparatesExecutionFromControlBounds(t *testing.T) {
-	g := &Guardian{options: Options{Unlimited: true, Now: time.Now}}
+	g := &Guardian{options: guardiansetup.Options{Unlimited: true, Now: time.Now}}
 	if g.deadlineReached() {
 		t.Fatal("unlimited guardian considers execution expired")
 	}
@@ -56,38 +57,14 @@ func TestUnlimitedGuardianSeparatesExecutionFromControlBounds(t *testing.T) {
 	}
 }
 
-func TestUnlimitedWorkerHelloUsesIndependentControlDeadline(t *testing.T) {
-	worker, owner := net.Pipe()
-	cleanupLifetimeTestResource(t, worker)
-	observed := &lifetimeGuardianDeadlineConn{Conn: worker, deadline: make(chan time.Time, 1)}
-	id := strings.Repeat("a", 32)
-	server := startLifetimeWireServer(t, owner, id, []lifetimeWireExpectation{{kind: lifetimeMessageHello, accepted: true}})
-	before := time.Now()
-	client, err := NewWorkerClient(observed, &lifetimeWireScope{}, id, time.Time{}, lifetimeWireNoopLaunchGateFactory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	closeClient := ownLifetimeWireClient(t, client)
-	deadline := <-observed.deadline
-	if deadline.Before(before.Add(10*time.Second)) || deadline.After(time.Now().Add(10*time.Second)) {
-		t.Fatal("unlimited worker hello lost its finite control deadline")
-	}
-	if err = closeClient(); err != nil {
-		t.Fatal(err)
-	}
-	if err = <-server; err != nil {
-		t.Fatal(err)
-	}
-}
-
 func unlimitedGuardianFixture(t *testing.T, stop func() (bool, error)) *lifetimeGuardianTestFixture {
 	t.Helper()
 	return newLifetimeGuardianTestFixtureWithOptionsAndContext(t, t.Context(), time.Now().Add(48*time.Hour), nil,
-		lifetime.KindProcessGroup, lifetime.AssuranceCooperative, nil,
-		func(scope *lifetimeGuardianTestScope) { scope.emptyResults = []bool{false, true} },
-		func(options *Options) {
+		lifetimebackend.KindProcessGroup, lifetimebackend.AssuranceCooperative, nil,
+		func(scope *scopefixture.Scope) { scope.SetEmptyResults([]bool{false, true}) },
+		func(options *guardiansetup.Options) {
 			options.Deadline, options.Unlimited = time.Time{}, true
-			options.StartupDeadline = time.Now().Add(UnlimitedStartupTimeout)
+			options.StartupDeadline = time.Now().Add(guardiansetup.UnlimitedStartupTimeout)
 			options.Now, options.UserStop = time.Now, stop
 			if stop != nil {
 				options.StopPoll = time.Minute
@@ -99,16 +76,18 @@ func TestUnlimitedGuardianBoundsMissingWorkerHello(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fixture := unlimitedGuardianFixture(t, nil)
 		synctest.Wait()
-		time.Sleep(UnlimitedStartupTimeout + time.Second)
+		time.Sleep(guardiansetup.UnlimitedStartupTimeout + time.Second)
 		synctest.Wait()
-		fixture.worker.release()
+		// The worker never exits on its own: only the guardian's abort of the
+		// unacknowledged worker can end its Wait (#252).
 		if err := fixture.waitRun(t); !errors.Is(err, errLifetimeGuardianStartupDeadline) {
 			t.Fatalf("missing hello: %v", err)
 		}
-		_, terminated, _ := fixture.scope.counts()
+		_, terminated, _ := fixture.scope.Counts()
 		if terminated != 1 {
 			t.Fatalf("missing hello termination=%d", terminated)
 		}
+		assertUnacknowledgedWorkerAborted(t, fixture)
 	})
 }
 
@@ -116,12 +95,12 @@ func TestUnlimitedGuardianWaitsPastFormerDefaultsAndStillCancels(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var requested atomic.Bool
 		fixture := unlimitedGuardianFixture(t, func() (bool, error) { return requested.Load(), nil })
-		fixture.callMust(t, "hello", fixture.message(lifetimeMessageHello, 0, 0))
-		fixture.callMust(t, "begin", fixture.message(lifetimeMessageBegin, 1, 0))
-		fixture.callMust(t, "started", fixture.message(lifetimeMessageStarted, 1, 101))
+		fixture.callMust(t, "hello", fixture.message(guardianwire.Hello, 0, 0))
+		fixture.callMust(t, "begin", fixture.message(guardianwire.Begin, 1, 0))
+		fixture.callMust(t, "started", fixture.message(guardianwire.Started, 1, 101))
 		time.Sleep(24 * time.Hour)
 		synctest.Wait()
-		_, terminated, _ := fixture.scope.counts()
+		_, terminated, _ := fixture.scope.Counts()
 		if terminated != 0 {
 			t.Fatal("unlimited execution expired while idle")
 		}
@@ -133,15 +112,15 @@ func TestUnlimitedGuardianWaitsPastFormerDefaultsAndStillCancels(t *testing.T) {
 		requested.Store(true)
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		fixture.worker.release()
+		fixture.worker.Release()
 		if err := fixture.waitRun(t); !errors.Is(err, errLifetimeGuardianStopRequested) {
 			t.Fatalf("user stop: %v", err)
 		}
-		causes := fixture.records.terminationCauses()
-		if len(causes) != 1 || causes[0] != task.LifetimeTerminationRequested {
+		causes := fixture.records.TerminationCauses()
+		if len(causes) != 1 || causes[0] != lifetimerecord.LifetimeTerminationRequested {
 			t.Fatalf("stop causes=%v", causes)
 		}
-		_, terminated, _ = fixture.scope.counts()
+		_, terminated, _ = fixture.scope.Counts()
 		if terminated != 1 {
 			t.Fatalf("native termination=%d", terminated)
 		}

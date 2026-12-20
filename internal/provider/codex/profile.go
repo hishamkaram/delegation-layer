@@ -7,21 +7,42 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/execution"
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	providercli "github.com/hishamkaram/delegation-layer/internal/provider/cli"
+	cxargs "github.com/hishamkaram/delegation-layer/internal/provider/codex/arguments"
+	cxcontract "github.com/hishamkaram/delegation-layer/internal/provider/codex/contract"
+	cxenv "github.com/hishamkaram/delegation-layer/internal/provider/codex/environment"
+	cxidentity "github.com/hishamkaram/delegation-layer/internal/provider/codex/identity"
+	cxinteraction "github.com/hishamkaram/delegation-layer/internal/provider/codex/interaction"
+	cxmanaged "github.com/hishamkaram/delegation-layer/internal/provider/codex/managed"
+	cxpolicy "github.com/hishamkaram/delegation-layer/internal/provider/codex/policy"
+	cxruntime "github.com/hishamkaram/delegation-layer/internal/provider/codex/runtime"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	providerenvironment "github.com/hishamkaram/delegation-layer/internal/provider/environment"
+	providerfacts "github.com/hishamkaram/delegation-layer/internal/provider/facts"
+	providerinspection "github.com/hishamkaram/delegation-layer/internal/provider/inspection"
+	providernative "github.com/hishamkaram/delegation-layer/internal/provider/native"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	"github.com/hishamkaram/delegation-layer/internal/task/launchfiles"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 // PrepareCandidate performs static preparation only. The shared inspection
 // worker owns the provider CLI capability probe before the finalizer receives
 // its nonsecret runtime facts. environment is the caller's selected launch
 // environment.
-func PrepareCandidate(request task.TaskRecord, environment []string) (commonprovider.ProfileCandidate, error) {
-	return prepareCandidate(request, candidateInputs{native: true, providerID: Provider, allowStaticAdmit: true, environment: environment, lookupScope: environment})
+func PrepareCandidate(request taskspec.TaskRecord, environment []string) (providercandidate.ProfileCandidate, error) {
+	return prepareCandidate(request, candidateInputs{native: true, providerID: cxcontract.Provider, allowStaticAdmit: true, environment: environment, lookupScope: environment})
 }
 
 // PrepareReviewCandidate prepares the read-only native Codex review operation.
-func PrepareReviewCandidate(request task.TaskRecord, environment []string) (commonprovider.ProfileCandidate, error) {
-	return prepareCandidate(request, candidateInputs{native: true, providerID: ReviewProvider, review: true, allowStaticAdmit: true, environment: environment, lookupScope: environment})
+func PrepareReviewCandidate(request taskspec.TaskRecord, environment []string) (providercandidate.ProfileCandidate, error) {
+	return prepareCandidate(request, candidateInputs{native: true, providerID: cxcontract.ReviewProvider, review: true, allowStaticAdmit: true, environment: environment, lookupScope: environment})
 }
 
 // PrepareExistingCandidate retains the launch and policy contract recorded by
@@ -29,7 +50,7 @@ func PrepareReviewCandidate(request task.TaskRecord, environment []string) (comm
 // records continue through the legacy isolated preparation path. The caller's
 // environment resolves the executable, and it is the launch environment only
 // for a legacy record that saved none.
-func PrepareExistingCandidate(request task.TaskRecord, meta task.MetaRecord, environment []string) (commonprovider.ProfileCandidate, error) {
+func PrepareExistingCandidate(request taskspec.TaskRecord, meta taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
 	inputs := recordedInputs(meta)
 	inputs.environment, inputs.lookupScope = existingEnvironment(meta, environment), environment
 	return prepareCandidate(request, inputs)
@@ -42,7 +63,7 @@ func PrepareExistingCandidate(request task.TaskRecord, meta task.MetaRecord, env
 // values, derived writable roots, capability digest, and executable lookup, so
 // nothing the predecessor saved is copied forward and an invalid caller
 // environment fails instead of falling back to the record.
-func PrepareSuccessorCandidate(request task.TaskRecord, predecessor task.MetaRecord, environment []string) (commonprovider.ProfileCandidate, error) {
+func PrepareSuccessorCandidate(request taskspec.TaskRecord, predecessor taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
 	inputs := recordedInputs(predecessor)
 	inputs.environment, inputs.lookupScope = environment, environment
 	return prepareCandidate(request, inputs)
@@ -51,18 +72,18 @@ func PrepareSuccessorCandidate(request task.TaskRecord, predecessor task.MetaRec
 // recordedInputs derives the compatibility choices a codex:exec record makes
 // for every later preparation: its profile, predicate, and eligibility for
 // static admission. The caller completes the environment selection.
-func recordedInputs(meta task.MetaRecord) candidateInputs {
-	native := commonprovider.HasNativeProfile(meta)
+func recordedInputs(meta taskmeta.MetaRecord) candidateInputs {
+	native := providernative.HasNativeProfile(meta)
 	return candidateInputs{
-		native: native, storedPredicate: meta.Predicate, providerID: Provider,
+		native: native, storedPredicate: meta.Predicate, providerID: cxcontract.Provider,
 		allowStaticAdmit: meta.RuntimePreflightSHA256 != "" && native,
 	}
 }
 
 // PrepareExistingReviewCandidate reconstructs a previously admitted review.
-func PrepareExistingReviewCandidate(request task.TaskRecord, meta task.MetaRecord, environment []string) (commonprovider.ProfileCandidate, error) {
+func PrepareExistingReviewCandidate(request taskspec.TaskRecord, meta taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
 	return prepareCandidate(request, candidateInputs{
-		native: true, storedPredicate: meta.Predicate, providerID: ReviewProvider, review: true,
+		native: true, storedPredicate: meta.Predicate, providerID: cxcontract.ReviewProvider, review: true,
 		allowStaticAdmit: meta.RuntimePreflightSHA256 != "", environment: existingEnvironment(meta, environment), lookupScope: environment,
 	})
 }
@@ -74,7 +95,7 @@ func PrepareExistingReviewCandidate(request task.TaskRecord, meta task.MetaRecor
 // is the caller's environment, which alone resolves the executable.
 type candidateInputs struct {
 	native           bool
-	storedPredicate  task.PredicateRef
+	storedPredicate  predicateref.PredicateRef
 	providerID       string
 	review           bool
 	allowStaticAdmit bool
@@ -84,172 +105,172 @@ type candidateInputs struct {
 
 // existingEnvironment reads the saved launch environment. Only a legacy record
 // that never persisted one falls back to the caller's selected environment.
-func existingEnvironment(meta task.MetaRecord, callerEnvironment []string) []string {
-	if values, recorded := commonprovider.RecordedEnvironment(meta); recorded {
+func existingEnvironment(meta taskmeta.MetaRecord, callerEnvironment []string) []string {
+	if values, recorded := providerenvironment.RecordedEnvironment(meta); recorded {
 		return values
 	}
 	return callerEnvironment
 }
 
-func prepareCandidate(request task.TaskRecord, inputs candidateInputs) (commonprovider.ProfileCandidate, error) {
+func prepareCandidate(request taskspec.TaskRecord, inputs candidateInputs) (providercandidate.ProfileCandidate, error) {
 	native, storedPredicate, providerID, review := inputs.native, inputs.storedPredicate, inputs.providerID, inputs.review
 	predicateReference := profilePredicateReference(request.Mode, storedPredicate, providerID)
 	if request.RequestedConfig.Interactive {
-		predicateReference = interactionReference(request.Mode)
-		if !storedPredicate.Equal(task.PredicateRef{}) {
-			if _, known := interactionRevisionOf(storedPredicate, request.Mode); !known {
-				return commonprovider.ProfileCandidate{}, fmt.Errorf("%w: stored Codex predicate is not interactive", ErrUnsupportedProfile)
+		predicateReference = cxinteraction.CurrentReference(request.Mode)
+		if !storedPredicate.Equal(predicateref.PredicateRef{}) {
+			if _, known := cxinteraction.RevisionOf(storedPredicate, request.Mode); !known {
+				return providercandidate.ProfileCandidate{}, fmt.Errorf("%w: stored Codex predicate is not interactive", cxcontract.ErrUnsupportedProfile)
 			}
 			predicateReference = storedPredicate
 		}
 	}
-	skipGitCheck := native && predicateReference.Equal(ReferenceForMode(request.Mode))
+	skipGitCheck := native && predicateReference.Equal(cxcontract.ReferenceForMode(request.Mode))
 	arguments, output, err := profileArguments(request, native, review, skipGitCheck)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
-	environment, err := prepareProfileEnvironment(inputs.environment, native)
+	environment, err := cxenv.Prepare(inputs.environment, native)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
-	cli, err := resolveExecutable(inputs.lookupScope)
+	cli, err := cxruntime.ResolveExecutable(inputs.lookupScope)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	legacyEffective, err := historicalEffectiveConfig(request, environment, cli.SHA256, native)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	requirements := profileRuntimeRequirements(request, native, review, skipGitCheck)
-	definition, err := commonprovider.NewRuntimeInspectionDefinition(cli, request.CanonicalCwd, environment.Values, requirements)
+	definition, err := providerinspection.NewRuntimeInspectionDefinition(cli, request.CanonicalCwd, environment.Values, requirements)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, fmt.Errorf("%w: runtime inspection: %w", ErrUnsupportedProfile, err)
+		return providercandidate.ProfileCandidate{}, fmt.Errorf("%w: runtime inspection: %w", cxcontract.ErrUnsupportedProfile, err)
 	}
 	capability, err := staticCapability(definition, native, inputs.allowStaticAdmit)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
-	candidate := commonprovider.ProfileCandidate{
+	candidate := providercandidate.ProfileCandidate{
 		Directory:     request.CanonicalCwd,
 		WritableRoots: slices.Clone(environment.WritableRoots),
 		Inspection:    &definition,
-		Finalize: func(data json.RawMessage, _ time.Time) (commonprovider.PreparedProfile, error) {
+		Finalize: func(data json.RawMessage, _ time.Time) (providerprofile.PreparedProfile, error) {
 			return finalizePreparedCandidate(request, native, arguments, output, environment, cli, legacyEffective, predicateReference, providerID, review, data)
 		},
 	}
 	if capability != "" {
-		candidate.Admit = func() (commonprovider.PreparedProfile, error) {
+		candidate.Admit = func() (providerprofile.PreparedProfile, error) {
 			return buildPreparedCandidate(request, true, arguments, output, environment, cli, legacyEffective, predicateReference, providerID, review, "", cli.SHA256, capability)
 		}
 	}
 	return candidate, nil
 }
 
-func staticCapability(definition commonprovider.InspectionDefinition, native, allowStaticAdmit bool) (string, error) {
+func staticCapability(definition providerinspection.InspectionDefinition, native, allowStaticAdmit bool) (string, error) {
 	if !native || !allowStaticAdmit {
 		return "", nil
 	}
-	return commonprovider.RuntimeCapabilityDigest(definition)
+	return providerinspection.RuntimeCapabilityDigest(definition)
 }
 
-func finalizePreparedCandidate(request task.TaskRecord, native bool, arguments []string, output int, environment profileEnvironment, cli commonprovider.CLIInfo, legacyEffective task.EffectiveConfig, predicateReference task.PredicateRef, providerID string, review bool, data json.RawMessage) (commonprovider.PreparedProfile, error) {
-	facts, decodeErr := commonprovider.DecodeInspectionFacts(data)
+func finalizePreparedCandidate(request taskspec.TaskRecord, native bool, arguments []string, output int, environment cxenv.Profile, cli providercli.CLIInfo, legacyEffective effectivepolicy.EffectiveConfig, predicateReference predicateref.PredicateRef, providerID string, review bool, data json.RawMessage) (providerprofile.PreparedProfile, error) {
+	facts, decodeErr := providerfacts.DecodeInspectionFacts(data)
 	if decodeErr != nil || facts.Runtime == nil || facts.Native != nil {
-		return commonprovider.PreparedProfile{}, fmt.Errorf("%w: invalid runtime inspection facts", ErrUnsupportedProfile)
+		return providerprofile.PreparedProfile{}, fmt.Errorf("%w: invalid runtime inspection facts", cxcontract.ErrUnsupportedProfile)
 	}
 	runtime := *facts.Runtime
 	if runtime.Executable != cli.Path || runtime.SHA256 != cli.SHA256 {
-		return commonprovider.PreparedProfile{}, fmt.Errorf("%w: runtime executable changed during inspection", ErrUnsupportedProfile)
+		return providerprofile.PreparedProfile{}, fmt.Errorf("%w: runtime executable changed during inspection", cxcontract.ErrUnsupportedProfile)
 	}
 	return buildPreparedCandidate(request, native, arguments, output, environment, cli, legacyEffective, predicateReference, providerID, review, runtime.Version, runtime.SHA256, "")
 }
 
-func profileArguments(request task.TaskRecord, native, review, skipGitCheck bool) ([]string, int, error) {
+func profileArguments(request taskspec.TaskRecord, native, review, skipGitCheck bool) ([]string, int, error) {
 	if review {
-		return reviewArguments(request)
+		return cxargs.ReviewArguments(request)
 	}
 	if request.RequestedConfig.Interactive {
 		return []string{"app-server", "--listen", "stdio://", "--enable", "default_mode_request_user_input"}, -1, nil
 	}
-	return execArgumentsForProfile(request, native, skipGitCheck)
+	return cxargs.ExecArgumentsForProfile(request, native, skipGitCheck)
 }
 
-func historicalEffectiveConfig(request task.TaskRecord, environment profileEnvironment, runtimeSHA256 string, native bool) (task.EffectiveConfig, error) {
+func historicalEffectiveConfig(request taskspec.TaskRecord, environment cxenv.Profile, runtimeSHA256 string, native bool) (effectivepolicy.EffectiveConfig, error) {
 	if native {
-		return task.EffectiveConfig{}, nil
+		return effectivepolicy.EffectiveConfig{}, nil
 	}
-	return effectivePolicy(request, environment, time.Now(), managedSources, runtimeSHA256)
+	return cxpolicy.EffectivePolicy(request, environment, time.Now(), cxmanaged.Sources, runtimeSHA256)
 }
 
-func profileRuntimeRequirements(request task.TaskRecord, native, review, skipGitCheck bool) commonprovider.RuntimeCapability {
+func profileRuntimeRequirements(request taskspec.TaskRecord, native, review, skipGitCheck bool) providercontract.RuntimeCapability {
 	if review {
-		return reviewRuntimeRequirementsForRequest(request)
+		return cxruntime.ReviewRuntimeRequirementsForRequest(request)
 	}
 	if request.RequestedConfig.Interactive {
-		return commonprovider.RuntimeCapability{HelpArgs: []string{"app-server"}, RequiredFlags: []string{"--listen", "--enable"}}
+		return providercontract.RuntimeCapability{HelpArgs: []string{"app-server"}, RequiredFlags: []string{"--listen", "--enable"}}
 	}
 	if native {
-		return runtimeRequirementsForRequest(request, nativeRuntimeRequirements(skipGitCheck))
+		return cxruntime.RuntimeRequirementsForRequest(request, cxruntime.NativeRuntimeRequirements(skipGitCheck))
 	}
-	return runtimeRequirementsForRequest(request, legacyRuntimeRequirements())
+	return cxruntime.RuntimeRequirementsForRequest(request, cxruntime.LegacyRuntimeRequirements())
 }
 
-func buildPreparedCandidate(request task.TaskRecord, native bool, arguments []string, output int, environment profileEnvironment, cli commonprovider.CLIInfo, legacyEffective task.EffectiveConfig, predicateReference task.PredicateRef, providerID string, review bool, observedVersion, runtimeSHA256, preflightSHA256 string) (commonprovider.PreparedProfile, error) {
+func buildPreparedCandidate(request taskspec.TaskRecord, native bool, arguments []string, output int, environment cxenv.Profile, cli providercli.CLIInfo, legacyEffective effectivepolicy.EffectiveConfig, predicateReference predicateref.PredicateRef, providerID string, review bool, observedVersion, runtimeSHA256, preflightSHA256 string) (providerprofile.PreparedProfile, error) {
 	effective, err := finalizedEffectiveConfig(request, native, environment, legacyEffective, runtimeSHA256)
 	if err != nil {
-		return commonprovider.PreparedProfile{}, err
+		return providerprofile.PreparedProfile{}, err
 	}
 	plan := execution.Plan{
 		Executable: cli.Path, ExecutableSHA256: cli.SHA256, Arguments: slices.Clone(arguments), Directory: request.CanonicalCwd,
 		Environment: slices.Clone(environment.Values), Predicate: predicateReference,
-		OutputWriterContract: OutputWriterContract,
+		OutputWriterContract: cxcontract.OutputWriterContract,
 	}
 	if output >= 0 {
-		plan.OutputArtifacts = []task.OutputArtifact{{Name: OutputName, ArgumentIndex: output}}
+		plan.OutputArtifacts = []launchfiles.OutputArtifact{{Name: cxcontract.OutputName, ArgumentIndex: output}}
 	}
 	if review {
 		plan.OutputWriterContract = ""
 	}
-	prepared := commonprovider.PreparedProfile{
+	prepared := providerprofile.PreparedProfile{
 		Plan:                   plan,
 		ObservedVersion:        observedVersion,
 		RuntimePreflightSHA256: preflightSHA256,
-		Effective:              task.CloneEffectiveConfig(effective), WritableRoots: slices.Clone(environment.WritableRoots),
-		Identity: func(expected task.SessionExpectation, record func(task.SessionIdentity) error) (execution.IdentityObserver, error) {
-			return newIdentityObserver(providerID, request.TaskID, expected, record)
+		Effective:              effectivepolicy.CloneEffectiveConfig(effective), WritableRoots: slices.Clone(environment.WritableRoots),
+		Identity: func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.IdentityObserver, error) {
+			return cxidentity.ForProvider(providerID, request.TaskID, expected, record)
 		},
 	}
 	if request.RequestedConfig.Interactive && !review {
 		prepared.Plan.OutputArtifacts = nil
 		prepared.Plan.OutputWriterContract = ""
 		prepared.Identity = nil
-		revision, known := interactionRevisionOf(predicateReference, request.Mode)
+		revision, known := cxinteraction.RevisionOf(predicateReference, request.Mode)
 		if !known {
-			return commonprovider.PreparedProfile{}, fmt.Errorf("%w: Codex predicate is not interactive", ErrUnsupportedProfile)
+			return providerprofile.PreparedProfile{}, fmt.Errorf("%w: Codex predicate is not interactive", cxcontract.ErrUnsupportedProfile)
 		}
-		prepared.Interaction = func(expected task.SessionExpectation, record func(task.SessionIdentity) error) (execution.InteractionProtocol, error) {
-			return newAppServerProtocol(request, expected, record, revision)
+		prepared.Interaction = func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.InteractionProtocol, error) {
+			return cxinteraction.NewProtocol(request, expected, record, revision)
 		}
 	}
 	if err := prepared.ValidateAdmission(request); err != nil {
-		return commonprovider.PreparedProfile{}, err
+		return providerprofile.PreparedProfile{}, err
 	}
 	return prepared, nil
 }
 
-func finalizedEffectiveConfig(request task.TaskRecord, native bool, environment profileEnvironment, legacyEffective task.EffectiveConfig, runtimeSHA256 string) (task.EffectiveConfig, error) {
+func finalizedEffectiveConfig(request taskspec.TaskRecord, native bool, environment cxenv.Profile, legacyEffective effectivepolicy.EffectiveConfig, runtimeSHA256 string) (effectivepolicy.EffectiveConfig, error) {
 	if native {
-		return commonprovider.NativeEffectiveConfig(request, environment.WritableRoots, runtimeSHA256, "never")
+		return providernative.NativeEffectiveConfig(request, environment.WritableRoots, runtimeSHA256, "never")
 	}
 	return legacyEffective, nil
 }
 
-func profilePredicateReference(mode string, stored task.PredicateRef, providerID string) task.PredicateRef {
-	if !stored.Equal(task.PredicateRef{}) {
+func profilePredicateReference(mode string, stored predicateref.PredicateRef, providerID string) predicateref.PredicateRef {
+	if !stored.Equal(predicateref.PredicateRef{}) {
 		return stored
 	}
-	if providerID == ReviewProvider {
-		return reviewReference()
+	if providerID == cxcontract.ReviewProvider {
+		return cxcontract.ReviewReference()
 	}
-	return ReferenceForMode(mode)
+	return cxcontract.ReferenceForMode(mode)
 }

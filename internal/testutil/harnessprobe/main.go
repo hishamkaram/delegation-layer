@@ -10,8 +10,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/hishamkaram/delegation-layer/internal/pueue"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/boundedio"
+	pueueconfigpath "github.com/hishamkaram/delegation-layer/internal/pueue/configpath"
+	pueuepath "github.com/hishamkaram/delegation-layer/internal/pueue/pathcontext"
+	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	queueconfig "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/config"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"golang.org/x/sys/unix"
 )
 
@@ -35,11 +39,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 type report struct {
-	SchemaVersion int                   `json:"schema_version"`
-	ConfigSHA256  string                `json:"config_sha256"`
-	Parsed        *pueue.Config         `json:"parsed"`
-	Resolved      *pueue.ResolvedConfig `json:"resolved,omitempty"`
-	ResolvedHash  string                `json:"resolved_sha256,omitempty"`
+	SchemaVersion int                       `json:"schema_version"`
+	ConfigSHA256  string                    `json:"config_sha256"`
+	Parsed        *queueconfig.Config       `json:"parsed"`
+	Resolved      *pueueconfigpath.Resolved `json:"resolved,omitempty"`
+	ResolvedHash  string                    `json:"resolved_sha256,omitempty"`
 }
 
 func inspect(args []string) (report, error) {
@@ -53,11 +57,11 @@ func inspect(args []string) (report, error) {
 	if err != nil || args[0] == "parse" {
 		return result, err
 	}
-	context, err := pueue.CurrentResolutionContext()
+	context, err := pueuepath.Current()
 	if err != nil {
 		return report{}, err
 	}
-	resolved, err := pueue.ResolveConfig(result.Parsed, context)
+	resolved, err := pueueconfigpath.Resolve(result.Parsed, context)
 	if err != nil {
 		return report{}, err
 	}
@@ -80,15 +84,15 @@ func parse(path string) (report, error) {
 	if canonical != path {
 		return report{}, errors.New("config must be a canonical path")
 	}
-	data, err := readRegular(path, pueue.MaxControlBytes)
+	data, err := readRegular(path, queueprotocol.MaxControlBytes)
 	if err != nil {
 		return report{}, err
 	}
-	config, err := pueue.ParseConfig(data)
+	config, err := queueconfig.ParseConfig(data)
 	if err != nil {
 		return report{}, err
 	}
-	result := report{SchemaVersion: 1, ConfigSHA256: task.ComputeSHA256(data), Parsed: config}
+	result := report{SchemaVersion: 1, ConfigSHA256: taskdigest.ComputeSHA256(data), Parsed: config}
 	return result, nil
 }
 
@@ -105,5 +109,5 @@ func readRegular(path string, limit int64) (data []byte, err error) {
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("config must be a regular file")
 	}
-	return task.ReadBounded(f, limit)
+	return boundedio.ReadBounded(f, limit)
 }

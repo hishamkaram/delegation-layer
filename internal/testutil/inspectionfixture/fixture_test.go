@@ -12,9 +12,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/execution"
-	"github.com/hishamkaram/delegation-layer/internal/provider"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 type fixtureFiles struct {
@@ -47,7 +54,7 @@ func newFixtureFiles(t *testing.T) fixtureFiles {
 	helperConfig := HelperConfig{SchemaVersion: SchemaVersion, ArtifactDir: artifactDir, SentinelPath: sentinelPath, Eligible: true}
 	helperConfigPath := filepath.Join(dir, "helper.json")
 	helperRaw := writeFixtureJSON(t, helperConfigPath, helperConfig)
-	outer := Config{SchemaVersion: SchemaVersion, HelperExecutable: helperPath, HelperConfig: helperConfigPath, HelperConfigSHA256: task.ComputeSHA256(helperRaw), Environment: []string{"LANG=C", "FIXTURE=yes"}}
+	outer := Config{SchemaVersion: SchemaVersion, HelperExecutable: helperPath, HelperConfig: helperConfigPath, HelperConfigSHA256: taskdigest.ComputeSHA256(helperRaw), Environment: []string{"LANG=C", "FIXTURE=yes"}}
 	outerPath := filepath.Join(dir, ConfigName)
 	writeFixtureJSON(t, outerPath, outer)
 	return fixtureFiles{dir: dir, outerPath: outerPath, helperPath: helperPath, helperConfig: helperConfigPath, artifactDir: artifactDir, sentinelPath: sentinelPath, sentinel: sentinel, outer: outer, helper: helperConfig}
@@ -62,7 +69,7 @@ func writeFixtureFile(t *testing.T, path string, data []byte, mode os.FileMode) 
 
 func writeFixtureJSON(t *testing.T, path string, value any) []byte {
 	t.Helper()
-	data, err := task.MarshalCanonical(value)
+	data, err := controlrecord.MarshalCanonical(value)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,26 +77,26 @@ func writeFixtureJSON(t *testing.T, path string, value any) []byte {
 	return data
 }
 
-func fixtureRequest(dir string) task.TaskRecord {
-	return task.TaskRecord{
+func fixtureRequest(dir string) taskspec.TaskRecord {
+	return taskspec.TaskRecord{
 		SchemaVersion:   task.SchemaVersion,
 		RootID:          strings.Repeat("a", 32),
 		TaskID:          strings.Repeat("b", 32),
 		Provider:        "fixture:test",
 		Mode:            "read-only",
 		CanonicalCwd:    dir,
-		RequestedConfig: task.TaskConfig{Permission: "read-only", Budget: "30s"},
+		RequestedConfig: taskrequest.TaskConfig{Permission: "read-only", Budget: "30s"},
 		BudgetNanos:     int64(30 * time.Second),
-		BriefSHA256:     task.ComputeSHA256([]byte("brief")),
+		BriefSHA256:     taskdigest.ComputeSHA256([]byte("brief")),
 		BriefLength:     int64(len("brief")),
 	}
 }
 
-func fixtureProfile(request task.TaskRecord) provider.PreparedProfile {
-	return provider.PreparedProfile{
-		Plan:            execution.Plan{Executable: "/usr/bin/true", Directory: request.CanonicalCwd, Predicate: task.FixturePredicateRef()},
+func fixtureProfile(request taskspec.TaskRecord) providerprofile.PreparedProfile {
+	return providerprofile.PreparedProfile{
+		Plan:            execution.Plan{Executable: "/usr/bin/true", Directory: request.CanonicalCwd, Predicate: predicateref.FixturePredicateRef()},
 		ObservedVersion: "fixture-v2",
-		Effective:       task.EffectiveConfig{Containment: "finite-fixture-process", Approval: "fixture-no-tools", Digest: task.ComputeSHA256([]byte("base"))},
+		Effective:       effectivepolicy.EffectiveConfig{Containment: "finite-fixture-process", Approval: "fixture-no-tools", Digest: taskdigest.ComputeSHA256([]byte("base"))},
 	}
 }
 
@@ -99,7 +106,7 @@ func TestLoadConfigStrictlyBindsHelperAndEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.SHA256 != task.ComputeSHA256(loaded.Raw) || loaded.Config.HelperConfig != fixture.helperConfig {
+	if loaded.SHA256 != taskdigest.ComputeSHA256(loaded.Raw) || loaded.Config.HelperConfig != fixture.helperConfig {
 		t.Fatalf("loaded=%+v", loaded)
 	}
 	if _, err = LoadConfig(fixture.outerPath); err != nil {
@@ -152,7 +159,7 @@ func TestConfigAndHelperRejectPathDigestAndDelayFaults(t *testing.T) {
 			test.edit(&current, &helper)
 			helperRaw := writeFixtureJSON(t, fixture.helperConfig, helper)
 			if test.name != "helper config digest" {
-				current.HelperConfigSHA256 = task.ComputeSHA256(helperRaw)
+				current.HelperConfigSHA256 = taskdigest.ComputeSHA256(helperRaw)
 			}
 			writeFixtureJSON(t, fixture.outerPath, current)
 			if _, err := loadConfig(fixture.outerPath); !errors.Is(err, ErrInvalidConfig) {
@@ -161,7 +168,7 @@ func TestConfigAndHelperRejectPathDigestAndDelayFaults(t *testing.T) {
 		})
 	}
 
-	oversized := bytes.Repeat([]byte("x"), task.MaxControlRecordSize+1)
+	oversized := bytes.Repeat([]byte("x"), controlrecord.MaxControlRecordSize+1)
 	writeFixtureFile(t, fixture.outerPath, oversized, 0o600)
 	if _, err := loadConfig(fixture.outerPath); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("oversized config error=%v", err)
@@ -175,7 +182,7 @@ func TestRunHelperWritesBoundedNaturalMarkersAndPrivateStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output helperOutput
-	if err := task.DecodeStrict(stdout.Bytes(), &output); err != nil {
+	if err := controlrecord.DecodeStrict(stdout.Bytes(), &output); err != nil {
 		t.Fatal(err)
 	}
 	if output.SchemaVersion != SchemaVersion || !output.Eligible || output.Sentinel != string(fixture.sentinel) {
@@ -194,7 +201,7 @@ func TestRunHelperWritesBoundedNaturalMarkersAndPrivateStreams(t *testing.T) {
 			t.Fatalf("missing %s: %v", marker, err)
 		}
 	}
-	if _, err = projectHelper(stdout.Bytes(), task.ComputeSHA256(fixture.sentinel), true); err != nil {
+	if _, err = projectHelper(stdout.Bytes(), taskdigest.ComputeSHA256(fixture.sentinel), true); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -234,7 +241,7 @@ func TestPrepareInspectionCandidateFinalizesOnlyProjectedFacts(t *testing.T) {
 	if candidate.Inspection == nil || candidate.Inspection.Executable != fixture.helperPath || !reflect.DeepEqual(candidate.Inspection.Arguments, []string{fixture.helperConfig}) {
 		t.Fatalf("candidate inspection=%+v", candidate.Inspection)
 	}
-	native, err := task.MarshalCanonical(helperOutput{SchemaVersion: SchemaVersion, Sentinel: string(fixture.sentinel), Eligible: true})
+	native, err := controlrecord.MarshalCanonical(helperOutput{SchemaVersion: SchemaVersion, Sentinel: string(fixture.sentinel), Eligible: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +268,7 @@ func TestPrepareInspectionCandidateFinalizesOnlyProjectedFacts(t *testing.T) {
 		t.Fatal("finalization retained caller mutation or observation time")
 	}
 	for _, invalid := range []json.RawMessage{nil, json.RawMessage(`{"eligible":false}`), json.RawMessage(`{"Eligible":true}`), json.RawMessage(`{"eligible":true,"extra":1}`)} {
-		if _, err = candidate.Finalize(invalid, time.Now()); !errors.Is(err, provider.ErrProfileUnavailable) {
+		if _, err = candidate.Finalize(invalid, time.Now()); !errors.Is(err, providercontract.ErrProfileUnavailable) {
 			t.Fatalf("invalid facts=%q err=%v", invalid, err)
 		}
 	}

@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 	"github.com/hishamkaram/delegation-layer/internal/teams/contract"
 )
 
-func (c *Catalog) Lookup(ctx context.Context, ref task.TeamReference) (contract.Record, string, error) {
-	if err := task.ValidateTeamReference(ref); err != nil {
+func (c *Catalog) Lookup(ctx context.Context, ref taskteam.TeamReference) (contract.Record, string, error) {
+	if err := taskteam.ValidateTeamReference(ref); err != nil {
 		return contract.Record{}, "", err
 	}
 	var record contract.Record
@@ -32,7 +32,7 @@ func (c *Catalog) Lookup(ctx context.Context, ref task.TeamReference) (contract.
 	return record, catalogID, nil
 }
 
-func lookup(ctx context.Context, tx *sql.Tx, ref task.TeamReference) (contract.Record, error) {
+func lookup(ctx context.Context, tx *sql.Tx, ref taskteam.TeamReference) (contract.Record, error) {
 	key := keyFor(ref)
 	var revision int64
 	var data []byte
@@ -48,8 +48,8 @@ WHERE scope = ? AND project_kind = ? AND project_path = ? AND team_id = ?`,
 	return decodeRecord(ref, revision, data)
 }
 
-func decodeRecord(ref task.TeamReference, revision int64, data []byte) (contract.Record, error) {
-	if err := task.ValidateTeamReference(ref); err != nil {
+func decodeRecord(ref taskteam.TeamReference, revision int64, data []byte) (contract.Record, error) {
+	if err := taskteam.ValidateTeamReference(ref); err != nil {
 		return contract.Record{}, fmt.Errorf("%w: stored reference: %w", contract.ErrInvalidDefinition, err)
 	}
 	definition, err := contract.Decode(data)
@@ -70,8 +70,8 @@ func decodeRecord(ref task.TeamReference, revision int64, data []byte) (contract
 }
 
 // ResolveMember reads the catalog identity and complete Team in one snapshot.
-func (c *Catalog) ResolveMember(ctx context.Context, target task.TeamTarget) (contract.ResolvedMember, error) {
-	if err := task.ValidateTeamTarget(target, false); err != nil {
+func (c *Catalog) ResolveMember(ctx context.Context, target taskteam.TeamTarget) (contract.ResolvedMember, error) {
+	if err := taskteam.ValidateTeamTarget(target, false); err != nil {
 		return contract.ResolvedMember{}, err
 	}
 	var result contract.ResolvedMember
@@ -100,7 +100,7 @@ func (c *Catalog) ResolveMember(ctx context.Context, target task.TeamTarget) (co
 	return result, nil
 }
 
-func (c *Catalog) List(ctx context.Context, project *task.TeamProject) (Listing, error) {
+func (c *Catalog) List(ctx context.Context, project *taskteam.TeamProject) (Listing, error) {
 	result := Listing{Records: []contract.Record{}, Diagnostics: []Diagnostic{}}
 	if project != nil {
 		if err := validateProject(*project); err != nil {
@@ -120,7 +120,7 @@ func (c *Catalog) List(ctx context.Context, project *task.TeamProject) (Listing,
 	return result, nil
 }
 
-func listRecords(ctx context.Context, tx *sql.Tx, project *task.TeamProject, result *Listing) (resultErr error) {
+func listRecords(ctx context.Context, tx *sql.Tx, project *taskteam.TeamProject, result *Listing) (resultErr error) {
 	kind, path := "", ""
 	if project != nil {
 		kind, path = project.Kind, project.Path

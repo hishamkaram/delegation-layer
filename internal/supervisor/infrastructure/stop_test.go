@@ -1,0 +1,355 @@
+package infrastructure
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	infradisposition "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/disposition"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/ownerframe"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/workslots"
+	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
+	infraobservation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/observation"
+	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
+)
+
+func TestOwnerStopAndOperationAdmissionAreAtomic(t *testing.T) {
+	for _, order := range []string{"admit-first", "stop-first", "concurrent"} {
+		t.Run(order, func(t *testing.T) {
+			f := newOwnerServerFixture(t, &ownerServerTestHost{})
+			if _, err := f.server.prepareInitial(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			connection := manuallyAcceptOwnerServerConnection(t, f)
+			if !f.server.registerConnection(connection) {
+				t.Fatal("native fixture connection refused")
+			}
+			var admitted error
+			var stopped ownerframe.OwnerStopCode
+			switch order {
+			case "admit-first":
+				admitted = f.server.admitConnection(connection, ownerframe.OwnerEnsureOwn)
+				stopped = f.server.commitOwnerStop()
+			case "stop-first":
+				stopped = f.server.commitOwnerStop()
+				admitted = f.server.admitConnection(connection, ownerframe.OwnerEnsureOwn)
+			default:
+				start := make(chan struct{})
+				admissionDone := make(chan error, 1)
+				stopDone := make(chan ownerframe.OwnerStopCode, 1)
+				go func() { <-start; admissionDone <- f.server.admitConnection(connection, ownerframe.OwnerEnsureOwn) }()
+				go func() { <-start; code := f.server.commitOwnerStop(); stopDone <- code }()
+				close(start)
+				admitted, stopped = <-admissionDone, <-stopDone
+			}
+			if stopped == ownerframe.OwnerStopAccepted {
+				if !errors.Is(admitted, os.ErrClosed) {
+					t.Fatalf("committed stop overlapped admitted work: %v", admitted)
+				}
+			} else if stopped != ownerframe.OwnerStopBusy || admitted != nil || f.server.isClosing() {
+				t.Fatalf("active operation changed stop state: code=%s admission=%v", stopped, admitted)
+			}
+			f.server.finishConnection(connection)
+		})
+	}
+}
+
+func TestOwnerStopRetainsStartToWaitRegistrationSlot(t *testing.T) {
+	f := newOwnerServerFixture(t, &ownerServerTestHost{})
+	if _, err := f.server.prepareInitial(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	connection := manuallyAcceptOwnerServerConnection(t, f)
+	if !f.server.registerConnection(connection) {
+		t.Fatal("native fixture connection refused")
+	}
+	if err := f.server.admitConnection(connection, ownerframe.OwnerEnsureOwn); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.server.commitOwnerStop(); code != ownerframe.OwnerStopBusy || f.server.isClosing() {
+		t.Fatal("operation lost custody before Wait registration")
+	}
+	done := make(chan struct{})
+	defer close(done)
+	if err := f.server.waits.RegisterDaemonWait(f.root, os.Getpid(), done); err != nil {
+		t.Fatal(err)
+	}
+	f.server.finishConnection(connection)
+	code := f.server.commitOwnerStop()
+	if code != ownerframe.OwnerStopAccepted {
+		t.Fatalf("settled operation refused stop: code=%s", code)
+	}
+	assertOwnerStopRetainsDaemonWait(t, f.server, done)
+}
+
+func assertOwnerStopRetainsDaemonWait(t *testing.T, server *ownerServer, done <-chan struct{}) {
+	t.Helper()
+	server.waits.mu.Lock()
+	registration, retained := server.waits.active[done]
+	server.waits.mu.Unlock()
+	if !retained || registration.pid != os.Getpid() {
+		t.Fatalf("stop lost the original daemon completion: retained=%t pid=%d", retained, registration.pid)
+	}
+}
+
+func TestOwnerStopReportsCleanupFaultAndIgnoresOrdinaryDiagnostic(t *testing.T) {
+	for _, cleanupFault := range []bool{false, true} {
+		t.Run(map[bool]string{false: "diagnostic", true: "native-close-fault"}[cleanupFault], func(t *testing.T) {
+			f := newOwnerServerFixture(t, &ownerServerTestHost{})
+			if _, err := f.server.prepareInitial(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			f.server.connectionFault(io.EOF)
+			want := ownerframe.OwnerStopAccepted
+			if cleanupFault {
+				connection := manuallyAcceptOwnerServerConnection(t, f)
+				if !f.server.registerConnection(connection) {
+					t.Fatal("native fixture connection refused")
+				}
+				fault := errors.New("native close reported a release fault")
+				f.expectedCleanupFault = fault
+				f.server.closeConnection = func(connection *net.UnixConn) error { return errors.Join(connection.Close(), fault) }
+				f.server.finishConnection(connection)
+				want = ownerframe.OwnerStopFault
+			}
+			if code := f.server.commitOwnerStop(); code != want {
+				t.Fatalf("stop changed fault classification: got=%s want=%s", code, want)
+			}
+		})
+	}
+}
+
+func TestOwnerStopFullControlCapacityReturnsAuthenticatedBusy(t *testing.T) {
+	f := newOwnerServerFixture(t, &ownerServerTestHost{})
+	if _, err := f.server.prepareInitial(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	controls := holdOwnerStopControlCapacity(t, f)
+	f.start()
+	if reply := stopServerFixture(t, f); reply.Code != ownerframe.OwnerStopBusy {
+		t.Fatalf("full control capacity did not return authenticated busy: %+v", reply)
+	}
+	if f.server.isClosing() {
+		t.Fatal("full control capacity stopped serving admission")
+	}
+	if err := f.entry.validateResident(t.Context()); err != nil {
+		t.Fatalf("busy stop changed resident ownership: %v", err)
+	}
+	if diagnostic := f.server.diagnostic(); diagnostic != nil {
+		t.Fatalf("ordinary capacity refusal became an operational fault: %v", diagnostic)
+	}
+	f.server.mu.Lock()
+	controlCount := f.server.connectionCount(workslots.Control)
+	f.server.mu.Unlock()
+	if controlCount != workslots.ControlLimit {
+		t.Fatalf("busy stop changed admitted control slots: %d", controlCount)
+	}
+	for _, connection := range controls {
+		f.server.finishConnection(connection)
+	}
+	if reply := stopServerFixture(t, f); reply.Code != ownerframe.OwnerStopAccepted {
+		t.Fatalf("released control capacity did not admit stop: %+v", reply)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := f.server.stopAcceptAndDrain(ctx); err != nil {
+		t.Fatalf("stop did not drain its actual connections: %v", err)
+	}
+}
+
+func TestOwnerStopFullControlCapacityAuthenticatesBeforeBusy(t *testing.T) {
+	for _, change := range []struct {
+		name   string
+		mutate func(*ownerframe.OwnerStopRequest)
+	}{
+		{"root", func(request *ownerframe.OwnerStopRequest) { request.RootID = strings.Repeat("b", 32) }},
+		{"owner", func(request *ownerframe.OwnerStopRequest) { request.Owner.Sequence++ }},
+		{"publication", func(request *ownerframe.OwnerStopRequest) { request.PublicationSHA256 = strings.Repeat("c", 64) }},
+		{"peer", func(request *ownerframe.OwnerStopRequest) { request.Client.PID++ }},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			f := newOwnerServerFixture(t, &ownerServerTestHost{})
+			if _, err := f.server.prepareInitial(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			holdOwnerStopControlCapacity(t, f)
+			request := ownerStopServerRequest(t, f)
+			change.mutate(&request)
+			f.start()
+			connection := f.dial(t)
+			if err := ownerframe.WriteOwnerFrame(connection, request); err != nil {
+				t.Fatal(err)
+			}
+			if reply, err := ownerframe.ReadOwnerFrame[ownerframe.OwnerStopReply](bufio.NewReader(connection)); !errors.Is(err, io.EOF) {
+				t.Fatalf("unauthenticated capacity request received a reply: %+v err=%v", reply, err)
+			}
+			if f.server.isClosing() || f.server.diagnostic() == nil {
+				t.Fatal("authentication refusal changed serving state or lost its diagnostic")
+			}
+		})
+	}
+}
+
+// Each retained slot has a real Unix connection, native peer authentication and
+// the production store's exact publication subject. Fixture cleanup owns their
+// closure even if the request or an assertion fails before explicit release.
+func holdOwnerStopControlCapacity(t *testing.T, f *ownerServerFixture) []*net.UnixConn {
+	t.Helper()
+	request := f.request(t, ownerframe.OwnerStatus)
+	var controls []*net.UnixConn
+	for range workslots.ControlLimit {
+		connection := manuallyAcceptOwnerServerConnection(t, f)
+		if !f.server.registerConnection(connection) {
+			t.Fatal("control fixture registration refused before capacity")
+		}
+		if _, err := f.server.acceptWork(t.Context(), connection, request); err != nil {
+			t.Fatalf("authenticated control refused before capacity: %v", err)
+		}
+		controls = append(controls, connection)
+	}
+	return controls
+}
+
+// The stop envelope evolves independently of preparation wire versions. This
+// fixture exercises an authenticated native connection, not process closure.
+func TestOwnerStopProtocolIsAcceptedBeforePreparationVersion(t *testing.T) {
+	f := newOwnerServerFixture(t, &ownerServerTestHost{})
+	if _, err := f.server.prepareInitial(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	subject := f.request(t, ownerframe.OwnerStatus)
+	packet := struct {
+		StopProtocol      int                           `json:"stop_protocol"`
+		RootID            string                        `json:"root_id"`
+		Owner             infrastartup.StartupReference `json:"owner"`
+		PublicationSHA256 string                        `json:"publication_sha256"`
+		Client            infrastartup.ProcessIdentity  `json:"client"`
+		Deadline          string                        `json:"deadline"`
+	}{1, subject.RootID, subject.Owner, subject.PublicationSHA256, subject.Client, subject.Deadline}
+	data, err := json.Marshal(packet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection := f.dial(t)
+	if _, err = connection.Write(append(data, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := bufio.NewReader(connection).ReadBytes('\n')
+	if err != nil {
+		t.Fatalf("stable stop rejected as preparation protocol: %v", err)
+	}
+	var reply struct {
+		StopProtocol      int                           `json:"stop_protocol"`
+		RootID            string                        `json:"root_id"`
+		Owner             infrastartup.StartupReference `json:"owner"`
+		PublicationSHA256 string                        `json:"publication_sha256"`
+		Code              string                        `json:"code"`
+	}
+	if err = json.Unmarshal(wire, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.StopProtocol != 1 || reply.RootID != subject.RootID || reply.Owner != subject.Owner || reply.PublicationSHA256 != subject.PublicationSHA256 || reply.Code != "accepted" {
+		t.Fatalf("stop acknowledgement changed its authenticated subject: %+v", reply)
+	}
+	if !f.server.isClosing() {
+		t.Fatal("accepted stop left new operation admission open")
+	}
+}
+
+func stopServerFixture(t *testing.T, f *ownerServerFixture) ownerframe.OwnerStopReply {
+	t.Helper()
+	request := ownerStopServerRequest(t, f)
+	connection := f.dial(t)
+	if err := ownerframe.WriteOwnerFrame(connection, request); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := ownerframe.ReadOwnerFrame[ownerframe.OwnerStopReply](bufio.NewReader(connection))
+	if err != nil {
+		t.Fatalf("stop reply failed: EOF=%t err=%v", errors.Is(err, io.EOF), err)
+	}
+	if reply.RootID != request.RootID || reply.Owner != request.Owner || reply.PublicationSHA256 != request.PublicationSHA256 {
+		t.Fatal("stop changed authenticated subject")
+	}
+	return reply
+}
+
+func ownerStopServerRequest(t *testing.T, f *ownerServerFixture) ownerframe.OwnerStopRequest {
+	t.Helper()
+	subject := f.request(t, ownerframe.OwnerStatus)
+	return ownerframe.OwnerStopRequest{StopProtocol: 1, RootID: subject.RootID, Owner: subject.Owner, PublicationSHA256: subject.PublicationSHA256, Client: subject.Client, Deadline: subject.Deadline}
+}
+
+func TestOwnerStopBusyPreservesServingUntilInitialCompletes(t *testing.T) {
+	entered := make(chan context.Context, 1)
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	f := newOwnerServerFixture(t, &ownerServerTestHost{ensure: func(ctx context.Context, _ Operation, _ infralaunch.LaunchContext, _ infraobservation.DaemonStartGuard, _ DaemonWaitOwner) (infradisposition.Disposition, error) {
+		entered <- ctx
+		<-release
+		return infradisposition.Disposition{Kind: infradisposition.DispositionWarmReuse}, nil
+	}})
+	_, done, join := startOwnerRuntimeTest(t, f)
+	t.Cleanup(unblock)
+	awaitOwnerServerHost(t, entered)
+	if reply := stopServerFixture(t, f); reply.Code != ownerframe.OwnerStopBusy || f.server.isClosing() {
+		t.Fatalf("busy stop changed serving admission: %+v", reply)
+	}
+	unblock()
+	select {
+	case <-f.server.result.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("initial preparation did not settle")
+	}
+	if reply := stopServerFixture(t, f); reply.Code != ownerframe.OwnerStopAccepted {
+		t.Fatalf("settled stop refused: %+v", reply)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("accepted stop did not drain")
+	}
+	if err := join(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOwnerStopBeforeInitialRegistrationRemainsBusy(t *testing.T) {
+	f := newOwnerServerFixture(t, &ownerServerTestHost{})
+	code := f.server.commitOwnerStop()
+	if code != ownerframe.OwnerStopBusy || f.server.isClosing() {
+		t.Fatal("unregistered initial preparation lost serving admission")
+	}
+}
+
+func TestOwnerStopKeepsLiveWaitForRuntimeCollection(t *testing.T) {
+	f := newOwnerServerFixture(t, &ownerServerTestHost{})
+	if _, err := f.server.prepareInitial(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	defer close(done)
+	if err := f.server.waits.RegisterDaemonWait(f.root, os.Getpid(), done); err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	reply := stopServerFixture(t, f)
+	if reply.Code != ownerframe.OwnerStopAccepted {
+		t.Fatalf("stop discarded actual wait custody: %+v", reply)
+	}
+	assertOwnerStopRetainsDaemonWait(t, f.server, done)
+	select {
+	case <-done:
+		t.Fatal("stop synthesized native Wait completion")
+	default:
+	}
+}

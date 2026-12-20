@@ -5,20 +5,21 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
 )
 
 func TestIdentityObserverRecordsExactSessionOnce(t *testing.T) {
 	const taskID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	for _, resume := range []bool{false, true} {
-		expected := task.SessionExpectation{}
+		expected := tasksession.SessionExpectation{}
 		session := "session-" + taskID
 		if resume {
 			session = "session-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-			expected = task.SessionExpectation{Required: true, ID: session}
+			expected = tasksession.SessionExpectation{Required: true, ID: session}
 		}
 		calls := 0
-		observer, err := identityFactory(taskID)(expected, func(identity task.SessionIdentity) error {
+		observer, err := identityFactory(taskID)(expected, func(identity tasksession.SessionIdentity) error {
 			calls++
 			if identity.Provider != Provider || identity.ConversationID != session {
 				t.Fatalf("unexpected identity: %+v", identity)
@@ -60,7 +61,7 @@ func TestIdentityObserverInvalidEvidenceDoesNotRecord(t *testing.T) {
 	}
 	for name, data := range cases {
 		t.Run(name, func(t *testing.T) {
-			observer, err := identityFactory(taskID)(task.SessionExpectation{}, func(task.SessionIdentity) error {
+			observer, err := identityFactory(taskID)(tasksession.SessionExpectation{}, func(tasksession.SessionIdentity) error {
 				t.Fatal("invalid identity recorded")
 				return nil
 			})
@@ -80,7 +81,7 @@ func TestIdentityObserverRecorderFailureIsRetained(t *testing.T) {
 	const taskID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	want := errors.New("persistence failure")
 	calls := 0
-	observer, err := identityFactory(taskID)(task.SessionExpectation{}, func(task.SessionIdentity) error {
+	observer, err := identityFactory(taskID)(tasksession.SessionExpectation{}, func(tasksession.SessionIdentity) error {
 		calls++
 		return want
 	})
@@ -100,8 +101,8 @@ func TestIdentityObserverRecorderFailureIsRetained(t *testing.T) {
 
 func TestIdentityObserverRejectsInvalidConstruction(t *testing.T) {
 	const taskID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	record := func(task.SessionIdentity) error { return nil }
-	for _, expected := range []task.SessionExpectation{
+	record := func(tasksession.SessionIdentity) error { return nil }
+	for _, expected := range []tasksession.SessionExpectation{
 		{Required: true},
 		{ID: "unexpected"},
 		{Required: true, ID: "legacy-session"},
@@ -111,17 +112,17 @@ func TestIdentityObserverRejectsInvalidConstruction(t *testing.T) {
 			t.Fatalf("accepted invalid expectation: %+v", expected)
 		}
 	}
-	if _, err := identityFactory("invalid")(task.SessionExpectation{}, record); err == nil {
+	if _, err := identityFactory("invalid")(tasksession.SessionExpectation{}, record); err == nil {
 		t.Fatal("accepted invalid task ID")
 	}
-	if _, err := identityFactory(taskID)(task.SessionExpectation{}, nil); err == nil {
+	if _, err := identityFactory(taskID)(tasksession.SessionExpectation{}, nil); err == nil {
 		t.Fatal("accepted nil recorder")
 	}
 }
 
 func identityEnvelope(t *testing.T, taskID, sessionID string) []byte {
 	t.Helper()
-	data, err := task.MarshalCanonical(Envelope{Protocol: Protocol, TaskID: taskID, SessionID: sessionID, Status: "complete", Answer: "answer"})
+	data, err := controlrecord.MarshalCanonical(Envelope{Protocol: Protocol, TaskID: taskID, SessionID: sessionID, Status: "complete", Answer: "answer"})
 	if err != nil {
 		t.Fatal(err)
 	}

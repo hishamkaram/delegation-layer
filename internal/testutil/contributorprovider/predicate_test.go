@@ -7,8 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/rawmanifest"
+	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
 )
 
 const (
@@ -21,7 +26,7 @@ func TestPredicateReferenceBindsContractDigest(t *testing.T) {
 	if ref != Reference() || ref.Adapter != Provider || ref.Mode != Mode || ref.Version != Version {
 		t.Fatalf("reference=%+v", ref)
 	}
-	if !strings.HasSuffix(Contract(), "\n") || task.ComputeSHA256([]byte(Contract())) != ref.SHA256 {
+	if !strings.HasSuffix(Contract(), "\n") || taskdigest.ComputeSHA256([]byte(Contract())) != ref.SHA256 {
 		t.Fatal("predicate contract digest or terminator changed")
 	}
 }
@@ -39,7 +44,7 @@ func TestPredicateSuccessWithPresentArtifactPreservesExactBytes(t *testing.T) {
 	if interpretation.Verdict != task.VerdictCommitted || interpretation.Refusal != "" || out.String() != answer {
 		t.Fatalf("interpretation=%+v answer=%q", interpretation, out.String())
 	}
-	wantSession := task.SessionIdentity{Provider: Provider, ConversationID: freshSession(testTaskID)}
+	wantSession := tasksession.SessionIdentity{Provider: Provider, ConversationID: freshSession(testTaskID)}
 	if interpretation.Session == nil || *interpretation.Session != wantSession {
 		t.Fatalf("session=%+v", interpretation.Session)
 	}
@@ -143,7 +148,7 @@ func TestPredicateMalformedAndIdentityCasesAreSemanticRejections(t *testing.T) {
 			stdout: marshalEnvelope(t, Envelope{Protocol: Protocol, TaskID: testTaskID, SessionID: freshSession(testTaskID), Status: "complete", Answer: "answer"}),
 			want:   refusalIdentity,
 			input: func(input *predicate.Input) {
-				input.ExpectedSession = task.SessionExpectation{Required: true, ID: "session-" + strings.Repeat("1", 32)}
+				input.ExpectedSession = tasksession.SessionExpectation{Required: true, ID: "session-" + strings.Repeat("1", 32)}
 			},
 		},
 		{
@@ -151,7 +156,7 @@ func TestPredicateMalformedAndIdentityCasesAreSemanticRejections(t *testing.T) {
 			stdout: marshalEnvelope(t, Envelope{Protocol: Protocol, TaskID: testTaskID, SessionID: freshSession(testTaskID), Status: "complete", Answer: "answer"}),
 			want:   refusalIdentity,
 			input: func(input *predicate.Input) {
-				input.RecordedSession = &task.SessionIdentity{Provider: Provider, ConversationID: "session-" + strings.Repeat("1", 32)}
+				input.RecordedSession = &tasksession.SessionIdentity{Provider: Provider, ConversationID: "session-" + strings.Repeat("1", 32)}
 			},
 		},
 	}
@@ -280,37 +285,37 @@ type failingWriter struct{ err error }
 
 func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 
-func validSeal(t *testing.T, stdout, stderr, named []byte, namedPresent bool) task.ProviderExitRecord {
+func validSeal(t *testing.T, stdout, stderr, named []byte, namedPresent bool) exitrecord.ProviderExitRecord {
 	t.Helper()
-	manifest := make([]task.RawManifestEntry, 0, 3)
+	manifest := make([]rawmanifest.RawManifestEntry, 0, 3)
 	if namedPresent {
-		manifest = append(manifest, task.RawManifestEntry{Path: "raw/" + OutputName, Size: int64(len(named)), SHA256: task.ComputeSHA256(named)})
+		manifest = append(manifest, rawmanifest.RawManifestEntry{Path: "raw/" + OutputName, Size: int64(len(named)), SHA256: taskdigest.ComputeSHA256(named)})
 	}
 	manifest = append(manifest,
-		task.RawManifestEntry{Path: "raw/stderr", Size: int64(len(stderr)), SHA256: task.ComputeSHA256(stderr)},
-		task.RawManifestEntry{Path: "raw/stdout", Size: int64(len(stdout)), SHA256: task.ComputeSHA256(stdout)},
+		rawmanifest.RawManifestEntry{Path: "raw/stderr", Size: int64(len(stderr)), SHA256: taskdigest.ComputeSHA256(stderr)},
+		rawmanifest.RawManifestEntry{Path: "raw/stdout", Size: int64(len(stdout)), SHA256: taskdigest.ComputeSHA256(stdout)},
 	)
-	manifestData, err := task.MarshalCanonical(manifest)
+	manifestData, err := controlrecord.MarshalCanonical(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return task.ProviderExitRecord{
+	return exitrecord.ProviderExitRecord{
 		SchemaVersion:   task.SchemaVersion,
 		RootID:          testRootID,
 		TaskID:          testTaskID,
 		SpecSHA256:      strings.Repeat("c", 64),
 		MetaSHA256:      strings.Repeat("d", 64),
-		InvocationState: task.InvocationStarted,
+		InvocationState: exitrecord.InvocationStarted,
 		Predicate:       Reference(),
 		RawManifest:     manifest,
-		ManifestSHA256:  task.ComputeSHA256(manifestData),
+		ManifestSHA256:  taskdigest.ComputeSHA256(manifestData),
 		ClosedAt:        "2026-09-13T00:00:00Z",
 	}
 }
 
 func marshalEnvelope(t *testing.T, envelope Envelope) []byte {
 	t.Helper()
-	data, err := task.MarshalCanonical(envelope)
+	data, err := controlrecord.MarshalCanonical(envelope)
 	if err != nil {
 		t.Fatal(err)
 	}

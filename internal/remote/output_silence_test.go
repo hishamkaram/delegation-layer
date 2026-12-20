@@ -4,13 +4,18 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	peercheck "github.com/hishamkaram/delegation-layer/internal/remote/capability"
+	"github.com/hishamkaram/delegation-layer/internal/remote/intentrecord"
+	"github.com/hishamkaram/delegation-layer/internal/remote/internal/testsupport/remotetest"
+	"github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 )
 
-func silenceReference(t *testing.T, timeout string) (*Reference, Intent) {
+func silenceReference(t *testing.T, timeout string) (*Reference, protocol.Intent) {
 	t.Helper()
 	_, store := testReference(t)
 	// testReference already records its baseline intent; use a separate ID.
-	intent := testIntent()
+	intent := remotetest.BriefIntent()
 	intent.TaskID = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 	intent.Config.OutputSilenceTimeout = timeout
 	candidate, err := OpenReference(t.Context(), store, intent.TaskID, true)
@@ -25,7 +30,7 @@ func silenceReference(t *testing.T, timeout string) (*Reference, Intent) {
 	if err = candidate.SaveIntent(t.Context(), intent, []byte("hello")); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := candidate.Intent()
+	saved, err := candidate.Intent(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,20 +52,20 @@ func checkRemoteSilenceAdmission(t *testing.T, prepared, supported bool) {
 	t.Helper()
 	ref, intent := silenceReference(t, "250ms")
 	hello, admit := 0, 0
-	c := Coordinator{Exchange: exchangeFunc(func(_ context.Context, r Request) (Response, error) {
-		response := responseFor(r)
+	c := Coordinator{Exchange: exchangeFunc(func(_ context.Context, r protocol.Request) (protocol.Response, error) {
+		response := remotetest.ResponseFor(r)
 		switch r.Operation {
-		case Hello:
+		case protocol.Hello:
 			hello++
 			if supported {
-				response.Capabilities = []string{OutputSilenceCapability}
+				response.Capabilities = []string{peercheck.OutputSilenceCapability}
 			}
-		case Admit:
+		case protocol.Admit:
 			admit++
 			if r.Intent.Config.OutputSilenceTimeout != "250ms" {
 				t.Error("subsecond timeout lost")
 			}
-		case Prepare, Reconcile, Status, Collect, Cancel, Events, Reply, Steer, StageBegin, StageChunk, StageCommit, Download, Usage, Retire:
+		case protocol.Prepare, protocol.Reconcile, protocol.Status, protocol.Collect, protocol.Cancel, protocol.Events, protocol.Reply, protocol.Steer, protocol.StageBegin, protocol.StageChunk, protocol.StageCommit, protocol.Download, protocol.Usage, protocol.Retire:
 			t.Fatalf("unexpected remote operation: %s", r.Operation)
 		}
 		return response, nil
@@ -78,19 +83,19 @@ func checkRemoteSilenceAdmission(t *testing.T, prepared, supported bool) {
 		}
 		return
 	}
-	if !errors.Is(err, ErrCapabilityUnsupported) || admit != 0 {
+	if !errors.Is(err, peercheck.ErrCapabilityUnsupported) || admit != 0 {
 		t.Fatalf("err=%v admit=%d", err, admit)
 	}
 	requireSilenceUnsent(t, ref, intent)
 }
 
-func requireSilenceUnsent(t *testing.T, ref *Reference, intent Intent) {
+func requireSilenceUnsent(t *testing.T, ref *Reference, intent protocol.Intent) {
 	t.Helper()
-	digest, err := IntentDigest(intent)
+	digest, err := intentrecord.Digest(intent)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sent, err := ref.sendRecorded(digest)
+	sent, err := ref.sendVisible(t.Context(), digest)
 	if err != nil || sent {
 		t.Fatalf("unsupported sent=%t err=%v", sent, err)
 	}
@@ -101,11 +106,11 @@ func TestRemoteSilenceDisableNormalizedBeforeIntentFreeze(t *testing.T) {
 	if intent.Config.OutputSilenceTimeout != "" {
 		t.Fatalf("off leaked unknown field: %+v", intent.Config)
 	}
-	c := Coordinator{Exchange: exchangeFunc(func(_ context.Context, r Request) (Response, error) {
-		if r.Operation != Admit {
+	c := Coordinator{Exchange: exchangeFunc(func(_ context.Context, r protocol.Request) (protocol.Response, error) {
+		if r.Operation != protocol.Admit {
 			t.Errorf("disabled policy requested capability")
 		}
-		return responseFor(r), nil
+		return remotetest.ResponseFor(r), nil
 	})}
 	if _, err := c.Dispatch(t.Context(), ref); err != nil {
 		t.Fatal(err)
@@ -114,7 +119,7 @@ func TestRemoteSilenceDisableNormalizedBeforeIntentFreeze(t *testing.T) {
 
 func TestRemoteSilenceRecordedSendUsesExistingOnlyWithoutCapability(t *testing.T) {
 	ref, intent := silenceReference(t, "250ms")
-	digest, err := IntentDigest(intent)
+	digest, err := intentrecord.Digest(intent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,21 +127,21 @@ func TestRemoteSilenceRecordedSendUsesExistingOnlyWithoutCapability(t *testing.T
 		t.Fatal(err)
 	}
 	calls := 0
-	c := Coordinator{Exchange: exchangeFunc(func(_ context.Context, r Request) (Response, error) {
+	c := Coordinator{Exchange: exchangeFunc(func(_ context.Context, r protocol.Request) (protocol.Response, error) {
 		calls++
-		if r.Operation != Reconcile {
+		if r.Operation != protocol.Reconcile {
 			t.Errorf("recorded send got %s", r.Operation)
 		}
-		return responseFor(r), nil
+		return remotetest.ResponseFor(r), nil
 	})}
 	if _, err = c.Dispatch(t.Context(), ref); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := ref.Intent()
+	saved, err := ref.Intent(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := IntentDigest(saved)
+	after, err := intentrecord.Digest(saved)
 	if err != nil || after != digest || calls != 1 {
 		t.Fatalf("digest changed or wrong calls: %v %d", err, calls)
 	}

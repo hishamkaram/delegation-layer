@@ -1,7 +1,6 @@
 package resourceadmission
 
 import (
-	"context"
 	"testing"
 	"time"
 )
@@ -58,61 +57,6 @@ func TestAssessmentReusableWithinFiveSecondsForTheSameScope(t *testing.T) {
 		if got := a.Reusable(tc.now, tc.scope); got != tc.want {
 			t.Errorf("%s: Reusable = %v, want %v", tc.name, got, tc.want)
 		}
-	}
-}
-
-func TestCheckerScope(t *testing.T) {
-	t.Run("resolved target and membership", func(t *testing.T) {
-		checker, obs, _ := newTestChecker(t, healthySnapshots(1))
-		obs.path = observed("/system.slice/job.scope")
-		got, err := checker.Scope(context.Background(), steadyResolver())
-		want := Scope{TargetIdentity: testTarget.Identity, Cgroup: "/system.slice/job.scope"}
-		if err != nil || got != want {
-			t.Fatalf("scope = %+v err = %v, want %+v", got, err, want)
-		}
-	})
-	t.Run("unreadable membership keeps identity", func(t *testing.T) {
-		checker, obs, _ := newTestChecker(t, healthySnapshots(1))
-		obs.path = unobserved[string](ReasonScopeUnresolved)
-		got, err := checker.Scope(context.Background(), steadyResolver())
-		if err != nil || got != (Scope{TargetIdentity: testTarget.Identity}) {
-			t.Fatalf("scope = %+v err = %v", got, err)
-		}
-	})
-	t.Run("no resolver", func(t *testing.T) {
-		checker, _, _ := newTestChecker(t, healthySnapshots(1))
-		got, err := checker.Scope(context.Background(), nil)
-		if err != nil || got != (Scope{}) {
-			t.Fatalf("scope = %+v err = %v, want zero", got, err)
-		}
-	})
-	t.Run("caller cancellation", func(t *testing.T) {
-		checker, _, _ := newTestChecker(t, healthySnapshots(1))
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		if _, err := checker.Scope(ctx, steadyResolver()); err == nil {
-			t.Fatal("want the caller's context error")
-		}
-	})
-}
-
-func TestAssessmentScopeMatchesScopeForTheSameTarget(t *testing.T) {
-	ticks := healthySnapshots(4)
-	for i := range ticks {
-		ticks[i].cgroup = cgroupAt(observed(uint64(0)), memoryLevel(64*gib, gib))
-	}
-	checker, obs, _ := newTestChecker(t, ticks)
-	obs.path = observed(cgroupPathA)
-	assessment, err := checker.Check(context.Background(), steadyResolver())
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope, err := checker.Scope(context.Background(), steadyResolver())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !assessment.Reusable(assessment.ObservedAt(), scope) {
-		t.Fatalf("assessment scope %+v does not cover %+v", assessment.Scope(), scope)
 	}
 }
 

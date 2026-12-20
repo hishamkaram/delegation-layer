@@ -14,8 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/config"
-	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/profilefixture"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/managerstate"
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/servicefault"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/profilelock"
+
+	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
 )
 
 type recordingRunner struct {
@@ -175,7 +181,7 @@ func (r *recordingRunner) linuxObservation() (Result, error) {
 }
 
 func TestServiceStartAcknowledgementDoesNotProveActiveRegistration(t *testing.T) {
-	for _, platform := range []Platform{Linux, MacOS} {
+	for _, platform := range []servicedef.Platform{servicedef.Linux, servicedef.MacOS} {
 		t.Run(string(platform), func(t *testing.T) {
 			f := newServiceFixture(t, platform)
 			if _, err := f.manager.Install(f.ctx); err != nil {
@@ -183,7 +189,7 @@ func TestServiceStartAcknowledgementDoesNotProveActiveRegistration(t *testing.T)
 			}
 			f.runner.immediateExit = true
 			status, err := f.manager.Start(f.ctx)
-			if !errors.Is(err, ErrManager) || (status.State != StateInactive && status.State != StateAbsent) {
+			if !errors.Is(err, servicefault.ErrManager) || (status.State != managerstate.StateInactive && status.State != managerstate.StateAbsent) {
 				t.Fatalf("inactive start reported success: %+v %v", status, err)
 			}
 			if _, err = os.Stat(f.manager.unitPath()); err != nil {
@@ -201,7 +207,7 @@ type serviceFixture struct {
 }
 
 func TestServiceCleanupSurvivesRemovedOrRedirectedSavedExecutable(t *testing.T) {
-	for _, platform := range []Platform{Linux, MacOS} {
+	for _, platform := range []servicedef.Platform{servicedef.Linux, servicedef.MacOS} {
 		for _, redirect := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/redirect=%t", platform, redirect), func(t *testing.T) {
 				testServiceCleanupSavedExecutable(t, platform, redirect)
@@ -210,7 +216,7 @@ func TestServiceCleanupSurvivesRemovedOrRedirectedSavedExecutable(t *testing.T) 
 	}
 }
 
-func serviceWithReplaceableExecutable(t *testing.T, platform Platform) *serviceFixture {
+func serviceWithReplaceableExecutable(t *testing.T, platform servicedef.Platform) *serviceFixture {
 	t.Helper()
 	f := newServiceFixture(t, platform)
 	c := f.manager.config
@@ -232,7 +238,7 @@ func serviceWithReplaceableExecutable(t *testing.T, platform Platform) *serviceF
 	return f
 }
 
-func testServiceCleanupSavedExecutable(t *testing.T, platform Platform, redirect bool) {
+func testServiceCleanupSavedExecutable(t *testing.T, platform servicedef.Platform, redirect bool) {
 	t.Helper()
 	f := serviceWithReplaceableExecutable(t, platform)
 	c := f.manager.config
@@ -249,8 +255,8 @@ func testServiceCleanupSavedExecutable(t *testing.T, platform Platform, redirect
 		t.Fatalf("saved source prevented status: %v", err)
 	}
 	before := len(f.runner.calls)
-	for _, action := range []func(context.Context) (Status, error){manager.Install, manager.Start} {
-		if _, err = action(f.ctx); !errors.Is(err, ErrConfiguration) {
+	for _, action := range []func(context.Context) (managerstate.Status, error){manager.Install, manager.Start} {
+		if _, err = action(f.ctx); !errors.Is(err, servicedef.ErrConfiguration) {
 			t.Fatalf("new launch accepted unavailable/redirected source: %v", err)
 		}
 	}
@@ -281,49 +287,38 @@ func removeOrRedirectServiceExecutable(t *testing.T, source, target string, redi
 	}
 }
 
-func newServiceFixture(t *testing.T, platform Platform) *serviceFixture {
+func newServiceFixture(t *testing.T, platform servicedef.Platform) *serviceFixture {
 	t.Helper()
-	root, err := config.CanonicalizePath(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	profile := filepath.Join(root, "private-profile")
-	if err = os.Mkdir(profile, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	executable, err := verifiedexec.LocatePath("/usr/bin/true")
-	if err != nil {
-		t.Fatal(err)
-	}
+	layout := profilefixture.New(t)
 	f := &serviceFixture{runner: &recordingRunner{uid: os.Getuid(), guiName: "Aqua"}}
 	f.inactive.Store(true)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	f.ctx = ctx
 	t.Cleanup(cancel)
-	f.manager, err = New(Config{Platform: platform, ProfileDirectory: profile, Executable: executable, Directory: filepath.Join(root, "units"), ManagerExecutable: executable, UID: os.Getuid(), Path: "/usr/local/bin:/usr/bin:/bin", Runner: f.runner, RuntimeInactive: func(context.Context) (bool, error) { return f.inactive.Load(), nil }})
+	manager, err := New(Config{Platform: platform, ProfileDirectory: layout.Profile, Executable: layout.Executable, Directory: layout.Units, ManagerExecutable: layout.Executable, UID: os.Getuid(), Path: profilefixture.RuntimePath, Runner: f.runner, RuntimeInactive: func(context.Context) (bool, error) { return f.inactive.Load(), nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.runner.unit = f.manager.unitPath()
+	f.manager, f.runner.unit = manager, manager.unitPath()
 	return f
 }
 
 func TestServiceInstallStartStopUninstallRetainsProfile(t *testing.T) {
-	for _, platform := range []Platform{Linux, MacOS} {
+	for _, platform := range []servicedef.Platform{servicedef.Linux, servicedef.MacOS} {
 		t.Run(string(platform), func(t *testing.T) { testServiceLifecycle(t, platform) })
 	}
 }
 
-func testServiceLifecycle(t *testing.T, platform Platform) {
+func testServiceLifecycle(t *testing.T, platform servicedef.Platform) {
 	t.Helper()
 	f := newServiceFixture(t, platform)
 	assertServiceInstallIdempotent(t, f)
 	status, err := f.manager.Start(f.ctx)
-	if err != nil || (status.State != StateRunning && status.State != StateRegistered) {
+	if err != nil || (status.State != managerstate.StateRunning && status.State != managerstate.StateRegistered) {
 		t.Fatalf("start: %+v %v", status, err)
 	}
 	status, err = f.manager.Stop(f.ctx)
-	if err != nil || !status.StopRequested || (status.State != StateInactive && status.State != StateAbsent) {
+	if err != nil || !status.StopRequested || (status.State != managerstate.StateInactive && status.State != managerstate.StateAbsent) {
 		t.Fatalf("stop: %+v %v", status, err)
 	}
 	assertServiceUninstall(t, f)
@@ -368,7 +363,7 @@ func assertServiceCommands(t *testing.T, f *serviceFixture) {
 	f.runner.mu.Lock()
 	defer f.runner.mu.Unlock()
 	want := []string{"--user", "--no-block", "stop", f.manager.filename}
-	if f.manager.config.Platform == MacOS {
+	if f.manager.config.Platform == servicedef.MacOS {
 		want = []string{"bootout", f.manager.target()}
 	}
 	if !slices.ContainsFunc(f.runner.calls, func(args []string) bool { return slices.Equal(args, want) }) {
@@ -382,14 +377,14 @@ func assertServiceCommands(t *testing.T, f *serviceFixture) {
 }
 
 func TestServiceUninstallRequiresManagerAndRuntimeInactivity(t *testing.T) {
-	for _, platform := range []Platform{Linux, MacOS} {
+	for _, platform := range []servicedef.Platform{servicedef.Linux, servicedef.MacOS} {
 		for _, hold := range []string{"manager", "runtime"} {
 			t.Run(string(platform)+"/"+hold, func(t *testing.T) { testPendingServiceUninstall(t, platform, hold) })
 		}
 	}
 }
 
-func testPendingServiceUninstall(t *testing.T, platform Platform, hold string) {
+func testPendingServiceUninstall(t *testing.T, platform servicedef.Platform, hold string) {
 	t.Helper()
 	f := newServiceFixture(t, platform)
 	if _, err := f.manager.Install(f.ctx); err != nil {
@@ -414,7 +409,7 @@ func testPendingServiceUninstall(t *testing.T, platform Platform, hold string) {
 		}
 	}
 	status, err := manager.Uninstall(ctx)
-	if !errors.Is(err, ErrPending) || status.State != StatePending {
+	if !errors.Is(err, servicefault.ErrPending) || status.State != managerstate.StatePending {
 		t.Fatalf("unproven stop: %+v %v", status, err)
 	}
 	if _, err = os.Stat(f.manager.unitPath()); err != nil {
@@ -425,12 +420,12 @@ func testPendingServiceUninstall(t *testing.T, platform Platform, hold string) {
 func TestServiceRejectsForeignFilesAndOverrides(t *testing.T) {
 	for _, fault := range []string{"bytes", "symlink", "mode", "dropin"} {
 		t.Run(fault, func(t *testing.T) {
-			f := newServiceFixture(t, Linux)
+			f := newServiceFixture(t, servicedef.Linux)
 			if _, err := f.manager.Install(f.ctx); err != nil {
 				t.Fatal(err)
 			}
 			mutateServiceFixture(t, f, fault)
-			if _, err := f.manager.Uninstall(f.ctx); !errors.Is(err, ErrForeignService) {
+			if _, err := f.manager.Uninstall(f.ctx); !errors.Is(err, servicedef.ErrForeignService) {
 				t.Fatalf("foreign %s accepted: %v", fault, err)
 			}
 			if _, err := os.Lstat(f.manager.unitPath()); err != nil {
@@ -462,9 +457,9 @@ func mutateServiceFixture(t *testing.T, f *serviceFixture, fault string) {
 }
 
 func TestServiceMacPrerequisitesAndUnknownManagerErrors(t *testing.T) {
-	f := newServiceFixture(t, MacOS)
+	f := newServiceFixture(t, servicedef.MacOS)
 	f.runner.probeResults = []probeResult{{code: 113}}
-	if _, err := f.manager.Install(f.ctx); !errors.Is(err, ErrGUIRequired) {
+	if _, err := f.manager.Install(f.ctx); !errors.Is(err, servicefault.ErrGUIRequired) {
 		t.Fatalf("missing GUI domain accepted: %v", err)
 	}
 	if _, err := os.Stat(f.manager.config.Directory); !errors.Is(err, os.ErrNotExist) {
@@ -472,14 +467,14 @@ func TestServiceMacPrerequisitesAndUnknownManagerErrors(t *testing.T) {
 	}
 	for _, code := range []int{1, 3, 112} {
 		f.runner.probeResults = []probeResult{{}, {code: code}}
-		if status, err := f.manager.Status(f.ctx); err == nil || status.State != StateUnknown {
+		if status, err := f.manager.Status(f.ctx); err == nil || status.State != managerstate.StateUnknown {
 			t.Fatalf("code %d became absence: %+v %v", code, status, err)
 		}
 	}
 }
 
 func TestServiceInstallFailureRetainsExactRecoverableUnit(t *testing.T) {
-	f := newServiceFixture(t, Linux)
+	f := newServiceFixture(t, servicedef.Linux)
 	f.runner.faultOperation = "enable"
 	f.runner.faultResult = Result{ExitCode: 1}
 	if status, err := f.manager.Install(f.ctx); err == nil || !status.Installed {
@@ -495,7 +490,7 @@ func TestServiceInstallFailureRetainsExactRecoverableUnit(t *testing.T) {
 }
 
 func TestServiceRuntimeObservationErrorRetainsUnit(t *testing.T) {
-	f := newServiceFixture(t, Linux)
+	f := newServiceFixture(t, servicedef.Linux)
 	if _, err := f.manager.Install(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +502,7 @@ func TestServiceRuntimeObservationErrorRetainsUnit(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, err := manager.Uninstall(f.ctx)
-	if !errors.Is(err, ErrPending) || !errors.Is(err, fault) || !status.Installed {
+	if !errors.Is(err, servicefault.ErrPending) || !errors.Is(err, fault) || !status.Installed {
 		t.Fatalf("runtime fault became inactivity: %+v %v", status, err)
 	}
 	if _, err = os.Stat(manager.unitPath()); err != nil {
@@ -516,8 +511,8 @@ func TestServiceRuntimeObservationErrorRetainsUnit(t *testing.T) {
 }
 
 func TestServiceRequiresFiniteContextAndPrivateProfile(t *testing.T) {
-	f := newServiceFixture(t, Linux)
-	if _, err := f.manager.Install(context.Background()); !errors.Is(err, ErrConfiguration) {
+	f := newServiceFixture(t, servicedef.Linux)
+	if _, err := f.manager.Install(context.Background()); !errors.Is(err, servicedef.ErrConfiguration) {
 		t.Fatalf("unbounded manager operation accepted: %v", err)
 	}
 	if _, err := os.Stat(f.manager.config.Directory); !errors.Is(err, os.ErrNotExist) {
@@ -526,16 +521,16 @@ func TestServiceRequiresFiniteContextAndPrivateProfile(t *testing.T) {
 	if err := os.Chmod(f.manager.config.ProfileDirectory, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.manager.Status(f.ctx); !errors.Is(err, ErrConfiguration) {
+	if _, err := f.manager.Status(f.ctx); !errors.Is(err, servicedef.ErrConfiguration) {
 		t.Fatalf("unsafe existing profile accepted: %v", err)
 	}
-	if _, err := New(f.manager.config); !errors.Is(err, ErrConfiguration) {
+	if _, err := New(f.manager.config); !errors.Is(err, servicedef.ErrConfiguration) {
 		t.Fatalf("unsafe profile accepted by new manager: %v", err)
 	}
 }
 
 func TestServiceProfileLockRejectsConcurrentDecisionAndReplacement(t *testing.T) {
-	f := newServiceFixture(t, Linux)
+	f := newServiceFixture(t, servicedef.Linux)
 	entered, release, joined := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	var once sync.Once
 	t.Cleanup(func() {
@@ -557,7 +552,7 @@ func TestServiceProfileLockRejectsConcurrentDecisionAndReplacement(t *testing.T)
 	}
 	ctx, cancel := context.WithTimeout(f.ctx, 40*time.Millisecond)
 	defer cancel()
-	if err := WithProfileLock(ctx, f.manager.config.ProfileDirectory, func() error { return nil }); !errors.Is(err, context.DeadlineExceeded) {
+	if err := profilelock.WithProfileLock(ctx, f.manager.config.ProfileDirectory, func() error { return nil }); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("concurrent decision bypassed lock: %v", err)
 	}
 	once.Do(func() { close(release) })
@@ -571,41 +566,7 @@ func TestServiceProfileLockRejectsConcurrentDecisionAndReplacement(t *testing.T)
 	if err = os.Mkdir(f.manager.config.ProfileDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.manager.Status(f.ctx); !errors.Is(err, ErrConfiguration) {
+	if _, err = f.manager.Status(f.ctx); !errors.Is(err, servicedef.ErrConfiguration) {
 		t.Fatalf("replacement profile accepted: %v", err)
-	}
-}
-
-func TestServiceDefinitionEscapesSelectedArguments(t *testing.T) {
-	c := Config{Executable: `/Applications/Delegate $%.app/native`, ProfileDirectory: `/Users/owner/profile & "quoted" $%`, Path: `/Users/owner/a%:/Users/$HOME/bin`}
-	for _, platform := range []Platform{Linux, MacOS} {
-		c.Platform = platform
-		data, err := render(c, "safe-name")
-		if err != nil {
-			t.Fatal(err)
-		}
-		text := string(data)
-		if platform == Linux {
-			for _, expected := range []string{`Type=exec`, `ExitType=main`, `KillMode=process`, `SendSIGKILL=no`, `Delegate=yes`, `TimeoutStopSec=infinity`, `Restart=no`, `"/Applications/Delegate $$%%.app/native"`, `Environment="PATH=/Users/owner/a%%:/Users/$HOME/bin"`} {
-				if !strings.Contains(text, expected) {
-					t.Fatalf("missing %q: %s", expected, text)
-				}
-			}
-		} else {
-			for _, expected := range []string{`<key>AbandonProcessGroup</key><true/>`, `<key>ExitTimeOut</key><integer>0</integer>`, `<key>KeepAlive</key><false/>`, `profile &amp; &#34;quoted&#34; $%`} {
-				if !strings.Contains(text, expected) {
-					t.Fatalf("missing %q: %s", expected, text)
-				}
-			}
-		}
-	}
-}
-
-func TestServiceBoundedCommandOutput(t *testing.T) {
-	output := &boundedOutput{}
-	data := []byte(strings.Repeat("x", maxCommandOutput+1))
-	count, err := output.Write(data)
-	if err != nil || count != len(data) || len(output.bytes) != maxCommandOutput || !output.overflow {
-		t.Fatalf("unbounded manager output: count%d length%d overflow%v err%v", count, len(output.bytes), output.overflow, err)
 	}
 }

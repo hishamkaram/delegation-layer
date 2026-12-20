@@ -1,16 +1,25 @@
 package gatewayservice
 
-import "context"
+import (
+	"context"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/systemd"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/managerstate"
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/servicefault"
+
+	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
+)
 
 // mutationStatus is called once under the profile lock by Install or the
 // initial Stop decision. Status/Start and later stop polls never reconcile.
-func (m *Manager) mutationStatus(ctx context.Context) (Status, error) {
-	if m.config.Platform != Linux {
+func (m *Manager) mutationStatus(ctx context.Context) (managerstate.Status, error) {
+	if m.config.Platform != servicedef.Linux {
 		return m.status(ctx)
 	}
 	present, err := m.readUnit()
 	if err != nil {
-		return Status{Name: m.name, Installed: present, State: StateUnknown}, err
+		return managerstate.Status{Name: m.name, Installed: present, State: managerstate.StateUnknown}, err
 	}
 	if present {
 		return m.linuxManagerStatus(ctx, true)
@@ -18,14 +27,14 @@ func (m *Manager) mutationStatus(ctx context.Context) (Status, error) {
 	return m.reconcileAbsentLinux(ctx)
 }
 
-func (m *Manager) reconcileAbsentLinux(ctx context.Context) (Status, error) {
-	unknown := Status{Name: m.name, State: StateUnknown}
+func (m *Manager) reconcileAbsentLinux(ctx context.Context) (managerstate.Status, error) {
+	unknown := managerstate.Status{Name: m.name, State: managerstate.StateUnknown}
 	properties, err := m.linuxProperties(ctx)
 	if err != nil {
 		return unknown, err
 	}
-	if !m.linuxReloadHint(properties) {
-		return m.linuxObservedStatus(properties, false)
+	if !systemd.ReloadHint(properties, m.unitPath()) {
+		return systemd.Observe(properties, false, m.name, m.unitPath())
 	}
 	// The cache hint permits only a global refresh, never a targeted control
 	// or adoption of the vanished definition. There is no retry loop.
@@ -40,17 +49,10 @@ func (m *Manager) reconcileAbsentLinux(ctx context.Context) (Status, error) {
 	// separate writer, and fresh cache data never grants file ownership.
 	present, err := m.readUnit()
 	if err != nil {
-		return Status{Name: m.name, Installed: present, State: StateUnknown}, err
+		return managerstate.Status{Name: m.name, Installed: present, State: managerstate.StateUnknown}, err
 	}
 	if present {
-		return Status{Name: m.name, Installed: true, State: StateUnknown}, ErrServiceChanged
+		return managerstate.Status{Name: m.name, Installed: true, State: managerstate.StateUnknown}, servicefault.ErrServiceChanged
 	}
-	return m.linuxObservedStatus(properties, false)
-}
-
-func (m *Manager) linuxReloadHint(properties map[string]string) bool {
-	return properties["LoadState"] == "loaded" && properties["FragmentPath"] == m.unitPath() &&
-		properties["DropInPaths"] == "" && linuxInactive(properties) &&
-		properties["MainPID"] == "0" && properties["ControlPID"] == "0" &&
-		properties["NeedDaemonReload"] == "yes" && validateLinuxSafety(properties) == nil
+	return systemd.Observe(properties, false, m.name, m.unitPath())
 }

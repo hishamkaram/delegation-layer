@@ -5,7 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract/internal/testsupport/contractfixture"
+
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/task/reviewtarget"
 )
 
 func TestInitialScheduleIsEnabledAtCreationAndOwnsItsDefinition(t *testing.T) {
@@ -24,8 +28,8 @@ func TestInitialScheduleIsEnabledAtCreationAndOwnsItsDefinition(t *testing.T) {
 	}
 	clone := schedule.Definition.Clone()
 	clone.Brief[0] = 'Y'
-	clone.Request.Config.ReviewTarget.Kind = task.ReviewTargetCommit
-	if schedule.Definition.Brief[0] != 's' || schedule.Definition.Request.Config.ReviewTarget.Kind != task.ReviewTargetBase {
+	clone.Request.Config.ReviewTarget.Kind = reviewtarget.ReviewTargetCommit
+	if schedule.Definition.Brief[0] != 's' || schedule.Definition.Request.Config.ReviewTarget.Kind != reviewtarget.ReviewTargetBase {
 		t.Fatal("clone mutation reached the original definition")
 	}
 	invalid := testDefinition()
@@ -53,7 +57,7 @@ func TestValidateScheduleRequiresKnownStateAndCursorAfterCreation(t *testing.T) 
 			t.Errorf("%s accepted", name)
 		}
 	}
-	if err := ValidateState("archived"); !errors.Is(err, task.ErrInvalidEnum) {
+	if err := ValidateState("archived"); !errors.Is(err, taskfault.ErrInvalidEnum) {
 		t.Fatalf("unknown state err=%v, want ErrInvalidEnum", err)
 	}
 }
@@ -64,13 +68,13 @@ func TestValidateSummaryVerifiesDefinitionDigestWithoutBrief(t *testing.T) {
 	if err != nil {
 		t.Fatalf("digest: %v", err)
 	}
-	summary := ScheduleSummary{Header: definition.DefinitionHeader, Digests: digests, BriefLength: int64(len(definition.Brief)), State: StatePaused, Cursor: at(3_000)}
+	summary := ScheduleSummary{Header: definition.DefinitionHeader, Digests: digests, BriefLength: int64(len(definition.Brief)), State: StatePaused, Cursor: contractfixture.At(3_000)}
 	if err := ValidateSummary(summary); err != nil {
 		t.Fatalf("valid summary rejected: %v", err)
 	}
 	faults := map[string]func(*ScheduleSummary){
 		"header changed":       func(s *ScheduleSummary) { s.Header.Cron = "0 0 * * *" },
-		"brief digest changed": func(s *ScheduleSummary) { s.Digests.BriefSHA256 = digestOf('a') },
+		"brief digest changed": func(s *ScheduleSummary) { s.Digests.BriefSHA256 = contractfixture.DigestOf('a') },
 	}
 	for name, mutate := range faults {
 		changed := summary

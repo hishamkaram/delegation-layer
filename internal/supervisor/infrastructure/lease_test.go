@@ -9,21 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/instanceprobe"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/leasefixture"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"golang.org/x/sys/unix"
 )
-
-func leasePath(t *testing.T) string {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return filepath.Join(dir, "instance.lock")
-}
 
 func acquire(t *testing.T, path string) *Lease {
 	t.Helper()
@@ -56,7 +46,7 @@ func assertAvailable(t *testing.T, path string, want bool) {
 }
 
 func TestLeaseInheritedReferenceRetainsExclusion(t *testing.T) {
-	path := leasePath(t)
+	path := leasefixture.Path(t)
 	parent := acquire(t, path)
 	assertAvailable(t, path, false)
 	var duplicate *os.File
@@ -107,7 +97,7 @@ func TestLeaseInheritedReferenceRetainsExclusion(t *testing.T) {
 }
 
 func TestLeaseRejectsChangedPath(t *testing.T) {
-	path := leasePath(t)
+	path := leasefixture.Path(t)
 	lease := acquire(t, path)
 	if err := os.Rename(path, path+".old"); err != nil {
 		t.Fatal(err)
@@ -123,7 +113,7 @@ func TestLeaseRejectsChangedPath(t *testing.T) {
 func TestAdoptRejectsInvalidDescriptors(t *testing.T) {
 	for _, kind := range []string{"wrong-inode", "public-mode", "directory", "read-only"} {
 		t.Run(kind, func(t *testing.T) {
-			path := leasePath(t)
+			path := leasefixture.Path(t)
 			held := acquire(t, path)
 			file := invalidLeaseDescriptor(t, path, kind)
 			if adopted, err := AdoptInheritedLease(file, path); err == nil {
@@ -143,7 +133,7 @@ func TestAdoptRejectsInvalidDescriptors(t *testing.T) {
 }
 
 func TestCloseSerializesWithBorrower(t *testing.T) {
-	base, err := os.MkdirTemp("/tmp", "lease-borrow-")
+	base, err := os.MkdirTemp("", "lease-borrow-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +238,7 @@ func leaseTestCallJoined(done <-chan struct{}) bool {
 }
 
 func TestLeaseRequiresExistingPrivateParentAndContext(t *testing.T) {
-	path := filepath.Join(filepath.Dir(leasePath(t)), "missing", "instance.lock")
+	path := filepath.Join(filepath.Dir(leasefixture.Path(t)), "missing", "instance.lock")
 	if _, _, err := TryAcquireLease(t.Context(), path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing parent: %v", err)
 	}
@@ -257,13 +247,13 @@ func TestLeaseRequiresExistingPrivateParentAndContext(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, err := TryAcquireLease(ctx, leasePath(t)); !errors.Is(err, context.Canceled) {
+	if _, _, err := TryAcquireLease(ctx, leasefixture.Path(t)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled: %v", err)
 	}
 }
 
 func TestAdoptionDoesNotAcquireFreeFlock(t *testing.T) {
-	path := leasePath(t)
+	path := leasefixture.Path(t)
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -283,7 +273,7 @@ func TestAdoptionDoesNotAcquireFreeFlock(t *testing.T) {
 }
 
 func TestLeaseDescriptorFreeBorrowHonorsClosure(t *testing.T) {
-	lease := acquire(t, leasePath(t))
+	lease := acquire(t, leasefixture.Path(t))
 	called := false
 	if err := lease.WithHeld(t.Context(), func() error {
 		called = true
@@ -336,4 +326,50 @@ func invalidLeaseDescriptor(t *testing.T, path, kind string) *os.File {
 		t.Fatal(err)
 	}
 	return file
+}
+
+func TestOwnerStopLeaseProbeHoldsExactExistingInodeThroughObservation(t *testing.T) {
+	path := leasefixture.Path(t)
+	lease := acquire(t, path)
+	called := false
+	err := instanceprobe.Observe(t.Context(), path, func() error { called = true; return nil })
+	if err != nil || called {
+		t.Fatalf("held lease invoked observation: observed=%t error=%v", called, err)
+	}
+	if err = lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	observedErr := errors.New("read-only observation failed")
+	err = instanceprobe.Observe(t.Context(), path, func() error {
+		called = true
+		contender, acquired, cause := TryAcquireLease(t.Context(), path)
+		if contender != nil {
+			cause = errors.Join(cause, contender.Close())
+		}
+		if acquired || cause != nil {
+			t.Errorf("probe did not retain exclusion: acquired=%t error=%v", acquired, cause)
+		}
+		return observedErr
+	})
+	if !called || !errors.Is(err, observedErr) {
+		t.Fatalf("probe lost observation failure: observed=%t error=%v", called, err)
+	}
+	assertAvailable(t, path, true)
+}
+
+func TestOwnerStopLeaseProbeRejectsReplacementDuringObservation(t *testing.T) {
+	path := leasefixture.Path(t)
+	lease := acquire(t, path)
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err := instanceprobe.Observe(t.Context(), path, func() error {
+		if renameErr := os.Rename(path, filepath.Join(filepath.Dir(path), "retained.lock")); renameErr != nil {
+			return renameErr
+		}
+		return os.WriteFile(path, nil, 0o600)
+	})
+	if !errors.Is(err, task.ErrEvidenceFault) {
+		t.Fatalf("changed lease path accepted: %v", err)
+	}
 }

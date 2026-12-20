@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
 )
 
 type cleanupAsProjectionError struct{ owner error }
@@ -16,15 +18,15 @@ func (e cleanupAsProjectionError) As(target any) bool { return errors.As(e.owner
 
 func TestCleanupRetainsStorePreservesCustomAsOwnerProjection(t *testing.T) {
 	fixture, acquire, held := partialLifetimeSubject(t, "control")
-	must(t, held.Release())
+	testassert.Must(t, held.Release())
 	lease, err := acquire(t.Context(), true)
-	must(t, err)
+	testassert.Must(t, err)
 	fault := &partialOwnerFault{maintenance: true, cause: task.ErrLockBusy}
-	fixture.store.SetFaultInjector(fault)
+	fixture.Primary().SetFaultInjector(fault)
 	t.Cleanup(func() {
 		fault.maintenance = false
 		if closeErr := lease.Release(); closeErr != nil {
-			fixture.failed = true
+			fixture.Retain()
 			t.Error(closeErr)
 		}
 	})
@@ -32,17 +34,17 @@ func TestCleanupRetainsStorePreservesCustomAsOwnerProjection(t *testing.T) {
 	if cause == nil || !lease.CleanupPending() {
 		t.Fatal("fixture did not retain native cleanup")
 	}
-	other := fixture.other(t)
+	other := fixture.Other(t, fixture.Primary().Root, OpenStore)
 	projected := errors.Join(errors.New("earlier independent fault"), cleanupAsProjectionError{owner: cause})
 	if !CleanupHasRetainedStore(projected) || !CleanupFault(projected) {
 		t.Fatal("active lifetime cleanup disappeared from dependency classification")
 	}
-	if !CleanupRetainsStore(projected, fixture.store) || CleanupRetainsStore(projected, other) || CleanupRetainsStore(projected, nil) {
+	if !CleanupRetainsStore(projected, fixture.Primary()) || CleanupRetainsStore(projected, other) || CleanupRetainsStore(projected, nil) {
 		t.Fatal("custom As lost owner projection or replaced actual Store identity")
 	}
 	fault.maintenance = false
-	must(t, lease.Release())
-	if CleanupRetainsStore(projected, fixture.store) || CleanupHasRetainedStore(projected) {
+	testassert.Must(t, lease.Release())
+	if CleanupRetainsStore(projected, fixture.Primary()) || CleanupHasRetainedStore(projected) {
 		t.Fatal("custom As retained a settled historical owner")
 	}
 	if !CleanupFault(projected) {
@@ -60,18 +62,18 @@ func (e *retainedStoreError) Unwrap() error         { return e.cause }
 func (e *retainedStoreError) RetainedStore() *Store { return e.store }
 
 func TestCleanupRetainedStoreTraversesVirtualViewsAndSettledSiblings(t *testing.T) {
-	fixture := newStoreOwnerFixture(t)
-	other := fixture.other(t)
-	child := &retainedStoreError{store: fixture.store, cause: errors.New("active routed child")}
+	fixture := storefixture.NewOwner(t, InitStore)
+	other := fixture.Other(t, fixture.Primary().Root, OpenStore)
+	child := &retainedStoreError{store: fixture.Primary(), cause: errors.New("active routed child")}
 	settled := &retainedStoreError{cause: errors.New("settled sibling")}
 	cause := errors.Join(errors.New("ordinary fault"), settled, cleanupAsProjectionError{owner: child})
-	if !CleanupHasRetainedStore(cause) || !CleanupRetainsStore(cause, fixture.store) || CleanupRetainsStore(cause, other) {
+	if !CleanupHasRetainedStore(cause) || !CleanupRetainsStore(cause, fixture.Primary()) || CleanupRetainsStore(cause, other) {
 		t.Fatal("virtual cleanup custody lost child or exact Store identity")
 	}
 	// Another Store for the same root still retains the ancestor dependency,
 	// without retaining the original Store handle.
 	child.store = other
-	if !CleanupHasRetainedStore(cause) || CleanupRetainsStore(cause, fixture.store) || !CleanupRetainsStore(cause, other) {
+	if !CleanupHasRetainedStore(cause) || CleanupRetainsStore(cause, fixture.Primary()) || !CleanupRetainsStore(cause, other) {
 		t.Fatal("dependent cleanup was confused with exact Store custody")
 	}
 	child.store = nil

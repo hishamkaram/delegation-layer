@@ -6,15 +6,17 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	"github.com/hishamkaram/delegation-layer/internal/task/reviewtarget"
+	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 )
 
 const selectionTestCatalogID = "0123456789abcdef0123456789abcdef"
 
-func selectionIntentFixture(provider, model, effort string) task.TeamIntent {
-	return task.TeamIntent{Provider: provider, Config: task.TaskConfig{
+func selectionIntentFixture(provider, model, effort string) taskteam.TeamIntent {
+	return taskteam.TeamIntent{Provider: provider, Config: taskrequest.TaskConfig{
 		Model: model, Effort: effort, Permission: "workspace-write", Budget: "120s", NativeTimeout: "30s", Interactive: true,
-		ReviewTarget: &task.ReviewTarget{Kind: task.ReviewTargetBase, Value: "main"},
+		ReviewTarget: &reviewtarget.ReviewTarget{Kind: reviewtarget.ReviewTargetBase, Value: "main"},
 	}}
 }
 
@@ -59,19 +61,19 @@ func TestMergeExecutionProviderPrecedence(t *testing.T) {
 
 func TestMergeExecutionDoesNotSupplyTaskAuthority(t *testing.T) {
 	defaults := &ExecutionDefaults{Provider: "future-agent:exec", Model: "exact-model", Effort: "experimental"}
-	got, err := MergeExecution(defaults, task.TeamIntent{})
+	got, err := MergeExecution(defaults, taskteam.TeamIntent{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Execution{Provider: "future-agent:exec", Config: task.TaskConfig{Model: "exact-model", Effort: "experimental"}}
+	want := Execution{Provider: "future-agent:exec", Config: taskrequest.TaskConfig{Model: "exact-model", Effort: "experimental"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("merge supplied unrequested options: %+v, want %+v", got, want)
 	}
 }
 
 func TestMergeExecutionUnboundMemberNeedsDestination(t *testing.T) {
-	for _, requested := range []task.TeamIntent{
-		{}, {Config: task.TaskConfig{Model: "exact-model"}}, {Config: task.TaskConfig{Effort: "experimental"}},
+	for _, requested := range []taskteam.TeamIntent{
+		{}, {Config: taskrequest.TaskConfig{Model: "exact-model"}}, {Config: taskrequest.TaskConfig{Effort: "experimental"}},
 	} {
 		if got, err := MergeExecution(nil, requested); err == nil || !reflect.DeepEqual(got, Execution{}) {
 			t.Errorf("unbound member without destination = %+v, %v; want no execution and an error", got, err)
@@ -98,12 +100,12 @@ func TestMergeExecutionRejectsAutoConflicts(t *testing.T) {
 	cases := []struct {
 		name      string
 		defaults  *ExecutionDefaults
-		requested task.TeamIntent
+		requested taskteam.TeamIntent
 	}{
-		{"explicit provider", nil, task.TeamIntent{Auto: true, Provider: "codex:exec"}},
-		{"member provider", &ExecutionDefaults{Provider: "codex:exec"}, task.TeamIntent{Auto: true}},
-		{"same explicit and member provider", &ExecutionDefaults{Provider: "codex:exec"}, task.TeamIntent{Auto: true, Provider: "codex:exec"}},
-		{"changed explicit provider", &ExecutionDefaults{Provider: "codex:exec"}, task.TeamIntent{Auto: true, Provider: "opencode:run"}},
+		{"explicit provider", nil, taskteam.TeamIntent{Auto: true, Provider: "codex:exec"}},
+		{"member provider", &ExecutionDefaults{Provider: "codex:exec"}, taskteam.TeamIntent{Auto: true}},
+		{"same explicit and member provider", &ExecutionDefaults{Provider: "codex:exec"}, taskteam.TeamIntent{Auto: true, Provider: "codex:exec"}},
+		{"changed explicit provider", &ExecutionDefaults{Provider: "codex:exec"}, taskteam.TeamIntent{Auto: true, Provider: "opencode:run"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -115,7 +117,7 @@ func TestMergeExecutionRejectsAutoConflicts(t *testing.T) {
 }
 
 func TestMergeExecutionRejectsInvalidCallerOptions(t *testing.T) {
-	for _, config := range []task.TaskConfig{
+	for _, config := range []taskrequest.TaskConfig{
 		{Model: " padded"},
 		{Effort: "high "},
 		{Model: "mo\x00del"},
@@ -123,9 +125,9 @@ func TestMergeExecutionRejectsInvalidCallerOptions(t *testing.T) {
 		{Permission: "admin"},
 		{Budget: "0s"},
 		{Budget: "1m", NativeTimeout: "2m"},
-		{ReviewTarget: &task.ReviewTarget{Kind: "unknown"}},
+		{ReviewTarget: &reviewtarget.ReviewTarget{Kind: "unknown"}},
 	} {
-		requested := task.TeamIntent{Provider: "codex:exec", Config: config}
+		requested := taskteam.TeamIntent{Provider: "codex:exec", Config: config}
 		if got, err := MergeExecution(nil, requested); err == nil || !reflect.DeepEqual(got, Execution{}) {
 			t.Errorf("invalid caller options = %+v, %v; want no execution and an error", got, err)
 		}
@@ -138,22 +140,22 @@ func resolvedMemberFixture(projectPath string) ResolvedMember {
 	return ResolvedMember{
 		CatalogID: selectionTestCatalogID,
 		Record: Record{
-			Reference: task.TeamReference{Scope: "project", TeamID: "review-team", Project: &task.TeamProject{Kind: "git", Path: projectPath}},
+			Reference: taskteam.TeamReference{Scope: "project", TeamID: "review-team", Project: &taskteam.TeamProject{Kind: "git", Path: projectPath}},
 			Revision:  7, Definition: definition,
 		},
 		Member: definition.Members[0],
 	}
 }
 
-func selectionContextFixture(projectPath string) *task.TeamContext {
-	return &task.TeamContext{
+func selectionContextFixture(projectPath string) *taskteam.TeamContext {
+	return &taskteam.TeamContext{
 		SchemaVersion: 1,
-		Target: task.TeamTarget{
-			Team:     task.TeamReference{Scope: "project", TeamID: "review-team", Project: &task.TeamProject{Kind: "git", Path: projectPath}},
+		Target: taskteam.TeamTarget{
+			Team:     taskteam.TeamReference{Scope: "project", TeamID: "review-team", Project: &taskteam.TeamProject{Kind: "git", Path: projectPath}},
 			MemberID: "primary", CatalogID: selectionTestCatalogID,
 		},
 		TeamRevision: 7, TeamName: "Review team", TeamPurpose: "Review changes — carefully.", MemberName: "Primary",
-		Roles: []task.TeamRoleContext{
+		Roles: []taskteam.TeamRoleContext{
 			{ID: "author", Name: "Author", Responsibility: "Explain the change."},
 			{ID: "reviewer", Name: "Reviewer", Responsibility: "Check correctness."},
 		},
@@ -229,8 +231,8 @@ func TestSelectionContextRejectsInvalidSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			resolved := resolvedMemberFixture(path)
 			tc.mutate(&resolved)
-			got, err := SelectionContext(resolved, task.TeamIntent{})
-			if got != nil || !errors.Is(err, task.ErrInvalidTeamSelection) {
+			got, err := SelectionContext(resolved, taskteam.TeamIntent{})
+			if got != nil || !errors.Is(err, taskteam.ErrInvalidTeamSelection) {
 				t.Fatalf("SelectionContext = %+v, %v; want no context and invalid selection", got, err)
 			}
 		})

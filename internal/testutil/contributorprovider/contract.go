@@ -4,7 +4,9 @@
 package contributorprovider
 
 import (
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	"github.com/hishamkaram/delegation-layer/internal/task/launchfiles"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/contributorprovider/protocol"
 )
 
@@ -41,7 +43,7 @@ const MaxEnvelopeBytes = protocol.MaxEnvelopeBytes
 const MaxBriefBytes = protocol.MaxBriefBytes
 
 // OutputWriterContract is the shared core's completion contract for the optional answer artifact.
-const OutputWriterContract = task.OutputWriterProcessExitEOF
+const OutputWriterContract = launchfiles.OutputWriterProcessExitEOF
 
 // contractV1 is immutable interpretation policy. Any semantic change needs a
 // new protocol/predicate revision while this implementation remains available
@@ -52,11 +54,11 @@ const contractV1 = `{"adapter":"synthetic:contributor-proof","mode":"read-only",
 func Contract() string { return contractV1 }
 
 // ContractDigest returns the lowercase SHA-256 digest bound into Reference.
-func ContractDigest() string { return task.ComputeSHA256([]byte(contractV1)) }
+func ContractDigest() string { return taskdigest.ComputeSHA256([]byte(contractV1)) }
 
 // Reference returns the exact predicate reference for the synthetic envelope.
-func Reference() task.PredicateRef {
-	return task.PredicateRef{Adapter: Provider, Mode: Mode, Version: Version, SHA256: ContractDigest()}
+func Reference() predicateref.PredicateRef {
+	return predicateref.PredicateRef{Adapter: Provider, Mode: Mode, Version: Version, SHA256: ContractDigest()}
 }
 
 // Brief is the finite JSON request sent to the fixture over stdin. Answer and

@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
-	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/residency"
+	infraclient "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/client"
 )
 
 func (c Client) requireRemoteResident(ctx context.Context, root string) (resultErr error) {
@@ -14,7 +14,7 @@ func (c Client) requireRemoteResident(ctx context.Context, root string) (resultE
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, reader.Close()) }()
-	process, err := infrastructure.ObserveOwnerProcess(ctx, reader)
+	process, err := infraclient.ObserveOwnerProcess(ctx, reader)
 	if err != nil {
 		return errors.New("remote supervisor is not ready; run supervisor ensure-owner in a prepared persistent user context")
 	}
@@ -22,5 +22,5 @@ func (c Client) requireRemoteResident(ctx context.Context, root string) (resultE
 	if err != nil {
 		return err
 	}
-	return lifetime.RequirePersistentProcess(ref)
+	return residency.RequirePersistentProcess(ref)
 }

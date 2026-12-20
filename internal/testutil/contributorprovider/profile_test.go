@@ -11,14 +11,21 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	"github.com/hishamkaram/delegation-layer/internal/task/launchfiles"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/contributorprovider/protocol"
 )
 
 func TestDescriptionExposesFixtureCapabilitiesWithoutLiveProbes(t *testing.T) {
 	description := Description()
-	if description.ID != Provider || !description.Discoverable || !slices.Equal(description.SupportedOptions, []string{commonprovider.OptionContinuation}) {
+	if description.ID != Provider || !description.Discoverable || !slices.Equal(description.SupportedOptions, []string{providercontract.OptionContinuation}) {
 		t.Fatalf("unexpected description: %+v", description)
 	}
 	if !slices.Equal(description.SupportedModes, []string{Mode}) {
@@ -49,7 +56,7 @@ func TestPrepareBuildsExactPlanAndPolicy(t *testing.T) {
 	}
 }
 
-func assertPreparedPlan(t *testing.T, profile commonprovider.PreparedProfile, workspace string) {
+func assertPreparedPlan(t *testing.T, profile providerprofile.PreparedProfile, workspace string) {
 	t.Helper()
 	wantArguments := []string{"--runtime-config", "", "--tools-config", "", "--output", "", "--task-id", testTaskID, "--session-id", "session-" + testTaskID}
 	if !slices.Equal(profile.Plan.Arguments, wantArguments) {
@@ -61,25 +68,25 @@ func assertPreparedPlan(t *testing.T, profile commonprovider.PreparedProfile, wo
 	if !profile.Plan.Predicate.Equal(Reference()) || profile.Plan.OutputWriterContract != OutputWriterContract {
 		t.Fatalf("unexpected plan contract: %+v", profile.Plan)
 	}
-	if len(profile.Plan.OutputArtifacts) != 1 || profile.Plan.OutputArtifacts[0] != (task.OutputArtifact{Name: OutputName, ArgumentIndex: 5}) {
+	if len(profile.Plan.OutputArtifacts) != 1 || profile.Plan.OutputArtifacts[0] != (launchfiles.OutputArtifact{Name: OutputName, ArgumentIndex: 5}) {
 		t.Fatalf("unexpected output declarations: %+v", profile.Plan.OutputArtifacts)
 	}
 }
 
-func assertPreparedInputs(t *testing.T, profile commonprovider.PreparedProfile, runtimeDir string) {
+func assertPreparedInputs(t *testing.T, profile providerprofile.PreparedProfile, runtimeDir string) {
 	t.Helper()
 	if len(profile.Plan.InputFiles) != 2 || profile.Plan.InputFiles[0].Name != RuntimeInputName || profile.Plan.InputFiles[0].ArgumentIndex != 1 || profile.Plan.InputFiles[1].Name != ToolsInputName || profile.Plan.InputFiles[1].ArgumentIndex != 3 {
 		t.Fatalf("unexpected input declarations: %+v", profile.Plan.InputFiles)
 	}
 	var runtimeConfig protocol.RuntimeConfig
-	if err := task.DecodeStrict([]byte(profile.Plan.InputFiles[0].Content), &runtimeConfig); err != nil {
+	if err := controlrecord.DecodeStrict([]byte(profile.Plan.InputFiles[0].Content), &runtimeConfig); err != nil {
 		t.Fatal(err)
 	}
 	if runtimeConfig.SchemaVersion != protocol.SchemaVersion || runtimeConfig.RuntimeDir != runtimeDir {
 		t.Fatalf("runtime input = %+v", runtimeConfig)
 	}
 	var toolsConfig protocol.ToolsConfig
-	if err := task.DecodeStrict([]byte(profile.Plan.InputFiles[1].Content), &toolsConfig); err != nil {
+	if err := controlrecord.DecodeStrict([]byte(profile.Plan.InputFiles[1].Content), &toolsConfig); err != nil {
 		t.Fatal(err)
 	}
 	if toolsConfig.SchemaVersion != protocol.SchemaVersion || toolsConfig.WorkspaceWrite || len(toolsConfig.AllowedTools) != 0 {
@@ -87,18 +94,18 @@ func assertPreparedInputs(t *testing.T, profile commonprovider.PreparedProfile, 
 	}
 }
 
-func assertPreparedPolicy(t *testing.T, profile commonprovider.PreparedProfile, workspace, runtimeDir string) {
+func assertPreparedPolicy(t *testing.T, profile providerprofile.PreparedProfile, workspace, runtimeDir string) {
 	t.Helper()
 	if profile.Effective.Policy == nil || profile.Effective.Policy.ProfileRevision == "" || profile.Effective.Policy.RuntimeSHA256 == "" || profile.Effective.Policy.Workspace != workspace || !slices.Equal(profile.Effective.Policy.WritableRoots, []string{runtimeDir}) {
 		t.Fatalf("unexpected effective policy: %+v", profile.Effective)
 	}
 	withoutDigest := profile.Effective
 	withoutDigest.Digest = ""
-	encoded, err := task.MarshalCanonical(withoutDigest)
+	encoded, err := controlrecord.MarshalCanonical(withoutDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if profile.Effective.Digest != task.ComputeSHA256(encoded) {
+	if profile.Effective.Digest != taskdigest.ComputeSHA256(encoded) {
 		t.Fatal("effective digest was not computed from canonical empty-digest policy")
 	}
 }
@@ -106,7 +113,7 @@ func assertPreparedPolicy(t *testing.T, profile commonprovider.PreparedProfile, 
 func TestPrepareContinuationUsesExactPriorSession(t *testing.T) {
 	workspace, runtimeDir := separateDirectories(t)
 	request := testRequest(workspace)
-	request.PriorSession = &task.PriorSession{Provider: Provider, ConversationID: "session-cccccccccccccccccccccccccccccccc", PredecessorTaskID: "dddddddddddddddddddddddddddddddd"}
+	request.PriorSession = &taskspec.PriorSession{Provider: Provider, ConversationID: "session-cccccccccccccccccccccccccccccccc", PredecessorTaskID: "dddddddddddddddddddddddddddddddd"}
 	profile := prepareTestProfile(t, request, runtimeDir)
 	want := []string{"--runtime-config", "", "--tools-config", "", "--output", "", "--task-id", testTaskID, "--session-id", request.PriorSession.ConversationID, "--resume"}
 	if !slices.Equal(profile.Plan.Arguments, want) {
@@ -190,7 +197,13 @@ func TestPrepareRejectsNonPrivateRuntimeDirectories(t *testing.T) {
 		setup func(string) error
 	}{
 		{name: "runtime mode", setup: func(path string) error { return os.Chmod(path, 0o755) }},
-		{name: "child mode", setup: func(path string) error { return os.Mkdir(filepath.Join(path, "sessions"), 0o755) }},
+		{name: "child mode", setup: func(path string) error {
+			child := filepath.Join(path, "sessions")
+			if err := os.Mkdir(child, 0o700); err != nil {
+				return err
+			}
+			return os.Chmod(child, 0o755)
+		}},
 		{name: "child file", setup: func(path string) error { return os.WriteFile(filepath.Join(path, "launches"), nil, 0o600) }},
 		{name: "child symlink", setup: func(path string) error { return os.Symlink(path, filepath.Join(path, "completions")) }},
 	}
@@ -312,11 +325,11 @@ func separateDirectories(t *testing.T) (string, string) {
 	return canonicalWorkspace, canonicalRuntime
 }
 
-func testRequest(workspace string) task.TaskRecord {
-	return task.TaskRecord{SchemaVersion: task.SchemaVersion, RootID: testRootID, TaskID: testTaskID, Provider: Provider, Mode: Mode, CanonicalCwd: workspace, RequestedConfig: task.TaskConfig{Permission: Mode, Budget: "1m0s"}, BudgetNanos: int64(time.Minute), BriefSHA256: strings.Repeat("a", 64), BriefLength: 1}
+func testRequest(workspace string) taskspec.TaskRecord {
+	return taskspec.TaskRecord{SchemaVersion: task.SchemaVersion, RootID: testRootID, TaskID: testTaskID, Provider: Provider, Mode: Mode, CanonicalCwd: workspace, RequestedConfig: taskrequest.TaskConfig{Permission: Mode, Budget: "1m0s"}, BudgetNanos: int64(time.Minute), BriefSHA256: strings.Repeat("a", 64), BriefLength: 1}
 }
 
-func prepareTestProfile(t *testing.T, request task.TaskRecord, runtimeDir string) commonprovider.PreparedProfile {
+func prepareTestProfile(t *testing.T, request taskspec.TaskRecord, runtimeDir string) providerprofile.PreparedProfile {
 	t.Helper()
 	profile, err := prepareWithDependencies(request, prepareDependencies{Identity: testRuntimeIdentity(), RuntimeDir: runtimeDir})
 	if err != nil {
@@ -326,5 +339,5 @@ func prepareTestProfile(t *testing.T, request task.TaskRecord, runtimeDir string
 }
 
 func testRuntimeIdentity() runtimeIdentity {
-	return runtimeIdentity{Executable: "/test/bin/provider", Version: Version, SHA256: task.ComputeSHA256([]byte("test provider"))}
+	return runtimeIdentity{Executable: "/test/bin/provider", Version: Version, SHA256: taskdigest.ComputeSHA256([]byte("test provider"))}
 }

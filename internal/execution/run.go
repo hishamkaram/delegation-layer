@@ -6,12 +6,23 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/config/policy"
+	"github.com/hishamkaram/delegation-layer/internal/execution/commandenv"
+	"github.com/hishamkaram/delegation-layer/internal/execution/internal/budgetctx"
+	"github.com/hishamkaram/delegation-layer/internal/execution/internal/capture"
+	"github.com/hishamkaram/delegation-layer/internal/execution/launchcheck"
+	"github.com/hishamkaram/delegation-layer/internal/execution/outcome"
+	"github.com/hishamkaram/delegation-layer/internal/execution/processresult"
+	"github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskconnector "github.com/hishamkaram/delegation-layer/internal/task/connector"
+	"github.com/hishamkaram/delegation-layer/internal/task/launchstamp"
+	taskoutcome "github.com/hishamkaram/delegation-layer/internal/task/outcome"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
@@ -23,8 +34,9 @@ type invocation struct {
 	// control errors returned afterward cannot revoke its Wait ownership.
 	commandStarted      bool
 	stdin               *os.File
-	stdout              *capture
-	stderr              *capture
+	stdout              *capture.Stream
+	stderr              *capture.Stream
+	activity            func()
 	launchFilesPrepared bool
 	launchDeclaration   []string
 	launchArguments     []string
@@ -37,7 +49,7 @@ type invocation struct {
 // Run consumes one real permit, owns all capture/Wait/deadline workers, and
 // finalizes under the same runner lease. The caller retains task/store handles
 // until Run returns. Setup errors preserve the start guard without a new Start.
-func Run(td *taskdir.TaskDir, permit *taskdir.StartPermit, plan Plan, opts Options) (result Result) {
+func Run(td *taskdir.TaskDir, permit *taskdir.StartPermit, plan Plan, opts Options) (result outcome.Result) {
 	inherited := opts.inheritedEnvironment()
 	if permit != nil {
 		defer func() { result.Error = errors.Join(result.Error, permit.Release()) }()
@@ -70,11 +82,12 @@ func Run(td *taskdir.TaskDir, permit *taskdir.StartPermit, plan Plan, opts Optio
 		}
 		opts.project = permit
 	}
-	if err = validateProtocolOptions(request.RequestedConfig.Interactive, opts); err != nil {
+	protocol, user, err := transport.Select(request.RequestedConfig.Interactive, opts.Protocol, opts.Interaction, opts.Identity)
+	if err != nil {
 		result.Error = errors.Join(err, i.discard())
 		return result
 	}
-	if protocol, user := opts.selectedProtocol(); protocol != nil {
+	if protocol != nil {
 		opts.Identity, err = i.prepareInteraction(protocol, user)
 		if err != nil {
 			result.Error = errors.Join(err, i.discard())
@@ -85,10 +98,10 @@ func Run(td *taskdir.TaskDir, permit *taskdir.StartPermit, plan Plan, opts Optio
 	return runPreparedInvocation(i, request, plan, opts, allowRuntimeRefresh)
 }
 
-func runPreparedInvocation(i *invocation, request *task.TaskRecord, plan Plan, opts Options, allowRuntimeRefresh bool) (result Result) {
+func runPreparedInvocation(i *invocation, request *taskspec.TaskRecord, plan Plan, opts Options, allowRuntimeRefresh bool) (result outcome.Result) {
 	launchPlan, startErr := prepareLaunchPlan(i, request, plan, opts, allowRuntimeRefresh)
-	go i.stdout.run(opts)
-	go i.stderr.run(opts)
+	go i.stdout.Run(opts.Identity, i.activity, opts.Hooks.Capture, opts.emit)
+	go i.stderr.Run(opts.Identity, i.activity, opts.Hooks.Capture, opts.emit)
 	if startErr == nil {
 		startErr = i.start(opts)
 	} else {
@@ -101,7 +114,7 @@ func runPreparedInvocation(i *invocation, request *task.TaskRecord, plan Plan, o
 // constructs the one unstarted provider command from the plan it returns.
 // Nothing is bound before preflight, so a provider update between admission
 // and launch is resolved by the preflight rather than by a stale binding.
-func prepareLaunchPlan(i *invocation, request *task.TaskRecord, plan Plan, opts Options, allowRuntimeRefresh bool) (Plan, error) {
+func prepareLaunchPlan(i *invocation, request *taskspec.TaskRecord, plan Plan, opts Options, allowRuntimeRefresh bool) (Plan, error) {
 	launchPlan := plan
 	_, startErr := i.prepareLaunchFiles(plan)
 	clock := opts.clock()
@@ -110,18 +123,18 @@ func prepareLaunchPlan(i *invocation, request *task.TaskRecord, plan Plan, opts 
 	if budgetErr != nil {
 		return launchPlan, errors.Join(startErr, budgetErr)
 	}
-	deadline, deadlineErr := executionDeadline(budget, i.started, opts.Deadline)
+	deadline, deadlineErr := budgetctx.Deadline(budget, i.started, opts.Deadline)
 	// Retain the admitted mode and arm its owner even when refusing a
 	// conflicting enclosing deadline; finalization still needs that owner.
 	startErr = errors.Join(startErr, deadlineErr)
 	i.budget = armBudgetUntil(clock, deadline, opts)
-	silence, silenceErr := task.ParseOutputSilenceTimeout(request.RequestedConfig.OutputSilenceTimeout)
+	silence, silenceErr := silencepolicy.ParseOutputSilenceTimeout(request.RequestedConfig.OutputSilenceTimeout)
 	if silenceErr != nil {
 		return launchPlan, errors.Join(startErr, silenceErr)
 	}
 	i.budget.configureOutputSilence(silence)
 	if silence > 0 {
-		i.stdout.activity, i.stderr.activity = i.budget.outputActivity, i.budget.outputActivity
+		i.activity = i.budget.outputActivity
 	}
 	opts.emit("start-entry")
 	if startErr != nil {
@@ -137,10 +150,10 @@ func prepareLaunchPlan(i *invocation, request *task.TaskRecord, plan Plan, opts 
 	if err := opts.validateProject(i.budget.workContext); err != nil {
 		return launchPlan, err
 	}
-	if err := validatePreflightPlan(plan, refreshedPlan); err != nil {
+	if err := launchcheck.Preflight(plan, refreshedPlan); err != nil {
 		return launchPlan, err
 	}
-	environment, err := prepareLaunchEnvironment(i.budget.workContext, i.launchEnvironment(refreshedPlan), opts.PrepareEnvironment)
+	environment, err := commandenv.Prepare(i.budget.workContext, commandenv.Select(refreshedPlan, i.inherited), opts.PrepareEnvironment)
 	if err != nil {
 		return launchPlan, err
 	}
@@ -152,28 +165,7 @@ func prepareLaunchPlan(i *invocation, request *task.TaskRecord, plan Plan, opts 
 	return refreshedPlan, nil
 }
 
-func executionDeadline(budget policy.ExecutionBudget, started, enclosing time.Time) (time.Time, error) {
-	if budget.Unlimited() {
-		if !enclosing.IsZero() {
-			return time.Time{}, task.ErrIdentityMismatch
-		}
-		return time.Time{}, nil
-	}
-	duration, finite := budget.Finite()
-	if !finite {
-		return time.Time{}, task.ErrIdentityMismatch
-	}
-	deadline := started.Add(duration)
-	if enclosing.IsZero() {
-		return deadline, nil
-	}
-	if enclosing.After(deadline) {
-		return deadline, task.ErrIdentityMismatch
-	}
-	return enclosing, nil
-}
-
-func finishInvocation(i *invocation, plan Plan, startErr error, opts Options) (result Result) {
+func finishInvocation(i *invocation, plan Plan, startErr error, opts Options) (result outcome.Result) {
 	parentErr := i.closeParents(startErr, opts)
 	if i.commandStarted {
 		result.ReceiptError = recordStart(i.td, i, plan, opts)
@@ -189,7 +181,7 @@ func finishInvocation(i *invocation, plan Plan, startErr error, opts Options) (r
 	if opts.Identity != nil {
 		result.ReceiptError = errors.Join(result.ReceiptError, opts.Identity.Complete())
 	}
-	result.Error = errors.Join(result.Error, i.stdout.closeObserver())
+	result.Error = errors.Join(result.Error, i.stdout.CloseObserver())
 	i.budget.complete(opts)
 	if opts.Lifetime != nil {
 		// A lifetime-backed budget stop must finish its termination handshake
@@ -219,10 +211,7 @@ func validatePlan(td *taskdir.TaskDir, permit *taskdir.StartPermit, p Plan, allo
 	if td == nil || permit == nil || permit.TaskID() != td.TaskID {
 		return task.ErrInvalidPermit
 	}
-	if !filepath.IsAbs(p.Executable) || !filepath.IsAbs(p.Directory) {
-		return errors.New("launch executable and cwd must be absolute")
-	}
-	if err := validatePlanRuntimeIdentity(p); err != nil {
+	if err := launchcheck.Runtime(p); err != nil {
 		return err
 	}
 	req, meta, err := td.PreparedRecords()
@@ -231,26 +220,16 @@ func validatePlan(td *taskdir.TaskDir, permit *taskdir.StartPermit, p Plan, allo
 	}
 	// The caller cannot bypass a pending admission by clearing its plan marker.
 	if p.RuntimePreflightSHA256 != meta.RuntimePreflightSHA256 {
-		return task.ErrIdentityMismatch
+		return taskfault.ErrIdentityMismatch
 	}
 	guard, err := permit.Record()
 	if err != nil {
 		return err
 	}
-	if err := validateStartPermitIdentity(guard, req, meta); err != nil {
+	if err := launchcheck.Permit(guard, req, meta); err != nil {
 		return err
 	}
-	return matchLaunchPlan(p, req, meta, allowRuntimeRefresh)
-}
-
-func matchLaunchPlan(p Plan, req *task.TaskRecord, meta *task.MetaRecord, allowRuntimeRefresh bool) error {
-	if !task.CompareInputFiles(p.InputFiles, meta.InputFiles) || !task.CompareOutputArtifacts(p.OutputArtifacts, meta.OutputArtifacts) || p.OutputWriterContract != meta.OutputWriterContract {
-		return task.ErrIdentityMismatch
-	}
-	if (!allowRuntimeRefresh && p.Executable != meta.ProviderExecutable) || p.Directory != req.CanonicalCwd || !p.Predicate.Equal(meta.Predicate) {
-		return task.ErrIdentityMismatch
-	}
-	return nil
+	return launchcheck.Match(p, req, meta, allowRuntimeRefresh)
 }
 
 func prepareInvocation(td *taskdir.TaskDir) (*invocation, error) {
@@ -258,19 +237,19 @@ func prepareInvocation(td *taskdir.TaskDir) (*invocation, error) {
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := newCapture(td, "stdout")
+	stdout, err := capture.New(td, "stdout")
 	if err != nil {
 		return nil, errors.Join(err, stdin.Close())
 	}
-	stderr, err := newCapture(td, "stderr")
+	stderr, err := capture.New(td, "stderr")
 	if err != nil {
-		return nil, errors.Join(err, stdin.Close(), stdout.discard())
+		return nil, errors.Join(err, stdin.Close(), stdout.Discard())
 	}
 	return &invocation{td: td, stdin: stdin, stdout: stdout, stderr: stderr, wait: make(chan error, 1)}, nil
 }
 
 func (i *invocation) discard() error {
-	return errors.Join(i.stdin.Close(), i.stdout.discard(), i.stderr.discard())
+	return errors.Join(i.stdin.Close(), i.stdout.Discard(), i.stderr.Discard())
 }
 
 // prepareCommand constructs the one unstarted provider command for the plan
@@ -282,13 +261,10 @@ func (i *invocation) prepareCommand(plan Plan, allowRuntimeRefresh bool, environ
 	if err != nil {
 		return err
 	}
-	if !filepath.IsAbs(plan.Executable) || !filepath.IsAbs(plan.Directory) {
-		return errors.New("launch executable and cwd must be absolute")
-	}
-	if err = validatePlanRuntimeIdentity(plan); err != nil {
+	if err = launchcheck.Runtime(plan); err != nil {
 		return err
 	}
-	if err = matchLaunchPlan(plan, request, meta, allowRuntimeRefresh); err != nil {
+	if err = launchcheck.Match(plan, request, meta, allowRuntimeRefresh); err != nil {
 		return err
 	}
 	arguments, err := i.launchArgumentsFor(plan)
@@ -297,21 +273,9 @@ func (i *invocation) prepareCommand(plan Plan, allowRuntimeRefresh bool, environ
 	}
 	cmd := exec.Command(plan.Executable, arguments...)
 	cmd.Dir, cmd.Env = plan.Directory, environment
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = i.stdin, i.stdout.writer, i.stderr.writer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = i.stdin, i.stdout.Writer(), i.stderr.Writer()
 	i.cmd = cmd
 	return nil
-}
-
-// launchEnvironment is the single environment of the child. An explicit plan environment wins, including
-// a non-nil empty one, and is never extended. A nil plan environment selects
-// the snapshot captured at Run entry plus the host's implicit working
-// directory entries, so the launch matches the historical implicit inheritance
-// of exec.Cmd. The result is never nil.
-func (i *invocation) launchEnvironment(plan Plan) []string {
-	if plan.Environment != nil {
-		return append([]string{}, plan.Environment...)
-	}
-	return InheritedCommandEnvironment(i.inherited, plan.Directory)
 }
 
 func (i *invocation) launchArgumentsFor(plan Plan) ([]string, error) {
@@ -321,43 +285,9 @@ func (i *invocation) launchArgumentsFor(plan Plan) ([]string, error) {
 		}
 	}
 	if !slices.Equal(plan.Arguments, i.launchDeclaration) {
-		return nil, task.ErrIdentityMismatch
+		return nil, taskfault.ErrIdentityMismatch
 	}
 	return append([]string(nil), i.launchArguments...), nil
-}
-
-func validatePlanRuntimeIdentity(plan Plan) error {
-	identity := plan.ProviderRuntime
-	if plan.RuntimePreflightSHA256 != "" && identity != (task.ProviderRuntimeIdentity{}) {
-		return task.ErrIdentityMismatch
-	}
-	if err := task.ValidateProviderRuntimeIdentity(identity); err != nil {
-		return task.ErrIdentityMismatch
-	}
-	if identity.Executable == "" {
-		return nil
-	}
-	if identity.Executable != plan.Executable || identity.SHA256 != plan.ExecutableSHA256 {
-		return task.ErrIdentityMismatch
-	}
-	return nil
-}
-
-func validatePlanRuntimeEvidence(plan Plan) error {
-	if err := task.ValidateProviderRuntimeEvidenceIdentity(plan.ProviderRuntime); err != nil {
-		return task.ErrIdentityMismatch
-	}
-	return validatePlanRuntimeIdentity(plan)
-}
-
-func validatePreflightPlan(admitted, refreshed Plan) error {
-	if refreshed.RuntimePreflightSHA256 != "" {
-		return fmt.Errorf("%w: required runtime preflight is still pending", task.ErrIdentityMismatch)
-	}
-	if admitted.RuntimePreflightSHA256 != "" && refreshed.ProviderRuntime.Executable == "" {
-		return fmt.Errorf("%w: runtime preflight did not return an observed provider identity", task.ErrIdentityMismatch)
-	}
-	return validatePlanRuntimeEvidence(refreshed)
 }
 
 func (i *invocation) prepareLaunchFiles(plan Plan) ([]string, error) {
@@ -383,7 +313,7 @@ func (i *invocation) start(opts Options) error {
 	start := nativeStart
 	if opts.project != nil {
 		start = func() error {
-			return opts.project.WithProjectDirectory(i.budget.workContext, func(directory *os.File, launch task.ProjectLaunchContext) error {
+			return opts.project.WithProjectDirectory(i.budget.workContext, func(directory *os.File, launch taskconnector.ProjectLaunchContext) error {
 				lifetime, supported := opts.Lifetime.(ProjectLifetime)
 				if !supported {
 					return task.ErrInvalidPermit
@@ -425,9 +355,9 @@ func recordStart(td *taskdir.TaskDir, i *invocation, plan Plan, opts Options) er
 func (i *invocation) closeParents(startErr error, opts Options) error {
 	var diagnosticErr error
 	if startErr != nil {
-		_, diagnosticErr = fmt.Fprintln(i.stderr.writer, startErr.Error())
+		_, diagnosticErr = fmt.Fprintln(i.stderr.Writer(), startErr.Error())
 	}
-	parentErr := errors.Join(i.stdin.Close(), i.stdout.writer.Close(), i.stderr.writer.Close())
+	parentErr := errors.Join(i.stdin.Close(), i.stdout.Writer().Close(), i.stderr.Writer().Close())
 	opts.emit("parent-fds-closed")
 	return errors.Join(diagnosticErr, parentErr)
 }
@@ -441,42 +371,25 @@ func (i *invocation) finishCaptures(opts Options) error {
 	if i.commandStarted && opts.Lifetime != nil {
 		lifetimeErr = opts.Lifetime.FinishCommand(context.Background(), i.cmd)
 	}
-	stdoutErr, stderrErr := <-i.stdout.done, <-i.stderr.done
-	return errors.Join(observedWaitError(waitErr), lifetimeErr, stdoutErr, stderrErr)
+	stdoutErr, stderrErr := i.stdout.Wait(), i.stderr.Wait()
+	return errors.Join(processresult.WaitError(waitErr), lifetimeErr, stdoutErr, stderrErr)
 }
 
-func observedWaitError(err error) error {
-	if err == nil {
-		return nil
-	}
-	// A joined infrastructure fault must not be hidden by an ExitError elsewhere
-	// in the error tree. exec.Cmd.Wait's ordinary nonzero exit is a single chain.
-	for current := err; current != nil; current = errors.Unwrap(current) {
-		if _, multiple := current.(interface{ Unwrap() []error }); multiple {
-			return err
-		}
-	}
-	var exited *exec.ExitError
-	if errors.As(err, &exited) && exited.ProcessState != nil {
-		return nil
-	}
-	return err
-}
-
-func sealAndPublish(td *taskdir.TaskDir, i *invocation, plan Plan, startErr error, opts Options) (*task.OutcomeRecord, error, error) {
-	invocationState, exitCode, diagnostic := task.InvocationStarted, 0, ""
+func sealAndPublish(td *taskdir.TaskDir, i *invocation, plan Plan, startErr error, opts Options) (*taskoutcome.OutcomeRecord, error, error) {
+	diagnostic := ""
 	if i.interaction != nil && opts.Identity != nil {
 		diagnostic = i.interaction.completionDiagnostic()
 	}
-	if startErr != nil {
-		invocationState, exitCode, diagnostic = task.InvocationStartFailed, 1, startErr.Error()
-	} else if i.cmd.ProcessState != nil {
-		exitCode = i.cmd.ProcessState.ExitCode()
-	} else {
-		return nil, nil, errors.New("successful Start has no observed process state")
+	var state *os.ProcessState
+	if startErr == nil {
+		state = i.cmd.ProcessState
+	}
+	invocationState, exitCode, diagnostic, dispositionErr := processresult.Disposition(state, startErr, diagnostic)
+	if dispositionErr != nil {
+		return nil, nil, dispositionErr
 	}
 	i.budget.mu.Lock()
-	if i.budget.expired && i.budget.cause == task.StopCauseOutputSilence {
+	if i.budget.expired && i.budget.cause == silencepolicy.StopCauseOutputSilence {
 		diagnostic = "provider output silence timeout"
 	}
 	i.budget.mu.Unlock()
@@ -488,7 +401,7 @@ func sealAndPublish(td *taskdir.TaskDir, i *invocation, plan Plan, startErr erro
 		// A failed preflight, command construction, or Start has no confirmed
 		// provider launch.
 		// Do not carry an untrusted historical identity into terminal evidence.
-		identity = task.ProviderRuntimeIdentity{}
+		identity = launchstamp.ProviderRuntimeIdentity{}
 	}
 	if _, err := td.SealWithIdentity(invocationState, exitCode, diagnostic, plan.Predicate, identity); err != nil {
 		return nil, nil, err
@@ -499,19 +412,4 @@ func sealAndPublish(td *taskdir.TaskDir, i *invocation, plan Plan, startErr erro
 		opts.emit("published")
 	}
 	return out, cleanup, err
-}
-
-func validateStartPermitIdentity(guard *task.ProviderStartRecord, req *task.TaskRecord, meta *task.MetaRecord) error {
-	requestedBudget, budgetErr := req.ExecutionBudget()
-	guardBudget, guardErr := guard.ExecutionBudget()
-	if budgetErr != nil || guardErr != nil {
-		return errors.Join(budgetErr, guardErr)
-	}
-	if requestedBudget != guardBudget {
-		return task.ErrInvalidPermit
-	}
-	if guard.RootID != meta.RootID || guard.TaskID != req.TaskID || guard.SpecSHA256 != meta.SpecSHA256 {
-		return task.ErrInvalidPermit
-	}
-	return nil
 }

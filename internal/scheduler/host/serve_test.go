@@ -10,22 +10,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
+	hostclient "github.com/hishamkaram/delegation-layer/internal/scheduler/host/client"
+	hostcontrol "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/control"
+	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
+	hostproc "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/process"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
+
 	"github.com/jonboulle/clockwork"
 	"golang.org/x/sys/unix"
 )
 
-func stopLocal(t *testing.T, query Query, done <-chan error) {
+func stopLocal(t *testing.T, query hostclient.Query, done <-chan error) {
 	t.Helper()
-	epoch, present, err := readLatest(t.Context(), query.Store, query.Store.RootID())
+	epoch, present, err := hostjournal.ReadLatest(t.Context(), query.Store, query.Store.RootID())
 	if err != nil || !present {
 		t.Fatalf("live epoch: %v %t", err, present)
 	}
-	response, err := contact(t.Context(), query, epoch, "stop")
+	response, err := hostcontrol.Contact(t.Context(), epoch, "stop")
 	if err != nil || !response.Accepted || !response.Status.StopAccepted {
 		t.Fatalf("stop acknowledgement=%+v err=%v", response, err)
 	}
-	if err = receive(t, done); err != nil {
+	if err = hostgate.Receive(t, done); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -41,14 +49,14 @@ func TestHostPermanentChildFaultDoesNotRelaunchAndKeepsControls(t *testing.T) {
 			clock := clockwork.NewFakeClock()
 			done := runLocalHost(t, config, clock)
 			query := queryFor(t, config)
-			status := eventuallyStatus(t, query, func(status Status) bool {
+			status := eventuallyStatus(t, query, func(status protocol.Status) bool {
 				return status.State == "degraded" && status.Child == nil
 			})
 			if status.Attempt != 1 || status.Ready || !status.Fault || status.LastError != expected || status.NextRetryAt != nil {
 				t.Fatalf("permanent fault scheduled another child: %+v", status)
 			}
 			clock.Advance(24 * time.Hour)
-			status, err := Observe(t.Context(), query)
+			status, err := hostclient.Observe(t.Context(), query)
 			if err != nil || status.Attempt != 1 || status.LastError != expected {
 				t.Fatalf("permanent fault lost after elapsed jump: %+v %v", status, err)
 			}
@@ -64,20 +72,22 @@ func TestHostPreflightFinishesBeforeReadyAndPermanentRefusal(t *testing.T) {
 	clock := clockwork.NewFakeClock()
 	done := runLocalHost(t, config, clock)
 	query := queryFor(t, config)
-	eventuallyStatus(t, query, func(status Status) bool {
+	eventuallyStatus(t, query, func(status protocol.Status) bool {
 		_, err := os.Stat(filepath.Join(markers, "preflight-entered"))
 		return err == nil && status.Child != nil
 	})
-	before, err := Observe(t.Context(), query)
+	before, err := hostclient.Observe(t.Context(), query)
 	if err != nil || before.Ready || before.State != "starting" {
 		t.Fatalf("Ready preceded preflight: %+v %v", before, err)
 	}
 	if err = os.WriteFile(filepath.Join(markers, "preflight-release"), []byte("release"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	status := eventuallyStatus(t, query, func(status Status) bool { return status.LastError == "incompatible_definition" && status.Child == nil })
+	status := eventuallyStatus(t, query, func(status protocol.Status) bool {
+		return status.LastError == "incompatible_definition" && status.Child == nil
+	})
 	clock.Advance(24 * time.Hour)
-	after, err := Observe(t.Context(), query)
+	after, err := hostclient.Observe(t.Context(), query)
 	if err != nil || status.Ready || after.Ready || after.Attempt != 1 || after.NextRetryAt != nil {
 		t.Fatalf("preflight permanent fault relaunched: %+v %v", after, err)
 	}
@@ -95,7 +105,7 @@ func TestHostRetriesOnlyAfterWaitWithExactIndefiniteCap(t *testing.T) {
 		2 * time.Minute, 5 * time.Minute, 5 * time.Minute,
 	} {
 		attempt := uint64(index + 1)
-		status := eventuallyStatus(t, query, func(status Status) bool {
+		status := eventuallyStatus(t, query, func(status protocol.Status) bool {
 			return status.Attempt == attempt && status.State == "backoff" && status.Child == nil
 		})
 		want := clock.Now().Add(delay).UTC()
@@ -106,7 +116,7 @@ func TestHostRetriesOnlyAfterWaitWithExactIndefiniteCap(t *testing.T) {
 			break
 		}
 		clock.Advance(delay - time.Nanosecond)
-		before, err := Observe(t.Context(), query)
+		before, err := hostclient.Observe(t.Context(), query)
 		if err != nil || before.Attempt != attempt {
 			t.Fatalf("child started before cooldown: %+v %v", before, err)
 		}
@@ -114,7 +124,7 @@ func TestHostRetriesOnlyAfterWaitWithExactIndefiniteCap(t *testing.T) {
 	}
 	stopLocal(t, query, done)
 	clock.Advance(24 * time.Hour)
-	status, err := Observe(t.Context(), query)
+	status, err := hostclient.Observe(t.Context(), query)
 	if err != nil || status.State != "no_host_observed" {
 		t.Fatalf("stop restarted host: %+v %v", status, err)
 	}
@@ -125,11 +135,11 @@ func TestHostLiveUnreadyIsNeverReplacedAndStopBeforeReadyIsClean(t *testing.T) {
 	clock := clockwork.NewFakeClock()
 	done := runLocalHost(t, config, clock)
 	query := queryFor(t, config)
-	started := eventuallyStatus(t, query, func(status Status) bool { return status.Attempt == 1 && status.Child != nil })
+	started := eventuallyStatus(t, query, func(status protocol.Status) bool { return status.Attempt == 1 && status.Child != nil })
 	clock.Advance(10 * time.Second)
-	status := eventuallyStatus(t, query, func(status Status) bool { return status.LastError == "readiness_timeout" })
+	status := eventuallyStatus(t, query, func(status protocol.Status) bool { return status.LastError == "readiness_timeout" })
 	clock.Advance(24 * time.Hour)
-	after, err := Observe(t.Context(), query)
+	after, err := hostclient.Observe(t.Context(), query)
 	if err != nil || after.Attempt != 1 || after.Ready || after.Child == nil || *after.Child != *started.Child || status.Ready {
 		t.Fatalf("live-unready child replaced: %+v %v", after, err)
 	}
@@ -150,7 +160,7 @@ func TestHostWaitsForPriorRuntimeWithoutFalseReady(t *testing.T) {
 	clock := clockwork.NewFakeClock()
 	done := runLocalHost(t, config, clock)
 	query := queryFor(t, config)
-	status := eventuallyStatus(t, query, func(status Status) bool {
+	status := eventuallyStatus(t, query, func(status protocol.Status) bool {
 		return status.LastError == "waiting_for_prior_runtime" && status.Child == nil
 	})
 	if status.Ready || status.State != "starting" {
@@ -160,7 +170,7 @@ func TestHostWaitsForPriorRuntimeWithoutFalseReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.Advance(time.Second)
-	ready := eventuallyStatus(t, query, func(status Status) bool { return status.Ready })
+	ready := eventuallyStatus(t, query, func(status protocol.Status) bool { return status.Ready })
 	if ready.Attempt != 2 {
 		t.Fatalf("unexpected replacement attempts: %+v", ready)
 	}
@@ -171,14 +181,14 @@ func TestHostPublicStopJoinsChildAndReleasesHAndE(t *testing.T) {
 	config := testConfig(t, "hold")
 	process := startHostFixture(t, config)
 	query := queryFor(t, config)
-	eventuallyStatus(t, query, func(status Status) bool { return status.Ready })
+	eventuallyStatus(t, query, func(status protocol.Status) bool { return status.Ready })
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	result, err := Stop(ctx, query)
+	result, err := hostclient.Stop(ctx, query)
 	if err != nil || !result.Accepted || !result.Stopped || result.Status.State != "stopped" {
 		t.Fatalf("public stop=%+v err=%v", result, err)
 	}
-	receive(t, process.done)
+	hostgate.Receive(t, process.done)
 	if process.err != nil {
 		t.Fatal(process.err)
 	}
@@ -212,11 +222,11 @@ func TestHostAbruptLossStopsChildOnEOFAndRetainsExplicitContext(t *testing.T) {
 	config.Environment = append(config.Environment, "DL_HOST_MARKERS="+markers, "DL_HOST_VISIBLE=")
 	process := startHostFixture(t, config)
 	query := queryFor(t, config)
-	ready := eventuallyStatus(t, query, func(status Status) bool { return status.Ready })
+	ready := eventuallyStatus(t, query, func(status protocol.Status) bool { return status.Ready })
 	if ready.Child == nil {
 		t.Fatal("ready without a child identity")
 	}
-	epoch, present, err := readLatest(t.Context(), query.Store, query.Store.RootID())
+	epoch, present, err := hostjournal.ReadLatest(t.Context(), query.Store, query.Store.RootID())
 	if err != nil || !present {
 		t.Fatalf("host endpoint: %t %v", present, err)
 	}
@@ -225,17 +235,17 @@ func TestHostAbruptLossStopsChildOnEOFAndRetainsExplicitContext(t *testing.T) {
 	if _, writeErr := process.control.Write([]byte{'x'}); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	receive(t, process.done)
+	hostgate.Receive(t, process.done)
 	if process.err == nil {
 		t.Fatal("abrupt host fixture did not exit abnormally")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	if waitErr := awaitIdentityAbsent(ctx, *ready.Child); waitErr != nil {
+	if waitErr := hostproc.WaitAbsent(ctx, *ready.Child); waitErr != nil {
 		t.Fatalf("child retained E after host EOF: %v", waitErr)
 	}
 	assertLeasesFree(t, config)
-	status, err := Observe(t.Context(), query)
+	status, err := hostclient.Observe(t.Context(), query)
 	if err != nil || status.State != "no_host_observed" || status.Ready {
 		t.Fatalf("lost host was declared stopped/ready: %+v %v", status, err)
 	}

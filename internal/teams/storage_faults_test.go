@@ -10,14 +10,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 	"github.com/hishamkaram/delegation-layer/internal/teams/contract"
 )
 
 func TestMissingMutationsDoNotInitializeCatalog(t *testing.T) {
 	catalog := testCatalog(t)
 	ref := userRef("review")
-	project := task.TeamProject{Kind: "directory", Path: t.TempDir()}
+	project := taskteam.TeamProject{Kind: "directory", Path: t.TempDir()}
 	if _, _, err := catalog.Update(t.Context(), ref, 1, testTeam(ref.TeamID)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing update: %v", err)
 	}
@@ -111,7 +112,7 @@ func TestCorruptMutationDoesNotEraseData(t *testing.T) {
 func TestDefinitionSizeAndCancellationAreCheckedBeforeCreation(t *testing.T) {
 	catalog := testCatalog(t)
 	definition := testTeam("review")
-	definition.Purpose = strings.Repeat("x", task.MaxControlRecordSize)
+	definition.Purpose = strings.Repeat("x", controlrecord.MaxControlRecordSize)
 	if _, _, err := catalog.Register(t.Context(), userRef("review"), definition); !errors.Is(err, contract.ErrInvalidDefinition) {
 		t.Fatalf("oversize definition: %v", err)
 	}

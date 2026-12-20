@@ -9,10 +9,55 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/workspacefiles/internal/namefixture"
+	"github.com/hishamkaram/delegation-layer/internal/workspacefiles/internal/testsupport/pathprojection"
 )
 
 func deviceRequest(f fixture, path string) Request {
 	return Request{ExpectedRoot: f.request.ExpectedRoot, Scope: Scope{Kind: DeviceScope}, Path: path}
+}
+
+func (f fixture) writeDeviceName(t *testing.T, directory, byteName, unicodeName string, data []byte) string {
+	t.Helper()
+	return namefixture.Write(t, directory, byteName, unicodeName, data, func(path string) {
+		assertDeviceUnsupportedBytePath(t, f, path)
+	})
+}
+
+func assertDeviceUnsupportedBytePath(t *testing.T, f fixture, path string) {
+	t.Helper()
+	_, oracleErr := os.Stat(path)
+	var nativeError *os.PathError
+	if !errors.As(oracleErr, &nativeError) || nativeError.Err == nil {
+		t.Fatalf("unsupported filename has no independent OS refusal: %v", oracleErr)
+	}
+	request := deviceRequest(f, "")
+	request.PathBase64 = base64.StdEncoding.EncodeToString([]byte(path))
+	result, err := Execute(t.Context(), f.root, Read, request)
+	var observed *Error
+	if !errors.As(err, &observed) || !errors.Is(err, nativeError.Err) || observed.Code == InvalidRequest {
+		t.Fatalf("byte selector did not preserve the independently observed OS refusal: %v", err)
+	}
+	if result.SchemaVersion != 0 || result.Read != nil || result.SelectedPath != nil || result.SelectedPathBase64 != "" {
+		t.Fatal("refused OS path released partial filesystem data")
+	}
+}
+
+func TestDeviceByteSelectorCodecIsIndependentOfFilesystemNameSupport(t *testing.T) {
+	const path = "/fixture/name\xff"
+	request := Request{Scope: Scope{Kind: DeviceScope}, Path: path}
+	_, err := deviceRequestPath(request)
+	requireCode(t, err, InvalidRequest)
+	request.Path, request.PathBase64 = "", base64.StdEncoding.EncodeToString([]byte(path))
+	decoded, err := deviceRequestPath(request)
+	must(t, err)
+	if decoded != path {
+		t.Fatal("canonical base64 selector changed unsupported filename bytes")
+	}
+	request.PathBase64 += "\n"
+	_, err = deviceRequestPath(request)
+	requireCode(t, err, InvalidRequest)
 }
 
 func TestDeviceChildSelectorsPreserveExistingSeparatorsAndBytes(t *testing.T) {
@@ -35,7 +80,7 @@ func TestDeviceChildSelectorsPreserveExistingSeparatorsAndBytes(t *testing.T) {
 
 func TestDeviceListRootAndTrailingSeparatorReturnExactChildSelectors(t *testing.T) {
 	f := newFixture(t)
-	writeDeviceFixtureName(t, f, f.path, "entry\xff", "entry-λ", []byte("value"))
+	f.writeDeviceName(t, f.path, "entry\xff", "entry-λ", []byte("value"))
 	for _, parent := range []string{"/", f.path + "/"} {
 		oracle, err := os.ReadDir(parent)
 		must(t, err)
@@ -54,7 +99,7 @@ func TestDeviceListRootAndTrailingSeparatorReturnExactChildSelectors(t *testing.
 		if wanted := parent + oracle[0].Name(); string(path) != wanted {
 			t.Errorf("public listing changed selected parent: got %q; wanted %q", path, wanted)
 		}
-		assertDevicePathProjection(t, result.SelectedPath, result.SelectedPathBase64, parent)
+		pathprojection.Require(t, result.SelectedPath, result.SelectedPathBase64, parent)
 	}
 }
 
@@ -62,7 +107,7 @@ func TestDeviceReadAbsoluteSymlinkAndPagedBinary(t *testing.T) {
 	f := newFixture(t)
 	outside := t.TempDir()
 	data := bytes.Repeat([]byte{0, 255, 1, 128, 42}, MaxReadBytes/2)
-	name := writeDeviceFixtureName(t, f, outside, "hidden\xff", "hidden-λ", data)
+	name := f.writeDeviceName(t, outside, "hidden\xff", "hidden-λ", data)
 	link := filepath.Join(f.path, "absolute")
 	must(t, os.Symlink(name, link))
 	request := deviceRequest(f, link)
@@ -89,7 +134,7 @@ func TestDeviceReadAbsoluteSymlinkAndPagedBinary(t *testing.T) {
 	request.PathBase64 = base64.StdEncoding.EncodeToString([]byte(name))
 	result, err := Execute(t.Context(), f.root, Read, request)
 	must(t, err)
-	assertDevicePathProjection(t, result.SelectedPath, result.SelectedPathBase64, name)
+	pathprojection.Require(t, result.SelectedPath, result.SelectedPathBase64, name)
 }
 
 func TestDeviceNativeSymlinkParentAndWorkspaceContainment(t *testing.T) {
@@ -134,7 +179,7 @@ func TestDeviceSelectorsAndChangedFileAreExplicit(t *testing.T) {
 
 func TestDeviceListByteNamesAndCursorBinding(t *testing.T) {
 	f := newFixture(t)
-	bytePath := writeDeviceFixtureName(t, f, f.path, "b\xff", "b-λ", []byte("value"))
+	bytePath := f.writeDeviceName(t, f.path, "b\xff", "b-λ", []byte("value"))
 	for _, name := range []string{".hidden", "z"} {
 		write(t, filepath.Join(f.path, name), []byte("value"))
 	}
@@ -152,8 +197,8 @@ func TestDeviceListByteNamesAndCursorBinding(t *testing.T) {
 		t.Fatalf("byte/Unicode fixture was not a bounded middle page: %+v", result.List)
 	}
 	entry := result.List.Entries[0]
-	assertDevicePathProjection(t, entry.Name, entry.NameBase64, filepath.Base(bytePath))
-	assertDevicePathProjection(t, entry.Path, entry.PathBase64, bytePath)
+	pathprojection.Require(t, entry.Name, entry.NameBase64, filepath.Base(bytePath))
+	pathprojection.Require(t, entry.Path, entry.PathBase64, bytePath)
 	if entry.RelativePath != nil || entry.RelativePathBase64 != "" {
 		t.Fatal("device entry leaked a scope-relative selector")
 	}

@@ -9,8 +9,11 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/schema"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
-	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/testchild"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/testsupport/testchild"
+
 	"modernc.org/sqlite"
 )
 
@@ -95,8 +98,8 @@ func helperInterruptTransaction(ctx context.Context, path, mode string) error {
 	}
 	statements := []string{fmt.Sprintf("PRAGMA cache_size = %d", spillCachePages), "BEGIN IMMEDIATE"}
 	if mode == "fresh" {
-		for _, object := range schemaObjects() {
-			statements = append(statements, object.sql)
+		for _, object := range schema.Current() {
+			statements = append(statements, object.SQL)
 		}
 	} else {
 		statements = append(statements,

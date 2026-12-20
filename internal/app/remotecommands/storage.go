@@ -6,12 +6,19 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hishamkaram/delegation-layer/internal/remote"
-	"github.com/hishamkaram/delegation-layer/internal/remote/payload"
+	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/internal/peer"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	peercheck "github.com/hishamkaram/delegation-layer/internal/remote/capability"
+	connretry "github.com/hishamkaram/delegation-layer/internal/remote/connection"
+	"github.com/hishamkaram/delegation-layer/internal/remote/intentrecord"
+	remoteretirement "github.com/hishamkaram/delegation-layer/internal/remote/payload/retirement"
+	remoteusage "github.com/hishamkaram/delegation-layer/internal/remote/payload/usage"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
+	taskstatepath "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
 )
 
 type StorageInput struct {
@@ -30,11 +37,11 @@ func (c Client) Storage(ctx context.Context, root string, input StorageInput) (r
 	if err := input.validate(); err != nil {
 		return report, err
 	}
-	id, err := remote.ParseHandle(input.TaskID)
+	id, err := remoteprotocol.ParseHandle(input.TaskID)
 	if err != nil {
 		return report, err
 	}
-	resolved, err := tasklifecycle.ResolveRoot(root)
+	resolved, err := taskstatepath.ResolveRoot(root)
 	if err != nil {
 		return report, err
 	}
@@ -45,9 +52,9 @@ func (c Client) Storage(ctx context.Context, root string, input StorageInput) (r
 	}
 	defer func() { resultErr = errors.Join(resultErr, reader.Close()) }()
 	if input.Action == "usage" {
-		report.Usage = make(map[string]payload.UsageReport)
+		report.Usage = make(map[string]remoteusage.UsageReport)
 	} else {
-		report.Retirement = make(map[string]payload.RetirementReport)
+		report.Retirement = make(map[string]remoteretirement.RetirementReport)
 	}
 	if input.Scope != "destination" {
 		resultErr = c.storageOrigin(ctx, reader, id, input, &report)
@@ -70,39 +77,35 @@ func (c Client) Storage(ctx context.Context, root string, input StorageInput) (r
 	return report, errors.Join(resultErr, err)
 }
 
-func (c Client) remoteStorageRequest(ctx context.Context, root string, intent remote.Intent, input StorageInput) (remote.Response, error) {
-	configuration, err := loadSSHConfiguration(intent.SSHConfig)
+func (c Client) remoteStorageRequest(ctx context.Context, root string, intent remoteprotocol.Intent, input StorageInput) (remoteprotocol.Response, error) {
+	coordinator, err := peer.Recorded(root, intent, c.environment)
 	if err != nil {
-		return remote.Response{}, err
+		return remoteprotocol.Response{}, err
 	}
-	coordinator, err := c.recordedRemoteCoordinator(configuration, root, intent)
+	if err = peercheck.Require(ctx, coordinator, intent.Destination, remoteprotocol.RetirementCapability); err != nil {
+		return remoteprotocol.Response{}, err
+	}
+	digest, err := intentrecord.Digest(intent)
 	if err != nil {
-		return remote.Response{}, err
+		return remoteprotocol.Response{}, err
 	}
-	if err = coordinator.RequireCapability(ctx, intent.Destination, remote.RetirementCapability); err != nil {
-		return remote.Response{}, err
-	}
-	digest, err := remote.IntentDigest(intent)
-	if err != nil {
-		return remote.Response{}, err
-	}
-	operation := remote.Usage
+	operation := remoteprotocol.Usage
 	if input.Action == "retire" {
-		operation = remote.Retire
+		operation = remoteprotocol.Retire
 	}
-	return coordinator.Call(ctx, remote.Request{Version: remote.ProtocolVersion, Operation: operation, Root: intent.Destination.Root, Expected: &intent.Destination, TaskID: intent.TaskID, IntentSHA256: digest, Apply: input.Apply})
+	return coordinator.Call(ctx, remoteprotocol.Request{Version: remoteprotocol.ProtocolVersion, Operation: operation, Root: intent.Destination.Root, Expected: &intent.Destination, TaskID: intent.TaskID, IntentSHA256: digest, Apply: input.Apply})
 }
 
 func (input StorageInput) validate() error {
 	if (input.Action != "usage" && input.Action != "retire") || (input.Scope != "origin" && input.Scope != "destination" && input.Scope != "both") || (input.Action == "usage" && input.Apply) {
-		return remote.ErrProtocol
+		return remoteprotocol.ErrProtocol
 	}
 	return nil
 }
 
 func (c Client) storageOrigin(ctx context.Context, reader *taskdir.ReadOnlyStore, id string, input StorageInput, report *Report) error {
 	if input.Action == "usage" {
-		local, err := payload.Usage(ctx, reader, id, remotedata.Origin)
+		local, err := remoteusage.Usage(ctx, reader, id, remotedata.Origin)
 		report.Usage["origin"] = local
 		return err
 	}
@@ -113,24 +116,24 @@ func (c Client) storageOrigin(ctx context.Context, reader *taskdir.ReadOnlyStore
 
 func (report *Report) readStorageResponse(action string, data json.RawMessage) error {
 	if action == "usage" {
-		var value payload.UsageReport
-		if err := task.DecodeStrict(data, &value); err != nil {
+		var value remoteusage.UsageReport
+		if err := controlrecord.DecodeStrict(data, &value); err != nil {
 			return err
 		}
 		report.Usage["destination"] = value
 		return nil
 	}
-	var value payload.RetirementReport
-	if err := task.DecodeStrict(data, &value); err != nil {
+	var value remoteretirement.RetirementReport
+	if err := controlrecord.DecodeStrict(data, &value); err != nil {
 		return err
 	}
 	report.Retirement["destination"] = value
 	return nil
 }
 
-func (c Client) retireLocal(ctx context.Context, reader *taskdir.ReadOnlyStore, id string, apply bool) (value payload.RetirementReport, resultErr error) {
+func (c Client) retireLocal(ctx context.Context, reader *taskdir.ReadOnlyStore, id string, apply bool) (value remoteretirement.RetirementReport, resultErr error) {
 	if !apply {
-		return payload.PreviewRetirement(ctx, reader, id, remotedata.Origin)
+		return remoteretirement.PreviewRetirement(ctx, reader, id, remotedata.Origin)
 	}
 	store, err := c.Stores.Open(ctx, reader.Root(), false, nil)
 	if err != nil {
@@ -141,10 +144,10 @@ func (c Client) retireLocal(ctx context.Context, reader *taskdir.ReadOnlyStore, 
 			resultErr = errors.Join(resultErr, store.Close())
 		}
 	}()
-	return payload.Retire(ctx, store, id, remotedata.Origin, true)
+	return remoteretirement.Retire(ctx, store, id, remotedata.Origin, true)
 }
 
-func (c Client) storageRemote(ctx context.Context, request remote.Request, response remote.Response) (result remote.Response) {
+func (c Client) storageRemote(ctx context.Context, request remoteprotocol.Request, response remoteprotocol.Response) (result remoteprotocol.Response) {
 	reader, err := c.Stores.Read(ctx, request.Root, c.pin)
 	if err != nil {
 		return storageFailure(response, err)
@@ -155,13 +158,13 @@ func (c Client) storageRemote(ctx context.Context, request remote.Request, respo
 			result = storageFailure(result, errors.Join(operationErr, closeErr))
 		}
 	}()
-	if request.Operation == remote.Usage {
-		value, readErr := payload.Usage(ctx, reader, request.TaskID, remotedata.Destination)
+	if request.Operation == remoteprotocol.Usage {
+		value, readErr := remoteusage.Usage(ctx, reader, request.TaskID, remotedata.Destination)
 		operationErr = readErr
 		return storageEnvelope(response, value, readErr)
 	}
 	if !request.Apply {
-		value, readErr := payload.PreviewRetirement(ctx, reader, request.TaskID, remotedata.Destination)
+		value, readErr := remoteretirement.PreviewRetirement(ctx, reader, request.TaskID, remotedata.Destination)
 		operationErr = readErr
 		return storageEnvelope(response, value, readErr)
 	}
@@ -170,7 +173,7 @@ func (c Client) storageRemote(ctx context.Context, request remote.Request, respo
 		operationErr = err
 		return storageFailure(response, err)
 	}
-	value, err := payload.Retire(ctx, store, request.TaskID, remotedata.Destination, true)
+	value, err := remoteretirement.Retire(ctx, store, request.TaskID, remotedata.Destination, true)
 	if !taskdir.CleanupRetainsStore(err, store) {
 		err = errors.Join(err, store.Close())
 	}
@@ -178,9 +181,9 @@ func (c Client) storageRemote(ctx context.Context, request remote.Request, respo
 	return storageEnvelope(response, value, err)
 }
 
-func storageEnvelope(response remote.Response, value any, cause error) remote.Response {
+func storageEnvelope(response remoteprotocol.Response, value any, cause error) remoteprotocol.Response {
 	data, err := json.Marshal(value)
-	if err == nil && len(data) <= remote.MaxControlBytes/2 {
+	if err == nil && len(data) <= remoteprotocol.MaxControlBytes/2 {
 		response.Envelope = data
 	} else {
 		cause = errors.Join(cause, err, fmt.Errorf("remote storage report exceeds limit"))
@@ -191,11 +194,11 @@ func storageEnvelope(response remote.Response, value any, cause error) remote.Re
 	return response
 }
 
-func storageFailure(response remote.Response, cause error) remote.Response {
+func storageFailure(response remoteprotocol.Response, cause error) remoteprotocol.Response {
 	code := "storage_failed"
-	if task.AllErrorCauses(cause, func(err error) bool { return remote.Transient(err) || errors.Is(err, task.ErrLockBusy) }) {
+	if prooferr.AllErrorCauses(cause, func(err error) bool { return connretry.Transient(err) || errors.Is(err, task.ErrLockBusy) }) {
 		code = "storage_busy"
 	}
-	response.Failure = remote.FailureResponse(code, cause)
+	response.Failure = remoteprotocol.FailureResponse(code, cause)
 	return response
 }

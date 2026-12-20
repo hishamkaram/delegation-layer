@@ -21,7 +21,10 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/projecttoken"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/projectdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
 
 type fixture struct {
@@ -44,13 +47,12 @@ func newFixture(t *testing.T) fixture {
 	store, err := taskdir.InitStoreWithPredicatesContext(t.Context(), filepath.Join(base, "native"), predicate.Default())
 	must(t, err)
 	rootToken, err := store.RootTokenContext(t.Context())
-	must(t, err)
-	must(t, store.Close())
+	must(t, errors.Join(err, store.Close()))
 	path := filepath.Join(base, "workspace")
 	must(t, os.Mkdir(path, 0o700))
-	identity, err := taskdir.ObservePathProjectContext(t.Context(), path)
+	identity, err := projectdir.ObservePath(t.Context(), path)
 	must(t, err)
-	token, err := taskdir.ProjectToken(identity)
+	token, err := projecttoken.Encode(identity)
 	must(t, err)
 	return fixture{
 		root: filepath.Join(base, "native"), path: path,
@@ -311,14 +313,20 @@ func TestSpecialEntriesListButNeverReadAsContent(t *testing.T) {
 	must(t, syscall.Mkfifo(filepath.Join(f.path, "pipe"), 0o600))
 	// Darwin's native temporary paths can exceed sockaddr_un's pathname
 	// capacity. A short owned alias binds the socket in the same fixture tree.
-	short, err := os.MkdirTemp("/tmp", "workspacefiles-socket-")
+	short, err := socketfixture.Acquire("wfs-")
 	must(t, err)
-	t.Cleanup(func() { must(t, os.RemoveAll(short)) })
-	alias := filepath.Join(short, "workspace")
+	var listener net.Listener
+	t.Cleanup(func() {
+		var closeErr error
+		if listener != nil {
+			closeErr = listener.Close()
+		}
+		must(t, errors.Join(closeErr, short.Finish(closeErr == nil)))
+	})
+	alias := filepath.Join(short.Path(), "workspace")
 	must(t, os.Symlink(f.path, alias))
-	listener, err := net.Listen("unix", filepath.Join(alias, "socket"))
+	listener, err = net.Listen("unix", filepath.Join(alias, "socket"))
 	must(t, err)
-	t.Cleanup(func() { must(t, listener.Close()) })
 	entries := execute(t, f, List, f.request).List.Entries
 	if len(entries) != 2 || entries[0].Kind != FIFO || entries[1].Kind != Socket {
 		t.Fatalf("special entries were hidden or misclassified: %+v", entries)
@@ -329,9 +337,9 @@ func TestSpecialEntriesListButNeverReadAsContent(t *testing.T) {
 		_, err = Execute(t.Context(), f.root, Read, request)
 		requireCode(t, err, NotRegularFile)
 	}
-	identity, err := taskdir.ObservePathProjectContext(t.Context(), "/dev")
+	identity, err := projectdir.ObservePath(t.Context(), "/dev")
 	must(t, err)
-	token, err := taskdir.ProjectToken(identity)
+	token, err := projecttoken.Encode(identity)
 	must(t, err)
 	request := f.request
 	request.Scope = Scope{Kind: Workspace, ExpectedWorkspace: token}
@@ -523,13 +531,15 @@ func TestLargeEscapedDirectoryPagesRemainWithinTheFrameBudget(t *testing.T) {
 
 func TestWholeSharedTempIncludesRequestedPrivateLookingFiles(t *testing.T) {
 	f := newFixture(t)
-	path, err := os.MkdirTemp("/tmp", "workspacefiles-whole-temp-")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	tempRoot, _, err := resolveScope(ctx, Scope{Kind: SharedTemp})
+	must(t, err)
+	path, err := os.MkdirTemp(tempRoot, "workspacefiles-whole-temp-")
 	must(t, err)
 	t.Cleanup(func() { must(t, os.RemoveAll(path)) })
 	name := ".delegate-private-looking-file"
 	write(t, filepath.Join(path, name), []byte("requested sentinel bytes"))
-	tempRoot, err := filepath.EvalSymlinks("/tmp")
-	must(t, err)
 	canonicalPath, err := filepath.EvalSymlinks(path)
 	must(t, err)
 	relative, err := filepath.Rel(tempRoot, filepath.Join(canonicalPath, name))

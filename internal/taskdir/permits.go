@@ -5,16 +5,22 @@ import (
 	"sync"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/startrecord"
+	tasksubmit "github.com/hishamkaram/delegation-layer/internal/task/submitrecord"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
 )
 
 type permitState struct {
 	taskID   string
 	consumed bool
+	// failed records that a submission reservation's one use returned an
+	// error, so the caller can attribute the failure to the reservation.
+	failed bool
 }
 type leaseState struct {
 	mu                sync.Mutex
-	lock              *LockFile
-	maintenance       *LockFile
+	lock              *filelease.LockFile
+	maintenance       *filelease.LockFile
 	released          bool
 	releaseErr        error
 	project           *ConnectorContextLease
@@ -84,7 +90,7 @@ func isConsumed(state *permitState, lease *leaseState) bool {
 // Copies share one private state, so they cannot duplicate authority.
 type AdmissionLease struct{ state *leaseState }
 
-func newAdmissionLease(lock, maint *LockFile) *AdmissionLease {
+func newAdmissionLease(lock, maint *filelease.LockFile) *AdmissionLease {
 	return &AdmissionLease{state: &leaseState{lock: lock, maintenance: maint}}
 }
 
@@ -98,7 +104,7 @@ func (l *AdmissionLease) Release() error {
 // RunnerLease retains run and maintenance ownership while capture is active.
 type RunnerLease struct{ state *leaseState }
 
-func newRunnerLease(run, maint *LockFile, _ string) *RunnerLease {
+func newRunnerLease(run, maint *filelease.LockFile, _ string) *RunnerLease {
 	return &RunnerLease{state: &leaseState{lock: run, maintenance: maint}}
 }
 
@@ -119,12 +125,12 @@ func (l *RunnerLease) HasActiveWriters() bool {
 }
 
 type SubmissionPermit struct {
-	record task.SubmitRecord
+	record tasksubmit.SubmitRecord
 	state  *permitState
 	lease  *AdmissionLease
 }
 
-func newSubmissionPermit(id string, lease *AdmissionLease, record task.SubmitRecord) *SubmissionPermit {
+func newSubmissionPermit(id string, lease *AdmissionLease, record tasksubmit.SubmitRecord) *SubmissionPermit {
 	state := &permitState{taskID: id}
 	lease.state.permit = state
 	return &SubmissionPermit{state: state, lease: lease, record: record}
@@ -159,12 +165,12 @@ func (p *SubmissionPermit) IsConsumed() bool {
 }
 
 type StartPermit struct {
-	record task.ProviderStartRecord
+	record startrecord.ProviderStartRecord
 	state  *permitState
 	lease  *RunnerLease
 }
 
-func newStartPermit(id string, lease *RunnerLease, record task.ProviderStartRecord) *StartPermit {
+func newStartPermit(id string, lease *RunnerLease, record startrecord.ProviderStartRecord) *StartPermit {
 	state := &permitState{taskID: id}
 	lease.state.permit = state
 	return &StartPermit{state: state, lease: lease, record: record}
@@ -206,7 +212,7 @@ func (p *StartPermit) IsConsumed() bool {
 }
 
 // Record returns a copy of the exact immutable authority record, never a writable pointer.
-func (p *SubmissionPermit) Record() (*task.SubmitRecord, error) {
+func (p *SubmissionPermit) Record() (*tasksubmit.SubmitRecord, error) {
 	if p == nil || p.lease == nil || p.state == nil {
 		return nil, task.ErrInvalidPermit
 	}
@@ -219,7 +225,7 @@ func (p *SubmissionPermit) Record() (*task.SubmitRecord, error) {
 	return &record, nil
 }
 
-func (p *StartPermit) Record() (*task.ProviderStartRecord, error) {
+func (p *StartPermit) Record() (*startrecord.ProviderStartRecord, error) {
 	if p == nil || p.lease == nil || p.state == nil {
 		return nil, task.ErrInvalidPermit
 	}

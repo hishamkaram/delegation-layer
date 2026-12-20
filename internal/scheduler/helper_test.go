@@ -4,12 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"testing"
-	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/testchild"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/testsupport/statefixture"
+
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/testsupport/clistate"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/testsupport/testchild"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/storage"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
@@ -26,7 +31,6 @@ const (
 	// helperMigrate waits for the barrier, then acquires the lease and
 	// migrates.
 	helperMigrate = "migrate"
-	testDeadline  = 30 * time.Second
 )
 
 func TestMain(m *testing.M) {
@@ -37,9 +41,9 @@ func TestMain(m *testing.M) {
 }
 
 func runHelper(mode, root string) int {
-	deadline := testDeadline
-	if isCLIFixture(mode) {
-		deadline = fixtureDeadline
+	deadline := statefixture.Deadline
+	if clistate.Handles(mode) {
+		deadline = clistate.Deadline
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()
@@ -55,7 +59,7 @@ func runHelper(mode, root string) int {
 }
 
 func helperAct(ctx context.Context, mode string, store *taskdir.Store) error {
-	if isCLIFixture(mode) {
+	if clistate.Handles(mode) {
 		return runCLIFixture(ctx, mode, store)
 	}
 	if mode == probeStore {
@@ -94,4 +98,32 @@ func report(line string) error {
 func startHelper(t *testing.T, mode, root string) *testchild.Child {
 	t.Helper()
 	return testchild.Launch(t, helperFlag, mode, root)
+}
+
+const probeStore = "cli-probe-store"
+
+func runCLIFixture(ctx context.Context, mode string, store *taskdir.Store) error {
+	lease, err := AcquireOwnerLease(ctx, store)
+	if err != nil {
+		return err
+	}
+	return errors.Join(clistate.Hold(ctx, mode, lease.Migrate, store.Root), lease.Close())
+}
+
+// probeStoreClass opens the scheduler store once and reports one class:
+// open, missing, unsupported, or busy.
+func probeStoreClass(ctx context.Context, store *taskdir.Store) error {
+	opened, err := storage.Open(ctx, store)
+	switch {
+	case err == nil:
+		return errors.Join(report("open"), opened.Close())
+	case errors.Is(err, fs.ErrNotExist):
+		return report("missing")
+	case errors.Is(err, taskfault.ErrUnsupportedSchema):
+		return report("unsupported")
+	case errors.Is(err, task.ErrLockBusy):
+		return report("busy")
+	default:
+		return err
+	}
 }

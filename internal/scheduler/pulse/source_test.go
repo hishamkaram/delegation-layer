@@ -7,11 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/pulse/internal/testsupport/pulsemonitor"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/pulse/internal/testsupport/waitfixture"
+
 	"github.com/go-co-op/gocron/v2"
 )
 
 func TestSourceCoalescesActualProducerAndCloseQuiesces(t *testing.T) {
-	f := producerFixture(t, &completionMonitor{completed: make(chan struct{}, 8)})
+	f := producerFixture(t, &pulsemonitor.Completion{Completed: make(chan struct{}, 8)})
 	f.monotonic.Advance(time.Hour)
 	select {
 	case <-f.source.wake:
@@ -26,7 +29,7 @@ func TestSourceCoalescesActualProducerAndCloseQuiesces(t *testing.T) {
 	for range 4 {
 		f.step(t) // Complete real GoCron runs without consuming any wakes.
 	}
-	if err := f.source.Wait(waitContext(t)); err != nil {
+	if err := f.source.Wait(waitfixture.Context(t)); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -34,54 +37,54 @@ func TestSourceCoalescesActualProducerAndCloseQuiesces(t *testing.T) {
 		t.Fatal("slow consumer accumulated a backlog instead of one hint")
 	default:
 	}
-	next := await(t, f.armed)
+	next := waitfixture.Await(t, f.armed)
 	if err := f.source.Close(); err != nil {
 		t.Fatal(err)
 	}
-	await(t, next.stopped)
+	waitfixture.Await(t, next.Stopped)
 	if next.Stop() {
 		t.Fatal("Close returned with the next producer timer still armed")
 	}
 	f.source.Start()
 	f.monotonic.Advance(24 * time.Hour)
-	if err := f.source.Wait(waitContext(t)); !errors.Is(err, ErrClosed) {
+	if err := f.source.Wait(waitfixture.Context(t)); !errors.Is(err, ErrClosed) {
 		t.Fatalf("Wait after Close: %v", err)
 	}
 	select {
-	case <-f.monitor.completed:
+	case <-f.monitor.Completed:
 		t.Fatal("producer ran after completed Close")
 	default:
 	}
 }
 
 func TestSourceCloseJoinsActualProducerRun(t *testing.T) {
-	monitor := &completionMonitor{
-		completed: make(chan struct{}, 1), entered: make(chan struct{}, 1), release: make(chan struct{}),
+	monitor := &pulsemonitor.Completion{
+		Completed: make(chan struct{}, 1), Entered: make(chan struct{}, 1), Release: make(chan struct{}),
 	}
 	f := producerFixture(t, monitor)
 	var releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { close(monitor.release) }) }
+	release := func() { releaseOnce.Do(func() { close(monitor.Release) }) }
 	t.Cleanup(release)
 	f.source.Start()
-	await(t, f.armed)
+	waitfixture.Await(t, f.armed)
 	f.monotonic.Advance(time.Second)
-	await(t, monitor.entered)
-	next := await(t, f.armed)
+	waitfixture.Await(t, monitor.Entered)
+	next := waitfixture.Await(t, f.armed)
 	done := make(chan error, 1)
 	joined := make(chan struct{})
 	go func() { defer close(joined); done <- f.source.Close() }()
-	t.Cleanup(func() { release(); await(t, joined) })
-	await(t, next.stopped) // Shutdown reached GoCron's live producer boundary.
+	t.Cleanup(func() { release(); waitfixture.Await(t, joined) })
+	waitfixture.Await(t, next.Stopped) // Shutdown reached GoCron's live producer boundary.
 	select {
 	case err := <-done:
 		t.Fatalf("Close returned before the active run settled: %v", err)
 	default:
 	}
 	release()
-	if err := await(t, done); err != nil {
+	if err := waitfixture.Await(t, done); err != nil {
 		t.Fatal(err)
 	}
-	await(t, monitor.completed)
+	waitfixture.Await(t, monitor.Completed)
 }
 
 func TestSourceNativeProducerAndCanceledWait(t *testing.T) {
@@ -94,20 +97,20 @@ func TestSourceNativeProducerAndCanceledWait(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	canceled, cancel := context.WithCancel(waitContext(t))
-	ctx := &observedContext{Context: canceled, entered: make(chan struct{})}
+	canceled, cancel := context.WithCancel(waitfixture.Context(t))
+	ctx := &waitfixture.Observed{Context: canceled, Entered: make(chan struct{})}
 	done := make(chan error, 1)
 	joined := make(chan struct{})
 	go func() { defer close(joined); done <- source.Wait(ctx) }()
-	t.Cleanup(func() { cancel(); await(t, joined) })
-	await(t, ctx.entered)
+	t.Cleanup(func() { cancel(); waitfixture.Await(t, joined) })
+	waitfixture.Await(t, ctx.Entered)
 	cancel()
-	if err := await(t, done); !errors.Is(err, context.Canceled) {
+	if err := waitfixture.Await(t, done); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled wait: %v", err)
 	}
 	started := time.Now()
 	source.Start()
-	if err := source.Wait(waitContext(t)); err != nil {
+	if err := source.Wait(waitfixture.Context(t)); err != nil {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(started); elapsed < time.Second {
@@ -120,7 +123,7 @@ func TestSourceCloseReleasesWaitersBeforeStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := &observedContext{Context: waitContext(t), entered: make(chan struct{})}
+	ctx := &waitfixture.Observed{Context: waitfixture.Context(t), Entered: make(chan struct{})}
 	done := make(chan error, 1)
 	joined := make(chan struct{})
 	go func() { defer close(joined); done <- source.Wait(ctx) }()
@@ -128,13 +131,13 @@ func TestSourceCloseReleasesWaitersBeforeStart(t *testing.T) {
 		if closeErr := source.Close(); closeErr != nil {
 			t.Error(closeErr)
 		}
-		await(t, joined)
+		waitfixture.Await(t, joined)
 	})
-	await(t, ctx.entered)
+	waitfixture.Await(t, ctx.Entered)
 	if err := source.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := await(t, done); !errors.Is(err, ErrClosed) {
+	if err := waitfixture.Await(t, done); !errors.Is(err, ErrClosed) {
 		t.Fatalf("waiting consumer was not released: %v", err)
 	}
 }
@@ -181,7 +184,7 @@ func TestSourceRetainsRegistrationAndShutdownErrors(t *testing.T) {
 	if producer.starts != 1 || producer.shutdowns != 1 {
 		t.Fatalf("lifecycle repeated: starts=%d shutdowns=%d", producer.starts, producer.shutdowns)
 	}
-	if err := source.Wait(waitContext(t)); !errors.Is(err, ErrClosed) || !errors.Is(err, shutdownFault) {
+	if err := source.Wait(waitfixture.Context(t)); !errors.Is(err, ErrClosed) || !errors.Is(err, shutdownFault) {
 		t.Fatalf("Wait hid producer fault: %v", err)
 	}
 }

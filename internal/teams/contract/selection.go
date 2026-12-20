@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 )
 
 type Execution struct {
 	Provider string
 	Auto     bool
-	Config   task.TaskConfig
+	Config   taskrequest.TaskConfig
 }
 
 // Selection is the complete value shown for an explicit Member selection.
@@ -19,12 +20,12 @@ type Execution struct {
 // admission authority or changes persisted Team definitions.
 type Selection struct {
 	Execution Execution
-	Context   *task.TeamContext
+	Context   *taskteam.TeamContext
 }
 
-var ErrTeamSelectionChanged = fmt.Errorf("%w: Team selection changed; preview it again before dispatch", task.ErrInvalidTeamSelection)
+var ErrTeamSelectionChanged = fmt.Errorf("%w: Team selection changed; preview it again before dispatch", taskteam.ErrInvalidTeamSelection)
 
-func Select(member ResolvedMember, intent task.TeamIntent) (Selection, error) {
+func Select(member ResolvedMember, intent taskteam.TeamIntent) (Selection, error) {
 	execution, err := MergeExecution(member.Member.ExecutionDefaults, intent)
 	if err != nil {
 		return Selection{}, err
@@ -48,9 +49,9 @@ func (s Selection) Clone() Selection {
 }
 
 // MergeExecution preserves caller choices; defaults never grant task permissions.
-func MergeExecution(defaults *ExecutionDefaults, requested task.TeamIntent) (Execution, error) {
+func MergeExecution(defaults *ExecutionDefaults, requested taskteam.TeamIntent) (Execution, error) {
 	result := Execution{Provider: requested.Provider, Auto: requested.Auto, Config: requested.Config}
-	if err := task.ValidateRequestedOptions(requested.Config); err != nil {
+	if err := taskrequest.ValidateRequestedOptions(requested.Config); err != nil {
 		return Execution{}, err
 	}
 	if requested.Auto {
@@ -74,25 +75,25 @@ func MergeExecution(defaults *ExecutionDefaults, requested task.TeamIntent) (Exe
 	return result, nil
 }
 
-func SelectionContext(member ResolvedMember, intent task.TeamIntent) (*task.TeamContext, error) {
+func SelectionContext(member ResolvedMember, intent taskteam.TeamIntent) (*taskteam.TeamContext, error) {
 	if err := validateResolvedMember(member); err != nil {
-		return nil, fmt.Errorf("%w: %w", task.ErrInvalidTeamSelection, err)
+		return nil, fmt.Errorf("%w: %w", taskteam.ErrInvalidTeamSelection, err)
 	}
-	roles := make([]task.TeamRoleContext, 0, len(member.Member.RoleIDs))
+	roles := make([]taskteam.TeamRoleContext, 0, len(member.Member.RoleIDs))
 	for _, id := range member.Member.RoleIDs {
 		for _, role := range member.Record.Definition.Roles {
 			if role.ID == id {
-				roles = append(roles, task.TeamRoleContext{ID: role.ID, Name: role.Name, Responsibility: role.Responsibility})
+				roles = append(roles, taskteam.TeamRoleContext{ID: role.ID, Name: role.Name, Responsibility: role.Responsibility})
 			}
 		}
 	}
-	selection := &task.TeamContext{
+	selection := &taskteam.TeamContext{
 		SchemaVersion: 1,
-		Target:        task.TeamTarget{Team: member.Record.Reference.Clone(), MemberID: member.Member.ID, CatalogID: member.CatalogID},
+		Target:        taskteam.TeamTarget{Team: member.Record.Reference.Clone(), MemberID: member.Member.ID, CatalogID: member.CatalogID},
 		TeamRevision:  member.Record.Revision, TeamName: member.Record.Definition.Name,
 		TeamPurpose: member.Record.Definition.Purpose, MemberName: member.Member.Name, Roles: roles, Intent: intent,
 	}
-	if err := task.ValidateTeamContext(selection); err != nil {
+	if err := taskteam.ValidateTeamContext(selection); err != nil {
 		return nil, fmt.Errorf("creating selection context: %w", err)
 	}
 	return selection.Clone(), nil

@@ -4,10 +4,18 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	hostreply "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/reply"
+
+	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
+	hostprobe "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/probe"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/restart"
+	hostwire "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/wire"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 )
 
-func (s *service) binding(kind string) childFrame {
-	return childFrame{Kind: kind, Protocol: ProtocolVersion, RootID: s.epoch.RootID, Epoch: s.epoch.Epoch, Attempt: s.status.Attempt, BuildID: s.epoch.BuildID, Host: s.epoch.Host, Child: s.child.identity}
+func (s *service) binding(kind string) hostwire.Child {
+	return hostwire.Child{Kind: kind, Protocol: protocol.ProtocolVersion, RootID: s.epoch.RootID, Epoch: s.epoch.Epoch, Attempt: s.status.Attempt, BuildID: s.epoch.BuildID, Host: s.epoch.Host, Child: s.child.identity}
 }
 
 func (s *service) childEvent(ctx context.Context, event childEvent) {
@@ -35,7 +43,7 @@ func (s *service) childEvent(ctx context.Context, event childEvent) {
 			return
 		}
 		confirmed := s.binding("confirmed")
-		if err := writeFrame(s.child.control.writer, confirmed); err != nil {
+		if err := hostwire.Write(s.child.control.writer, confirmed); err != nil {
 			s.status.State, s.status.LastError = "degraded", "child_confirmation_failed"
 			return
 		}
@@ -113,7 +121,7 @@ func (s *service) exited(waitErr error) {
 
 func (s *service) scheduleRetry(code string, healthy time.Duration) {
 	var delay time.Duration
-	s.failures, delay = afterExit(s.failures, healthy)
+	s.failures, delay = restart.AfterExit(s.failures, healthy)
 	s.status.State, s.status.LastError = "backoff", code
 	if code == "waiting_for_prior_runtime" {
 		s.status.State = "starting"
@@ -125,14 +133,14 @@ func (s *service) scheduleRetry(code string, healthy time.Duration) {
 
 func (s *service) fenceStop(ctx context.Context) (bool, error) {
 	if s.stopIntent == nil {
-		record := stopRecord{RootID: s.epoch.RootID, Epoch: s.epoch.Epoch, Host: s.epoch.Host, Attempt: s.status.Attempt}
+		record := hostjournal.Stop{RootID: s.epoch.RootID, Epoch: s.epoch.Epoch, Host: s.epoch.Host, Attempt: s.status.Attempt}
 		if s.child != nil {
 			record.Child = s.child.identity
 			record.ChildUncertain = record.Child.PID <= 0 || record.Child.StartToken == ""
 		}
 		s.stopIntent = &record
 	}
-	committed, err := publishRecord(ctx, s.journal, stopName(s.epoch.Sequence), *s.stopIntent)
+	committed, err := hostjournal.Publish(ctx, s.journal, hostjournal.StopName(s.epoch.Sequence), *s.stopIntent)
 	if committed {
 		s.status.StopAccepted = true
 		s.status.State, s.status.NextRetryAt = "stopping", nil
@@ -147,40 +155,40 @@ func (s *service) fenceStop(ctx context.Context) (bool, error) {
 func (s *service) control(ctx context.Context, request controlRequest) (bool, error) {
 	switch request.request.Action {
 	case "health":
-		health := s.installationHealth(ctx)
-		request.reply <- controlResponse{wireResponse: wireResponse{Status: statusWire(s.snapshot())}, health: &health}
+		health := s.installation.Observe(ctx, s.status.StopAccepted)
+		request.reply <- controlResponse{Response: hostwire.Response{Status: hostwire.EncodeStatus(s.snapshot())}, health: &health}
 		return false, nil
 	case "status":
-		request.reply <- controlResponse{wireResponse: wireResponse{Status: statusWire(s.snapshot())}}
+		request.reply <- controlResponse{Response: hostwire.Response{Status: hostwire.EncodeStatus(s.snapshot())}}
 		return false, nil
 	case "retention":
-		retention := s.retention.status()
-		request.reply <- controlResponse{wireResponse: wireResponse{Status: statusWire(s.snapshot())}, retention: &retention}
+		retention := s.retention.Status()
+		request.reply <- controlResponse{Response: hostwire.Response{Status: hostwire.EncodeStatus(s.snapshot())}, retention: &retention}
 		return false, nil
 	case "stop":
 		committed, err := s.fenceStop(ctx)
-		response := wireResponse{Status: statusWire(s.snapshot()), Accepted: committed}
+		response := hostwire.Response{Status: hostwire.EncodeStatus(s.snapshot()), Accepted: committed}
 		if err != nil {
 			response.Code = "storage_fault"
 		} else if s.stopIntent.ChildUncertain {
 			response.Code = "identity"
 		}
-		request.reply <- controlResponse{wireResponse: response}
+		request.reply <- controlResponse{Response: response}
 		if committed {
 			// H stays held while the bounded handler completes its accepted
 			// response. Server cancellation cannot win its reply select.
-			if servedErr := <-request.served; !lostReplyOnly(servedErr) {
+			if servedErr := <-request.served; !hostreply.LostOnly(servedErr) {
 				err = errors.Join(err, servedErr)
 			}
 		}
 		return committed, err
 	default:
-		request.reply <- controlResponse{wireResponse: wireResponse{Status: statusWire(s.snapshot()), Code: "invalid_control"}}
+		request.reply <- controlResponse{Response: hostwire.Response{Status: hostwire.EncodeStatus(s.snapshot()), Code: "invalid_control"}}
 		return false, nil
 	}
 }
 
-func (s *service) snapshot() Status {
+func (s *service) snapshot() protocol.Status {
 	status := s.status
 	status.Fault = s.permanent
 	status.Child = nil
@@ -200,16 +208,16 @@ func (s *service) close(ctx context.Context) (closeErr error) {
 	if s.readiness != nil {
 		s.readiness.Stop()
 	}
-	s.retention.stopScheduling()
+	s.retention.StopScheduling()
 	closeErr = s.joinStoppedChild()
 	s.joinRetention()
-	s.joinInstallationProbe()
+	hostprobe.Join(s.installation, s.requests, s.replyStopping)
 	lease, leaseErr := s.awaitStoppedExecution(ctx)
 	closeErr = errors.Join(closeErr, leaseErr)
 	if lease != nil {
 		defer func() { closeErr = errors.Join(closeErr, lease.Close()) }()
 		if s.status.StopAccepted && closeErr == nil {
-			_, receiptErr := publishRecord(ctx, s.journal, closedName(s.epoch.Sequence), closedRecord{Stop: *s.stopIntent})
+			_, receiptErr := hostjournal.Publish(ctx, s.journal, hostjournal.ClosedName(s.epoch.Sequence), hostjournal.Closed{Stop: *s.stopIntent})
 			closeErr = errors.Join(closeErr, receiptErr)
 		}
 	}

@@ -5,7 +5,11 @@ import (
 	"errors"
 	"io"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
+	taskinterpretation "github.com/hishamkaram/delegation-layer/internal/task/interpretation"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
 )
 
 // ErrEvidenceAbsent means a declared optional artifact was absent at sealing.
@@ -35,10 +39,10 @@ type (
 	// mandatory in every valid task, so an empty Permission means the caller
 	// supplied no context. Empty Model and Effort are legitimate defaults.
 	Input struct {
-		Seal            task.ProviderExitRecord
-		ExpectedSession task.SessionExpectation
-		RecordedSession *task.SessionIdentity
-		RequestedConfig task.TaskConfig
+		Seal            exitrecord.ProviderExitRecord
+		ExpectedSession tasksession.SessionExpectation
+		RecordedSession *tasksession.SessionIdentity
+		RequestedConfig taskrequest.TaskConfig
 	}
 	// Evidence supplies callback-scoped readers; retaining a reader does not retain access.
 	Evidence interface {
@@ -49,17 +53,17 @@ type (
 		ReadNamed(string, func(io.Reader) error) error
 	}
 	Interpreter interface {
-		Reference() task.PredicateRef
-		Evaluate(Input, Evidence, io.Writer) (task.Interpretation, error)
+		Reference() predicateref.PredicateRef
+		Evaluate(Input, Evidence, io.Writer) (taskinterpretation.Interpretation, error)
 	}
 	// RecoveryInterpreter is the narrow consumer-owned contract used by
 	// offline rechecks. Reference identifies the registered interpreter;
 	// Target identifies the explicit derived assessment predicate. Recover is
 	// passed the original sealed input and must not rewrite its seal predicate.
 	RecoveryInterpreter interface {
-		Target() task.PredicateRef
-		Reference() task.PredicateRef
-		CanRecover(source task.PredicateRef) bool
-		Recover(Input, Evidence, io.Writer) (task.Interpretation, error)
+		Target() predicateref.PredicateRef
+		Reference() predicateref.PredicateRef
+		CanRecover(source predicateref.PredicateRef) bool
+		Recover(Input, Evidence, io.Writer) (taskinterpretation.Interpretation, error)
 	}
 )

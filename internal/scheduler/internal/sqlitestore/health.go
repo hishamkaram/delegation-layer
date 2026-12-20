@@ -4,21 +4,24 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"io/fs"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	schedulehealth "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/health"
+	schedulequota "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/quota"
+
+	scheduleinstant "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/instant"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
-func (s *Store) Health(ctx context.Context, id string, now time.Time) (contract.Health, error) {
-	if err := contract.ValidateInstant("health now", now); err != nil {
-		return contract.Health{}, err
+func (s *Store) Health(ctx context.Context, id string, now time.Time) (schedulehealth.Health, error) {
+	if err := scheduleinstant.ValidateInstant("health now", now); err != nil {
+		return schedulehealth.Health{}, err
 	}
-	if err := task.ValidateTaskID(id); err != nil {
-		return contract.Health{}, err
+	if err := recordid.ValidateTaskID(id); err != nil {
+		return schedulehealth.Health{}, err
 	}
-	var h contract.Health
+	var h schedulehealth.Health
 	err := s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
 		var err error
 		h, err = readHealth(ctx, tx, id, now)
@@ -27,8 +30,8 @@ func (s *Store) Health(ctx context.Context, id string, now time.Time) (contract.
 	return h, err
 }
 
-func readHealth(ctx context.Context, tx *sql.Tx, id string, now time.Time) (contract.Health, error) {
-	h := contract.Health{ScheduleID: id}
+func readHealth(ctx context.Context, tx *sql.Tx, id string, now time.Time) (schedulehealth.Health, error) {
+	h := schedulehealth.Health{ScheduleID: id}
 	if _, _, err := scheduleState(ctx, tx, id); err != nil {
 		return h, err
 	}
@@ -62,14 +65,14 @@ func readHealth(ctx context.Context, tx *sql.Tx, id string, now time.Time) (cont
 	}
 
 	notification, err := readNotification(ctx, tx, `WHERE schedule_id=? ORDER BY created_at DESC,event_id DESC LIMIT 1`, id)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil && !task.RecordAbsent(err) {
 		return h, err
 	}
 	h.LastNotification = notification
 	return h, nil
 }
 
-func readHoldHealth(ctx context.Context, tx *sql.Tx, id string, now time.Time) (*contract.QuotaHold, bool, error) {
+func readHoldHealth(ctx context.Context, tx *sql.Tx, id string, now time.Time) (*schedulequota.QuotaHold, bool, error) {
 	hold, err := readQuotaHold(ctx, tx, id)
 	if err != nil {
 		return nil, false, err
@@ -101,13 +104,13 @@ func streakBoundary(ctx context.Context, tx *sql.Tx, id string) (int64, error) {
 	return boundary.Int64, nil
 }
 
-func readHealthOccurrence(ctx context.Context, tx *sql.Tx, id string, committed bool) (*contract.HealthOccurrence, error) {
+func readHealthOccurrence(ctx context.Context, tx *sql.Tx, id string, committed bool) (*schedulehealth.HealthOccurrence, error) {
 	query := `SELECT o.task_id,o.due_unix_nanos,r.observed_at FROM occurrences o LEFT JOIN occurrence_results r ON r.task_id=o.task_id WHERE o.schedule_id=?`
 	if committed {
 		query += ` AND r.verdict='committed'`
 	}
 	query += ` ORDER BY o.due_unix_nanos DESC LIMIT 1`
-	var h contract.HealthOccurrence
+	var h schedulehealth.HealthOccurrence
 	var due int64
 	var observed sql.NullInt64
 	err := tx.QueryRowContext(ctx, query, id).Scan(&h.TaskID, &due, &observed)
@@ -117,9 +120,9 @@ func readHealthOccurrence(ctx context.Context, tx *sql.Tx, id string, committed 
 	if err != nil {
 		return nil, classify(err)
 	}
-	h.Due = contract.InstantFromUnixNanos(due)
+	h.Due = scheduleinstant.InstantFromUnixNanos(due)
 	if observed.Valid {
-		v := contract.InstantFromUnixNanos(observed.Int64)
+		v := scheduleinstant.InstantFromUnixNanos(observed.Int64)
 		h.ObservedAt = &v
 	}
 	return &h, nil

@@ -11,6 +11,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"golang.org/x/sys/unix"
 )
 
@@ -28,9 +31,13 @@ func classify(stage string, err error) error {
 	}
 	code := Changed
 	switch {
+	case errors.Is(err, prooferr.ErrUncertainDurability):
+		// A failed proof establishes no other class: the state is retried as
+		// changed, never reported as absent, denied or mismatched.
+		code = Changed
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		code = Timeout
-	case errors.Is(err, fs.ErrNotExist):
+	case task.RecordAbsent(err):
 		code = NotFound
 	case errors.Is(err, fs.ErrPermission):
 		code = PermissionDenied
@@ -38,7 +45,7 @@ func classify(stage string, err error) error {
 		code = NotDirectory
 	case errors.Is(err, unix.EMFILE), errors.Is(err, unix.ENFILE), errors.Is(err, unix.ENOMEM):
 		code = ResourceLimit
-	case errors.Is(err, task.ErrIdentityMismatch):
+	case prooferr.DecisionIs(err, taskfault.ErrIdentityMismatch):
 		code = Changed
 	case rootEscape(err):
 		// os.Root returns this private error for rooted symlink containment.
@@ -116,7 +123,7 @@ func validateRequest(ctx context.Context, operation Operation, request Request) 
 	if err = validateScopeSelection(request.Scope); err != nil {
 		return "", err
 	}
-	if request.ExpectedRoot != "" && task.ValidateSHA256(request.ExpectedRoot) != nil {
+	if request.ExpectedRoot != "" && taskdigest.ValidateSHA256(request.ExpectedRoot) != nil {
 		return "", failure(InvalidRequest, "root_guard", nil)
 	}
 	if err = validateOptions(operation, request, path); err != nil {

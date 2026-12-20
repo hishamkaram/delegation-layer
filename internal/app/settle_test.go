@@ -3,91 +3,71 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/historicalqueue"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/queuewindow"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/settlementcase"
+
+	waitpoll "github.com/hishamkaram/delegation-layer/internal/app/taskwait/watch"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/taskids"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/savedqueue"
+	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
+	supervisorfixturestore "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/store"
+	lifetimeclosure "github.com/hishamkaram/delegation-layer/internal/task/lifetime/closure"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/nativecatalog"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/historicalpair"
+
+	execfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/executable"
+	"golang.org/x/sys/unix"
+
+	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/taskwait"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
+
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
-	supervisorfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/bindingrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdisposition "github.com/hishamkaram/delegation-layer/internal/task/disposition"
+	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/taskfacts"
 )
 
-func TestSettlementCommandAcceptsExactPrepareAndConfirm(t *testing.T) {
-	for _, argv := range [][]string{
-		{"settle", waitFirstID, "--prepare", "--json"},
-		{"settle", waitFirstID, "--confirm", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--json"},
-	} {
-		if _, err := ParseArguments(argv); err != nil {
-			t.Fatalf("exact maintenance-only settlement command refused: %v", err)
-		}
-	}
-}
-
-func recordSettlementLifetime(t *testing.T, td *taskdir.TaskDir, placement *task.LifetimeCustodyPlacement) {
-	t.Helper()
-	boot, err := lifetime.BootID()
-	requireSettlementTest(t, err)
-	self, err := lifetime.ObserveProcess(os.Getpid())
-	requireSettlementTest(t, err)
-	owner, err := td.AcquireLifetimeOwner(t.Context())
-	requireSettlementTest(t, err)
-	defer func() {
-		if closeErr := owner.Release(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	}()
-	deadline := time.Now().UTC().Add(time.Hour)
-	_, err = td.RecordLifetimeIntentContext(t.Context(), taskdir.LifetimeIntentFacts{ScopeKind: task.LifetimeScopeProcessGroup, Assurance: task.LifetimeAssuranceCooperative, ScopePlan: "pg:" + td.TaskID, BootID: boot, Deadline: deadline})
-	requireSettlementTest(t, err)
-	_, err = td.RecordLifetimeRegistrationContext(t.Context(), taskdir.LifetimeRegistrationFacts{ScopeKind: task.LifetimeScopeProcessGroup, Assurance: task.LifetimeAssuranceCooperative, ScopeID: "pg:" + td.TaskID, BootID: boot, Deadline: deadline, CustodyPlacement: placement})
-	requireSettlementTest(t, err)
-	_, err = td.RecordLifetimeWorkerContext(t.Context(), taskdir.LifetimeWorkerFacts{PID: 1 << 30, ProcessStart: self.StartToken(), BootID: boot})
-	requireSettlementTest(t, err)
-	_, err = td.RecordLifetimeLaunchContext(t.Context(), taskdir.LifetimeLaunchFacts{Sequence: 1, PID: 1<<30 + 1, ProcessStart: self.StartToken(), PGID: 1<<30 + 1})
-	requireSettlementTest(t, err)
-}
-
-func confirmSettlementForTest(t *testing.T, td *taskdir.TaskDir) *task.OperatorDispositionRecord {
-	t.Helper()
-	receipt, err := td.ReadSupervisorReceipt()
-	requireSettlementTest(t, err)
-	queue := task.OperatorDispositionQueue{NumericTaskID: receipt.NumericTaskID, Label: receipt.Label, Ended: true}
-	_, challenge, err := td.PrepareOperatorDispositionContext(t.Context(), queue, lifetime.NativeObservation{})
-	requireSettlementTest(t, err)
-	record, err := td.ConfirmOperatorDispositionContext(t.Context(), queue, challenge, lifetime.NativeObservation{})
-	requireSettlementTest(t, err)
-	return record
-}
-
-func settledObservationFixture(t *testing.T) (*taskdir.Store, *taskdir.TaskDir) {
-	t.Helper()
-	store, td, _ := newAppTestTask(t, false)
-	prepareSettlementAdmission(t, td)
-	recordSettlementLifetime(t, td, nil)
-	confirmSettlementForTest(t, td)
-	return store, td
-}
-
 func TestSettlementPublicConsumersStopWithoutReadyOrNativeClosure(t *testing.T) {
-	store, td := settledObservationFixture(t)
+	store, td := settlementcase.Observed(t)
 	commands := map[string]func() commandResult{
 		"status": func() commandResult {
-			return status(Arguments{Root: store.Root, TaskID: td.TaskID}, Dependencies{ReportDiagnostic: func(error) {}})
+			return status(Arguments{Values: commandinput.Values{Root: store.Root, TaskID: td.TaskID}}, Dependencies{ReportDiagnostic: func(error) {}})
 		},
 		"collect": func() commandResult {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
-			return collectContext(ctx, Arguments{Root: store.Root, TaskID: td.TaskID, Watch: time.Hour}, storeDependencies{reportDiagnostic: func(error) {}})
+			return collectContext(ctx, Arguments{Values: commandinput.Values{Root: store.Root, TaskID: td.TaskID, Watch: time.Hour}}, storeDependencies{reportDiagnostic: func(error) {}})
 		},
 		"wait": func() commandResult {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
-			return waitTasksContext(ctx, Arguments{Root: store.Root, WaitTaskIDs: []string{td.TaskID}, Watch: time.Hour}, storeDependencies{})
+			return waitTasksContext(ctx, Arguments{Values: commandinput.Values{Root: store.Root, WaitOptions: commandinput.WaitOptions{WaitTaskIDs: []string{td.TaskID}}, Watch: time.Hour}}, storeDependencies{})
 		},
 	}
 	for name, run := range commands {
@@ -95,9 +75,9 @@ func TestSettlementPublicConsumersStopWithoutReadyOrNativeClosure(t *testing.T) 
 			assertAdministrativeSettlementObservation(t, name, run())
 		})
 	}
-	evidence, err := taskdir.LoadLifetimeEvidenceContext(t.Context(), td)
-	requireSettlementTest(t, err)
-	closure, err := task.ResolveLifetimeClosure(evidence)
+	evidence, err := lifetimeread.LoadEvidence(t.Context(), td)
+	settlementcase.Require(t, err)
+	closure, err := lifetimeclosure.ResolveLifetimeClosure(evidence)
 	if err != nil || closure.Closed() {
 		t.Fatalf("closure=%+v err=%v", closure, err)
 	}
@@ -107,9 +87,9 @@ func TestSettlementPublicConsumersStopWithoutReadyOrNativeClosure(t *testing.T) 
 }
 
 func TestSettlementCLIReadOnlyPrepareAndExplicitConfirm(t *testing.T) {
-	fixture := prepareHistoricalObservationPhase(t, pueue.StateRunning)
-	writeEndedHistoricalMigrationStatus(t, fixture)
-	recordSettlementLifetime(t, fixture.td, nil)
+	fixture := prepareHistoricalObservationPhase(t, queueprotocol.StateRunning)
+	historicalqueue.Ended(t, fixture.statusPath, fixture.req, fixture.receipt.NumericTaskID)
+	settlementcase.RecordLifetime(t, fixture.td, nil)
 	deps := fixture.dependencies()
 	probe := filepath.Join(fixture.root, ".probe")
 	if err := os.Remove(probe); err != nil {
@@ -118,13 +98,13 @@ func TestSettlementCLIReadOnlyPrepareAndExplicitConfirm(t *testing.T) {
 	if err := os.WriteFile(probe, []byte("write support forbidden"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	before := supervisorfixture.SnapshotStore(t, fixture.root)
-	a := Arguments{Root: fixture.root, TaskID: fixture.td.TaskID, SettlementPrepare: true}
+	before := supervisorfixturestore.SnapshotStore(t, fixture.root)
+	a := Arguments{Values: commandinput.Values{Root: fixture.root, TaskID: fixture.td.TaskID, SettlementOptions: commandinput.SettlementOptions{SettlementPrepare: true}}}
 	prepared := settleContext(t.Context(), a, deps)
 	if prepared.code != 0 || prepared.response.Settlement == nil || prepared.response.Settlement.AdministrativeState != "prepared" {
 		t.Fatalf("read-only prepare: %+v", prepared)
 	}
-	if !reflect.DeepEqual(before, supervisorfixture.SnapshotStore(t, fixture.root)) {
+	if !reflect.DeepEqual(before, supervisorfixturestore.SnapshotStore(t, fixture.root)) {
 		t.Fatal("prepare modified storage or ran a filesystem probe")
 	}
 	a.SettlementPrepare = false
@@ -149,40 +129,25 @@ func TestSettlementCLIReadOnlyPrepareAndExplicitConfirm(t *testing.T) {
 	}
 }
 
-func TestSettlementArgumentsRejectAmbiguousOrRemoteApproval(t *testing.T) {
-	for _, argv := range [][]string{
-		{"settle", waitFirstID},
-		{"settle", waitFirstID, "--prepare", "--confirm", strings.Repeat("a", 64)},
-		{"settle", waitFirstID, "--confirm", ""},
-		{"settle", waitFirstID, "--confirm", "bad"},
-		{"settle", "remote:" + waitFirstID, "--prepare"},
-		{"settle", waitFirstID, waitSecondID, "--prepare"},
-	} {
-		if _, err := ParseArguments(argv); err == nil {
-			t.Fatalf("accepted ambiguous settlement: %q", argv)
-		}
-	}
-}
-
 func TestSettlementLateRealOutcomeAndMalformedAdministrativeHistoryPrecedence(t *testing.T) {
 	for _, verdict := range []string{task.VerdictCommitted, task.VerdictRejected} {
 		t.Run(verdict, func(t *testing.T) {
-			store, td, _ := newAppTestTask(t, false)
-			meta := prepareSettlementAdmission(t, td)
-			recordSettlementLifetime(t, td, nil)
-			confirmSettlementForTest(t, td)
+			store, td, _ := lifecyclefixture.NewAppTestTask(t, false)
+			meta := settlementcase.PrepareAdmission(t, td)
+			settlementcase.RecordLifetime(t, td, nil)
+			settlementcase.Confirm(t, td)
 			before, err := os.ReadFile(filepath.Join(td.Dir, "operator-disposition.json"))
-			requireSettlementTest(t, err)
+			settlementcase.Require(t, err)
 			// Late finalization uses the normal runner/store owner without a provider process.
 			permit, err := td.PrepareStart(0)
-			requireSettlementTest(t, err)
-			requireSettlementTest(t, permit.Consume())
-			requireSettlementTest(t, td.RecordStarted(0))
-			requireSettlementTest(t, td.WriteRawFiles("late real answer\n", ""))
-			if _, err = td.Seal(task.InvocationStarted, 0, "", meta.Predicate); err != nil {
+			settlementcase.Require(t, err)
+			settlementcase.Require(t, permit.Consume())
+			settlementcase.Require(t, td.RecordStarted(0))
+			settlementcase.Require(t, td.WriteRawFiles("late real answer\n", ""))
+			if _, err = td.Seal(exitrecord.InvocationStarted, 0, "", meta.Predicate); err != nil {
 				t.Fatal(err)
 			}
-			requireSettlementTest(t, permit.Release())
+			settlementcase.Require(t, permit.Release())
 			name := "result.txt"
 			if verdict == task.VerdictRejected {
 				name = "publish.reject"
@@ -194,40 +159,23 @@ func TestSettlementLateRealOutcomeAndMalformedAdministrativeHistoryPrecedence(t 
 			for _, malformed := range []bool{false, true} {
 				assertLateSettlementOutcome(t, store, td, verdict, malformed)
 			}
-			requireSettlementTest(t, os.WriteFile(filepath.Join(td.Dir, "operator-disposition.json"), before, 0o600))
+			settlementcase.Require(t, os.WriteFile(filepath.Join(td.Dir, "operator-disposition.json"), before, 0o600))
 		})
 	}
 }
 
-func prepareSettlementAdmission(t *testing.T, td *taskdir.TaskDir) *task.MetaRecord {
-	t.Helper()
-	_, meta, err := td.PreparedRecords()
-	requireSettlementTest(t, err)
-	permit, err := td.PrepareSubmission(meta.SupervisorConfig)
-	requireSettlementTest(t, err)
-	submit, err := permit.Record()
-	requireSettlementTest(t, err)
-	requireSettlementTest(t, errors.Join(permit.Consume(), permit.Release()))
-	id := int64(7)
-	observed := pueue.Observation{Matched: true, State: pueue.StateEnded, NumericTaskID: id, Binding: submit.Supervisor, Identity: pueue.Identity{RootID: submit.RootID, TaskID: submit.TaskID, SpecSHA256: submit.SpecSHA256, MetaSHA256: submit.MetaSHA256, NumericTaskID: &id}}
-	receipt, err := observed.Receipt()
-	requireSettlementTest(t, err)
-	requireSettlementTest(t, td.RecordSupervisorReceipt(*receipt))
-	return meta
-}
-
 func TestSettlementHistoricalDrainControlRefusesReusedNumericWrongLabel(t *testing.T) {
 	fixture := prepareObservationPhasePublishedInstallation(t)
-	current, found, err := pueue.ReadPrivateSupervisorBinding(fixture.root)
+	current, found, err := bindingrecord.Read(fixture.root)
 	if err != nil || !found || current == fixture.predecessor {
 		t.Fatalf("fixture did not install a different generation: %+v %v", current, err)
 	}
-	writeSavedPrivateCancelStatus(t, fixture.statusPath, "delegate:"+fixture.store.RootID+":"+strings.Repeat("9", 32), pueue.StateQueued)
+	savedqueue.Write(t, fixture.statusPath, "delegate:"+fixture.store.RootID+":"+strings.Repeat("9", 32), queueprotocol.StateQueued)
 	pin, err := fixture.store.PinRootContext(t.Context())
-	requireSettlementTest(t, err)
+	settlementcase.Require(t, err)
 	var client *pueue.Client
 	err = pueue.WithExistingBootstrapLockContext(t.Context(), fixture.root, func(ctx context.Context) error {
-		if _, beginErr := pueue.BeginPrivateUpgradeWithLock(ctx, pin, pueue.UpgradeOperationRequired, fixture.options); beginErr != nil {
+		if _, beginErr := pueue.BeginPrivateUpgradeWithLock(ctx, pin, upgradestate.UpgradeOperationRequired, fixture.options); beginErr != nil {
 			return beginErr
 		}
 		var probeErr error
@@ -243,34 +191,27 @@ func TestSettlementHistoricalDrainControlRefusesReusedNumericWrongLabel(t *testi
 		}
 	}()
 	permit, err := fixture.td.PrepareStop(strings.Repeat("8", 32), "user", time.Time{})
-	requireSettlementTest(t, err)
+	settlementcase.Require(t, err)
 	defer func() {
 		if closeErr := permit.Release(); closeErr != nil {
 			t.Error(closeErr)
 		}
 	}()
-	resetHistoricalSupervisorCommandLog(t, fixture)
+	testfile.Write(t, fixture.commandLog, nil)
 	result, err := client.Stop(t.Context(), permit)
-	if !errors.Is(err, pueue.ErrUnknown) || result.Matched || result.Attempted {
+	if !errors.Is(err, queueprotocol.ErrUnknown) || result.Matched || result.Attempted {
 		t.Fatalf("retired task addressed reused numeric row: %+v %v", result, err)
 	}
 	assertNoSettlementControlMutation(t, observePhaseStatusCommands(fixture)())
-}
-
-func requireSettlementTest(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
 }
 
 func assertLateSettlementOutcome(t *testing.T, store *taskdir.Store, td *taskdir.TaskDir, verdict string, malformed bool) {
 	t.Helper()
 
 	if malformed {
-		requireSettlementTest(t, os.WriteFile(filepath.Join(td.Dir, "operator-disposition.json"), []byte("{malformed"), 0o600))
+		settlementcase.Require(t, os.WriteFile(filepath.Join(td.Dir, "operator-disposition.json"), []byte("{malformed"), 0o600))
 	}
-	result := collect(Arguments{Root: store.Root, TaskID: td.TaskID}, storeDependencies{reportDiagnostic: func(error) {}})
+	result := collect(Arguments{Values: commandinput.Values{Root: store.Root, TaskID: td.TaskID}}, storeDependencies{reportDiagnostic: func(error) {}})
 	want := 0
 	if verdict == task.VerdictRejected {
 		want = 4
@@ -278,21 +219,21 @@ func assertLateSettlementOutcome(t *testing.T, store *taskdir.Store, td *taskdir
 	if result.code != want || result.response.Outcome == nil || result.response.Settlement != nil {
 		t.Fatalf("outcome lost precedence malformed=%t: %+v", malformed, result)
 	}
-	reader, readErr := taskdir.OpenReadOnlyStoreContext(t.Context(), store.Root, NativePredicates())
-	requireSettlementTest(t, readErr)
+	reader, readErr := taskdir.OpenReadOnlyStoreContext(t.Context(), store.Root, nativecatalog.Predicates())
+	settlementcase.Require(t, readErr)
 	facts, readErr := reader.ReadTaskEvidence(t.Context(), td.TaskID)
-	requireSettlementTest(t, reader.Close())
+	settlementcase.Require(t, reader.Close())
 	if readErr != nil || facts.OperatorDisposition != nil || facts.Inspection.Outcome == nil {
 		t.Fatalf("read-only outcome hidden: %+v %v", facts, readErr)
 	}
 }
 
 func TestSettlementGhostStatusStopsExistingLifetimePending(t *testing.T) {
-	fixture := prepareHistoricalObservationPhase(t, pueue.StateRunning)
-	writeEndedHistoricalMigrationStatus(t, fixture)
-	recordSettlementLifetime(t, fixture.td, nil)
-	confirmSettlementForTest(t, fixture.td)
-	result := status(Arguments{Root: fixture.root, TaskID: fixture.td.TaskID}, fixture.dependencies())
+	fixture := prepareHistoricalObservationPhase(t, queueprotocol.StateRunning)
+	historicalqueue.Ended(t, fixture.statusPath, fixture.req, fixture.receipt.NumericTaskID)
+	settlementcase.RecordLifetime(t, fixture.td, nil)
+	settlementcase.Confirm(t, fixture.td)
+	result := status(Arguments{Values: commandinput.Values{Root: fixture.root, TaskID: fixture.td.TaskID}}, fixture.dependencies())
 	if result.code != 0 || result.response.Pending != nil || result.response.Settlement == nil || result.response.Failure == nil || result.response.Failure.Code != "administrative_settlement" {
 		t.Fatalf("ended cooperative ghost stayed in lifetime polling: %+v", result)
 	}
@@ -327,10 +268,10 @@ func assertNoSettlementControlMutation(t *testing.T, commands [][]string) {
 }
 
 func TestSettlementMixedCommittedWaitPreservesAnyAllContract(t *testing.T) {
-	store, settled := settledObservationFixture(t)
-	committed, _ := newAppTaskInStore(t, store, waitFirstID, true, nil)
-	winner, cleanupErr, collectErr := committed.Collect(task.FixturePredicateRef())
-	requireSettlementTest(t, errors.Join(cleanupErr, collectErr))
+	store, settled := settlementcase.Observed(t)
+	committed, _ := lifecyclefixture.NewAppTaskInStore(t, store, taskids.First, true, nil)
+	winner, cleanupErr, collectErr := committed.Collect(predicateref.FixturePredicateRef())
+	settlementcase.Require(t, errors.Join(cleanupErr, collectErr))
 	if winner == nil || winner.Verdict != task.VerdictCommitted {
 		t.Fatal("fixture did not publish a genuine committed outcome")
 	}
@@ -347,7 +288,7 @@ func TestSettlementMixedCommittedWaitPreservesAnyAllContract(t *testing.T) {
 		{"all committed first", []string{committed.TaskID, settled.TaskID}, true, 1, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			result := waitTasks(Arguments{Root: store.Root, WaitTaskIDs: test.ids, WaitAll: test.all}, storeDependencies{})
+			result := waitTasks(Arguments{Values: commandinput.Values{Root: store.Root, WaitOptions: commandinput.WaitOptions{WaitTaskIDs: test.ids, WaitAll: test.all}}}, storeDependencies{})
 			if result.code != test.code || result.response.Wait == nil || result.response.Wait.Satisfied != test.satisfied {
 				t.Fatalf("mixed wait changed mode semantics: %+v", result)
 			}
@@ -363,7 +304,7 @@ func TestSettlementMixedCommittedWaitPreservesAnyAllContract(t *testing.T) {
 	}
 }
 
-func assertMixedSettlementWaitSummaries(t *testing.T, watch *WaitResponse, ids []string, settledID string) {
+func assertMixedSettlementWaitSummaries(t *testing.T, watch *taskwait.Report, ids []string, settledID string) {
 	t.Helper()
 	if len(watch.Tasks) != len(ids) {
 		t.Fatalf("mixed wait dropped task summaries: %+v", watch.Tasks)
@@ -377,7 +318,7 @@ func assertMixedSettlementWaitSummaries(t *testing.T, watch *WaitResponse, ids [
 	}
 }
 
-func assertMixedSettlementWaitTask(t *testing.T, item WaitTask, settled bool) {
+func assertMixedSettlementWaitTask(t *testing.T, item taskwait.Item, settled bool) {
 	t.Helper()
 	if settled {
 		if item.Ready || item.Settlement == nil || item.Publication != "unknown" {
@@ -394,8 +335,8 @@ func assertMixedSettlementWaitTask(t *testing.T, item WaitTask, settled bool) {
 }
 
 func TestSettlementMixedPendingWaitKeepsAnyUnsettledMember(t *testing.T) {
-	store, settled := settledObservationFixture(t)
-	pending, _ := newAppTaskInStore(t, store, waitFirstID, true, nil)
+	store, settled := settlementcase.Observed(t)
+	pending, _ := lifecyclefixture.NewAppTaskInStore(t, store, taskids.First, true, nil)
 	for _, test := range []struct {
 		name string
 		ids  []string
@@ -408,7 +349,7 @@ func TestSettlementMixedPendingWaitKeepsAnyUnsettledMember(t *testing.T) {
 		{"all pending first", []string{pending.TaskID, settled.TaskID}, true, 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			result := waitTasks(Arguments{Root: store.Root, WaitTaskIDs: test.ids, WaitAll: test.all}, storeDependencies{})
+			result := waitTasks(Arguments{Values: commandinput.Values{Root: store.Root, WaitOptions: commandinput.WaitOptions{WaitTaskIDs: test.ids, WaitAll: test.all}}}, storeDependencies{})
 			if result.code != test.code || result.response.Wait == nil || result.response.Wait.Satisfied {
 				t.Fatalf("settlement stopped an eligible remaining member: code=%d wait=%+v error=%v", result.code, result.response.Wait, result.err)
 			}
@@ -417,7 +358,7 @@ func TestSettlementMixedPendingWaitKeepsAnyUnsettledMember(t *testing.T) {
 	}
 }
 
-func assertPendingSettlementWaitSummaries(t *testing.T, watch *WaitResponse, ids []string, settledID string) {
+func assertPendingSettlementWaitSummaries(t *testing.T, watch *taskwait.Report, ids []string, settledID string) {
 	t.Helper()
 	if len(watch.Tasks) != len(ids) {
 		t.Fatalf("mixed pending wait dropped summaries: %+v", watch.Tasks)
@@ -438,12 +379,12 @@ func assertPendingSettlementWaitSummaries(t *testing.T, watch *WaitResponse, ids
 }
 
 func TestSettlementAllMembersSettledStopsAny(t *testing.T) {
-	store, first := settledObservationFixture(t)
-	second, _ := newAppTaskInStore(t, store, waitFirstID, false, nil)
-	prepareSettlementAdmission(t, second)
-	recordSettlementLifetime(t, second, nil)
-	confirmSettlementForTest(t, second)
-	result := waitTasks(Arguments{Root: store.Root, WaitTaskIDs: []string{first.TaskID, second.TaskID}}, storeDependencies{})
+	store, first := settlementcase.Observed(t)
+	second, _ := lifecyclefixture.NewAppTaskInStore(t, store, taskids.First, false, nil)
+	settlementcase.PrepareAdmission(t, second)
+	settlementcase.RecordLifetime(t, second, nil)
+	settlementcase.Confirm(t, second)
+	result := waitTasks(Arguments{Values: commandinput.Values{Root: store.Root, WaitOptions: commandinput.WaitOptions{WaitTaskIDs: []string{first.TaskID, second.TaskID}}}}, storeDependencies{})
 	if result.code != 1 || result.response.Wait == nil || result.response.Wait.Satisfied {
 		t.Fatalf("all-settled any-of kept watching: %+v", result)
 	}
@@ -457,14 +398,14 @@ func TestSettlementAllMembersSettledStopsAny(t *testing.T) {
 type settlementPublicationSnapshots struct {
 	*taskdir.ReadOnlyStore
 	pendingID string
-	before    taskdir.TaskEvidence
-	after     taskdir.TaskEvidence
+	before    taskfacts.TaskEvidence
+	after     taskfacts.TaskEvidence
 	reads     int
 }
 
-func (r *settlementPublicationSnapshots) ReadTaskEvidence(ctx context.Context, id string) (taskdir.TaskEvidence, error) {
+func (r *settlementPublicationSnapshots) ReadTaskEvidence(ctx context.Context, id string) (taskfacts.TaskEvidence, error) {
 	if err := ctx.Err(); err != nil {
-		return taskdir.TaskEvidence{TaskID: id}, err
+		return taskfacts.TaskEvidence{TaskID: id}, err
 	}
 	if id != r.pendingID {
 		return r.ReadOnlyStore.ReadTaskEvidence(ctx, id)
@@ -477,30 +418,234 @@ func (r *settlementPublicationSnapshots) ReadTaskEvidence(ctx context.Context, i
 }
 
 func TestSettlementAnyFollowsCanonicalPendingPublication(t *testing.T) {
-	store, settled := settledObservationFixture(t)
-	pending, _ := newAppTaskInStore(t, store, waitFirstID, true, nil)
-	reader, err := taskdir.OpenReadOnlyStoreContext(t.Context(), store.Root, NativePredicates())
-	requireSettlementTest(t, err)
-	t.Cleanup(func() { requireSettlementTest(t, reader.Close()) })
+	store, settled := settlementcase.Observed(t)
+	pending, _ := lifecyclefixture.NewAppTaskInStore(t, store, taskids.First, true, nil)
+	reader, err := taskdir.OpenReadOnlyStoreContext(t.Context(), store.Root, nativecatalog.Predicates())
+	settlementcase.Require(t, err)
+	t.Cleanup(func() { settlementcase.Require(t, reader.Close()) })
 	before, err := reader.ReadTaskEvidence(t.Context(), pending.TaskID)
-	requireSettlementTest(t, err)
+	settlementcase.Require(t, err)
 	if before.Inspection == nil || before.Inspection.Outcome != nil || before.Seal == nil {
 		t.Fatal("fixture did not start with genuine pending sealed evidence")
 	}
-	winner, cleanupErr, collectErr := pending.Collect(task.FixturePredicateRef())
-	requireSettlementTest(t, errors.Join(cleanupErr, collectErr))
+	winner, cleanupErr, collectErr := pending.Collect(predicateref.FixturePredicateRef())
+	settlementcase.Require(t, errors.Join(cleanupErr, collectErr))
 	if winner == nil || winner.Verdict != task.VerdictCommitted {
 		t.Fatal("fixture did not canonically commit its pending outcome")
 	}
 	after, err := reader.ReadTaskEvidence(t.Context(), pending.TaskID)
-	requireSettlementTest(t, err)
+	settlementcase.Require(t, err)
 	snapshots := &settlementPublicationSnapshots{ReadOnlyStore: reader, pendingID: pending.TaskID, before: before, after: after}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	ids := []string{settled.TaskID, pending.TaskID}
-	result := watchWaitTasks(ctx, Arguments{WaitTaskIDs: ids, Watch: 5 * time.Second}, snapshots, newResponse("wait"), time.Nanosecond)
+	result := commandOutcome(waitpoll.Run(ctx, commandinput.Values{WaitOptions: commandinput.WaitOptions{WaitTaskIDs: ids}, Watch: 5 * time.Second}, snapshots, controlresponse.New("wait"), time.Nanosecond))
 	if result.code != 0 || result.response.Wait == nil || !result.response.Wait.Satisfied || snapshots.reads < 2 {
 		t.Fatalf("any-of stopped before real pending publication: code=%d reads=%d wait=%+v error=%v", result.code, snapshots.reads, result.response.Wait, result.err)
 	}
 	assertMixedSettlementWaitSummaries(t, result.response.Wait, ids, settled.TaskID)
+}
+
+func TestSettlementPendingObservationRetainsCommandAndLease(t *testing.T) {
+	for _, confirm := range []bool{false, true} {
+		name := "prepare"
+		if confirm {
+			name = "confirm"
+		}
+		t.Run(name, func(t *testing.T) {
+			fixture, entered, release := prepareSettlementPendingFixture(t)
+			receipt, err := fixture.td.ReadSupervisorReceipt()
+			settlementcase.Require(t, err)
+			queue := taskdisposition.OperatorDispositionQueue{NumericTaskID: receipt.NumericTaskID, Label: receipt.Label, Ended: true}
+			_, challenge, err := fixture.td.PrepareOperatorDispositionContext(t.Context(), queue, processwatch.NativeObservation{})
+			settlementcase.Require(t, err)
+			args := Arguments{Values: commandinput.Values{Root: fixture.root, TaskID: fixture.td.TaskID, SettlementOptions: commandinput.SettlementOptions{SettlementPrepare: !confirm}}}
+			if confirm {
+				args.SettlementConfirm = challenge
+			}
+			deps := fixture.dependencies()
+			// Setup clients join their work. The ordinary CLI transfers Pending.
+			deps.SupervisorOptions.WaitForPendingClose = false
+			deps.SupervisorOptions.ObservationTimeout = 2 * time.Second
+			started := make(chan queueprotocol.CommandEvent, 1)
+			deps.SupervisorOptions.Observer = func(event queueprotocol.CommandEvent) {
+				if event.Stage == "started" && slices.Contains(event.Argv, "label="+receipt.Label) {
+					started <- event
+				}
+			}
+			call := startSettlementPendingCall(t, args, deps, release)
+			awaitSettlementPendingGate(t, entered, call.done)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			var event queueprotocol.CommandEvent
+			select {
+			case event = <-started:
+			case <-ctx.Done():
+				t.Fatal("label query did not publish its native Start")
+			}
+			select {
+			case <-call.done:
+			case <-ctx.Done():
+				t.Fatal("settlement did not return within the finite observation window while its label query remained owned")
+			}
+			pending := requireSettlementPendingResult(t, fixture, call.result, event)
+			requireSettlementBootstrapLease(t, fixture.root, true)
+			settlementcase.Require(t, release())
+			joinSettlementPending(t, call.result.err)
+			queuewindow.AssertResult(t, pending)
+			requireSettlementBootstrapLease(t, fixture.root, false)
+			requireNoPendingSettlementSidecar(t, fixture)
+		})
+	}
+}
+
+// Only the task-specific status blocks. The saved-private readiness probe and
+// real store preparation finish before the native command enters this FIFO.
+func prepareSettlementPendingFixture(t *testing.T) (*historicalSupervisorFixture, string, func() error) {
+	t.Helper()
+	fixture := newHistoricalSupervisorFixturePaths(t)
+	workspace, _ := prepareHistoricalSupervisorExecutables(t, fixture)
+	base := filepath.Dir(fixture.root)
+	fifo, enabled, entered := filepath.Join(base, "label-release"), filepath.Join(base, "label-hold"), filepath.Join(base, "label-entered")
+	settlementcase.Require(t, unix.Mkfifo(fifo, 0o600))
+	gate, err := os.OpenFile(fifo, os.O_RDWR, 0)
+	settlementcase.Require(t, err)
+	release := sync.OnceValue(func() error {
+		_, writeErr := gate.WriteString("release\n")
+		return errors.Join(writeErr, gate.Close())
+	})
+	t.Cleanup(func() { settlementcase.Require(t, release()) })
+	prefix := fmt.Sprintf(`#!/bin/sh
+set -eu
+if [ -f '%s' ]; then
+  for argument in "$@"; do
+    case "$argument" in
+      label=*)
+        printf 'started\n' > '%s'
+        IFS= read -r release < '%s'
+        break
+        ;;
+    esac
+  done
+fi
+`, enabled, entered, fifo)
+	pidPath := filepath.Join(fixture.root, ".supervisor", "run", "pueue.pid")
+	execfixture.WriteExecutable(t, fixture.clientA, prefix+historicalpair.Client("A", fixture.readyPath, pidPath, fixture.statusPath, fixture.commandLog))
+	fixture.options = historicalpair.Options()
+	prepareHistoricalSupervisorTask(t, fixture, workspace)
+	historicalqueue.Ended(t, fixture.statusPath, fixture.req, fixture.receipt.NumericTaskID)
+	settlementcase.RecordLifetime(t, fixture.td, nil)
+	settlementcase.Require(t, os.WriteFile(enabled, nil, 0o600))
+	return fixture, entered, release
+}
+
+type settlementPendingCall struct {
+	done   chan struct{}
+	result commandResult
+}
+
+func startSettlementPendingCall(t *testing.T, args Arguments, deps Dependencies, release func() error) *settlementPendingCall {
+	t.Helper()
+	call := &settlementPendingCall{done: make(chan struct{})}
+	t.Cleanup(func() {
+		settlementcase.Require(t, release())
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+		defer cancel()
+		queuewindow.Wait(t, ctx, call.done, "settlement caller cleanup")
+		joinSettlementPending(t, call.result.err)
+	})
+	go func() {
+		call.result = settleContext(t.Context(), args, deps)
+		close(call.done)
+	}()
+	return call
+}
+
+func awaitSettlementPendingGate(t *testing.T, entered string, done <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(entered); err == nil {
+			return
+		} else if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+			t.Fatal("settlement returned before the exact label command entered its gate")
+		case <-ctx.Done():
+			t.Fatal("exact label command did not enter its gate")
+		case <-ticker.C:
+		}
+	}
+}
+
+func requireSettlementPendingResult(t *testing.T, fixture *historicalSupervisorFixture, result commandResult, event queueprotocol.CommandEvent) *pueue.Pending {
+	t.Helper()
+	var inFlight *pueue.InFlightError
+	if result.code != 1 || result.response.Settlement != nil || !errors.As(result.err, &inFlight) || inFlight.Pending == nil {
+		t.Fatalf("settlement lost its owned pending query: %+v", result)
+	}
+	select {
+	case <-inFlight.Pending.Done():
+		t.Fatal("settlement completed the gated native command")
+	default:
+	}
+	ref, err := processwatch.ObserveProcess(event.PID)
+	settlementcase.Require(t, err)
+	present, err := processwatch.ProcessPresent(ref)
+	if err != nil || !present {
+		t.Fatalf("pending command lost its native process: present=%t err=%v", present, err)
+	}
+	requireNoPendingSettlementSidecar(t, fixture)
+	return inFlight.Pending
+}
+
+func requireNoPendingSettlementSidecar(t *testing.T, fixture *historicalSupervisorFixture) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(fixture.td.Dir, "operator-disposition.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("pending observation created a settlement sidecar: %v", err)
+	}
+}
+
+func requireSettlementBootstrapLease(t *testing.T, root string, held bool) {
+	t.Helper()
+	timeout := 5 * time.Second
+	if held {
+		timeout = 100 * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	entered := false
+	err := pueue.WithExistingBootstrapLockContext(ctx, root, func(context.Context) error {
+		entered = true
+		return nil
+	})
+	if held {
+		if entered || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("pending command released bootstrap EX: entered=%t err=%v", entered, err)
+		}
+	} else if err != nil || !entered {
+		t.Fatalf("joined command retained bootstrap EX: entered=%t err=%v", entered, err)
+	}
+}
+
+func joinSettlementPending(t *testing.T, err error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+	defer cancel()
+	var inFlight *pueue.InFlightError
+	if errors.As(err, &inFlight) && inFlight.Pending != nil {
+		queuewindow.Wait(t, ctx, inFlight.Pending.Done(), "settlement command Wait")
+	}
+	var cleanup *pueue.BootstrapCleanupError
+	if errors.As(err, &cleanup) {
+		queuewindow.Wait(t, ctx, cleanup.Done(), "settlement bootstrap cleanup")
+		if cleanupErr := cleanup.Close(); cleanupErr != nil {
+			t.Errorf("settlement bootstrap cleanup: %v", cleanupErr)
+		}
+	}
 }

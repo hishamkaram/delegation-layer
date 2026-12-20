@@ -4,11 +4,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
+	taskworkspace "github.com/hishamkaram/delegation-layer/internal/task/workspacebinding"
 )
 
 func TestInspectionRequestWorkspaceBindingIsAnIndependentSnapshot(t *testing.T) {
-	original := task.TaskRecord{Workspace: &task.WorkspaceBinding{ID: strings.Repeat("a", 32), Reservation: 1, RequestSHA256: task.ComputeSHA256(nil), BudgetNanos: 1}}
+	original := taskspec.TaskRecord{Workspace: &taskworkspace.WorkspaceBinding{ID: strings.Repeat("a", 32), Reservation: 1, RequestSHA256: taskdigest.ComputeSHA256(nil), BudgetNanos: 1}}
 	copy := CloneTaskRecord(original)
 	copy.Workspace.Reservation++
 	if original.Workspace.Reservation != 1 {

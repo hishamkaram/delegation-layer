@@ -19,8 +19,9 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
-	"github.com/hishamkaram/delegation-layer/internal/execution"
-	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
+	isolatedcmd "github.com/hishamkaram/delegation-layer/internal/execution/isolated"
+	commandreceipt "github.com/hishamkaram/delegation-layer/internal/execution/isolated/receipt"
+	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/pathsearch"
 )
 
 type privatePortalFixture struct {
@@ -50,7 +51,7 @@ func newPrivatePortalFixture(t *testing.T, mode string) *privatePortalFixture {
 	if err = os.WriteFile(configuration, []byte(xml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	executable, err := verifiedexec.LookPath("dbus-daemon", os.Environ())
+	executable, err := pathsearch.LookPath("dbus-daemon", os.Environ())
 	if err != nil {
 		t.Fatalf("private protocol fixture requires installed dbus-daemon: %v", err)
 	}
@@ -69,7 +70,7 @@ func newPrivatePortalFixture(t *testing.T, mode string) *privatePortalFixture {
 	brokerContext, brokerCancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 	go func() {
 		defer brokerCancel()
-		f.waitErr = execution.RunIsolatedCommandNullOutput(brokerContext, owner, f.command)
+		f.waitErr = isolatedcmd.RunNullOutput(brokerContext, owner, f.command)
 		close(f.done)
 	}()
 	waitPrivateBus(t, f)
@@ -132,7 +133,7 @@ func (f *privatePortalFixture) close(t *testing.T) {
 			t.Errorf("private broker join unconfirmed; retained %s", f.directory)
 			return
 		}
-		if f.waitErr != nil && !execution.NativeCommandTimedOut(f.waitErr) {
+		if f.waitErr != nil && !commandreceipt.TimedOut(f.waitErr) {
 			cleanup = errors.Join(cleanup, f.waitErr)
 		}
 	}

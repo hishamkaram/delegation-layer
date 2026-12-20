@@ -7,11 +7,22 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
-	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/boundedio"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/inspectionpath"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/canonicalrecord"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/journalproof"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/persisttime"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/stageoutcome"
+
+	"golang.org/x/sys/unix"
 )
 
 // ControlDir stores nonsecret inspection records outside ordinary tasks. It
@@ -20,7 +31,7 @@ import (
 type ControlDir struct {
 	store *Store
 	dir   string
-	lock  *LockFile
+	lock  *filelease.LockFile
 
 	mu        sync.Mutex
 	idle      *sync.Cond
@@ -30,20 +41,8 @@ type ControlDir struct {
 	closed    bool
 }
 
-// ControlTransaction is the scoped operation lease passed to WithLock. Its
-// methods remain valid until the callback returns, including while Close is
-// waiting for that callback. A transaction must not be retained after the
-// callback returns.
-type ControlTransaction struct {
-	ctx  context.Context
-	d    *ControlDir
-	mu   sync.Mutex
-	idle *sync.Cond
-	open int
-	done bool
-}
-
-const controlOperationTimeout = 5 * time.Second
+// controlOperationLockName is the lock file every control directory holds.
+const controlOperationLockName = ".operation.lock"
 
 // OpenInspection opens the one inspection operation associated with a task ID.
 // It never creates an ordinary task or grants submission/start authority.
@@ -53,7 +52,7 @@ func (s *Store) OpenInspection(taskID string, create bool) (*ControlDir, error) 
 
 // OpenInspectionContext retains the caller deadline while acquiring maintenance.
 func (s *Store) OpenInspectionContext(ctx context.Context, taskID string, create bool) (*ControlDir, error) {
-	if err := task.ValidateTaskID(taskID); err != nil {
+	if err := recordid.ValidateTaskID(taskID); err != nil {
 		return nil, err
 	}
 	return s.openControlDirContext(ctx, filepath.Join(s.Root, "inspections", taskID), create)
@@ -62,7 +61,7 @@ func (s *Store) OpenInspectionContext(ctx context.Context, taskID string, create
 // TryOpenInspectionContext opens only an existing inspection directory. It
 // attempts maintenance once and never waits for a conflicting owner.
 func (s *Store) TryOpenInspectionContext(ctx context.Context, taskID string) (*ControlDir, error) {
-	if err := task.ValidateTaskID(taskID); err != nil {
+	if err := recordid.ValidateTaskID(taskID); err != nil {
 		return nil, err
 	}
 	return s.tryOpenControlDirContext(ctx, filepath.Join(s.Root, "inspections", taskID))
@@ -90,10 +89,10 @@ func (s *Store) OpenInspectionGroupGeneration(generation string, create bool) (*
 // OpenInspectionGroupGenerationContext preserves the caller deadline while
 // opening a supervisor-identity successor journal.
 func (s *Store) OpenInspectionGroupGenerationContext(ctx context.Context, generation string, create bool) (*ControlDir, error) {
-	if !validInspectionGroupGeneration(generation) {
+	if !inspectionpath.ValidGeneration(generation) {
 		return nil, fmt.Errorf("%w: invalid inspection group generation", task.ErrEvidenceFault)
 	}
-	return s.openControlDirContext(ctx, filepath.Join(s.Root, "inspection-group-"+generation), create)
+	return s.openControlDirContext(ctx, filepath.Join(s.Root, inspectionpath.GenerationPrefix+generation), create)
 }
 
 // OpenRunnerRepair opens root-scoped receipts for completed managed-runner
@@ -118,7 +117,7 @@ func (s *Store) tryOpenControlDirContext(ctx context.Context, path string) (*Con
 }
 
 func (s *Store) openControlDirWithWaitContext(ctx context.Context, path string, create, nonblocking bool) (result *ControlDir, err error) {
-	ctx, cancel, err := persistenceContext(ctx)
+	ctx, cancel, err := persisttime.Bound(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +156,7 @@ func (s *Store) openControlDirWithWaitContext(ctx context.Context, path string, 
 	if create {
 		open = s.openLock
 	}
-	lock, err := open(filepath.Join(path, ".operation.lock"), LockLevelAdmission)
+	lock, err := open(filepath.Join(path, controlOperationLockName), filelease.LockLevelAdmission)
 	if err != nil {
 		return nil, err
 	}
@@ -172,17 +171,71 @@ func (s *Store) openControlDirWithWaitContext(ctx context.Context, path string, 
 // Use the scoped transaction argument for all record operations in fn so Close
 // can reject unrelated calls without interrupting this transaction.
 func (d *ControlDir) WithLock(ctx context.Context, fn func(*ControlTransaction) error) (err error) {
-	return d.withLock(ctx, fn, false)
+	return d.withLock(ctx, fn, false, false)
 }
 
 // TryWithLock gives one transaction the existing maintenance and operation
 // leases without waiting for a conflicting owner. It creates no lock or record.
 func (d *ControlDir) TryWithLock(ctx context.Context, fn func(*ControlTransaction) error) error {
-	return d.withLock(ctx, fn, true)
+	return d.withLock(ctx, fn, true, false)
 }
 
-func (d *ControlDir) withLock(ctx context.Context, fn func(*ControlTransaction) error, nonblocking bool) (err error) {
-	ctx, cancel, err := persistenceContext(ctx)
+// TryObserve runs an observing transaction under the same nonblocking leases
+// as TryWithLock. It syncs nothing and cannot write, so it suits a report of
+// current records. A caller that acts on what it read uses TryWithLock.
+func (d *ControlDir) TryObserve(ctx context.Context, fn func(*ControlTransaction) error) error {
+	return d.withLock(ctx, fn, true, true)
+}
+
+// ControlReading says what a reader does with the records it reads. The zero
+// value proves them, so a reader that names no reading is safe to act on.
+type ControlReading int
+
+const (
+	// ProveControlReads is for a caller that acts on what it read.
+	ProveControlReads ControlReading = iota
+	// ObserveControlReads is for a report of current records: it syncs
+	// nothing and its result grants nothing.
+	ObserveControlReads
+)
+
+// TryRead runs a nonblocking transaction for a reader whose callers both
+// report and act: TryObserve for ObserveControlReads, TryWithLock otherwise.
+func (d *ControlDir) TryRead(ctx context.Context, reading ControlReading, fn func(*ControlTransaction) error) error {
+	return d.withLock(ctx, fn, true, reading == ObserveControlReads)
+}
+
+// ReadWithLock is the waiting form of TryRead: an observing transaction for
+// ObserveControlReads, WithLock otherwise.
+func (d *ControlDir) ReadWithLock(ctx context.Context, reading ControlReading, fn func(*ControlTransaction) error) error {
+	return d.withLock(ctx, fn, false, reading == ObserveControlReads)
+}
+
+// ControlValue runs read in one transaction through run, such as a method
+// value of WithLock or TryRead, and returns its value only when the
+// transaction and its final proof succeed. Otherwise it returns the zero
+// value beside the error, so no record, count or verdict decided from
+// unproven reads reaches the caller. A provisional verdict, such as a
+// different winner, belongs in T; the caller classifies it after success.
+func ControlValue[T any](run func(func(*ControlTransaction) error) error, read func(*ControlTransaction) (T, error)) (T, error) {
+	var zero T
+	if read == nil {
+		return zero, errors.New("missing control transaction")
+	}
+	var value T
+	err := run(func(tx *ControlTransaction) error {
+		var readErr error
+		value, readErr = read(tx)
+		return readErr
+	})
+	if err != nil {
+		return zero, err
+	}
+	return value, nil
+}
+
+func (d *ControlDir) withLock(ctx context.Context, fn func(*ControlTransaction) error, nonblocking, observing bool) (err error) {
+	ctx, cancel, err := persisttime.Bound(ctx)
 	if err != nil {
 		return err
 	}
@@ -191,7 +244,7 @@ func (d *ControlDir) withLock(ctx context.Context, fn func(*ControlTransaction) 
 		return err
 	}
 	defer d.end()
-	tx := &ControlTransaction{d: d, ctx: ctx}
+	tx := &ControlTransaction{d: d, ctx: ctx, observing: observing}
 	tx.idle = sync.NewCond(&tx.mu)
 	if fn == nil {
 		return errors.New("missing control transaction")
@@ -223,7 +276,19 @@ func (d *ControlDir) withLock(ctx context.Context, fn func(*ControlTransaction) 
 	// hand a transaction method to a bounded helper goroutine; releasing the
 	// operation lock first would let the next transaction overlap that write.
 	defer tx.finish()
-	return fn(tx)
+	err = fn(tx)
+	tx.finish()
+	// The result, an error included, was decided from the verified records,
+	// so it reaches the caller only with those records proven. A refusal may
+	// rest on a pending listing, which is counted first. A failed proof
+	// releases only itself and the faults marked independent.
+	if journalproof.Provisional(err, tx.marked) {
+		tx.noteListing()
+	}
+	if proveErr := tx.prove(); proveErr != nil {
+		return journalproof.Failed(proveErr, err, tx.marked)
+	}
+	return err
 }
 
 // Put creates one bounded canonical record. An identical existing winner
@@ -240,62 +305,70 @@ func (d *ControlDir) PutContext(ctx context.Context, name string, record any) (c
 		return false, err
 	}
 	defer d.end()
-	return d.put(ctx, name, record)
-}
-
-func (d *ControlDir) put(ctx context.Context, name string, record any) (created bool, err error) {
-	if err = validateControlName(name); err != nil {
-		return false, err
-	}
-	data, err := marshalControlRecord(record)
+	data, err := recordcodec.EncodePut(name, record)
 	if err != nil {
 		return false, err
 	}
-	created, cleanupErr, commitErr := d.store.stageReaderContext(ctx, d.dir, name, bytes.NewReader(data), d.store.faultInjector)
-	if errors.Is(commitErr, os.ErrExist) && !created {
-		return false, errors.Join(cleanupErr, d.verifyCanonicalRecord(name, data))
-	}
-	return created, errors.Join(cleanupErr, commitErr)
+	return d.put(ctx, name, data, d.verifyCanonicalRecord, keepFault)
 }
+
+// put stages one record. An existing winner is judged by verifyWinner, which
+// proves it before either verdict. mark labels the staging, cleanup and
+// publication faults, before they are joined with that verdict.
+func (d *ControlDir) put(ctx context.Context, name string, data []byte, verifyWinner func(name string, data []byte) error, mark func(error) error) (created bool, err error) {
+	created, cleanupErr, commitErr := d.store.stageReaderContext(ctx, d.dir, name, bytes.NewReader(data), d.store.faultInjector)
+	if stageoutcome.Winner(commitErr, cleanupErr) {
+		return false, prooferr.JoinOutcome(mark(cleanupErr), verifyWinner(name, data))
+	}
+	return created, prooferr.JoinOutcome(mark(cleanupErr), mark(commitErr))
+}
+
+// keepFault leaves a fault outside any transaction as it is.
+func keepFault(err error) error { return err }
 
 func (d *ControlDir) verifyCanonicalRecord(name string, data []byte) error {
 	return d.store.verifyCanonicalControlRecord(d.dir, name, data)
 }
 
+// verifyCanonicalControlRecord proves an existing record before either
+// verdict: a winner a crash could still remove is neither a match nor a
+// conflict. Content it could not read decides nothing and proves nothing.
 func (s *Store) verifyCanonicalControlRecord(dir, name string, data []byte) error {
-	existing, err := s.readBytes(filepath.Join(dir, name), int64(len(data)))
+	comparison := s.compareCanonicalControlRecord(dir, name, data)
+	if !comparison.Read {
+		return comparison.UnreadFault()
+	}
+	if proofErr := s.proveControlDirectory(dir); proofErr != nil {
+		return errors.Join(proofErr, comparison.Fault)
+	}
+	return errors.Join(comparison.Verdict, comparison.Fault)
+}
+
+// compareCanonicalControlRecord reads the saved record up to the
+// control-record bound, so a longer valid record is a readable difference,
+// and one beyond the bound is an oversized one, never a read failure. It
+// proves no durability.
+func (s *Store) compareCanonicalControlRecord(dir, name string, data []byte) canonicalrecord.Comparison {
+	file, err := s.openFile(filepath.Join(dir, name), unix.O_RDONLY)
 	if err != nil {
-		return errors.Join(task.ErrEvidenceFault, err)
+		return canonicalrecord.Comparison{Fault: err}
 	}
-	if !bytes.Equal(existing, data) {
-		return task.ErrEvidenceFault
-	}
-	// The original writer may have linked this winner before a failed
-	// directory barrier. Reestablish that barrier before accepting it;
-	// this still never grants a fresh guard to the caller.
+	saved, readErr := boundedio.ReadControlRecord(file)
+	closeErr := file.Close()
+	return canonicalrecord.Compare(name, saved, data, readErr, closeErr)
+}
+
+// proveControlDirectory makes every record already read from a control
+// directory durable: each was linked before it was read, so one barrier of
+// the directory and of its own entry covers them all. The original writer
+// may have linked a record before a failed barrier; this reestablishes it
+// and never grants a fresh guard. A failed barrier is uncertain durability
+// with its cause, never an evidence fault: the records it covers were valid.
+func (s *Store) proveControlDirectory(dir string) error {
 	if err := s.barrierDirectoryEntry(dir, filepath.Dir(dir), s.faultInjector); err != nil {
-		return errors.Join(task.ErrEvidenceFault, err)
+		return recordfault.Barrier("control directory proof", err)
 	}
 	return nil
-}
-
-// Read strictly decodes a bounded record through the pinned root descriptor.
-func (d *ControlDir) Read(name string, record any) error {
-	if err := d.begin(); err != nil {
-		return err
-	}
-	defer d.end()
-	return d.read(name, record)
-}
-
-// RecordNamesContext lists names through the pinned root. The record-family
-// owner decides which names are records and validates them with Read.
-func (d *ControlDir) RecordNamesContext(ctx context.Context) (names []string, resultErr error) {
-	if err := d.begin(); err != nil {
-		return nil, err
-	}
-	defer d.end()
-	return d.recordNamesContext(ctx)
 }
 
 func (d *ControlDir) recordNamesContext(ctx context.Context) (names []string, resultErr error) {
@@ -314,132 +387,45 @@ func (d *ControlDir) recordNamesContext(ctx context.Context) (names []string, re
 	return names, errors.Join(err, ctx.Err())
 }
 
+// ObserveImmutableRecord reads one create-once record for a report. It
+// takes neither lock and issues no barrier, so a concurrent transaction
+// cannot delay the report, and its result grants nothing. A record that can
+// change keeps its transaction; an acting reader keeps ProveControlReads.
+func (d *ControlDir) ObserveImmutableRecord(ctx context.Context, name string, record any) error {
+	if ctx == nil {
+		return context.Canceled
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := d.begin(); err != nil {
+		return err
+	}
+	defer d.end()
+	return d.read(name, record)
+}
+
 func (d *ControlDir) read(name string, record any) error {
-	if err := validateControlName(name); err != nil {
+	if err := recordcodec.ValidateName(name); err != nil {
 		return err
 	}
 	return d.store.readRecord(filepath.Join(d.dir, name), record)
 }
 
-func (tx *ControlTransaction) enter() error {
-	if tx == nil {
-		return os.ErrClosed
-	}
-	tx.mu.Lock()
-	defer tx.mu.Unlock()
-	if tx.done || tx.d == nil {
-		return os.ErrClosed
-	}
-	tx.open++
-	return nil
-}
+// Keep the existing message and os.ErrClosed cause while distinguishing a
+// refused handle from an unrelated descriptor failure during a transaction.
+var errControlDirClosed = fmt.Errorf("%w", os.ErrClosed)
 
-func (tx *ControlTransaction) leave() {
-	tx.mu.Lock()
-	tx.open--
-	if tx.open == 0 && tx.idle != nil {
-		tx.idle.Broadcast()
-	}
-	tx.mu.Unlock()
-}
-
-func (tx *ControlTransaction) finish() {
-	tx.mu.Lock()
-	tx.done = true
-	for tx.open > 0 {
-		tx.idle.Wait()
-	}
-	tx.mu.Unlock()
-}
-
-// Put creates a canonical record within the enclosing WithLock transaction.
-func (tx *ControlTransaction) Put(name string, record any) (bool, error) {
-	if err := tx.enter(); err != nil {
-		return false, err
-	}
-	defer tx.leave()
-	return tx.d.put(tx.ctx, name, record)
-}
-
-// Read decodes a record within the enclosing WithLock transaction.
-func (tx *ControlTransaction) Read(name string, record any) error {
-	if err := tx.enter(); err != nil {
-		return err
-	}
-	defer tx.leave()
-	return tx.d.read(name, record)
-}
-
-// Verify checks exact canonical bytes and durability of an existing record
-// under the enclosing WithLock leases. It never creates a record or stage.
-func (tx *ControlTransaction) Verify(name string, record any) error {
-	if err := tx.enter(); err != nil {
-		return err
-	}
-	defer tx.leave()
-	if err := validateControlName(name); err != nil {
-		return err
-	}
-	data, err := marshalControlRecord(record)
-	if err != nil {
-		return err
-	}
-	return tx.d.verifyCanonicalRecord(name, data)
-}
-
-func validateControlName(name string) error {
-	if !strings.HasSuffix(name, ".json") || len(name) > 64 {
-		return fmt.Errorf("%w: invalid control record name", task.ErrEvidenceFault)
-	}
-	stem := strings.TrimSuffix(name, ".json")
-	if stem == "" {
-		return fmt.Errorf("%w: invalid control record name", task.ErrEvidenceFault)
-	}
-	for _, char := range stem {
-		if char != '-' && (char < '0' || char > '9') && (char < 'a' || char > 'z') {
-			return fmt.Errorf("%w: invalid control record name", task.ErrEvidenceFault)
-		}
-	}
-	return nil
-}
-
-func validInspectionGroupGeneration(generation string) bool {
-	if len(generation) != 16 {
-		return false
-	}
-	for _, char := range generation {
-		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
-			return false
-		}
-	}
-	return true
-}
-
-// persistenceContext makes taskdir the sole owner of local persistence timing.
-// A finite caller deadline remains authoritative. Calls without one receive a
-// bounded fallback so direct background use cannot wait forever. Cancellation
-// bounds lock acquisition and pre-publication checks; once durable staging has
-// started, its barriers and owned cleanup remain joined.
-func persistenceContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
-	if ctx == nil {
-		return nil, nil, context.Canceled
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
-	}
-	if _, ok := ctx.Deadline(); ok {
-		bounded, cancel := context.WithCancel(ctx)
-		return bounded, cancel, nil
-	}
-	bounded, cancel := context.WithTimeout(ctx, controlOperationTimeout)
-	return bounded, cancel, nil
+// ControlDirClosed reports a refusal at entry because Close already began.
+func ControlDirClosed(err error) bool {
+	return errors.Is(err, errControlDirClosed)
 }
 
 func (d *ControlDir) begin() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
-		return os.ErrClosed
+		return errControlDirClosed
 	}
 	d.active++
 	return nil
@@ -504,13 +490,4 @@ func (d *ControlDir) finishClose(done chan struct{}) error {
 	close(done)
 	d.mu.Unlock()
 	return err
-}
-
-// RecordNames lists names through this transaction's pinned directory.
-func (tx *ControlTransaction) RecordNames() ([]string, error) {
-	if err := tx.enter(); err != nil {
-		return nil, err
-	}
-	defer tx.leave()
-	return tx.d.recordNamesContext(tx.ctx)
 }

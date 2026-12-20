@@ -7,35 +7,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
-	"syscall"
-	"unicode"
-	"unicode/utf8"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/guijournal"
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/invocation"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/privatemode"
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/profilelock"
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/diskbarrier"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
-	"golang.org/x/sys/unix"
-)
-
-var (
-	ErrConfiguration     = errors.New("invalid Gateway service configuration")
-	ErrForeignService    = errors.New("gateway service identity or settings differ")
-	ErrManager           = errors.New("gateway service manager operation failed")
-	ErrPending           = errors.New("gateway connector stop remains unconfirmed")
-	ErrGUIRequired       = errors.New("gateway LaunchAgent requires this user's available GUI launchd domain")
-	ErrServiceChanged    = errors.New("gateway service definition changed during reconciliation; retry")
-	ErrManagerCacheStale = errors.New("gateway service manager cache is stale; run service stop on this profile, then retry")
-)
-
-type Platform string
-
-const (
-	Linux Platform = "linux"
-	MacOS Platform = "darwin"
 )
 
 // Result describes joined command completion. Nonzero ExitCode is distinct
@@ -58,7 +42,7 @@ type Runner interface {
 // RuntimeInactive borrows the profile owner's identity lease and releases it;
 // it must never infer absence from a stale PID or inspect Native task records.
 type Config struct {
-	Platform          Platform
+	Platform          servicedef.Platform
 	ProfileDirectory  string
 	Executable        string
 	Directory         string
@@ -69,29 +53,11 @@ type Config struct {
 	RuntimeInactive   func(context.Context) (bool, error)
 }
 
-type State string
-
-const (
-	StateAbsent     State = "absent"
-	StateInactive   State = "inactive"
-	StateRunning    State = "running"
-	StateRegistered State = "registered"
-	StatePending    State = "pending"
-	StateUnknown    State = "unknown"
-)
-
-// Status is a service-manager observation, never Native task closure.
-type Status struct {
-	Name          string `json:"name"`
-	Installed     bool   `json:"installed"`
-	State         State  `json:"state"`
-	StopRequested bool   `json:"stop_requested"`
-}
-
 // Manager holds immutable installation choices. The profile directory inode
 // serializes operations across processes; the service file is installation
 // authority, and the OS manager owns connector process registration.
 type Manager struct {
+	slot     invocation.Slot
 	config   Config
 	profile  os.FileInfo
 	name     string
@@ -107,44 +73,48 @@ func New(c Config) (*Manager, error) {
 	}
 	profile, err := os.Lstat(c.ProfileDirectory)
 	if err != nil {
-		return nil, errors.Join(ErrConfiguration, err)
+		return nil, errors.Join(servicedef.ErrConfiguration, err)
 	}
-	if err = privateDirectory(profile, c.UID, true); err != nil {
-		return nil, errors.Join(ErrConfiguration, err)
+	if err = privatemode.Directory(profile, c.UID, true); err != nil {
+		return nil, errors.Join(servicedef.ErrConfiguration, err)
 	}
 	digest := sha256.Sum256([]byte(c.ProfileDirectory))
 	name := "delegate-gateway-" + hex.EncodeToString(digest[:])
 	suffix := ".service"
-	if c.Platform == MacOS {
+	if c.Platform == servicedef.MacOS {
 		name, suffix = "delegate.gateway."+hex.EncodeToString(digest[:]), ".plist"
 	}
-	m := &Manager{config: c, profile: profile, name: name, filename: name + suffix, directoryBarrier: taskdir.BarrierFile}
-	if validPath(c.Path) {
-		m.rendered, err = render(c, name)
-		if len(m.rendered) > maxServiceDefinition {
-			return nil, ErrConfiguration
+	m := &Manager{slot: invocation.New(c.ProfileDirectory, guijournal.Barrier), config: c, profile: profile, name: name, filename: name + suffix, directoryBarrier: diskbarrier.BarrierFile}
+	if servicedef.ValidPath(c.Path) {
+		m.rendered, err = servicedef.Render(c.definition(), name)
+		if len(m.rendered) > servicedef.MaxBytes {
+			return nil, servicedef.ErrConfiguration
 		}
 	}
 	return m, err
 }
 
+func (c Config) definition() servicedef.Spec {
+	return servicedef.Spec{Platform: c.Platform, Executable: c.Executable, ProfileDirectory: c.ProfileDirectory, Path: c.Path}
+}
+
 func validateInstallation(c Config) error {
-	if c.Runner == nil || c.RuntimeInactive == nil || c.UID != os.Getuid() || (c.Platform != Linux && c.Platform != MacOS) {
-		return ErrConfiguration
+	if c.Runner == nil || c.RuntimeInactive == nil || c.UID != os.Getuid() || (c.Platform != servicedef.Linux && c.Platform != servicedef.MacOS) {
+		return servicedef.ErrConfiguration
 	}
 	// The saved executable is inert service-definition identity during cleanup.
 	// Removal or replacement must not prevent stopping its exact managed unit.
-	if !filepath.IsAbs(c.Executable) || filepath.Clean(c.Executable) != c.Executable || !validText(c.Executable) {
-		return ErrConfiguration
+	if !filepath.IsAbs(c.Executable) || filepath.Clean(c.Executable) != c.Executable || !servicedef.ValidText(c.Executable) {
+		return servicedef.ErrConfiguration
 	}
 	for _, path := range []string{c.ProfileDirectory, c.Directory, c.ManagerExecutable} {
 		canonical, err := config.CanonicalizePath(path)
-		if err != nil || canonical != path || !validText(path) {
-			return errors.Join(ErrConfiguration, err)
+		if err != nil || canonical != path || !servicedef.ValidText(path) {
+			return errors.Join(servicedef.ErrConfiguration, err)
 		}
 	}
 	if _, err := verifiedexec.LocatePath(c.ManagerExecutable); err != nil {
-		return errors.Join(ErrConfiguration, err)
+		return errors.Join(servicedef.ErrConfiguration, err)
 	}
 	return nil
 }
@@ -152,96 +122,14 @@ func validateInstallation(c Config) error {
 func (m *Manager) requireSourceExecutable() error {
 	selected, err := verifiedexec.LocatePath(m.config.Executable)
 	if err != nil || selected != m.config.Executable {
-		return errors.Join(ErrConfiguration, err)
+		return errors.Join(servicedef.ErrConfiguration, err)
 	}
 	return nil
-}
-
-func validPath(value string) bool {
-	if value == "" || len(value) > 16384 || !validText(value) {
-		return false
-	}
-	for _, directory := range filepath.SplitList(value) {
-		if !filepath.IsAbs(directory) {
-			return false
-		}
-	}
-	return true
-}
-
-func validText(value string) bool {
-	return utf8.ValidString(value) && strings.IndexFunc(value, unicode.IsControl) < 0
-}
-
-func finite(ctx context.Context) error {
-	if ctx == nil {
-		return ErrConfiguration
-	}
-	if _, ok := ctx.Deadline(); !ok {
-		return fmt.Errorf("%w: finite caller deadline required", ErrConfiguration)
-	}
-	return ctx.Err()
 }
 
 // WithProfileLock serializes a Native serve startup decision with service
 // operations. The callback retains its own runtime identity lease before it
 // returns; this coordination lock must not span the connector's lifetime.
 func (m *Manager) WithProfileLock(ctx context.Context, action func() error) error {
-	return withProfileLock(ctx, m.config.ProfileDirectory, m.profile, action)
-}
-
-// WithProfileLock coordinates foreground serve startup without requiring an
-// installed OS service manager. The profile's runtime identity lease is a
-// separate lock, acquired by action before this startup decision is released.
-func WithProfileLock(ctx context.Context, profileDirectory string, action func() error) error {
-	if err := finite(ctx); err != nil {
-		return err
-	}
-	canonical, err := config.CanonicalizePath(profileDirectory)
-	if err != nil || canonical != profileDirectory {
-		return errors.Join(ErrConfiguration, err)
-	}
-	profile, err := os.Lstat(profileDirectory)
-	if err != nil {
-		return err
-	}
-	return withProfileLock(ctx, profileDirectory, profile, action)
-}
-
-func withProfileLock(ctx context.Context, profileDirectory string, profile os.FileInfo, action func() error) (resultErr error) {
-	if action == nil {
-		return ErrConfiguration
-	}
-	if err := finite(ctx); err != nil {
-		return err
-	}
-	current, err := os.Lstat(profileDirectory)
-	if err != nil || !os.SameFile(current, profile) {
-		return errors.Join(ErrConfiguration, err)
-	}
-	if err = privateDirectory(current, os.Getuid(), true); err != nil {
-		return err
-	}
-	lock, err := taskdir.OpenDirectoryLock(profileDirectory, taskdir.LockLevelNone)
-	if err != nil {
-		return err
-	}
-	defer func() { resultErr = errors.Join(resultErr, lock.Close()) }()
-	if err = lock.LockEX(ctx); err != nil {
-		return err
-	}
-	defer func() { resultErr = errors.Join(resultErr, lock.Unlock()) }()
-	var held unix.Stat_t
-	if err = unix.Fstat(lock.Fd(), &held); err != nil {
-		return err
-	}
-	frozen, ok := profile.Sys().(*syscall.Stat_t)
-	if !ok || held.Dev != frozen.Dev || held.Ino != frozen.Ino {
-		return ErrConfiguration
-	}
-	current, err = os.Lstat(profileDirectory)
-	if err != nil || !os.SameFile(current, profile) {
-		return errors.Join(ErrConfiguration, err)
-	}
-	return action()
+	return profilelock.WithIdentity(ctx, m.config.ProfileDirectory, m.profile, action)
 }

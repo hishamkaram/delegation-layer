@@ -10,7 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/privatestat"
+
 	"golang.org/x/sys/unix"
 	"modernc.org/sqlite"
 )
@@ -48,7 +49,7 @@ func checkReadOnlyHeader(path string) (resultErr error) {
 	if err = unix.Fstat(int(file.Fd()), &opened); err != nil {
 		return err
 	}
-	if taskdir.CheckPrivateStat(&opened, os.Geteuid(), false) != taskdir.PrivateStatAccepted {
+	if privatestat.Check(&opened, os.Geteuid(), false) != privatestat.Accepted {
 		return errUnsafeFile
 	}
 	var header [20]byte

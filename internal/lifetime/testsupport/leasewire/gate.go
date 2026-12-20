@@ -1,0 +1,46 @@
+//go:build linux || darwin
+
+package leasewire
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"strconv"
+	"time"
+)
+
+const (
+	Mode   = "DELEGATE_SHUTDOWN_LEASE_FIXTURE"
+	Secret = "owned-shutdown-lease-gate"
+)
+
+func Command(directory, mode, role, binary string, deadline time.Time) (*exec.Cmd, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	command := exec.Command(executable, "-test.run=^TestShutdownLeaseFixture$", "-test.timeout=45s")
+	command.Dir = directory
+	command.Env = []string{
+		"HOME=" + directory, "PATH=/usr/bin:/bin", "GORACE=atexit_sleep_ms=0", Mode + "=" + mode,
+		"DELEGATE_SHUTDOWN_LEASE_DIRECTORY=" + directory, "DELEGATE_SHUTDOWN_LEASE_ROLE=" + role,
+		"DELEGATE_SHUTDOWN_LEASE_BINARY=" + binary, "DELEGATE_SHUTDOWN_LEASE_DEADLINE=" + strconv.FormatInt(deadline.UnixNano(), 10),
+	}
+	return command, nil
+}
+
+func Deadline(ctx context.Context) time.Time {
+	deadline, _ := ctx.Deadline()
+	return deadline
+}
+
+func CloseFiles(files []*os.File) (resultErr error) {
+	for _, file := range files {
+		if file != nil {
+			resultErr = errors.Join(resultErr, file.Close())
+		}
+	}
+	return resultErr
+}

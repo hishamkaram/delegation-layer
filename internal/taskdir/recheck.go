@@ -4,46 +4,35 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskinterpretation "github.com/hishamkaram/delegation-layer/internal/task/interpretation"
+	taskpayload "github.com/hishamkaram/delegation-layer/internal/task/payload"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	taskrecheck "github.com/hishamkaram/delegation-layer/internal/task/recheck"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/assessment"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/interpretationbinding"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/payloadfault"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/persisttime"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recheckbinding"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/stageoutcome"
 )
-
-const (
-	recheckReportName = "report.json"
-	recheckResultName = "result.txt"
-)
-
-// RecheckResult describes a durable derived assessment. Paths are relative to
-// the task directory so public callers never need to reconstruct state-root
-// internals or receive provider output in a control response.
-type RecheckResult struct {
-	AssessmentID string
-	Report       *task.RecheckReport
-	ReportPath   string
-	AnswerPath   string
-}
 
 type recheckSource struct {
-	outcome             *task.OutcomeRecord
-	seal                *task.ProviderExitRecord
-	sourceOutcomeSHA256 string
-	sourceSealSHA256    string
-	target              task.PredicateRef
-	assessmentID        string
-	recheckDir          string
-	relativeReport      string
-	relativeAnswer      string
+	recheckbinding.Source
+	recheckDir     string
+	relativeReport string
+	relativeAnswer string
 }
 
 // Recheck verifies the original terminal evidence, then performs one pure
 // offline recovery assessment. It never touches submission, supervisor, or
 // provider execution records.
-func (td *TaskDir) Recheck(interpreter predicate.RecoveryInterpreter) (result *RecheckResult, resultErr error) {
+func (td *TaskDir) Recheck(interpreter predicate.RecoveryInterpreter) (result *assessment.Result, resultErr error) {
 	if interpreter == nil {
 		return nil, predicate.ErrRecoveryUnsupported
 	}
@@ -63,19 +52,19 @@ func (td *TaskDir) RecheckAvailable(interpreter predicate.RecoveryInterpreter) (
 }
 
 func (td *TaskDir) RecheckAvailableContext(ctx context.Context, interpreter predicate.RecoveryInterpreter) (available bool, resultErr error) {
-	if err := lifetimeContextErr(ctx); err != nil {
+	if err := persisttime.Err(ctx); err != nil {
 		return false, err
 	}
 	if interpreter == nil {
 		return false, predicate.ErrRecoveryUnsupported
 	}
 	resultErr = td.withRecheckLockContext(ctx, func() error {
-		source, err := td.loadRecheckSourceContext(ctx, interpreter)
+		source, err := td.loadRecheckSourceContext(ctx, interpreter, ObserveControlReads)
 		if err != nil {
 			return err
 		}
-		reportExists, err := td.store.entryExists(filepath.Join(source.recheckDir, recheckReportName))
-		if errors.Is(err, os.ErrNotExist) {
+		reportExists, err := td.store.entryExists(filepath.Join(source.recheckDir, assessment.ReportName))
+		if task.RecordAbsent(err) {
 			available = true
 			return nil
 		}
@@ -86,7 +75,7 @@ func (td *TaskDir) RecheckAvailableContext(ctx context.Context, interpreter pred
 			available = true
 			return nil
 		}
-		_, err = td.readCachedRecheckContext(ctx, source)
+		_, err = td.readCachedRecheckContext(ctx, source, ObserveControlReads)
 		return err
 	})
 	return available, resultErr
@@ -109,30 +98,35 @@ func (td *TaskDir) withRecheckLockContext(parent context.Context, fn func() erro
 	return fn()
 }
 
-func (td *TaskDir) recheckOwned(interpreter predicate.RecoveryInterpreter) (*RecheckResult, error) {
+func (td *TaskDir) recheckOwned(interpreter predicate.RecoveryInterpreter) (*assessment.Result, error) {
 	source, err := td.loadRecheckSource(interpreter)
 	if err != nil {
 		return nil, err
 	}
+	// A recheck publishes a new assessment of the rejected outcome and its
+	// seal, so both are proven durable before it is derived or returned.
+	if err = td.store.acknowledgeDirectory(td.Dir); err != nil {
+		return nil, err
+	}
 
-	if exists, existsErr := td.store.entryExists(filepath.Join(source.recheckDir, recheckReportName)); existsErr == nil && exists {
+	if exists, existsErr := td.store.entryExists(filepath.Join(source.recheckDir, assessment.ReportName)); existsErr == nil && exists {
 		return td.readCachedRecheck(source)
-	} else if existsErr != nil && !errors.Is(existsErr, os.ErrNotExist) {
+	} else if existsErr != nil && !task.RecordAbsent(existsErr) {
 		return nil, existsErr
 	}
 
 	if err = td.store.mkdir(source.recheckDir, td.store.faultInjector); err != nil {
 		return nil, err
 	}
-	input, err := td.interpretationInput(source.seal)
+	input, err := td.interpretationInput(source.Seal)
 	if err != nil {
 		return nil, err
 	}
-	evidence, err := td.openValidatedEvidence(source.seal)
+	evidence, err := td.openValidatedEvidence(source.Seal)
 	if err != nil {
 		return nil, err
 	}
-	stage, err := td.newPayloadStageAt(source.recheckDir, recheckResultName)
+	stage, err := td.newPayloadStageAt(source.recheckDir, assessment.AnswerName)
 	if err != nil {
 		return nil, errors.Join(err, evidence.Close())
 	}
@@ -142,93 +136,80 @@ func (td *TaskDir) recheckOwned(interpreter predicate.RecoveryInterpreter) (*Rec
 		recoverErr,
 		evidence.Close(),
 		stage.writeFailure(),
-		task.ValidateInterpretation(interpretation),
-		validateInterpretedIdentity(input, interpretation),
+		taskinterpretation.ValidateInterpretation(interpretation),
+		interpretationbinding.Validate(input, interpretation),
 	)
 	if validationErr != nil {
 		return nil, errors.Join(validationErr, stage.discard())
 	}
 
-	report := task.RecheckReport{
-		SchemaVersion:        task.RecheckSchemaVersion,
-		AssessmentID:         source.assessmentID,
-		SourceOutcomeSHA256:  source.sourceOutcomeSHA256,
-		SourceSealSHA256:     source.sourceSealSHA256,
-		SourcePredicate:      source.outcome.Predicate,
-		SourceEvidenceSHA256: source.outcome.EvidenceSHA256,
-		TargetPredicate:      source.target,
-		Diagnostics:          task.CloneOutputDiagnostics(interpretation.Diagnostics),
-	}
+	report := source.Report(interpretation.Diagnostics)
 	if err = td.finishRecheckPayload(stage, source.recheckDir, interpretation.Verdict, &report); err != nil {
 		return nil, err
 	}
-	if err = task.ValidateRecheckReport(&report); err != nil {
+	if err = taskrecheck.ValidateRecheckReport(&report); err != nil {
 		return nil, err
 	}
 	return td.commitRecheckReport(source, &report)
 }
 
-func (td *TaskDir) finishRecheckPayload(stage *payloadStage, directory, verdict string, report *task.RecheckReport) error {
+func (td *TaskDir) finishRecheckPayload(stage *payloadStage, directory, verdict string, report *taskrecheck.RecheckReport) error {
 	var err error
 	if verdict == task.VerdictCommitted {
 		if stage.size <= 0 {
-			return errors.Join(task.ErrInvariantFault, stage.discard())
+			return prooferr.Classify(task.ErrInvariantFault, stage.discard())
 		}
 		if err = stage.finish(); err != nil {
 			return errors.Join(err, stage.discard())
 		}
 		descriptor := stage.descriptor()
-		if err = task.ValidatePayloadDescriptor(descriptor); err != nil {
+		if err = taskpayload.ValidatePayloadDescriptor(descriptor); err != nil {
 			return errors.Join(err, stage.discard())
 		}
 		cleanupErr, commitErr := td.commitPayloadStage(stage)
 		if cleanupErr != nil || commitErr != nil {
 			return errors.Join(cleanupErr, commitErr)
 		}
-		report.Status = task.RecheckStatusRecovered
+		report.Status = taskrecheck.RecheckStatusRecovered
 		report.Result = &descriptor
 	} else {
 		if err = stage.discard(); err != nil {
 			return err
 		}
-		resultExists, existsErr := td.store.entryExists(filepath.Join(directory, recheckResultName))
-		if existsErr != nil && !errors.Is(existsErr, os.ErrNotExist) {
+		resultExists, existsErr := td.store.entryExists(filepath.Join(directory, assessment.AnswerName))
+		if existsErr != nil && !task.RecordAbsent(existsErr) {
 			return existsErr
 		}
 		if resultExists {
-			return task.ErrRecheckConflict
+			return taskrecheck.ErrRecheckConflict
 		}
-		report.Status = task.RecheckStatusRejected
+		report.Status = taskrecheck.RecheckStatusRejected
 	}
 	return nil
 }
 
 func (td *TaskDir) loadRecheckSource(interpreter predicate.RecoveryInterpreter) (*recheckSource, error) {
-	return td.loadRecheckSourceContext(context.Background(), interpreter)
+	return td.loadRecheckSourceContext(context.Background(), interpreter, ProveControlReads)
 }
 
-func (td *TaskDir) loadRecheckSourceContext(ctx context.Context, interpreter predicate.RecoveryInterpreter) (*recheckSource, error) {
+func (td *TaskDir) loadRecheckSourceContext(ctx context.Context, interpreter predicate.RecoveryInterpreter, onRefusal ControlReading) (*recheckSource, error) {
 	_, meta, specHash, metaHash, err := td.loadAndValidatePreparedSet()
 	if err != nil {
-		return nil, err
+		return nil, td.publicationRefusal(onRefusal, err)
 	}
-	seal, err := td.readSealContext(ctx, meta.Predicate, specHash, metaHash)
+	seal, err := td.readSealForDecision(ctx, meta.Predicate, specHash, metaHash, onRefusal)
 	if err != nil {
 		return nil, err
 	}
 	// readWinner verifies the original payload and rehashes the full raw manifest,
 	// including when an existing derived assessment is reused.
-	outcome, err := td.readWinnerContext(ctx, meta, specHash, metaHash)
+	outcome, err := td.readWinnerContext(ctx, meta, specHash, metaHash, onRefusal)
 	if err != nil {
 		return nil, err
 	}
-	if outcome.Verdict != task.VerdictRejected {
-		return nil, task.ErrRecheckNotRejected
+	if err = recheckbinding.ValidateOriginal(outcome, seal); err != nil {
+		return nil, td.publicationRefusal(onRefusal, err)
 	}
-	if !outcome.Predicate.Equal(seal.Predicate) || outcome.EvidenceSHA256 != seal.ManifestSHA256 {
-		return nil, task.ErrEvidenceFault
-	}
-
 	sourceOutcomeSHA256, _, err := td.store.fileDigestContext(ctx, filepath.Join(td.Dir, "outcome.json"))
 	if err != nil {
 		return nil, err
@@ -237,76 +218,86 @@ func (td *TaskDir) loadRecheckSourceContext(ctx context.Context, interpreter pre
 	if err != nil {
 		return nil, err
 	}
-	target, err := recoveryTarget(interpreter, outcome.Predicate)
+	target, err := recheckbinding.Target(interpreter)
 	if err != nil {
 		return nil, err
 	}
-	assessmentID, err := task.RecheckAssessmentID(sourceOutcomeSHA256, sourceSealSHA256, target)
+	// A valid target can still be ineligible for this specific published
+	// source. Only that comparison depends on the records we read.
+	if !recheckbinding.Supports(interpreter, outcome.Predicate, target) {
+		if onRefusal == ObserveControlReads {
+			return nil, predicate.ErrRecoveryUnsupported
+		}
+		return nil, td.ProvePreparedConflict(predicate.ErrRecoveryUnsupported)
+	}
+	assessmentID, err := taskrecheck.RecheckAssessmentID(sourceOutcomeSHA256, sourceSealSHA256, target)
 	if err != nil {
 		return nil, err
 	}
-	relativeDir := filepath.Join("rechecks", assessmentID)
+	relativeDir, relativeReport, relativeAnswer := assessment.RelativePaths(assessmentID)
 	return &recheckSource{
-		outcome:             outcome,
-		seal:                seal,
-		sourceOutcomeSHA256: sourceOutcomeSHA256,
-		sourceSealSHA256:    sourceSealSHA256,
-		target:              target,
-		assessmentID:        assessmentID,
-		recheckDir:          filepath.Join(td.Dir, relativeDir),
-		relativeReport:      filepath.Join(relativeDir, recheckReportName),
-		relativeAnswer:      filepath.Join(relativeDir, recheckResultName),
+		Source: recheckbinding.Source{
+			Outcome:             outcome,
+			Seal:                seal,
+			SourceOutcomeSHA256: sourceOutcomeSHA256,
+			SourceSealSHA256:    sourceSealSHA256,
+			Target:              target,
+			AssessmentID:        assessmentID,
+		},
+		recheckDir:     filepath.Join(td.Dir, relativeDir),
+		relativeReport: relativeReport,
+		relativeAnswer: relativeAnswer,
 	}, nil
 }
 
-func recoveryTarget(interpreter predicate.RecoveryInterpreter, source task.PredicateRef) (task.PredicateRef, error) {
-	target := interpreter.Target()
-	if err := task.ValidatePredicateRef(target); err != nil {
-		return task.PredicateRef{}, fmt.Errorf("invalid recovery target: %w", err)
-	}
-	if !target.Equal(interpreter.Reference()) || source.Equal(target) || !interpreter.CanRecover(source) {
-		return task.PredicateRef{}, predicate.ErrRecoveryUnsupported
-	}
-	return target, nil
-}
-
-func (td *TaskDir) readCachedRecheck(source *recheckSource) (*RecheckResult, error) {
-	return td.readCachedRecheckContext(context.Background(), source)
-}
-
-func (td *TaskDir) readCachedRecheckContext(ctx context.Context, source *recheckSource) (*RecheckResult, error) {
-	path := filepath.Join(source.recheckDir, recheckReportName)
-	data, err := td.store.readBytesContext(ctx, path, task.MaxControlRecordSize)
+// readCachedRecheck returns an existing report as the recheck's result, so
+// it repeats the report's directory barrier: the publication that linked it
+// can have failed afterwards. An availability offer reads the same report
+// through readCachedRecheckContext and syncs nothing.
+func (td *TaskDir) readCachedRecheck(source *recheckSource) (*assessment.Result, error) {
+	result, err := td.readCachedRecheckContext(context.Background(), source, ProveControlReads)
 	if err != nil {
 		return nil, err
 	}
-	var report task.RecheckReport
-	if err = task.DecodeStrict(data, &report); err != nil {
-		return nil, errors.Join(task.ErrEvidenceFault, err)
+	if err = td.acknowledgeRecord(source.relativeReport); err != nil {
+		return nil, err
 	}
-	canonical, err := task.MarshalCanonical(&report)
+	return result, nil
+}
+
+func (td *TaskDir) readCachedRecheckContext(ctx context.Context, source *recheckSource, onRefusal ControlReading) (*assessment.Result, error) {
+	path := filepath.Join(source.recheckDir, assessment.ReportName)
+	data, err := td.store.readBytesContext(ctx, path, controlrecord.MaxControlRecordSize)
+	// A failed open reads no report. An oversized report and a refusal
+	// based on the report or its result need proof in the report directory.
+	if err != nil && !errors.Is(err, controlrecord.ErrControlRecordTooBig) {
+		return nil, err
+	}
+	var result *assessment.Result
+	if err == nil {
+		result, err = td.validateCachedRecheckContext(ctx, source, data)
+	}
+	if err != nil && onRefusal != ObserveControlReads {
+		err = td.store.visibleRecordRefusal(source.recheckDir, err)
+	}
+	return result, err
+}
+
+func (td *TaskDir) validateCachedRecheckContext(ctx context.Context, source *recheckSource, data []byte) (*assessment.Result, error) {
+	report, err := source.DecodeCached(data)
 	if err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(data, canonical) {
-		return nil, task.ErrEvidenceFault
-	}
-	if err = task.ValidateRecheckReport(&report); err != nil {
+	if err = td.validateRecheckPayloadContext(ctx, source.recheckDir, report); err != nil {
 		return nil, err
 	}
-	if report.AssessmentID != source.assessmentID || report.SourceOutcomeSHA256 != source.sourceOutcomeSHA256 || report.SourceSealSHA256 != source.sourceSealSHA256 || !report.SourcePredicate.Equal(source.outcome.Predicate) || !report.SourcePredicate.Equal(source.seal.Predicate) || report.SourceEvidenceSHA256 != source.outcome.EvidenceSHA256 || !report.TargetPredicate.Equal(source.target) {
-		return nil, task.ErrRecheckConflict
-	}
-	if err = td.validateRecheckPayloadContext(ctx, source.recheckDir, &report); err != nil {
-		return nil, err
-	}
-	return recheckResult(&report, source.relativeReport, source.relativeAnswer), td.acknowledgeRecord(source.relativeReport)
+	return assessment.New(report, source.relativeReport, source.relativeAnswer), nil
 }
 
-func (td *TaskDir) validateRecheckPayloadContext(ctx context.Context, directory string, report *task.RecheckReport) error {
-	resultPath := filepath.Join(directory, recheckResultName)
+func (td *TaskDir) validateRecheckPayloadContext(ctx context.Context, directory string, report *taskrecheck.RecheckReport) error {
+	resultPath := filepath.Join(directory, assessment.AnswerName)
 	resultExists, err := td.store.entryExists(resultPath)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil && !task.RecordAbsent(err) {
 		return err
 	}
 	if report.Result != nil {
@@ -315,7 +306,7 @@ func (td *TaskDir) validateRecheckPayloadContext(ctx context.Context, directory 
 		}
 		digest, size, digestErr := td.store.fileDigestContext(ctx, resultPath)
 		if digestErr != nil {
-			return digestErr
+			return payloadfault.Dependency(digestErr)
 		}
 		if digest != report.Result.SHA256 || size != report.Result.Length {
 			return task.ErrEvidenceFault
@@ -326,23 +317,23 @@ func (td *TaskDir) validateRecheckPayloadContext(ctx context.Context, directory 
 	return nil
 }
 
-func (td *TaskDir) commitRecheckReport(source *recheckSource, report *task.RecheckReport) (*RecheckResult, error) {
-	data, err := task.MarshalCanonical(report)
+func (td *TaskDir) commitRecheckReport(source *recheckSource, report *taskrecheck.RecheckReport) (*assessment.Result, error) {
+	data, err := controlrecord.MarshalCanonical(report)
 	if err != nil {
 		return nil, err
 	}
-	committed, cleanupErr, commitErr := td.store.stageAndCommit(source.recheckDir, recheckReportName, data, td.store.faultInjector)
-	if errors.Is(commitErr, os.ErrExist) && !committed {
+	committed, cleanupErr, commitErr := td.store.stageAndCommit(source.recheckDir, assessment.ReportName, data, td.store.faultInjector)
+	if stageoutcome.Winner(commitErr, cleanupErr) && !committed {
 		cached, readErr := td.readCachedRecheck(source)
 		if readErr != nil {
 			return cached, errors.Join(cleanupErr, readErr)
 		}
-		winnerData, marshalErr := task.MarshalCanonical(cached.Report)
+		winnerData, marshalErr := controlrecord.MarshalCanonical(cached.Report)
 		if marshalErr != nil {
 			return cached, errors.Join(cleanupErr, marshalErr)
 		}
 		if !bytes.Equal(data, winnerData) {
-			return cached, errors.Join(cleanupErr, task.ErrRecheckConflict)
+			return cached, prooferr.Classify(taskrecheck.ErrRecheckConflict, cleanupErr)
 		}
 		return cached, cleanupErr
 	}
@@ -350,15 +341,7 @@ func (td *TaskDir) commitRecheckReport(source *recheckSource, report *task.Reche
 		return nil, errors.Join(cleanupErr, commitErr)
 	}
 	if !committed {
-		return nil, task.ErrUncertainDurability
+		return nil, prooferr.ErrUncertainDurability
 	}
-	return recheckResult(report, source.relativeReport, source.relativeAnswer), nil
-}
-
-func recheckResult(report *task.RecheckReport, reportPath, answerPath string) *RecheckResult {
-	result := &RecheckResult{AssessmentID: report.AssessmentID, Report: report, ReportPath: reportPath}
-	if report.Result != nil {
-		result.AnswerPath = answerPath
-	}
-	return result
+	return assessment.New(report, source.relativeReport, source.relativeAnswer), nil
 }

@@ -5,13 +5,15 @@ package main
 import (
 	"errors"
 	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
 )
 
 // This exercises Darwin's actual owner-bound census. A policy mock cannot
 // detect omitting BindOwnerProcess, and another kernel does not prove this.
 func TestDarwinFixtureScopeBindsNativeOwnerBeforeRegistration(t *testing.T) {
 	store, op := fixtureInspectionOperation(t)
-	owner, err := op.AcquireLifetimeOwner(t.Context())
+	owner, err := ownerlease.Acquire(t.Context(), t, op.AcquireLifetimeOwner)
 	if err != nil {
 		t.Fatal(err)
 	}

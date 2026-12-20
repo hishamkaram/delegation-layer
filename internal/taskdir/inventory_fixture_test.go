@@ -13,7 +13,11 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/taskfixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
 )
 
 type inventoryFixtureBinding struct {
@@ -62,7 +66,7 @@ func TestTaskInventoryFixture(t *testing.T) {
 }
 
 func readInventoryFixture(ctx context.Context, root string, expected inventoryFixtureBinding) (observation inventoryFixtureObservation, resultErr error) {
-	if err := task.ValidateTaskID(expected.rootID); err != nil {
+	if err := recordid.ValidateTaskID(expected.rootID); err != nil {
 		return observation, err
 	}
 	reader, err := OpenReadOnlyStoreContext(ctx, root, predicate.Default())
@@ -80,7 +84,7 @@ func readInventoryFixture(ctx context.Context, root string, expected inventoryFi
 		return observation, err
 	}
 	if before.RootID() != expected.rootID || before.Device() != expected.device || before.Inode() != expected.inode {
-		return observation, task.ErrIdentityMismatch
+		return observation, taskfault.ErrIdentityMismatch
 	}
 	ids, err := reader.store.scanPrivateDirectoryIDs(ctx, filepath.Join(reader.Root(), "tasks"), "task")
 	if err != nil {
@@ -91,7 +95,7 @@ func readInventoryFixture(ctx context.Context, root string, expected inventoryFi
 		return observation, err
 	}
 	if !before.Equal(after) {
-		return observation, task.ErrIdentityMismatch
+		return observation, taskfault.ErrIdentityMismatch
 	}
 	return inventoryFixtureObservation{
 		RootID: before.RootID(), RootDevice: before.Device(), RootInode: before.Inode(), TaskIDs: ids,
@@ -100,26 +104,26 @@ func readInventoryFixture(ctx context.Context, root string, expected inventoryFi
 
 func inventoryFixtureStore(t *testing.T) (*Store, inventoryFixtureBinding) {
 	t.Helper()
-	store := testStore(t)
+	store := storefixture.Open(t, InitStore)
 	pin, err := store.PinRootContext(t.Context())
-	must(t, err)
+	testassert.Must(t, err)
 	return store, inventoryFixtureBinding{rootID: pin.RootID(), device: pin.Device(), inode: pin.Inode()}
 }
 
 func TestInventoryFixtureIncludesPreparedAndEmptyEntriesWithoutMutation(t *testing.T) {
 	store, binding := inventoryFixtureStore(t)
-	prepared := preparedTask(t, store)
+	prepared := taskfixture.Prepared(t, store.RootID, store.CreateTask)
 	const first = "11111111111111111111111111111111"
 	const second = "22222222222222222222222222222222"
 	parent := filepath.Join(store.Root, "tasks")
-	must(t, os.MkdirAll(filepath.Join(parent, second), 0o700))
-	must(t, os.MkdirAll(filepath.Join(parent, first), 0o700))
-	must(t, os.WriteFile(filepath.Join(parent, first, "task.json"), []byte("partially prepared"), 0o600))
+	testassert.Must(t, os.MkdirAll(filepath.Join(parent, second), 0o700))
+	testassert.Must(t, os.MkdirAll(filepath.Join(parent, first), 0o700))
+	testassert.Must(t, os.WriteFile(filepath.Join(parent, first, "task.json"), []byte("partially prepared"), 0o600))
 	// In particular, observation must not recreate a removed maintenance lease.
-	must(t, os.Remove(filepath.Join(store.Root, ".maintenance.lock")))
+	testassert.Must(t, os.Remove(filepath.Join(store.Root, ".maintenance.lock")))
 	before := rootPinEntryNames(t, store.Root)
 	actual, err := readInventoryFixture(t.Context(), store.Root, binding)
-	must(t, err)
+	testassert.Must(t, err)
 	expected := []string{first, second, prepared.TaskID}
 	slices.Sort(expected)
 	if !slices.Equal(actual.TaskIDs, expected) || actual.RootID != binding.rootID ||
@@ -137,17 +141,17 @@ func TestInventoryFixtureEmptyInventorySerializesAsArrayWithoutMutation(t *testi
 			store, binding := inventoryFixtureStore(t)
 			parent := filepath.Join(store.Root, "tasks")
 			if parentExists {
-				must(t, os.MkdirAll(parent, 0o700))
+				testassert.Must(t, os.MkdirAll(parent, 0o700))
 			} else if err := os.Remove(parent); err != nil && !errors.Is(err, os.ErrNotExist) {
 				t.Fatal(err)
 			}
 			before := rootPinEntryNames(t, store.Root)
 			observation, err := readInventoryFixture(t.Context(), store.Root, binding)
-			must(t, err)
+			testassert.Must(t, err)
 			data, err := json.Marshal(observation)
-			must(t, err)
+			testassert.Must(t, err)
 			var wire map[string]json.RawMessage
-			must(t, json.Unmarshal(data, &wire))
+			testassert.Must(t, json.Unmarshal(data, &wire))
 			if string(wire["task_ids"]) != "[]" {
 				t.Fatalf("empty inventory must be an array: %s", data)
 			}
@@ -162,15 +166,15 @@ func TestInventoryFixtureRejectsWrongAndReplacedRootBinding(t *testing.T) {
 	store, binding := inventoryFixtureStore(t)
 	wrong := binding
 	wrong.rootID = "11111111111111111111111111111111"
-	if _, err := readInventoryFixture(t.Context(), store.Root, wrong); !errors.Is(err, task.ErrIdentityMismatch) {
+	if _, err := readInventoryFixture(t.Context(), store.Root, wrong); !errors.Is(err, taskfault.ErrIdentityMismatch) {
 		t.Fatalf("wrong root identity accepted: %v", err)
 	}
 	metadata, err := os.ReadFile(filepath.Join(store.Root, "root.json"))
-	must(t, err)
-	must(t, os.Rename(store.Root, store.Root+"-original"))
-	must(t, os.Mkdir(store.Root, 0o700))
-	must(t, os.WriteFile(filepath.Join(store.Root, "root.json"), metadata, 0o600))
-	if _, err = readInventoryFixture(t.Context(), store.Root, binding); !errors.Is(err, task.ErrIdentityMismatch) {
+	testassert.Must(t, err)
+	testassert.Must(t, os.Rename(store.Root, store.Root+"-original"))
+	testassert.Must(t, os.Mkdir(store.Root, 0o700))
+	testassert.Must(t, os.WriteFile(filepath.Join(store.Root, "root.json"), metadata, 0o600))
+	if _, err = readInventoryFixture(t.Context(), store.Root, binding); !errors.Is(err, taskfault.ErrIdentityMismatch) {
 		t.Fatalf("replaced root with cloned metadata accepted: %v", err)
 	}
 }
@@ -180,14 +184,14 @@ func TestInventoryFixtureRejectsUnsafeEntriesAndCancellation(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			store, binding := inventoryFixtureStore(t)
 			parent := filepath.Join(store.Root, "tasks")
-			must(t, os.MkdirAll(parent, 0o700))
+			testassert.Must(t, os.MkdirAll(parent, 0o700))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			switch kind {
 			case "invalid-name":
-				must(t, os.Mkdir(filepath.Join(parent, "invalid"), 0o700))
+				testassert.Must(t, os.Mkdir(filepath.Join(parent, "invalid"), 0o700))
 			case "symlink":
-				must(t, os.Symlink(t.TempDir(), filepath.Join(parent, "11111111111111111111111111111111")))
+				testassert.Must(t, os.Symlink(t.TempDir(), filepath.Join(parent, "11111111111111111111111111111111")))
 			case "canceled":
 				cancel()
 			}

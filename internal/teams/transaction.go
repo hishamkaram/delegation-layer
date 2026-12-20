@@ -12,7 +12,8 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/diskbarrier"
+
 	"modernc.org/sqlite"
 )
 
@@ -189,12 +190,12 @@ func createDatabase(ctx context.Context, path string) error {
 	if err != nil {
 		return fmt.Errorf("%w: creating catalog file: %w", ErrUnavailable, err)
 	}
-	barrierErr := taskdir.BarrierFile(file)
+	barrierErr := diskbarrier.BarrierFile(file)
 	closeErr := file.Close()
 	if err := errors.Join(barrierErr, closeErr); err != nil {
 		return fmt.Errorf("%w: syncing new catalog: %w", ErrUnavailable, err)
 	}
-	if err := taskdir.SyncDirectoryEntry(directory); err != nil {
+	if err := diskbarrier.SyncDirectoryEntry(directory); err != nil {
 		return fmt.Errorf("%w: syncing catalog directory entry: %w", ErrUnavailable, err)
 	}
 	return nil
@@ -230,7 +231,7 @@ func ensureDirectory(ctx context.Context, path string) error {
 	} else if !info.IsDir() {
 		return fmt.Errorf("%w: catalog ancestor must be a directory", ErrUnavailable)
 	}
-	if err := taskdir.SyncDirectoryEntry(path); err != nil {
+	if err := diskbarrier.SyncDirectoryEntry(path); err != nil {
 		return unavailable(ctx, "syncing catalog directory", err)
 	}
 	return nil

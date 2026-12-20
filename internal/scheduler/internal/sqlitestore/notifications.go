@@ -7,21 +7,26 @@ import (
 	"io/fs"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	schedulehealth "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/health"
+	schedulehookcontract "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/hook"
+
+	scheduleinstant "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/instant"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/schedulerow"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
-func (s *Store) ClaimNotification(ctx context.Context, id, eventID string, now time.Time) (*contract.Notification, error) {
-	if err := task.ValidateTaskID(id); err != nil {
+func (s *Store) ClaimNotification(ctx context.Context, id, eventID string, now time.Time) (*schedulehookcontract.Notification, error) {
+	if err := recordid.ValidateTaskID(id); err != nil {
 		return nil, err
 	}
-	if err := task.ValidateTaskID(eventID); err != nil {
+	if err := recordid.ValidateTaskID(eventID); err != nil {
 		return nil, err
 	}
-	if err := contract.ValidateInstant("notification now", now); err != nil {
+	if err := scheduleinstant.ValidateInstant("notification now", now); err != nil {
 		return nil, err
 	}
-	var n *contract.Notification
+	var n *schedulehookcontract.Notification
 	err := s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
 		var err error
 		n, err = selectNotification(ctx, tx, id, now)
@@ -37,14 +42,13 @@ func (s *Store) ClaimNotification(ctx context.Context, id, eventID string, now t
 	return n, err
 }
 
-func selectNotification(ctx context.Context, tx *sql.Tx, id string, now time.Time) (*contract.Notification, error) {
-	var row scheduleRow
-	var length int64
-	err := tx.QueryRowContext(ctx, `SELECT `+scheduleColumns+`,length(brief) FROM schedules WHERE schedule_id=?`, id).Scan(append(row.targets(), &length)...)
+func selectNotification(ctx context.Context, tx *sql.Tx, id string, now time.Time) (*schedulehookcontract.Notification, error) {
+	var row schedulerow.Summary
+	err := row.Scan(tx.QueryRowContext(ctx, `SELECT `+schedulerow.Columns+`,length(brief) FROM schedules WHERE schedule_id=?`, id))
 	if err != nil {
 		return nil, classify(err)
 	}
-	summary, err := row.summary(length)
+	summary, err := row.Decode()
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +71,7 @@ func selectNotification(ctx context.Context, tx *sql.Tx, id string, now time.Tim
 	return nil, nil
 }
 
-func failureNotification(ctx context.Context, tx *sql.Tx, h contract.Health) (*contract.Notification, error) {
+func failureNotification(ctx context.Context, tx *sql.Tx, h schedulehealth.Health) (*schedulehookcontract.Notification, error) {
 	boundary, err := streakBoundary(ctx, tx, h.ScheduleID)
 	if err != nil {
 		return nil, err
@@ -80,12 +84,12 @@ func failureNotification(ctx context.Context, tx *sql.Tx, h contract.Health) (*c
 	if claimed > 0 {
 		return nil, nil
 	}
-	return &contract.Notification{ScheduleID: h.ScheduleID, Kind: "failure", AnchorTaskID: h.LastOccurrence.TaskID, LastTaskID: h.LastOccurrence.TaskID, StreakCount: h.ConsecutiveNonCommitted, FailureCode: h.DominantFailureCode}, nil
+	return &schedulehookcontract.Notification{ScheduleID: h.ScheduleID, Kind: "failure", AnchorTaskID: h.LastOccurrence.TaskID, LastTaskID: h.LastOccurrence.TaskID, StreakCount: h.ConsecutiveNonCommitted, FailureCode: h.DominantFailureCode}, nil
 }
 
-func recoveryNotification(ctx context.Context, tx *sql.Tx, h contract.Health) (*contract.Notification, error) {
+func recoveryNotification(ctx context.Context, tx *sql.Tx, h schedulehealth.Health) (*schedulehookcontract.Notification, error) {
 	prior, err := readNotification(ctx, tx, `WHERE schedule_id=? AND kind='failure' ORDER BY created_at DESC,event_id DESC LIMIT 1`, h.ScheduleID)
-	if errors.Is(err, fs.ErrNotExist) {
+	if task.RecordAbsent(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -103,17 +107,17 @@ func recoveryNotification(ctx context.Context, tx *sql.Tx, h contract.Health) (*
 	if err = tx.QueryRowContext(ctx, "SELECT due_unix_nanos FROM occurrences WHERE task_id=?", prior.AnchorTaskID).Scan(&anchorDue); err != nil {
 		return nil, classify(err)
 	}
-	if !h.LastCommitted.Due.After(contract.InstantFromUnixNanos(anchorDue)) {
+	if !h.LastCommitted.Due.After(scheduleinstant.InstantFromUnixNanos(anchorDue)) {
 		return nil, nil
 	}
-	return &contract.Notification{ScheduleID: h.ScheduleID, Kind: "recovery", AnchorTaskID: prior.AnchorTaskID, LastTaskID: h.LastOccurrence.TaskID}, nil
+	return &schedulehookcontract.Notification{ScheduleID: h.ScheduleID, Kind: "recovery", AnchorTaskID: prior.AnchorTaskID, LastTaskID: h.LastOccurrence.TaskID}, nil
 }
 
 func (s *Store) FinishNotification(ctx context.Context, eventID, result string) error {
-	if err := task.ValidateTaskID(eventID); err != nil {
+	if err := recordid.ValidateTaskID(eventID); err != nil {
 		return err
 	}
-	if err := contract.ValidateNotificationResult(result); err != nil {
+	if err := schedulehookcontract.ValidateNotificationResult(result); err != nil {
 		return err
 	}
 	return s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
@@ -121,8 +125,8 @@ func (s *Store) FinishNotification(ctx context.Context, eventID, result string) 
 	})
 }
 
-func readNotification(ctx context.Context, tx *sql.Tx, suffix string, args ...any) (*contract.Notification, error) {
-	var n contract.Notification
+func readNotification(ctx context.Context, tx *sql.Tx, suffix string, args ...any) (*schedulehookcontract.Notification, error) {
+	var n schedulehookcontract.Notification
 	var created int64
 	err := tx.QueryRowContext(ctx, `SELECT event_id,schedule_id,kind,anchor_task_id,last_task_id,streak_count,failure_code,created_at,result FROM notification_attempts `+suffix, args...).Scan(&n.EventID, &n.ScheduleID, &n.Kind, &n.AnchorTaskID, &n.LastTaskID, &n.StreakCount, &n.FailureCode, &created, &n.Result)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -131,6 +135,6 @@ func readNotification(ctx context.Context, tx *sql.Tx, suffix string, args ...an
 	if err != nil {
 		return nil, classify(err)
 	}
-	n.CreatedAt = contract.InstantFromUnixNanos(created)
+	n.CreatedAt = scheduleinstant.InstantFromUnixNanos(created)
 	return &n, nil
 }

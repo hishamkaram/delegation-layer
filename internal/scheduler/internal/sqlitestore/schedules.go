@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	schedulerequest "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/request"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/schedulerow"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/storedvalue"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
 // CreateSchedule stores the definition as its initial schedule. An existing
@@ -25,7 +28,7 @@ func (s *Store) CreateSchedule(ctx context.Context, definition contract.Definiti
 	if err != nil {
 		return err
 	}
-	request, err := contract.MarshalRequest(stored.Request)
+	request, err := schedulerequest.MarshalRequest(stored.Request)
 	if err != nil {
 		return err
 	}
@@ -58,10 +61,9 @@ func (s *Store) GetSchedule(ctx context.Context, scheduleID string) (contract.Sc
 	}
 	var schedule contract.Schedule
 	err := s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
-		var row scheduleRow
-		var brief []byte
-		scanErr := tx.QueryRowContext(ctx, `SELECT `+scheduleColumns+`, brief FROM schedules WHERE schedule_id = ?`,
-			scheduleID).Scan(append(row.targets(), &brief)...)
+		var row schedulerow.Full
+		scanErr := row.Scan(tx.QueryRowContext(ctx, `SELECT `+schedulerow.Columns+`, brief FROM schedules WHERE schedule_id = ?`,
+			scheduleID))
 		if errors.Is(scanErr, sql.ErrNoRows) {
 			return fmt.Errorf("schedule %s: %w", scheduleID, fs.ErrNotExist)
 		}
@@ -69,7 +71,7 @@ func (s *Store) GetSchedule(ctx context.Context, scheduleID string) (contract.Sc
 			return classify(scanErr)
 		}
 		var decodeErr error
-		schedule, decodeErr = row.schedule(brief)
+		schedule, decodeErr = row.Decode()
 		return decodeErr
 	})
 	if err != nil {
@@ -86,22 +88,21 @@ func (s *Store) ListSchedules(ctx context.Context, page contract.SchedulePage) (
 	var result contract.SchedulePageResult
 	err := s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
 		result = contract.SchedulePageResult{}
-		rows, queryErr := tx.QueryContext(ctx, `SELECT `+scheduleColumns+`, length(brief) FROM schedules
+		rows, queryErr := tx.QueryContext(ctx, `SELECT `+schedulerow.Columns+`, length(brief) FROM schedules
 	WHERE schedule_id > ? ORDER BY schedule_id LIMIT ?`, page.AfterScheduleID, page.Limit+1)
 		if queryErr != nil {
 			return classify(queryErr)
 		}
 		return scanEach(rows, func(rows *sql.Rows) error {
-			var row scheduleRow
-			var briefLength int64
-			if scanErr := rows.Scan(append(row.targets(), &briefLength)...); scanErr != nil {
+			var row schedulerow.Summary
+			if scanErr := row.Scan(rows); scanErr != nil {
 				return scanErr
 			}
 			if len(result.Schedules) == page.Limit {
 				result.More = true
 				return nil
 			}
-			summary, decodeErr := row.summary(briefLength)
+			summary, decodeErr := row.Decode()
 			result.Schedules = append(result.Schedules, summary)
 			return decodeErr
 		})
@@ -153,7 +154,7 @@ func scheduleState(ctx context.Context, tx *sql.Tx, scheduleID string) (contract
 		return "", 0, classify(err)
 	}
 	if err := contract.ValidateState(contract.State(state)); err != nil {
-		return "", 0, storedFault("schedule state", err)
+		return "", 0, storedvalue.Fault("schedule state", err)
 	}
 	return contract.State(state), cursor, nil
 }
@@ -188,8 +189,30 @@ func updateOne(ctx context.Context, tx *sql.Tx, query string, args ...any) error
 }
 
 func validScheduleID(scheduleID string) error {
-	if err := task.ValidateTaskID(scheduleID); err != nil {
+	if err := recordid.ValidateTaskID(scheduleID); err != nil {
 		return fmt.Errorf("schedule id: %w", err)
 	}
 	return nil
+}
+
+// RecordSkip stores the span and advances the cursor to its end for an enabled
+// schedule in one compare-and-set transaction.
+func (s *Store) RecordSkip(ctx context.Context, skip contract.Skip) error {
+	if err := contract.ValidateSkip(skip); err != nil {
+		return err
+	}
+	return s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
+		state, cursor, err := scheduleState(ctx, tx, skip.ScheduleID)
+		if err != nil {
+			return err
+		}
+		if state != contract.StateEnabled {
+			return fmt.Errorf("%w: schedule %s is %s", contract.ErrConflict, skip.ScheduleID, state)
+		}
+		if err := insertSkipSpan(ctx, tx, skip.ScheduleID, cursor, skip.ExpectedCursor, skip.Span); err != nil {
+			return err
+		}
+		return updateOne(ctx, tx, `UPDATE schedules SET cursor_unix_nanos = ? WHERE schedule_id = ? AND cursor_unix_nanos = ?`,
+			skip.Span.To.UnixNano(), skip.ScheduleID, cursor)
+	})
 }

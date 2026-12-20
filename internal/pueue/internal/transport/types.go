@@ -1,28 +1,16 @@
 package transport
 
 import (
-	"errors"
 	"slices"
 	"sync"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
-	"github.com/hishamkaram/delegation-layer/internal/task"
-)
-
-var (
-	ErrInFlight     = errors.New("pueue command remains in flight")
-	ErrControlLimit = protocol.ErrControlLimit
-)
-
-const MaxControlBytes = protocol.MaxControlBytes
-
-type (
-	CommandEvent  = protocol.CommandEvent
-	QueueSnapshot = protocol.QueueSnapshot
+	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
+	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 )
 
 type CommandResult struct {
-	snapshot *QueueSnapshot
+	snapshot *queuestatus.QueueSnapshot
 	Stdout   []byte
 	Stderr   []byte
 	ExitCode int
@@ -31,22 +19,22 @@ type CommandResult struct {
 	Err      error
 }
 
-func (r CommandResult) Snapshot() (QueueSnapshot, bool) {
+func (r CommandResult) Snapshot() (queuestatus.QueueSnapshot, bool) {
 	if r.snapshot == nil {
-		return QueueSnapshot{}, false
+		return queuestatus.QueueSnapshot{}, false
 	}
-	return protocol.CloneQueueSnapshot(*r.snapshot), true
+	return queuestatus.CloneQueueSnapshot(*r.snapshot), true
 }
 
-func (r *CommandResult) SetSnapshot(snapshot QueueSnapshot) {
+func (r *CommandResult) SetSnapshot(snapshot queuestatus.QueueSnapshot) {
 	if r != nil {
-		copy := protocol.CloneQueueSnapshot(snapshot)
+		copy := queuestatus.CloneQueueSnapshot(snapshot)
 		r.snapshot = &copy
 	}
 }
 
 type pendingStatusIdentity struct {
-	binding task.SupervisorRef
+	binding supervisorref.SupervisorRef
 	version string
 }
 
@@ -95,16 +83,16 @@ func (p *Pending) VersionProbe() bool {
 }
 
 // SetPendingStatusIdentity binds the status command before its handle is exposed.
-func SetPendingStatusIdentity(p *Pending, binding task.SupervisorRef, version string) {
+func SetPendingStatusIdentity(p *Pending, binding supervisorref.SupervisorRef, version string) {
 	if p == nil {
 		return
 	}
 	p.status = &pendingStatusIdentity{binding: binding, version: version}
 }
 
-func (p *Pending) StatusIdentity() (task.SupervisorRef, string, bool) {
+func (p *Pending) StatusIdentity() (supervisorref.SupervisorRef, string, bool) {
 	if p == nil || p.status == nil {
-		return task.SupervisorRef{}, "", false
+		return supervisorref.SupervisorRef{}, "", false
 	}
 	return p.status.binding, p.status.version, true
 }
@@ -161,8 +149,8 @@ type InFlightError struct {
 	cause   error
 }
 
-func (e *InFlightError) Error() string { return ErrInFlight.Error() }
-func (e *InFlightError) Unwrap() error { return ErrInFlight }
+func (e *InFlightError) Error() string { return protocol.ErrInFlight.Error() }
+func (e *InFlightError) Unwrap() error { return protocol.ErrInFlight }
 
 // DetachReason reports why the observation detached.
 func (e *InFlightError) DetachReason() DetachReason {

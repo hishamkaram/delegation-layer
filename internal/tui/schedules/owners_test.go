@@ -10,43 +10,28 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
+	"github.com/hishamkaram/delegation-layer/internal/tui/internal/formfixture"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
+	uidefaults "github.com/hishamkaram/delegation-layer/internal/tui/ui/defaults"
 )
-
-func prepareOwnerAction(t *testing.T, action ui.Action, edits map[string]string) app.Arguments {
-	t.Helper()
-	values := fieldDefaults(action.Fields)
-	for i, field := range action.Fields {
-		if value, ok := edits[field.Label]; ok {
-			values[i] = value
-			delete(edits, field.Label)
-		}
-	}
-	if len(edits) > 0 {
-		t.Fatalf("unknown fields: %v", edits)
-	}
-	a, err := action.Prepare(values)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return a
-}
 
 func TestScheduleActionsComposeRealOwnersWithoutStartingHost(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "state")
 	providerCalls, supervisorCalls := 0, 0
-	backend := &scheduleOwner{Workbench: app.NewWorkbench(app.Dependencies{Environment: []string{}, PrepareCandidate: func(task.TaskRecord, []string) (commonprovider.ProfileCandidate, error) {
+	backend := &scheduleOwner{Workbench: app.NewWorkbench(app.Dependencies{Environment: []string{}, PrepareCandidate: func(taskspec.TaskRecord, []string) (providercandidate.ProfileCandidate, error) {
 		providerCalls++
-		return commonprovider.ProfileCandidate{}, errors.New("unexpected provider preparation")
-	}, SupervisorOptions: pueue.Options{Observer: func(pueue.CommandEvent) { supervisorCalls++ }}})}
-	section := NewSection(backend, app.Arguments{Root: root}, t.TempDir())
+		return providercandidate.ProfileCandidate{}, errors.New("unexpected provider preparation")
+	}, SupervisorOptions: pueue.Options{Observer: func(queueprotocol.CommandEvent) { supervisorCalls++ }}})}
+	section := NewSection(backend, app.Arguments{Values: commandinput.Values{Root: root}}, t.TempDir())
 	create := section.Actions[0]
-	request := prepareOwnerAction(t, create, map[string]string{"Task budget": "1m", "Cron": "0 */2 * * *", "Timezone": "UTC", "Auto": "true", "Brief text": "private schedule brief"})
+	request := formfixture.Prepare(t, create, map[string]string{"Task budget": "1m", "Cron": "0 */2 * * *", "Timezone": "UTC", "Auto": "true", "Brief text": "private schedule brief"})
 	feedback := create.Run(t.Context(), request)
 	if backend.last.Code != 3 || backend.last.Response.Schedule == nil || !backend.last.Response.Schedule.Saved {
 		t.Fatalf("saved definition lost pending-host exit: %+v", backend.last)
@@ -75,7 +60,7 @@ func TestScheduleActionsComposeRealOwnersWithoutStartingHost(t *testing.T) {
 
 func assertScheduleHostIsAbsent(t *testing.T, backend *scheduleOwner, root string) {
 	t.Helper()
-	status := ui.Defaults("scheduler", "status")
+	status := uidefaults.Command("scheduler", "status")
 	status.Root = root
 	observed := backend.Scheduler(t.Context(), status)
 	if observed.Err != nil || observed.Response.Scheduler == nil || observed.Response.Scheduler.Ready || observed.Response.Scheduler.State != "no_host_observed" {
@@ -145,7 +130,7 @@ func assertScheduleControl(t *testing.T, backend *scheduleOwner, entry ui.Entry,
 	if feedback := action.Run(t.Context(), action.Arguments); feedback.Err != nil {
 		t.Fatalf("%s refused valid control: %+v", operation, feedback)
 	}
-	show := ui.Defaults("schedule", "show")
+	show := uidefaults.Command("schedule", "show")
 	show.Root, show.ScheduleID = action.Arguments.Root, entry.ID
 	result := backend.Schedules(t.Context(), show)
 	if result.Err != nil || result.Response.Schedule == nil || result.Response.Schedule.State != want {

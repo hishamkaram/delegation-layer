@@ -3,27 +3,38 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testsupport/storefixture"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testsupport/testgate"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testsupport/wakefixture"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
+	runfailure "github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/failure"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testclock"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/tick"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
 
 func TestSchedulerObservationDiagnosticPreservesReleaseAndNextDispatch(t *testing.T) {
-	store := database(t)
-	created := instant("2026-01-01T00:00:00Z")
-	create(t, store, 1, created)
-	prior := claimPrior(t, store, 1, 90, created, created.Add(time.Minute))
-	clock := newClock(created.Add(90 * time.Second))
+	store := storefixture.Database(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	storefixture.Create(t, store, 1, created)
+	prior := storefixture.ClaimPrior(t, store, 1, 90, created, created.Add(time.Minute))
+	clock := testclock.New(created.Add(90 * time.Second))
 	observed := make(chan string, 1)
 	started := make(chan DispatchRequest, 1)
 	state := pending(clock.Now(), task.AdmissionAdmitted)
 	state.Observation.Liveness = task.LivenessEnded
 	state.Observation.FaultCode = "collection_failed"
-	state.Release = &contract.Release{
-		ReleasedAt: clock.Now(), Kind: contract.ReleaseClosed,
-		Ref: task.ComputeSHA256([]byte("validated native closure")),
+	state.Release = &scheduleoccurrence.Release{
+		ReleasedAt: clock.Now(), Kind: scheduleoccurrence.ReleaseClosed,
+		Ref: taskdigest.ComputeSHA256([]byte("validated native closure")),
 	}
 	diagnostic := errors.New("collection diagnostic after valid local re-read")
 	tasks := taskFuncs{
@@ -39,14 +50,14 @@ func TestSchedulerObservationDiagnosticPreservesReleaseAndNextDispatch(t *testin
 	var events []Event
 	l, ctx := testLoop(t, Config{Store: store, Clock: clock, Tasks: tasks, Report: func(event Event) { events = append(events, event) }})
 	scan(t, ctx, l)
-	if taskID := receive(t, observed); taskID != prior.TaskID {
+	if taskID := testgate.Receive(t, observed); taskID != prior.TaskID {
 		t.Fatalf("observed task=%s, want prior %s", taskID, prior.TaskID)
 	}
 	finish(t, ctx, l)
 	assertSchedulerDiagnosticRelease(t, ctx, store, prior.TaskID, state)
-	clock.set(created.Add(2 * time.Minute))
+	clock.Set(created.Add(2 * time.Minute))
 	scan(t, ctx, l)
-	request := receive(t, started)
+	request := testgate.Receive(t, started)
 	if request.Definition.ScheduleID != prior.ScheduleID || request.TaskID == prior.TaskID {
 		t.Fatalf("next occurrence was blocked or reused the old task: %+v", request)
 	}
@@ -75,16 +86,16 @@ func assertSchedulerDiagnosticRelease(t *testing.T, ctx context.Context, store c
 }
 
 func TestSchedulerTaskEvidenceFaultBlocksOnlyAffectedSchedule(t *testing.T) {
-	store := database(t)
-	created := instant("2026-01-01T00:00:00Z")
-	create(t, store, 1, created)
-	create(t, store, 2, created)
-	clock := newClock(created.Add(30 * time.Second))
+	store := storefixture.Database(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	storefixture.Create(t, store, 1, created)
+	storefixture.Create(t, store, 2, created)
+	clock := testclock.New(created.Add(30 * time.Second))
 	started := make(chan DispatchRequest, AdmissionLimit)
 	tasks := blockedTasks(t.Context(), started)
 	tasks.dispatch = func(request DispatchRequest) (TaskState, error) {
 		started <- request
-		if request.Definition.ScheduleID == id(1) {
+		if request.Definition.ScheduleID == storefixture.ID(1) {
 			state := pending(clock.Now(), task.AdmissionUnknown)
 			state.Observation.FaultCode = "blocked_uncertain"
 			return state, task.ErrInvariantFault
@@ -93,14 +104,14 @@ func TestSchedulerTaskEvidenceFaultBlocksOnlyAffectedSchedule(t *testing.T) {
 	}
 	var events []Event
 	l, ctx := testLoop(t, Config{Store: store, Clock: clock, Tasks: tasks, Report: func(event Event) { events = append(events, event) }})
-	clock.set(created.Add(time.Minute))
+	clock.Set(created.Add(time.Minute))
 	scan(t, ctx, l)
 	for range 2 {
-		receive(t, started)
+		testgate.Receive(t, started)
 		finish(t, ctx, l)
 	}
-	var bad contract.Occurrence
-	for _, entry := range history(t, store, id(1)) {
+	var bad scheduleoccurrence.Occurrence
+	for _, entry := range storefixture.History(t, store, storefixture.ID(1)) {
 		if occurrence, ok := entry.Occurrence(); ok {
 			bad = occurrence
 		}
@@ -108,16 +119,16 @@ func TestSchedulerTaskEvidenceFaultBlocksOnlyAffectedSchedule(t *testing.T) {
 	if bad.TaskID == "" || bad.Release != nil || bad.Observation == nil || bad.Observation.FaultCode != "blocked_uncertain" {
 		t.Fatalf("bad task must retain its uncertain reservation: %+v", bad)
 	}
-	clock.set(created.Add(2 * time.Minute))
+	clock.Set(created.Add(2 * time.Minute))
 	scan(t, ctx, l)
-	request := receive(t, started)
-	if request.Definition.ScheduleID != id(2) {
+	request := testgate.Receive(t, started)
+	if request.Definition.ScheduleID != storefixture.ID(2) {
 		t.Fatalf("uncertain task retried instead of next healthy occurrence: %+v", request)
 	}
 	finish(t, ctx, l)
-	clock.set(created.Add(2*time.Minute + ClaimWindow))
+	clock.Set(created.Add(2*time.Minute + tick.ClaimWindow))
 	scan(t, ctx, l)
-	span, ok := history(t, store, id(1))[0].Skip()
+	span, ok := storefixture.History(t, store, storefixture.ID(1))[0].Skip()
 	if !ok || span.Reason != contract.SkipBlockedUncertain {
 		t.Fatalf("bad task did not block only its schedule: %+v", span)
 	}
@@ -130,14 +141,14 @@ func TestSchedulerTaskEvidenceFaultBlocksOnlyAffectedSchedule(t *testing.T) {
 }
 
 func TestSchedulerRootIdentityFaultStopsRun(t *testing.T) {
-	store := database(t)
-	created := instant("2026-01-01T00:00:00Z")
-	create(t, store, 1, created)
-	clock := newClock(created.Add(30 * time.Second))
-	waker := newWaker()
+	store := storefixture.Database(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	storefixture.Create(t, store, 1, created)
+	clock := testclock.New(created.Add(30 * time.Second))
+	waker := wakefixture.New()
 	tasks := blockedTasks(t.Context(), make(chan DispatchRequest, 1))
 	tasks.dispatch = func(DispatchRequest) (TaskState, error) {
-		return TaskState{}, errors.Join(ErrRootIdentity, task.ErrIdentityMismatch)
+		return TaskState{}, errors.Join(runfailure.ErrRootIdentity, taskfault.ErrIdentityMismatch)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -146,11 +157,11 @@ func TestSchedulerRootIdentityFaultStopsRun(t *testing.T) {
 		defer close(finished)
 		done <- Run(ctx, Config{Store: store, Tasks: tasks, Clock: clock, Waker: waker})
 	}()
-	t.Cleanup(func() { cancel(); receive(t, finished) })
-	wait := nextWait(t, waker)
-	clock.set(created.Add(time.Minute))
-	close(wait.wake)
-	if err := receive(t, done); !errors.Is(err, ErrRootIdentity) || !errors.Is(err, task.ErrIdentityMismatch) {
+	t.Cleanup(func() { cancel(); testgate.Receive(t, finished) })
+	wait := wakefixture.Next(t, waker)
+	clock.Set(created.Add(time.Minute))
+	close(wait.Wake)
+	if err := testgate.Receive(t, done); !errors.Is(err, runfailure.ErrRootIdentity) || !errors.Is(err, taskfault.ErrIdentityMismatch) {
 		t.Fatalf("root identity fault did not stop Run: %v", err)
 	}
 }
@@ -158,14 +169,14 @@ func TestSchedulerRootIdentityFaultStopsRun(t *testing.T) {
 func TestSchedulerInvalidTaskStateRemainsFatal(t *testing.T) {
 	for _, invalidRelease := range []bool{false, true} {
 		t.Run(map[bool]string{false: "observation", true: "release"}[invalidRelease], func(t *testing.T) {
-			store := database(t)
-			created := instant("2026-01-01T00:00:00Z")
-			create(t, store, 1, created)
-			prior := claimPrior(t, store, 1, 90, created, created.Add(time.Minute))
-			clock := newClock(created.Add(90 * time.Second))
+			store := storefixture.Database(t)
+			created := testclock.Instant("2026-01-01T00:00:00Z")
+			storefixture.Create(t, store, 1, created)
+			prior := storefixture.ClaimPrior(t, store, 1, 90, created, created.Add(time.Minute))
+			clock := testclock.New(created.Add(90 * time.Second))
 			state := pending(clock.Now(), task.AdmissionUnknown)
 			if invalidRelease {
-				state.Release = &contract.Release{ReleasedAt: clock.Now(), Kind: contract.ReleaseClosed, Ref: "invalid"}
+				state.Release = &scheduleoccurrence.Release{ReleasedAt: clock.Now(), Kind: scheduleoccurrence.ReleaseClosed, Ref: "invalid"}
 			} else {
 				state.Observation.Publication = task.PublicationCommitted // Missing the required outcome digest.
 			}
@@ -179,5 +190,12 @@ func TestSchedulerInvalidTaskStateRemainsFatal(t *testing.T) {
 				t.Fatalf("invalid value released reservation: %+v %v", stored, readErr)
 			}
 		})
+	}
+}
+
+func TestSchedulerJoinedFaultIsNotCancellation(t *testing.T) {
+	fault := errors.New("disk fault")
+	if runfailure.CancellationOnly(errors.Join(fmt.Errorf("wrapped: %w", errors.New("other")), fault)) {
+		t.Fatal("fault mistaken for cancellation")
 	}
 }

@@ -10,14 +10,26 @@ import (
 	"strings"
 	"testing"
 
+	gatewayreply "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/reply"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/servicectl"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/nativeupgrade"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/input"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/rootcontext"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/sdk"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/testsupport/testcontext"
+
 	"github.com/hishamkaram/delegation-layer-gateway/deviceclient"
-	"github.com/hishamkaram/delegation-layer/internal/gatewayservice"
+	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/managerstate"
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/servicefault"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
 
 type upgradeClient struct {
-	sdkClient
+	sdk.Installed
 	fault       string
 	active      bool
 	inactiveErr error
@@ -30,11 +42,11 @@ func (c *upgradeClient) RuntimeInactive(ctx context.Context, p string) (bool, er
 	if c.active {
 		return false, nil
 	}
-	return c.sdkClient.RuntimeInactive(ctx, p)
+	return c.Installed.RuntimeInactive(ctx, p)
 }
 
 func (c *upgradeClient) MigrateProfile(ctx context.Context, o deviceclient.ProfileMigrationOptions) (deviceclient.ProfileMigrationPreview, error) {
-	preview, err := c.sdkClient.MigrateProfile(ctx, o)
+	preview, err := c.Installed.MigrateProfile(ctx, o)
 	if err == nil && c.fault == "after_profile_commit" {
 		c.fault = ""
 		return preview, errors.Join(deviceclient.ErrPersistence, errUpgradeFixture)
@@ -47,7 +59,7 @@ func (c *upgradeClient) UpdateInstallationSelection(ctx context.Context, p strin
 		c.fault = ""
 		return errors.Join(deviceclient.ErrPersistence, errUpgradeFixture)
 	}
-	err := c.sdkClient.UpdateInstallationSelection(ctx, p, expected, selected)
+	err := c.Installed.UpdateInstallationSelection(ctx, p, expected, selected)
 	if err == nil && c.fault == "after_selection_commit" {
 		c.fault = ""
 		return errors.Join(deviceclient.ErrPersistence, errUpgradeFixture)
@@ -57,12 +69,12 @@ func (c *upgradeClient) UpdateInstallationSelection(ctx context.Context, p strin
 
 type upgradeNative struct {
 	root, rootToken                     string
-	transition                          NativeTransition
+	transition                          nativeupgrade.NativeTransition
 	inspections, ensures, verifications int
 	verifyErr                           error
 	readyErr                            error
 	ensureErr                           error
-	returned                            *NativeTransition
+	returned                            *nativeupgrade.NativeTransition
 	keepPending                         bool
 }
 
@@ -72,11 +84,11 @@ func (n *upgradeNative) Verify(ctx context.Context, root, expected string) error
 		return n.verifyErr
 	}
 	if root != n.root || expected != n.rootToken {
-		return task.ErrIdentityMismatch
+		return taskfault.ErrIdentityMismatch
 	}
-	_, current, err := rootContext(ctx, root, predicate.Default(), false)
+	_, current, err := rootcontext.Inspect(ctx, root, predicate.Default(), false)
 	if err != nil || current.RootToken != expected {
-		return errors.Join(task.ErrIdentityMismatch, err)
+		return errors.Join(taskfault.ErrIdentityMismatch, err)
 	}
 	return nil
 }
@@ -88,18 +100,18 @@ func (n *upgradeNative) VerifyReady(ctx context.Context, root, expected string) 
 	return n.Verify(ctx, root, expected)
 }
 
-func (n *upgradeNative) Inspect(_ context.Context, root, expected string) (NativeTransition, error) {
+func (n *upgradeNative) Inspect(_ context.Context, root, expected string) (nativeupgrade.NativeTransition, error) {
 	n.inspections++
 	if root != n.root || expected != n.rootToken {
-		return NativeTransition{}, task.ErrIdentityMismatch
+		return nativeupgrade.NativeTransition{}, taskfault.ErrIdentityMismatch
 	}
 	return n.transition, nil
 }
 
-func (n *upgradeNative) Ensure(_ context.Context, root, expected string, previous NativeTransition) (NativeTransition, error) {
+func (n *upgradeNative) Ensure(_ context.Context, root, expected string, previous nativeupgrade.NativeTransition) (nativeupgrade.NativeTransition, error) {
 	n.ensures++
 	if root != n.root || expected != n.rootToken || previous != n.transition {
-		return previous, task.ErrIdentityMismatch
+		return previous, taskfault.ErrIdentityMismatch
 	}
 	if n.ensureErr != nil {
 		if n.returned != nil {
@@ -108,7 +120,7 @@ func (n *upgradeNative) Ensure(_ context.Context, root, expected string, previou
 		return previous, n.ensureErr
 	}
 	if n.keepPending {
-		return previous, ErrNativeUpgradePending
+		return previous, nativeupgrade.ErrNativeUpgradePending
 	}
 	n.transition.Pending, n.transition.HandoffNeeded = false, false
 	return n.transition, nil
@@ -123,7 +135,7 @@ type (
 	}
 )
 
-func (s *upgradeServices) Open(_ string, executable string) (Service, error) {
+func (s *upgradeServices) Open(_ string, executable string) (servicectl.Service, error) {
 	return upgradeService{owner: s, executable: executable}, nil
 }
 
@@ -132,12 +144,12 @@ type upgradeService struct {
 	executable string
 }
 
-func (s upgradeService) observe(action string) (gatewayservice.Status, error) {
+func (s upgradeService) observe(action string) (managerstate.Status, error) {
 	s.owner.calls = append(s.owner.calls, upgradeServiceCall{s.executable, action})
-	status := gatewayservice.Status{Name: "same-profile", Installed: s.owner.installed != "", State: gatewayservice.StateInactive}
+	status := managerstate.Status{Name: "same-profile", Installed: s.owner.installed != "", State: managerstate.StateInactive}
 	if s.owner.fault == action {
 		s.owner.fault = ""
-		return status, gatewayservice.ErrManager
+		return status, servicefault.ErrManager
 	}
 	switch action {
 	case "uninstall":
@@ -145,40 +157,40 @@ func (s upgradeService) observe(action string) (gatewayservice.Status, error) {
 		status.Installed = false
 	case "install":
 		if s.owner.installed != "" && s.owner.installed != s.executable {
-			return status, gatewayservice.ErrForeignService
+			return status, servicedef.ErrForeignService
 		}
 		s.owner.installed = s.executable
 		status.Installed = true
 	case "start":
 		if s.owner.installed != s.executable {
-			return status, gatewayservice.ErrForeignService
+			return status, servicedef.ErrForeignService
 		}
-		status.State = gatewayservice.StateRunning
+		status.State = managerstate.StateRunning
 		if s.owner.fault == "unknown_start_state" {
 			s.owner.fault = ""
-			status.State = gatewayservice.StateUnknown
+			status.State = managerstate.StateUnknown
 		}
 	}
 	return status, nil
 }
 
-func (s upgradeService) Install(context.Context) (gatewayservice.Status, error) {
+func (s upgradeService) Install(context.Context) (managerstate.Status, error) {
 	return s.observe("install")
 }
 
-func (s upgradeService) Start(context.Context) (gatewayservice.Status, error) {
+func (s upgradeService) Start(context.Context) (managerstate.Status, error) {
 	return s.observe("start")
 }
 
-func (s upgradeService) Stop(context.Context) (gatewayservice.Status, error) {
+func (s upgradeService) Stop(context.Context) (managerstate.Status, error) {
 	return s.observe("stop")
 }
 
-func (s upgradeService) Status(context.Context) (gatewayservice.Status, error) {
+func (s upgradeService) Status(context.Context) (managerstate.Status, error) {
 	return s.observe("status")
 }
 
-func (s upgradeService) Uninstall(context.Context) (gatewayservice.Status, error) {
+func (s upgradeService) Uninstall(context.Context) (managerstate.Status, error) {
 	return s.observe("uninstall")
 }
 
@@ -255,7 +267,7 @@ func TestGatewayUpgradeResumesCommittedProfileAndSelectionAfterLostAcknowledgmen
 func TestGatewayUpgradeResumesOnlyObservedSupervisorOperation(t *testing.T) {
 	f := newUpgradeFixture(t)
 	op := "upgrade-v1:" + strings.Repeat("a", 32)
-	f.native.transition = NativeTransition{OperationID: op, Phase: "awaiting_installation", Pending: true}
+	f.native.transition = nativeupgrade.NativeTransition{OperationID: op, Phase: "awaiting_installation", Pending: true}
 	f.native.keepPending = true
 	before, err := os.ReadFile(filepath.Join(f.profile, "profile.json"))
 	if err != nil {
@@ -291,7 +303,7 @@ func TestGatewayUpgradeFailedQuiescenceOrVerificationPreservesOldProfile(t *test
 			case "runtime_unknown":
 				f.client.inactiveErr = os.ErrPermission
 			case "incompatible_native":
-				f.native.verifyErr = ErrInstallationMigrationRequired
+				f.native.verifyErr = nativeupgrade.ErrInstallationMigrationRequired
 			}
 			path := filepath.Join(f.profile, "profile.json")
 			before, err := os.ReadFile(path)
@@ -338,9 +350,9 @@ func TestGatewayUpgradeServiceFailureRetainsCommittedSelectionForRetry(t *testin
 
 func TestGatewayOldProfileStatusAndServiceStartGuideExplicitUpgrade(t *testing.T) {
 	f := newUpgradeFixture(t)
-	for _, action := range []Arguments{{Action: "status"}, {Action: "serve"}, {Action: "service", ServiceAction: "start"}} {
+	for _, action := range []input.Arguments{{Action: "status"}, {Action: "serve"}, {Action: "service", ServiceAction: "start"}} {
 		var output, diagnostic bytes.Buffer
-		code := Run(boundedTestContext(t), action, f.root, true, &output, &diagnostic, f.dependencies)
+		code := Run(testcontext.Bounded(t), action, f.root, true, &output, &diagnostic, f.dependencies)
 		if code != 1 || !bytes.Contains(output.Bytes(), []byte(`"failure":"migration_required"`)) || !bytes.Contains(output.Bytes(), []byte(`"next_action":"run_gateway_upgrade_preview"`)) {
 			t.Fatalf("old %s did not guide upgrade: exit%d %s", action.Action, code, output.String())
 		}
@@ -360,14 +372,14 @@ func TestGatewayCurrentProfileWithMissingExecutableGuidesUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output, diagnostic bytes.Buffer
-	code := Run(boundedTestContext(t), Arguments{Action: "status"}, f.root, true, &output, &diagnostic, f.dependencies)
+	code := Run(testcontext.Bounded(t), input.Arguments{Action: "status"}, f.root, true, &output, &diagnostic, f.dependencies)
 	if code != 1 || !bytes.Contains(output.Bytes(), []byte(`"failure":"migration_required"`)) || !bytes.Contains(output.Bytes(), []byte(`"online":"unknown"`)) {
 		t.Fatalf("missing selected executable claimed readiness: exit%d %s", code, output.String())
 	}
 	f.assertPreserved(t)
 }
 
-func requireUpgradePreviewMetadata(t *testing.T, f *upgradeFixture, preview *UpgradeObservation) {
+func requireUpgradePreviewMetadata(t *testing.T, f *upgradeFixture, preview *gatewayreply.UpgradeObservation) {
 	t.Helper()
 	if preview.Profile.FromVersion != 2 || preview.Profile.ToVersion != 4 || preview.Profile.Workspaces != 1 || preview.Profile.DisabledWorkspaces != 1 || preview.Profile.ExecutionPolicies != 2 {
 		t.Fatalf("preview counts changed: %+v", preview.Profile)
@@ -377,7 +389,7 @@ func requireUpgradePreviewMetadata(t *testing.T, f *upgradeFixture, preview *Upg
 	}
 }
 
-func requireCompletedGatewayUpgrade(t *testing.T, response Response, code int) {
+func requireCompletedGatewayUpgrade(t *testing.T, response gatewayreply.Response, code int) {
 	t.Helper()
 	if code != 0 || response.Upgrade == nil || response.Upgrade.Phase != "complete" || !response.Upgrade.DeviceIdentityPreserved || !response.Upgrade.ServiceRestarted {
 		t.Fatalf("upgrade failed: exit%d %+v", code, response)
