@@ -84,6 +84,14 @@ class NativeOutcomeTests(NativeCase):
         self.assertEqual(receipt["failure"]["code"], "native_acceptance_failed")
         self.assertTrue(self.extract.exists())
         self.assertIn(str(self.assets), receipt["cleanup"]["retained_paths"])
+        failed_case = native_evidence_contract.EXPECTED_CASES[0]
+        root = aggregate_receipt.parent
+        raw_output = (root / failed_case.case_output / "raw-provider-output").read_text(encoding="utf-8")
+        self.assertTrue(raw_output)
+        self.assertFalse(self.environment["GH_TOKEN"] in raw_output, "fixture reused the fake archive token")
+        compact = root / native_evidence_contract.COMPACT_RECEIPT_ROOT_NAME / f"{failed_case.case_id}.json"
+        for path in (compact, aggregate_receipt, final_receipt_path):
+            self.assertFalse(raw_output in path.read_text(encoding="utf-8"), f"raw output in {path.name}")
 
     def test_native_failure_distinguishes_unresolved_aggregate_evidence_from_failed_cases(self):
         self.assertEqual(self.verify(), 0)

@@ -28,12 +28,18 @@ class HarnessTests(RoutingCase):
                                     input="{}", text=True, capture_output=True, timeout=10,
                                     env={"PATH": "/usr/bin:/bin"}, check=True)
             context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertTrue(context.startswith("When a rule below calls for agent-integration and its complete text is missing, "))
             self.assertIn("use the native Skill loader when available", context)
             self.assertIn("read the whole file at " + str(routing_source.SKILL / "SKILL.md") + " in one read, never an excerpt.", context)
             self.assertIn("before deciding whether to keep or assign substantive", context)
             self.assertIn("Agents working from bounded briefs or assignments skip discovery unless explicitly authorized to allocate work.", context)
             self.assertIn("explicit native-only or no-delegation instructions", context)
             self.assertIn("still resolve any explicit Team/Member target", context)
+            self.assertIn("retain its saved selection without Team discovery", context)
+            self.assertIn("including after compaction", context)
+            self.assertIn("Before classifying admission, even provisionally, read and apply "
+                          "references/result-handling.md#task-creation", context)
+            self.assertEqual("You are a native subagent:" in context, event == "SubagentStart")
 
     def test_commands_do_not_preload_skill_or_disable_competitors(self):
         for harness in ("codex", "claude", "hermes"):

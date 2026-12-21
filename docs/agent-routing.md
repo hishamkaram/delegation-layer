@@ -1,18 +1,30 @@
 # Discover Teams and route delegated work
 
-The Claude and Codex plugin supplies a short, provider-neutral routing rule
-through native session and subagent hooks. It asks the model to load the skill
-before deciding whether to keep or assign substantive work, even when the
-request names no Team or provider and the lead expects to do everything itself.
-The lead passively discovers configured Teams, then selects suitable Members
-for authorized research, planning, implementation, testing or review.
+Any agent can use `agent-integration` within its assignment. For example,
+a worker asked to interpret a Delegate receipt loads the skill before
+assessing it. That request gives no authority to assign work or start a task.
+
+Load the skill before deciding whether to keep or assign substantive work,
+even if you expect to do the work yourself. For automatic
+selection, discover Teams passively first. An explicit Team or Member
+narrows selection to that target.
 The [discovery procedure](../skills/agent-integration/references/team-selection.md)
 defines default preference, explicit-choice precedence and incomplete results.
-Startup, resume, clear, and compaction use the host's SessionStart event;
-SubagentStart also tells native subagents not to discover or recruit unless
-their assignment authorizes work allocation. Hooks deliver context only: they
-do not read the catalog or launch work. No shell interception or provider
-restriction is added.
+
+The Claude and Codex plugin supplies the same routing rule through native
+session and subagent hooks. Startup, resume, clear and compaction use
+SessionStart. SubagentStart also tells native subagents to skip discovery
+and recruitment unless their assignment authorizes work allocation. Hooks
+deliver context without reading the catalog, launching work, intercepting
+commands or restricting providers.
+
+Before saying whether a task was admitted, even provisionally, load the
+[integration skill](../skills/agent-integration/SKILL.md#when-to-use) and
+check [task creation](../skills/agent-integration/references/result-handling.md#task-creation).
+Keep the recorded selection for observation, replay and continuation. No
+new Team search is needed. When work changes or context is compacted,
+reload missing guidance before acting. A catalog entry or hook message
+alone cannot establish that the model read the rules in time.
 
 Native subagents remain available. A separate external session uses Delegate,
 even when it has the same brand as the current harness. An explicit user choice

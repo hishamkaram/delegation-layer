@@ -1,20 +1,21 @@
 {
   "schemaVersion": 1,
-  "reviewedAt": "2026-12-20T23:18:56.751776+00:00",
-  "repositoryRevision": "3d49fc2b0fa342c74cb8ce37ed9ed1993c76eb77",
-  "sourceStatus": "Go source checkpoint for lifetime evidence and package ownership.",
+  "reviewedAt": "2026-12-21T04:52:47.251465+00:00",
+  "repositoryRevision": "b045faa8d8ef980d61d45475420c013e815e9645",
+  "sourceStatus": "Go source at the merge of #260 on main. Source links target that exact revision.",
   "reviewer": "Image-capable repository agent",
   "renderer": {
     "name": "Archify",
     "version": "3.2.0",
     "localPatch": "Gateway tools/archify-whitespace.patch; whitespace-only maintained rendering patch"
   },
-  "method": "Ran repository-backed Archify showcase finalization with strict provenance and Chrome browser checks. Inspected both themes in Chrome, including the first and last view, supporting cards and node index. Inspected the full PNG and rendered SVG exports in each theme. Parsed the SVG XML and checked the authored node and relationship identifiers.",
+  "method": "Ran Archify showcase finalization against the repository and captured both themes with strict provenance in Chrome. Inspected the pages, cards, node indexes and all twelve full exports. Compared the rendered node IDs and relationships with the source, including SVG labels and endpoints. Used SVG Light, SVG Dark and each theme’s PNG export.",
   "captureStorage": "Local browser receipts and private review captures are excluded from the published assets.",
   "findings": [
-    "All three diagrams use current Go source references. All 17 supporting cards fit their columns in both themes.",
-    "The submit-task connector has four bends. Its label and endpoints remain clear with no crossings.",
-    "The shorter queue observation note clears the following return message. The current-status sequence distinguishes outcome, closure, and queue observations."
+    "The 80 source links target the cited Go code. The source references and supporting cards cover 85 distinct Go files. All 17 cards fit their columns in both themes at 1600 × 1000.",
+    "A straight arrow separates queue submission from the task record path. The task queue shows the receipt before enqueue.",
+    "The runner note clears the next message. Both themes show the submission marker before staging, followed by the exact receipt and enqueue.",
+    "Each fixed-theme SVG keeps the requested palette. The light and dark variants are distinct."
   ],
   "limitations": [
     "HTML requires vertical scrolling. Zoom the long sequence exports to read the notes at smaller widths.",
@@ -27,34 +28,34 @@
       "id": "components",
       "source": {
         "path": "components/architecture.json",
-        "sha256": "30c940c8f12ecbd05471e4308902e0afff66e7125b4ff20e690008ca1e25a9a8",
-        "bytes": 22846
+        "sha256": "a5723c1b9defa0dd91162520ea3b0df420bc49cd13aea06c5687bdc558194acd",
+        "bytes": 23295
       },
       "html": {
         "path": "components/index.html",
-        "sha256": "58e1d8765db3862bfead87fb3268c3f924842a328779d3475b9727cecdda5b48",
-        "bytes": 859794
+        "sha256": "02f6420478f0ad460e0a45fe61399f70b3769449f67e99d4bda1f10442e69742",
+        "bytes": 865189
       },
       "exports": [
         {
           "path": "components/light.svg",
-          "sha256": "307637e940325d47fb686bed2c885bc1cf88d77c68a438cdd976e6880e037df7",
-          "bytes": 204429
+          "sha256": "3fdc01c2ff6ea1fa348ea19b0b5ecfff4c7f5c0851c13e5813aeaeb4a7e976a6",
+          "bytes": 200308
         },
         {
           "path": "components/light.png",
-          "sha256": "bade5011f471ef1b6fbc47b6a6e7b29503488126915680d41e421bb234f85bec",
-          "bytes": 636616
+          "sha256": "9aed7995ac6b588f675ec4227dcf9275756f0940625bec50725c713d1e5e61d7",
+          "bytes": 638894
         },
         {
           "path": "components/dark.svg",
-          "sha256": "307637e940325d47fb686bed2c885bc1cf88d77c68a438cdd976e6880e037df7",
-          "bytes": 204429
+          "sha256": "455af97a4134a5bc4b4cf77290013e8f6308a357f6154ed63239230f4c3470a5",
+          "bytes": 200327
         },
         {
           "path": "components/dark.png",
-          "sha256": "c37a1f029c158240b67155f9a1c3993fb80155c91136951afedb7256df1a8d5d",
-          "bytes": 675771
+          "sha256": "d0392b1d78cd96d5c3648b68c99b2d3f306659ce8c8ee64acdec43a1dd3d52cf",
+          "bytes": 675881
         }
       ],
       "automatedGates": {
@@ -68,7 +69,7 @@
         "readability": "pass",
         "viewerChrome": "pass",
         "themeStates": "pass",
-        "captures": "not-requested"
+        "captures": "pass"
       },
       "provenance": "current",
       "perceptualReview": {
@@ -79,49 +80,57 @@
         ],
         "htmlViewports": [
           [
+            1440,
+            900
+          ],
+          [
             1600,
             1000
+          ],
+          [
+            2048,
+            1320
           ]
         ],
         "fullCanonicalExports": [
           "svg",
           "png"
         ],
-        "notes": "14 components, 20 relationships and seven cards. The queue submission and receipt path is readable."
+        "notes": "14 components, 20 relationships and seven cards. The queue label and submission arrow remain clear in both themes."
       }
     },
     {
       "id": "lead-interface",
       "source": {
         "path": "lead-interface/sequence.json",
-        "sha256": "1e4735be5e1e8e0806ec923285769a5793584df39a7ecaf9f2d074f639879cca",
-        "bytes": 23472
+        "sha256": "9406ed2acb7c6ffa7c1d97941a2ef1697badf2d4520177b04b7127499f888b7f",
+        "bytes": 24467
       },
       "html": {
         "path": "lead-interface/index.html",
-        "sha256": "b74234793e478a8fe625cb30c6a45d8a6913ee5fcc68e3ef036743fedcaa94ea",
-        "bytes": 871954
+        "sha256": "b001effefbe7d64676311cb04a9818470a6496781d843bdf14f808121066de3e",
+        "bytes": 876999
       },
       "exports": [
         {
           "path": "lead-interface/light.svg",
-          "sha256": "05f9ff141367197f0fd69e32e783628b3c71b7a0e24f26ea27eb64a89e4be939",
-          "bytes": 234262
+          "sha256": "1336cfa5b4d875103fcf9889e472b0219f8f26306fcd8401e36b6df3b9b4e71c",
+          "bytes": 232327
         },
         {
           "path": "lead-interface/light.png",
-          "sha256": "00f3eaff836ef4b11c248545d9519d6dafe4787494f54794d9dfd821916baa93",
-          "bytes": 631948
+          "sha256": "f565d87276b82246847f97db25f24294a491e4927a7a4216659e8a6f191fe30d",
+          "bytes": 635713
         },
         {
           "path": "lead-interface/dark.svg",
-          "sha256": "05f9ff141367197f0fd69e32e783628b3c71b7a0e24f26ea27eb64a89e4be939",
-          "bytes": 234262
+          "sha256": "690991772dd4242a56802b2c2db44a668130b46152f2276dd8db5e0b62f109ef",
+          "bytes": 232346
         },
         {
           "path": "lead-interface/dark.png",
-          "sha256": "a4a55fd9b8b999c514e12b842bd362740ae86120c73c6afab8defd12a5a53697",
-          "bytes": 627007
+          "sha256": "5c700f1280de9c9fd6711193efa86ba5c58c332516b275c3a5a6fe2d8cdbaa87",
+          "bytes": 629516
         }
       ],
       "automatedGates": {
@@ -135,7 +144,7 @@
         "readability": "pass",
         "viewerChrome": "pass",
         "themeStates": "pass",
-        "captures": "not-requested"
+        "captures": "pass"
       },
       "provenance": "current",
       "perceptualReview": {
@@ -146,49 +155,57 @@
         ],
         "htmlViewports": [
           [
+            1440,
+            900
+          ],
+          [
             1600,
             1000
+          ],
+          [
+            2048,
+            1320
           ]
         ],
         "fullCanonicalExports": [
           "svg",
           "png"
         ],
-        "notes": "Eight participants, 48 messages, six sections and seven cards. The queue observation note and response fit without overlap."
+        "notes": "Eight participants, 49 messages, six sections and seven cards. The preflight note and queue observation both clear the next message."
       }
     },
     {
       "id": "terminal-workbench",
       "source": {
         "path": "terminal-workbench/architecture.json",
-        "sha256": "d1938352db5f60eb84d35158b2a187731f07444069fc34d6e3eac284e444f76d",
-        "bytes": 8150
+        "sha256": "e19461da1fe99bfbf07c7ab7cff9ecd71d98586bf858fe9c84d879f2a51f431f",
+        "bytes": 8580
       },
       "html": {
         "path": "terminal-workbench/index.html",
-        "sha256": "24ae0af2290c8da0764780318b6679bd7ba1292f7f64f650c73ca5ae6bf36671",
-        "bytes": 824704
+        "sha256": "6f95b4f258f9c9e2abceaf9697e272ef331589a67ee5cc127f53914d169b2dc2",
+        "bytes": 827832
       },
       "exports": [
         {
           "path": "terminal-workbench/light.svg",
-          "sha256": "0ab9e9b0f0cade7eb3ca1ee13f9810171b25686b248e34c7b4fafa6ce25bfdc9",
-          "bytes": 168961
+          "sha256": "bc530d0a4b4da0d8c392017d6d890d7dcf059370ce2aacddaa551c38d72e86f5",
+          "bytes": 165441
         },
         {
           "path": "terminal-workbench/light.png",
-          "sha256": "b52d3b32ae204f6baf735e896f79990140e707a8a3b6aa9d2f542df26ed4966a",
-          "bytes": 592146
+          "sha256": "b35e4c983427dfa82ca7131e3c6e030efd0b8a6dfb8566667cd74c921041380b",
+          "bytes": 589527
         },
         {
           "path": "terminal-workbench/dark.svg",
-          "sha256": "0ab9e9b0f0cade7eb3ca1ee13f9810171b25686b248e34c7b4fafa6ce25bfdc9",
-          "bytes": 168961
+          "sha256": "7d14bae39d12d523c295ecdfa1aba058465fbba53d324d21a3485f47e5cfc288",
+          "bytes": 165460
         },
         {
           "path": "terminal-workbench/dark.png",
-          "sha256": "5750e576c44c4074f82203f5f3bdb7b3ade1a2973f994456523bc988322f00b1",
-          "bytes": 613776
+          "sha256": "c2d32631446cae7b390eeca6afe418d4d0c2cbafcd6370ba7835368f6e4bb1c7",
+          "bytes": 612231
         }
       ],
       "automatedGates": {
@@ -202,7 +219,7 @@
         "readability": "pass",
         "viewerChrome": "pass",
         "themeStates": "pass",
-        "captures": "not-requested"
+        "captures": "pass"
       },
       "provenance": "current",
       "perceptualReview": {
@@ -213,15 +230,23 @@
         ],
         "htmlViewports": [
           [
+            1440,
+            900
+          ],
+          [
             1600,
             1000
+          ],
+          [
+            2048,
+            1320
           ]
         ],
         "fullCanonicalExports": [
           "svg",
           "png"
         ],
-        "notes": "Seven components, seven links and three cards. The passive history path stays distinct from the operation path."
+        "notes": "Seven components, seven links and three cards. The passive history path stays distinct from explicit operations and the authoritative task records."
       }
     }
   ]

@@ -8,7 +8,7 @@ import scripts.acceptance.native_evidence.contract as native_evidence_contract
 import scripts.acceptance.native_evidence.directories as native_evidence_directories
 from scripts.acceptance.native.tests.support import lifetime_closure_source
 from scripts.acceptance.native.tests.support import production_acp_source
-from scripts.release_tests.archive.fixture import ArchiveCase, TAG, REVISION, SECRET
+from scripts.release_tests.archive.fixture import ArchiveCase, TAG, REVISION
 
 
 class NativeCase(ArchiveCase):
@@ -90,7 +90,8 @@ class NativeCase(ArchiveCase):
                     "gate": "acceptance-native", "status": "failed", "provider": case.provider,
                     "scenario": case.scenario,
                 }), encoding="utf-8")
-                (case_directory / "raw-provider-output").write_text(SECRET, encoding="utf-8")
+                (case_directory / "raw-provider-output").write_text(
+                    f"simulated-provider-output-{case.case_id}", encoding="utf-8")
                 matrix.append("\t".join((case.case_id, case.provider, case.permission,
                                          case.scenario, "1", "FAIL", case.case_output)) + "\n")
         matrix_path = root / native_evidence_contract.CASE_MATRIX_NAME

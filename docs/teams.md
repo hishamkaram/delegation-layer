@@ -1,13 +1,12 @@
 # Teams
 
 Teams are optional, reusable task-selection configuration. A Team describes its
-purpose, Roles and Members; a Member may supply provider, model and effort
-defaults. The updated agent-integration skill discovers available Teams before
-the lead decides whether to do substantive work itself or assign it, without
-requiring Team wording in the request. The lead chooses an explicit scoped Team
-and Member for each dispatch.
-Role descriptions inform the lead's choice; they grant no permissions and are
-not machine-executed routing rules.
+purpose, Roles and Members. A Member may supply provider, model and effort
+defaults. When allocating substantive work, follow
+[agent routing](agent-routing.md) before deciding whether to keep or assign it.
+For a Team dispatch, select the scoped Team and Member explicitly.
+Role descriptions guide selection without granting permissions or running
+routing rules.
 Ordinary delegation needs no Team setup or catalog access.
 
 For example, ask your agent:
@@ -214,8 +213,8 @@ dispatch and continuation never assign it.
 leaves a diagnosable stale reference. Set another reference or clear it
 explicitly; clearing is idempotent. A missing or stale default does not block
 ordinary direct delegation. The CLI still requires explicit Team/Member flags;
-it never applies a default implicitly. The allocating lead prefers a suitable
-default Team, considers better-fitting alternatives, and chooses Members for
+it never applies a default implicitly. For automatic selection, prefer a
+suitable default Team, consider better-fitting alternatives and choose Members for
 research, planning, implementation, testing or review. See the
 [automatic discovery procedure](../skills/agent-integration/references/team-selection.md)
 for precedence, ambiguity and incomplete results. Team availability does not

@@ -27,5 +27,5 @@ BEGIN {
         escaped = escaped ((character in escapes) ? escapes[character] : character)
     }
     # The maintained rule is a JSON string. Keep its escaping when prefixing it.
-    printf "{\"hookSpecificOutput\":{\"hookEventName\":\"%s\",\"additionalContext\":\"Load the complete agent-integration skill: use the native Skill loader when available, otherwise read the whole file at %s in one read, never an excerpt.%s %s}}\n", ENVIRON["DELEGATE_ROUTING_EVENT"], escaped, ENVIRON["DELEGATE_ROUTING_WORKER_CONTEXT"], substr(ENVIRON["DELEGATE_ROUTING_RULE"], 2)
+    printf "{\"hookSpecificOutput\":{\"hookEventName\":\"%s\",\"additionalContext\":\"When a rule below calls for agent-integration and its complete text is missing, use the native Skill loader when available, otherwise read the whole file at %s in one read, never an excerpt.%s %s}}\n", ENVIRON["DELEGATE_ROUTING_EVENT"], escaped, ENVIRON["DELEGATE_ROUTING_WORKER_CONTEXT"], substr(ENVIRON["DELEGATE_ROUTING_RULE"], 2)
 }'

@@ -141,8 +141,9 @@ For reusable task selection, try:
 
 [Teams](docs/teams.md) are optional; direct delegation needs no catalog setup.
 
-The lead loads its installed skill, sends a bounded task through Delegate,
-tracks it, then collects and evaluates the answer. Your provider keeps its
+Any agent can use the installed skill within its assignment. In this example,
+the agent sends a bounded task through Delegate, tracks it, then collects
+and evaluates the answer. Your provider keeps its
 native account and configuration. Permissions select provider-native behavior;
 see [security](https://github.com/hishamkaram/delegation-layer/blob/main/docs/security.md).
 
