@@ -7,9 +7,9 @@
     "output": "diagrams/terminal-workbench/index.html",
     "quality_profile": "showcase",
     "repository": {
-      "url": "git@github.com:hishamkaram/delegation-layer.git",
-      "revision": "3d49fc2b0fa342c74cb8ce37ed9ed1993c76eb77",
-      "link_mode": "local-only"
+      "url": "https://github.com/hishamkaram/delegation-layer.git",
+      "revision": "b045faa8d8ef980d61d45475420c013e815e9645",
+      "link_mode": "web"
     }
   },
   "components": [
@@ -32,6 +32,12 @@
           "line": 36,
           "end_line": 45,
           "label": "Terminal descriptors required"
+        },
+        {
+          "path": "internal/tui/workbench/run.go",
+          "line": 68,
+          "end_line": 90,
+          "label": "Join reads and report pending effects on exit"
         }
       ]
     },
@@ -103,7 +109,7 @@
       "type": "backend",
       "label": "Task lifecycle owners",
       "sublabel": "admit · observe · finalize",
-      "tag": "unchanged operation authority",
+      "tag": "TaskDir publishes the outcome",
       "pos": [
         840,
         320
@@ -122,8 +128,8 @@
         {
           "path": "internal/tasklifecycle/dispatch.go",
           "line": 34,
-          "end_line": 84,
-          "label": "Existing admission owner"
+          "end_line": 137,
+          "label": "Resolve replay or prepare new admission"
         },
         {
           "path": "internal/tasklifecycle/collection/watch.go",
@@ -137,7 +143,7 @@
       "id": "cache",
       "type": "database",
       "label": "Disposable history cache",
-      "sublabel": "private user cache; metadata only",
+      "sublabel": "metadata + dated status",
       "tag": "one elected writer",
       "pos": [
         40,
@@ -198,8 +204,8 @@
         {
           "path": "internal/tui/browse/session.go",
           "line": 83,
-          "end_line": 113,
-          "label": "Session schedules and joins scans"
+          "end_line": 160,
+          "label": "Schedule scans and refresh observations"
         }
       ]
     },
@@ -207,7 +213,7 @@
       "id": "records",
       "type": "database",
       "label": "Task + origin records",
-      "sublabel": "source records remain authoritative",
+      "sublabel": "origin cache · destination outcome",
       "pos": [
         840,
         580
@@ -265,7 +271,7 @@
       "id": "task-evidence",
       "from": "lifecycle",
       "to": "records",
-      "label": "task records",
+      "label": "create / collect",
       "variant": "emphasis"
     },
     {
@@ -293,7 +299,7 @@
       "dot": "cyan",
       "title": "Two paths, one execution authority",
       "items": [
-        "Automatic task browsing reads existing local evidence and origin-cached remote observations. No background SSH, repair or publication.",
+        "Browsing reads local evidence and cached observations from the origin. It never contacts the remote host, repairs tasks or publishes outcomes. Only the execution host can commit a task result.",
         "Explicit controls pass typed requests through Workbench to existing operation owners. Team, schedule and System owners follow the same frontend boundary; their storage is omitted from this task-focused view."
       ]
     },
@@ -301,8 +307,9 @@
       "dot": "amber",
       "title": "Dated, disposable search",
       "items": [
-        "Metadata and last-observed status codes are indexed; prompts, results, logs, credentials and environment content are excluded.",
-        "Coverage is eventual and visibly incomplete during indexing. Cache rebuild never changes source records; rows never authorize another launch."
+        "One writer indexes metadata and dated status in a private cache outside the execution root. It excludes prompts, results, logs, credentials and environment content.",
+        "Queries return a cursor and scan progress. Results can be incomplete while indexing (internal/history/query.go:19–61).",
+        "Rebuild stops the current scan and replaces only the cache. A history row never authorizes a launch (internal/tui/browse/session.go:162–200)."
       ]
     },
     {

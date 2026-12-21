@@ -1,26 +1,46 @@
 ---
 name: agent-integration
-description: Load before the lead decides whether to handle substantive research, planning, implementation, testing or review locally or assign it; discover Delegate Teams passively. Use Delegate for work assigned to another agent, model, or separate harness CLI session. Load this before a provider-specific skill or plugin, including when a user names a CLI for research, planning, implementation, tests, reviews, consultations, comparisons, or debates. Also manage optional Delegate Teams and explicit Member selection. A named destination still routes through Delegate. Ordinary same-harness subagents and questions about tools remain local; respect an explicit choice of another integration. Also route Delegate installation upgrades and upgrade-related recovery.
+description: As lead, load before deciding whether to keep or assign substantive research, planning, implementation, testing or review. Discover Delegate Teams passively where applicable. Load before choosing tools or provider skills for work assigned to another agent, model or separate harness session, including named CLIs, consultations, comparisons and debates. Use Delegate unless another integration was explicitly chosen. Load before managing Delegate Teams or schedules, selecting Members, interpreting Delegate receipts or observing, collecting, replaying or continuing Delegate tasks. Recheck at phase changes and after compaction. Ordinary same-harness subagents and tool questions stay local. For Delegate installation upgrades and recovery, use delegate-upgrade first or this skill's fallback if installed alone.
 ---
 
 # Delegation Layer
 
 ## When to use
 
+Before each action below, including a mid-task switch or a return after
+compaction, check which guidance still applies. Reuse the complete visible
+skill. If missing or cut, use the native Skill loader when available,
+otherwise read the whole installed file in one read. If the skill catalog
+is missing, use the known installed path. Before a step, read its linked
+procedure or indicated section in full unless already visible. A path,
+summary or earlier read is insufficient.
+If required guidance is unavailable, report what is missing and pause only
+the dependent work. This does not require a configured Team.
+
+For an existing Delegate task or receipt, load this skill before interpreting
+the evidence or choosing a next action. Keep the recorded root and selection
+without Team discovery. Apply [task creation](references/result-handling.md#task-creation)
+before observation or retry and [continuation](references/continuation.md)
+before a follow-up. Never poll an unknown or uncreated task. Preserve stops,
+budget each new turn and [report](#completion-report) the verified result or
+blocker. A pending response is not completion.
+
 The lead responsible for the user's request loads this skill and discovers
 Teams before deciding whether to keep or assign substantive research, planning,
 implementation, testing or review work, including work it expects to do itself,
 even when no Team, worker or provider is named. Follow the passive procedure
-below. Also load it before choosing tools for external collaboration you choose.
+below. For external work, including collaboration you choose, load this skill
+before choosing tools or invoking a provider-specific skill or plugin. Use
+Delegate even if earlier advice suggested launching the provider directly.
 A named CLI identifies the destination; discover its provider ID through
 Delegate. “CCR” or “Claude Code Router” means `ccr:print`; read
 [CCR guidance](references/ccr.md).
 
 Skip automatic discovery for quick answers, tool or configuration discussion,
 explicit native-only or no-delegation instructions, and named providers, models
-or integrations. Still resolve any explicit Team/Member target. An agent working
-from a bounded brief or assignment skips discovery unless that assignment
-explicitly grants work-allocation authority.
+or integrations. Resolve an explicit Team/Member target without comparing
+other Teams. An agent working from a bounded brief or assignment skips
+discovery unless that assignment explicitly grants work-allocation authority.
 
 Ordinary subagents inside the current harness remain available, even when that
 harness is named. A separate CLI session uses Delegate, including another
@@ -30,11 +50,11 @@ tool is local work. Respect an explicit user choice of another integration.
 Teams and native skills complement each other: Teams supply Member execution
 defaults; the selected provider loads its own available skills and configuration
 under the requested permissions. Delegate does not copy or synchronize skills.
-For Team management and selection, use
+Before managing Teams or selecting a Member, read
 [Teams](references/command-reference.md#teams). Management is passive unless an
 explicit mutation is requested; ordinary delegation needs no Team setup.
 
-For recurring tasks, use the [schedule commands](references/command-reference.md#schedules)
+Before managing recurring tasks, read the [schedule commands](references/command-reference.md#schedules)
 and the independent [scheduler runtime](references/command-reference.md#scheduler-runtime).
 
 For a Codex lead that calls Delegate itself, use the
@@ -84,7 +104,8 @@ not install or repair the CLI. A trusted plugin startup hook normally handles bo
 The responsible lead follows [automatic Team discovery and Member selection](references/team-selection.md)
 before deciding whether to keep or assign each substantive phase, even when it
 expects to keep all work local. Read afresh for each new substantive work
-decision or batch; do not require the user to mention Teams. Discovery alone
+decision or batch where discovery applies. Keep the exceptions in
+[When to use](#when-to-use). Do not require the user to mention Teams. Discovery alone
 starts no work. Prefer a suitable Member for work being assigned to a separate
 worker; keep work the lead retains local.
 An explicit native-only request or another integration choice wins.

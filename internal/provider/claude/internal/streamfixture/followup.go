@@ -51,11 +51,16 @@ func NativeFollowUpTrace() []string {
 }
 
 func AttributedResultLine(answer, attribution string, numTurns int, cost string) string {
-	encoded, err := json.Marshal(answer)
+	result, err := json.Marshal(answer)
 	if err != nil {
 		panic(err)
 	}
-	return fmt.Sprintf(`{"type":"result","subtype":"success","is_error":false,"result":%s,"stop_reason":"end_turn","session_id":%q,"permission_denials":[],"queued_turn_count":0,"terminal_reason":"completed","usage":{"input_tokens":12,"output_tokens":8},"modelUsage":{"claude-test":{"inputTokens":12,"outputTokens":8,"costUSD":%s}},"total_cost_usd":%s,"duration_ms":1500,"num_turns":%d%s}`, encoded, clsessionfixture.UUID, cost, cost, numTurns, attribution)
+	session, err := json.Marshal(clsessionfixture.UUID)
+	if err != nil {
+		panic(err)
+	}
+	// Keep attribution as supplied so malformed and duplicate fields reach the parser.
+	return fmt.Sprintf(`{"type":"result","subtype":"success","is_error":false,"result":%s,"stop_reason":"end_turn","session_id":%s,"permission_denials":[],"queued_turn_count":0,"terminal_reason":"completed","usage":{"input_tokens":12,"output_tokens":8},"modelUsage":{"claude-test":{"inputTokens":12,"outputTokens":8,"costUSD":%s}},"total_cost_usd":%s,"duration_ms":1500,"num_turns":%d%s}`, result, session, cost, cost, numTurns, attribution)
 }
 
 func NotificationAttribution(index int) string {

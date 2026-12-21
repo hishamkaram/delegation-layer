@@ -5,9 +5,12 @@ whether to keep or assign substantive research, planning, implementation,
 testing or review work, including work it expects to keep local. Skip automatic
 discovery for quick answers, tool/configuration discussion, explicit native-only
 or no-delegation instructions, and named providers, models or integrations;
-still resolve any explicit Team/Member target. Agents working from bounded
-briefs or assignments skip discovery unless explicitly authorized to allocate
-work. A Team grants no permission, budget or authority to invent assignments.
+still resolve any explicit Team/Member target. For an explicit target, skip
+automatic comparison across Teams. Inspect the named Team, honor a specified
+Member or select within that Team, and use the target flags in step 5.
+Agents working from bounded briefs or assignments skip discovery unless
+explicitly authorized to allocate work. A Team grants no permission, budget
+or authority to invent assignments.
 
 Definitions accept optional `member_unavailable` with `report` or
 `continue_without`. Omission or an empty string means `report`. The CLI stores

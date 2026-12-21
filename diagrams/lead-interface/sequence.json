@@ -7,9 +7,9 @@
     "output": "diagrams/lead-interface/index.html",
     "quality_profile": "showcase",
     "repository": {
-      "url": "git@github.com:hishamkaram/delegation-layer.git",
-      "revision": "3d49fc2b0fa342c74cb8ce37ed9ed1993c76eb77",
-      "link_mode": "local-only"
+      "url": "https://github.com/hishamkaram/delegation-layer.git",
+      "revision": "b045faa8d8ef980d61d45475420c013e815e9645",
+      "link_mode": "web"
     }
   },
   "participants": [
@@ -123,14 +123,20 @@
         {
           "path": "internal/pueue/staged.go",
           "line": 157,
-          "end_line": 248,
-          "label": "Receipt commits before enqueue"
+          "end_line": 296,
+          "label": "Stash one row, commit receipt, then enqueue"
         },
         {
           "path": "internal/tasklifecycle/stop/operation.go",
           "line": 23,
           "end_line": 118,
           "label": "Idle task stopping requires owner lease"
+        },
+        {
+          "path": "internal/tasklifecycle/queueadmission/reconcile.go",
+          "line": 16,
+          "end_line": 37,
+          "label": "Reconcile only against a durable receipt"
         }
       ]
     },
@@ -156,7 +162,7 @@
           "path": "internal/guardian/finalization.go",
           "line": 74,
           "end_line": 118,
-          "label": "Full closure requires exact worker Wait"
+          "label": "Started workers require an exact Wait"
         }
       ]
     },
@@ -194,9 +200,9 @@
         },
         {
           "path": "internal/taskdir/receipt.go",
-          "line": 83,
+          "line": 30,
           "end_line": 118,
-          "label": "Persist exact queue receipt"
+          "label": "Prove and record the exact queue receipt"
         },
         {
           "path": "internal/taskdir/payload.go",
@@ -286,30 +292,38 @@
       "from": "control",
       "to": "task-records",
       "y": 592,
-      "label": "if admitted: save task + Team context",
+      "label": "after checks, save task + Team context",
+      "variant": "emphasis"
+    },
+    {
+      "id": "commit-submission",
+      "from": "control",
+      "to": "task-records",
+      "y": 624,
+      "label": "after gate, commit submit.json",
       "variant": "emphasis"
     },
     {
       "id": "stage-row",
       "from": "control",
       "to": "queue",
-      "y": 632,
-      "label": "stage exact row"
+      "y": 656,
+      "label": "add one stashed row"
     },
     {
       "id": "save-receipt",
       "from": "control",
       "to": "task-records",
-      "y": 672,
-      "label": "save queue receipt",
+      "y": 688,
+      "label": "commit exact queue receipt",
       "variant": "emphasis"
     },
     {
       "id": "enqueue",
       "from": "control",
       "to": "queue",
-      "y": 712,
-      "label": "enqueue after receipt",
+      "y": 720,
+      "label": "enqueue that row only",
       "variant": "emphasis"
     },
     {
@@ -335,7 +349,7 @@
       "y": 894,
       "label": "preflight, then Start",
       "variant": "emphasis",
-      "note": "Guardian owns the scope and budget; runner executes."
+      "note": "Runner proves receipt. Guardian owns scope and budget."
     },
     {
       "id": "provider-output",
@@ -414,7 +428,7 @@
       "from": "execution",
       "to": "task-records",
       "y": 1514,
-      "label": "close scope; record termination",
+      "label": "prove empty scope and record termination",
       "variant": "security"
     },
     {
@@ -487,7 +501,7 @@
       "id": "remote-submit",
       "to": "queue",
       "y": 2270,
-      "label": "stage; save receipt; enqueue",
+      "label": "gate, mark, stage, commit receipt, enqueue",
       "variant": "emphasis",
       "from": "destination"
     },
@@ -614,14 +628,14 @@
       "to": "task-records",
       "y": 3620,
       "label": "bounded owner read + cursor",
-      "note": "Cursors advance over returned entries/bytes only. History complete requires EOF and complete indexing; result bytes verify the whole committed payload."
+      "note": "Continue from the last returned entry or byte. History needs EOF and complete indexing. A result range verifies the entire payload."
     },
     {
       "id": "owner-page-return",
       "from": "task-records",
       "to": "control",
       "y": 3750,
-      "label": "exact bytes + next cursor",
+      "label": "entries or bytes + cursor or offset",
       "variant": "return"
     },
     {
@@ -699,6 +713,7 @@
       "title": "How to read the alternatives",
       "items": [
         "A and B show a local request/completion path only when fresh admission succeeds. Pressure refuses new work before ordinary task-record creation; a caller-supplied ID can retain unknown/stop_and_report, so follow the returned guidance.",
+        "A submission marker consumes the launch reservation. If its write fails, no add starts. After an uncertain add, reconcile the existing submission without a second add (internal/taskdir/submission.go:153\u2013184, internal/tasklifecycle/submitrecovery/reconcile.go:46\u201360).",
         "C is a separate active-task cancellation path, not a step after B has published a terminal outcome. D is an explicit new request after the predecessor ends.",
         "For an intentional custom or historical root, preserve its exact --root for dispatch, reads, controls and continuation. Nothing moves existing task records."
       ]
@@ -707,6 +722,7 @@
       "dot": "emerald",
       "title": "The result has one owner",
       "items": [
+        "The runner checks the full row binding against a durable receipt. Passive status can compare the visible receipt without granting admission (internal/tasklifecycle/runnerstart/reconcile.go:48\u201371, internal/tasklifecycle/receiptmatch/receipt.go:41\u201385).",
         "The runner joins provider output and closes its scope before sealing and TaskDir publication. Full worker closure is separate and can follow publication (internal/execution/run.go:168\u2013208; internal/guardian/finalization.go:74\u2013118).",
         "A response carrying a task id alone does not establish task creation. Observe only a task_record: created response and follow its failure guidance.",
         "Collection may reconcile existing saved evidence; it does not launch another provider turn (internal/tasklifecycle/collection/watch.go:28\u201389)."
@@ -732,7 +748,7 @@
       "dot": "rose",
       "title": "Remote transport does not own the task",
       "items": [
-        "E is a separate remote request, not a step after local continuation. Destination reuses A/B execution and C cancellation. The caller owns origin intent and observation records; destination TaskDir alone owns task state (internal/remote/intentrecord/intent.go:36\u201381; internal/remote/reference.go:79\u2013150).",
+        "E is a separate remote request. The origin coordinator records intent, acceptance and dated observations. The destination runs the same admission, execution and cancellation paths. Its TaskDir owns the outcome (internal/remote/intentrecord/intent.go:36\u201381, internal/remote/reference.go:79\u2013150).",
         "A durable before-send marker prevents another admit after an uncertain transmission. Reconnection performs existing-only reconciliation under the same destination identity, not a provider restart (internal/remote/coordinator.go:33\u2013100).",
         "Remote cancellation is sent to the destination with its recorded request identity. Bounded live/sealed stdout/stderr logs are available; continuation remains unsupported, with no local fallback or fresh dispatch implied (internal/app/remotecommands/logs.go:48\u2013145; internal/app/commandparser/remote/dispatch/flags.go:26\u201359)."
       ]

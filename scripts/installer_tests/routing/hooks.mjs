@@ -12,7 +12,10 @@ export async function testHooks({ config, helper, root, runChild, success }) {
     const noRecruit = "You are a native subagent: do not discover Teams or recruit unless your assignment explicitly authorizes work allocation.";
     if (event === "SubagentStart") assert.ok(output.additionalContext.includes(noRecruit));
     else assert.ok(!output.additionalContext.includes(noRecruit));
-    assert.match(output.additionalContext, /^Load the complete agent-integration skill: use the native Skill loader when available/);
+    assert.match(output.additionalContext, /^When a rule below calls for agent-integration and its complete text is missing, use the native Skill loader when available/);
+    assert.ok(output.additionalContext.includes("Before interpreting an existing Delegate task"));
+    assert.ok(output.additionalContext.includes("including after compaction"));
+    assert.ok(output.additionalContext.includes("If you are the lead responsible"));
     assert.ok(output.additionalContext.includes("in one read, never an excerpt."));
     assert.ok(output.additionalContext.includes("before deciding whether to keep or assign substantive"));
     assert.ok(output.additionalContext.includes("Agents working from bounded briefs or assignments skip discovery unless explicitly authorized to allocate work."));

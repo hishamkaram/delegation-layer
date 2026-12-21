@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 1160 778" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14" style="--flow-cycle: 5.000s; width: 1160px; height: 778px; min-width: 0px;" width="1160" height="778" xmlns="http://www.w3.org/2000/svg"><style>
+<svg viewBox="0 0 1160 778" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14" style="--flow-cycle: 5.000s; width: 1160px; height: 778px; min-width: 0px;" width="1160" height="778" xmlns="http://www.w3.org/2000/svg" data-theme="dark"><style>
 /*
 JetBrains Mono variable WOFF2 subsets from Google Fonts service revision v24.
 These fixed bytes are shared by the viewer and its SVG/raster exports.
@@ -540,11 +540,7 @@ svg[data-node-ui] g[data-edge-from] &gt; rect.c-mask { rx: 7px; stroke: var(--la
 svg[data-node-ui][data-preset="blueprint"] :is([data-graph-role="structural-frame-label-mask"], g[data-edge-from] &gt; rect.c-mask, .phase-chip) { rx: 2px; }
 svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-frame-label-mask"], g[data-edge-from] &gt; rect.c-mask, .phase-chip) { rx: 3px; }
 :root, svg { --bg: #020617; --grid: #1e293b; --canvas-dot: rgba(148, 163, 184, 0.16); --text: #ffffff; --text-muted: #94a3b8; --text-dim: #475569; --text-faint: #7d8da1; --panel: rgba(15, 23, 42, 0.5); --panel-border: #1e293b; --lane-fill: rgba(15, 23, 42, 0.22); --lane-stroke: #334155; --arrow: #94a3b8; --arrow-emphasis: #34d399; --mask: #0f172a; --frontend-fill: rgba(8, 51, 68, 0.4); --frontend-stroke: #22d3ee; --backend-fill: rgba(6, 78, 59, 0.4); --backend-stroke: #34d399; --database-fill: rgba(76, 29, 149, 0.4); --database-stroke: #a78bfa; --cloud-fill: rgba(120, 53, 15, 0.3); --cloud-stroke: #fbbf24; --security-fill: rgba(136, 19, 55, 0.4); --security-stroke: #fb7185; --messagebus-fill: rgba(251, 146, 60, 0.3); --messagebus-stroke: #fb923c; --external-fill: rgba(30, 41, 59, 0.5); --external-stroke: #94a3b8; --toolbar-bg: rgba(15, 23, 42, 0.8); --toolbar-border: #334155; --toolbar-text: #e2e8f0; --toolbar-hover: rgba(15, 23, 42, 0.95); --toolbar-menu-bg: #0f172a; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; }
-@media (prefers-color-scheme: light) { :root, svg { --bg: #f4f5f7; --grid: #e9edf2; --canvas-dot: #e2e7ec; --text: #111827; --text-muted: #5b6474; --text-dim: #9aa3b2; --text-faint: #6b7280; --panel: #ffffff; --panel-border: #e5e7eb; --lane-fill: rgba(248, 250, 252, 0.65); --lane-stroke: #cbd5e1; --arrow: #64748b; --arrow-emphasis: #059669; --mask: #ffffff; --frontend-fill: rgba(34, 211, 238, 0.15); --frontend-stroke: #0891b2; --backend-fill: rgba(52, 211, 153, 0.18); --backend-stroke: #059669; --database-fill: rgba(167, 139, 250, 0.2); --database-stroke: #7c3aed; --cloud-fill: rgba(251, 191, 36, 0.18); --cloud-stroke: #d97706; --security-fill: rgba(251, 113, 133, 0.15); --security-stroke: #e11d48; --messagebus-fill: rgba(251, 146, 60, 0.15); --messagebus-stroke: #ea580c; --external-fill: rgba(148, 163, 184, 0.18); --external-stroke: #64748b; --toolbar-bg: rgba(255, 255, 255, 0.92); --toolbar-border: #cbd5e1; --toolbar-text: #334155; --toolbar-hover: #ffffff; --toolbar-menu-bg: #ffffff; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; } }
-svg[data-theme="light"] { --bg: #f4f5f7; --grid: #e9edf2; --canvas-dot: #e2e7ec; --text: #111827; --text-muted: #5b6474; --text-dim: #9aa3b2; --text-faint: #6b7280; --panel: #ffffff; --panel-border: #e5e7eb; --lane-fill: rgba(248, 250, 252, 0.65); --lane-stroke: #cbd5e1; --arrow: #64748b; --arrow-emphasis: #059669; --mask: #ffffff; --frontend-fill: rgba(34, 211, 238, 0.15); --frontend-stroke: #0891b2; --backend-fill: rgba(52, 211, 153, 0.18); --backend-stroke: #059669; --database-fill: rgba(167, 139, 250, 0.2); --database-stroke: #7c3aed; --cloud-fill: rgba(251, 191, 36, 0.18); --cloud-stroke: #d97706; --security-fill: rgba(251, 113, 133, 0.15); --security-stroke: #e11d48; --messagebus-fill: rgba(251, 146, 60, 0.15); --messagebus-stroke: #ea580c; --external-fill: rgba(148, 163, 184, 0.18); --external-stroke: #64748b; --toolbar-bg: rgba(255, 255, 255, 0.92); --toolbar-border: #cbd5e1; --toolbar-text: #334155; --toolbar-hover: #ffffff; --toolbar-menu-bg: #ffffff; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; }
-svg[data-theme="dark"] { --bg: #020617; --grid: #1e293b; --canvas-dot: rgba(148, 163, 184, 0.16); --text: #ffffff; --text-muted: #94a3b8; --text-dim: #475569; --text-faint: #7d8da1; --panel: rgba(15, 23, 42, 0.5); --panel-border: #1e293b; --lane-fill: rgba(15, 23, 42, 0.22); --lane-stroke: #334155; --arrow: #94a3b8; --arrow-emphasis: #34d399; --mask: #0f172a; --frontend-fill: rgba(8, 51, 68, 0.4); --frontend-stroke: #22d3ee; --backend-fill: rgba(6, 78, 59, 0.4); --backend-stroke: #34d399; --database-fill: rgba(76, 29, 149, 0.4); --database-stroke: #a78bfa; --cloud-fill: rgba(120, 53, 15, 0.3); --cloud-stroke: #fbbf24; --security-fill: rgba(136, 19, 55, 0.4); --security-stroke: #fb7185; --messagebus-fill: rgba(251, 146, 60, 0.3); --messagebus-stroke: #fb923c; --external-fill: rgba(30, 41, 59, 0.5); --external-stroke: #94a3b8; --toolbar-bg: rgba(15, 23, 42, 0.8); --toolbar-border: #334155; --toolbar-text: #e2e8f0; --toolbar-hover: rgba(15, 23, 42, 0.95); --toolbar-menu-bg: #0f172a; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; }
-rect.c-bg-rect { fill: var(--bg); }
-</style><rect x="0" y="0" width="1160" height="778" class="c-bg-rect"/>
+</style><rect x="0" y="0" width="1160" height="778" fill="#020617"/>
         <title id="archify-diagram-title">Delegate terminal — task browsing and operation ownership</title>
         <desc id="archify-diagram-description">An architecture diagram generated by Archify.</desc>
         <!-- Definitions -->
@@ -608,7 +604,7 @@ rect.c-bg-rect { fill: var(--bg); }
         </g>
         <g data-graph-role="automatic-crossover" style="--step:3">
           <path data-graph-role="automatic-crossover-underlay" d="M 980 450 L 980 580" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="lifecycle" data-edge-to="records" data-edge-label="task records" data-edge-key="3" data-edge-id="task-evidence" data-composition-points="980,450;980,580" data-composition-crossover="halo" data-composition-independent="true" d="M 980 450 L 980 580" class="a-emphasis" data-animate="edge" style="--step: 3;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-edge-from="lifecycle" data-edge-to="records" data-edge-label="create / collect" data-edge-key="3" data-edge-id="task-evidence" data-composition-points="980,450;980,580" data-composition-crossover="halo" data-composition-independent="true" d="M 980 450 L 980 580" class="a-emphasis" data-animate="edge" style="--step: 3;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:4">
           <path data-graph-role="automatic-crossover-underlay" d="M 540 190 L 540 580" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -662,8 +658,8 @@ rect.c-bg-rect { fill: var(--bg); }
         <text x="980" y="139" class="t-muted" font-size="9" text-anchor="middle">same validation + command owners</text>
         </g>
 
-        <g id="node-lifecycle" data-node-id="lifecycle" data-node-label="Task lifecycle owners" tabindex="0" role="button" aria-label="Focus Task lifecycle owners, admit · observe · finalize, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="admit · observe · finalize" data-node-tag="unchanged operation authority" data-node-context="Architecture component">
-          <title>Task lifecycle owners · admit · observe · finalize · Architecture component · unchanged operation authority</title>
+        <g id="node-lifecycle" data-node-id="lifecycle" data-node-label="Task lifecycle owners" tabindex="0" role="button" aria-label="Focus Task lifecycle owners, admit · observe · finalize, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="admit · observe · finalize" data-node-tag="TaskDir publishes the outcome" data-node-context="Architecture component">
+          <title>Task lifecycle owners · admit · observe · finalize · Architecture component · TaskDir publishes the outcome</title>
           <rect x="840" y="320" width="280" height="130" rx="8" class="c-mask"/>
           <rect x="840" y="320" width="280" height="130" rx="8" class="c-backend" data-animate="node" style="--step: 3; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(846 326) scale(0.6875)">
@@ -671,11 +667,11 @@ rect.c-bg-rect { fill: var(--bg); }
           </g>
           <text data-node-label="" x="980" y="383" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Task lifecycle owners</text>
         <text x="980" y="399" class="t-muted" font-size="9" text-anchor="middle">admit · observe · finalize</text>
-        <text x="980" y="442" class="t-backend" font-size="7" text-anchor="middle">unchanged operation authority</text>
+        <text x="980" y="442" class="t-backend" font-size="7" text-anchor="middle">TaskDir publishes the outcome</text>
         </g>
 
-        <g id="node-cache" data-node-id="cache" data-node-label="Disposable history cache" tabindex="0" role="button" aria-label="Focus Disposable history cache, private user cache; metadata only, Architecture component" aria-pressed="false" data-node-kind="database" data-node-sublabel="private user cache; metadata only" data-node-tag="one elected writer" data-node-context="Architecture component">
-          <title>Disposable history cache · private user cache; metadata only · Architecture component · one elected writer</title>
+        <g id="node-cache" data-node-id="cache" data-node-label="Disposable history cache" tabindex="0" role="button" aria-label="Focus Disposable history cache, metadata + dated status, Architecture component" aria-pressed="false" data-node-kind="database" data-node-sublabel="metadata + dated status" data-node-tag="one elected writer" data-node-context="Architecture component">
+          <title>Disposable history cache · metadata + dated status · Architecture component · one elected writer</title>
           <rect x="40" y="580" width="240" height="130" rx="8" class="c-mask"/>
           <rect x="40" y="580" width="240" height="130" rx="8" class="c-database" data-animate="node" style="--step: 6; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(46 586) scale(0.6875)">
@@ -683,7 +679,7 @@ rect.c-bg-rect { fill: var(--bg); }
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
           <text data-node-label="" x="160" y="643" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Disposable history cache</text>
-        <text x="160" y="659" class="t-muted" font-size="9" text-anchor="middle">private user cache; metadata only</text>
+        <text x="160" y="659" class="t-muted" font-size="9" text-anchor="middle">metadata + dated status</text>
         <text x="160" y="702" class="t-database" font-size="7" text-anchor="middle">one elected writer</text>
         </g>
 
@@ -699,8 +695,8 @@ rect.c-bg-rect { fill: var(--bg); }
         <text x="540" y="702" class="t-backend" font-size="7" text-anchor="middle">no background SSH or repair</text>
         </g>
 
-        <g id="node-records" data-node-id="records" data-node-label="Task + origin records" tabindex="0" role="button" aria-label="Focus Task + origin records, source records remain authoritative, Architecture component" aria-pressed="false" data-node-kind="database" data-node-sublabel="source records remain authoritative" data-node-tag="TaskDir owns publication" data-node-context="Architecture component">
-          <title>Task + origin records · source records remain authoritative · Architecture component · TaskDir owns publication</title>
+        <g id="node-records" data-node-id="records" data-node-label="Task + origin records" tabindex="0" role="button" aria-label="Focus Task + origin records, origin cache · destination outcome, Architecture component" aria-pressed="false" data-node-kind="database" data-node-sublabel="origin cache · destination outcome" data-node-tag="TaskDir owns publication" data-node-context="Architecture component">
+          <title>Task + origin records · origin cache · destination outcome · Architecture component · TaskDir owns publication</title>
           <rect x="840" y="580" width="280" height="130" rx="8" class="c-mask"/>
           <rect x="840" y="580" width="280" height="130" rx="8" class="c-database" data-animate="node" style="--step: 4; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(846 586) scale(0.6875)">
@@ -708,7 +704,7 @@ rect.c-bg-rect { fill: var(--bg); }
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
           <text data-node-label="" x="980" y="643" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Task + origin records</text>
-        <text x="980" y="659" class="t-muted" font-size="9" text-anchor="middle">source records remain authoritative</text>
+        <text x="980" y="659" class="t-muted" font-size="9" text-anchor="middle">origin cache · destination outcome</text>
         <text x="980" y="702" class="t-database" font-size="7" text-anchor="middle">TaskDir owns publication</text>
         </g>
 
@@ -725,9 +721,9 @@ rect.c-bg-rect { fill: var(--bg); }
           <rect x="882.4000000000001" y="248" width="91.6" height="14" rx="3" class="c-mask"/>
           <text x="928.2" y="258" class="t-edge-emphasis" font-size="8" text-anchor="middle">validated request</text>
         </g>
-        <g data-edge-from="lifecycle" data-edge-to="records" data-edge-label="task records" data-edge-key="3" data-edge-id="task-evidence">
-          <rect x="906.4000000000001" y="508" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="940.2" y="518" class="t-edge-emphasis" font-size="8" text-anchor="middle">task records</text>
+        <g data-edge-from="lifecycle" data-edge-to="records" data-edge-label="create / collect" data-edge-key="3" data-edge-id="task-evidence">
+          <rect x="887.2" y="508" width="86.8" height="14" rx="3" class="c-mask"/>
+          <text x="930.6" y="518" class="t-edge-emphasis" font-size="8" text-anchor="middle">create / collect</text>
         </g>
         <g data-edge-from="terminal" data-edge-to="history" data-edge-label="passive browse" data-edge-key="4" data-edge-id="automatic-browse">
           <rect x="456.79999999999995" y="378" width="77.2" height="14" rx="3" class="c-mask"/>
