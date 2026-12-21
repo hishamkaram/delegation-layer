@@ -26,7 +26,7 @@ const (
 // fakeSupervisorTask binds an external fake supervisor whose status reports
 // one row with numeric ID 7 for the task in rowStatus and which logs each
 // enqueue.
-func fakeSupervisorTask(t *testing.T, rootID, taskID, rowStatus string) (*pueue.Client, pueue.Options, string) {
+func fakeSupervisorTask(t *testing.T, rootID, taskID, rowStatus string, failFirstStatus bool) (*pueue.Client, pueue.Options, string) {
 	t.Helper()
 	base := socketfixture.TempRoot(t)
 	executable, configPath := filepath.Join(base, "pueue"), filepath.Join(base, "pueue.json")
@@ -47,7 +47,15 @@ fi
 printf '%s\n' "$command" >> "$FAKE_COMMAND_LOG"
 case "$command" in
   --version) printf '%s\n' 'pueue 4.0.4' ;;
-  status) cat "$FAKE_STATUS_PATH" ;;
+  status)
+    if [ "$FAKE_FAIL_FIRST_STATUS" = true ]; then
+      statuses=0
+      while IFS= read -r entry; do
+        if [ "$entry" = status ]; then statuses=$((statuses + 1)); fi
+      done < "$FAKE_COMMAND_LOG"
+      if [ "$statuses" = 1 ]; then exit 71; fi
+    fi
+    cat "$FAKE_STATUS_PATH" ;;
   add-help) printf '%s\n' '--stashed --print-task-id' ;;
   enqueue-help) printf '%s\n' 'Usage: pueue enqueue <TASK_IDS>...' ;;
   enqueue) ;;
@@ -66,7 +74,8 @@ esac
 	}
 	WriteJSON(t, statusPath, map[string]any{"tasks": map[string]any{"7": job}, "groups": map[string]any{}})
 	options := pueue.Options{
-		Environment:        append(pueueenv.From(os.Environ()), "FAKE_COMMAND_LOG="+commandLog, "FAKE_STATUS_PATH="+statusPath),
+		Environment: append(pueueenv.From(os.Environ()), "FAKE_COMMAND_LOG="+commandLog, "FAKE_STATUS_PATH="+statusPath,
+			fmt.Sprintf("FAKE_FAIL_FIRST_STATUS=%t", failFirstStatus)),
 		ObservationTimeout: pueue.DefaultObservationTimeout,
 	}
 	client, err := pueue.Bind(t.Context(), executable, configPath, options)
@@ -85,6 +94,20 @@ esac
 // records the binding of a fake supervisor reporting its row in rowStatus.
 func BoundTask(t *testing.T, store *taskdir.Store, template *taskdir.TaskDir, rowStatus string) (*taskdir.TaskDir, *taskspec.TaskRecord, *pueue.Client, pueue.Options, string) {
 	t.Helper()
+	return boundTask(t, store, template, rowStatus, false)
+}
+
+// BoundQueuedAfterStatusFailure reports queued row 7 only after the first
+// status command has exited with code 71 without returning a snapshot.
+func BoundQueuedAfterStatusFailure(t *testing.T, store *taskdir.Store, template *taskdir.TaskDir) (*taskdir.TaskDir, *taskspec.TaskRecord, *pueue.Client, string) {
+	t.Helper()
+	const queued = `{"Queued":{"enqueued_at":"2026-09-14T00:00:00.123456789Z"}}`
+	td, req, client, _, log := boundTask(t, store, template, queued, true)
+	return td, req, client, log
+}
+
+func boundTask(t *testing.T, store *taskdir.Store, template *taskdir.TaskDir, rowStatus string, failFirstStatus bool) (*taskdir.TaskDir, *taskspec.TaskRecord, *pueue.Client, pueue.Options, string) {
+	t.Helper()
 	req, meta, err := template.PreparedRecords()
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +117,7 @@ func BoundTask(t *testing.T, store *taskdir.Store, template *taskdir.TaskDir, ro
 		t.Fatal(err)
 	}
 	taskID := strings.Repeat("e", 32)
-	client, options, commandLog := fakeSupervisorTask(t, req.RootID, taskID, rowStatus)
+	client, options, commandLog := fakeSupervisorTask(t, req.RootID, taskID, rowStatus, failFirstStatus)
 	boundReq, boundMeta := *req, *meta
 	boundReq.TaskID, boundMeta.TaskID, boundMeta.SupervisorConfig = taskID, taskID, client.Binding()
 	td, err := store.CreateTask(taskID, &boundReq, brief, &boundMeta)

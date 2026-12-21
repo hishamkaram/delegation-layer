@@ -10,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/supervisorroot"
 	supervisorscheduling "github.com/hishamkaram/delegation-layer/internal/supervisor/scheduling"
 	supervisorsubmission "github.com/hishamkaram/delegation-layer/internal/supervisor/scheduling/submission"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/stagerace"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/projected"
@@ -50,7 +51,7 @@ func RecoverStagedSubmission(ctx context.Context, root string, td *taskdir.TaskD
 		return observation, err
 	}
 	recovered, err := client.RecoverStagedWithGate(ctx, observation.Identity, observation.NumericTaskID, supervisorsubmission.SubmissionGate(root), commit)
-	if !errors.Is(err, queueprotocol.ErrUnknown) || errors.Is(err, prooferr.ErrUncertainDurability) {
+	if !stagerace.CanReobserve(recovered.State, recovered.Pending != nil, err) {
 		return recovered, err
 	}
 	proof, receiptErr := receiptmatch.ReadForAdmission(td)

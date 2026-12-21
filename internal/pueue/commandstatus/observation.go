@@ -32,17 +32,74 @@ func ObservationError(err error) error {
 	}
 	classified := errors.Join(ErrStatusOperational, err)
 	if transientStatusCommandError(err) {
-		classified = errors.Join(classified, ErrStatusTransient)
+		return &transientObservationError{errors.Join(classified, ErrStatusTransient)}
 	}
 	return classified
 }
 
+// A transient observation owns its command error, including any parser
+// diagnostics. A later lease or storage error must stay outside that branch.
+type transientObservationError struct{ error }
+
+func (e *transientObservationError) Unwrap() error { return e.error }
+
 func transientStatusCommandError(err error) bool {
-	if err == nil || errors.Is(err, protocol.ErrControlLimit) {
+	if errors.Is(err, protocol.ErrControlLimit) || prooferr.HasCleanup(err) {
 		return false
 	}
-	return commandclass.CompletedExit(err) || errors.Is(err, syscall.EAGAIN) ||
-		errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.ENOMEM)
+	completion := commandclass.Classify(err)
+	if completion.Kind != commandclass.Errno {
+		return completion.Kind == commandclass.Exit
+	}
+	n := completion.Errno
+	return n == syscall.EAGAIN || n == syscall.EMFILE || n == syscall.ENFILE || n == syscall.ENOMEM
+}
+
+// TransientOnly requires one completed transient command. Queue observation
+// can add one ErrUnknown of its own. An EOF within the command may describe
+// an empty status stream, while an EOF joined afterwards is a separate fault.
+func TransientOnly(err error) bool {
+	var status *transientObservationError
+	if !errors.As(err, &status) || status == nil || prooferr.HasCleanup(err) ||
+		transport.PendingFrom(err) != nil || errors.Is(err, protocol.ErrControlLimit) {
+		return false
+	}
+	seen := transientBranches{status: status}
+	return seen.accept(err) && seen.command
+}
+
+type transientBranches struct {
+	status  *transientObservationError
+	command bool
+	unknown bool
+}
+
+func (seen *transientBranches) accept(err error) bool {
+	// Stop at the exact classified branch, never at a join containing it.
+	if prooferr.ExactCause(err, seen.status) {
+		if seen.command {
+			return false
+		}
+		seen.command = true
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		causes := joined.Unwrap()
+		for _, cause := range causes {
+			if !seen.accept(cause) {
+				return false
+			}
+		}
+		return len(causes) != 0
+	}
+	if child := errors.Unwrap(err); child != nil {
+		return seen.accept(child)
+	}
+	if seen.unknown || !prooferr.ExactCause(err, protocol.ErrUnknown) {
+		return false
+	}
+	seen.unknown = true
+	return true
 }
 
 // statusCommandError attributes one status command's observation error. A

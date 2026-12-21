@@ -891,6 +891,13 @@ receipt was absent, a matching row requires a fresh durable read before
 admission. An uncertain proof withholds the row but keeps any pending command
 under its original owner.
 
+If another caller enqueues a stashed row during recovery,
+`internal/supervisor/stagerace` allows a fresh observation only when the
+queue reports an unknown result with no other fault. A pending command,
+failed receipt callback or failed lease release stops that attempt.
+Inspection polling can retry a completed transient status command within
+its original deadline. A separate read or close failure stops the retry.
+
 Reports of current state, such as `status`, `collect`, continuation and recheck
 offers, maintenance assessment and workspace or checkpoint descriptions, read
 the same records without proving them, through journal handles that refuse to

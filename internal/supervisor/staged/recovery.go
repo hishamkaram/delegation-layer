@@ -9,6 +9,7 @@ import (
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/queueobservation"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/scheduling/submission"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/stagerace"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
@@ -51,7 +52,7 @@ func recoverStagedAuxiliaryObservation(ctx context.Context, supervisor *pueue.Cl
 	if errors.As(recoverErr, &permissionErr) {
 		return recovered, recoverErr
 	}
-	if recoverErr == nil || PendingInspectionCommand(recoverErr) != nil || !errors.Is(recoverErr, queueprotocol.ErrUnknown) {
+	if !stagerace.CanReobserve(recovered.Job.State, recovered.Pending != nil, recoverErr) {
 		return recovered, recoverErr
 	}
 	if receiptErr := receiptMatches(observation.Job.ID); receiptErr != nil {

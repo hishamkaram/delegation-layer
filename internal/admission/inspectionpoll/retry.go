@@ -35,7 +35,7 @@ func Classify(observation queueobservation.InspectionObservation, err error) (re
 		prooferr.DecisionIs(err, queueprotocol.ErrBinding) || prooferr.DecisionIs(err, queueprotocol.ErrConfiguration) {
 		return false, err
 	}
-	if errors.Is(err, commandstatus.ErrStatusTransient) {
+	if observation.Pending == nil && commandstatus.TransientOnly(err) {
 		return true, &retryableStatusError{cause: err}
 	}
 	if observation.Pending == nil && prooferr.AllErrorCauses(err, func(candidate error) bool {
