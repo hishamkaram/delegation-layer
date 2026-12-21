@@ -1,7 +1,7 @@
 """Child publication and ancestor cleanup must agree on the same directory identity."""
 
 import os
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts.acceptance.directories import operations as directories
 from scripts.acceptance.directories.finalization import finalize_acceptance_artifacts
@@ -81,6 +81,19 @@ class DescendantTests(OwnershipFixture):
                 self.assertTrue(directories.rollback_owned_directories(entries))
                 self.assertTrue(all(token.consumed and not token.directory.exists() for token in entries))
                 self.assertEqual(open_descriptors(), before)
+
+    def test_rollback_checks_the_entire_transfer_before_removing_any_entry(self):
+        first = Mock(spec=directories.OwnedDirectory, directory=self.root / "first")
+        second = Mock(spec=directories.OwnedDirectory, directory=self.root / "second")
+        duplicate = Mock(spec=directories.OwnedDirectory, directory=first.directory)
+        for name, entries in (("invalid", (None, second)), ("duplicate", (first, duplicate))):
+            with self.subTest(name=name), patch.object(directories, "remove_owned_directory") as remove:
+                with self.assertRaises(RuntimeError):
+                    directories.rollback_owned_directories(entries)
+                remove.assert_not_called()
+        with patch.object(directories, "remove_owned_directory") as remove:
+            self.assertTrue(directories.rollback_owned_directories((first, second)))
+            self.assertEqual([item.args for item in remove.call_args_list], [(second,), (first,)])
 
     def test_failed_transfer_of_independently_created_child_protects_the_exact_parent(self):
         before = open_descriptors()

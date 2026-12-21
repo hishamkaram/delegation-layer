@@ -884,6 +884,13 @@ submission, an inspection migration edge or the closure behind a custody
 release, scheduler release, workspace or remote capture, remote byte retirement
 or legacy migration, is proven durable before that change is made, under the
 [published-record reading rule](../agents/_data/delegation-invariants.md#5-durability-staging-and-filesystem-placement).
+Runner startup and submission recovery use `internal/tasklifecycle/receiptmatch`
+to prove an existing receipt before its numeric ID can select or reject a row.
+The same attempt reuses that proof for the full row comparison. If the
+receipt was absent, a matching row requires a fresh durable read before
+admission. An uncertain proof withholds the row but keeps any pending command
+under its original owner.
+
 Reports of current state, such as `status`, `collect`, continuation and recheck
 offers, maintenance assessment and workspace or checkpoint descriptions, read
 the same records without proving them, through journal handles that refuse to

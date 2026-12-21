@@ -8,7 +8,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/queueobservation"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/queueview"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/projected"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/receiptmatch"
@@ -16,10 +15,10 @@ import (
 
 // Reconcile proves the receipt of a matching row before using its identity
 // or liveness. A failed recovery proof ends this attempt without a second read.
-func Reconcile(td *taskdir.TaskDir, response *projected.Observation, observation queueobservation.Observation, reconcileErr error) (queueobservation.Observation, error) {
+func Reconcile(receipt receiptmatch.Admission, response *projected.Observation, observation queueobservation.Observation, reconcileErr error) (queueobservation.Observation, error) {
 	var receiptErr error
 	if observation.Matched && !errors.Is(reconcileErr, prooferr.ErrUncertainDurability) {
-		receiptErr = receiptmatch.RequireDurableSupervisorReceipt(td, observation)
+		receiptErr = receipt.RequireMatch(observation)
 		reconcileErr = errors.Join(reconcileErr, receiptErr)
 	}
 	if errors.Is(reconcileErr, prooferr.ErrUncertainDurability) {

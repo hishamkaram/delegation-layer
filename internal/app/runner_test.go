@@ -359,20 +359,34 @@ func TestRunRunnerUsesDurableReceiptWithoutSupervisorObservation(t *testing.T) {
 }
 
 func TestSupervisedRunnerProvesLateReceiptBeforeAdmission(t *testing.T) {
-	testRunnerLateReceipt(t, true)
+	testRunnerLateReceipt(t, true, receiptDuringProfile)
 }
 
 func TestReconciledRunnerWithholdsUnprovenMatch(t *testing.T) {
-	testRunnerLateReceipt(t, false)
+	t.Run("before selection", func(t *testing.T) {
+		testRunnerLateReceipt(t, false, receiptDuringProfile)
+	})
+	t.Run("during status", func(t *testing.T) {
+		testRunnerLateReceipt(t, false, receiptDuringStatus)
+	})
 }
 
+type runnerReceiptPhase int
+
+const (
+	receiptDuringProfile runnerReceiptPhase = iota
+	receiptDuringStatus
+)
+
 // The initial inspection can prove the submission before the receipt exists.
-// Publish during profile matching to put the receipt beyond that barrier.
-func testRunnerLateReceipt(t *testing.T, supervised bool) {
+// A receipt published during profile matching must prove before row selection.
+// A later receipt must prove before the matched row can admit the runner.
+func testRunnerLateReceipt(t *testing.T, supervised bool, phase runnerReceiptPhase) {
 	t.Helper()
 	fixture := newRunnerRefreshFixture(t)
 	receipt := runnerSupervisorReceipt(t, fixture, 7)
-	fixture.store.SetFaultInjector(prooffixture.Refuse("supervisor.ref.json"))
+	fault := prooffixture.Refuse("supervisor.ref.json")
+	fixture.store.SetFaultInjector(fault)
 	t.Cleanup(func() { fixture.store.SetFaultInjector(nil) })
 	var publishErr error
 	publish := sync.OnceFunc(func() { publishErr = fixture.td.RecordSupervisorReceipt(*receipt) })
@@ -380,16 +394,23 @@ func testRunnerLateReceipt(t *testing.T, supervised bool) {
 	deps := Dependencies{
 		ResourceChecker: resourcecheck.Clear(),
 		PrepareProfile: func(taskspec.TaskRecord) (PreparedProfile, error) {
-			publish()
+			if phase == receiptDuringProfile {
+				publish()
+			}
 			return fixture.profile(), nil
 		},
 		PredicateRegistry: predicate.Default,
 		SupervisorOptions: pueue.Options{
-			Environment: fixture.environment,
+			Environment: fixture.environment, WaitForPendingClose: true,
 			Observer: func(event queueprotocol.CommandEvent) {
 				commands.Add(1)
 				if event.Stage == "completed" && slices.Contains(event.Argv, "status") {
 					statuses.Add(1)
+					// The status child has been reaped, but the snapshot
+					// has not yet returned to the runner.
+					if phase == receiptDuringStatus {
+						publish()
+					}
 				}
 			},
 		},
@@ -406,18 +427,28 @@ func testRunnerLateReceipt(t *testing.T, supervised bool) {
 	if visible, err := fixture.td.ReadSupervisorReceipt(); err != nil || visible == nil || *visible != *receipt {
 		t.Fatalf("passive receipt read lost the visible winner: %+v, %v", visible, err)
 	}
+	if fault.Refused() != 2 {
+		t.Fatalf("refused %d barriers, want one publication and one acting proof", fault.Refused())
+	}
 	requireRunnerReceiptRefusal(t, fixture, result, starts.Load())
-	checkObservation := func(attempts int32) {
+	checkObservation := func(wantStatuses int32) {
 		t.Helper()
-		if supervised && commands.Load() != 0 || !supervised && statuses.Load() != attempts {
-			t.Fatalf("supervised=%t, attempts=%d commands=%d completed statuses=%d", supervised, attempts, commands.Load(), statuses.Load())
+		if supervised && commands.Load() != 0 || statuses.Load() != wantStatuses {
+			t.Fatalf("supervised=%t, commands=%d completed statuses=%d, want %d statuses", supervised, commands.Load(), statuses.Load(), wantStatuses)
 		}
 	}
-	checkObservation(1)
+	var wantStatuses int32
+	if phase == receiptDuringStatus {
+		wantStatuses = 1
+	}
+	checkObservation(wantStatuses)
 
 	fixture.store.SetFaultInjector(nil)
 	retry := runRunner(parsed, deps)
-	checkObservation(2)
+	if !supervised {
+		wantStatuses++
+	}
+	checkObservation(wantStatuses)
 	requireRunnerReceiptRetry(t, retry, starts.Load())
 }
 

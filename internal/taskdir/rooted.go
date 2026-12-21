@@ -105,7 +105,7 @@ func (s *Store) readBytes(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	b, readErr := boundedio.ReadBounded(f, limit)
-	return b, errors.Join(readErr, f.Close())
+	return b, privatefile.FinishRead(f, readErr, recordfault.IO)
 }
 
 func (s *Store) readBytesContext(ctx context.Context, path string, limit int64) ([]byte, error) {
@@ -127,7 +127,7 @@ func (s *Store) readDigest(path string, limit int64) (string, int64, error) {
 		return "", 0, err
 	}
 	digest, size, readErr := filedigest.Read(f, limit)
-	return digest, size, errors.Join(readErr, f.Close())
+	return digest, size, privatefile.FinishRead(f, readErr, recordfault.IO)
 }
 
 func (s *Store) readDigestContext(ctx context.Context, path string, limit int64) (string, int64, error) {

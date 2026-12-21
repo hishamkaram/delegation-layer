@@ -15,6 +15,7 @@ if repository_root not in sys.path:
 from scripts.acceptance.evidence import files as evidence_files
 from scripts.acceptance.directories import journal as directory_journal
 from scripts.acceptance.directories import operations as directory_operations
+from scripts.acceptance.testing.resources import DirectoryPinOwner
 
 
 class DirectoryOwnershipTests(unittest.TestCase):
@@ -22,7 +23,7 @@ class DirectoryOwnershipTests(unittest.TestCase):
         target = root / name
         quarantine_parent = root / "quarantine"
         quarantine_parent.mkdir()
-        owner = directory_operations.DirectoryOwner()
+        owner = DirectoryPinOwner(self)
         token = owner.create("owned", target, root)
         (target / "nested").mkdir()
         (target / "nested" / "payload.txt").write_text("payload", encoding="utf-8")
@@ -41,7 +42,7 @@ class DirectoryOwnershipTests(unittest.TestCase):
             target = root / "owned"
             quarantine_parent = root / "quarantine"
             quarantine_parent.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.create("owned", target, root)
             (target / "keep.txt").write_text("payload", encoding="utf-8")
             identity = directory_journal.directory_identity_record(token)
@@ -72,7 +73,7 @@ class DirectoryOwnershipTests(unittest.TestCase):
             quarantine_parent.mkdir()
             journal_parent.mkdir()
             target = source_parent / "owned"
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.create("owned", target, source_parent)
             (target / "payload.txt").write_text("payload", encoding="utf-8")
             identity = directory_journal.directory_identity_record(token)
@@ -239,7 +240,7 @@ class DirectoryOwnershipTests(unittest.TestCase):
             unrelated.mkdir()
             marker = unrelated / "keep.txt"
             marker.write_text("retain", encoding="utf-8")
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.adopt_created("unrelated", unrelated, root)
             unrelated_identity = directory_journal.directory_identity_record(token)
             owner.release()

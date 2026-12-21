@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from scripts.acceptance.directories import journal as journal
 from scripts.acceptance.directories.operations import DirectoryOwner
-from scripts.acceptance.testing.resources import open_descriptors
+from scripts.acceptance.testing.resources import DirectoryPinOwner, open_descriptors
 
 
 class CleanupJournalPinsTests(unittest.TestCase):
@@ -17,7 +17,7 @@ class CleanupJournalPinsTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve(strict=True)
         self.target = self.root / "target"
-        owner = DirectoryOwner()
+        owner = DirectoryPinOwner(self)
         token = owner.create("fixture", self.target, self.root)
         self.identity = journal.directory_identity_record(token)
         owner.release()

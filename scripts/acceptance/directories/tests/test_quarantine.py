@@ -7,13 +7,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.acceptance.directories.operations import DirectoryOwner, clear_owned_directory
+from scripts.acceptance.directories.operations import clear_owned_directory
+from scripts.acceptance.testing.resources import DirectoryPinOwner
 
 
 class QuarantineTests(unittest.TestCase):
     def test_quarantine_stat_failure_closes_the_new_pin(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        token = DirectoryOwner().create("fixture", root / "tree", root)
+        token = DirectoryPinOwner(self).create("fixture", root / "tree", root)
         marker = token.directory / "marker"
         marker.write_bytes(b"retain")
         native_stat = os.fstat
@@ -42,7 +43,7 @@ class QuarantineTests(unittest.TestCase):
 
     def test_failed_move_preserves_a_second_cleanup_refusal(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        token = DirectoryOwner().create("fixture", root / "tree", root)
+        token = DirectoryPinOwner(self).create("fixture", root / "tree", root)
         marker = token.directory / "marker"
         marker.write_bytes(b"retain")
         fault = OSError("move refused")

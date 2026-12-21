@@ -9,13 +9,49 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
-// RequireDurableSupervisorReceipt admits the task on its recorded receipt,
-// so the receipt is proven durable as well as equal to the observed row.
-func RequireDurableSupervisorReceipt(td *taskdir.TaskDir, observation queueobservation.Observation) error {
+// Admission binds a single reconciliation to the task whose immutable
+// receipt it proved. A missing receipt may still appear during the lookup.
+type Admission struct {
+	taskDir  *taskdir.TaskDir
+	recorded *supervisorreceipt.SupervisorReceipt
+}
+
+// ReadForAdmission proves the receipt before its numeric ID can select or
+// reject a row. Only absence permits proceeding without a recorded ID.
+func ReadForAdmission(td *taskdir.TaskDir) (Admission, error) {
 	if td == nil {
-		return task.ErrEvidenceFault
+		return Admission{}, task.ErrEvidenceFault
 	}
-	return matchRecordedSupervisorReceipt(observation, td.ReadDurableSupervisorReceipt)
+	receipt, err := td.ReadDurableSupervisorReceipt()
+	if err != nil && !task.RecordAbsent(err) {
+		return Admission{}, err
+	}
+	return Admission{taskDir: td, recorded: receipt}, err
+}
+
+// Receipt returns a copy for the queue identity, or nil on initial absence.
+func (a Admission) Receipt() *supervisorreceipt.SupervisorReceipt {
+	if a.recorded == nil {
+		return nil
+	}
+	receipt := *a.recorded
+	return &receipt
+}
+
+func (a Admission) read() (*supervisorreceipt.SupervisorReceipt, error) {
+	if a.recorded != nil {
+		return a.recorded, nil
+	}
+	if a.taskDir == nil {
+		return nil, task.ErrEvidenceFault
+	}
+	return a.taskDir.ReadDurableSupervisorReceipt()
+}
+
+// RequireMatch reuses a proven receipt or proves a late publication before
+// admitting the row. The full binding must match even when the ID agrees.
+func (a Admission) RequireMatch(observation queueobservation.Observation) error {
+	return matchRecordedSupervisorReceipt(observation, a.read)
 }
 
 // ObserveSupervisorReceipt reports whether the visible receipt equals the

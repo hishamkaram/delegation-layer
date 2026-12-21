@@ -19,7 +19,7 @@ from scripts.acceptance.directories import finalization as directory_finalizatio
 from scripts.acceptance.directories import operations as directory_operations
 from scripts.acceptance.processes import operations as process_operations
 from scripts.acceptance.testing.resources import track_directory_pins
-from scripts.acceptance.testing.resources import open_descriptors
+from scripts.acceptance.testing.resources import DirectoryPinOwner, open_descriptors
 
 
 class ProcessCaptureTests(unittest.TestCase):
@@ -65,7 +65,7 @@ class ProcessCaptureTests(unittest.TestCase):
             root = Path(directory)
             before = len(os.listdir(descriptor_directory))
             for index in range(200):
-                owner = directory_operations.DirectoryOwner()
+                owner = DirectoryPinOwner(self)
                 process_operations.Processes(root / f"processes-{index:03d}", {}, owner=owner)
                 directory_operations.rollback_owned_directories(owner.transfer())
             after = len(os.listdir(descriptor_directory))
@@ -76,7 +76,7 @@ class ProcessCaptureTests(unittest.TestCase):
             root = Path(directory)
             output = root / "evidence"
             output.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             raw = owner.create("raw process captures", output / "processes", output)
             raw.directory.rename(output / "old-processes")
             replacement = output / "processes"
@@ -90,7 +90,7 @@ class ProcessCaptureTests(unittest.TestCase):
     def test_process_setup_failures_remove_only_the_new_capture_directory(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-process-failure-") as directory:
             root = Path(directory)
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             raw = owner.create("raw process captures", root / "processes", root)
             child = raw.directory / "001-failing"
             for failure in ("write", "open"):
@@ -115,7 +115,7 @@ class ProcessCaptureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="acceptance-uncertain-start-") as directory:
             output = Path(directory) / "evidence"
             output.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             raw = owner.create("raw process captures", output / "processes", output)
             track_directory_pins(self, (raw,))
             processes = process_operations.Processes(raw.directory, {}, capture_root=raw)
@@ -132,7 +132,7 @@ class ProcessCaptureTests(unittest.TestCase):
     def test_agy_start_receipt_failure_leaves_registry_owned_child(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-agy-start-") as directory:
             root = Path(directory)
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             book = process_operations.Processes(root / "processes", {}, owner=owner)
             original = evidence_files.write_json
 
@@ -155,7 +155,7 @@ class ProcessCaptureTests(unittest.TestCase):
             root = Path(directory)
             output = root / "evidence"
             output.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             raw = owner.create("raw process captures", output / "processes", output)
             track_directory_pins(self, (raw,))
             processes = process_operations.Processes(raw.directory, {}, capture_root=raw)

@@ -17,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/queueidentity"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/queueadmission"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/receiptmatch"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/staged"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/submissionresult"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/superroute"
@@ -42,17 +43,17 @@ func ReconcileSubmittedContext(ctx context.Context, root string, td *taskdir.Tas
 	if hashErr != nil {
 		return submissionresult.Failed(submissionresult.SubmissionRecords, hashErr)
 	}
-	receipt, receiptErr := td.ReadSupervisorReceipt()
+	proof, receiptErr := receiptmatch.ReadForAdmission(td)
 	if receiptErr != nil && !task.RecordAbsent(receiptErr) {
 		return submissionresult.Failed(submissionresult.SubmissionRecords, receiptErr)
 	}
-	observation, reconcileErr := client.Reconcile(ctx, queueidentity.TaskIdentity(req, meta, spec, metaHash, receipt))
+	observation, reconcileErr := client.Reconcile(ctx, queueidentity.TaskIdentity(req, meta, spec, metaHash, proof.Receipt()))
 	if observation.Matched && observation.State == queueprotocol.StateStashed {
 		var recoverErr error
 		observation, recoverErr = staged.RecoverStagedSubmission(ctx, root, td, client, observation)
 		reconcileErr = errors.Join(reconcileErr, recoverErr)
 	}
-	_, reconcileErr = queueadmission.Reconcile(td, &result.Observation, observation, reconcileErr)
+	_, reconcileErr = queueadmission.Reconcile(proof, &result.Observation, observation, reconcileErr)
 	if reconcileErr != nil {
 		result.Stage, result.Failure = submissionresult.SubmissionObservation, reconcileErr
 	}

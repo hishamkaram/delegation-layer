@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/queueidentity"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/projected"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/queueadmission"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/receiptmatch"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/superroute"
 )
 
@@ -44,7 +45,7 @@ func ReconcileRunner(ctx context.Context, root string, response *projected.Obser
 	if err != nil {
 		return nil, queueobservation.Observation{}, err
 	}
-	receipt, receiptErr := td.ReadSupervisorReceipt()
+	proof, receiptErr := receiptmatch.ReadForAdmission(td)
 	if receiptErr != nil && !task.RecordAbsent(receiptErr) {
 		return nil, queueobservation.Observation{}, receiptErr
 	}
@@ -62,11 +63,11 @@ func ReconcileRunner(ctx context.Context, root string, response *projected.Obser
 			return nil, queueobservation.Observation{}, err
 		}
 	}
-	observation, reconcileErr := observer.Reconcile(ctx, queueidentity.TaskIdentity(req, meta, spec, metaHash, receipt))
+	observation, reconcileErr := observer.Reconcile(ctx, queueidentity.TaskIdentity(req, meta, spec, metaHash, proof.Receipt()))
 	if !observation.Matched && reconcileErr == nil {
 		reconcileErr = queueprotocol.ErrUnknown
 	}
-	observation, reconcileErr = queueadmission.Reconcile(td, response, observation, reconcileErr)
+	observation, reconcileErr = queueadmission.Reconcile(proof, response, observation, reconcileErr)
 	return client, observation, reconcileErr
 }
 

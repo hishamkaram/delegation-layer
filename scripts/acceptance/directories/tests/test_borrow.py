@@ -9,7 +9,8 @@ from unittest.mock import Mock, call, patch
 
 from scripts.acceptance.directories import borrow
 from scripts.acceptance.directories.borrow import borrow_capture_root
-from scripts.acceptance.directories.operations import DirectoryOwner, rollback_owned_directories
+from scripts.acceptance.directories.operations import rollback_owned_directories
+from scripts.acceptance.testing.resources import DirectoryPinOwner
 
 
 class CaptureBorrowTests(unittest.TestCase):
@@ -37,7 +38,7 @@ class CaptureBorrowTests(unittest.TestCase):
 
     def test_capture_borrow_fences_replaced_directory_without_taking_deletion(self):
         with tempfile.TemporaryDirectory() as directory:
-            owner = DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.create("captures", Path(directory) / "captures", Path(directory))
             try:
                 with borrow_capture_root(token.directory, token.identity) as borrowed:

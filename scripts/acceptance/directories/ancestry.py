@@ -7,10 +7,13 @@ from scripts.acceptance.directories.policy import require
 
 
 def require_creation_order(paths: Iterable[Path]) -> None:
-    """Unrelated roots may occur anywhere. An ancestor must precede its descendants."""
+    """Each root occurs once and precedes its descendants."""
     parents: set[Path] = set()
+    seen: set[Path] = set()
     for path in paths:
+        require(path not in seen, "acceptance cleanup has duplicate owned directories")
         require(path not in parents, "owned directories must be in creation order")
+        seen.add(path)
         parents.update(path.parents)
 
 

@@ -12,7 +12,7 @@ if repository_root not in sys.path:
 
 from scripts.acceptance.evidence import files as evidence_files
 from scripts.acceptance.directories import finalization as directory_finalization
-from scripts.acceptance.directories import operations as directory_operations
+from scripts.acceptance.testing.resources import DirectoryPinOwner
 
 
 class RetentionTests(unittest.TestCase):
@@ -21,7 +21,7 @@ class RetentionTests(unittest.TestCase):
             root = Path(directory)
             output = root / "evidence"
             output.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             parent = owner.create("parent", root / "parent", root)
             child = owner.create("child", parent.directory / "child", parent.directory)
             entries = owner.transfer()
@@ -39,7 +39,7 @@ class RetentionTests(unittest.TestCase):
             root = Path(directory)
             output = root / "evidence"
             output.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.create("private state", root / "private", root)
             entries = owner.transfer()
 
@@ -57,7 +57,7 @@ class RetentionTests(unittest.TestCase):
             root = Path(directory)
             output = root / "evidence"
             output.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             raw = owner.create("raw process captures", output / "processes", output)
             entries = owner.transfer()
             output.rename(root / "old-evidence")
@@ -73,7 +73,7 @@ class RetentionTests(unittest.TestCase):
             root = Path(directory)
             output = root / "evidence"
             output.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.create("owned", root / "owned", root)
             entries = owner.transfer()
             with patch.object(directory_finalization, "failure_cleanup_deadline", return_value=0):
@@ -90,7 +90,7 @@ class RetentionTests(unittest.TestCase):
             root = Path(directory)
             output = root / "evidence"
             output.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             private = owner.create("private state", root / "private", root)
             raw = owner.create("raw process captures", output / "processes", output)
             (raw.directory / "stdout").write_bytes(b"evidence\n")
@@ -109,7 +109,7 @@ class RetentionTests(unittest.TestCase):
             root = Path(directory)
             output = root / "evidence"
             output.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             private = owner.create("private root", root / "private", root)
             task_state = owner.create("task state", private.directory / "state",
                                       private.directory)
@@ -150,7 +150,7 @@ class RetentionTests(unittest.TestCase):
             root = Path(directory)
             output = root / "evidence"
             output.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             private = owner.create("private root", root / "private", root)
             task_state = owner.create("task state", private.directory / "state",
                                       private.directory)
@@ -176,7 +176,7 @@ class RetentionTests(unittest.TestCase):
             root = Path(directory)
             output = root / "evidence"
             output.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             private = owner.create("private root", root / "private", root)
             entries = owner.transfer()
 
@@ -195,7 +195,7 @@ class RetentionTests(unittest.TestCase):
             duplicate_root.mkdir()
             duplicate_output = duplicate_root / "evidence"
             duplicate_output.mkdir()
-            duplicate_owner = directory_operations.DirectoryOwner()
+            duplicate_owner = DirectoryPinOwner(self)
             duplicate = duplicate_owner.create("duplicate", duplicate_root / "owned",
                                                 duplicate_root)
             duplicate_entries = duplicate_owner.transfer()
@@ -210,10 +210,10 @@ class RetentionTests(unittest.TestCase):
             foreign_root.mkdir()
             foreign_output = foreign_root / "evidence"
             foreign_output.mkdir()
-            foreign_owner = directory_operations.DirectoryOwner()
+            foreign_owner = DirectoryPinOwner(self)
             foreign = foreign_owner.create("foreign", foreign_root / "foreign-owned",
                                            foreign_root)
-            local_owner = directory_operations.DirectoryOwner()
+            local_owner = DirectoryPinOwner(self)
             local = local_owner.create("local", foreign_root / "local-owned", foreign_root)
             local_entries = local_owner.transfer()
             self.assertFalse(directory_finalization.finalize_acceptance_artifacts(
@@ -229,7 +229,7 @@ class RetentionTests(unittest.TestCase):
             consumed_root.mkdir()
             consumed_output = consumed_root / "evidence"
             consumed_output.mkdir()
-            consumed_owner = directory_operations.DirectoryOwner()
+            consumed_owner = DirectoryPinOwner(self)
             consumed = consumed_owner.create("consumed", consumed_root / "owned",
                                              consumed_root)
             consumed_entries = consumed_owner.transfer()
@@ -245,7 +245,7 @@ class RetentionTests(unittest.TestCase):
             root = Path(directory)
             output = root / "evidence"
             output.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             parent = owner.create("private root", root / "private", root)
             child = owner.create("task state", parent.directory / "state", parent.directory)
             entries = owner.transfer()

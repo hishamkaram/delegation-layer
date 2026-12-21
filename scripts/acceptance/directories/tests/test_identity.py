@@ -14,6 +14,7 @@ if repository_root not in sys.path:
 
 from scripts.acceptance.descriptors import closing_owned
 from scripts.acceptance.directories import operations as directory_operations
+from scripts.acceptance.testing.resources import DirectoryPinOwner
 
 
 class DirectoryIdentityTests(unittest.TestCase):
@@ -22,7 +23,7 @@ class DirectoryIdentityTests(unittest.TestCase):
         for operation in (owner_type.release, owner_type.clear, owner_type.rollback):
             with self.subTest(operation=operation.__name__), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory).resolve()
-                owner = directory_operations.DirectoryOwner()
+                owner = DirectoryPinOwner(self)
                 token = owner.create("owned", root / "owned", root)
                 child, parent = token.directory_fd, token.parent_fd
                 first = OSError("first close fault")
@@ -48,7 +49,7 @@ class DirectoryIdentityTests(unittest.TestCase):
     def test_failed_consumption_attempts_both_pins_once_and_preserves_both_faults(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.create("owned", root / "owned", root)
             pins = (token.directory_fd, token.parent_fd)
             native_close = os.close
@@ -79,7 +80,7 @@ class DirectoryIdentityTests(unittest.TestCase):
     def test_nested_creation_transfers_and_rolls_back_in_reverse_order(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-owner-") as directory:
             root = Path(directory)
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             deepest = owner.create("nested", root / "a" / "b" / "c", root, parents=True)
             entries = owner.transfer()
             self.assertEqual(
@@ -98,7 +99,7 @@ class DirectoryIdentityTests(unittest.TestCase):
     def test_replaced_directory_is_retained_and_cleanup_fails(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-owner-") as directory:
             root = Path(directory)
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.create("owned", root / "owned", root)
             token.directory.rename(root / "original")
             replacement = root / "owned"
@@ -119,7 +120,7 @@ class DirectoryIdentityTests(unittest.TestCase):
                         tempfile.TemporaryDirectory(prefix="acceptance-owner-pinned-") as directory:
                     root = Path(directory)
                     owned = root / "owned"
-                    owner = directory_operations.DirectoryOwner()
+                    owner = DirectoryPinOwner(self)
                     if factory_name == "create":
                         token = owner.create("owned", owned, root)
                     else:
@@ -151,7 +152,7 @@ class DirectoryIdentityTests(unittest.TestCase):
             root = Path(directory)
             outside = root / "outside"
             outside.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.create("owned", root / "owned", root)
             token.directory.rmdir()
             token.directory.symlink_to(outside, target_is_directory=True)
@@ -164,7 +165,7 @@ class DirectoryIdentityTests(unittest.TestCase):
             root = Path(directory)
             parent = root / "parent"
             parent.mkdir()
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.create("owned", parent / "owned", parent)
             parent.rename(root / "original-parent")
             parent.mkdir()
@@ -216,7 +217,7 @@ class DirectoryIdentityTests(unittest.TestCase):
     def test_recursive_directory_cleanup_still_rejects_unregistered_fifo(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-owned-fifo-reject-") as directory:
             root = Path(directory)
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.create("owned", root / "owned", root)
             os.mkfifo(token.directory / "lease.fifo", 0o600)
             with self.assertRaisesRegex(RuntimeError, "unsupported unsafe entry"):
@@ -228,7 +229,7 @@ class DirectoryIdentityTests(unittest.TestCase):
     def test_descendant_identity_failure_retains_ancestor(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-owner-ancestor-") as directory:
             root = Path(directory)
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             parent = owner.create("parent", root / "parent", root)
             child = owner.create("child", parent.directory / "child", parent.directory)
             entries = owner.transfer()
@@ -242,9 +243,9 @@ class DirectoryIdentityTests(unittest.TestCase):
     def test_child_transfer_consumes_its_descriptor_and_leaves_parent_authority(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-owner-") as directory:
             root = Path(directory)
-            parent_owner = directory_operations.DirectoryOwner()
+            parent_owner = DirectoryPinOwner(self)
             parent = parent_owner.create("capture root", root / "processes", root)
-            child_owner = directory_operations.DirectoryOwner()
+            child_owner = DirectoryPinOwner(self)
             child = child_owner.create("capture", parent.directory / "001", parent.directory)
             parent_descriptor = child.parent_fd
             directory_descriptor = child.directory_fd
@@ -261,7 +262,7 @@ class DirectoryIdentityTests(unittest.TestCase):
     def test_consumed_directory_token_cannot_be_reused_after_cleanup(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-owner-") as directory:
             root = Path(directory)
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.create("owned", root / "owned", root)
 
             self.assertTrue(directory_operations.remove_owned_directory(token))

@@ -843,16 +843,21 @@ def _retain_after_descendant_failure(entry: OwnedDirectory, failures, deadline=N
                          str(error), error))
 
 
+def require_transfer_order(entries: tuple[OwnedDirectory, ...]) -> None:
+    """Validate the complete transfer before consuming any authority."""
+    require(all(isinstance(entry, OwnedDirectory) for entry in entries),
+            "acceptance cleanup requires identity tokens")
+    require_creation_order(entry.directory for entry in entries)
+
+
 def rollback_owned_directories(entries, deadline=None):
     """Roll back transferred exact-directory ownership in reverse order."""
     entries = tuple(entries)
-    require_creation_order(entry.directory for entry in entries if isinstance(entry, OwnedDirectory))
+    require_transfer_order(entries)
     failures = []
     failed_entries = []
     for entry in reversed(entries):
         try:
-            require(isinstance(entry, OwnedDirectory),
-                    "directory rollback ownership entry is invalid")
             if any(_is_ancestor_entry(entry, failed) for failed in failed_entries):
                 _retain_after_descendant_failure(entry, failures, deadline)
                 continue
@@ -861,12 +866,10 @@ def rollback_owned_directories(entries, deadline=None):
             else:
                 remove_owned_directory(entry, deadline=deadline)
         except (OSError, RuntimeError) as error:
-            label = entry.label if isinstance(entry, OwnedDirectory) else "invalid"
-            if isinstance(entry, OwnedDirectory) and not entry._recursive:
-                failures.append((label + ": cleanup of unverified publication failed", error))
+            if not entry._recursive:
+                failures.append((entry.label + ": cleanup of unverified publication failed", error))
             else:
-                failures.append((label + ": " + str(error), error))
-            if isinstance(entry, OwnedDirectory):
-                failed_entries.append(entry)
+                failures.append((entry.label + ": " + str(error), error))
+            failed_entries.append(entry)
     _report_cleanup_failures("directory rollback failed", failures)
     return True

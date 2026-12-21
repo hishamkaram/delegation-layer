@@ -16,7 +16,7 @@ class DirectoryOwnerTests(OwnershipFixture):
         rename = directories._rename_noreplace
         for keep in (True, False):
             with self.subTest(keep=keep):
-                owner = directories.DirectoryOwner()
+                owner = DirectoryPinOwner(self)
                 target = self.root / ("keep" if keep else "discard")
                 before = open_descriptors()
                 interruption = KeyboardInterrupt()
@@ -42,7 +42,7 @@ class DirectoryOwnerTests(OwnershipFixture):
                 self.assertEqual(open_descriptors(), before)
 
     def test_staging_cleanup_failure_preserves_both_errors_and_the_unclaimed_entry(self):
-        owner = directories.DirectoryOwner()
+        owner = DirectoryPinOwner(self)
         primary = OSError("failed publication")
         before = open_descriptors()
 
@@ -62,7 +62,7 @@ class DirectoryOwnerTests(OwnershipFixture):
         self.assertEqual(open_descriptors(), before)
 
     def test_child_collision_revokes_recursive_authority_across_owners(self):
-        root_owner, child_owner = directories.DirectoryOwner(), directories.DirectoryOwner()
+        root_owner, child_owner = DirectoryPinOwner(self), DirectoryPinOwner(self)
         outer = root_owner.create("outer", self.root / "outer", self.root)
         inner = root_owner.create("inner", outer.directory / "inner", outer.directory)
         leaf = inner.directory / "foreign"
@@ -83,7 +83,7 @@ class DirectoryOwnerTests(OwnershipFixture):
         self.assertEqual(sentinel.read_text(), "unrelated")
 
     def test_failed_publication_sync_can_rollback_and_retry(self):
-        owner = directories.DirectoryOwner()
+        owner = DirectoryPinOwner(self)
         target = self.root / "owned"
         fault = OSError("parent sync refused")
         with patch.object(os, "fsync", side_effect=fault), self.assertRaises(OSError) as caught:
@@ -112,7 +112,7 @@ class DirectoryOwnerTests(OwnershipFixture):
                 raise fault
             return native_sync(descriptor)
 
-        owner = directories.DirectoryOwner()
+        owner = DirectoryPinOwner(self)
         with patch.object(os, "fsync", side_effect=swap_and_fail), self.assertRaises(OSError) as caught:
             owner.create("owned", target, self.root, parents=True)
         self.assertIs(caught.exception, fault)
@@ -133,7 +133,7 @@ class DirectoryOwnerTests(OwnershipFixture):
                 (target / "keep").write_text("replacement", encoding="utf-8")
             return original(source_fd, source_name, destination_fd, destination_name)
 
-        owner = directories.DirectoryOwner()
+        owner = DirectoryPinOwner(self)
         with patch.object(directories, "_rename_noreplace", side_effect=occupy_then_publish):
             with self.assertRaises(FileExistsError):
                 owner.create("owned", target, self.root)
@@ -141,7 +141,7 @@ class DirectoryOwnerTests(OwnershipFixture):
         self.assertEqual(list(self.root.glob(".delegate-create-*")), [])
 
     def test_journal_write_failure_retains_the_exact_target(self):
-        owner = directories.DirectoryOwner()
+        owner = DirectoryPinOwner(self)
         token = owner.create("target", self.root / "target", self.root)
         identity = journal.directory_identity_record(token)
         owner.release()
@@ -156,7 +156,7 @@ class DirectoryOwnerTests(OwnershipFixture):
         self.assertEqual(list(quarantine.iterdir()), [])
 
     def test_cleanup_journal_replays_to_the_same_complete_record(self):
-        owner = directories.DirectoryOwner()
+        owner = DirectoryPinOwner(self)
         token = owner.create("target", self.root / "target", self.root)
         (token.directory / "payload").write_text("payload", encoding="utf-8")
         identity = journal.directory_identity_record(token)

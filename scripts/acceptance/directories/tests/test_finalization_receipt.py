@@ -23,6 +23,7 @@ from scripts.acceptance.evidence import files as evidence_files
 
 from scripts.acceptance.directories import finalization as directory_finalization
 from scripts.acceptance.directories import operations as directory_operations
+from scripts.acceptance.testing.resources import DirectoryPinOwner
 
 CANARY = "canary-secret-must-not-reach-a-receipt"
 CANARY_FILENAME = "canary-filename-must-not-reach-a-receipt"
@@ -74,7 +75,7 @@ class CleanupReceiptTests(unittest.TestCase):
         self.neighbour = self.root / "neighbour"
         self.neighbour.mkdir()
         (self.neighbour / "keep.txt").write_text("keep", encoding="utf-8")
-        self.owner = directory_operations.DirectoryOwner()
+        self.owner = DirectoryPinOwner(self)
 
     def create(self, label, parent=None):
         parent = parent or self.root
@@ -279,7 +280,7 @@ class CleanupReceiptTests(unittest.TestCase):
     def test_both_close_faults_stay_private_and_refuse_cleanup_success(self):
         for success in (True, False):
             with self.subTest(success=success):
-                owner = directory_operations.DirectoryOwner()
+                owner = DirectoryPinOwner(self)
                 label = "remove" if success else "retain"
                 token = owner.create(label, self.root / label, self.root)
                 pins = (token.directory_fd, token.parent_fd)

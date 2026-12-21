@@ -15,6 +15,11 @@ func (o *Observation) WithholdQueue(observation queueobservation.Observation) qu
 	o.AdmissionObserved, o.Admission = true, task.AdmissionUnknown
 	o.Supervisor = nil
 	o.Pending = ObservedPending(observation)
+	return PendingQueue(observation)
+}
+
+// PendingQueue retains command ownership without exporting an unproven row.
+func PendingQueue(observation queueobservation.Observation) queueobservation.Observation {
 	return queueobservation.Observation{Pending: observation.Pending}
 }
 

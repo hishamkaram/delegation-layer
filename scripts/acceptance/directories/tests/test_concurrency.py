@@ -25,6 +25,7 @@ if repository_root not in sys.path:
 
 from scripts.acceptance.directories import journal as directory_journal
 from scripts.acceptance.directories import operations as directory_operations
+from scripts.acceptance.testing.resources import DirectoryPinOwner
 # The module, not its TestCase, so discovery does not run those tests twice.
 import scripts.acceptance.directories.tests.test_ownership as ownership_tests
 
@@ -33,7 +34,7 @@ class ConcurrentReplacementTests(unittest.TestCase):
     def test_concurrent_path_replacement_is_not_deleted(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-owner-") as directory:
             root = Path(directory)
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.create("owned", root / "owned", root)
             moved = threading.Event()
             replacement_ready = threading.Event()
@@ -73,7 +74,7 @@ class ConcurrentReplacementTests(unittest.TestCase):
     def test_concurrent_preisolation_replacement_is_quarantined_not_deleted(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-owner-") as directory:
             root = Path(directory)
-            owner = directory_operations.DirectoryOwner()
+            owner = DirectoryPinOwner(self)
             token = owner.create("owned", root / "owned", root)
             rename_ready = threading.Event()
             replacement_ready = threading.Event()

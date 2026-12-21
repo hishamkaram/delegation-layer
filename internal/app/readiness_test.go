@@ -65,7 +65,7 @@ func checkCurrentReadPresentReplacement(t *testing.T, attributed bool) {
 	defer cancel()
 	arguments := currentReadDeadlineArguments(t, f, attributed)
 	call := startCurrentReadDeadlineCall(t, ctx, arguments, deps, gate)
-	call.waitForQueue(t, gate)
+	call.waitForQueue(t, gate, time.After(currentReadGateLimit))
 	replacement.swap(t)
 	// This is an existing, valid different root before the queued observation
 	// is allowed to finish. Absence and deadline expiry are not the oracle.
@@ -226,19 +226,27 @@ func startCurrentReadDeadlineCall(t *testing.T, ctx context.Context, a Arguments
 	return call
 }
 
-func (call *currentReadDeadlineCall) waitForQueue(t *testing.T, gate *currentReadQueueGate) {
+const currentReadGateLimit = 10 * time.Second
+
+func (call *currentReadDeadlineCall) waitForQueue(t *testing.T, gate *currentReadQueueGate, watchdog <-chan time.Time) {
 	t.Helper()
 	select {
 	case event := <-gate.entered:
 		if event.PID <= 0 || event.ExitCode != 0 {
 			t.Fatalf("queue status did not complete successfully: pid=%d exit=%d", event.PID, event.ExitCode)
 		}
+		// If both are ready, a late completion cannot hide a missed bound.
+		select {
+		case <-watchdog:
+		default:
+			return
+		}
 	case call.result = <-call.done:
 		call.joined = true
 		t.Fatalf("current read did not reach actual queue completion: %v", call.result.err)
-	case <-time.After(10 * time.Second):
-		t.Fatal("current read did not reach queue ownership gate")
+	case <-watchdog:
 	}
+	t.Fatal("current read did not reach queue ownership gate")
 }
 
 func (call *currentReadDeadlineCall) wait(t *testing.T) commandResult {
@@ -256,6 +264,11 @@ func checkCurrentReadDeadline(t *testing.T, attributed bool, mode string) {
 	t.Helper()
 	f, deps, outcome := currentReadDeadlineFixture(t, attributed)
 	queueWait := currentReadQueueWait(mode)
+	// Real process I/O can suspend synctest's clock. Bound the wait for
+	// status completion outside the bubble. After the gate only virtual
+	// timers participate in the positive cases' deadline ordering.
+	watchdog := time.NewTimer(currentReadGateLimit)
+	defer watchdog.Stop()
 	run := func(t *testing.T) {
 		t.Helper()
 		gate := newCurrentReadQueueGate()
@@ -271,7 +284,7 @@ func checkCurrentReadDeadline(t *testing.T, attributed bool, mode string) {
 		arguments := currentReadDeadlineArguments(t, f, attributed)
 		before := taskfiles.Snapshot(t, f.Task.Dir)
 		call := startCurrentReadDeadlineCall(t, ctx, arguments, deps, gate)
-		call.waitForQueue(t, gate)
+		call.waitForQueue(t, gate, watchdog.C)
 		if queueWait != 0 && !time.Now().Equal(started) {
 			t.Fatal("test clock advanced before the real status command completed")
 		}

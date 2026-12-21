@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/boundedio"
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/controlfact"
@@ -15,6 +16,9 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/privatefile"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/prooffixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/stopbinding"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/taskfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
 	"golang.org/x/sys/unix"
 )
@@ -123,5 +127,42 @@ func TestReadCleanupRetainsTheCloseOnceAndSeparatesContent(t *testing.T) {
 	both := recordfault.IOFaults(privatefile.FinishRead(file, read, recordfault.IO))
 	if closeCount(both) != 1 || !errors.Is(both, unix.EIO) {
 		t.Fatalf("independent read and close failures: %v", both)
+	}
+}
+
+func TestBoundedReadRefusalKeepsCloseThroughStopBinding(t *testing.T) {
+	store := storefixture.Open(t, taskdir.InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+	file, err := os.Open(filepath.Join(td.Dir, "brief.md"))
+	testassert.Must(t, err)
+	_, readErr := boundedio.ReadBounded(file, 0)
+	// Force a native close fault after the size verdict, before the task
+	// directory is proven. The stop reader wraps this pair as one cause.
+	testassert.Must(t, file.Close())
+	failed := recordfault.Bounded(privatefile.FinishRead(file, readErr, recordfault.IO))
+	for _, tc := range []struct {
+		name    string
+		refusal error
+	}{
+		{"direct", failed},
+		{"stop", stopbinding.TaskFailure(failed)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probe := prooffixture.FailTaskDirectory(td.Dir)
+			store.SetFaultInjector(probe)
+			t.Cleanup(func() { store.SetFaultInjector(nil) })
+			unproven := td.ProvePreparedRefusal(tc.refusal)
+			if !errors.Is(unproven, prooferr.ErrUncertainDurability) || errors.Is(unproven, controlrecord.ErrControlRecordTooBig) || closeCount(unproven) != 1 {
+				t.Errorf("failed proof must keep the close once and withhold the size verdict: %v", unproven)
+			}
+			probe.Recover()
+			proven := td.ProvePreparedRefusal(tc.refusal)
+			if errors.Is(proven, prooferr.ErrUncertainDurability) || !errors.Is(proven, controlrecord.ErrControlRecordTooBig) || closeCount(proven) != 1 {
+				t.Errorf("proven refusal must retain both causes: %v", proven)
+			}
+			if dirs := probe.Barriers(); len(dirs) != 2 || dirs[0] != td.Dir || dirs[1] != td.Dir {
+				t.Errorf("expected an independent task proof each time, got %v", dirs)
+			}
+		})
 	}
 }
