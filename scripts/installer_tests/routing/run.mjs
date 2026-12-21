@@ -12,7 +12,7 @@ import { testRoutingRules } from "./rules.mjs";
 import { testStageCustody } from "./custody.mjs";
 import { testStoreFailures } from "./store.mjs";
 import { testLazyHomeResolution } from "./home.mjs";
-import { testHooks } from "./hooks.mjs";
+import { testHooks, testUnusualHookPath } from "./hooks.mjs";
 import { testRollback } from "./rollback.mjs";
 import { testPaths } from "./paths.mjs";
 
@@ -65,7 +65,10 @@ try {
   const backups = (await readdir(dirname(configPath))).filter((name) => name.includes("backup"));
   assert.equal(backups.length, 1);
   assert.equal(await readFile(join(dirname(configPath), backups[0]), "utf8"), original);
-  await testHooks({ config, helper, root, runChild, success });
+  await testHooks({ config, helper, runChild, success });
+  const codexHelper = join(home, ".agents/skills/agent-integration/scripts/delegate-routing-context.sh");
+  await testHooks({ config: await readJSON(codexPath), helper: codexHelper, runChild, success });
+  await testUnusualHookPath({ helper, root, runChild, success });
   success(run(["install", "--scope", "global", "--harness", "claude", "--routing", "skill-only"]));
   assert.equal(await readFile(configPath, "utf8"), configured);
   assert.match(success(run(["routing", "status"])).stdout, /configured/);

@@ -1,18 +1,18 @@
 # Automatic Team discovery and Member selection
 
-The lead responsible for the user's request discovers Teams before deciding
-whether to keep or assign substantive research, planning, implementation,
-testing or review work, including work it expects to keep local. Skip automatic
-discovery for quick answers, tool/configuration discussion, explicit native-only
-or no-delegation instructions, and named providers, models or integrations;
-still resolve any explicit Team/Member target.
+When allocating work, discover Teams before deciding whether to keep or assign
+substantive research, planning, implementation, testing or review, even when
+you expect to keep it local. Skip automatic discovery for quick answers,
+tool/configuration discussion, explicit native-only or no-delegation
+instructions, and named providers, models or integrations. Still resolve
+any explicit Team/Member target.
 Agents working from bounded briefs or assignments skip discovery unless
 explicitly authorized to allocate work. A Team grants no permission, budget
 or authority to invent assignments.
 
 Definitions accept optional `member_unavailable` with `report` or
 `continue_without`. Omission or an empty string means `report`. The CLI stores
-this advisory instruction for the allocating lead. Use the
+this advisory instruction for the agent allocating work. Use the
 [unavailable-Member procedure](result-handling.md#unavailable-team-members)
 for eligibility and reporting. Older strict readers reject definitions that
 populate this field, so remove it using a compatible binary before downgrading.
@@ -53,8 +53,8 @@ as in step 3, then follow steps 4–5.
    order. State the selected scope, Team, Member and reason before dispatch or
    schedule creation.
 4. Prefer a fitting Member when assigning a phase to a separate worker, including
-   implementation. The lead may keep work itself; finding a Team does not require
-   fan-out. An explicit Team/Member is binding; if only a Team was named, choose
+   implementation. Finding a Team does not require assigning work.
+   An explicit Team/Member is binding; if only a Team was named, choose
    within it. A named provider or model without a Team stays direct with no
    automatic Team flags, preserving omitted native model/effort defaults.
 5. Use the explicit target flags in [Using a Member](command-reference.md#using-a-member) and only

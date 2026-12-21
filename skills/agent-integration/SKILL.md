@@ -1,38 +1,34 @@
 ---
 name: agent-integration
-description: As lead, load before deciding whether to keep or assign substantive research, planning, implementation, testing or review. Discover Delegate Teams passively where applicable. Load before choosing tools or provider skills for work assigned to another agent, model or separate harness session, including named CLIs, consultations, comparisons and debates. Use Delegate unless another integration was explicitly chosen. Load before managing Delegate Teams or schedules, selecting Members, interpreting Delegate receipts or observing, collecting, replaying or continuing Delegate tasks. Do not classify an admission, even provisionally, before reading this skill and its task creation rules. Recheck at phase changes and after compaction. Ordinary same-harness subagents and tool questions stay local. For Delegate installation upgrades and recovery, use delegate-upgrade first or this skill's fallback if installed alone.
+description: ALWAYS invoke this skill before interpreting a Delegate receipt, handling a Delegate task, managing Delegate Teams or schedules, or selecting a Member. Invoke it before deciding whether to keep or assign substantive research, planning, implementation, testing or review. Discover Teams passively when applicable. For external work with another agent, model or separate CLI session, invoke it before choosing tools or provider skills, even for named CLIs, consultations, comparisons and debates. Use Delegate unless another integration was explicitly chosen. Ordinary same-harness subagents and tool questions stay local. For Delegate installation upgrades or recovery, use delegate-upgrade first or the bundled fallback if installed alone.
 ---
 
 # Delegation Layer
 
 ## When to use
 
-Before each action below, including a mid-task switch or a return after
-compaction, check which guidance still applies. Reuse the complete visible
-skill. If missing or cut, use the native Skill loader when available,
-otherwise read the whole installed file in one read. If the skill catalog
-is missing, use the known installed path. Before a step, read its linked
-procedure or indicated section in full unless already visible. A path,
-summary or earlier read is insufficient.
-If required guidance is unavailable, report what is missing and pause only
-the dependent work. This does not require a configured Team.
+Load this skill before handling a Delegate task or interpreting a receipt,
+including tasks assigned to you. Loading it grants no additional authority.
+For existing tasks, keep the recorded root and selection without Team discovery.
+Before assessing admission, even provisionally, read and apply
+[task creation](references/result-handling.md#task-creation).
+Never poll an unknown or uncreated task. Before a follow-up, read
+[continuation](references/continuation.md).
 
-For an existing Delegate task or receipt, load this skill before interpreting
-the evidence or choosing a next action. Keep the recorded root and selection
-without Team discovery. Do not classify admission, even provisionally,
-until you read and apply [task creation](references/result-handling.md#task-creation).
-Apply those rules before observation or retry and [continuation](references/continuation.md)
-before a follow-up. Never poll an unknown or uncreated task. Preserve stops,
-budget each new turn and [report](#completion-report) the verified result or
-blocker. A pending response is not completion.
+At each task or phase change and after compaction, reuse complete visible
+guidance. If the skill is missing or cut, use the native Skill loader or,
+if unavailable, read the whole installed file in one read. Use the known
+installed path if the catalog is missing. Before each step, read its linked
+procedure or indicated section in full unless already visible. Report missing
+guidance and pause only the dependent work.
 
-The lead responsible for the user's request loads this skill and discovers
-Teams before deciding whether to keep or assign substantive research, planning,
-implementation, testing or review work, including work it expects to do itself,
-even when no Team, worker or provider is named. Follow the passive procedure
-below. For external work, including collaboration you choose, load this skill
-before choosing tools or invoking a provider-specific skill or plugin. Use
-Delegate even if earlier advice suggested launching the provider directly.
+Load this skill before deciding whether to keep or assign substantive research,
+planning, implementation, testing or review. Discover Teams passively when
+applicable, even if you expect to work locally or no Team or provider is named.
+
+For external work, including collaboration you choose, load this skill
+before choosing tools or invoking a provider-specific skill or plugin.
+Use Delegate even if earlier advice suggested a direct launch.
 A named CLI identifies the destination; discover its provider ID through
 Delegate. “CCR” or “Claude Code Router” means `ccr:print`; read
 [CCR guidance](references/ccr.md).
@@ -102,13 +98,10 @@ not install or repair the CLI. A trusted plugin startup hook normally handles bo
 
 ### 2. Discover Teams before deciding how to handle substantive work
 
-The responsible lead follows [automatic Team discovery and Member selection](references/team-selection.md)
-before deciding whether to keep or assign each substantive phase, even when it
-expects to keep all work local. Read afresh for each new substantive work
-decision or batch where discovery applies. Keep the exceptions in
-[When to use](#when-to-use). Do not require the user to mention Teams. Discovery alone
-starts no work. Prefer a suitable Member for work being assigned to a separate
-worker; keep work the lead retains local.
+When allocating work, follow [automatic Team discovery and Member selection](references/team-selection.md).
+Read it afresh before each applicable decision or batch, respecting the
+[exceptions](#when-to-use). Discovery starts no work. Prefer a suitable
+Member for separate assignments. Keep work local when that fits.
 An explicit native-only request or another integration choice wins.
 
 Preserve explicit Team/Member targets. A named provider or model without a Team
@@ -189,7 +182,7 @@ Never dispatch again to recover output or discover the prior exit code.
 Keep concurrent requests independently associated; see
 [parallel reviews and debates](references/collaboration.md).
 
-**Before classifying admission, observing or retrying, read and apply
+**Before any observation or retry, read and apply
 [task creation](references/result-handling.md#task-creation).**
 A task ID alone is not creation. That reference owns admission decisions,
 including the same-root supervisor migration exception, workspace waits,
