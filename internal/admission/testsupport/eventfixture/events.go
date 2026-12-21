@@ -54,6 +54,7 @@ base=${2%/*}
 case "${3-}" in
   --version) printf '%s\n' 'pueue 4.0.4' ;;
   status)
+    if [ -f "$base/terminal-event-status.json.exit" ]; then exit 23; fi
     if [ "${FAKE_BLOCK_CLEANUP_STATUS:-}" != "" ] && [ -f "$FAKE_BLOCK_CLEANUP_STATUS" ]; then
       : > "$base/terminal-event-status-blocked"
       while [ ! -f "${FAKE_RELEASE_CLEANUP_STATUS:?}" ]; do sleep 0.01; done

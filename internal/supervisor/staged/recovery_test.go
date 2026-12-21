@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission/inspectionpoll"
 	"github.com/hishamkaram/delegation-layer/internal/admission/inspectionqueue"
 	"github.com/hishamkaram/delegation-layer/internal/admission/terminal"
 	"github.com/hishamkaram/delegation-layer/internal/admission/testsupport/pollfixture"
@@ -25,11 +27,20 @@ import (
 )
 
 func TestAuxiliaryRecoveryRequiresCleanQueueRace(t *testing.T) {
-	t.Run("already queued", func(t *testing.T) { recoverReceiptedRow(t, false) })
-	t.Run("status fault then retry", func(t *testing.T) { recoverReceiptedRow(t, true) })
+	t.Run("already queued", func(t *testing.T) { recoverReceiptedRow(t, cleanRace) })
+	t.Run("status fault then retry", func(t *testing.T) { recoverReceiptedRow(t, malformedRevalidation) })
+	t.Run("transient readback then retry", func(t *testing.T) { recoverReceiptedRow(t, transientReadback) })
 }
 
-func recoverReceiptedRow(t *testing.T, failStatus bool) {
+type statusFault uint8
+
+const (
+	cleanRace statusFault = iota
+	malformedRevalidation
+	transientReadback
+)
+
+func recoverReceiptedRow(t *testing.T, fault statusFault) {
 	t.Helper()
 	store, err := taskdir.InitStore(socketfixture.TempRoot(t))
 	if err != nil {
@@ -41,10 +52,11 @@ func recoverReceiptedRow(t *testing.T, failStatus bool) {
 		}
 	})
 
-	race := queueRace{path: filepath.Join(store.Root, ".supervisor", "terminal-event-status.json"), failStatus: failStatus}
+	race := queueRace{path: filepath.Join(store.Root, ".supervisor", "terminal-event-status.json"), fault: fault}
 	client, _, _ := supervisorfixture.NewTerminalEventInspectionSupervisorWithObserver(t, store, terminal.TerminalEvidence{}, nil, race.observer(t))
 	operation := pollfixture.NewInspectionPollTestOperation(t, store, client)
-	ctx, cancel := context.WithDeadline(t.Context(), operation.Deadline())
+	deadline := operation.Deadline()
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
 	defer cancel()
 	race.prepare(t, ctx, operation)
 	commits := 0
@@ -58,25 +70,61 @@ func recoverReceiptedRow(t *testing.T, failStatus bool) {
 	reconcile := func() (queueobservation.InspectionObservation, error) {
 		return inspectionqueue.Reconcile(ctx, operation, client, operation.Request().SupervisorIdentity(), commit, func(err error) { t.Error(err) })
 	}
-	if failStatus {
+	wantStatuses := int32(3)
+	switch fault {
+	case cleanRace:
+		// The third status is the lease-protected readback.
+	case malformedRevalidation:
 		_, failure := reconcile()
 		race.requireRefusal(t, commits, failure)
+	case transientReadback:
+		// The third status failed. Only the poller's next call may accept.
+		failed, failure := reconcile()
+		race.requireRetry(t, failed, commits, failure)
+		if err = os.Remove(race.path + ".exit"); err != nil {
+			t.Fatal(err)
+		}
+		wantStatuses = 4
 	}
-	// On a clean race the third status is the lease-protected readback.
-	// After a fault only a new caller may make that observation.
 	current, err := reconcile()
+	race.requireAcceptance(t, current, err, commits, wantStatuses)
+	if !operation.Deadline().Equal(deadline) {
+		t.Fatalf("admission deadline changed from %v to %v", deadline, operation.Deadline())
+	}
+}
+
+func (r *queueRace) requireAcceptance(t *testing.T, current queueobservation.InspectionObservation, err error, commits int, wantStatuses int32) {
+	t.Helper()
 	if err != nil || !current.Matched || current.Job.ID != 7 || current.Job.State != protocol.StateQueued ||
-		race.completed.Load() != 3 || commits != 1 || race.mutations.Load() != 0 {
-		t.Fatalf("queued recovery=%+v err=%v statuses=%d commits=%d mutations=%d", current, err, race.completed.Load(), commits, race.mutations.Load())
+		r.completed.Load() != wantStatuses || commits != 1 || r.mutations.Load() != 0 {
+		t.Fatalf("queued recovery=%+v err=%v statuses=%d commits=%d mutations=%d", current, err, r.completed.Load(), commits, r.mutations.Load())
 	}
 }
 
 type queueRace struct {
 	path                 string
-	failStatus           bool
+	fault                statusFault
 	queued               []byte
 	armed                atomic.Bool
+	readbackPID          atomic.Int64
 	completed, mutations atomic.Int32
+}
+
+func (r *queueRace) requireRetry(t *testing.T, failed queueobservation.InspectionObservation, commits int, failure error) {
+	t.Helper()
+	if r.completed.Load() != 3 || commits != 0 || r.mutations.Load() != 0 || failed.Matched || failed.Pending != nil {
+		t.Fatalf("failed readback=%+v statuses=%d commits=%d mutations=%d err=%v", failed, r.completed.Load(), commits, r.mutations.Load(), failure)
+	}
+	causeassert.Require(t, "failed readback", failure, protocol.ErrUnknown, commandstatus.ErrStatusOperational, commandstatus.ErrStatusTransient)
+	var exit *exec.ExitError
+	if !errors.As(failure, &exit) || !exit.Exited() || exit.ExitCode() != 23 || int64(exit.Pid()) != r.readbackPID.Load() {
+		t.Fatalf("missing original completed status exit: %v", failure)
+	}
+	retry, classified := inspectionpoll.Classify(failed, failure)
+	if !retry {
+		t.Fatalf("clean transient readback stopped polling: %v", classified)
+	}
+	causeassert.Require(t, "poll retry", inspectionpoll.RetryCause(classified), exit, protocol.ErrUnknown, commandstatus.ErrStatusTransient)
 }
 
 func (r *queueRace) requireRefusal(t *testing.T, commits int, failure error) {
@@ -130,15 +178,23 @@ func (r *queueRace) observer(t *testing.T) func(protocol.CommandEvent) {
 			return
 		}
 		n := r.completed.Add(1)
-		if n > 2 {
-			return
+		if n == 3 {
+			r.readbackPID.Store(int64(event.PID))
 		}
-		next := r.queued
-		if n == 1 && r.failStatus {
-			next = []byte("{")
-		}
-		if writeErr := os.WriteFile(r.path, next, 0o600); writeErr != nil {
-			t.Error(writeErr)
+		if n <= 2 {
+			if err := r.advance(n); err != nil {
+				t.Error(err)
+			}
 		}
 	}
+}
+
+func (r *queueRace) advance(completed int32) error {
+	if completed == 2 && r.fault == transientReadback {
+		return os.WriteFile(r.path+".exit", nil, 0o600)
+	}
+	if completed == 1 && r.fault == malformedRevalidation {
+		return os.WriteFile(r.path, []byte("{"), 0o600)
+	}
+	return os.WriteFile(r.path, r.queued, 0o600)
 }

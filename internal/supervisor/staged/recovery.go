@@ -63,6 +63,12 @@ func recoverStagedAuxiliaryObservation(ctx context.Context, supervisor *pueue.Cl
 	// supervisor lease and run the original acceptance callback there so a
 	// Running or Ended race cannot lose its application-side evidence.
 	current, currentErr := supervisor.ReconcileInspectionWithLease(ctx, observation.Identity, commit)
+	// CanReobserve proved the earlier error was only a stale queue marker.
+	// Preserve the fresh failure intact. Adding a second unknown would make
+	// a single transient status look like two failed observations to polling.
+	if errors.Is(currentErr, queueprotocol.ErrUnknown) {
+		return current, currentErr
+	}
 	if currentErr != nil || !current.Matched || current.Job.ID != observation.Job.ID {
 		return current, errors.Join(recoverErr, currentErr)
 	}
