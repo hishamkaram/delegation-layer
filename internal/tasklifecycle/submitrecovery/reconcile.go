@@ -12,14 +12,11 @@ import (
 	supervisorprivateadmission "github.com/hishamkaram/delegation-layer/internal/supervisor/privateadmission"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
-	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	tasksubmit "github.com/hishamkaram/delegation-layer/internal/task/submitrecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/queueidentity"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/queueview"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/projected"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/receiptmatch"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/queueadmission"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/staged"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/submissionresult"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/superroute"
@@ -55,29 +52,9 @@ func ReconcileSubmittedContext(ctx context.Context, root string, td *taskdir.Tas
 		observation, recoverErr = staged.RecoverStagedSubmission(ctx, root, td, client, observation)
 		reconcileErr = errors.Join(reconcileErr, recoverErr)
 	}
-	// The receipt is proven before anything is projected, so its failed
-	// proof, like the recovery's, leaves no row or liveness behind.
-	var durableReceiptErr error
-	if observation.Matched && !errors.Is(reconcileErr, prooferr.ErrUncertainDurability) {
-		durableReceiptErr = receiptmatch.RequireDurableSupervisorReceipt(td, observation)
-		reconcileErr = errors.Join(reconcileErr, durableReceiptErr)
-	}
-	if errors.Is(reconcileErr, prooferr.ErrUncertainDurability) {
-		return submissionresult.Uncertain(observation, reconcileErr)
-	}
-	response := &result.Observation
-	response.Supervisor = queueview.DescribeSupervisor(observation)
-	response.LivenessObserved, response.AdmissionObserved = true, true
-	response.Liveness = queueview.LivenessFromQueue(observation.State)
-	response.Pending = projected.ObservedPending(observation)
-	if observation.Matched && durableReceiptErr == nil {
-		response.Admission = task.AdmissionAdmitted
-	} else {
-		response.Admission = task.AdmissionUnknown
-	}
+	_, reconcileErr = queueadmission.Reconcile(td, &result.Observation, observation, reconcileErr)
 	if reconcileErr != nil {
 		result.Stage, result.Failure = submissionresult.SubmissionObservation, reconcileErr
-		return result
 	}
 	return result
 }

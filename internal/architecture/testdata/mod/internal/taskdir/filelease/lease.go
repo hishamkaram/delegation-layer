@@ -2,6 +2,9 @@ package filelease
 
 type LockFile struct{}
 
-func OpenRooted() *LockFile         { return &LockFile{} }
-func OpenExistingRooted() *LockFile { return &LockFile{} }
-func OpenExclusiveProbe() *LockFile { return &LockFile{} }
+type Opening struct{ lock *LockFile }
+
+func (*Opening) Discard() error    { return nil }
+func OpenRooted() *Opening         { return &Opening{} }
+func OpenExistingRooted() *Opening { return &Opening{} }
+func OpenExclusiveProbe() *Opening { return &Opening{} }

@@ -244,7 +244,7 @@ class ProcessOwnershipTests(unittest.TestCase):
 
     def record_capture_pins(self, pins):
         """Patch capture creation to collect each new token's two pinned descriptors."""
-        original = DirectoryOwner.create
+        original = DirectoryOwner.create_child
 
         def record_pins(owner, *args, **kwargs):
             token = original(owner, *args, **kwargs)
@@ -252,7 +252,7 @@ class ProcessOwnershipTests(unittest.TestCase):
             self.addCleanup(consume_if_live, token)
             pins.extend((token.parent_fd, token.directory_fd))
             return token
-        return patch.object(processes.DirectoryOwner, "create", autospec=True,
+        return patch.object(processes.DirectoryOwner, "create_child", autospec=True,
                             side_effect=record_pins)
 
     def start_unstarted(self, name, fault):

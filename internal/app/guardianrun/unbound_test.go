@@ -19,6 +19,7 @@ import (
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	lifetimeclosure "github.com/hishamkaram/delegation-layer/internal/task/lifetime/closure"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
 
 	"github.com/hishamkaram/delegation-layer/internal/guardian/testsupport"
@@ -40,6 +41,11 @@ func TestLifetimeGuardianClosesCooperativeScopeWhenWorkerIdentityIsUnobservable(
 	td, request := lifecyclefixture.NewAppTaskInStore(t, store, testsupport.TaskID, false, nil)
 	t.Cleanup(func() { lifecyclefixture.CloseAppTestTask(t, store, td) })
 
+	// The worker exits on its own. The fixture's kill port only releases its
+	// fake worker, so inject the diagnostic at the real child's sole Wait.
+	worker := exec.Command("true")
+	worker.Dir = t.TempDir()
+	waitErr := errors.New("worker exited after its control connection closed")
 	fixture := testsupport.NewRecordFixture(
 		t,
 		request.RootID,
@@ -51,24 +57,32 @@ func TestLifetimeGuardianClosesCooperativeScopeWhenWorkerIdentityIsUnobservable(
 			return td.AcquireLifetimeOwner(ctx)
 		},
 		func(options *guardiansetup.Options) {
+			options.Worker = worker
+			options.StartWorker = nil
+			options.AwaitWorkerPIDVacant = nil
+			options.WaitWorker = func(cmd *exec.Cmd) error {
+				return errors.Join(cmd.Wait(), waitErr)
+			}
 			options.ObserveWorker = func(*exec.Cmd) (processidentity.ProcessRef, error) {
 				return processidentity.ProcessRef{}, errUnboundWorkerObservation
 			}
 		},
 	)
-	fixture.SetWorkerWaitError(errors.New("worker exited after its control connection closed"))
 	fixture.ReleaseWorker()
 
-	if runErr := fixture.WaitRun(t); !errors.Is(runErr, errUnboundWorkerObservation) {
-		t.Fatalf("guardian result = %v, want the observation failure", runErr)
+	if runErr := fixture.WaitRun(t); !errors.Is(runErr, errUnboundWorkerObservation) || !errors.Is(runErr, waitErr) {
+		t.Fatalf("guardian result = %v, want observation and Wait failures", runErr)
 	}
-	requireUnboundWorkerClosure(t, td)
+	if worker.ProcessState == nil || !worker.ProcessState.Success() {
+		t.Fatalf("worker was not successfully reaped: %v", worker.ProcessState)
+	}
+	requireUnboundWorkerClosure(t, td, worker.ProcessState.Pid())
 }
 
 // requireUnboundWorkerClosure checks the durable closure a live guardian leaves
 // for a cooperative worker whose identity was never recorded, and that the
 // guardian released its lifetime owner.
-func requireUnboundWorkerClosure(t *testing.T, td *taskdir.TaskDir) {
+func requireUnboundWorkerClosure(t *testing.T, td *taskdir.TaskDir, pid int) {
 	t.Helper()
 	registration, err := td.ReadLifetimeRegistration()
 	if err != nil {
@@ -84,7 +98,8 @@ func requireUnboundWorkerClosure(t *testing.T, td *taskdir.TaskDir) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wait.WorkerSHA256 != "" || wait.ChildPID != 303 || wait.Result != lifetimerecord.LifetimeWorkerWaitError {
+	if wait.WorkerSHA256 != "" || wait.ChildPID != pid || wait.Result != lifetimerecord.LifetimeWorkerWaitError ||
+		wait.ExitCode == nil || *wait.ExitCode != 0 {
 		t.Fatalf("worker Wait = %+v, want the unbound started child Wait", wait)
 	}
 	termination, err := td.ReadLifetimeTermination()
@@ -108,7 +123,7 @@ func requireUnboundWorkerOwnerReleased(t *testing.T, td *taskdir.TaskDir) {
 	if proof.Kind() != lifetimeclosure.LifetimeClosureRegisteredNative {
 		t.Fatalf("closure kind = %q, want registered native", proof.Kind())
 	}
-	owner, err := td.TryAcquireLifetimeOwnerContext(t.Context())
+	owner, err := ownerlease.Acquire(t.Context(), t, td.TryAcquireLifetimeOwnerContext)
 	if err != nil {
 		t.Fatalf("lifetime owner was not released: %v", err)
 	}

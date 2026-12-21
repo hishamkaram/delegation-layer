@@ -47,6 +47,11 @@ class DirectoryPinOwner(DirectoryOwner):
         track_directory_pins(self._test_case, (entry,))
         return entry
 
+    def create_child(self, label: str, directory: Path, parent: OwnedDirectory) -> OwnedDirectory:
+        entry = super().create_child(label, directory, parent)
+        track_directory_pins(self._test_case, (entry,))
+        return entry
+
     def adopt_created(self, label, directory, parent) -> OwnedDirectory:
         entry = super().adopt_created(label, directory, parent)
         track_directory_pins(self._test_case, (entry,))

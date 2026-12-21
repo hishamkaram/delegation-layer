@@ -53,14 +53,8 @@ func handle(module, from string, value types.Type) string {
 	}
 	name := t.Obj().Name()
 	switch strings.TrimPrefix(t.Obj().Pkg().Path(), module+"/") {
-	case "internal/taskdir":
-		switch name {
-		case "Store", "TaskDir", "ControlDir", "ControlTransaction", "ReadOnlyStore", "AdmissionLease", "RunnerLease", "SubmissionPermit", "StartPermit", "SubmissionReservation", "Durable",
-			"PathProjectCustody", "RemoteByteLease", "ConnectorContextLease", "ConnectorControlGuard":
-			return "storage capability " + name
-		}
-	case "internal/taskdir/filelease":
-		if name == "LockFile" || name == "Rooted" {
+	case "internal/taskdir", "internal/taskdir/filelease":
+		if retainsStorage(module, t, make(map[types.Type]bool)) {
 			return "storage capability " + name
 		}
 	case "internal/task/supervisorref":
@@ -77,4 +71,50 @@ func handle(module, from string, value types.Type) string {
 		}
 	}
 	return ""
+}
+
+// Follow the store's own fields, including private construction state and
+// retained cleanup handles. A value snapshot such as RootPin has no such edge.
+func retainsStorage(module string, value types.Type, seen map[types.Type]bool) bool {
+	value = types.Unalias(value)
+	if seen[value] {
+		return false
+	}
+	seen[value] = true
+	switch v := value.(type) {
+	case *types.Named:
+		return namedStorage(module, v, seen)
+	case *types.Struct:
+		for field := range v.Fields() {
+			if retainsStorage(module, field.Type(), seen) {
+				return true
+			}
+		}
+	case *types.Map:
+		return retainsStorage(module, v.Key(), seen) || retainsStorage(module, v.Elem(), seen)
+	case interface{ Elem() types.Type }:
+		return retainsStorage(module, v.Elem(), seen)
+	}
+	return false
+}
+
+func namedStorage(module string, v *types.Named, seen map[types.Type]bool) bool {
+	if v.Obj().Pkg() == nil {
+		return false
+	}
+	switch strings.TrimPrefix(v.Obj().Pkg().Path(), module+"/") {
+	case "internal/taskdir":
+		switch v.Obj().Name() {
+		case "Store", "TaskDir", "ControlDir", "ControlTransaction", "ReadOnlyStore", "AdmissionLease", "RunnerLease", "SubmissionPermit", "StartPermit", "SubmissionReservation", "Durable",
+			"PathProjectCustody", "RemoteByteLease", "ConnectorContextLease", "ConnectorControlGuard":
+			return true
+		}
+	case "internal/taskdir/filelease":
+		if v.Obj().Name() == "LockFile" || v.Obj().Name() == "Rooted" {
+			return true
+		}
+	default:
+		return false
+	}
+	return retainsStorage(module, v.Underlying(), seen)
 }

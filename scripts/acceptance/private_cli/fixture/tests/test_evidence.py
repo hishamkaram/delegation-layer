@@ -78,6 +78,10 @@ class FixtureEvidenceTests(unittest.TestCase):
                          hashlib.sha256(b"fixture configuration\n").hexdigest())
         self.assertTrue(all("sha256" in value for value in observed["source_fingerprints"].values()))
         self.assertIn("acceptance/directories/operations.py", observed["source_fingerprints"])
+        ancestry = "acceptance/directories/ancestry.py"
+        self.assertIn(ancestry, observed["source_fingerprints"])
+        expected = hashlib.sha256((fingerprints.REPOSITORY / "scripts" / ancestry).read_bytes()).hexdigest()
+        self.assertEqual(observed["source_fingerprints"][ancestry]["sha256"], expected)
         self.assertIn("acceptance/private_cli/handoff/workflow.py", observed["source_fingerprints"])
 
     def test_workspace_receipt_observes_selected_tools_and_python_without_contents(self):

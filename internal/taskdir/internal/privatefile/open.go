@@ -1,6 +1,7 @@
 package privatefile
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 // A successful close must preserve a lone native absence for artifact readers.
 func Descend(current *os.File, rel, path string) (*os.File, error) {
 	if err := Validate(current, true); err != nil {
-		return nil, prooferr.JoinOutcome(err, current.Close())
+		return nil, withClose(err, current.Close())
 	}
 	if rel == "." {
 		return current, nil
@@ -44,11 +45,11 @@ func openDirectoryAt(parent *os.File, name, path string, releaseParent bool) (*o
 		closeErr = parent.Close()
 	}
 	if err != nil {
-		return nil, prooferr.JoinOutcome(err, closeErr)
+		return nil, withClose(err, closeErr)
 	}
 	directory := os.NewFile(uintptr(fd), path)
 	if err = Validate(directory, true); err != nil || closeErr != nil {
-		return nil, prooferr.JoinOutcome(err, closeErr, directory.Close())
+		return nil, withClose(err, closeErr, directory.Close())
 	}
 	return directory, nil
 }
@@ -68,15 +69,52 @@ func OpenLeafAt(dir *os.File, name, path string, flags int) (*os.File, error) {
 // leaf transfers only if the open, validation and parent close all succeeded.
 func FinishOpen(parent, leaf *os.File, err error) (*os.File, error) {
 	if err != nil {
+		var leafErr error
 		if leaf != nil {
-			err = prooferr.JoinOutcome(err, leaf.Close())
+			leafErr = leaf.Close()
 		}
-		return nil, prooferr.JoinOutcome(err, parent.Close())
+		return nil, withClose(err, leafErr, parent.Close())
 	}
 	if closeErr := parent.Close(); closeErr != nil {
 		return nil, prooferr.JoinOutcome(closeErr, leaf.Close())
 	}
 	return leaf, nil
+}
+
+// FinishRead releases a record descriptor and labels only the close failure.
+func FinishRead(file *os.File, readErr error, classify func(error) error) error {
+	if closeErr := file.Close(); closeErr != nil {
+		return withClose(readErr, classify(closeErr))
+	}
+	return readErr
+}
+
+// A refused read and a failure releasing its descriptors have different
+// authority. Only this owner can identify which causes came from Close.
+type readFailureError struct {
+	finding error
+	cleanup error
+}
+
+func (e *readFailureError) Error() string   { return e.finding.Error() + "\n" + e.cleanup.Error() }
+func (e *readFailureError) Unwrap() []error { return []error{e.finding, e.cleanup} }
+
+func withClose(finding error, closes ...error) error {
+	cleanup := prooferr.JoinOutcome(closes...)
+	if finding == nil || cleanup == nil {
+		return prooferr.JoinOutcome(finding, cleanup)
+	}
+	return prooferr.JoinOutcome(&readFailureError{finding: finding, cleanup: cleanup})
+}
+
+// MarkCleanup applies a caller's fault policy to the actual descriptor
+// failures only. An arbitrary join is never evidence of a failed close.
+func MarkCleanup(err error, mark func(error) error) (error, bool) {
+	var failure *readFailureError
+	if !errors.As(err, &failure) || !prooferr.ExactCause(err, failure) {
+		return err, false
+	}
+	return withClose(failure.finding, mark(failure.cleanup)), true
 }
 
 // Relative refuses to walk a path outside the pinned root.

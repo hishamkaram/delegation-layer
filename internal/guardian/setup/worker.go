@@ -5,6 +5,7 @@ import (
 	"os/exec"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/pidvacancy"
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 )
@@ -32,6 +33,9 @@ func withWorkerProcessDefaults(options Options) Options {
 	}
 	if options.AwaitWorkerAbsent == nil {
 		options.AwaitWorkerAbsent = processwatch.WaitProcessAbsent
+	}
+	if options.AwaitWorkerPIDVacant == nil {
+		options.AwaitWorkerPIDVacant = pidvacancy.Wait
 	}
 	if options.AbortWorker == nil || options.KillUnwaitedWorker == nil {
 		bindWorker(&options)

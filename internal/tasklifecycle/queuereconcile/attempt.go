@@ -54,15 +54,11 @@ func Attempt(ctx context.Context, root string, td *taskdir.TaskDir, req *taskspe
 		observation, recoverErr = observeStashedRecovery(ctx, root, td, statusClient, observation, response)
 		reconcileErr = errors.Join(reconcileErr, recoverErr)
 	}
+	if errors.Is(reconcileErr, prooferr.ErrUncertainDurability) {
+		return response.WithholdQueue(observation), reconcileErr
+	}
 	response.AdmissionObserved = true
 	response.Pending = projected.ObservedPending(observation)
-	if errors.Is(reconcileErr, prooferr.ErrUncertainDurability) {
-		// A failed proof, such as a stashed recovery's, establishes no row,
-		// identity, liveness or admission beside it, whatever receipt is
-		// visible; only pending ownership stays.
-		response.Admission = task.AdmissionUnknown
-		return queueobservation.Observation{Pending: observation.Pending}, reconcileErr
-	}
 	response.Supervisor = queueview.DescribeSupervisor(observation)
 	if observation.Matched {
 		receiptErr := receiptmatch.ObserveSupervisorReceipt(td, observation)

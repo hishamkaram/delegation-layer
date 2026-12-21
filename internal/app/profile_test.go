@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/fixtureturn"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/runnerqueue"
 
@@ -173,25 +174,21 @@ func newRunnerRefreshFixture(t *testing.T) *runnerRefreshFixture {
 func newRunnerRefreshFixtureWith(t *testing.T, options runnerRefreshOptions) *runnerRefreshFixture {
 	t.Helper()
 	fixture := &runnerRefreshFixture{}
-	rawBase, err := os.MkdirTemp("", "dl-runner-")
+	directory, err := socketfixture.Acquire("dl-runner-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture.base = rawBase
+	base := directory.Path()
+	fixture.base = base
 	t.Cleanup(func() {
 		fixture.close(t)
-		if !fixture.retain {
-			if cleanupErr := os.RemoveAll(fixture.base); cleanupErr != nil {
-				t.Error(cleanupErr)
-			}
-		} else {
+		if fixture.retain {
 			t.Errorf("retained runner fixture %s after incomplete cleanup", fixture.base)
 		}
+		if cleanupErr := directory.Finish(!fixture.retain); cleanupErr != nil {
+			t.Error(cleanupErr)
+		}
 	})
-	base, err := filepath.EvalSymlinks(rawBase)
-	if err != nil {
-		t.Fatal(err)
-	}
 	supervisorExecutable := filepath.Join(base, "pueue")
 	configPath := filepath.Join(base, "pueue.json")
 	statusPath := filepath.Join(base, "status.json")

@@ -3,12 +3,15 @@ package supervisormigration
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorview"
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/recoveryfault"
 )
 
 func TestManualMigrationReportUsesCanonicalPublicProjection(t *testing.T) {
@@ -103,5 +106,37 @@ func requireCanonicalProjection(t *testing.T, canonical, projected controlrespon
 	}
 	if string(got) != string(want) || projectedCode != canonicalCode {
 		t.Fatalf("routed report changed public policy: got=%s want=%s code=%d want=%d", got, want, projectedCode, canonicalCode)
+	}
+}
+
+func TestSupervisorMigrationRefusalGuidesSameRootStatusOnlyForPendingTransition(t *testing.T) {
+	const inspect = "delegate supervisor status --json"
+	const sensitive = "/private/user/config"
+	cause := errors.Join(queueprotocol.ErrBinding, errors.New(sensitive))
+	for _, test := range []struct {
+		reason       string
+		wantGuidance bool
+	}{
+		{reason: "transition_pending", wantGuidance: true},
+		{reason: "state_unreadable"},
+	} {
+		t.Run(test.reason, func(t *testing.T) {
+			failure := &recoveryfault.PrivateRecoveryError{ReasonCode: test.reason, Err: cause}
+			response, code, err := Failure(supervisorview.New("migrate"), failure)
+			control := response.SupervisorControl
+			if code != 1 || control.ReasonCode != test.reason || control.NextAction != "stop_and_report" || control.Upgrade != nil {
+				t.Fatalf("migration refusal changed action or invented an operation: code=%d control=%+v", code, control)
+			}
+			if !errors.Is(err, failure) || strings.Contains(err.Error(), sensitive) {
+				t.Fatalf("migration refusal lost its cause or revealed a private path: %v", err)
+			}
+			message := err.Error()
+			if strings.Contains(message, inspect) != test.wantGuidance ||
+				strings.Contains(message, "same root arguments") != test.wantGuidance ||
+				strings.Contains(message, "If it reports an installation upgrade") != test.wantGuidance ||
+				strings.Contains(message, "keep its operation ID") != test.wantGuidance {
+				t.Fatalf("migration refusal guidance = %q, want pending inspection guidance = %t", message, test.wantGuidance)
+			}
+		})
 	}
 }

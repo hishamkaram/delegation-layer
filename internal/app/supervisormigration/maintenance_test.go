@@ -9,11 +9,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/migrationqueue"
 	"github.com/hishamkaram/delegation-layer/internal/app/responsejson"
+	maintenanceguidance "github.com/hishamkaram/delegation-layer/internal/app/supervisormaintenance/guidance"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/supervisorroot"
 	infrapreparation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/preparation"
 	maintenancecore "github.com/hishamkaram/delegation-layer/internal/supervisor/maintenance"
+	inspectionfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
+	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport/budgetfixture"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisormigration"
 
@@ -185,5 +191,61 @@ func assertMaintenancePublicCauses(t *testing.T, err error, diagnostic *maintena
 	var retained *maintenancecore.MaintenanceError
 	if !errors.As(err, &retained) || retained != diagnostic {
 		t.Fatal("public error lost the exact typed maintenance assessment")
+	}
+}
+
+func TestSupervisorClosureBlockerDoesNotInventActiveWork(t *testing.T) {
+	store := inspectionfixture.NewInspectionStore(t)
+	td, _ := lifecyclefixture.NewAppTaskInStoreWithSupervisorConfig(t, store, "cccccccccccccccccccccccccccccccc", false, nil, supervisorroot.ConfigPath(store.Root))
+	meta := budgetfixture.PrepareAppBudgetRecords(t, td)
+	label := "delegate:" + store.RootID + ":" + td.TaskID
+	job := queuestatus.Job{ID: 7, Label: &label, State: queueprotocol.StateEnded, Group: "default"}
+	// Production migration invokes this policy under the actual bootstrap EX.
+	// Model that prerequisite; the observer itself never creates a lease inode.
+	cause := pueue.WithBootstrapLockContext(t.Context(), store.Root, func(locked context.Context) error {
+		return migrationqueue.Authorize(locked, store.Root, meta.SupervisorConfig, []queuestatus.Job{job})
+	})
+	if !errors.Is(cause, grouprecord.ErrGroupMigrationBusy) {
+		t.Fatalf("fixture has no closure-only busy refusal: %v", cause)
+	}
+	result, code, failure := supervisormigration.Failure(supervisorview.New("migrate"), cause)
+	if code != 1 || !errors.Is(failure, grouprecord.ErrGroupMigrationBusy) {
+		t.Fatalf("closure-only refusal lost its cause: code=%d err=%v", code, failure)
+	}
+	control := result.SupervisorControl
+	if control.ActiveWork != "none" || control.NextAction != "human_review_task" {
+		t.Fatalf("closure-only refusal invented active work: %+v", control)
+	}
+	encoded, err := json.Marshal(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["migration_readiness"]) != `"blocked"` {
+		t.Fatalf("readiness not blocked: %s", encoded)
+	}
+	var blocker struct {
+		TaskID     string `json:"task_id"`
+		ReasonCode string `json:"reason_code"`
+	}
+	if err = json.Unmarshal(fields["first_blocker"], &blocker); err != nil {
+		t.Fatal(err)
+	}
+	if blocker.TaskID != td.TaskID || blocker.ReasonCode != "lifetime_closure_unproven" {
+		t.Fatalf("missing exact blocker: %s", encoded)
+	}
+}
+
+func TestSupervisorMigrationJoinedFaultRetainsStopGuidance(t *testing.T) {
+	blocker := &maintenancecore.MaintenanceBlocker{Kind: "task", TaskID: "cccccccccccccccccccccccccccccccc", ReasonCode: "lifetime_closure_unproven", NextAction: "human_review_task"}
+	pending := &maintenancecore.MaintenanceError{Assessment: maintenancecore.MaintenanceAssessment{Readiness: "blocked", ActiveWork: "none", FirstBlocker: blocker}, Cause: grouprecord.ErrGroupMigrationBusy}
+	result, _, resultErr := supervisormigration.Failure(supervisorview.New("migrate"), errors.Join(pending, os.ErrPermission))
+	maintenanceguidance.ApplyGuidance(result.SupervisorControl)
+	control := result.SupervisorControl
+	if control.ActiveWork != "none" || control.MigrationReadiness != "unknown" || control.NextAction != "stop_and_report" || control.FirstBlocker == nil || control.FirstBlocker.NextAction != "stop_and_report" || !errors.Is(resultErr, os.ErrPermission) {
+		t.Fatalf("joined fault hidden: control=%+v blocker=%+v err=%v", control, control.FirstBlocker, resultErr)
 	}
 }

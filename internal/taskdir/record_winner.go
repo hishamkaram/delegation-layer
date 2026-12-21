@@ -53,11 +53,14 @@ func (td *TaskDir) winnerReadError(name string, readErr error) error {
 	}
 	// A no-follow open refuses a symlink before reading any winner bytes.
 	// It decides no comparison and is not an independent native fault.
-	if (recordfault.IOFailed(readErr) || errors.Is(readErr, syscall.ELOOP)) && !recordfault.ContentFailed(readErr) {
+	// A close fault beside an unsafe or absent winner is independent. The
+	// close cannot exempt the accompanying finding from its proof.
+	onlyIO := recordfault.IOFailed(readErr) && prooferr.AllErrorCauses(readErr, recordfault.Native)
+	if (onlyIO || errors.Is(readErr, syscall.ELOOP)) && !recordfault.ContentFailed(readErr) {
 		return readErr
 	}
 	if err := td.acknowledgeRecord(name); err != nil {
-		if failure := recordfault.FirstIO(readErr); failure != nil {
+		if failure := recordfault.IOFaults(readErr); failure != nil {
 			return errors.Join(err, failure)
 		}
 		return err
@@ -89,7 +92,7 @@ func (td *TaskDir) recordSameContext(ctx context.Context, name string, record an
 	}
 	same, err := readSame()
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ctxErr
+		return prooferr.JoinOutcome(ctxErr, recordfault.IOFaults(err))
 	}
 	if err == nil {
 		return td.acknowledgeSameContext(ctx, name, same)
@@ -129,7 +132,7 @@ func (td *TaskDir) reconcileStagedWinnerContext(ctx context.Context, name string
 	}
 	same, readErr := readSame()
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return errors.Join(cleanup, ctxErr)
+		return prooferr.JoinOutcome(cleanup, ctxErr, recordfault.IOFaults(readErr))
 	}
 	if readErr != nil {
 		return prooferr.JoinOutcome(td.winnerReadError(name, readErr), cleanup)

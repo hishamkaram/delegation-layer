@@ -2,7 +2,6 @@ package runnerstart
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
@@ -17,9 +16,8 @@ import (
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/queueidentity"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/queueview"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/projected"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/receiptmatch"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/queueadmission"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/superroute"
 )
 
@@ -65,24 +63,10 @@ func ReconcileRunner(ctx context.Context, root string, response *projected.Obser
 		}
 	}
 	observation, reconcileErr := observer.Reconcile(ctx, queueidentity.TaskIdentity(req, meta, spec, metaHash, receipt))
-	response.Supervisor = queueview.DescribeSupervisor(observation)
-	response.LivenessObserved, response.AdmissionObserved = true, true
-	response.Liveness = queueview.LivenessFromQueue(observation.State)
-	response.Pending = projected.ObservedPending(observation)
-	if !observation.Matched {
-		response.Admission = task.AdmissionUnknown
-		if reconcileErr == nil {
-			reconcileErr = queueprotocol.ErrUnknown
-		}
-		return client, observation, reconcileErr
+	if !observation.Matched && reconcileErr == nil {
+		reconcileErr = queueprotocol.ErrUnknown
 	}
-	receiptErr = receiptmatch.RequireDurableSupervisorReceipt(td, observation)
-	if receiptErr == nil {
-		response.Admission = task.AdmissionAdmitted
-	} else {
-		response.Admission = task.AdmissionUnknown
-	}
-	reconcileErr = errors.Join(reconcileErr, receiptErr)
+	observation, reconcileErr = queueadmission.Reconcile(td, response, observation, reconcileErr)
 	return client, observation, reconcileErr
 }
 

@@ -236,12 +236,12 @@ func initOutputUpgradeFixture(t *testing.T, testCase upgradetarget.Case) *output
 	// created before the provider-only HOME and PATH snapshot is selected.
 	var options pueue.Options
 	fixture.supervisor, options, _, fixture.commandLog = newOrdinarySubmissionReceiptSupervisor(t)
-	options.ControlOwnerExecutable = applaunch.Executable(t)
 	t.Cleanup(func() {
 		if err := fixture.supervisor.Close(); err != nil {
 			t.Error(err)
 		}
 	})
+	options.ControlOwnerExecutable = applaunch.Executable(t)
 	execfixture.WriteExecutable(t, fixture.runner, "#!/bin/sh\nexit 0\n")
 	environment := providerinstall.Inert(t, testCase.Executable())
 	fixture.deps = Dependencies{

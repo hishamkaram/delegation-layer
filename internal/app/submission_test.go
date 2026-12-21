@@ -56,7 +56,9 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/submitcommit"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/taskmeta"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport/prooffixture"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 	"golang.org/x/sys/unix"
 )
 
@@ -285,7 +287,9 @@ func newOrdinarySubmissionReceiptFailureFixture(t *testing.T) *ordinarySubmissio
 		t.Fatal(err)
 	}
 	fixture.store = store
-	t.Cleanup(func() {
+	// Register on return, including Fatal, so the client closes before its
+	// command files are removed by the later fixture acquisitions below.
+	defer t.Cleanup(func() {
 		fixture.releaseSubmissionResources(func(releaseErr error) {
 			t.Error(releaseErr)
 		})
@@ -444,7 +448,7 @@ func repairOrdinarySubmissionReceiptFailure(t *testing.T, fixture *ordinarySubmi
 
 func newOrdinarySubmissionReceiptSupervisor(t *testing.T) (*pueue.Client, pueue.Options, string, string) {
 	t.Helper()
-	base := supervisorfixturepaths.CanonicalTempDir(t)
+	base := socketfixture.TempRoot(t)
 	executable := filepath.Join(base, "pueue")
 	configPath := filepath.Join(base, "pueue.json")
 	statusPath := filepath.Join(base, "status.json")
@@ -503,7 +507,7 @@ esac
 	}
 	supervisor, err := pueue.Bind(t.Context(), executable, configPath, options)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(prooferr.JoinOutcome(err, supervisor.Close()))
 	}
 	return supervisor, options, statusPath, commandLog
 }
@@ -554,7 +558,7 @@ func TestOrdinarySubmissionUnprovenReceiptReportsNoAdmission(t *testing.T) {
 	const numericTaskID int64 = 7
 
 	fixture := newOrdinarySubmissionReceiptFailureFixture(t)
-	fixture.store.SetFaultInjector(&ordinarySupervisorReceiptProofFault{})
+	fixture.store.SetFaultInjector(prooffixture.Refuse("supervisor.ref.json"))
 	var err error
 	fixture.permit, err = fixture.td.ReserveSubmissionContext(t.Context(), fixture.supervisor.Binding())
 	if err != nil {
@@ -585,18 +589,6 @@ func TestOrdinarySubmissionUnprovenReceiptReportsNoAdmission(t *testing.T) {
 	assertOrdinarySubmissionCommandCount(t, fixture.commandLog, "add", 1)
 	assertOrdinarySubmissionCommandCount(t, fixture.commandLog, "enqueue", 0)
 	repairOrdinarySubmissionReceiptFailure(t, fixture, numericTaskID)
-}
-
-// ordinarySupervisorReceiptProofFault links the receipt and fails its proof.
-type ordinarySupervisorReceiptProofFault struct {
-	faultfixture.BaseFaultInjector
-}
-
-func (ordinarySupervisorReceiptProofFault) OnPostLinkDirBarrier(destination string) error {
-	if filepath.Base(destination) == "supervisor.ref.json" {
-		return errors.New("injected receipt proof failure")
-	}
-	return nil
 }
 
 // A runner can finish under its run lease while dispatch still owns the

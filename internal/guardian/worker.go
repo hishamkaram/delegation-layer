@@ -29,12 +29,12 @@ func (g *Guardian) startAndRecordWorker(ctx context.Context, reader *guardianrea
 	if g.options.Worker.Process != nil {
 		g.workerPID = g.options.Worker.Process.Pid
 	}
+	startedPID := g.workerPID
 	workerRef, err := g.options.ObserveWorker(g.options.Worker)
 	if err != nil {
 		// Without an exact identity the child can be stopped only before its
-		// single Wait begins: until then its PID cannot be reused. The kill is
-		// attempted once: SIGKILL to the caller's own unreaped child can fail
-		// only with EPERM (ESRCH is success), which a retry cannot change.
+		// single Wait begins: until then its PID cannot be reused. A failed
+		// attempt grants no permission to signal that PID after Wait starts.
 		err = errors.Join(err, g.options.KillUnwaitedWorker(g.options.Worker))
 	} else {
 		g.workerPID = workerRef.PID()
@@ -45,7 +45,7 @@ func (g *Guardian) startAndRecordWorker(ctx context.Context, reader *guardianrea
 	g.workerWait = waitDone
 	worker, observed, waitCtx := g.options.Worker, g.workerRef, context.WithoutCancel(ctx)
 	go func() {
-		waitDone <- g.waitWorker(waitCtx, worker, observed)
+		waitDone <- g.waitWorker(waitCtx, worker, startedPID, observed)
 	}()
 	if err == nil {
 		err = g.persistWorkerIdentity(context.WithoutCancel(ctx), workerRef, bootID)
@@ -56,8 +56,7 @@ func (g *Guardian) startAndRecordWorker(ctx context.Context, reader *guardianrea
 	cleanupCtx, cancel := g.cleanupContext(ctx)
 	stopErr := reader.Stop(cleanupCtx, g.codec)
 	cancel()
-	// The worker has not received its hello acknowledgement, so the retried
-	// abort below ends it even when an earlier attempt failed.
+	// Only an observed worker is eligible for a retried abort.
 	waitErr := g.awaitWorkerWaitUntilDone(context.WithoutCancel(ctx))
 	waitRecordErr := errors.Join(g.persistWorkerWait(context.WithoutCancel(ctx)), g.workerWaitConflict)
 	cleanupCtx, cancel = g.cleanupContext(ctx)
@@ -66,18 +65,22 @@ func (g *Guardian) startAndRecordWorker(ctx context.Context, reader *guardianrea
 	return nil, errors.Join(err, stopErr, waitErr, waitRecordErr, recoveryErr)
 }
 
-// waitWorker returns the worker's single Wait result. A Wait that failed
-// before reaping the child proves nothing about its exit, so the observed
-// worker is first proven absent by its exact identity: a recorded wait-error
-// never closes a lifetime whose worker may still run. The proof is retried
-// rather than skipped, retaining native authority until it succeeds.
-func (g *Guardian) waitWorker(ctx context.Context, worker *exec.Cmd, observed *processidentity.ProcessRef) error {
+// A failed Wait without child status proves no exit. Keep custody until the
+// observed identity is absent or, if no identity was captured, the started
+// PID has no live occupant. Never retry Wait or adopt another identity.
+func (g *Guardian) waitWorker(ctx context.Context, worker *exec.Cmd, startedPID int, observed *processidentity.ProcessRef) error {
 	err := g.options.WaitWorker(worker)
-	if err == nil || worker.ProcessState != nil || observed == nil {
+	if err == nil || worker.ProcessState != nil {
 		return err
 	}
+	awaitExit := func() error {
+		if observed == nil {
+			return g.options.AwaitWorkerPIDVacant(ctx, startedPID)
+		}
+		return g.options.AwaitWorkerAbsent(ctx, *observed)
+	}
 	backoff := guardianbackoff.Initial
-	for g.options.AwaitWorkerAbsent(ctx, *observed) != nil {
+	for awaitExit() != nil {
 		g.waitFinalizationRetry(ctx, backoff, g.options.WaitRecordRetry)
 		backoff = guardianbackoff.Next(backoff)
 	}

@@ -120,12 +120,12 @@ func newRecordedEnvironmentFixtureWith(t *testing.T, testCase recordedcase.Case,
 	}
 	execfixture.WriteExecutable(t, filepath.Join(fixture.cliDir, testCase.Binary), providerScript)
 	supervisorOptions, clientPath := fixture.bindSupervisor(t, options.supervisor)
-	supervisorOptions.ControlOwnerExecutable = applaunch.Executable(t)
 	t.Cleanup(func() {
 		if err := fixture.supervisor.Close(); err != nil {
 			t.Error(err)
 		}
 	})
+	supervisorOptions.ControlOwnerExecutable = applaunch.Executable(t)
 	fixture.deps = Dependencies{
 		ResourceChecker: resourcecheck.Clear(),
 		Catalog:         fixture.history.Catalog(t, testCase), SupervisorOptions: supervisorOptions, RunnerExecutable: fixture.runner,

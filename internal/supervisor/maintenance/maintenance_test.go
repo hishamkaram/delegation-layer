@@ -70,3 +70,9 @@ func TestMaintenanceOwnerContentionCannotHideHardFaults(t *testing.T) {
 		t.Fatal("pure owner contention was not classified as busy")
 	}
 }
+
+func TestSupervisorUnknownQueueStateIsNotObservedActivity(t *testing.T) {
+	if got := QueueActivity(queuestatus.QueueSnapshot{Jobs: []queuestatus.Job{{ID: 7, State: queueprotocol.StateUnknown}}}.Jobs); got != "unknown" {
+		t.Fatalf("unknown queue state reported as observed activity: %q", got)
+	}
+}

@@ -87,8 +87,10 @@ func (w *productionRecordGuardianWorker) setWaitError(err error) {
 	w.mu.Unlock()
 }
 
+const recordWorkerPID = 303
+
 func (w *productionRecordGuardianWorker) start(cmd *exec.Cmd) error {
-	cmd.Process = &os.Process{Pid: 303}
+	cmd.Process = &os.Process{Pid: recordWorkerPID}
 	return nil
 }
 
@@ -109,6 +111,19 @@ func (w *productionRecordGuardianWorker) wait(*exec.Cmd) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.waitErr
+}
+
+// The worker only exists in this fixture. Its exit is never a host PID lookup.
+func (w *productionRecordGuardianWorker) awaitExit(ctx context.Context, pid int) error {
+	if pid != recordWorkerPID {
+		return guardiansetup.ErrInvalid
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-w.done:
+		return nil
+	}
 }
 
 const TaskID = "0123456789abcdef0123456789abcdef"
@@ -195,13 +210,17 @@ func productionRecordGuardianOptions(t *testing.T, connection net.Conn, worker *
 		ScopeFactory: func(lifetimeplan.Plan) (guardiansetup.Scope, error) {
 			return productionRecordGuardianScope{ref: ref}, nil
 		},
-		BootID:             func() (string, error) { return "test-boot", nil },
-		StartWorker:        worker.start,
-		WaitWorker:         worker.wait,
-		AbortWorker:        worker.abort,
-		KillUnwaitedWorker: worker.killUnwaited,
+		BootID:               func() (string, error) { return "test-boot", nil },
+		StartWorker:          worker.start,
+		WaitWorker:           worker.wait,
+		AbortWorker:          worker.abort,
+		KillUnwaitedWorker:   worker.killUnwaited,
+		AwaitWorkerPIDVacant: worker.awaitExit,
+		AwaitWorkerAbsent: func(ctx context.Context, ref processidentity.ProcessRef) error {
+			return worker.awaitExit(ctx, ref.PID())
+		},
 		ObserveWorker: func(*exec.Cmd) (processidentity.ProcessRef, error) {
-			return processidentity.NewProcessRef(303, "worker-start-token")
+			return processidentity.NewProcessRef(recordWorkerPID, "worker-start-token")
 		},
 		ReconcileOwned:      func(context.Context) error { return nil },
 		WaitRecordRetry:     func(context.Context) error { return nil },

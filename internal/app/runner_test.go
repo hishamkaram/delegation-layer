@@ -32,9 +32,14 @@ import (
 	supervisorfixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskoutcome "github.com/hishamkaram/delegation-layer/internal/task/outcome"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
+	"github.com/hishamkaram/delegation-layer/internal/task/supervisorreceipt"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/projected"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/queuereconcile"
 	taskreceiptwait "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/receiptwait"
 	tasksuperroute "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/superroute"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport/prooffixture"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 )
 
@@ -353,36 +358,156 @@ func TestRunRunnerUsesDurableReceiptWithoutSupervisorObservation(t *testing.T) {
 	}
 }
 
+func TestSupervisedRunnerProvesLateReceiptBeforeAdmission(t *testing.T) {
+	testRunnerLateReceipt(t, true)
+}
+
+func TestReconciledRunnerWithholdsUnprovenMatch(t *testing.T) {
+	testRunnerLateReceipt(t, false)
+}
+
+// The initial inspection can prove the submission before the receipt exists.
+// Publish during profile matching to put the receipt beyond that barrier.
+func testRunnerLateReceipt(t *testing.T, supervised bool) {
+	t.Helper()
+	fixture := newRunnerRefreshFixture(t)
+	receipt := runnerSupervisorReceipt(t, fixture, 7)
+	fixture.store.SetFaultInjector(prooffixture.Refuse("supervisor.ref.json"))
+	t.Cleanup(func() { fixture.store.SetFaultInjector(nil) })
+	var publishErr error
+	publish := sync.OnceFunc(func() { publishErr = fixture.td.RecordSupervisorReceipt(*receipt) })
+	var starts, commands, statuses atomic.Int32
+	deps := Dependencies{
+		ResourceChecker: resourcecheck.Clear(),
+		PrepareProfile: func(taskspec.TaskRecord) (PreparedProfile, error) {
+			publish()
+			return fixture.profile(), nil
+		},
+		PredicateRegistry: predicate.Default,
+		SupervisorOptions: pueue.Options{
+			Environment: fixture.environment,
+			Observer: func(event queueprotocol.CommandEvent) {
+				commands.Add(1)
+				if event.Stage == "completed" && slices.Contains(event.Argv, "status") {
+					statuses.Add(1)
+				}
+			},
+		},
+		ExecutionHooks: execution.Hooks{Start: func(*exec.Cmd) error {
+			starts.Add(1)
+			return errors.New("provider launch reached test guard")
+		}},
+	}.withCapturedEnvironment()
+	parsed := runnerargs.Values{Root: fixture.store.Root, TaskID: fixture.req.TaskID, Supervised: supervised}
+	result := runPreparedRunner(controlresponse.New("delegate-run"), parsed, deps, parsed.Root, fixture.store, fixture.td, nil)
+	if !errors.Is(publishErr, prooferr.ErrUncertainDurability) {
+		t.Fatalf("late receipt publication did not reach its refused barrier: %v", publishErr)
+	}
+	if visible, err := fixture.td.ReadSupervisorReceipt(); err != nil || visible == nil || *visible != *receipt {
+		t.Fatalf("passive receipt read lost the visible winner: %+v, %v", visible, err)
+	}
+	requireRunnerReceiptRefusal(t, fixture, result, starts.Load())
+	checkObservation := func(attempts int32) {
+		t.Helper()
+		if supervised && commands.Load() != 0 || !supervised && statuses.Load() != attempts {
+			t.Fatalf("supervised=%t, attempts=%d commands=%d completed statuses=%d", supervised, attempts, commands.Load(), statuses.Load())
+		}
+	}
+	checkObservation(1)
+
+	fixture.store.SetFaultInjector(nil)
+	retry := runRunner(parsed, deps)
+	checkObservation(2)
+	requireRunnerReceiptRetry(t, retry, starts.Load())
+}
+
+func requireRunnerReceiptRetry(t *testing.T, retry commandResult, starts int32) {
+	t.Helper()
+	if retry.code != 0 || retry.err != nil || retry.response.Admission != task.AdmissionAdmitted.String() ||
+		retry.response.Liveness != task.LivenessRunning.String() || retry.response.Outcome == nil || starts != 1 {
+		t.Fatalf("retry with the same receipt: code=%d err=%v admission=%s liveness=%s outcome=%t starts=%d",
+			retry.code, retry.err, retry.response.Admission, retry.response.Liveness, retry.response.Outcome != nil, starts)
+	}
+}
+
+func requireRunnerReceiptRefusal(t *testing.T, fixture *runnerRefreshFixture, result commandResult, starts int32) {
+	t.Helper()
+	if result.code != 1 || !errors.Is(result.err, prooferr.ErrUncertainDurability) ||
+		result.response.Admission != task.AdmissionUnknown.String() || result.response.Supervisor != nil ||
+		result.response.Liveness != task.LivenessUndetermined.String() || result.response.Outcome != nil || starts != 0 {
+		t.Fatalf("unproven receipt: code=%d err=%v admission=%s liveness=%s supervisor=%v outcome=%t starts=%d",
+			result.code, result.err, result.response.Admission, result.response.Liveness, result.response.Supervisor,
+			result.response.Outcome != nil, starts)
+	}
+	if state, err := fixture.td.Inspect(); err != nil || state == nil || state.StartExists || state.StartedExists || state.SealExists || state.OutcomeExists {
+		t.Fatalf("unproven receipt changed provider evidence: %+v, %v", state, err)
+	}
+}
+
+func TestRunnerProofRefusalKeepsOnlyPassiveQueueIdentity(t *testing.T) {
+	fixture := newRunnerRefreshFixture(t)
+	recordRunnerSupervisorReceipt(t, fixture, 7)
+	req, meta, spec, metaHash, err := fixture.td.PreparedIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fault := prooffixture.Refuse("supervisor.ref.json")
+	fixture.store.SetFaultInjector(fault)
+	t.Cleanup(func() { fixture.store.SetFaultInjector(nil) })
+	var passive projected.Observation
+	row, err := queuereconcile.ReconcileStatusWithClient(t.Context(), fixture.store.Root, fixture.td, req, meta, spec, metaHash, fixture.supervisor, &passive)
+	if err != nil || !row.Matched || row.NumericTaskID != 7 || passive.Admission != task.AdmissionAdmitted || fault.Refused() != 0 {
+		t.Fatalf("passive row: %v id=%d admission=%s err=%v refused=%d", row.Matched, row.NumericTaskID, passive.Admission, err, fault.Refused())
+	}
+
+	response := controlresponse.New("delegate-run")
+	options := pueue.Options{Environment: fixture.environment, WaitForPendingClose: true}
+	client, row, err := runnerobservation.Reconcile(t.Context(), fixture.store.Root, &response, fixture.td, req, meta, observationSupervisorOptions(options, installation.ExecutableLookup{}, nil))
+	if client != nil {
+		t.Errorf("refused reconciliation returned a client: %v", client.Close())
+	}
+	if !errors.Is(err, prooferr.ErrUncertainDurability) || fault.Refused() != 1 || row != (queueobservation.Observation{}) {
+		t.Fatalf("acting row: matched=%v id=%d err=%v refused=%d", row.Matched, row.NumericTaskID, err, fault.Refused())
+	}
+}
+
 func TestResumeSupervisedRunnerWaitsForDurableReceipt(t *testing.T) {
 	fixture := newRunnerRefreshFixture(t)
-	t.Cleanup(func() { fixture.close(t) })
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
 
-	type resumeResult struct {
+	var result struct {
 		client      *pueue.Client
 		observation queueobservation.Observation
 		err         error
 	}
 	started := make(chan struct{})
-	done := make(chan resumeResult, 1)
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		if result.client != nil {
+			if err := result.client.CloseAfterPending(result.err); err != nil {
+				t.Error(err)
+			}
+		}
+	})
 	go func() {
+		defer close(done)
 		close(started)
 		response := controlresponse.New("run")
-		client, observation, err := runnerobservation.Resume(ctx, &response, fixture.td, tasksuperroute.SupervisorOptions{Options: pueue.Options{Environment: fixture.environment}})
-		done <- resumeResult{client: client, observation: observation, err: err}
+		result.client, result.observation, result.err = runnerobservation.Resume(ctx, &response, fixture.td, tasksuperroute.SupervisorOptions{Options: pueue.Options{Environment: fixture.environment}})
 	}()
 	<-started
 	timer := time.NewTimer(2 * taskreceiptwait.RunnerReceiptPollInterval)
 	select {
-	case result := <-done:
+	case <-done:
 		timer.Stop()
 		t.Fatalf("runner invented admission before receipt publication: %+v", result)
 	case <-timer.C:
 	}
 	recordRunnerSupervisorReceipt(t, fixture, 7)
 	select {
-	case result := <-done:
+	case <-done:
 		if result.err != nil || result.client == nil || !result.observation.Matched || result.observation.State != queueprotocol.StateRunning || result.observation.NumericTaskID != 7 {
 			t.Fatalf("published receipt did not release runner startup: %+v", result)
 		}
@@ -428,6 +553,13 @@ func TestRunRunnerRejectsMalformedSupervisorReceiptBeforeProviderStart(t *testin
 
 func recordRunnerSupervisorReceipt(t *testing.T, fixture *runnerRefreshFixture, numericTaskID int64) {
 	t.Helper()
+	if err := fixture.td.RecordSupervisorReceipt(*runnerSupervisorReceipt(t, fixture, numericTaskID)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runnerSupervisorReceipt(t *testing.T, fixture *runnerRefreshFixture, numericTaskID int64) *supervisorreceipt.SupervisorReceipt {
+	t.Helper()
 	submit, err := fixture.td.ReadSubmission()
 	if err != nil {
 		t.Fatal(err)
@@ -449,9 +581,7 @@ func recordRunnerSupervisorReceipt(t *testing.T, fixture *runnerRefreshFixture, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = fixture.td.RecordSupervisorReceipt(*receipt); err != nil {
-		t.Fatal(err)
-	}
+	return receipt
 }
 
 type runnerObservationTestCall struct {

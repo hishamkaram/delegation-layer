@@ -15,6 +15,7 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from scripts.acceptance.descriptors import close_owned, closing_owned
+from scripts.acceptance.directories.ancestry import require_creation_order, retained_children
 from scripts.acceptance.directories.policy import require
 from pathlib import Path
 
@@ -27,14 +28,6 @@ _DIRECTORY_OPEN_FLAGS |= getattr(os, "O_NOFOLLOW", 0)
 
 DIRECTORY_CREATION_PREFIX = ".delegate-create-"
 _DIRECTORY_CREATION_NONCE_BYTES = 16
-
-
-def is_creation_temporary_name(name: str) -> bool:
-    if not name.startswith(DIRECTORY_CREATION_PREFIX):
-        return False
-    nonce = name[len(DIRECTORY_CREATION_PREFIX):]
-    return len(nonce) == _DIRECTORY_CREATION_NONCE_BYTES * 2 and all(
-        char in "0123456789abcdef" for char in nonce)
 
 
 def _require_fd_cleanup_support():
@@ -133,15 +126,22 @@ class OwnedDirectory:
                 and (visible.st_dev, visible.st_ino) == self.identity,
                 "owned directory was replaced: " + str(self.directory))
 
+    def _require_child_creation(self) -> None:
+        self.assert_live()
+        require(self._recursive, "unproven directory cannot accept a child")
+
     @contextmanager
     def _consuming(self) -> Generator[None, None, None]:
         try:
             yield
-        except BaseException as primary:
-            self.consume(primary=primary)
-            raise
-        else:
             self.consume()
+        except BaseException as primary:
+            if self._ancestor is not None:
+                # A separate owner may settle this tree after the child refusal.
+                self._ancestor._restrict_ancestors()
+            if not self._consumed:
+                self.consume(primary=primary)
+            raise
 
     def consume(self, *, primary: BaseException | None = None) -> None:
         require(not self._consumed,
@@ -218,27 +218,6 @@ def _discard_empty_creation(token: OwnedDirectory, name: str, deadline=None) -> 
     _validate_entry_parent(token)
     _remove_empty_cleanup_quarantine(parent_fd, isolated, descriptor, token.identity, deadline)
     os.fsync(parent_fd)
-
-
-def discard_creation_temporary(parent: OwnedDirectory, name: str) -> None:
-    """Remove only an empty creator temporary under the caller's owned namespace."""
-    require(is_creation_temporary_name(name), "directory creation temporary name is invalid")
-    parent.assert_live()
-    descriptor = os.dup(parent.directory_fd)
-    try:
-        temporary = _capture_created_directory(
-            "directory creation temporary", parent.directory / name, parent.directory,
-            descriptor, parent.identity,
-        )
-    except BaseException as primary:
-        close_owned(descriptor, primary=primary)
-        raise
-    with temporary._consuming():
-        parent.assert_live()
-        temporary.assert_live()
-        # rmdir refuses populated directories atomically; this never recurses.
-        os.rmdir(name, dir_fd=parent.directory_fd)
-        os.fsync(parent.directory_fd)
 
 
 def _validate_entry_parent(token):
@@ -525,7 +504,48 @@ def release_owned_directories(entries) -> None:
     _report_cleanup_failures("directory ownership release failed", failures)
 
 
-def clear_owned_directory(token: OwnedDirectory, deadline=None) -> bool:
+def _clear_contents(descriptor: int, directory: Path, registered: dict[Path, OwnedDirectory], deadline) -> None:
+    """Keep registered children intact and clear only the unregistered parts between them."""
+    keep = {}
+    for name in retained_children(directory, registered):
+        _check_cleanup_deadline(deadline)
+        path = directory / name
+        visible = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+        require(stat.S_ISDIR(visible.st_mode), "retained directory is unsafe: " + str(path))
+        identity = (visible.st_dev, visible.st_ino)
+        child = registered.get(path)
+        if child is not None:
+            # Its own clear ran first. Never acquire deletion authority for its name again.
+            held = os.fstat(descriptor)
+            require(identity == child.identity and (held.st_dev, held.st_ino) == child.parent_identity,
+                    "retained directory was replaced: " + str(path))
+        else:
+            connector = os.open(name, _DIRECTORY_OPEN_FLAGS, dir_fd=descriptor)
+            with closing_owned(connector):
+                held = os.fstat(connector)
+                require((held.st_dev, held.st_ino) == identity,
+                        "connecting directory was replaced: " + str(path))
+                _clear_contents(connector, path, registered, deadline)
+        keep[name] = identity
+
+    for name in os.listdir(descriptor):
+        if name in keep:
+            continue
+        _check_cleanup_deadline(deadline)
+        result = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+        identity = (result.st_dev, result.st_ino)
+        require(identity not in keep.values(), "retained directory moved during cleanup")
+        _remove_entry_at(descriptor, name, identity, deadline=deadline)
+    require(set(os.listdir(descriptor)) == set(keep),
+            "unexpected contents after cleanup: " + str(directory))
+    for name, identity in keep.items():
+        current = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+        require((current.st_dev, current.st_ino) == identity,
+                "retained directory changed during cleanup: " + str(directory / name))
+
+
+def clear_owned_directory(token: OwnedDirectory, deadline=None, *,
+                          _registered: dict[Path, OwnedDirectory] | None = None) -> bool:
     """Remove an owned directory's contents while retaining its exact root."""
     require(isinstance(token, OwnedDirectory), "owned directory identity token is required")
     parent_fd = token.parent_fd
@@ -540,18 +560,10 @@ def clear_owned_directory(token: OwnedDirectory, deadline=None) -> bool:
                 "owned directory is unsafe: " + str(token.directory))
         require((result.st_dev, result.st_ino) == token.identity,
                 "owned directory was replaced: " + str(token.directory))
-        for child in os.listdir(descriptor):
-            _check_cleanup_deadline(deadline)
-            child_result = os.stat(child, dir_fd=descriptor, follow_symlinks=False)
-            _remove_entry_at(
-                descriptor, child, (child_result.st_dev, child_result.st_ino),
-                deadline=deadline,
-            )
+        _clear_contents(descriptor, token.directory, _registered or {}, deadline)
         current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
         require((current.st_dev, current.st_ino) == token.identity,
                 "owned directory changed during cleanup: " + str(token.directory))
-        require(not os.listdir(descriptor),
-                "owned directory is not empty after cleanup: " + str(token.directory))
         return True
 
 
@@ -564,14 +576,13 @@ def _transfer_child_ownership(token: OwnedDirectory,
     require(token.parent == parent_token.directory and
             token.parent_identity == parent_token.identity,
             "owned child is not directly contained by the parent token")
-    _validate_entry_parent(parent_token)
-    parent_name = _directory_name(parent_token.directory, parent_token.parent)
-    parent_result = os.stat(
-        parent_name, dir_fd=parent_token.parent_fd, follow_symlinks=False)
-    require(stat.S_ISDIR(parent_result.st_mode) and not stat.S_ISLNK(parent_result.st_mode) and
-            (parent_result.st_dev, parent_result.st_ino) == parent_token.identity,
-            "owned parent directory was replaced: " + str(parent_token.directory))
-    return release_owned_directory(token)
+    try:
+        parent_token.assert_live()
+        return release_owned_directory(token)
+    except BaseException:
+        # The child may have been created separately, without a link back to this parent.
+        parent_token._restrict_ancestors()
+        raise
 
 
 class DirectoryOwner:
@@ -597,7 +608,7 @@ class DirectoryOwner:
         try:
             entry = _capture_created_directory(label, directory, parent, parent_fd,
                                                parent_identity)
-            self._link_ancestor(entry)
+            entry._ancestor = self._owned_ancestor(directory)
             self._entries.append(entry)
             return entry
         except BaseException as primary:
@@ -605,24 +616,35 @@ class DirectoryOwner:
                 close_owned(parent_fd, primary=primary)
             raise
 
-    def _link_ancestor(self, entry: OwnedDirectory) -> None:
-        entry._ancestor = next((candidate for candidate in reversed(self._entries)
-                                if _is_ancestor_entry(candidate, entry)), None)
+    def _owned_ancestor(self, directory: Path) -> OwnedDirectory | None:
+        return next((entry for entry in reversed(self._entries)
+                     if entry.directory in directory.parents), None)
 
-    def _create_one(self, label, directory, parent, mode):
+    def _restrict_registered_ancestors(self, directory: Path) -> None:
+        # A supplied parent may be held separately from an outer registered root.
+        for entry in self._entries:
+            if entry.directory in directory.parents:
+                entry._restrict_ancestors()
+
+    def _create_one(self, label, directory, parent, mode, *, parent_token: OwnedDirectory | None = None):
         name = _directory_name(directory, parent)
+        ancestor = parent_token or self._owned_ancestor(directory)
         stage = DIRECTORY_CREATION_PREFIX + secrets.token_hex(_DIRECTORY_CREATION_NONCE_BYTES)
         parent_fd, parent_identity = _open_parent_directory(parent)
         descriptor = -1
         entry = None
         try:
+            if ancestor is not None:
+                if ancestor.directory == parent:
+                    require(parent_identity == ancestor.identity, "child creation parent changed")
+                ancestor._require_child_creation()
             os.mkdir(stage, mode=mode, dir_fd=parent_fd)
             descriptor = os.open(stage, _DIRECTORY_OPEN_FLAGS, dir_fd=parent_fd)
             held = os.fstat(descriptor)
             require(stat.S_ISDIR(held.st_mode), "staged owned directory is unsafe")
             entry = OwnedDirectory(str(label), directory, parent, (held.st_dev, held.st_ino),
                                    parent_identity, parent_fd, descriptor, _staged_as=stage)
-            self._link_ancestor(entry)
+            entry._ancestor = ancestor
             self._entries.append(entry)
             visible = os.stat(stage, dir_fd=parent_fd, follow_symlinks=False)
             require((visible.st_dev, visible.st_ino) == entry.identity,
@@ -681,12 +703,10 @@ class DirectoryOwner:
         try:
             return self._create(label, directory, Path(parent), mode, parents)
         except BaseException:
-            for entry in self._entries:
-                if entry.directory in directory.parents:
-                    entry._restrict_ancestors()
+            self._restrict_registered_ancestors(directory)
             raise
 
-    def _create(self, label, directory, parent, mode, parents):
+    def _create(self, label, directory, parent, mode, parents, *, parent_token: OwnedDirectory | None = None):
         require(not self._transferred, "directory ownership was already transferred")
         require(all(existing.directory != directory for existing in self._entries),
                 "owned directory was registered twice: " + str(directory))
@@ -698,7 +718,7 @@ class DirectoryOwner:
             raise FileExistsError("owned directory already exists: " + str(directory))
 
         if not parents:
-            return self._create_one(label, directory, parent, mode)
+            return self._create_one(label, directory, parent, mode, parent_token=parent_token)
 
         require(parent == directory.parent or parent in directory.parents,
                 "owned directory parent is not an ancestor: " + str(parent))
@@ -725,15 +745,12 @@ class DirectoryOwner:
     def create_child(self, label: str, directory: Path, parent: OwnedDirectory) -> OwnedDirectory:
         """Constrain the parent token even when the direct child has its own owner."""
         require(directory.parent == parent.directory, "creation outside the supplied parent")
-        parent.assert_live()
-        require(parent._recursive, "unproven directory cannot accept a child")
         try:
-            child = self.create(label, directory, parent.directory)
-            child._ancestor = parent
-            require(child.parent_identity == parent.identity, "child creation parent changed")
-            return child
+            parent._require_child_creation()
+            return self._create(label, directory, parent.directory, 0o700, False, parent_token=parent)
         except BaseException:
             parent._restrict_ancestors()
+            self._restrict_registered_ancestors(directory)
             raise
 
     def adopt_created(self, label, directory, parent):
@@ -769,6 +786,7 @@ class DirectoryOwner:
                 "directory ownership was already consumed")
         require(not self._unresolved_creation and all(entry._recursive for entry in self._entries),
                 "directory publication was not verified")
+        require_creation_order(entry.directory for entry in self._entries)
 
     def release(self) -> bool:
         """Retain owned directories while consuming this owner's authorities."""
@@ -786,11 +804,13 @@ class DirectoryOwner:
         """Delete owned contents while retaining each exact directory root."""
         require(not self._transferred, "transferred directory ownership cannot be cleared")
         self._require_complete()
+        registered = {entry.directory: entry for entry in self._entries}
         failures = []
         for entry in reversed(self._entries):
             try:
-                clear_owned_directory(entry)
+                clear_owned_directory(entry, _registered=registered)
             except (OSError, RuntimeError) as error:
+                self._restrict_registered_ancestors(entry.directory)
                 failures.append((entry.label + ": " + str(error), error))
         self._entries.clear()
         self._transferred = True
@@ -825,9 +845,11 @@ def _retain_after_descendant_failure(entry: OwnedDirectory, failures, deadline=N
 
 def rollback_owned_directories(entries, deadline=None):
     """Roll back transferred exact-directory ownership in reverse order."""
+    entries = tuple(entries)
+    require_creation_order(entry.directory for entry in entries if isinstance(entry, OwnedDirectory))
     failures = []
     failed_entries = []
-    for entry in reversed(tuple(entries)):
+    for entry in reversed(entries):
         try:
             require(isinstance(entry, OwnedDirectory),
                     "directory rollback ownership entry is invalid")

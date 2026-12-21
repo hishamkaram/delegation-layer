@@ -83,6 +83,20 @@ class DirectoryPinFixtureTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     os.fstat(descriptor)
 
+    def test_child_fixture_releases_only_its_own_pins_before_transfer(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        parent = DirectoryPinOwner(self).create("fixture", root / "fixture", root)
+        case = unittest.TestCase()
+        child = DirectoryPinOwner(case).create_child("child", parent.directory / "child", parent)
+        track_directory_pins(self, (child,))
+        pins = child.parent_fd, child.directory_fd
+        self.assertTrue(case.doCleanups())
+        parent.assert_live()
+        self.assertTrue(child.directory.is_dir())
+        for pin in pins:
+            with self.assertRaises(OSError):
+                os.fstat(pin)
+
     def test_closes_pins_after_assertions_without_removing_the_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

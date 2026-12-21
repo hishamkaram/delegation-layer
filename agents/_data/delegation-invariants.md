@@ -49,9 +49,9 @@ This document establishes the normative operational invariants for the delegatio
   binding. That worker never received its hello acknowledgement and so could not
   launch a provider; a cooperative scope closes on such a `Wait` only with an
   empty durable launch set. A worker whose hello acknowledgement was never
-  attempted holds no launch authority: before awaiting its child-`Wait`
-  result, the guardian ends it through its exact child identity in
-  `internal/lifetime`, retrying a failed abort while that result is pending.
+  attempted holds no launch authority. When the worker's identity is known,
+  the guardian requests an abort through that exact identity in
+  `internal/lifetime`, retrying a failed abort while its child-`Wait` is pending.
   The worker's original start and sole `Wait` share one lifetime owner.
   Darwin uses an audit token. Linux checks the child with `waitid` and uses
   the original pidfd when available. Without a pidfd, the owner observes
@@ -59,10 +59,12 @@ This document establishes the normative operational invariants for the delegatio
   child to `Wait`. A concurrent abort must recheck identity under that same
   lock and finish delivery before handoff. A failed child check never
   authorizes a signal.
-  When that identity could not be observed, it kills the child by PID before
+  If observation failed, the guardian attempts to stop the child once before
   its single `Wait` starts, while the unreaped child's PID cannot be reused.
-  A child `Wait` that failed before reaping proves no exit: its result is
-  recorded only after the observed worker is proven absent.
+  A failed `Wait` without child status proves no exit. Keep the scope and
+  owner lease until the observed identity is absent or, when observation
+  failed, the kernel proves no live process occupies the original PID.
+  Only then may the guardian record that `wait-error`.
   A validated, durable child-`Wait` winner that differs from the guardian's
   observation satisfies the disposition requirement; the guardian keeps it and
   reports an invariant fault.

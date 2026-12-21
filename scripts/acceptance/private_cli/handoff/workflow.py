@@ -387,6 +387,9 @@ def _initial_handoff_evidence(case, external_config, external_endpoint, external
             "acceptance/directories/operations.py": file_fingerprint(
                 REPOSITORY / "scripts" / "acceptance" / "directories" / "operations.py"
             ),
+            "acceptance/directories/ancestry.py": file_fingerprint(
+                REPOSITORY / "scripts" / "acceptance" / "directories" / "ancestry.py"
+            ),
             "acceptance/private_cli/handoff/workflow.py": file_fingerprint(Path(__file__)),
         },
         "supervisors": {

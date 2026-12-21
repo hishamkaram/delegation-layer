@@ -26,14 +26,17 @@ func Stem(tree fs.FS, name, stem string, present map[string]bool) (string, error
 	if !other && condition == "unix" {
 		return strings.TrimSuffix(stem, "_unix"), nil
 	}
-	if other && complementary(condition, path.Join(path.Dir(name), base), present) {
+	// Keep the compiler suffix and test role of the candidate. A production
+	// file or another architecture cannot supply its missing counterpart.
+	suffix, matched := strings.CutPrefix(path.Base(name), stem)
+	if other && matched && complementary(condition, path.Join(path.Dir(name), base), suffix, present) {
 		return base, nil
 	}
 	return stem, nil
 }
 
-func complementary(expr, base string, present map[string]bool) bool {
-	linux, darwin := present[base+"_linux.go"], present[base+"_darwin.go"]
+func complementary(expr, base, suffix string, present map[string]bool) bool {
+	linux, darwin := present[base+"_linux"+suffix], present[base+"_darwin"+suffix]
 	switch {
 	case linux && darwin:
 		return expr == "!linux && !darwin" || expr == "!darwin && !linux"

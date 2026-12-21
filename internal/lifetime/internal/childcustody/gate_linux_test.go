@@ -26,7 +26,12 @@ type pidChild struct {
 	done       chan struct{}
 }
 
-func launchPIDChild(t *testing.T, blocking func(int) error) *pidChild {
+func probeChild(pid, flags int) error {
+	var info unix.Siginfo
+	return unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT|flags, nil)
+}
+
+func launchPIDChild(t *testing.T, probe func(int, int) error) *pidChild {
 	t.Helper()
 	cmd := exec.Command("cat")
 	cmd.Dir = t.TempDir()
@@ -45,13 +50,7 @@ func launchPIDChild(t *testing.T, blocking func(int) error) *pidChild {
 	f.g = &gate{
 		process: cmd.Process, pid: cmd.Process.Pid,
 		withHandle: func(func(uintptr)) error { return os.ErrNoHandle },
-		probe: func(pid, flags int) error {
-			if flags == 0 {
-				return blocking(pid)
-			}
-			var info unix.Siginfo
-			return unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT|flags, nil)
-		},
+		probe:      probe,
 		kill: func() error {
 			f.deliveries.Add(1)
 			return f.release()
@@ -88,7 +87,10 @@ func launchPIDChild(t *testing.T, blocking func(int) error) *pidChild {
 func TestPIDAbortProgressWhileWaitidBlocks(t *testing.T) {
 	blocked := make(chan struct{})
 	var attempts int
-	f := launchPIDChild(t, func(pid int) error {
+	f := launchPIDChild(t, func(pid, flags int) error {
+		if flags != 0 {
+			return probeChild(pid, flags)
+		}
 		attempts++
 		if attempts == 1 {
 			return unix.EAGAIN
@@ -96,8 +98,7 @@ func TestPIDAbortProgressWhileWaitidBlocks(t *testing.T) {
 		if attempts == 2 {
 			close(blocked)
 		}
-		var info unix.Siginfo
-		return unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
+		return probeChild(pid, flags)
 	})
 	select {
 	case <-blocked:
@@ -124,10 +125,18 @@ func TestPIDAbortCannotRaceReapHandoff(t *testing.T) {
 		probe, want error
 	}{
 		{"unsupported", unix.ENOSYS, scopeerr.ErrUnsupported},
+		{"permission", unix.EPERM, scopeerr.ErrUnsupported},
+		{"access", unix.EACCES, scopeerr.ErrUnsupported},
+		{"invalid", unix.EINVAL, scopeerr.ErrUnsupported},
 		{"no child", unix.ECHILD, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := launchPIDChild(t, func(int) error { return tc.probe })
+			f := launchPIDChild(t, func(pid, flags int) error {
+				if flags == 0 {
+					return tc.probe
+				}
+				return probeChild(pid, flags)
+			})
 			select {
 			case <-f.handed:
 			case <-time.After(5 * time.Second):
@@ -136,8 +145,48 @@ func TestPIDAbortCannotRaceReapHandoff(t *testing.T) {
 			// The live token and nonblocking probe both still match. Only the
 			// handoff prevents delivery to a PID now eligible for reaping.
 			err := f.g.abort(t.Context(), f.ref)
-			if !errors.Is(err, tc.want) || f.deliveries.Load() != 0 {
+			if !errors.Is(err, tc.want) || (tc.want != nil && !errors.Is(err, tc.probe)) || f.deliveries.Load() != 0 {
 				t.Fatalf("abort after handoff: %v, deliveries = %d", err, f.deliveries.Load())
+			}
+		})
+	}
+}
+
+func TestPIDAbortProbeRefusalAndRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		cause       error
+		unsupported bool
+		recheck     bool
+	}{
+		{"unavailable", unix.ENOSYS, true, false},
+		{"permission", unix.EPERM, true, false},
+		{"access", unix.EACCES, true, false},
+		{"invalid", unix.EINVAL, true, false},
+		{"locked recheck", unix.EPERM, true, true},
+		{"transient", unix.EAGAIN, false, false},
+		{"io", unix.EIO, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var probes int
+			f := launchPIDChild(t, func(pid, flags int) error {
+				if flags == unix.WNOHANG {
+					probes++
+					switch {
+					case probes == 1:
+						return unix.EINTR
+					case probes == 2 && !tc.recheck, probes == 3 && tc.recheck:
+						return tc.cause
+					}
+				}
+				return probeChild(pid, flags)
+			})
+			err := f.g.abort(t.Context(), f.ref)
+			if !errors.Is(err, tc.cause) || errors.Is(err, scopeerr.ErrUnsupported) != tc.unsupported || f.deliveries.Load() != 0 {
+				t.Fatalf("abort after waitid %v: %v, want unsupported=%t and zero deliveries, got %d", tc.cause, err, tc.unsupported, f.deliveries.Load())
+			}
+			if err = f.g.abort(t.Context(), f.ref); err != nil || f.deliveries.Load() != 1 {
+				t.Fatalf("retry after successful probe: %v, deliveries = %d", err, f.deliveries.Load())
 			}
 		})
 	}

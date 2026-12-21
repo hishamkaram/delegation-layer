@@ -842,23 +842,29 @@ The guardian owns stop authority and the native scope through finalization.
 It records intent before scope creation, records the worker before acknowledging
 startup, and retains its owner lease while closure is unresolved. If the started
 worker's process identity cannot be observed, the guardian never acknowledges its
-hello, records the worker's exact `Wait` without a worker binding, proves the
-scope empty and closes the lifetime; the unpublished turn then reports
-`interrupted` like any other closed turn without an outcome. Earlier releases
+hello. Closure requires evidence of child exit, an unbound `Wait` record and
+proof that the scope is empty. The unpublished turn then reports `interrupted`
+like any other closed turn without an outcome. Earlier releases
 reject that cooperative closure as an evidence fault, so keep a compatible build
-for a root that holds one. A worker whose hello acknowledgement was never
-attempted, including one stalled before hello under an unlimited budget, is
-ended through its exact child identity before the guardian awaits its `Wait`
-result, and a failed abort is retried while that result is pending. On Linux
+for a root that holds one.
+
+For an observed worker whose hello acknowledgement was never attempted, even
+under an unlimited budget, the guardian requests an abort through the exact
+child identity. It retries a failed abort while `Wait` is pending. On Linux
 the guardian uses the child's original pidfd when available. Without one,
 it keeps the child unreaped while an abort checks identity and signals it.
 The blocking exit observation runs outside the lock so a stalled worker
 can still be stopped. Once the worker is handed to `Wait`, the PID signal
-path stays closed. If `waitid` is unsupported the abort is refused. A worker
-whose identity could not be observed is killed by PID before its single `Wait`
-starts, while its unreaped PID cannot be reused. A `Wait` that failed before
-reaping the worker proves nothing about its exit, so its `wait-error` is
-recorded only after the observed worker is proven absent by its exact identity.
+path stays closed. If `waitid` is unsupported the abort is refused.
+
+If identity observation fails, the guardian attempts to stop the child by PID
+once before its sole `Wait`, while the unreaped PID cannot be reused. A reaped
+child status proves exit even when the exit code is nonzero. If `Wait` fails
+without a status, the guardian retains custody until the observed identity is
+absent. Without that identity, `internal/lifetime/pidvacancy` must establish
+that the original PID has no live occupant. A live replacement or an
+inconclusive probe delays closure. These checks never signal the occupant.
+
 A conflicting durable worker `Wait` winner is kept and reported as an invariant
 fault under the lifetime commit order in the [supervision invariants](../agents/_data/delegation-invariants.md#3-supervision-deadlines-and-forbidden-signals).
 Owned recovery and guardian replay, for task, workspace and inspection

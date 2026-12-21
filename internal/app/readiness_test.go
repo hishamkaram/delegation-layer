@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
@@ -178,24 +179,24 @@ func (r *currentReadRootReplacement) restore(t *testing.T) {
 // The existing fixture runs only a literal Pueue status client. Its completed
 // response is held at the existing ownership boundary; no provider is launched.
 type currentReadQueueGate struct {
-	entered, released, completed chan struct{}
-	enter, release               func()
+	entered  chan queueprotocol.CommandEvent
+	released chan struct{}
+	enter    sync.Once
+	release  func()
 }
 
 func newCurrentReadQueueGate() *currentReadQueueGate {
-	g := &currentReadQueueGate{entered: make(chan struct{}), released: make(chan struct{}), completed: make(chan struct{})}
-	g.enter = sync.OnceFunc(func() {
-		close(g.entered)
-		<-g.released
-		close(g.completed)
-	})
+	g := &currentReadQueueGate{entered: make(chan queueprotocol.CommandEvent, 1), released: make(chan struct{})}
 	g.release = sync.OnceFunc(func() { close(g.released) })
 	return g
 }
 
 func (g *currentReadQueueGate) observe(event queueprotocol.CommandEvent) {
 	if event.Stage == "completed" && slices.Contains(event.Argv, "status") {
-		g.enter()
+		g.enter.Do(func() {
+			g.entered <- event
+			<-g.released
+		})
 	}
 }
 
@@ -228,7 +229,10 @@ func startCurrentReadDeadlineCall(t *testing.T, ctx context.Context, a Arguments
 func (call *currentReadDeadlineCall) waitForQueue(t *testing.T, gate *currentReadQueueGate) {
 	t.Helper()
 	select {
-	case <-gate.entered:
+	case event := <-gate.entered:
+		if event.PID <= 0 || event.ExitCode != 0 {
+			t.Fatalf("queue status did not complete successfully: pid=%d exit=%d", event.PID, event.ExitCode)
+		}
 	case call.result = <-call.done:
 		call.joined = true
 		t.Fatalf("current read did not reach actual queue completion: %v", call.result.err)
@@ -251,28 +255,67 @@ func (call *currentReadDeadlineCall) wait(t *testing.T) commandResult {
 func checkCurrentReadDeadline(t *testing.T, attributed bool, mode string) {
 	t.Helper()
 	f, deps, outcome := currentReadDeadlineFixture(t, attributed)
-	gate := newCurrentReadQueueGate()
-	deps.SupervisorOptions.Observer = gate.observe
-	deps.SupervisorOptions.WaitForPendingClose = mode == "total_budget_during_cleanup"
-	parentBudget := 10 * time.Second
-	if mode == "short_parent" || mode == "total_budget_during_cleanup" {
-		parentBudget = 2 * time.Second
+	queueWait := currentReadQueueWait(mode)
+	run := func(t *testing.T) {
+		t.Helper()
+		gate := newCurrentReadQueueGate()
+		deps.SupervisorOptions.Observer = gate.observe
+		deps.SupervisorOptions.WaitForPendingClose = mode == "total_budget_during_cleanup"
+		parentBudget := 10 * time.Second
+		if mode == "short_parent" || mode == "total_budget_during_cleanup" {
+			parentBudget = 2 * time.Second
+		}
+		started := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), parentBudget)
+		defer cancel()
+		arguments := currentReadDeadlineArguments(t, f, attributed)
+		before := taskfiles.Snapshot(t, f.Task.Dir)
+		call := startCurrentReadDeadlineCall(t, ctx, arguments, deps, gate)
+		call.waitForQueue(t, gate)
+		if queueWait != 0 && !time.Now().Equal(started) {
+			t.Fatal("test clock advanced before the real status command completed")
+		}
+		changeCurrentReadAuthority(t, f, mode, cancel)
+		if mode == "total_budget_during_cleanup" {
+			<-ctx.Done()
+			gate.release()
+		}
+		result := call.wait(t)
+		if queueWait != 0 {
+			assertCurrentReadQueueWait(t, ctx, result.err, started, queueWait)
+		}
+		assertCurrentReadDeadlineResponse(t, result, arguments, outcome, mode)
+		if mode != "root_replaced" && !reflect.DeepEqual(before, taskfiles.Snapshot(t, f.Task.Dir)) {
+			t.Fatal("current read changed canonical accepted task evidence")
+		}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), parentBudget)
-	defer cancel()
-	arguments := currentReadDeadlineArguments(t, f, attributed)
-	before := taskfiles.Snapshot(t, f.Task.Dir)
-	call := startCurrentReadDeadlineCall(t, ctx, arguments, deps, gate)
-	call.waitForQueue(t, gate)
-	changeCurrentReadAuthority(t, f, mode, cancel)
-	if mode == "total_budget_during_cleanup" {
-		<-ctx.Done()
-		gate.release()
+	// Only the positive cases require the final guard to run between two
+	// deadlines. A stalled host can otherwise expire both timers together.
+	if queueWait != 0 {
+		synctest.Test(t, run)
+	} else {
+		run(t)
 	}
-	result := call.wait(t)
-	assertCurrentReadDeadlineResponse(t, result, arguments, outcome, mode)
-	if mode != "root_replaced" && !reflect.DeepEqual(before, taskfiles.Snapshot(t, f.Task.Dir)) {
-		t.Fatal("current read changed canonical accepted task evidence")
+}
+
+func currentReadQueueWait(mode string) time.Duration {
+	switch mode {
+	case "refresh_deadline":
+		return 4 * time.Second // Five-second control budget, one second reserved.
+	case "short_parent":
+		return 1500 * time.Millisecond // Two-second caller budget, a quarter reserved.
+	}
+	return 0
+}
+
+func assertCurrentReadQueueWait(t *testing.T, ctx context.Context, err error, started time.Time, queueWait time.Duration) {
+	t.Helper()
+	var pending *pueue.InFlightError
+	if !errors.As(err, &pending) || pending.Pending == nil || !errors.Is(pending.CallerCause(), context.DeadlineExceeded) {
+		t.Fatalf("completed status was not held until the queue deadline: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed != queueWait || ctx.Err() != nil {
+		t.Fatalf("queue returned after %s, want %s with a live parent: %v", elapsed, queueWait, ctx.Err())
 	}
 }
 

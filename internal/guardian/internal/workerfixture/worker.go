@@ -12,6 +12,8 @@ import (
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 )
 
+const PID = 303
+
 type Worker struct {
 	mu          sync.Mutex
 	startCalls  int
@@ -35,7 +37,7 @@ func (w *Worker) Start(cmd *exec.Cmd) error {
 	err := w.startErr
 	w.mu.Unlock()
 	if err == nil {
-		cmd.Process = &os.Process{Pid: 303}
+		cmd.Process = &os.Process{Pid: PID}
 	}
 	w.timeline.Add("worker-start")
 	return err
@@ -86,6 +88,18 @@ func (w *Worker) AwaitAbsent(context.Context, processidentity.ProcessRef) error 
 		w.timeline.Add("worker-absent")
 	}
 	return err
+}
+
+func (w *Worker) AwaitPIDVacant(ctx context.Context, pid int) error {
+	if pid != PID {
+		return errors.New("unexpected fixture worker PID")
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-w.waitRelease:
+		return nil
+	}
 }
 
 func (w *Worker) KillUnwaited(cmd *exec.Cmd) error {

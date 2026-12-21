@@ -26,6 +26,7 @@ import (
 	supervisorfixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
 
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 
 	execfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/executable"
 
@@ -76,7 +77,7 @@ type teamsScheduleFixture struct {
 func newTeamsScheduleFixture(t *testing.T) *teamsScheduleFixture {
 	t.Helper()
 	a := Arguments{Values: schedulefixture.CreateArgs(t)}
-	a.Root = supervisorfixturepaths.CanonicalTempDir(t)
+	a.Root = socketfixture.TempRoot(t)
 	a.Auto, a.ScheduleID, a.ScheduleTimezone, a.ScheduleTimezoneSet = false, schedulefixture.ID, "UTC", true
 	a.TeamScope, a.TeamID, a.MemberID = "user", "review", "primary"
 	state, err := taskdir.InitStore(a.Root)

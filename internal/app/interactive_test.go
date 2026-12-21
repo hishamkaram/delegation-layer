@@ -39,6 +39,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	tasktaskmeta "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/taskmeta"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/envsnapshot"
 )
 
@@ -191,7 +192,8 @@ func newInteractivePiResumeFixture(t *testing.T, testCase interactivePiResumeTes
 func configureInteractivePiResumeEnvironment(t *testing.T, fixture *interactivePiResumeFixture) {
 	t.Helper()
 	savedHome := filepath.Join(supervisorfixturepaths.CanonicalTempDir(t), "saved-home")
-	fixture.callerHome = filepath.Join(supervisorfixturepaths.CanonicalTempDir(t), "caller-home")
+	// The supervisor fixture acquires its short socket root under this HOME.
+	fixture.callerHome = filepath.Join(socketfixture.TempRoot(t), "caller-home")
 	fixture.callerSessionRoot = filepath.Join(fixture.callerHome, "pi-sessions")
 	fixture.savedSessionRoot = filepath.Join(savedHome, "pi-sessions")
 	for _, path := range []string{fixture.callerSessionRoot, fixture.savedSessionRoot} {

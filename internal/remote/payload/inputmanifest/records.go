@@ -6,6 +6,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/filepaths"
 	filemanifest "github.com/hishamkaram/delegation-layer/internal/remotefiles/manifest"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
@@ -49,13 +50,18 @@ func Read(tx *taskdir.ControlTransaction) (filemanifest.Manifest, error) {
 	for index := 0; index < start.Count; index++ {
 		var entry filemanifest.Entry
 		if err := tx.Read(fmt.Sprintf("input-%05d.json", index), &entry); err != nil {
-			return manifest, err
+			// The ready record requires this entry. Its absence is a
+			// verdict on that record only once the transaction proves it.
+			if task.RecordAbsent(err) {
+				err = tx.Refuse(prooferr.Classify(task.ErrEvidenceFault, err))
+			}
+			return filemanifest.Manifest{}, err
 		}
 		manifest.Entries = append(manifest.Entries, entry)
 	}
 	digest, err := filemanifest.ManifestSHA256(manifest)
 	if err != nil {
-		return manifest, err
+		return filemanifest.Manifest{}, err
 	}
 	if digest != start.SHA256 {
 		return filemanifest.Manifest{}, tx.Refuse(taskfault.ErrIdentityMismatch)

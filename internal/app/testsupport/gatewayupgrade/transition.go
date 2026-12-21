@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/gatewayupgrade/internal/nativeprofile"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/nativecli"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/upgradedriver"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/nativeupgrade"
 	gatewayoptions "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/options"
 	gatewayreply "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/reply"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
@@ -79,8 +80,19 @@ func Run(t *testing.T, ctx context.Context, f *nativecli.Fixture, profile *nativ
 }
 
 func gatewayUpgradeNativePending(response gatewayreply.Response, code int, operation string) bool {
-	return code == 3 && response.Failure == "gateway_upgrade_pending" && response.NextAction == "retry_gateway_upgrade_same_profile" &&
-		response.Upgrade.Phase == "supervisor_transition" && response.Upgrade.Supervisor.Pending && response.Upgrade.Supervisor.OperationID == operation
+	if code != 3 || response.Failure != "gateway_upgrade_pending" || response.NextAction != "retry_gateway_upgrade_same_profile" {
+		return false
+	}
+	progress := response.Upgrade
+	if progress == nil || progress.ServiceRestarted || progress.Native.RootContextMatches || progress.Native.CapabilitiesVerified {
+		return false
+	}
+	// Only a fresh invocation may repeat maintenance without a bound operation.
+	if operation == "" {
+		return progress.Phase == "supervisor_maintenance_pending" && progress.Supervisor == (nativeupgrade.NativeTransition{})
+	}
+	transition := progress.Supervisor
+	return progress.Phase == "supervisor_transition" && transition.Pending && transition.OperationID == operation && transition.Validate() == nil
 }
 
 func AssertCompletion(t *testing.T, ctx context.Context, f *nativecli.Fixture, profile *nativeprofile.Profile, services *connector.Services, response gatewayreply.Response, operation string) {

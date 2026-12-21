@@ -229,10 +229,7 @@ func (tx *ControlTransaction) Read(name string, record any) error {
 		// control fact; beside a content failure only its I/O part is.
 		if recordfault.ContentFailed(err) {
 			tx.noteRead()
-			if failure := recordfault.FirstIO(err); failure != nil {
-				return errors.Join(err, tx.IndependentNative(failure))
-			}
-			return err
+			return recordfault.MarkCleanup(err, tx.IndependentNative)
 		}
 		if recordfault.IOFailed(err) {
 			return tx.IndependentNative(err)
@@ -325,11 +322,13 @@ func (tx *ControlTransaction) marked(err error) bool {
 // about the store: so no mark encloses a protected class. A finding the same
 // primitive can return, absence, a refused symlink, the evidence fault of
 // unsafe metadata or an identity mismatch, is returned unmarked and is
-// withheld beside a failed proof. Label a marked fault outside the mark:
+// withheld beside a failed proof. Only a close identified by the opener
+// itself can be marked separately beside such a finding.
+// Label a marked fault outside the mark:
 // prooferr.Classify(class, tx.IndependentNative(err)). It returns nil for nil.
 func (tx *ControlTransaction) IndependentNative(err error) error {
-	if err == nil || !prooferr.AllErrorCauses(err, recordfault.Native) {
-		return err
+	if !prooferr.AllErrorCauses(err, recordfault.Native) {
+		return recordfault.MarkCleanup(err, tx.IndependentNative)
 	}
 	return tx.Independent(err)
 }

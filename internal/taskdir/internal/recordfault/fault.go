@@ -5,8 +5,10 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/controlfact"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/privatefile"
 	"golang.org/x/sys/unix"
 )
 
@@ -36,7 +38,8 @@ type recordIOError struct{ cause error }
 func (e *recordIOError) Error() string { return e.cause.Error() }
 func (e *recordIOError) Unwrap() error { return e.cause }
 
-// IOFailed reports whether err carries a record I/O failure.
+// IOFailed reports whether err carries a record I/O failure. Other causes
+// in the same error may still be findings that require proof.
 func IOFailed(err error) bool {
 	var failure *recordIOError
 	return errors.As(err, &failure)
@@ -44,12 +47,30 @@ func IOFailed(err error) bool {
 
 // Open marks an open failure as I/O only when it is a native
 // fault: absence, the evidence fault of unsafe metadata and a refused
-// symlink are findings about the record and stay unmarked.
+// symlink are findings about the record and stay unmarked. A descriptor
+// cleanup failure beside one of those findings keeps its own I/O identity.
 func Open(err error) error {
 	if !prooferr.AllErrorCauses(err, Native) {
-		return err
+		return MarkCleanup(err, Open)
 	}
 	return &recordIOError{cause: err}
+}
+
+// MarkCleanup leaves the finding and its control fact outside the mark.
+// Keep the original diagnostic and never add a second copy of the cause.
+func MarkCleanup(err error, mark func(error) error) error {
+	var fact *controlfact.ControlFactError
+	if errors.As(err, &fact) && prooferr.ExactCause(err, fact) {
+		cause, marked := privatefile.MarkCleanup(fact.Cause, mark)
+		if !marked {
+			return err
+		}
+		updated := *fact
+		updated.Cause = cause
+		return &updated
+	}
+	result, _ := privatefile.MarkCleanup(err, mark)
+	return result
 }
 
 // Native reports a leaf cause that is a failure to reach the store, not
@@ -77,7 +98,7 @@ func ReadFaults(err error) error {
 		}
 		return errors.Join(kept...)
 	}
-	return FirstIO(err)
+	return IOFaults(err)
 }
 
 // Bounded preserves size verdicts and interruption while
@@ -92,13 +113,26 @@ func Bounded(err error) error {
 func Content(err error) error { return &recordContentError{cause: err} }
 func IO(err error) error      { return &recordIOError{cause: err} }
 
-// FirstIO extracts the concrete descriptor failure without retaining nearby verdicts.
-func FirstIO(err error) error {
+// IOFaults keeps every marked read and close fault, without surrounding
+// findings. Stop at each mark so its underlying cause appears once.
+func IOFaults(err error) error {
+	if err == nil {
+		return nil
+	}
 	var failure *recordIOError
-	if errors.As(err, &failure) {
+	if errors.As(err, &failure) && prooferr.ExactCause(err, failure) && prooferr.AllErrorCauses(failure, Native) {
 		return failure
 	}
-	return nil
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var kept []error
+		for _, cause := range joined.Unwrap() {
+			if fault := IOFaults(cause); fault != nil {
+				kept = append(kept, fault)
+			}
+		}
+		return prooferr.JoinOutcome(kept...)
+	}
+	return IOFaults(errors.Unwrap(err))
 }
 
 // NeedsProof reports whether an acting refusal depends on a visible record.

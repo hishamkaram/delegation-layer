@@ -22,6 +22,9 @@ func TestPackageFamilies(t *testing.T) {
 		{"XMLAccess.go", "XMLRead_test.go"},
 		{"IOAccess.go", "io_read.py"},
 		{"test_x_access.py", "x_read.py"},
+		{"_capture_read.py", "_capture_write.py"},
+		{"_capture_read.py", "test__capture_write.py"},
+		{"_capture_read.mjs", "captureWrite.mjs"},
 		{"x-access.sh", "x_read.md"},
 		{".github/x-access.yml", ".github/x-read.toml"},
 		{"x_other.go", "x_read.go"},
@@ -39,6 +42,7 @@ func TestCohesionAndNativeVariants(t *testing.T) {
 		"x/Reader.go", "x/Runner.go", "x/access.go", "x/read.go", "x/read_test.go", "x/read_linux.go", "x/read_darwin_arm64_test.go",
 		"y/read.go", "x/reader.py", "x/test_reader.py", "x/test_access.py", "x/view.mjs", "x/view.test.mjs",
 		"worker/input_frame.go", "worker/input_frame_linux_test.go", "reader/input_limit.go", "x/entrypoint.sh", "x/entry.css",
+		"private/_capture.py", "private/test__capture.py", "private/__init__.py", "private/__main__.py",
 	}
 	if got := families(t, nil, paths); len(got) > 0 {
 		t.Fatalf("valid owner or native pairing rejected: %q", got)
@@ -82,6 +86,10 @@ func TestPlatformSelectionMustBeProven(t *testing.T) {
 		reject              bool
 	}{
 		{"lock_linux.go", "lock_other.go", "!linux", false},
+		{"lock_linux_test.go", "lock_other_test.go", "!linux", false},
+		{"lock_darwin_arm64_test.go", "lock_other_arm64_test.go", "!darwin", false},
+		{"lock_darwin_arm64_test.go", "lock_other_amd64_test.go", "!darwin", true},
+		{"lock_linux.go", "lock_other_test.go", "!linux", true},
 		{"lock_linux.go", "lock_other.go", "!darwin", true},
 		{"lock_linux.go", "lock_other.go", "!linux && !darwin", true},
 		{"lock_darwin.go", "lock_other.go", "!darwin", false},

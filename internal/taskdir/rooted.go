@@ -79,9 +79,7 @@ func (s *Store) readRecord(path string, dst any) (resultErr error) {
 	} else if readErr != nil {
 		readErr = recordfault.IO(readErr)
 	}
-	if closeErr := f.Close(); closeErr != nil {
-		readErr = errors.Join(readErr, recordfault.IO(closeErr))
-	}
+	readErr = privatefile.FinishRead(f, readErr, recordfault.IO)
 	if readErr != nil {
 		return readErr
 	}

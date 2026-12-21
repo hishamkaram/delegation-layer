@@ -227,13 +227,14 @@ func lifetimeGuardianTestOptions(
 		BootID: func() (string, error) {
 			return "test-boot", nil
 		},
-		StartWorker:        fixture.worker.Start,
-		WaitWorker:         fixture.worker.Wait,
-		AbortWorker:        fixture.worker.Abort,
-		KillUnwaitedWorker: fixture.worker.KillUnwaited,
-		AwaitWorkerAbsent:  fixture.worker.AwaitAbsent,
+		StartWorker:          fixture.worker.Start,
+		WaitWorker:           fixture.worker.Wait,
+		AbortWorker:          fixture.worker.Abort,
+		KillUnwaitedWorker:   fixture.worker.KillUnwaited,
+		AwaitWorkerAbsent:    fixture.worker.AwaitAbsent,
+		AwaitWorkerPIDVacant: fixture.worker.AwaitPIDVacant,
 		ObserveWorker: func(*exec.Cmd) (processidentity.ProcessRef, error) {
-			return processidentity.NewProcessRef(303, "worker-start-token")
+			return processidentity.NewProcessRef(workerfixture.PID, "worker-start-token")
 		},
 		CleanupTimeout: time.Second,
 		FinalizationBackoff: func(ctx context.Context, delay time.Duration) error {

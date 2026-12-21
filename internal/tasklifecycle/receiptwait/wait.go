@@ -15,7 +15,8 @@ func WaitRunnerSupervisorReceipt(parent context.Context, td *taskdir.TaskDir, ti
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	for {
-		receipt, err := td.ReadSupervisorReceipt()
+		// The receipt can arrive after startup's initial durable inspection.
+		receipt, err := td.ReadDurableSupervisorReceipt()
 		if err == nil {
 			return receipt, nil
 		}

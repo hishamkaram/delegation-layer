@@ -11,9 +11,9 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	pueueenv "github.com/hishamkaram/delegation-layer/internal/pueue/controlenv"
 	supervisorfixtureexecutable "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/executable"
-	supervisorfixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
 
 // Stashed and Ended are the row states a fake
@@ -28,7 +28,7 @@ const (
 // enqueue.
 func fakeSupervisorTask(t *testing.T, rootID, taskID, rowStatus string) (*pueue.Client, pueue.Options, string) {
 	t.Helper()
-	base := supervisorfixturepaths.CanonicalTempDir(t)
+	base := socketfixture.TempRoot(t)
 	executable, configPath := filepath.Join(base, "pueue"), filepath.Join(base, "pueue.json")
 	statusPath, commandLog := filepath.Join(base, "status.json"), filepath.Join(base, "commands.log")
 	supervisorfixtureexecutable.WriteExecutable(t, executable, `#!/bin/sh
@@ -70,14 +70,14 @@ esac
 		ObservationTimeout: pueue.DefaultObservationTimeout,
 	}
 	client, err := pueue.Bind(t.Context(), executable, configPath, options)
-	if err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(func() {
 		if closeErr := client.Close(); closeErr != nil {
 			t.Error(closeErr)
 		}
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	return client, options, commandLog
 }
 

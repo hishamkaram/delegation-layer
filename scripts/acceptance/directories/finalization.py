@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import os
 import stat
+from scripts.acceptance.directories.ancestry import require_creation_order
 from scripts.acceptance.directories.journal import directory_identity_record
 from scripts.acceptance.directories.operations import OwnedDirectory
 from scripts.acceptance.directories.operations import _check_cleanup_deadline
@@ -166,6 +167,7 @@ def _finalization_authorities(
     entries = tuple(owned_directories)
     require(all(isinstance(entry, OwnedDirectory) for entry in entries),
             "acceptance cleanup requires identity tokens")
+    require_creation_order(entry.directory for entry in entries)
     retained_entry_ids = _validate_retained_owned_directories(entries, retained_entries)
     entry_identities = {
         id(entry): directory_identity_record(entry) for entry in entries

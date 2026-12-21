@@ -59,13 +59,18 @@ func (g *gate) awaitExit() error {
 		switch {
 		case err == nil, errors.Is(err, unix.ECHILD):
 			return nil
-		case errors.Is(err, unix.ENOSYS), errors.Is(err, unix.EINVAL), errors.Is(err, unix.EPERM), errors.Is(err, unix.EACCES):
+		case waitidUnavailable(err):
 			return unsupported(g.pid, err)
 		}
 		// Transient errors never authorize a reap. Retry at a bounded rate
 		// without delaying the abort owner behind this probe.
 		time.Sleep(delay)
 	}
+}
+
+func waitidUnavailable(err error) bool {
+	return errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EINVAL) ||
+		errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES)
 }
 
 func unsupported(pid int, err error) error {
@@ -124,7 +129,7 @@ func (g *gate) verify(ctx context.Context, ref processidentity.ProcessRef) (bool
 			continue
 		case errors.Is(err, unix.ECHILD):
 			return false, nil
-		case errors.Is(err, unix.ENOSYS):
+		case waitidUnavailable(err):
 			return false, unsupported(g.pid, err)
 		case err != nil:
 			return false, fmt.Errorf("probe child %d before its signal: %w", g.pid, err)

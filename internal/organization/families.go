@@ -37,6 +37,9 @@ func Families(tree fs.FS, paths []string) ([][]string, error) {
 				return nil, err
 			}
 		}
+		// Leading separators mark private or hidden files. The first word
+		// still identifies the family, including in test__name.py.
+		name = strings.TrimLeftFunc(name, separator)
 		head := leadingWord(name)
 		if head == "" {
 			continue
@@ -94,11 +97,15 @@ func logicalName(file string) string {
 	return stem
 }
 
+func separator(r rune) bool {
+	return r == '-' || r == '_' || r == '.' || unicode.IsSpace(r)
+}
+
 func leadingWord(stem string) string {
 	var previous rune
 	var previousStart int
 	for pos, current := range stem {
-		if current == '-' || current == '_' || current == '.' || unicode.IsSpace(current) {
+		if separator(current) {
 			if pos == len(stem)-1 {
 				return stem
 			}

@@ -5,7 +5,18 @@ import (
 
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/queueobservation"
+	"github.com/hishamkaram/delegation-layer/internal/task"
 )
+
+// WithholdQueue retains only pending ownership from a queue whose proof
+// failed. Call it before deriving any liveness from that row. Independent
+// observations, such as an existing lifetime inspection, are unchanged.
+func (o *Observation) WithholdQueue(observation queueobservation.Observation) queueobservation.Observation {
+	o.AdmissionObserved, o.Admission = true, task.AdmissionUnknown
+	o.Supervisor = nil
+	o.Pending = ObservedPending(observation)
+	return queueobservation.Observation{Pending: observation.Pending}
+}
 
 func ObservedPending(observation queueobservation.Observation) PendingKind {
 	if observation.Pending == nil {

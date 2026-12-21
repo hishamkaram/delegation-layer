@@ -202,6 +202,55 @@ class DirectoryOwnerTests(OwnershipFixture):
         with self.assertRaises(RuntimeError):
             owner.rollback()
 
+    def test_failed_publication_retires_only_the_original_empty_stage(self):
+        for replace in (False, True):
+            with self.subTest(replace=replace):
+                before = open_descriptors()
+                roots, children = DirectoryPinOwner(self), DirectoryPinOwner(self)
+                path = self.root / ("swapped" if replace else "matched")
+                parent = roots.create("namespace", path, self.root)
+                target = path / "child"
+                primary = OSError("publication refused")
+                rename = directories._rename_noreplace
+                discard = directories._discard_empty_creation
+                staged = []
+
+                def reject_child(source_fd, source, destination_fd, destination):
+                    if destination == target.name:
+                        raise primary
+                    return rename(source_fd, source, destination_fd, destination)
+
+                def before_discard(token, name):
+                    stage = path / name
+                    if replace:
+                        stage.rename(self.root / "original")
+                        stage.mkdir()
+                    staged.append((stage, stage.stat()))
+                    discard(token, name)
+
+                with patch.object(directories, "_rename_noreplace", side_effect=reject_child), \
+                        patch.object(directories, "_discard_empty_creation", side_effect=before_discard), \
+                        self.assertRaises(OSError) as caught:
+                    children.create_child("child", target, parent)
+                self.assertIs(caught.exception, primary)
+                (stage, identity), = staged
+                self.assertFalse(target.exists())
+                if replace:
+                    self.assertTrue(stage.is_dir())
+                    self.assertTrue(any("cleanup failed" in note for note in primary.__notes__))
+                    with self.assertRaises(RuntimeError):
+                        children.rollback()
+                    with self.assertRaises(RuntimeError):
+                        roots.rollback()
+                    self.assertTrue((self.root / "original").is_dir())
+                    self.assertTrue(os.path.samestat(stage.stat(), identity))
+                else:
+                    self.assertFalse(stage.exists())
+                    children.rollback()
+                    roots.rollback()
+                    self.assertFalse(path.exists())
+                self.assertEqual(open_descriptors(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

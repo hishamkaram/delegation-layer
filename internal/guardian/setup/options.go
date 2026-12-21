@@ -83,7 +83,10 @@ type Options struct {
 	KillUnwaitedWorker func(*exec.Cmd) error
 	// AwaitWorkerAbsent proves an observed worker absent by its exact identity.
 	// It is used only when the worker's Wait failed before reaping it.
-	AwaitWorkerAbsent      func(context.Context, processidentity.ProcessRef) error
+	AwaitWorkerAbsent func(context.Context, processidentity.ProcessRef) error
+	// AwaitWorkerPIDVacant proves no live occupant remains at the started
+	// PID when observation and Wait both failed without a reaped status.
+	AwaitWorkerPIDVacant   func(context.Context, int) error
 	WaitRecordRetry        func(context.Context) error
 	TerminationRecordRetry func(context.Context) error
 	FinalizationBackoff    func(context.Context, time.Duration) error

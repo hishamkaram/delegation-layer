@@ -9,11 +9,11 @@
   },
   {
     "path": "internal/app/migration_test.go",
-    "sha256": "e0e43aed5d387947fb00498f3f5d84c1db6080d2177eb95c7f6413d44a27c46e",
+    "sha256": "be1061b5bececc133793fb37c379e0d08d9bed9818270840520c45e1e97ea2ac",
     "owner": "Application migration of historical supervisor bindings",
     "invariant": "A retry must preserve the selected installation, task bytes and group identity across partial transitions, including refusal before shutdown.",
     "consumers": "Explicit supervisor migration and inspection callback recovery scenarios",
-    "constraint": "The application fixture replaces its private current client and the scenario's successor under the same bootstrap lock. It must register the client even on a failed preparation. Moving the scenarios outside app would expose the live lookup, command outcome and authority to replace the fixture's client. Separate fixtures own historical pair files, restart intent, group alternatives and callback installation."
+    "constraint": "Under the bootstrap lock, prepareStoppedInspectionMigration registers even a failed client acquisition, replaces the fixture's private current client and records the migration result. Externalizing these scenarios would expose the live lookup and authority to replace the client. Historical pair files, restart intent, group alternatives and callback installation have separate fixture owners. Public refusal guidance is tested directly in supervisormigration."
   },
   {
     "path": "internal/gatewayservice/job_test.go",
