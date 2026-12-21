@@ -1,9 +1,12 @@
 package policy
 
 import (
+	"slices"
+
 	commandoutput "github.com/hishamkaram/delegation-layer/internal/app/output"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorupgrade"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/commandcapture"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/ownerretry"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
 )
 
@@ -17,7 +20,14 @@ const (
 	errColdUpgradeBlocked             DriverError = "public control did not permit repetition"
 )
 
-func Decide(root, operation string, phase infraupgrade.UpgradePhase, command commandcapture.Result) (supervisorupgrade.Response, bool, error) {
+func Decide(root, operation string, phase infraupgrade.UpgradePhase, arguments []string, command commandcapture.Result) (supervisorupgrade.Response, bool, error) {
+	// A replacement may still be preparing itself before reporting an
+	// operation. Once an identity is known, a missing report must stop us.
+	if operation == "" && phase == infraupgrade.UpgradeAwaitingInstallation &&
+		slices.Equal(arguments, []string{"ensure-owner", "--prepare-upgrade"}) &&
+		ownerretry.Repeat(root, command.Response, command.Code, command.Err) {
+		return supervisorupgrade.Response{}, true, nil
+	}
 	if !coldUpgradeCommandIsClean(root, command) {
 		return supervisorupgrade.Response{}, false, errColdUpgradeResponseUnavailable
 	}

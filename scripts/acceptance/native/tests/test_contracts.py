@@ -9,10 +9,18 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from scripts.acceptance.native import workflow as gate
+from scripts.acceptance.evidence.validation import AcceptanceFailure
+from scripts.acceptance.native.fixtures import marker_answer
+from scripts.acceptance.native.fixtures import random_marker
+from scripts.acceptance.native.fixtures import require_replay_unchanged
+from scripts.acceptance.native.fixtures import require_same_session
+import secrets
+from scripts.acceptance.native.fixtures import verify_read_only_answer
 from scripts.acceptance.native import collection as collection_impl
 from scripts.acceptance.native.binding_policy import _validate_bound_provider_record
 from scripts.acceptance.native.bindings import ProviderRuntimeBindings
 from scripts.acceptance.native.constants import case_task_budget
+from scripts.acceptance.native.question import interactive_request
 
 
 class InteractiveRequestContractTests(unittest.TestCase):
@@ -28,29 +36,29 @@ class InteractiveRequestContractTests(unittest.TestCase):
             state = self.question()
             state["pending_requests"][0]["blocking"] = blocking
             with self.subTest(blocking=blocking):
-                self.assertEqual(gate.NativeAcceptance.interactive_request(state), ("a" * 32, "recorded-turn"))
+                self.assertEqual(interactive_request(state), ("a" * 32, "recorded-turn"))
 
     def test_pending_question_still_rejects_missing_nonboolean_and_changed_identity(self):
         for blocking in (None, "false", "true", 0, 1, [], {}):
             state = self.question()
             state["pending_requests"][0]["blocking"] = blocking
-            with self.subTest(blocking=blocking), self.assertRaises(gate.AcceptanceFailure):
-                gate.NativeAcceptance.interactive_request(state)
+            with self.subTest(blocking=blocking), self.assertRaises(AcceptanceFailure):
+                interactive_request(state)
         state = self.question()
         del state["pending_requests"][0]["blocking"]
-        with self.assertRaises(gate.AcceptanceFailure):
-            gate.NativeAcceptance.interactive_request(state)
+        with self.assertRaises(AcceptanceFailure):
+            interactive_request(state)
         for field, value in (("id", "invalid"), ("turn_id", ""), ("turn_id", None)):
             state = self.question()
             state["pending_requests"][0][field] = value
-            with self.subTest(field=field, value=value), self.assertRaises(gate.AcceptanceFailure):
-                gate.NativeAcceptance.interactive_request(state)
+            with self.subTest(field=field, value=value), self.assertRaises(AcceptanceFailure):
+                interactive_request(state)
         for field, value in (("id", "other"), ("text", "Different question"),
                              ("options", ["Green", "Blue"]), ("multiple", True)):
             state = self.question()
             state["pending_requests"][0]["questions"][0][field] = value
-            with self.subTest(field=field), self.assertRaises(gate.AcceptanceFailure):
-                gate.NativeAcceptance.interactive_request(state)
+            with self.subTest(field=field), self.assertRaises(AcceptanceFailure):
+                interactive_request(state)
 
 
 class OptionalRuntimeDiagnosticsTests(unittest.TestCase):
@@ -80,7 +88,7 @@ class OptionalRuntimeDiagnosticsTests(unittest.TestCase):
                     self.assertEqual(bindings.record(self.task_id, meta, Path("/admitted/provider"))[
                         "sha256"], digest)
                 else:
-                    with self.assertRaises(gate.AcceptanceFailure):
+                    with self.assertRaises(AcceptanceFailure):
                         bindings.record(self.task_id, meta, Path("/admitted/provider"))
 
     def test_started_envelope_allows_absent_diagnostics(self):
@@ -91,7 +99,7 @@ class OptionalRuntimeDiagnosticsTests(unittest.TestCase):
             record, "provider.started.json", "b" * 32, self.task_id, "d" * 64, "c" * 64), record)
         for field, value in (("provider_version", None), ("provider_sha256", None),
                              ("provider_version", " \t"), ("provider_sha256", "bad")):
-            with self.subTest(field=field, value=value), self.assertRaises(gate.AcceptanceFailure):
+            with self.subTest(field=field, value=value), self.assertRaises(AcceptanceFailure):
                 _validate_bound_provider_record(dict(record, **{field: value}),
                     "provider.started.json", "b" * 32, self.task_id, "d" * 64, "c" * 64)
 
@@ -116,7 +124,7 @@ class OptionalRuntimeDiagnosticsTests(unittest.TestCase):
                        *({"budget_nanos": 0, "budget_unlimited": marker}
                          for marker in (0, 1, "true", None)),
                        {"budget_nanos": 1, "unexpected": True}):
-            with self.subTest(fields=fields), self.assertRaises(gate.AcceptanceFailure):
+            with self.subTest(fields=fields), self.assertRaises(AcceptanceFailure):
                 _validate_bound_provider_record({**base, **fields}, "provider.start", "b" * 32,
                     self.task_id, "d" * 64, "c" * 64)
 
@@ -124,14 +132,14 @@ class OptionalRuntimeDiagnosticsTests(unittest.TestCase):
         for field, value in (("provider_executable", "/another/provider"),
                              ("provider_version", "upgraded")):
             with self.subTest(field=field), self.assertRaisesRegex(
-                    gate.AcceptanceFailure, "runtime identities differ"):
+                    AcceptanceFailure, "runtime identities differ"):
                 self.bindings.record(self.task_id, self.meta, Path("/admitted/provider"),
                     launch_evidence=(self.started, dict(self.started, **{field: value})))
         self.bindings.record(self.task_id, self.meta, Path("/admitted/provider"),
                              started_evidence=self.started)
-        with self.assertRaisesRegex(gate.AcceptanceFailure, "coverage is incomplete"):
+        with self.assertRaisesRegex(AcceptanceFailure, "coverage is incomplete"):
             self.bindings.receipt({self.task_id, "b" * 32})
-        with self.assertRaisesRegex(gate.AcceptanceFailure, "changed its admitted"):
+        with self.assertRaisesRegex(AcceptanceFailure, "changed its admitted"):
             self.bindings.record(self.task_id, self.meta, Path("/admitted/provider"),
                                  started_evidence={"provider_executable": "/other/provider"})
 
@@ -255,7 +263,7 @@ class NativePolicyBindingTests(unittest.TestCase):
                 with self.subTest(pending=pending, damage=index):
                     fixture = NativeTaskBindingFixture(self.root, pending=pending)
                     damage(fixture.policy)
-                    with self.assertRaises(gate.AcceptanceFailure):
+                    with self.assertRaises(AcceptanceFailure):
                         fixture.bind()
 
     def test_other_contracts_and_start_exit_consistency_stay_strict(self):
@@ -270,25 +278,25 @@ class NativePolicyBindingTests(unittest.TestCase):
             with self.subTest(damage=index):
                 fixture = NativeTaskBindingFixture(self.root)
                 damage(fixture)
-                with self.assertRaises(gate.AcceptanceFailure):
+                with self.assertRaises(AcceptanceFailure):
                     fixture.bind()
 
 
 class NativeAcceptanceOracleTests(unittest.TestCase):
     def test_read_only_brief_and_answer_require_the_random_marker(self):
-        with patch.object(gate.secrets, "token_hex", side_effect=["a" * 48, "b" * 48]):
-            first_marker = gate.random_marker()
-            second_marker = gate.random_marker()
+        with patch.object(secrets, "token_hex", side_effect=["a" * 48, "b" * 48]):
+            first_marker = random_marker()
+            second_marker = random_marker()
         self.assertNotEqual(first_marker, second_marker)
         marker_text = first_marker.decode().removesuffix("\n")
-        expected = gate.marker_answer(marker_text, continuation=False)
-        continued = gate.marker_answer(marker_text, continuation=True)
-        gate.verify_read_only_answer(expected.encode(), expected, "fresh")
-        gate.verify_read_only_answer((" \n" + expected + "\n ").encode(), expected, "fresh")
-        gate.verify_read_only_answer((continued + "\n").encode(), continued, "resume")
+        expected = marker_answer(marker_text, continuation=False)
+        continued = marker_answer(marker_text, continuation=True)
+        verify_read_only_answer(expected.encode(), expected, "fresh")
+        verify_read_only_answer((" \n" + expected + "\n ").encode(), expected, "fresh")
+        verify_read_only_answer((continued + "\n").encode(), continued, "resume")
         for answer in (b"arbitrary success", (expected + " extra").encode()):
-            with self.assertRaises(gate.AcceptanceFailure):
-                gate.verify_read_only_answer(answer, expected, "fresh")
+            with self.assertRaises(AcceptanceFailure):
+                verify_read_only_answer(answer, expected, "fresh")
 
         with tempfile.TemporaryDirectory(prefix="native-brief-unit-") as directory:
             operation = object.__new__(gate.NativeAcceptance)
@@ -342,13 +350,13 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             operation.workspace = workspace
             operation._validate_pi_runtime_roots()
             (workspace / ".pi").write_text("invalid runtime root")
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "not a directory"):
+            with self.assertRaisesRegex(AcceptanceFailure, "not a directory"):
                 operation._validate_pi_runtime_roots()
 
             (workspace / ".pi").unlink()
             (workspace / ".pi").mkdir()
             (workspace / ".pi" / "tasks").write_text("invalid task root")
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "not a directory"):
+            with self.assertRaisesRegex(AcceptanceFailure, "not a directory"):
                 operation._validate_pi_runtime_roots()
 
     def test_replay_delegates_complete_collection_receipts(self):
@@ -386,19 +394,19 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         self.assertEqual(records["resume"]["outcome"]["evidence_sha256"], "d" * 64)
 
     def test_session_and_replay_oracles_are_strict(self):
-        gate.require_same_session("session-1", "session-1")
-        with self.assertRaises(gate.AcceptanceFailure):
-            gate.require_same_session("session-1", "session-2")
+        require_same_session("session-1", "session-1")
+        with self.assertRaises(AcceptanceFailure):
+            require_same_session("session-1", "session-2")
 
         before: dict[str, dict[str, object]] = {"outcome.json": {"sha256": "a"}}
-        gate.require_replay_unchanged(before, {"outcome.json": {"sha256": "a"}})
-        with self.assertRaises(gate.AcceptanceFailure):
-            gate.require_replay_unchanged(before, {"outcome.json": {"sha256": "b"}})
+        require_replay_unchanged(before, {"outcome.json": {"sha256": "a"}})
+        with self.assertRaises(AcceptanceFailure):
+            require_replay_unchanged(before, {"outcome.json": {"sha256": "b"}})
 
     def test_task_binding_uses_validated_provider_manifest_digest(self):
         with tempfile.TemporaryDirectory(prefix="native-manifest-unit-") as directory:
             fixture = NativeTaskBindingFixture(Path(directory).resolve())
             fixture.bind()
             fixture.records["outcome.json"]["evidence_sha256"] = "f" * 64
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "outcome authority binding"):
+            with self.assertRaisesRegex(AcceptanceFailure, "outcome authority binding"):
                 fixture.bind()

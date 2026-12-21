@@ -17,13 +17,13 @@ from scripts.acceptance.directories.operations import DirectoryOwner, OwnedDirec
 from scripts.acceptance.evidence.validation import AcceptanceFailure, require
 from scripts.acceptance.evidence.files import digest
 from scripts.acceptance.lifetime.evidence import _validate_managed_ordinary_lifetime
-from scripts.acceptance.processes.contracts import BoundedCommandResult
+from scripts.acceptance.processes.control.contracts import BoundedCommandResult
 from scripts.acceptance.private_cli.configuration import SUPERVISOR_UPGRADE_RECOVERY_SCENARIO
 from scripts.acceptance.private_cli.errors import AcceptanceBlocked
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
-from scripts.acceptance.private_cli.fixture_setup import prepare_fixture
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.setup import prepare_fixture
 from scripts.acceptance.private_cli.installation import install_package_layout, install_supervisor_pair
-from scripts.acceptance.private_cli.leases import private_fixture_transition
+from scripts.acceptance.private_cli.leases.transition import private_fixture_transition
 from scripts.acceptance.private_cli.receipt import AcceptanceReceipt
 from scripts.acceptance.private_cli.scheduler.acceptance import finish_case, output_directory
 from scripts.acceptance.private_cli.scheduler.cases import SchedulerCase
@@ -31,18 +31,19 @@ from scripts.acceptance.private_cli.scheduler.historical_state import seed, requ
 from scripts.acceptance.private_cli.scheduler.host import SchedulerHost
 from scripts.acceptance.private_cli.scheduler.occurrences import json_object
 from scripts.acceptance.private_cli.scheduler.releases import RECOVERY_RELEASE, ReleaseInstaller
-from scripts.acceptance.private_cli.scheduler.upgrade import (
-    UpgradeArguments, collect_schedule, create_definition, delete_definitions,
-    entry_count, install_entry_counter, parse_arguments as upgrade_arguments,
-)
-from scripts.acceptance.private_cli.scheduler.upgrade_snapshot import snapshot, require_preserved as require_scheduler_preserved
+from scripts.acceptance.private_cli.scheduler.upgrade.arguments import UpgradeArguments, parse_arguments as upgrade_arguments
+from scripts.acceptance.private_cli.scheduler.upgrade.counter import entry_count, install_entry_counter
+from scripts.acceptance.private_cli.scheduler.upgrade.definitions import create_definition, delete_definitions
+from scripts.acceptance.private_cli.scheduler.upgrade.observations import collect_schedule
+from scripts.acceptance.private_cli.scheduler.upgrade.snapshot import snapshot, require_preserved as require_scheduler_preserved
 from scripts.acceptance.private_cli.supervisor import (
     await_private_owner_absence, private_shutdown_evidence, selected_owner_subject,
     shutdown_observed_supervisor, register_terminal_private_root,
 )
-from scripts.acceptance.private_cli.wrappers import install_wrapper
-from scripts.acceptance.processes.operations import run_bounded_command
-from scripts.acceptance.processes.observation import inherited_environment, wait_until
+from scripts.acceptance.private_cli.wrappers.calls import install_wrapper
+from scripts.acceptance.processes.control.run import run_bounded_command
+from scripts.acceptance.processes.environment import inherited_environment
+from scripts.acceptance.processes.observation import wait_until
 
 
 B_VERSION = "0.7.1-upgrade-b"

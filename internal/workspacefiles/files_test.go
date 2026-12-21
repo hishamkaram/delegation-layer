@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/projecttoken"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -535,14 +536,13 @@ func TestWholeSharedTempIncludesRequestedPrivateLookingFiles(t *testing.T) {
 	defer cancel()
 	tempRoot, _, err := resolveScope(ctx, Scope{Kind: SharedTemp})
 	must(t, err)
-	path, err := os.MkdirTemp(tempRoot, "workspacefiles-whole-temp-")
+	directory, err := fixturepath.TemporaryAt(tempRoot, "workspacefiles-whole-temp-")
+	t.Cleanup(func() { must(t, directory.Finish(true)) })
 	must(t, err)
-	t.Cleanup(func() { must(t, os.RemoveAll(path)) })
+	path := directory.Path()
 	name := ".delegate-private-looking-file"
-	write(t, filepath.Join(path, name), []byte("requested sentinel bytes"))
-	canonicalPath, err := filepath.EvalSymlinks(path)
-	must(t, err)
-	relative, err := filepath.Rel(tempRoot, filepath.Join(canonicalPath, name))
+	must(t, directory.Write(name, []byte("requested sentinel bytes")))
+	relative, err := filepath.Rel(tempRoot, filepath.Join(path, name))
 	must(t, err)
 	request := f.request
 	request.Scope = Scope{Kind: SharedTemp}

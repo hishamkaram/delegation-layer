@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/privatepath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/recordfile"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/pathcontext"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
@@ -397,7 +398,7 @@ func newShutdownLookalike(t *testing.T, fixture supervisorfixture.Paths, canonic
 			t.Error(closeErr)
 		}
 	})
-	lookalike.options.ControlOwnerExecutable = os.Args[0]
+	lookalike.options.ControlOwnerExecutable = ownerpath.Executable(t)
 	return lookalike
 }
 
@@ -518,7 +519,7 @@ func TestBindUnqualifiedPrivateConfigPreservesReadOnlyObservation(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	clone.options.ControlOwnerExecutable = os.Args[0]
+	clone.options.ControlOwnerExecutable = ownerpath.Executable(t)
 	if err = WithBootstrapLockContext(t.Context(), fixture.StateRoot, func(locked context.Context) error {
 		assertUnqualifiedShutdownRefused(t, locked, clone)
 		return nil
@@ -567,7 +568,7 @@ func TestPublishedPrivateRecoveryClientPreservesShutdownConstruction(t *testing.
 	original := bindPrivateForTest(t, fixture.StateRoot, fixture.ClientPath, fixture.DaemonPath)
 	options := privateMigrationTestOptions(fixture.StateRoot, privateTestObservationTimeout)
 	options.RuntimeClientExecutable = fixture.ClientPath
-	options.ControlOwnerExecutable = os.Args[0]
+	options.ControlOwnerExecutable = ownerpath.Executable(t)
 	client, pairErr, err := preparePublishedPrivatePair(t.Context(), original.Binding(), options)
 	t.Cleanup(func() {
 		if closeErr := client.CloseAfterPending(err); closeErr != nil {
@@ -584,7 +585,7 @@ func TestRecordedPrivateMigrationClientPreservesShutdownConstruction(t *testing.
 	fixture := supervisorfixture.New(t)
 	original := bindPrivateForTest(t, fixture.StateRoot, fixture.ClientPath, fixture.DaemonPath)
 	options := privateMigrationTestOptions(fixture.StateRoot, privateTestObservationTimeout)
-	options.ControlOwnerExecutable = os.Args[0]
+	options.ControlOwnerExecutable = ownerpath.Executable(t)
 	var client *Client
 	var prepareErr error
 	t.Cleanup(func() {

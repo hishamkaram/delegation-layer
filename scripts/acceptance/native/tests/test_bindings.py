@@ -16,7 +16,25 @@ from scripts.acceptance.native.tests.support import fixture_text
 from scripts.acceptance.native.tests.support import physical_test_root
 from scripts.acceptance.native.tests.support import queue_oracle
 from scripts.acceptance.native import workflow as gate
-from scripts.acceptance.native import discovery as discovery_impl
+from scripts.acceptance.evidence.validation import AcceptanceFailure
+from scripts.acceptance.native.errors import BlockedFailure
+from scripts.acceptance.native.constants import CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET
+from scripts.acceptance.inspections.binding import INSPECTION_GROUP_PREFIX
+from scripts.acceptance.native.constants import MODEL_DISCOVERY_TASK_BUDGET
+from scripts.acceptance.native.constants import MODEL_DISCOVERY_TASK_BUDGET_NANOS
+from scripts.acceptance.native.constants import PROFILES
+from scripts.acceptance.native.constants import TIMEOUT_RESUME_SOURCE_BUDGET_NANOS
+import scripts.acceptance.native.lifecycle as acceptance_lifecycle
+from scripts.acceptance.native.provider_policy import authentication_blocked
+from scripts.acceptance.native.failure_diagnostics import authentication_unavailable
+from scripts.acceptance.evidence.files import digest as evidence_digest
+from scripts.acceptance.native.binding_policy import dispatch_binding
+from scripts.acceptance.evidence.files import read_json
+from scripts.acceptance.native.discovery import require_discovery
+from scripts.acceptance.native.discovery import resolve_executable
+import shutil
+from scripts.acceptance.evidence.files import write_json
+from scripts.acceptance.native.catalog import observation as discovery_impl
 from scripts.acceptance.native import output as output_impl
 from scripts.acceptance.supervisor.runner_layout import BUNDLE_RUNNER
 
@@ -55,29 +73,29 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         config.write_text("config\n")
         brief = b"timeout source\n"
         (task / "brief.md").write_bytes(brief)
-        gate.write_json(task / "task.json", {
+        write_json(task / "task.json", {
             "root_id": root_id, "task_id": task_id, "provider": "codex:exec",
             "mode": "workspace-write", "canonical_cwd": str(workspace),
             "requested_config": {
                 "permission": "workspace-write", "budget": "3m0s",
             },
-            "budget_nanos": gate.TIMEOUT_RESUME_SOURCE_BUDGET_NANOS,
+            "budget_nanos": TIMEOUT_RESUME_SOURCE_BUDGET_NANOS,
             "brief_length": len(brief),
             "brief_sha256": hashlib.sha256(brief).hexdigest(),
         })
-        spec_digest = gate.digest(task / "task.json")
-        gate.write_json(task / "meta.json", {
+        spec_digest = evidence_digest(task / "task.json")
+        write_json(task / "meta.json", {
             "root_id": root_id, "task_id": task_id, "spec_sha256": spec_digest,
             "containment": "workspace-write",
             "provider_executable": str(provider.resolve()), "provider_version": "",
             "runtime_preflight_sha256": "e" * 64, "environment_recorded": True,
             "effective_config": {"policy": {"runtime_sha256": "f" * 64}},
         })
-        meta_digest = gate.digest(task / "meta.json")
+        meta_digest = evidence_digest(task / "meta.json")
         start = {
             "schema_version": 1, "root_id": root_id, "task_id": task_id,
             "meta_sha256": meta_digest, "spec_sha256": spec_digest,
-            "budget_nanos": gate.TIMEOUT_RESUME_SOURCE_BUDGET_NANOS,
+            "budget_nanos": TIMEOUT_RESUME_SOURCE_BUDGET_NANOS,
             "created_at": "2026-10-15T08:21:52Z",
         }
         started = {
@@ -87,9 +105,9 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             "provider_executable": str(provider.resolve()),
             "provider_version": "fixture-v2", "provider_sha256": "1" * 64,
         }
-        gate.write_json(task / "provider.start", start)
-        gate.write_json(task / "provider.started.json", started)
-        gate.write_json(task / "provider.ref.json", {
+        write_json(task / "provider.start", start)
+        write_json(task / "provider.started.json", started)
+        write_json(task / "provider.ref.json", {
             "root_id": root_id, "task_id": task_id, "provider": "codex:exec",
             "conversation_id": "fixture-session",
         })
@@ -131,35 +149,35 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         for launch in (False, True):
             with self.subTest(launch=launch), tempfile.TemporaryDirectory(prefix="native-start-budget-binding-") as directory:
                 operation, task_id, task = self._timeout_source_binding_operation(Path(directory))
-                start = gate.read_json(task / "provider.start")
+                start = read_json(task / "provider.start")
                 start["budget_nanos"] = 1_000_000_000
-                gate.write_json(task / "provider.start", start, replace=True)
-                with self.assertRaisesRegex(gate.AcceptanceFailure, "provider.start.*budget"):
+                write_json(task / "provider.start", start, replace=True)
+                with self.assertRaisesRegex(AcceptanceFailure, "provider.start.*budget"):
                     operation._request_binding(task_id, require_started_evidence=not launch,
                         require_launch_evidence=launch, budget="3m0s", budget_nanos=180_000_000_000)
 
     def test_request_binding_accepts_unlimited_and_binds_the_start_to_that_task(self):
         with tempfile.TemporaryDirectory(prefix="native-unlimited-start-binding-") as directory:
             operation, task_id, task = self._timeout_source_binding_operation(Path(directory))
-            record = gate.read_json(task / "task.json")
+            record = read_json(task / "task.json")
             record["requested_config"]["budget"], record["budget_nanos"] = "unlimited", 0
-            gate.write_json(task / "task.json", record, replace=True)
-            spec = gate.digest(task / "task.json")
-            meta = gate.read_json(task / "meta.json")
+            write_json(task / "task.json", record, replace=True)
+            spec = evidence_digest(task / "task.json")
+            meta = read_json(task / "meta.json")
             meta["spec_sha256"] = spec
-            gate.write_json(task / "meta.json", meta, replace=True)
+            write_json(task / "meta.json", meta, replace=True)
             for name in ("provider.start", "provider.started.json"):
-                bound = gate.read_json(task / name)
-                bound.update(spec_sha256=spec, meta_sha256=gate.digest(task / "meta.json"))
+                bound = read_json(task / name)
+                bound.update(spec_sha256=spec, meta_sha256=evidence_digest(task / "meta.json"))
                 if name == "provider.start":
                     bound.update(budget_nanos=0, budget_unlimited=True)
-                gate.write_json(task / name, bound, replace=True)
+                write_json(task / name, bound, replace=True)
             operation._request_binding(task_id, require_started_evidence=True, budget="unlimited", budget_nanos=0)
-            start = gate.read_json(task / "provider.start")
+            start = read_json(task / "provider.start")
             start.pop("budget_unlimited")
             start["budget_nanos"] = 300_000_000_000
-            gate.write_json(task / "provider.start", start, replace=True)
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "provider.start.*budget"):
+            write_json(task / "provider.start", start, replace=True)
+            with self.assertRaisesRegex(AcceptanceFailure, "provider.start.*budget"):
                 operation._request_binding(task_id, require_started_evidence=True, budget="unlimited", budget_nanos=0)
 
     def test_timeout_source_binding_writes_refreshed_runtime_identity(self):
@@ -172,7 +190,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
 
             operation.timeout_source_binding(task_id)
 
-            binding = gate.read_json(operation.output / "binding.json")
+            binding = read_json(operation.output / "binding.json")
             self.assertEqual(binding["provider_executable"],
                              str((Path(directory) / "provider").resolve()))
             self.assertEqual(binding["provider_version"], "fixture-v2")
@@ -186,10 +204,10 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             with self.subTest(field=field), tempfile.TemporaryDirectory(
                     prefix="native-timeout-source-binding-tamper-") as directory:
                 operation, task_id, task = self._timeout_source_binding_operation(Path(directory))
-                started = gate.read_json(task / "provider.started.json")
+                started = read_json(task / "provider.started.json")
                 started[field] = value
-                gate.write_json(task / "provider.started.json", started, replace=True)
-                with self.assertRaisesRegex(gate.AcceptanceFailure, "provider.started.json binding"):
+                write_json(task / "provider.started.json", started, replace=True)
+                with self.assertRaisesRegex(AcceptanceFailure, "provider.started.json binding"):
                     operation.timeout_source_binding(task_id)
 
     def test_timeout_source_binding_rejects_malformed_provider_record_envelopes(self):
@@ -211,14 +229,14 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             with self.subTest(name=name, field=field), tempfile.TemporaryDirectory(
                     prefix="native-timeout-source-envelope-") as directory:
                 operation, task_id, task = self._timeout_source_binding_operation(Path(directory))
-                record = gate.read_json(task / name)
+                record = read_json(task / name)
                 if value is None:
                     del record[field]
                 else:
                     record[field] = value
-                gate.write_json(task / name, record, replace=True)
+                write_json(task / name, record, replace=True)
 
-                with self.assertRaisesRegex(gate.AcceptanceFailure, name):
+                with self.assertRaisesRegex(AcceptanceFailure, name):
                     operation.timeout_source_binding(task_id)
 
     def test_completed_binding_still_requires_a_matching_exit_record(self):
@@ -227,17 +245,17 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 operation._request_binding(
                     task_id, require_launch_evidence=True,
-                    budget=gate.CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET,
-                    budget_nanos=gate.TIMEOUT_RESUME_SOURCE_BUDGET_NANOS)
+                    budget=CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET,
+                    budget_nanos=TIMEOUT_RESUME_SOURCE_BUDGET_NANOS)
 
-            started = gate.read_json(task / "provider.started.json")
+            started = read_json(task / "provider.started.json")
             exited = dict(started, provider_version="fixture-v3")
-            gate.write_json(task / "provider.exit", exited)
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "runtime identities differ"):
+            write_json(task / "provider.exit", exited)
+            with self.assertRaisesRegex(AcceptanceFailure, "runtime identities differ"):
                 operation._request_binding(
                     task_id, require_launch_evidence=True,
-                    budget=gate.CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET,
-                    budget_nanos=gate.TIMEOUT_RESUME_SOURCE_BUDGET_NANOS)
+                    budget=CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET,
+                    budget_nanos=TIMEOUT_RESUME_SOURCE_BUDGET_NANOS)
 
     def test_model_discovery_binds_helper_to_selected_provider_executable(self):
         with tempfile.TemporaryDirectory(prefix="native-model-executable-") as directory:
@@ -272,24 +290,25 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             operation.workspace = root / "workspace"
             operation.workspace.mkdir()
             operation.provider_executable = selected.resolve()
-            model_group = gate.INSPECTION_GROUP_PREFIX + fixture_text(operation.models_root_id)
+            model_group = INSPECTION_GROUP_PREFIX + fixture_text(operation.models_root_id)
             journal = {
                 "numeric_task_id": 8,
                 "request": {
                     "binding": {
                         "definition_revision": "model-discovery-v1",
                         "helper_executable": str(selected.resolve()),
-                        "helper_sha256": gate.digest(selected),
+                        # Historical metadata cannot establish current executable identity.
+                        "helper_sha256": "e" * 64,
                     },
                     "task": {
                         "provider": operation.provider,
-                        "mode": gate.PROFILES[operation.provider]["modes"][0],
+                        "mode": PROFILES[operation.provider]["modes"][0],
                         "canonical_cwd": str(operation.workspace),
                         "requested_config": {
-                            "permission": gate.PROFILES[operation.provider]["modes"][0],
-                            "budget": gate.MODEL_DISCOVERY_TASK_BUDGET,
+                            "permission": PROFILES[operation.provider]["modes"][0],
+                            "budget": MODEL_DISCOVERY_TASK_BUDGET,
                         },
-                        "budget_nanos": gate.MODEL_DISCOVERY_TASK_BUDGET_NANOS,
+                        "budget_nanos": MODEL_DISCOVERY_TASK_BUDGET_NANOS,
                         "brief_length": len(b"model discovery"),
                         "brief_sha256": hashlib.sha256(b"model discovery").hexdigest(),
                     },
@@ -297,7 +316,10 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 "result": {"reason": "blocked"},
             }
             status: dict[str, object] = {
-                "groups": {"default": {}, model_group: {}},
+                "groups": {
+                    "default": {"status": "Running", "parallel_tasks": 1},
+                    model_group: {"status": "Running", "parallel_tasks": 1},
+                },
                 "tasks": {"8": {"id": 8}},
             }
 
@@ -309,11 +331,15 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 self.assertIs(validator_type.call_args.kwargs["managed_runner"], True)
                 self.assertEqual(validator_type.call_args.kwargs["runner_placement"], BUNDLE_RUNNER)
 
+                incomplete = {**status, "groups": {"default": {}, model_group: {}}}
+                with self.assertRaisesRegex(AcceptanceFailure, "private queue group .* has missing fields"):
+                    operation._validate_model_discovery_evidence(incomplete, model_group)
+
                 journal["request"]["binding"]["helper_sha256"] = ""
                 operation._validate_model_discovery_evidence(status, model_group)
 
                 journal["request"]["binding"]["helper_executable"] = str(foreign.resolve())
-                with self.assertRaisesRegex(gate.AcceptanceFailure,
+                with self.assertRaisesRegex(AcceptanceFailure,
                                             "model discovery provider binding changed"):
                     operation._validate_model_discovery_evidence(status, model_group)
 
@@ -349,14 +375,14 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             ):
                 with self.subTest(message=message):
                     (raw / "stderr").write_text(message)
-                    self.assertFalse(gate.authentication_unavailable(root))
+                    self.assertFalse(authentication_unavailable(root))
 
             (root / "outcome.json").write_text(json.dumps({"verdict": "committed"}))
-            self.assertFalse(gate.authentication_unavailable(root))
+            self.assertFalse(authentication_unavailable(root))
 
             (root / "outcome.json").write_text(json.dumps({"verdict": "rejected"}))
             (raw / "stderr").write_text("provider returned a normal task refusal")
-            self.assertFalse(gate.authentication_unavailable(root))
+            self.assertFalse(authentication_unavailable(root))
 
             for task_output in (
                 "This task explains how credentials are stored.",
@@ -366,7 +392,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 with self.subTest(task_output=task_output):
                     (raw / "stderr").write_text("")
                     (raw / "stdout").write_text(task_output)
-                    self.assertFalse(gate.authentication_unavailable(root))
+                    self.assertFalse(authentication_unavailable(root))
 
     def test_native_authentication_status_blocks_before_a_provider_turn(self):
         with tempfile.TemporaryDirectory(prefix="native-auth-status-") as directory:
@@ -374,7 +400,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             stdout = process_directory / "stdout"
             operation = object.__new__(gate.NativeAcceptance)
             operation.provider = "claude:print"
-            operation.profile = gate.PROFILES[operation.provider]
+            operation.profile = PROFILES[operation.provider]
             operation.provider_executable = Path("/usr/bin/claude")
             calls = []
 
@@ -385,7 +411,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
 
             operation.direct = Mock(side_effect=direct)
             stdout.write_text('{"loggedIn":false}\n', encoding="utf-8")
-            with self.assertRaisesRegex(gate.BlockedFailure,
+            with self.assertRaisesRegex(BlockedFailure,
                                         "authentication is unavailable"):
                 operation.require_authentication_prerequisite()
             self.assertEqual(calls, [(
@@ -419,7 +445,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                         "data": {"statusCode": status_code, "message": "redacted"},
                     },
                 }) + "\n")
-                self.assertTrue(gate.authentication_unavailable(root))
+                self.assertTrue(authentication_unavailable(root))
 
             (raw / "stdout").write_text("")
             (raw / "stderr").write_text("")
@@ -430,7 +456,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 (root / "outcome.json").write_text(json.dumps({
                     "verdict": "rejected", "diagnostics": [diagnostic],
                 }))
-                self.assertTrue(gate.authentication_unavailable(root))
+                self.assertTrue(authentication_unavailable(root))
 
             for diagnostic in (
                 {"code": "authentication_unavailable", "event": 1,
@@ -444,13 +470,13 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 (root / "outcome.json").write_text(json.dumps({
                     "verdict": "rejected", "diagnostics": [diagnostic],
                 }))
-                self.assertFalse(gate.authentication_unavailable(root))
+                self.assertFalse(authentication_unavailable(root))
 
             (raw / "stdout").write_text(json.dumps({
                 "type": "error",
                 "error": {"name": "APIError", "data": {"statusCode": 500}},
             }) + "\n")
-            self.assertFalse(gate.authentication_unavailable(root))
+            self.assertFalse(authentication_unavailable(root))
 
     def test_admission_authentication_diagnostic_is_blocked_without_task_outcome(self):
         structured = {
@@ -463,21 +489,21 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 },
             },
         }
-        self.assertTrue(gate.authentication_blocked(structured, ""))
+        self.assertTrue(authentication_blocked(structured, ""))
         for diagnostic in (
             "provider authentication unavailable: persistent ChatGPT authentication is required",
             "persistent ChatGPT authentication is required",
         ):
-            self.assertFalse(gate.authentication_blocked({}, diagnostic))
+            self.assertFalse(authentication_blocked({}, diagnostic))
         for diagnostic in (
             "The task explains how credentials and API keys work.",
             "Users can sign in from the account page.",
         ):
-            self.assertFalse(gate.authentication_blocked({}, diagnostic))
-        self.assertFalse(gate.authentication_blocked({}, "provider returned a normal refusal"))
+            self.assertFalse(authentication_blocked({}, diagnostic))
+        self.assertFalse(authentication_blocked({}, "provider returned a normal refusal"))
         changed = json.loads(json.dumps(structured))
         changed["capability"]["live_acceptance"]["authentication"] = "unknown"
-        self.assertFalse(gate.authentication_blocked(changed, ""))
+        self.assertFalse(authentication_blocked(changed, ""))
 
     def test_deeply_nested_structured_failure_is_bounded(self):
         with tempfile.TemporaryDirectory(prefix="native-auth-unit-") as directory:
@@ -486,17 +512,17 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             raw.mkdir()
             (root / "outcome.json").write_text(json.dumps({"verdict": "rejected"}))
             (raw / "stdout").write_text("[" * 20_000 + "0" + "]" * 20_000 + "\n")
-            self.assertFalse(gate.authentication_unavailable(root))
+            self.assertFalse(authentication_unavailable(root))
 
     def test_missing_or_unreadable_outcome_cannot_block(self):
         with tempfile.TemporaryDirectory(prefix="native-auth-unit-") as directory:
             root = Path(directory)
-            self.assertFalse(gate.authentication_unavailable(root))
+            self.assertFalse(authentication_unavailable(root))
             (root / "outcome.json").write_bytes(b"{")
-            self.assertFalse(gate.authentication_unavailable(root))
+            self.assertFalse(authentication_unavailable(root))
 
     def test_output_paths_are_outside_temporary_roots(self):
-        with self.assertRaises(gate.AcceptanceFailure):
+        with self.assertRaises(AcceptanceFailure):
             entry.choose_output("pi:json", "/tmp/native-acceptance-output")
 
     def test_choose_output_accepts_only_the_exact_prepared_aggregate_case(self):
@@ -512,7 +538,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             self.assertEqual(selected, prepared.resolve())
 
             with patch.object(output_impl, "reject_tmp"), \
-                    self.assertRaisesRegex(gate.AcceptanceFailure,
+                    self.assertRaisesRegex(AcceptanceFailure,
                                             "prepared live acceptance output"):
                 entry.choose_output(definition.provider, str(prepared),
                                    "read-only", definition.scenario)
@@ -535,7 +561,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
 
             self.assertEqual(code, 2)
             acceptance.assert_not_called()
-            receipt = gate.read_json(prepared / "failure.json")
+            receipt = read_json(prepared / "failure.json")
             self.assertEqual(receipt["status"], "BLOCKED")
             self.assertEqual(receipt["provider"], definition.provider)
             self.assertIn("requires --model", receipt["error"])
@@ -560,8 +586,8 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             acceptance.assert_not_called()
 
     def test_missing_prerequisite_is_blocked(self):
-        with self.assertRaises(gate.BlockedFailure):
-            gate.resolve_executable(None, Path("/does/not/exist"), "provider")
+        with self.assertRaises(BlockedFailure):
+            resolve_executable(None, Path("/does/not/exist"), "provider")
 
     def test_native_defaults_use_repository_bin_and_preserve_explicit_paths(self):
         with tempfile.TemporaryDirectory(prefix="native-runtime-defaults-") as directory:
@@ -588,10 +614,10 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                                      return_value={"PATH": "/fixture"}), \
                         patch.object(gate, "resolve_executable", side_effect=resolve), \
                         patch.object(gate, "require_discovery"), \
-                        patch.object(gate.acceptance_lifecycle, "require_native_cleanup_observers", return_value=root), \
+                        patch.object(acceptance_lifecycle, "require_native_cleanup_observers", return_value=root), \
                         patch.object(gate, "reject_tmp"), \
                         patch.object(gate, "DirectoryOwner", return_value=owner), \
-                        patch.object(gate.shutil, "which", return_value=None), \
+                        patch.object(shutil, "which", return_value=None), \
                         patch.object(gate.NativeAcceptance, "_initialize_runtime_roots"):
                     gate.NativeAcceptance(args)
                 return args
@@ -628,7 +654,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 ])
             self.assertEqual(code, 2)
             acceptance.assert_not_called()
-            receipt = gate.read_json(output / "failure.json")
+            receipt = read_json(output / "failure.json")
             self.assertEqual(receipt["status"], "BLOCKED")
             self.assertEqual(receipt["requested_model"], None)
             self.assertIn("tool-capable configured route", receipt["error"])
@@ -641,7 +667,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             target.chmod(0o700)
             alias = root / "provider-alias"
             alias.symlink_to(target)
-            self.assertEqual(gate.resolve_executable(str(alias), target, "provider"), target.resolve())
+            self.assertEqual(resolve_executable(str(alias), target, "provider"), target.resolve())
 
     def test_pueue_discovery_rejects_same_bytes_at_a_different_path(self):
         with tempfile.TemporaryDirectory(prefix="native-pueue-discovery-unit-") as directory:
@@ -655,9 +681,9 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             selected.chmod(0o700)
             environment = {"PATH": str(root)}
 
-            gate.require_discovery("pueue", discovered, environment)
-            with self.assertRaises(gate.BlockedFailure):
-                gate.require_discovery("pueue", selected, environment)
+            require_discovery("pueue", discovered, environment)
+            with self.assertRaises(BlockedFailure):
+                require_discovery("pueue", selected, environment)
 
     def test_dispatch_binding_requires_exact_supervisor_identity(self):
         response: dict[str, object] = {
@@ -665,12 +691,12 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             "root_id": "b" * 32,
             "supervisor": {"matched": True, "numeric_task_id": 7},
         }
-        self.assertEqual(gate.dispatch_binding(response, "a" * 32, "fresh"), ("b" * 32, 7))
-        with self.assertRaises(gate.AcceptanceFailure):
-            gate.dispatch_binding(response, "c" * 32, "fresh")
+        self.assertEqual(dispatch_binding(response, "a" * 32, "fresh"), ("b" * 32, 7))
+        with self.assertRaises(AcceptanceFailure):
+            dispatch_binding(response, "c" * 32, "fresh")
         fixture_record(response["supervisor"])["matched"] = False
-        with self.assertRaises(gate.AcceptanceFailure):
-            gate.dispatch_binding(response, "a" * 32, "fresh")
+        with self.assertRaises(AcceptanceFailure):
+            dispatch_binding(response, "a" * 32, "fresh")
 
     def test_dispatch_failure_syncs_only_positive_ops_ownership(self):
         root = "a" * 32
@@ -708,8 +734,8 @@ class NativeFailureReceiptBudgetTests(unittest.TestCase):
     DISPOSITIONS = (
         ("returned", 1, "failed", "FAIL", False),
         ("returned", 2, "BLOCKED", "BLOCKED", True),
-        (gate.AcceptanceFailure("provider rejected the task"), 1, "failed", "FAIL", False),
-        (gate.BlockedFailure("authentication unavailable"), 2, "BLOCKED", "BLOCKED", True),
+        (AcceptanceFailure("provider rejected the task"), 1, "failed", "FAIL", False),
+        (BlockedFailure("authentication unavailable"), 2, "BLOCKED", "BLOCKED", True),
         (RuntimeError("unexpected harness failure"), 1, "failed", "FAIL", False),
     )
 
@@ -753,14 +779,14 @@ class NativeFailureReceiptBudgetTests(unittest.TestCase):
 
             self.assertEqual(exit_code, code)
             self.assertEqual(finalized, [(False, blocked)])
-            receipt = gate.read_json(prepared / "failure.json")
+            receipt = read_json(prepared / "failure.json")
             self.assertEqual(receipt["status"], status)
             self.assertEqual((receipt["requested_model"], receipt["requested_effort"]), (None, None))
             # The native evidence reader accepts the receipt as this case's source.
             source, digest, error = native_evidence_cases._read_case_source(prepared, row_status)
             self.assertIsNone(error)
             self.assertEqual(source, receipt)
-            self.assertEqual(digest, gate.digest(prepared / "failure.json"))
+            self.assertEqual(digest, evidence_digest(prepared / "failure.json"))
             return receipt
 
     def test_entry_failure_and_blocked_receipts_bind_the_case_budget(self):
@@ -793,12 +819,12 @@ class NativeFailureReceiptBudgetTests(unittest.TestCase):
     def test_model_discovery_receipts_bind_the_discovery_operation_budget_on_every_exit(self):
         # `delegate models` runs one bounded inspection whose persisted request
         # the discovery binding requires to be exactly 5m0s, for every provider.
-        self.assertEqual((gate.MODEL_DISCOVERY_TASK_BUDGET, gate.MODEL_DISCOVERY_TASK_BUDGET_NANOS),
+        self.assertEqual((MODEL_DISCOVERY_TASK_BUDGET, MODEL_DISCOVERY_TASK_BUDGET_NANOS),
                          ("5m0s", 300_000_000_000))
         for provider, permission, scenario in self.BUDGETS:
             definition = self._definition(provider, permission, scenario)
             success = self._discovery_success_receipt(provider)
-            self.assertEqual(success["canonical_task_budget"], gate.MODEL_DISCOVERY_TASK_BUDGET)
+            self.assertEqual(success["canonical_task_budget"], MODEL_DISCOVERY_TASK_BUDGET)
             for outcome, code, status, row_status, blocked in self.DISPOSITIONS:
                 label = outcome if isinstance(outcome, str) else type(outcome).__name__
                 with self.subTest(provider=provider, outcome=label, code=code):

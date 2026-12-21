@@ -5,11 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 
-import scripts.acceptance.private_cli.leases as private_cli_leases
+from scripts.acceptance.private_cli.leases import gate as fixture_gate
 import scripts.acceptance.private_cli.supervisor as private_cli_supervisor
 import scripts.acceptance.private_cli.admission as private_cli_admission
-import scripts.acceptance.private_cli.stop_policy as private_cli_stop_policy
-import scripts.acceptance.private_cli.stop as private_cli_stop
+import scripts.acceptance.private_cli.stop.policy as private_cli_stop_policy
+import scripts.acceptance.private_cli.stop.scenario as private_cli_stop
 from scripts.acceptance.evidence.files import read_json
 from scripts.acceptance.directories.policy import require
 from scripts.acceptance.workspaces.scenarios.context import WorkspaceContext
@@ -103,7 +103,7 @@ class TimeoutContinuation:
 
 
 def _start_timeout(context: WorkspaceContext) -> TimeoutPredecessor:
-    gate = private_cli_leases.LockedReleaseGate.acquire(context.gate_path)
+    gate = fixture_gate.LockedReleaseGate.acquire(context.gate_path)
     context.gates.append(gate)
     task = _dispatch(context, context.brief_timeout, task_budget=TIMEOUT_TASK_BUDGET, fresh=True)
     _adopt_workspace_container(context, task["root_id"], task["workspace_id"])

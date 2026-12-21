@@ -9,10 +9,9 @@ import unittest
 from unittest.mock import patch
 
 from scripts.acceptance.native import cli as entry
-# Import the module, not the TestCase, so its tests are discovered only once.
-from scripts.acceptance.native_evidence.tests import test_evidence as evidence_tests
+from scripts.acceptance.native_evidence.tests.matrix import MatrixFixture
 from scripts.acceptance.directories import journal as cleanup_journal
-from scripts.acceptance.native import workflow as gate
+from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.native.errors import BlockedFailure
 from scripts.acceptance.native_evidence import aggregate as aggregate_operations
 from scripts.acceptance.native_evidence import cases as case_operations
@@ -234,13 +233,13 @@ class RawToCompactTests(unittest.TestCase):
                 self.assertIs(self.compact_reason("BLOCKED", source), expected)
 
     def test_failed_receipts_carry_no_reason_into_the_compact_codec(self):
-        code, source = self.failure_receipt(gate.AcceptanceFailure("provider rejected"))
+        code, source = self.failure_receipt(AcceptanceFailure("provider rejected"))
         self.assertEqual(code, 1)
         self.assertEqual(source_block_reason(source, "FAIL"), (None, None))
         self.assertIsNone(self.compact_reason("FAIL", source))
 
     def test_a_failed_receipt_cannot_be_read_as_blocked_with_a_neutral_reason(self):
-        _code, source = self.failure_receipt(gate.AcceptanceFailure("provider rejected"))
+        _code, source = self.failure_receipt(AcceptanceFailure("provider rejected"))
         reason, error = source_block_reason(source, "BLOCKED")
         self.assertIs(reason, BlockReason.UNCLASSIFIED)
         self.assertIsNone(error)
@@ -255,8 +254,7 @@ class ProducerValidatorTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="native-block-reason-aggregate-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve(strict=True)
-        self.fixture = object.__new__(evidence_tests.NativeAcceptanceEvidenceTests)
-        self.fixture.root = self.root
+        self.fixture = MatrixFixture(self.root)
         self.definition = contract.EXPECTED_CASES[0]
 
     def build(self, label, *, status="BLOCKED", failed_index=None, edit=None):
@@ -473,8 +471,7 @@ class BlockedFailureRetentionTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="native-blocked-failure-copy-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve(strict=True)
-        self.fixture = object.__new__(evidence_tests.NativeAcceptanceEvidenceTests)
-        self.fixture.root = self.root
+        self.fixture = MatrixFixture(self.root)
         self.definition = contract.EXPECTED_CASES[0]
 
     def prepare(self, label, *, status="BLOCKED", failed_index=None, edit=None):

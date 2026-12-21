@@ -1,5 +1,13 @@
 [
   {
+    "path": "Makefile",
+    "sha256": "d8e4b5131e4dba1db9e2dbee9e663d63b9b544d742c6e96a7c2c34047f6066f3",
+    "owner": "Repository make target graph",
+    "invariant": "Local and CI targets select the same commands, propagate failures and cover every required test exactly once across the startup partitions.",
+    "consumers": "Contributors, CI workflows, skill command validation and native startup selection tests",
+    "constraint": "The skill validator reads target declarations from the root Makefile. Startup and workflow tests read the recipes there to check the exact selected commands without invoking providers. Moving the partitions into an include would hide them from those checks. Result validation, installation and scenario behavior live in the respective scripts."
+  },
+  {
     "path": "internal/app/migration_test.go",
     "sha256": "e0e43aed5d387947fb00498f3f5d84c1db6080d2177eb95c7f6413d44a27c46e",
     "owner": "Application migration of historical supervisor bindings",
@@ -25,11 +33,11 @@
   },
   {
     "path": "internal/pueue/relaunch_test.go",
-    "sha256": "f33c8f7cba0ba592b7d4188dd66386997e149a9ef527713ca00013eb39155227",
+    "sha256": "0de6901211636c5f9e4ffdba3f7544727f18f8a88a4dc8f3c9bb675191111f69",
     "owner": "pueue runtime restart integration",
     "invariant": "A restarted daemon may acquire only the accepted generation. Recovery must observe the old daemon's exit before disposing its endpoint.",
     "consumers": "Runtime restart tests with native Pueue processes and restart records",
-    "constraint": "Staging an interrupted restart requires installing the private process observer and inspecting the pinned candidate generation. Moving the harness would expose a client mutation path to callers outside pueue."
+    "constraint": "Interrupted restart and retirement cases replace the client's private process observer while inspecting the pinned candidate generation. Moving the scenarios would expose this override outside pueue. The separate ownerpath fixture resolves the executable before handing it to the restart client."
   },
   {
     "path": "internal/pueue/restart.go",

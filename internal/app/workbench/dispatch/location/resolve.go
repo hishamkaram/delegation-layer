@@ -3,6 +3,7 @@ package location
 import (
 	"context"
 	"errors"
+
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"

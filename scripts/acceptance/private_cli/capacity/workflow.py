@@ -2,7 +2,7 @@
 
 from scripts.acceptance.private_cli.configuration import COLLECT_TIMEOUT_SECONDS
 from scripts.acceptance.private_cli.configuration import COLLECT_WATCH
-from scripts.acceptance.private_cli.leases import LiveFIFOLeaseCohort
+from scripts.acceptance.private_cli.leases.fifo import LiveFIFOLeaseCohort
 from pathlib import Path
 from scripts.acceptance.private_cli.configuration import TASK_BUDGET
 from concurrent.futures import ThreadPoolExecutor
@@ -17,12 +17,12 @@ from scripts.acceptance.private_cli.queue_policy import pueue_state
 from scripts.acceptance.private_cli.admission import read_created_task_status
 from scripts.acceptance.directories.operations import rollback_owned_directories
 from scripts.acceptance.private_cli.commands import run_json
-from scripts.acceptance.private_cli.disposal_observer import public_status_observer
+from scripts.acceptance.private_cli.leases.observer import public_status_observer
 from scripts.acceptance.private_cli.supervisor import shutdown_observed_private_supervisor
 from scripts.acceptance.private_cli.queue_policy import task_rows_by_label
 import threading
 import time
-from scripts.acceptance.private_cli.wrappers import wrapper_command_counts
+from scripts.acceptance.private_cli.wrappers.calls import wrapper_command_counts
 from scripts.acceptance.private_cli.capacity.inputs import CapacityRequest
 from scripts.acceptance.private_cli.capacity.inputs import CapacityLeaseState
 from scripts.acceptance.private_cli.capacity.dispatch import CapacityDispatcher

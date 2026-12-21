@@ -15,13 +15,9 @@ from scripts.acceptance.paths.operations import write_bytes
 from scripts.acceptance.evidence.files import read_json
 from scripts.acceptance.provider_drivers.agy.constants import AUTHENTICATION_DIAGNOSTIC
 
-import sys
-
-
 DEFAULT_STATE_PARENT = Path.home() / "Library" / "Application Support" / "delegation-layer-acceptance"
 DEFAULT_WORKSPACE_PARENT = Path.home() / "Active-Projects" / "delegation-layer-acceptance"
 DEFAULT_EVIDENCE_PARENT = Path.home() / "Library" / "Application Support" / "delegation-layer-evidence"
-PUEUE_PARENT = Path("/Users/Shared") if sys.platform == "darwin" else Path.home() / ".dl-acceptance"
 
 
 class BlockedFailure(AcceptanceFailure):

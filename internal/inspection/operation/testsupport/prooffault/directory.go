@@ -2,6 +2,7 @@ package prooffault
 
 import (
 	"errors"
+
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
 )
 

@@ -11,7 +11,10 @@ import secrets
 import stat
 import sys
 import time
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from scripts.acceptance.descriptors import close_owned, closing_owned
 from scripts.acceptance.directories.policy import require
 from pathlib import Path
 
@@ -60,16 +63,9 @@ def _open_parent_directory(parent):
                 (identity.st_dev, identity.st_ino),
                 "owned directory parent changed while opening: " + str(parent))
         return descriptor, (identity.st_dev, identity.st_ino)
-    except BaseException:
-        os.close(descriptor)
+    except BaseException as primary:
+        close_owned(descriptor, primary=primary)
         raise
-
-
-def _close_parent_descriptor(descriptor):
-    try:
-        os.close(descriptor)
-    except OSError:
-        pass
 
 
 def _directory_name(directory, parent):
@@ -94,6 +90,20 @@ class OwnedDirectory:
     _parent_fd: int = field(repr=False)
     _directory_fd: int = field(default=-1, repr=False)
     _consumed: bool = field(default=False, init=False, repr=False)
+    _staged_as: str | None = field(default=None, repr=False)
+    _empty_only: bool = field(default=False, init=False, repr=False)
+    _ancestor: OwnedDirectory | None = field(default=None, init=False, repr=False, compare=False)
+
+    def _restrict_ancestors(self) -> None:
+        """A failed descendant never grants authority to clear its containing tree."""
+        current: OwnedDirectory | None = self
+        while current is not None:
+            current._empty_only = True
+            current = current._ancestor
+
+    @property
+    def _recursive(self) -> bool:
+        return self._staged_as is None and not self._empty_only
 
     @property
     def parent_fd(self) -> int:
@@ -123,7 +133,17 @@ class OwnedDirectory:
                 and (visible.st_dev, visible.st_ino) == self.identity,
                 "owned directory was replaced: " + str(self.directory))
 
-    def consume(self) -> None:
+    @contextmanager
+    def _consuming(self) -> Generator[None, None, None]:
+        try:
+            yield
+        except BaseException as primary:
+            self.consume(primary=primary)
+            raise
+        else:
+            self.consume()
+
+    def consume(self, *, primary: BaseException | None = None) -> None:
         require(not self._consumed,
                 "owned directory authority was already consumed: " + str(self.directory))
         parent_fd = self._parent_fd
@@ -131,8 +151,7 @@ class OwnedDirectory:
         self._parent_fd = -1
         self._directory_fd = -1
         self._consumed = True
-        _close_parent_descriptor(directory_fd)
-        _close_parent_descriptor(parent_fd)
+        close_owned(directory_fd, parent_fd, primary=primary)
 
 
 def _capture_created_directory(label, directory, parent, parent_fd, parent_identity):
@@ -150,8 +169,8 @@ def _capture_created_directory(label, directory, parent, parent_fd, parent_ident
         return OwnedDirectory(str(label), Path(directory), Path(parent),
                               (held.st_dev, held.st_ino), parent_identity,
                               parent_fd, directory_fd)
-    except BaseException:
-        _close_parent_descriptor(directory_fd)
+    except BaseException as primary:
+        close_owned(directory_fd, primary=primary)
         raise
 
 
@@ -185,52 +204,20 @@ def _rename_noreplace(source_fd, source_name, destination_fd, destination_name):
         raise OSError(error, os.strerror(error), str(destination_name))
 
 
-def _create_one_directory(label, directory, parent, mode):
-    directory = Path(directory)
-    parent = Path(parent)
-    name = _directory_name(directory, parent)
-    parent_fd, parent_identity = _open_parent_directory(parent)
-    staging_name = DIRECTORY_CREATION_PREFIX + secrets.token_hex(_DIRECTORY_CREATION_NONCE_BYTES)
-    staging_fd = -1
-    staging_identity = None
-    published = False
-    try:
-        os.mkdir(staging_name, mode=mode, dir_fd=parent_fd)
-        staging_fd = os.open(staging_name, _DIRECTORY_OPEN_FLAGS, dir_fd=parent_fd)
-        held = os.fstat(staging_fd)
-        require(stat.S_ISDIR(held.st_mode),
-                "staged owned directory is unsafe: " + str(directory))
-        staging_identity = (held.st_dev, held.st_ino)
-        visible = os.stat(staging_name, dir_fd=parent_fd, follow_symlinks=False)
-        require(stat.S_ISDIR(visible.st_mode) and not stat.S_ISLNK(visible.st_mode) and
-                (visible.st_dev, visible.st_ino) == staging_identity,
-                "staged owned directory changed before publication: " + str(directory))
-        _rename_noreplace(parent_fd, staging_name, parent_fd, name)
-        published = True
-        os.fsync(parent_fd)
-        final = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-        require(stat.S_ISDIR(final.st_mode) and not stat.S_ISLNK(final.st_mode) and
-                (final.st_dev, final.st_ino) == staging_identity,
-                "owned directory changed during publication: " + str(directory))
-        entry = OwnedDirectory(
-            str(label), directory, parent, staging_identity, parent_identity,
-            parent_fd, staging_fd,
-        )
-        staging_fd = -1
-        return entry
-    except BaseException:
-        _close_parent_descriptor(staging_fd)
-        if not published and staging_identity is not None:
-            try:
-                current = os.stat(staging_name, dir_fd=parent_fd, follow_symlinks=False)
-                if ((current.st_dev, current.st_ino) == staging_identity
-                        and stat.S_ISDIR(current.st_mode) and not stat.S_ISLNK(current.st_mode)):
-                    os.rmdir(staging_name, dir_fd=parent_fd)
-                    os.fsync(parent_fd)
-            except OSError:
-                pass
-        _close_parent_descriptor(parent_fd)
-        raise
+def _discard_empty_creation(token: OwnedDirectory, name: str, deadline=None) -> None:
+    """Retire only the pinned empty object, without walking a provisional subtree."""
+    _check_cleanup_deadline(deadline)
+    _validate_entry_parent(token)
+    parent_fd = token.parent_fd
+    descriptor = token.directory_fd
+    current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    require((current.st_dev, current.st_ino) == token.identity,
+            "directory changed before empty-only cleanup")
+    require(not os.listdir(descriptor), "unproven directory contains entries")
+    isolated = _isolate_directory_at(parent_fd, name, token.identity, deadline)
+    _validate_entry_parent(token)
+    _remove_empty_cleanup_quarantine(parent_fd, isolated, descriptor, token.identity, deadline)
+    os.fsync(parent_fd)
 
 
 def discard_creation_temporary(parent: OwnedDirectory, name: str) -> None:
@@ -238,22 +225,20 @@ def discard_creation_temporary(parent: OwnedDirectory, name: str) -> None:
     require(is_creation_temporary_name(name), "directory creation temporary name is invalid")
     parent.assert_live()
     descriptor = os.dup(parent.directory_fd)
-    temporary = None
     try:
         temporary = _capture_created_directory(
             "directory creation temporary", parent.directory / name, parent.directory,
             descriptor, parent.identity,
         )
-        descriptor = -1
+    except BaseException as primary:
+        close_owned(descriptor, primary=primary)
+        raise
+    with temporary._consuming():
         parent.assert_live()
         temporary.assert_live()
         # rmdir refuses populated directories atomically; this never recurses.
         os.rmdir(name, dir_fd=parent.directory_fd)
         os.fsync(parent.directory_fd)
-    finally:
-        if temporary is not None:
-            temporary.consume()
-        _close_parent_descriptor(descriptor)
 
 
 def _validate_entry_parent(token):
@@ -283,9 +268,13 @@ def _create_cleanup_quarantine(parent_fd):
         except FileExistsError:
             continue
         descriptor = os.open(name, _DIRECTORY_OPEN_FLAGS, dir_fd=parent_fd)
-        identity = os.fstat(descriptor)
-        require(stat.S_ISDIR(identity.st_mode), "cleanup quarantine is unsafe: " + name)
-        return name, descriptor, (identity.st_dev, identity.st_ino)
+        try:
+            identity = os.fstat(descriptor)
+            require(stat.S_ISDIR(identity.st_mode), "cleanup quarantine is unsafe: " + name)
+            return name, descriptor, (identity.st_dev, identity.st_ino)
+        except BaseException as primary:
+            close_owned(descriptor, primary=primary)
+            raise
     raise RuntimeError("could not allocate a unique cleanup quarantine")
 
 
@@ -328,8 +317,8 @@ def _hold_owned_directory(parent_fd, name, expected_identity, deadline):
     try:
         _grant_owner_access(descriptor, expected_identity, "in place: " + name, deadline)
         return descriptor
-    except BaseException:
-        _close_parent_descriptor(descriptor)
+    except BaseException as primary:
+        close_owned(descriptor, primary=primary)
         raise
 
 
@@ -366,7 +355,7 @@ def _remove_directory_at(parent_fd, name, expected_identity, deadline=None):
     The granted descriptor stays open through isolation and every later identity check.
     """
     descriptor = _hold_owned_directory(parent_fd, name, expected_identity, deadline)
-    try:
+    with closing_owned(descriptor):
         isolated_name = _isolate_directory_at(parent_fd, name, expected_identity, deadline)
         isolated = os.stat(isolated_name, dir_fd=parent_fd, follow_symlinks=False)
         require((isolated.st_dev, isolated.st_ino) == expected_identity,
@@ -385,8 +374,6 @@ def _remove_directory_at(parent_fd, name, expected_identity, deadline=None):
         require((current.st_dev, current.st_ino) == expected_identity,
                 "owned directory changed during cleanup: " + name)
         os.rmdir(isolated_name, dir_fd=parent_fd)
-    finally:
-        _close_parent_descriptor(descriptor)
 
 
 def _remove_entry_at(parent_fd, name, expected_identity, require_directory=False,
@@ -425,16 +412,16 @@ def _remove_entry_at(parent_fd, name, expected_identity, require_directory=False
         _remove_empty_cleanup_quarantine(
             parent_fd, quarantine_name, quarantine_fd, quarantine_identity,
             deadline=deadline)
-    except BaseException:
+    except BaseException as primary:
         if not moved:
             try:
                 _remove_empty_cleanup_quarantine(
                     parent_fd, quarantine_name, quarantine_fd, quarantine_identity)
-            except (OSError, RuntimeError):
-                pass
+            except BaseException as cleanup:
+                primary.add_note(f"quarantine cleanup failed: {cleanup}")
+        close_owned(quarantine_fd, primary=primary)
         raise
-    finally:
-        _close_parent_descriptor(quarantine_fd)
+    close_owned(quarantine_fd)
 
 
 def remove_exact_owned_fifo(parent_fd, entry_fd, name, expected_identity,
@@ -482,7 +469,7 @@ def remove_owned_directory(token: OwnedDirectory, deadline=None) -> bool:
     """Remove one token-owned directory through its held parent descriptor."""
     require(isinstance(token, OwnedDirectory), "owned directory identity token is required")
     parent_fd = token.parent_fd
-    try:
+    with token._consuming():
         _check_cleanup_deadline(deadline)
         _validate_entry_parent(token)
         name = _directory_name(token.directory, token.parent)
@@ -495,18 +482,19 @@ def remove_owned_directory(token: OwnedDirectory, deadline=None) -> bool:
                 "owned directory is unsafe: " + str(token.directory))
         require((result.st_dev, result.st_ino) == token.identity,
                 "owned directory was replaced: " + str(token.directory))
+        if not token._recursive:
+            _discard_empty_creation(token, name, deadline)
+            return True
         _remove_entry_at(parent_fd, name, token.identity, require_directory=True,
                          deadline=deadline)
         return True
-    finally:
-        token.consume()
 
 
 def release_owned_directory(token: OwnedDirectory, deadline=None) -> bool:
     """Consume cleanup authority while deliberately retaining the directory."""
     require(isinstance(token, OwnedDirectory), "owned directory identity token is required")
     parent_fd = token.parent_fd
-    try:
+    with token._consuming():
         _check_cleanup_deadline(deadline)
         _validate_entry_parent(token)
         name = _directory_name(token.directory, token.parent)
@@ -516,8 +504,14 @@ def release_owned_directory(token: OwnedDirectory, deadline=None) -> bool:
         require((result.st_dev, result.st_ino) == token.identity,
                 "owned directory was replaced: " + str(token.directory))
         return True
-    finally:
-        token.consume()
+
+
+def _report_cleanup_failures(message: str, failures: Sequence[tuple[str, Exception]]) -> None:
+    """Keep individual causes, including secondary pin faults, behind the existing summary."""
+    if failures:
+        detail = "; ".join(text for text, _ in failures)
+        raise RuntimeError(f"{message}: {detail}") from ExceptionGroup(
+            message, [error for _, error in failures])
 
 
 def release_owned_directories(entries) -> None:
@@ -527,9 +521,8 @@ def release_owned_directories(entries) -> None:
         try:
             release_owned_directory(entry)
         except (OSError, RuntimeError) as error:
-            failures.append(entry.label + ": " + str(error))
-    if failures:
-        raise RuntimeError("directory ownership release failed: " + "; ".join(failures))
+            failures.append((entry.label + ": " + str(error), error))
+    _report_cleanup_failures("directory ownership release failed", failures)
 
 
 def clear_owned_directory(token: OwnedDirectory, deadline=None) -> bool:
@@ -537,7 +530,8 @@ def clear_owned_directory(token: OwnedDirectory, deadline=None) -> bool:
     require(isinstance(token, OwnedDirectory), "owned directory identity token is required")
     parent_fd = token.parent_fd
     descriptor = token.directory_fd
-    try:
+    with token._consuming():
+        require(token._recursive, "unproven directory cannot be cleared")
         _check_cleanup_deadline(deadline)
         _validate_entry_parent(token)
         name = _directory_name(token.directory, token.parent)
@@ -559,8 +553,6 @@ def clear_owned_directory(token: OwnedDirectory, deadline=None) -> bool:
         require(not os.listdir(descriptor),
                 "owned directory is not empty after cleanup: " + str(token.directory))
         return True
-    finally:
-        token.consume()
 
 
 def _transfer_child_ownership(token: OwnedDirectory,
@@ -568,6 +560,7 @@ def _transfer_child_ownership(token: OwnedDirectory,
     """Move one direct child's cleanup authority into its owned parent tree."""
     require(isinstance(token, OwnedDirectory) and isinstance(parent_token, OwnedDirectory),
             "owned child and parent identity tokens are required")
+    require(token._recursive and parent_token._recursive, "unproven directory cannot absorb a child")
     require(token.parent == parent_token.directory and
             token.parent_identity == parent_token.identity,
             "owned child is not directly contained by the parent token")
@@ -587,6 +580,7 @@ class DirectoryOwner:
     def __init__(self):
         self._entries = []
         self._transferred = False
+        self._unresolved_creation = False
 
     def _append_created(self, label, directory, parent, parent_fd=None,
                         parent_identity=None):
@@ -603,18 +597,97 @@ class DirectoryOwner:
         try:
             entry = _capture_created_directory(label, directory, parent, parent_fd,
                                                parent_identity)
+            self._link_ancestor(entry)
             self._entries.append(entry)
             return entry
-        except BaseException:
+        except BaseException as primary:
             if close_after:
-                _close_parent_descriptor(parent_fd)
+                close_owned(parent_fd, primary=primary)
             raise
+
+    def _link_ancestor(self, entry: OwnedDirectory) -> None:
+        entry._ancestor = next((candidate for candidate in reversed(self._entries)
+                                if _is_ancestor_entry(candidate, entry)), None)
+
+    def _create_one(self, label, directory, parent, mode):
+        name = _directory_name(directory, parent)
+        stage = DIRECTORY_CREATION_PREFIX + secrets.token_hex(_DIRECTORY_CREATION_NONCE_BYTES)
+        parent_fd, parent_identity = _open_parent_directory(parent)
+        descriptor = -1
+        entry = None
+        try:
+            os.mkdir(stage, mode=mode, dir_fd=parent_fd)
+            descriptor = os.open(stage, _DIRECTORY_OPEN_FLAGS, dir_fd=parent_fd)
+            held = os.fstat(descriptor)
+            require(stat.S_ISDIR(held.st_mode), "staged owned directory is unsafe")
+            entry = OwnedDirectory(str(label), directory, parent, (held.st_dev, held.st_ino),
+                                   parent_identity, parent_fd, descriptor, _staged_as=stage)
+            self._link_ancestor(entry)
+            self._entries.append(entry)
+            visible = os.stat(stage, dir_fd=parent_fd, follow_symlinks=False)
+            require((visible.st_dev, visible.st_ino) == entry.identity,
+                    "staged owned directory changed before publication")
+            _rename_noreplace(parent_fd, stage, parent_fd, name)
+            os.fsync(parent_fd)
+            entry.assert_live()
+            entry._staged_as = None
+            return entry
+        except BaseException as primary:
+            if entry is not None and self._entries and self._entries[-1] is entry:
+                entry._staged_as = stage
+                self._resolve_staging_failure(entry, primary)
+            else:
+                # No pin was acquired, so even an empty pathname is insufficient.
+                try:
+                    os.stat(stage, dir_fd=parent_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    pass
+                except BaseException as observation:
+                    self._unresolved_creation = True
+                    primary.add_note(f"cannot verify staging directory: {observation}")
+                else:
+                    self._unresolved_creation = True
+                    primary.add_note("unverified staging directory retained: " + stage)
+                finally:
+                    close_owned(descriptor, parent_fd, primary=primary)
+            raise
+
+    def _resolve_staging_failure(self, entry: OwnedDirectory, primary: BaseException) -> None:
+        """A rename can take effect and still raise. Preserve publication custody until settlement."""
+        try:
+            stage = entry._staged_as
+            if stage is None:
+                raise RuntimeError("creation staging name is missing")
+            try:
+                visible = os.stat(stage, dir_fd=entry.parent_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                # Settlement will verify the destination independently, including on rollback.
+                return
+            require((visible.st_dev, visible.st_ino) == entry.identity, "creation staging name was replaced")
+            _discard_empty_creation(entry, stage)
+        except BaseException as cleanup:
+            self._unresolved_creation = True
+            primary.add_note(f"directory staging cleanup failed: {cleanup}")
+        self._entries.pop()
+        try:
+            entry.consume()
+        except BaseException as cleanup:
+            self._unresolved_creation = True
+            primary.add_note(f"directory staging pin release failed: {cleanup}")
 
     def create(self, label, directory, parent, mode=0o700, parents=False):
         """Create and immediately own one exact directory path."""
-        require(not self._transferred, "directory ownership was already transferred")
         directory = Path(directory)
-        parent = Path(parent)
+        try:
+            return self._create(label, directory, Path(parent), mode, parents)
+        except BaseException:
+            for entry in self._entries:
+                if entry.directory in directory.parents:
+                    entry._restrict_ancestors()
+            raise
+
+    def _create(self, label, directory, parent, mode, parents):
+        require(not self._transferred, "directory ownership was already transferred")
         require(all(existing.directory != directory for existing in self._entries),
                 "owned directory was registered twice: " + str(directory))
         try:
@@ -625,9 +698,7 @@ class DirectoryOwner:
             raise FileExistsError("owned directory already exists: " + str(directory))
 
         if not parents:
-            entry = _create_one_directory(label, directory, parent, mode)
-            self._entries.append(entry)
-            return entry
+            return self._create_one(label, directory, parent, mode)
 
         require(parent == directory.parent or parent in directory.parents,
                 "owned directory parent is not an ancestor: " + str(parent))
@@ -648,11 +719,22 @@ class DirectoryOwner:
             break
         for path in reversed(missing):
             path_label = str(label) + " parent"
-            entry = _create_one_directory(path_label, path, path.parent, mode)
-            self._entries.append(entry)
-        entry = _create_one_directory(label, directory, directory.parent, mode)
-        self._entries.append(entry)
-        return entry
+            self._create_one(path_label, path, path.parent, mode)
+        return self._create_one(label, directory, directory.parent, mode)
+
+    def create_child(self, label: str, directory: Path, parent: OwnedDirectory) -> OwnedDirectory:
+        """Constrain the parent token even when the direct child has its own owner."""
+        require(directory.parent == parent.directory, "creation outside the supplied parent")
+        parent.assert_live()
+        require(parent._recursive, "unproven directory cannot accept a child")
+        try:
+            child = self.create(label, directory, parent.directory)
+            child._ancestor = parent
+            require(child.parent_identity == parent.identity, "child creation parent changed")
+            return child
+        except BaseException:
+            parent._restrict_ancestors()
+            raise
 
     def adopt_created(self, label, directory, parent):
         """Adopt a directory created immediately before this call."""
@@ -665,6 +747,7 @@ class DirectoryOwner:
 
     def transfer(self):
         require(not self._transferred, "directory ownership was already transferred")
+        self._require_complete()
         self._transferred = True
         entries = tuple(self._entries)
         self._entries.clear()
@@ -675,16 +758,24 @@ class DirectoryOwner:
         require(not self._transferred, "directory ownership was already transferred")
         require(len(self._entries) == 1,
                 "child ownership transfer requires exactly one directory")
+        self._require_complete()
         _transfer_child_ownership(self._entries[0], parent_token)
         self._entries.clear()
         self._transferred = True
         return True
+
+    def _require_complete(self) -> None:
+        require(not any(entry.consumed for entry in self._entries),
+                "directory ownership was already consumed")
+        require(not self._unresolved_creation and all(entry._recursive for entry in self._entries),
+                "directory publication was not verified")
 
     def release(self) -> bool:
         """Retain owned directories while consuming this owner's authorities."""
         require(not self._transferred, "directory ownership was already transferred")
         try:
             release_owned_directories(tuple(self._entries))
+            require(not self._unresolved_creation, "creation cleanup remains unverified")
         finally:
             # A handled aggregate consumed every token; an interruption keeps the live ones.
             self._entries[:] = [entry for entry in self._entries if not entry.consumed]
@@ -694,21 +785,24 @@ class DirectoryOwner:
     def clear(self) -> bool:
         """Delete owned contents while retaining each exact directory root."""
         require(not self._transferred, "transferred directory ownership cannot be cleared")
+        self._require_complete()
         failures = []
         for entry in reversed(self._entries):
             try:
                 clear_owned_directory(entry)
             except (OSError, RuntimeError) as error:
-                failures.append(entry.label + ": " + str(error))
+                failures.append((entry.label + ": " + str(error), error))
         self._entries.clear()
         self._transferred = True
-        if failures:
-            raise RuntimeError("directory ownership clear failed: " + "; ".join(failures))
+        _report_cleanup_failures("directory ownership clear failed", failures)
         return True
 
     def rollback(self):
         require(not self._transferred, "transferred directory ownership cannot roll back")
+        # On failure release() must still distinguish spent pins from live ones.
+        # Access to a spent token fails before any descriptor can be closed twice.
         rollback_owned_directories(tuple(self._entries))
+        require(not self._unresolved_creation, "creation cleanup remains unverified")
         self._entries.clear()
         return True
 
@@ -725,8 +819,8 @@ def _retain_after_descendant_failure(entry: OwnedDirectory, failures, deadline=N
         else:
             release_owned_directory(entry, deadline=deadline)
     except (OSError, RuntimeError) as error:
-        failures.append(entry.label + ": ancestor retained after descendant cleanup failure: " +
-                        str(error))
+        failures.append((entry.label + ": ancestor retained after descendant cleanup failure: " +
+                         str(error), error))
 
 
 def rollback_owned_directories(entries, deadline=None):
@@ -746,9 +840,11 @@ def rollback_owned_directories(entries, deadline=None):
                 remove_owned_directory(entry, deadline=deadline)
         except (OSError, RuntimeError) as error:
             label = entry.label if isinstance(entry, OwnedDirectory) else "invalid"
-            failures.append(label + ": " + str(error))
+            if isinstance(entry, OwnedDirectory) and not entry._recursive:
+                failures.append((label + ": cleanup of unverified publication failed", error))
+            else:
+                failures.append((label + ": " + str(error), error))
             if isinstance(entry, OwnedDirectory):
                 failed_entries.append(entry)
-    if failures:
-        raise RuntimeError("directory rollback failed: " + "; ".join(failures))
+    _report_cleanup_failures("directory rollback failed", failures)
     return True

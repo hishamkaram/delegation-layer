@@ -21,6 +21,7 @@ from scripts.acceptance.directories import operations as directories_operations
 
 
 from scripts.acceptance.native import workflow as acceptance_impl
+import scripts.acceptance.native.lifecycle as acceptance_lifecycle
 from scripts.acceptance.native.tests.support import adjacent_runner_bundle
 from scripts.acceptance.native.tests.support import fake_native_python_script
 from scripts.acceptance.native.tests.support import repository_root as fixture_repository_root
@@ -76,7 +77,7 @@ def run_matrix_stdin_fixture(root, repository):
     environment = {**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
                    "REAL_PYTHON": sys.executable,
                    "DELEGATE_ACCEPTANCE_OUTPUT_ROOT": str(root / "aggregate")}
-    return subprocess.run(["sh", str(repository / "scripts/acceptance/native/run_all.sh")],
+    return subprocess.run(["sh", str(repository / "scripts/acceptance/native/aggregate.sh")],
                           cwd=repository, env=environment, capture_output=True,
                           text=True, check=False, timeout=20)
 
@@ -103,7 +104,7 @@ class NonGitAcceptanceTests(unittest.TestCase):
             with patch.object(gate.Path, "home", return_value=home), \
                     patch.object(acceptance_impl, "reject_tmp"), \
                     patch.object(acceptance_impl, "require_discovery"), \
-                    patch.object(acceptance_impl.acceptance_lifecycle, "require_native_cleanup_observers", return_value=root):
+                    patch.object(acceptance_lifecycle, "require_native_cleanup_observers", return_value=root):
                 for index in range(2):
                     output = root / f"evidence-{index}"
                     output.mkdir()
@@ -159,7 +160,7 @@ class NonGitAcceptanceTests(unittest.TestCase):
                     patch.object(gate, "choose_output", return_value=output), \
                     patch.object(acceptance_impl, "resolve_executable", return_value=Path("/bin/sh")), \
                     patch.object(acceptance_impl, "require_discovery"), \
-                    patch.object(acceptance_impl.acceptance_lifecycle, "require_native_cleanup_observers", return_value=root), \
+                    patch.object(acceptance_lifecycle, "require_native_cleanup_observers", return_value=root), \
                     patch.object(acceptance_impl, "Processes") as processes:
                 code = gate.main(["--provider", "codex:exec", "--permission", "read-only",
                                   "--scenario", "non-git", "--output", str(output)])
@@ -185,7 +186,7 @@ class NonGitAcceptanceTests(unittest.TestCase):
                 with patch.object(gate.Path, "home", return_value=home), \
                         patch.object(acceptance_impl, "reject_tmp"), \
                         patch.object(acceptance_impl, "require_discovery"), \
-                        patch.object(acceptance_impl.acceptance_lifecycle, "require_native_cleanup_observers", return_value=root), \
+                        patch.object(acceptance_lifecycle, "require_native_cleanup_observers", return_value=root), \
                         isolate_git_ancestors(root):
                     operation = gate.NativeAcceptance(args)
                 try:
@@ -222,9 +223,9 @@ class NonGitAcceptanceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             repository = root / "repository"
-            wrapper = repository / "scripts/acceptance/native/run_all.sh"
+            wrapper = repository / "scripts/acceptance/native/aggregate.sh"
             wrapper.parent.mkdir(parents=True)
-            source = (fixture_repository_root() / "scripts/acceptance/native/run_all.sh").read_text()
+            source = (fixture_repository_root() / "scripts/acceptance/native/aggregate.sh").read_text()
             self.assertEqual(source.count(" </dev/null; then"), 1)
             wrapper.write_text(source.replace(" </dev/null; then", "; then"))
             fixture = root / "fixture"
@@ -245,7 +246,7 @@ class NonGitAcceptanceTests(unittest.TestCase):
             environment = {**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
                            "REAL_PYTHON": sys.executable, "FAKE_LIST_EXIT": "7",
                            "DELEGATE_ACCEPTANCE_OUTPUT_ROOT": str(root / "aggregate")}
-            result = subprocess.run(["sh", str(fixture_repository_root() / "scripts/acceptance/native/run_all.sh")],
+            result = subprocess.run(["sh", str(fixture_repository_root() / "scripts/acceptance/native/aggregate.sh")],
                                     cwd=fixture_repository_root(), env=environment, capture_output=True,
                                     text=True, check=False, timeout=20)
             self.assertEqual(result.returncode, 7, result.stderr)

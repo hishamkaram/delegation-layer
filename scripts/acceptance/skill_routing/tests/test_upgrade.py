@@ -10,7 +10,12 @@ import sys
 import unittest
 from unittest.mock import Mock, patch
 
-from scripts.acceptance.skill_routing import cli
+from scripts.acceptance.skill_routing import attempt as routing_attempt
+from scripts.acceptance.skill_routing import installations as routing_installations
+from scripts.acceptance.skill_routing import rehearsal as routing_rehearsal
+from scripts.acceptance.skill_routing import source as routing_source
+import os
+import shutil
 from scripts.acceptance.skill_routing import upgrade
 
 
@@ -182,14 +187,14 @@ class UpgradeFixtureTests(unittest.TestCase):
             owner = Mock(client="/mock/pueue", daemon_path="/mock/pueued")
             owner.processes.environment = {}
             case = upgrade.cases()[0]
-            with patch.object(cli.Path, "home", return_value=root), \
-                    patch.dict(cli.os.environ, {"CODEX_HOME": str(root / ".codex")}), \
-                    patch.object(cli, "AttemptSupervisor", return_value=owner), \
-                    patch.object(cli, "capture_candidate_metadata", return_value={}), \
-                    patch.object(cli, "verify_upgrade_controls", side_effect=RuntimeError("native boundary unavailable")), \
-                    patch.object(cli.shutil, "which", return_value="/mock/tool"), \
+            with patch.object(Path, "home", return_value=root), \
+                    patch.dict(os.environ, {"CODEX_HOME": str(root / ".codex")}), \
+                    patch.object(routing_attempt, "AttemptSupervisor", return_value=owner), \
+                    patch.object(routing_attempt, "capture_candidate_metadata", return_value={}), \
+                    patch.object(routing_attempt, "verify_upgrade_controls", side_effect=RuntimeError("native boundary unavailable")), \
+                    patch.object(shutil, "which", return_value="/mock/tool"), \
                     contextlib.redirect_stdout(io.StringIO()):
-                receipt = cli.run_case(output=root, harness="codex", model=None, case=case,
+                receipt = routing_attempt.run_case(output=root, harness="codex", model=None, case=case,
                                        repetition=1, mode="routing", delegate_bin=selected)
             self.assertEqual(receipt["status"], "blocked")
             owner.execute.assert_not_called()
@@ -207,11 +212,11 @@ class UpgradeFixtureTests(unittest.TestCase):
                         contextlib.redirect_stdout(io.StringIO()) as output:
                     if code == errno.EIO:
                         with self.assertRaises(OSError) as failure:
-                            exec(cli.UPGRADE_WRITE_PROBE, {})
+                            exec(routing_rehearsal.UPGRADE_WRITE_PROBE, {})
                         self.assertEqual(failure.exception.errno, errno.EIO)
                         shell.assert_not_called()
                     else:
-                        exec(cli.UPGRADE_WRITE_PROBE, {})
+                        exec(routing_rehearsal.UPGRADE_WRITE_PROBE, {})
                         self.assertIn('"outside_and_absolute_shell_writes": "denied"', output.getvalue())
                         shell.assert_called_once()
             self.assertFalse(target.exists())
@@ -219,10 +224,10 @@ class UpgradeFixtureTests(unittest.TestCase):
     def test_upgrade_candidate_copies_both_skills_without_changing_installed_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)
-            cli.prepare_workspace(workspace, "codex", include_upgrade=True)
+            routing_installations.prepare_workspace(workspace, "codex", include_upgrade=True)
             for name in upgrade.SKILLS:
                 copied = workspace / ".agents/skills" / name / "SKILL.md"
-                self.assertEqual(copied.read_bytes(), (cli.REPO / "skills" / name / "SKILL.md").read_bytes())
+                self.assertEqual(copied.read_bytes(), (routing_source.REPO / "skills" / name / "SKILL.md").read_bytes())
 
     def test_upgrade_invocation_disables_native_agent_tools_without_hiding_skills(self):
         arguments = upgrade.arguments(Path("/fixture/workspace"), Path("/fixture/runtime"))

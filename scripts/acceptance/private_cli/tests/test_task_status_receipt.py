@@ -17,7 +17,7 @@ if repository_root not in sys.path:
 from scripts.acceptance.private_cli import admission as private_cli_admission
 
 from scripts.acceptance.private_cli import commands as commands_impl
-from scripts.acceptance.private_cli.tests.fixtures import set_up_private_capture_root
+from scripts.acceptance.private_cli.tests.capture.roots import set_up_private_capture_root
 
 
 class TaskStatusReceiptTests(unittest.TestCase):

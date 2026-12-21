@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/cgroupfs"
-	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/scopeid"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 )
 
 func checkNativeHostPlacement(ctx context.Context) error {

@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/processid"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/fixturefiles"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -428,7 +429,7 @@ type shutdownAcknowledgmentCommands struct {
 func newShutdownAcknowledgmentFixture(t *testing.T) (*upgradeAliasReplayFixture, *shutdownAcknowledgmentCommands) {
 	t.Helper()
 	f := newUpgradeAliasReplayFixture(t, false)
-	f.options.ControlOwnerExecutable = os.Args[0]
+	f.options.ControlOwnerExecutable = ownerpath.Executable(t)
 	f.options.ObservationTimeout = DefaultObservationTimeout
 	f.options.PrivateTerminalEventRunner = supervisorfixture.InstalledCallback(t, f.stored.root)
 	f.options.DaemonWaitOwner = upgradeSettlementFixture{owned: true}
@@ -567,7 +568,7 @@ func observeOrdinaryAcknowledgedClosure(t *testing.T, f generationGuardFixture, 
 func TestUpgradeLegacyDispatchedShutdownWithoutAcknowledgmentCanResend(t *testing.T) {
 	f, pending := upgradeUnclosedMigrationFixture(t, true)
 	options := f.client.options
-	options.ControlOwnerExecutable = os.Args[0]
+	options.ControlOwnerExecutable = ownerpath.Executable(t)
 	options.ObservationTimeout = DefaultObservationTimeout
 	options.DaemonWaitOwner = upgradeSettlementFixture{owned: true}
 	options.processObserver = func(int) (processid.Observation, error) {

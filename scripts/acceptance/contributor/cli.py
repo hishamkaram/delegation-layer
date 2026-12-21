@@ -25,10 +25,11 @@ import uuid
 
 
 from scripts.acceptance.directories.operations import DirectoryOwner
+from scripts.acceptance.directories.supervisor import socket_parent
 from scripts.acceptance.processes.operations import Processes
 from scripts.acceptance.supervisor.config_policy import config_for
 from scripts.acceptance.evidence.files import digest
-from scripts.acceptance.processes.observation import inherited_environment
+from scripts.acceptance.processes.environment import inherited_environment
 from scripts.acceptance.evidence.files import read_json
 from scripts.acceptance.directories.finalization import finalize_acceptance_artifacts
 from scripts.acceptance.directories.policy import require
@@ -40,7 +41,7 @@ from scripts.acceptance.supervisor.observation import wait_runner_done as shared
 from scripts.acceptance.hermetic.installation import REPOSITORY
 from scripts.acceptance.hermetic.installation import build_source_command
 from scripts.acceptance.hermetic.installation import require_source_root
-from scripts.acceptance.processes.contracts import command_closure_unproven
+from scripts.acceptance.processes.control.contracts import command_closure_unproven
 
 
 PROVIDER = "synthetic:contributor-proof"
@@ -106,7 +107,7 @@ class ContributorAcceptance:
         self.output.mkdir(mode=0o700, parents=True)
         ownership = DirectoryOwner()
         try:
-            temporary_parent = Path("/tmp").resolve(strict=True)
+            temporary_parent = socket_parent()
             allocated = Path(tempfile.mkdtemp(prefix="dc-", dir=temporary_parent))
             self.base = ownership.adopt_created(
                 "contributor private state", allocated, allocated.parent).directory.resolve()

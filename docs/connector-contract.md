@@ -440,6 +440,10 @@ task outcome. Completeness and attribution are checked under the same exclusions
 as the refusal commit: a complete prepared task stays `existing`, and explicit
 unattributed recovery cannot erase recorded attribution. A supplied spec digest
 must match the actual immutable request bytes, including on complete tasks.
+An explicit partial fence proves the saved request before reporting a match
+or a conflict. An unexpected lifetime record requires proof of the lifetime
+directory. If either proof fails, the request remains unresolved and no
+refusal is written. Keep the same selection for recovery.
 Operator-only partial recovery with a supplied digest fails if those bytes
 cannot be read, including an absent task or missing request; it creates no
 refusal in that case. Ordinary `--fence-if-absent` can refuse a wholly absent ID

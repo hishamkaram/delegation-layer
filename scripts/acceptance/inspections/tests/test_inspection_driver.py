@@ -3,6 +3,7 @@ from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -10,12 +11,14 @@ from unittest.mock import Mock, patch
 
 
 import scripts.acceptance.inspections.cli as inspection_acceptance
+from scripts.acceptance.inspections import blocker as inspection_blocker
+from scripts.acceptance.inspections import installation
 
 from scripts.acceptance.inspections.cli import InspectionAcceptance
-from scripts.acceptance.inspections.cli import no_secret_bytes
-from scripts.acceptance.inspections.cli import validate_blocker_row
-from scripts.acceptance.inspections.cli import validate_concurrent_response
-from scripts.acceptance.inspections.cli import validate_expired_inspection
+from scripts.acceptance.inspections.privacy import no_secret_bytes
+from scripts.acceptance.inspections.blocker import validate_blocker_row
+from scripts.acceptance.inspections.response import validate_concurrent_response
+from scripts.acceptance.inspections.expiry import validate_expired_inspection
 
 repository_root = str(Path(__file__).resolve().parents[4])
 if repository_root not in sys.path:
@@ -36,9 +39,9 @@ from scripts.acceptance.testing.record_fixtures import object_at
 from scripts.acceptance.inspections.tests.fixtures import FixtureProcesses
 from scripts.acceptance.testing.resources import DirectoryPinOwner
 from scripts.acceptance.inspections.tests.fixtures import forbid_installed_content
-from scripts.acceptance.processes.contracts import BoundedCommandError
-from scripts.acceptance.processes.contracts import BoundedCommandResult
-from scripts.acceptance.processes.contracts import CommandFailure
+from scripts.acceptance.processes.control.contracts import BoundedCommandError
+from scripts.acceptance.processes.control.contracts import BoundedCommandResult
+from scripts.acceptance.processes.control.contracts import CommandFailure
 
 
 class InspectionInstallationTests(unittest.TestCase):
@@ -83,8 +86,47 @@ class InspectionInstallationTests(unittest.TestCase):
         self.addCleanup(directories_operations.rollback_owned_directories, operation.owned_directories)
         return operation
 
+    def test_failed_private_mode_removes_only_the_supervisor_child_and_allows_retry(self):
+        parent = self.root / "supervisors"
+        parent.mkdir()
+        sentinel = parent / "untouched"
+        sentinel.touch()
+        with patch.object(installation, "run_bounded_command", side_effect=self.materialize_build), \
+                patch.object(inspection_acceptance, "PUEUE_PARENT", parent):
+            driver = self.construct()
+        chmod, fchmod = os.chmod, os.fchmod
+        injected = False
+
+        def fail_once(target, mode):
+            nonlocal injected
+            info = os.stat(target)
+            for child in parent.glob("dl-inspect-*"):
+                if not injected and os.path.samestat(child.stat(), info):
+                    injected = True
+                    raise OSError("injected child permission failure")
+            if isinstance(target, int):
+                return fchmod(target, mode)
+            return chmod(target, mode)
+
+        with patch.object(os, "chmod", side_effect=fail_once), \
+                patch.object(os, "fchmod", side_effect=fail_once), \
+                self.assertRaisesRegex(OSError, "injected child permission failure"):
+            driver.setup()
+        self.assertEqual(list(parent.iterdir()), [sentinel])
+        self.assertEqual(driver.pueue_directories, ())
+        with patch.object(driver.ops, "direct", side_effect=SetupBoundary("prepared")), \
+                self.assertRaisesRegex(SetupBoundary, "prepared"):
+            driver.setup()
+        self.addCleanup(directories_operations.rollback_owned_directories, driver.pueue_directories)
+        self.assertEqual(len(driver.pueue_directories), 1)
+        token, = driver.pueue_directories
+        token.assert_live()
+        self.assertEqual(token.directory.parent, parent)
+        self.assertEqual(token.directory.stat().st_mode & 0o777, 0o700)
+        self.assertTrue(sentinel.is_file())
+
     def test_builds_four_selected_source_commands_directly_into_owned_installation(self):
-        with patch.object(inspection_acceptance, "run_bounded_command", side_effect=self.materialize_build) as build:
+        with patch.object(installation, "run_bounded_command", side_effect=self.materialize_build) as build:
             operation = self.construct()
         self.assertEqual(build.call_count, 4)
         for call, (name, package) in zip(build.call_args_list, self.COMMANDS):
@@ -107,7 +149,7 @@ class InspectionInstallationTests(unittest.TestCase):
             (tools / name).write_text("#!/bin/sh\nexit 0\n")
             (tools / name).chmod(0o700)
         self.args.tools = str(tools)
-        with patch.object(inspection_acceptance, "run_bounded_command") as build:
+        with patch.object(installation, "run_bounded_command") as build:
             with self.assertRaisesRegex(AcceptanceFailure, "--tools is retired.*--source-root"):
                 InspectionAcceptance(self.args)
         build.assert_not_called()
@@ -115,7 +157,7 @@ class InspectionInstallationTests(unittest.TestCase):
         self.assertFalse(Path(self.args.output).exists())
 
     def test_build_and_data_configuration_keep_programs_in_place_without_sha_fields(self):
-        with patch.object(inspection_acceptance, "run_bounded_command", side_effect=self.materialize_build):
+        with patch.object(installation, "run_bounded_command", side_effect=self.materialize_build):
             operation = self.construct()
         _task, _brief, _case, helper_config = operation.configure("finite", 0)
         provider_record = evidence_files.read_json(operation.bindir / "provider-fixture.json")
@@ -129,7 +171,7 @@ class InspectionInstallationTests(unittest.TestCase):
         self.launch.assert_not_called()
 
     def test_completed_build_failure_rolls_back_without_private_output(self):
-        with patch.object(inspection_acceptance, "run_bounded_command", return_value=BoundedCommandResult(
+        with patch.object(installation, "run_bounded_command", return_value=BoundedCommandResult(
                 9, b"private compiler stdout", b"private compiler stderr")) as build:
             with self.assertRaisesRegex(AcceptanceFailure, "build failed with exit 9") as stopped:
                 InspectionAcceptance(self.args)
@@ -140,7 +182,7 @@ class InspectionInstallationTests(unittest.TestCase):
 
     def test_unproven_build_wait_retains_owned_installation_before_cleanup(self):
         failure = BoundedCommandError(CommandFailure.TERMINATION_FAILED)
-        with patch.object(inspection_acceptance, "run_bounded_command", side_effect=failure):
+        with patch.object(installation, "run_bounded_command", side_effect=failure):
             with self.assertRaisesRegex(AcceptanceFailure, "command_termination_failed") as stopped:
                 InspectionAcceptance(self.args)
         self.assertIn("retained " + str(Path(self.args.output)), str(stopped.exception))
@@ -151,7 +193,7 @@ class InspectionInstallationTests(unittest.TestCase):
 
     def test_missing_fixture_source_blocks_before_any_build(self):
         (self.source / self.COMMANDS[2][1] / "main.go").unlink()
-        with patch.object(inspection_acceptance, "run_bounded_command") as build:
+        with patch.object(installation, "run_bounded_command") as build:
             with self.assertRaisesRegex(AcceptanceFailure, "all four inspection fixture commands"):
                 InspectionAcceptance(self.args)
         build.assert_not_called()
@@ -421,7 +463,7 @@ class InspectionDriverTests(unittest.TestCase):
             no_secret_bytes([], b"")
 
     def test_blocker_identity_state_and_argv_are_exact(self):
-        blocker = " ".join(inspection_acceptance.BLOCKER_ARGV)
+        blocker = " ".join(inspection_blocker.BLOCKER_ARGV)
         running: dict[str, object] = {"id": 7, "group": "g", "label": "l", "status": {"Running": {}},
                    "command": blocker, "original_command": blocker}
         validate_blocker_row(running, 7, "g", "l", "Running")
@@ -484,19 +526,15 @@ class InspectionDriverSetupTests(unittest.TestCase):
             output = root / "output"
             args = Namespace(source_root=str(inspection_acceptance.REPO), pueue=str(pueue),
                                    pueued=str(pueued), output=str(output))
-            private_prefix = (Path("/Users/Shared") if sys.platform == "darwin"
-                              else Path.home() / ".dl-acceptance")
+            private_prefix = root.resolve() / "supervisors"
             setup_calls: list[tuple[str, list[object], Path]] = []
+            ensure_private_directory = inspection_acceptance.ensure_private_directory
 
-            def private_directory(path: Path, _label: str, create: bool = False) -> Path:
-                path = Path(path)
-                if path.parent == private_prefix and path.name.startswith("dl-inspect-"):
-                    path = root / "private-supervisor"
-                if create:
-                    path.mkdir(mode=0o700, parents=True, exist_ok=False)
+            def private_directory(path: Path, label: str, create: bool = False) -> Path:
+                result = ensure_private_directory(path, label, create=create)
                 self.assertTrue(path.is_dir())
                 self.assertFalse(path.is_symlink())
-                return path.resolve()
+                return result
 
             def direct(name: str, _argv: list[object], _expected=0, _timeout=30):
                 self.assertIn(name, {"pueue-version", "pueued-version"})
@@ -529,8 +567,10 @@ class InspectionDriverSetupTests(unittest.TestCase):
                                  "unix:" + str(base / "run" / "p.sock"))
                 raise SetupBoundary("daemon creation boundary reached")
 
-            with patch.object(inspection_acceptance, "run_bounded_command",
+            with patch.object(installation, "run_bounded_command",
                               side_effect=InspectionInstallationTests.materialize_build), \
+                    patch.object(inspection_acceptance, "PUEUE_PARENT", private_prefix), \
+                    patch("scripts.acceptance.paths.operations.reject_tmp"), \
                     patch.object(inspection_acceptance, "ensure_private_directory",
                               side_effect=private_directory), \
                     patch.object(inspection_acceptance.secrets, "token_hex",
@@ -545,7 +585,11 @@ class InspectionDriverSetupTests(unittest.TestCase):
 
             self.assertEqual(len(setup_calls), 1)
             self.assertEqual(setup_calls[0][0], "daemon")
-            self.assertFalse((root / "private-supervisor" / "run" / "p.sock").exists())
+            base = private_prefix / ("dl-inspect-" + "a" * 12)
+            self.assertEqual(driver.pueue_base, base)
+            self.assertTrue(base.is_dir())
+            self.assertFalse(base.is_symlink())
+            self.assertFalse((base / "run" / "p.sock").exists())
 
 
 if __name__ == "__main__":

@@ -31,8 +31,8 @@ from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.native import dispatch as acceptance_dispatch
 from scripts.acceptance.native import lifecycle as acceptance_lifecycle
-from scripts.acceptance.native.model_discovery import ModelDiscoveryState
-from scripts.acceptance.native.model_discovery_intent import ModelDiscoveryIntent
+from scripts.acceptance.native.catalog.state import ModelDiscoveryState
+from scripts.acceptance.native.catalog.intent import ModelDiscoveryIntent
 from scripts.acceptance.tasks.operations import AdmissionFailure
 
 

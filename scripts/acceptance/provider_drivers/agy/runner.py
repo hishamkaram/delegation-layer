@@ -10,7 +10,8 @@ import time
 from pathlib import Path
 
 from scripts.acceptance.evidence.validation import AcceptanceFailure
-from scripts.acceptance.paths.operations import ensure_private_directory
+from scripts.acceptance.directories.supervisor import PUEUE_PARENT, prepare_parent
+from scripts.acceptance.directories.privacy import restrict_owned
 from scripts.acceptance.supervisor.binding import observed_pueue_version
 from scripts.acceptance.paths.operations import path_is_within
 from scripts.acceptance.paths.operations import reject_tmp
@@ -29,7 +30,6 @@ from scripts.acceptance.provider_drivers.agy.constants import PROVIDER
 from scripts.acceptance.provider_drivers.agy.constants import TASK_BUDGET
 from scripts.acceptance.provider_drivers.agy.constants import TIMEOUT_MARKER
 from scripts.acceptance.provider_drivers.agy.constants import WATCH_SECONDS
-from scripts.acceptance.provider_drivers.agy.runtime import PUEUE_PARENT
 from scripts.acceptance.provider_drivers.agy.evidence import TaskEvidence
 from scripts.acceptance.provider_drivers.agy.evidence import directory_snapshot
 from scripts.acceptance.provider_drivers.agy.evidence import immutable_task_snapshot
@@ -146,15 +146,13 @@ class NativeRun:
     def setup(self) -> None:
         require(self.prepared.state.resolve() == self.prepared.state, "state path must be canonical")
         write_json(self.output / "prepared-input.json", self.prepared.data)
-        if PUEUE_PARENT.exists() or PUEUE_PARENT.is_symlink():
-            ensure_private_directory(PUEUE_PARENT, "private supervisor parent")
-        else:
-            ensure_private_directory(PUEUE_PARENT, "private supervisor parent", create=True)
+        parent = prepare_parent(PUEUE_PARENT)
         ownership = DirectoryOwner()
         try:
-            base = Path(tempfile.mkdtemp(dir=str(PUEUE_PARENT), prefix="dl-agy-"))
-            self.pueue_base = ownership.adopt_created("private pueue", base, PUEUE_PARENT).directory
-            os.chmod(self.pueue_base, 0o700)
+            base = Path(tempfile.mkdtemp(dir=str(parent), prefix="dl-agy-"))
+            token = ownership.adopt_created("private pueue", base, parent)
+            self.pueue_base = token.directory
+            restrict_owned(token)
             ownership.create("private pueue state", self.pueue_base / "state",
                              self.pueue_base)
             ownership.create("private pueue runtime", self.pueue_base / "run",

@@ -34,7 +34,7 @@ from scripts.acceptance.native_evidence.filesystem import _digest_file
 from scripts.acceptance.native_evidence.filesystem import _identity_matches
 from scripts.acceptance.native_evidence.filesystem import _inside
 from scripts.acceptance.native_evidence.filesystem import _read_json
-from scripts.acceptance.native_evidence.retention_records import _current_retention_entry
+from scripts.acceptance.native_evidence.retention.records import _current_retention_entry
 
 
 def _validate_case_receipt(root: Path, case: dict[str, object]) -> None:

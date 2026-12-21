@@ -22,7 +22,7 @@ from scripts.acceptance.native.compatibility.fixture import FixtureEvent
 from scripts.acceptance.native.compatibility.journal import Journal
 from scripts.acceptance.native.errors import BlockedFailure
 from scripts.acceptance.native.tests.support import lifetime_closure_source
-from scripts.acceptance.native.tests import test_extensions as extension_fixtures
+from scripts.acceptance.native.tests import extension as extension_fixtures
 from scripts.acceptance.testing.record_fixtures import object_at
 
 
@@ -32,7 +32,7 @@ SESSION, FRESH, RESUME = "native-thread", "a" * 32, "b" * 32
 class HookConsumerTests(unittest.TestCase):
     def owner(self, kind="command", phase="pre", result="pass"):
         # Reuse the finite directory fixture without inheriting and rerunning its suite.
-        helper = extension_fixtures.ExtensionConsumerTests("test_absent_native_activation_blocks_instead_of_accepting_model_prose")
+        helper = extension_fixtures.ExtensionFixture()
         self.addCleanup(helper.doCleanups)
         owner = helper.owner(mode="workspace-write")
         owner.scenario = "hooks-interactive"

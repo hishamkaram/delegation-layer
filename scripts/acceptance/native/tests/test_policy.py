@@ -31,6 +31,22 @@ from scripts.acceptance.inspections.tests.fixtures import TASK as INSPECTION_TAS
 from scripts.acceptance.inspections.tests.fixtures import InspectionFixture
 from scripts.acceptance.inspections.tests.fixtures import forbid_installed_content
 from scripts.acceptance.native import workflow as gate
+from scripts.acceptance.evidence.validation import AcceptanceFailure
+from scripts.acceptance.native.errors import BlockedFailure
+from scripts.acceptance.native.constants import CANONICAL_TASK_BUDGET
+from scripts.acceptance.native.constants import CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET
+from scripts.acceptance.native.constants import CODEX_TIMEOUT_BASELINE_DIRECTORIES
+from scripts.acceptance.native.task_ops import ModelDiscoveryCleanupOps
+from scripts.acceptance.native.task_ops import NativeAcceptanceTaskOps
+from scripts.acceptance.native.constants import TASK_BUDGET
+from scripts.acceptance.native.constants import TASK_BUDGET_NANOS
+from scripts.acceptance.native.constants import TIMEOUT_RESUME_SOURCE_BUDGET
+from scripts.acceptance.native.constants import TIMEOUT_RESUME_SOURCE_BUDGET_NANOS
+from scripts.acceptance.native.constants import WATCH_SECONDS
+from scripts.acceptance.native.provider_policy import model_discovery_exit_code
+from scripts.acceptance.native.provider_policy import validate_model_discovery_response
+from scripts.acceptance.native.workspace import workspace_snapshot
+from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.native import collection as collection_impl
 from scripts.acceptance.supervisor.runner_layout import BUNDLE_RUNNER
 from scripts.acceptance.supervisor.runner_layout import RunnerPlacement
@@ -55,7 +71,7 @@ class PreallocatedRunnerOps(tasks_operations.NativeTaskOps):
     def _expected_runner(self, task: str) -> Path:
         runner = self.bindings.get(task)
         if runner is None:
-            raise gate.AcceptanceFailure(f"task {task} has no bound expected runner")
+            raise AcceptanceFailure(f"task {task} has no bound expected runner")
         return runner
 
 
@@ -125,12 +141,12 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             operation._prepare_codex_workspace()
 
             self.assertEqual(
-                set(gate.workspace_snapshot(workspace)),
-                {".git", *gate.CODEX_TIMEOUT_BASELINE_DIRECTORIES},
+                set(workspace_snapshot(workspace)),
+                {".git", *CODEX_TIMEOUT_BASELINE_DIRECTORIES},
             )
-            for name in gate.CODEX_TIMEOUT_BASELINE_DIRECTORIES:
+            for name in CODEX_TIMEOUT_BASELINE_DIRECTORIES:
                 self.assertEqual(
-                    gate.workspace_snapshot(workspace)[name],
+                    workspace_snapshot(workspace)[name],
                     {"type": stat.S_IFDIR, "mode": 0o700},
                 )
 
@@ -146,7 +162,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
 
                 @staticmethod
                 def wait_task(_name, _task, _expected_result):
-                    raise gate.AcceptanceFailure(
+                    raise AcceptanceFailure(
                         "supervisor result 'Failed', expected 'Success'")
 
                 @staticmethod
@@ -167,7 +183,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             self.enterContext(patch.object(operation, "ops", FailedRunnerOps(), create=True))
 
             with self.assertRaisesRegex(
-                    gate.AcceptanceFailure,
+                    AcceptanceFailure,
                     "failure.code='runner_failed'.*error='runner setup failed'"):
                 operation.wait_done("fresh", task)
             self.assertEqual(calls, [
@@ -185,38 +201,38 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 {"id": "fixed/model", "efforts": [], "default_effort": None},
             ],
         }
-        summary = gate.validate_model_discovery_response(available, "codex:exec")
+        summary = validate_model_discovery_response(available, "codex:exec")
         self.assertEqual(summary["model_count"], 2)
         self.assertIsNone(summary["effort_count"])
-        self.assertEqual(gate.model_discovery_exit_code("available"), 0)
-        self.assertEqual(gate.model_discovery_exit_code("partial"), 0)
-        self.assertEqual(gate.model_discovery_exit_code("blocked"), 2)
-        self.assertEqual(gate.model_discovery_exit_code("unavailable"), 2)
-        self.assertEqual(gate.model_discovery_exit_code("failed"), 1)
+        self.assertEqual(model_discovery_exit_code("available"), 0)
+        self.assertEqual(model_discovery_exit_code("partial"), 0)
+        self.assertEqual(model_discovery_exit_code("blocked"), 2)
+        self.assertEqual(model_discovery_exit_code("unavailable"), 2)
+        self.assertEqual(model_discovery_exit_code("failed"), 1)
 
         partial = dict(available, status="partial", complete=False,
                        efforts=["low", "high"], models=[{"id": "partial/model", "efforts": ["high"]}])
         self.assertEqual(
-            gate.validate_model_discovery_response(partial, "codex:exec")["status"], "partial")
+            validate_model_discovery_response(partial, "codex:exec")["status"], "partial")
 
         blocked = dict(available, status="blocked", complete=False, reason_code="authentication_unavailable",
                        models=[])
         self.assertEqual(
-            gate.validate_model_discovery_response(blocked, "codex:exec")["status"], "blocked")
+            validate_model_discovery_response(blocked, "codex:exec")["status"], "blocked")
 
-        with self.assertRaises(gate.AcceptanceFailure):
-            gate.validate_model_discovery_response(dict(available, models=[{"id": "fixed/model", "efforts": []},
+        with self.assertRaises(AcceptanceFailure):
+            validate_model_discovery_response(dict(available, models=[{"id": "fixed/model", "efforts": []},
                                                                           {"id": "fixed/model", "efforts": []}]),
                                                    "codex:exec")
 
     def test_dispatch_passes_explicit_model_and_effort_with_the_canonical_budget(self):
-        self.assertEqual(gate.TASK_BUDGET, "5m")
-        self.assertEqual(gate.CANONICAL_TASK_BUDGET, "5m0s")
-        self.assertEqual(gate.TASK_BUDGET_NANOS, 300_000_000_000)
-        self.assertEqual(gate.TIMEOUT_RESUME_SOURCE_BUDGET, "3m")
-        self.assertEqual(gate.CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET, "3m0s")
-        self.assertEqual(gate.TIMEOUT_RESUME_SOURCE_BUDGET_NANOS, 180_000_000_000)
-        self.assertEqual(gate.WATCH_SECONDS, 330)
+        self.assertEqual(TASK_BUDGET, "5m")
+        self.assertEqual(CANONICAL_TASK_BUDGET, "5m0s")
+        self.assertEqual(TASK_BUDGET_NANOS, 300_000_000_000)
+        self.assertEqual(TIMEOUT_RESUME_SOURCE_BUDGET, "3m")
+        self.assertEqual(CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET, "3m0s")
+        self.assertEqual(TIMEOUT_RESUME_SOURCE_BUDGET_NANOS, 180_000_000_000)
+        self.assertEqual(WATCH_SECONDS, 330)
         operation = object.__new__(gate.NativeAcceptance)
         operation.delegate = Path("/delegate")
         operation.state = Path("/state")
@@ -229,7 +245,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         operation.args = Namespace(model="gemini-3-pro", effort="high")
         argv = operation.dispatch_argv("a" * 32, Path("/brief"))
         self.assertNotIn("--runner", argv)
-        self.assertEqual(argv[argv.index("--budget") + 1], gate.TASK_BUDGET)
+        self.assertEqual(argv[argv.index("--budget") + 1], TASK_BUDGET)
         self.assertEqual(argv[argv.index("--pueue-config") + 1], operation.config)
         self.assertEqual(argv[argv.index("--model") + 1], "gemini-3-pro")
         self.assertEqual(argv[argv.index("--effort") + 1], "high")
@@ -237,9 +253,9 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                          {"sandbox": "--sandbox", "mode": "plan", "bypass": False})
 
         timeout_argv = operation.dispatch_argv("c" * 32, Path("/brief"),
-                                               budget=gate.TIMEOUT_RESUME_SOURCE_BUDGET)
+                                               budget=TIMEOUT_RESUME_SOURCE_BUDGET)
         self.assertEqual(timeout_argv[timeout_argv.index("--budget") + 1],
-                         gate.TIMEOUT_RESUME_SOURCE_BUDGET)
+                         TIMEOUT_RESUME_SOURCE_BUDGET)
 
         operation.args = Namespace(model=None, effort=None)
         default_argv = operation.dispatch_argv("b" * 32, Path("/brief"))
@@ -288,7 +304,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         for provider, mode, scenario in cases:
             with self.subTest(provider=provider, scenario=scenario):
                 operation = self._command_operation(provider, mode, scenario, root)
-                operation.ops = gate.NativeAcceptanceTaskOps(operation)
+                operation.ops = NativeAcceptanceTaskOps(operation)
                 self.assertTrue(operation.ops.managed_runner)
                 prefix = operation.task_command_prefix()
                 dispatch = operation.dispatch_argv("a" * 32, Path("/brief"))
@@ -301,18 +317,18 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                                           "--pueue-config", operation.config])
                 self.assertEqual(models[:5], [operation.delegate, "--root", operation.models_state,
                                               "--pueue-config", operation.config])
-                cleanup = gate.ModelDiscoveryCleanupOps(operation)
+                cleanup = ModelDiscoveryCleanupOps(operation)
                 self.assertTrue(cleanup.managed_runner)
 
     def test_internal_custom_fixture_keeps_its_explicit_runner(self):
         operation = self._command_operation("codex:exec", "workspace-write", "timeout-resume",
                                             Path("/fixture"))
-        operation.ops = gate.NativeAcceptanceTaskOps(operation, managed_runner=False)
+        operation.ops = NativeAcceptanceTaskOps(operation, managed_runner=False)
         for argv in (operation.task_command_prefix(),
                      operation.dispatch_argv("a" * 32, Path("/brief")),
                      operation.model_discovery_argv()):
             self.assertEqual(argv[argv.index("--runner") + 1], operation.runner)
-        self.assertFalse(gate.ModelDiscoveryCleanupOps(operation).managed_runner)
+        self.assertFalse(ModelDiscoveryCleanupOps(operation).managed_runner)
 
     def test_managed_runner_queue_validation_requires_guardian(self):
         with tempfile.TemporaryDirectory(prefix="native-managed-runner-") as directory:
@@ -326,7 +342,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             managed_runner = source_runner
             source_runner.chmod(0o700)
             managed_runner.chmod(0o700)
-            gate.write_json(task_directory / "meta.json", {
+            write_json(task_directory / "meta.json", {
                 "runner_executable": str(managed_runner),
                 "runner_ownership": "managed",
             })
@@ -346,7 +362,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
 
             ops.validate_ordinary_queue_row(row, fixture_text(row["label"]), task, 7, "default")
             row["command"] = shlex.join([str(managed_runner), "--root", str(state), task])
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "exact runner/state/task"):
+            with self.assertRaisesRegex(AcceptanceFailure, "exact runner/state/task"):
                 ops.validate_ordinary_queue_row(row, fixture_text(row["label"]), task, 7, "default")
 
             # A stale state-root runner never replaces the selected installation.
@@ -354,13 +370,13 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             other.parent.mkdir()
             other.write_bytes(b"independently authored unselected fixture source")
             other.chmod(0o700)
-            gate.write_json(task_directory / "meta.json", {
+            write_json(task_directory / "meta.json", {
                 "runner_executable": str(other), "runner_ownership": "managed",
             }, replace=True)
-            with self.assertRaisesRegex(gate.AcceptanceFailure,
+            with self.assertRaisesRegex(AcceptanceFailure,
                                         "ordinary task managed runner executable changed"):
                 ops._ordinary_runner_executable(task)
-            gate.write_json(task_directory / "meta.json", {
+            write_json(task_directory / "meta.json", {
                 "runner_executable": str(managed_runner), "runner_ownership": "managed",
             }, replace=True)
             managed_runner.write_bytes(b"replaced runner source\n")
@@ -402,7 +418,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 ops._validate_inspection_queue_row(row, journal, allow_failure=False)
 
             row["path"] = str(root / "unowned")
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "working directory mismatch"):
+            with self.assertRaisesRegex(AcceptanceFailure, "working directory mismatch"):
                 ops._validate_inspection_queue_row(row, journal, allow_failure=False)
 
     def test_parser_exposes_the_bounded_claude_interactive_scenario(self):
@@ -511,7 +527,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         operation.root_id = "a" * 32
         self.enterContext(patch.object(operation, "ops", SimpleNamespace(root_id=None, status=status), create=True))
 
-        with self.assertRaisesRegex(gate.AcceptanceFailure, "never published"):
+        with self.assertRaisesRegex(AcceptanceFailure, "never published"):
             operation.wait_timed_out(task_id, timeout=3.0,
                                      sleep_fn=sleep, monotonic_fn=lambda: clock[0])
 
@@ -580,9 +596,9 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 "message": "provider output did not contain a complete answer",
             }],
         }
-        gate.write_json(task_directory / "outcome.json", outcome)
+        write_json(task_directory / "outcome.json", outcome)
         (task_directory / "publish.reject").write_bytes(refusal)
-        gate.write_json(task_directory / "provider.exit", {
+        write_json(task_directory / "provider.exit", {
             "root_id": root_id, "task_id": task, "invocation_state": "started",
             "exit_code": 0, "error": "", "raw_manifest": [],
             "manifest_sha256": evidence,
@@ -609,7 +625,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             operation, _task_directory, task, calls = self._rejected_collection_operation(Path(directory))
 
             with self.assertRaisesRegex(
-                    gate.AcceptanceFailure,
+                    AcceptanceFailure,
                     r"provider result rejected: code='incomplete_output', field='result\.text', "
                     r"message='provider output did not contain a complete answer'") as raised:
                 operation.collect("fresh-collect", task)
@@ -620,13 +636,13 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
     def test_normal_collect_rejected_outcome_requires_provider_seal_binding(self):
         with tempfile.TemporaryDirectory(prefix="native-collect-rejected-seal-") as directory:
             operation, task_directory, task, calls = self._rejected_collection_operation(Path(directory))
-            gate.write_json(task_directory / "provider.exit", {
+            write_json(task_directory / "provider.exit", {
                 "root_id": "b" * 32, "task_id": task, "invocation_state": "started",
                 "exit_code": 0, "error": "", "raw_manifest": [],
                 "manifest_sha256": "f" * 64,
             }, replace=True)
 
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "lacks sealed provider evidence"):
+            with self.assertRaisesRegex(AcceptanceFailure, "lacks sealed provider evidence"):
                 operation.collect("fresh-collect", task)
             self.assertEqual(calls, [("fresh-collect", task, {0, 4})])
 
@@ -635,9 +651,9 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             operation, task_directory, task, _calls = self._rejected_collection_operation(Path(directory))
             (task_directory / "outcome.json").write_bytes(b"{")
 
-            with self.assertRaises(gate.AcceptanceFailure) as raised:
+            with self.assertRaises(AcceptanceFailure) as raised:
                 operation.collect("fresh-collect", task)
-            self.assertNotIsInstance(raised.exception, gate.BlockedFailure)
+            self.assertNotIsInstance(raised.exception, BlockedFailure)
             self.assertIn("collection evidence is malformed", str(raised.exception))
 
     def test_timeout_resume_selection_accepts_only_codex_or_opencode_workspace_write(self):
@@ -650,10 +666,10 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             with self.subTest(provider=provider, mode=mode):
                 args = Namespace(provider=provider, mode=mode, scenario="timeout-resume")
                 with self.assertRaisesRegex(
-                        gate.AcceptanceFailure,
+                        AcceptanceFailure,
                         "timeout-resume scenario requires codex:exec or opencode:run workspace-write"):
                     gate.NativeAcceptance(args)
-        with self.assertRaisesRegex(gate.AcceptanceFailure, "codex:review does not support"):
+        with self.assertRaisesRegex(AcceptanceFailure, "codex:review does not support"):
             gate.NativeAcceptance(Namespace(
                 provider="codex:review", mode="workspace-write", scenario="timeout-resume"))
         args = entry.build_parser().parse_args([
@@ -676,7 +692,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
 
             operation._prepare_codex_workspace()
 
-            self.assertEqual(gate.workspace_snapshot(workspace), {})
+            self.assertEqual(workspace_snapshot(workspace), {})
 
     def test_expected_runner_defaults_to_the_single_ledger_runner(self):
         with tempfile.TemporaryDirectory(prefix="native-default-runner-") as directory:
@@ -692,7 +708,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             row = ordinary_row(runners["new"], state, OLD_TASK)
             ops.validate_ordinary_queue_row(row, fixture_text(row["label"]), OLD_TASK, 7, "default")
             row = ordinary_row(runners["old"], state, OLD_TASK)
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "exact runner/state/task"):
+            with self.assertRaisesRegex(AcceptanceFailure, "exact runner/state/task"):
                 ops.validate_ordinary_queue_row(row, fixture_text(row["label"]), OLD_TASK, 7, "default")
 
     def test_custom_queue_rows_bind_only_each_preallocated_task_runner(self):
@@ -711,10 +727,10 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                                  (OLD_TASK, runners["third"]), (NEW_TASK, runners["third"])):
                 with self.subTest(task=task, runner=runner.name):
                     row = ordinary_row(runner, state, task)
-                    with self.assertRaisesRegex(gate.AcceptanceFailure, "exact runner/state/task"):
+                    with self.assertRaisesRegex(AcceptanceFailure, "exact runner/state/task"):
                         ops.validate_ordinary_queue_row(row, fixture_text(row["label"]), task, 7, "default")
             row = ordinary_row(runners["new"], state, UNBOUND_TASK)
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "no bound expected runner"):
+            with self.assertRaisesRegex(AcceptanceFailure, "no bound expected runner"):
                 ops.validate_ordinary_queue_row(row, fixture_text(row["label"]), UNBOUND_TASK, 7, "default")
             with self.assertRaises(TypeError):
                 invoke_with_invalid_arguments(operator.setitem, (ops.bindings, UNBOUND_TASK, runners["third"]), {})
@@ -731,7 +747,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 managed[task].parent.mkdir(exist_ok=True)
                 managed[task].write_bytes(b"independently authored stale fixture source")
                 managed[task].chmod(0o700)
-                gate.write_json(state / "tasks" / task / "meta.json", {
+                write_json(state / "tasks" / task / "meta.json", {
                     "runner_executable": str(managed[task]), "runner_ownership": "managed",
                 })
             ops = PreallocatedRunnerOps(
@@ -742,9 +758,9 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             for task in (OLD_TASK, NEW_TASK):
                 row = ordinary_row(managed[task], state, task, supervised=True)
                 with self.subTest(task=task), self.assertRaisesRegex(
-                        gate.AcceptanceFailure, "managed runner executable changed"):
+                        AcceptanceFailure, "managed runner executable changed"):
                     ops.validate_ordinary_queue_row(row, fixture_text(row["label"]), task, 7, "default")
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "no bound expected runner"):
+            with self.assertRaisesRegex(AcceptanceFailure, "no bound expected runner"):
                 ops._ordinary_runner_executable(UNBOUND_TASK)
             swapped = PreallocatedRunnerOps(
                 {OLD_TASK: runners["new"], NEW_TASK: runners["third"]},
@@ -752,7 +768,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 managed_runner=True, runner_placement=BUNDLE_RUNNER)
             for task in (OLD_TASK, NEW_TASK):
                 with self.subTest(task=task):
-                    with self.assertRaisesRegex(gate.AcceptanceFailure, "managed runner executable changed"):
+                    with self.assertRaisesRegex(AcceptanceFailure, "managed runner executable changed"):
                         swapped._ordinary_runner_executable(task)
 
     def test_managed_bundle_binding_keeps_each_task_on_its_selected_bundle_runner(self):
@@ -762,7 +778,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             runners = runner_fixtures(root)
             for task, name in ((OLD_TASK, "old"), (NEW_TASK, "new"), (UNBOUND_TASK, "new")):
                 (state / "tasks" / task).mkdir(parents=True)
-                gate.write_json(state / "tasks" / task / "meta.json", {
+                write_json(state / "tasks" / task / "meta.json", {
                     "runner_executable": str(runners[name]), "runner_ownership": "managed",
                 })
             ops = PreallocatedRunnerOps(
@@ -773,7 +789,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 self.assertEqual(ops._ordinary_runner_executable(task), runners[name])
                 row = ordinary_row(runners[name], state, task, supervised=True)
                 ops.validate_ordinary_queue_row(row, fixture_text(row["label"]), task, 7, "default")
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "no bound expected runner"):
+            with self.assertRaisesRegex(AcceptanceFailure, "no bound expected runner"):
                 ops._ordinary_runner_executable(UNBOUND_TASK)
             swapped = PreallocatedRunnerOps(
                 {OLD_TASK: runners["new"], NEW_TASK: runners["third"]},
@@ -781,7 +797,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 managed_runner=True, runner_placement=BUNDLE_RUNNER)
             for task in (OLD_TASK, NEW_TASK):
                 with self.subTest(task=task):
-                    with self.assertRaisesRegex(gate.AcceptanceFailure, "managed runner executable changed"):
+                    with self.assertRaisesRegex(AcceptanceFailure, "managed runner executable changed"):
                         swapped._ordinary_runner_executable(task)
 
     def _bound_inspection_fixture(self, bindings: dict[str, str]) -> tuple[InspectionFixture, Path]:
@@ -813,15 +829,15 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                                   ({}, "no bound expected runner")):
             with self.subTest(bindings=bindings):
                 other, other_directory = self._bound_inspection_fixture(bindings)
-                with self.assertRaisesRegex(gate.AcceptanceFailure, message):
+                with self.assertRaisesRegex(AcceptanceFailure, message):
                     other.ops.validate_inspection_journal(INSPECTION_TASK, other_directory)
                 expected_row_error = "argv mismatch" if bindings else message
-                with self.assertRaisesRegex(gate.AcceptanceFailure, expected_row_error):
+                with self.assertRaisesRegex(AcceptanceFailure, expected_row_error):
                     other.ops._validate_inspection_queue_row(
                         other.inspection_row(), journal, allow_failure=False)
 
     def test_inspection_queue_row_requires_a_journal_task_identity(self):
         fixture, _directory = self._bound_inspection_fixture({INSPECTION_TASK: "old"})
-        with self.assertRaisesRegex(gate.AcceptanceFailure, "journal has no task identity"):
+        with self.assertRaisesRegex(AcceptanceFailure, "journal has no task identity"):
             fixture.ops._validate_inspection_queue_row(
                 fixture.inspection_row(), {"task_id": None}, allow_failure=False)

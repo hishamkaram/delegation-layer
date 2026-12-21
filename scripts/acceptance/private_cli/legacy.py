@@ -15,20 +15,20 @@ from scripts.acceptance.private_cli.configuration import COLLECT_TIMEOUT_SECONDS
 from scripts.acceptance.private_cli.configuration import COLLECT_WATCH
 from scripts.acceptance.private_cli.configuration import TASK_BUDGET
 from scripts.acceptance.private_cli.pair_evidence import assert_state_supervisor_pair
-from scripts.acceptance.private_cli.wrapper_policy import compact_sequence_evidence
+from scripts.acceptance.private_cli.wrappers.policy import compact_sequence_evidence
 from scripts.acceptance.private_cli.capture import output_tail
 from scripts.acceptance.private_cli.supervisor import pueue_command
 from scripts.acceptance.private_cli.supervisor import pueue_snapshot
 from scripts.acceptance.private_cli.queue_policy import pueue_state
 from scripts.acceptance.private_cli.capture import reap_captured_process
-from scripts.acceptance.private_cli.wrapper_policy import require_no_startup_control_calls
+from scripts.acceptance.private_cli.wrappers.policy import require_no_startup_control_calls
 from scripts.acceptance.private_cli.commands import run_json
 from scripts.acceptance.private_cli.supervisor import shutdown_private_supervisor
 from scripts.acceptance.private_cli.supervisor import shutdown_terminal_private_supervisor
 from scripts.acceptance.private_cli.queue_policy import task_row_by_label
 from scripts.acceptance.private_cli.supervisor import wait_for_pueue_state
 from scripts.acceptance.private_cli.supervisor import wait_for_queued_label_prefix
-from scripts.acceptance.private_cli.wrappers import wrapper_call_records
+from scripts.acceptance.private_cli.wrappers.calls import wrapper_call_records
 
 
 def run_legacy_scenario(

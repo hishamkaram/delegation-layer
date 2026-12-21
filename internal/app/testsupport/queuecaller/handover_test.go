@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/descriptorprobe"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/launch"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/queuecaller"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/queueremoval"
 	pueueenv "github.com/hishamkaram/delegation-layer/internal/pueue/controlenv"
@@ -44,7 +45,7 @@ func TestQueueMaintenanceOwnerDoesNotInheritUnrelatedDescriptor(t *testing.T) {
 	}
 	root := testpaths.CanonicalTempDir(t)
 	descriptor := descriptorprobe.Mark(t, root)
-	executable := queuecaller.Executable(t)
+	executable := launch.Executable(t)
 	done, err := queueprocess.StartQueueMaintenanceOwnerWithEnvironment(t.Context(), executable, root, pueueenv.Default())
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +67,7 @@ func waitForFailedQueueMaintenanceOwner(t *testing.T, done <-chan error) {
 }
 
 func TestQueueMaintenanceOwnerIsReapedWhileCallerLives(t *testing.T) {
-	executable := queuecaller.Executable(t)
+	executable := launch.Executable(t)
 	var err error
 	done, err := queueprocess.StartQueueMaintenanceOwnerWithEnvironment(t.Context(), executable, filepath.Join(t.TempDir(), "missing-state"), pueueenv.Default())
 	if err != nil {

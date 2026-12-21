@@ -27,8 +27,8 @@ from scripts.acceptance.private_cli.queue_policy import pueue_state
 from scripts.acceptance.private_cli.queue_policy import task_row_by_label
 from scripts.acceptance.private_cli.supervisor import pueue_command
 from scripts.acceptance.private_cli.supervisor import pueue_snapshot
-from scripts.acceptance.private_cli.wrapper_policy import require_no_startup_control_calls
-from scripts.acceptance.private_cli.wrappers import wrapper_call_records
+from scripts.acceptance.private_cli.wrappers.policy import require_no_startup_control_calls
+from scripts.acceptance.private_cli.wrappers.calls import wrapper_call_records
 
 
 def run_nested_survival(args, lifetime, fixture, receipts, receipt):

@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/nativecli/internal/diagnostic"
-	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/nativecli/internal/ownerretry"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/nativecli/internal/restartreply"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/ownerretry"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"

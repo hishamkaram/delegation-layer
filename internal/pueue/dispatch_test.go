@@ -22,6 +22,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/socketfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/fixturefiles"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -50,7 +51,7 @@ type upgradeRetryTransportScenario struct {
 func prepareUpgradeRetryTransportFixture(t *testing.T, requested bool) (*upgradeAliasReplayFixture, migration.Record) {
 	t.Helper()
 	f := newUpgradeAliasReplayFixture(t, false)
-	f.options.ControlOwnerExecutable = os.Args[0]
+	f.options.ControlOwnerExecutable = ownerpath.Executable(t)
 	f.options.ObservationTimeout = DefaultObservationTimeout
 	f.options.PrivateTerminalEventRunner = supervisorfixture.InstalledCallback(t, f.stored.root)
 	f.options.DaemonWaitOwner = upgradeSettlementFixture{owned: true}

@@ -57,7 +57,7 @@ jobs:
           CHANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           CHANGE_HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
         run: >-
-          python3 scripts/ci_scope.py --event "$CHANGE_EVENT"
+          python3 scripts/change_scope/cli.py --event "$CHANGE_EVENT"
           --base "$CHANGE_BASE" --head "$CHANGE_HEAD" --output "$GITHUB_OUTPUT"
 
   skill-package-linux:
@@ -151,7 +151,7 @@ jobs:
         if: ${{ needs.changes.outputs.full == 'true' }}
         env:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: ./scripts/install-test-supervisor.sh
+        run: ./scripts/pueue_assets/install.sh
 
       - name: Build native repair control owner
         if: ${{ needs.changes.outputs.full == 'true' }}
@@ -224,7 +224,7 @@ jobs:
         if: ${{ needs.changes.outputs.full == 'true' }}
         env:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: ./scripts/install-test-supervisor.sh
+        run: ./scripts/pueue_assets/install.sh
 
       - name: Prove selected native lifetime backend
         id: native_lifetime
@@ -446,7 +446,7 @@ jobs:
       - name: Install pinned supervisor test binaries
         env:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: ./scripts/install-test-supervisor.sh
+        run: ./scripts/pueue_assets/install.sh
 
       - name: Build native repair control owner
         run: go build -buildvcs=false -o bin/test-supervisor/delegate-run ./cmd/delegate-run
@@ -521,7 +521,7 @@ jobs:
       - name: Install pinned supervisor test binaries
         env:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: ./scripts/install-test-supervisor.sh
+        run: ./scripts/pueue_assets/install.sh
 
       - name: Prove selected native lifetime backend
         id: native_lifetime
@@ -710,7 +710,7 @@ jobs:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
         run: |
           make tools
-          ./scripts/install-test-supervisor.sh
+          ./scripts/pueue_assets/install.sh
       - name: Prove native infrastructure components only
         shell: bash
         env:
@@ -755,7 +755,7 @@ jobs:
       - name: Install pinned SSH supervisor
         env:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: ./scripts/install-test-supervisor.sh
+        run: ./scripts/pueue_assets/install.sh
       - name: Prove source-built remote SSH behavior
         run: make acceptance-remote-prepared
       - name: Retain allowlisted SSH acceptance evidence
@@ -806,7 +806,7 @@ jobs:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
         run: |
           make tools
-          ./scripts/install-test-supervisor.sh
+          ./scripts/pueue_assets/install.sh
       - name: Prove warm controls, cold nested survival and refused leader cleanup
         env:
           DELEGATE_NESTED_EXPECTED_BACKEND: process-group
@@ -877,7 +877,7 @@ jobs:
           CANDIDATE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           candidate_version="${CANDIDATE_VERSION:-$(node -p 'require("./package.json").version')}"
-          python3 scripts/build_development_candidate.py build \
+          python3 scripts/release_verification/candidate_build/cli.py build \
           --version "${candidate_version}" \
           --commit "${CANDIDATE_COMMIT}" \
           --base-commit "${CANDIDATE_BASE_COMMIT:-$CANDIDATE_COMMIT}" \
@@ -960,7 +960,7 @@ jobs:
           import sys
 
           sys.path.insert(0, os.environ["GITHUB_WORKSPACE"])
-          from scripts.release_verification.assets import platform_identity
+          from scripts.release_verification.host import platform_identity
 
           observed = platform_identity()
           print(f"observed {observed['os']} {observed['arch']} kernel {observed['kernel']}")
@@ -986,7 +986,7 @@ jobs:
           # controlled and installer descendants have proven closure.
           BOOTSTRAP_CPU_GUARD: ${{ matrix.host_os == 'Darwin' && 'false' || 'true' }}
         run: >-
-          python3 scripts/prove_candidate_install.py
+          python3 scripts/release_verification/candidate_install/cli.py
           --artifact-id "${ARTIFACT_ID}"
           --channel "${CHANNEL}"
           --output-dir "${RUNNER_TEMP}/candidate-install-proof"

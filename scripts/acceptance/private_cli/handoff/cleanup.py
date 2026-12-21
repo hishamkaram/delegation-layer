@@ -4,7 +4,7 @@ from scripts.acceptance.directories.operations import OwnedDirectory
 from scripts.acceptance.directories.operations import DirectoryOwner as SupervisorDirectoryOwner
 from scripts.acceptance.private_cli.supervisor import await_managed_lifetime_closure
 from scripts.acceptance.directories.policy import require
-from scripts.acceptance.private_cli.leases import require_empty_fixture_waiters
+from scripts.acceptance.private_cli.leases.fifo import require_empty_fixture_waiters
 
 
 def prepare_external_supervisor_directories(ownership, external_root_token, case_label):

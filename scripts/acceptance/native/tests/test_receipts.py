@@ -81,10 +81,13 @@ class SuccessReceiptFragmentTests(unittest.TestCase):
         interaction.write_bytes(b"sealed interaction\n")
         owner = self.owner(provider="claude:print", scenario="interactive", state=state)
         owner.dispatch.return_value = FRESH
-        owner.interactive_request.return_value = ("request-1", "turn-1")
         owner.reply_interaction.return_value = ("message-1", {"state": "queued"})
         owner.wait_for_interaction.side_effect = [
-            ({}, 1, [{"kind": "request"}]),
+            ({"pending_requests": [{
+                "id": "a" * 32, "turn_id": "turn-1", "blocking": True,
+                "questions": [{"id": "1", "text": "Choose a color", "options": ["Blue", "Green"],
+                               "multiple": False}],
+            }]}, 1, [{"kind": "request"}]),
             ({"closed": True, "deliveries": [{"message_id": "message-1", "state": "acknowledged"}]},
              2, [{"kind": "delivery"}]),
         ]

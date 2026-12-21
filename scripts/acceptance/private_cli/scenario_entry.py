@@ -7,17 +7,17 @@ from scripts.acceptance.directories.operations import rollback_owned_directories
 from scripts.acceptance.private_cli.configuration import EXTERNAL_NOEXEC_STATE_SCENARIO
 from scripts.acceptance.private_cli import supervisor as supervisor
 
-from scripts.acceptance.private_cli.wrapper_policy import compact_sequence_evidence
-from scripts.acceptance.private_cli.fixtures import install_pi_fixture
-from scripts.acceptance.private_cli.wrapper_policy import require_no_startup_control_calls
-from scripts.acceptance.private_cli.wrappers import wrapper_call_records
+from scripts.acceptance.private_cli.wrappers.policy import compact_sequence_evidence
+from scripts.acceptance.private_cli.fixture.pi import install_pi_fixture
+from scripts.acceptance.private_cli.wrappers.policy import require_no_startup_control_calls
+from scripts.acceptance.private_cli.wrappers.calls import wrapper_call_records
 
 
-from scripts.acceptance.private_cli.stop import run_default_stop_acceptance
+from scripts.acceptance.private_cli.stop.scenario import run_default_stop_acceptance
 from scripts.acceptance.private_cli.handoff.cleanup import prepare_external_supervisor_directories
 from scripts.acceptance.private_cli.handoff.workflow import run_external_inspection_handoff_acceptance
 from scripts.acceptance.private_cli.handoff.workflow import run_external_noexec_state_acceptance
-from scripts.acceptance.private_cli.upgrade import run_supervisor_upgrade_recovery
+from scripts.acceptance.private_cli.upgrade.recovery import run_supervisor_upgrade_recovery
 
 
 def run_recovery_scenario(lease_nonce, lifetime, response_directory, run_receipt, fixture):

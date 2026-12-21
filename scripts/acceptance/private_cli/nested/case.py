@@ -31,8 +31,8 @@ from scripts.acceptance.private_cli.supervisor import pueue_snapshot
 from scripts.acceptance.private_cli.nested.policy import queue_ended_evidence
 from scripts.acceptance.private_cli.nested.policy import positive_admission_guard_arguments
 from scripts.acceptance.private_cli.receipt import resource_admission_evidence
-from scripts.acceptance.processes.operations import run_bounded_command
-from scripts.acceptance.processes.contracts import command_closure_unproven
+from scripts.acceptance.processes.control.run import run_bounded_command
+from scripts.acceptance.processes.control.contracts import command_closure_unproven
 
 
 class NestedCase:

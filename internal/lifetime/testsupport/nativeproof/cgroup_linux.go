@@ -54,11 +54,12 @@ func RunDescendant(t *testing.T) {
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}
-	if err := pidfixture.Publish(pidFile, child.Process.Pid); err != nil {
+	// A failed PID receipt cannot transfer responsibility for this finite
+	// child. Consume its Wait in either case, including publication failure.
+	publishErr := pidfixture.Publish(pidFile, child.Process.Pid)
+	waitErr := child.Wait()
+	if err := errors.Join(publishErr, waitErr); err != nil {
 		t.Fatal(err)
-	}
-	if err := child.Wait(); err != nil {
-		return
 	}
 }
 
@@ -145,19 +146,12 @@ type nativeCgroupFixture struct {
 
 func startNativeCgroupCommand(t *testing.T, plan lifetimeplan.Plan, receipt *proofreceipt.Receipt) *nativeCgroupFixture {
 	t.Helper()
+	childPIDPath := filepath.Join(t.TempDir(), "setsid-descendant.pid")
+	cmd := descendantCommand(t, childPIDPath, "^TestLinuxNativeCgroupDescendantHelper$")
 	scope, err := lifetime.CreatePrepared(plan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	invocationDir := t.TempDir()
-	childPIDPath := filepath.Join(invocationDir, "setsid-descendant.pid")
-	cmd := exec.Command(os.Args[0], "-test.run", "^TestLinuxNativeCgroupDescendantHelper$")
-	cmd.Dir = invocationDir
-	cmd.Env = append(os.Environ(),
-		linuxCgroupDescendantHelperMode+"=1",
-		linuxCgroupDescendantPIDFile+"="+childPIDPath,
-		linuxCgroupDescendantWorkDir+"="+invocationDir,
-	)
 	fixture := &nativeCgroupFixture{scope: scope, cmd: cmd, childPIDPath: childPIDPath, receipt: receipt}
 	t.Cleanup(func() { cleanupNativeCgroupFixture(t, fixture) })
 	if configureErr := scope.Configure(cmd); configureErr != nil {
@@ -167,6 +161,22 @@ func startNativeCgroupCommand(t *testing.T, plan lifetimeplan.Plan, receipt *pro
 		t.Fatal(startErr)
 	}
 	return fixture
+}
+
+func descendantCommand(t *testing.T, path, target string) *exec.Cmd {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(executable, "-test.run", target)
+	cmd.Dir = filepath.Dir(path)
+	cmd.Env = append(os.Environ(),
+		linuxCgroupDescendantHelperMode+"=1",
+		linuxCgroupDescendantPIDFile+"="+path,
+		linuxCgroupDescendantWorkDir+"="+cmd.Dir,
+	)
+	return cmd
 }
 
 func cleanupNativeCgroupFixture(t *testing.T, fixture *nativeCgroupFixture) {

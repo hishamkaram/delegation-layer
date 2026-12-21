@@ -1,7 +1,7 @@
 """Pure handoff binding and supplied process-registry identity decisions."""
 
 from scripts.acceptance.directories.policy import require
-from scripts.acceptance.private_cli.stop_policy import default_stop_closure_evidence
+from scripts.acceptance.private_cli.stop.policy import default_stop_closure_evidence
 import json
 
 

@@ -11,9 +11,9 @@ import (
 	"syscall"
 
 	lifetimebackend "github.com/hishamkaram/delegation-layer/internal/lifetime/backend"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/childcustody"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/groupmatch"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/hostprocess"
-	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/incarnation"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/procfs"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/procstat"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/scopeid"
@@ -223,54 +223,20 @@ func processGroupExists(pgid int) (bool, error) {
 	return false, err
 }
 
-func abortOwnedChild(ctx context.Context, process *os.Process, ref processidentity.ProcessRef) error {
-	return abortOwnedChildWith(ctx, process, ref, probeChildWaitable)
+func bindChild(process *os.Process, wait func() error) childOperations {
+	return bindChildWith(process, wait, probeChildWaitable)
 }
 
-// probeChildWaitable makes the same waitid(P_PID, WEXITED|WNOWAIT) call Go's
-// Wait uses to mark the child done before reaping it, without blocking or
-// consuming its status. ECHILD means the child was already reaped.
-func probeChildWaitable(pid int) error {
+func probeChildWaitable(pid, flags int) error {
 	var info unix.Siginfo
-	for {
-		err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil)
-		if !errors.Is(err, unix.EINTR) {
-			return err
-		}
-	}
+	return unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT|flags, nil)
 }
 
-func abortOwnedChildWith(ctx context.Context, process *os.Process, ref processidentity.ProcessRef, probeWaitable func(int) error) error {
-	// Go orders a PID-mode Wait's reap after a concurrent signal only when
-	// waitid works; where it returns ENOSYS, Wait reaps without that ordering
-	// and a reused PID could receive the signal, so none is sent.
-	switch err := probeWaitable(ref.PID()); {
-	case errors.Is(err, unix.ECHILD):
-		return nil
-	case errors.Is(err, unix.ENOSYS):
-		return fmt.Errorf("%w: waitid is unavailable, so child %d's reap cannot be ordered before a signal: %w", scopeerr.ErrUnsupported, ref.PID(), err)
-	case err != nil:
-		return fmt.Errorf("probe child %d before its signal: %w", ref.PID(), err)
-	}
-	present, zombie, token, err := procfs.Inspect(ref.PID())
-	if err != nil {
-		return err
-	}
-	if !present || zombie || !incarnation.Matches(token, ref.StartToken()) {
-		return nil
-	}
-	if err = ctx.Err(); err != nil {
-		return err
-	}
-	// The identity check above can race the child's concurrent Wait, and the
-	// start token has clock-tick resolution. The signal therefore goes through
-	// the child's own handle: Go signals through the pidfd it opened at Start,
-	// or, with waitid available as probed above, by PID only while its Wait
-	// has not reaped the child, so a reused PID is never signalled.
-	if err = process.Signal(unix.SIGKILL); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		return fmt.Errorf("signal child %d: %w", ref.PID(), err)
-	}
-	return nil
+func bindChildWith(process *os.Process, wait func() error, probe func(int, int) error) childOperations {
+	pid := process.Pid
+	kill := func() error { return killUnwaitedChild(pid) }
+	guardedWait, abort := childcustody.Bind(process, wait, kill, probe)
+	return childOperations{wait: guardedWait, abort: abort, kill: kill}
 }
 
 func killUnwaitedChild(pid int) error {

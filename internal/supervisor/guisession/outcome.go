@@ -2,6 +2,7 @@ package guisession
 
 import (
 	"errors"
+
 	infrapreparation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/preparation"
 )
 

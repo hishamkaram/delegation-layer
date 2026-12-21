@@ -12,8 +12,8 @@ from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.evidence.validation import require
 from scripts.acceptance.private_cli.commands import run_json
 from scripts.acceptance.private_cli.finalization import finalize_fixture
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
-from scripts.acceptance.private_cli.fixture_setup import prepare_fixture
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.setup import prepare_fixture
 from scripts.acceptance.private_cli.nested.workflow import bootstrap
 from scripts.acceptance.private_cli.nested.case import NestedCase
 from scripts.acceptance.private_cli.nested.observation import supervisor_continuity

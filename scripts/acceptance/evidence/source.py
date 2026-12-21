@@ -11,8 +11,8 @@ import stat
 from scripts.maintainability.python_ast import module_name, parse_source_facts
 from scripts.acceptance.evidence.bounded_files import BoundedReadError
 from scripts.acceptance.evidence.bounded_files import read_bounded_regular_file
-from scripts.acceptance.processes.contracts import BoundedCommandError
-from scripts.acceptance.processes.operations import run_bounded_command
+from scripts.acceptance.processes.control.contracts import BoundedCommandError
+from scripts.acceptance.processes.control.run import run_bounded_command
 
 MAX_OUTPUT = 64 * 1024
 

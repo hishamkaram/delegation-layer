@@ -16,7 +16,7 @@ from scripts.acceptance.private_cli.supervisor import await_observed_disposal_re
 from scripts.acceptance.private_cli.supervisor import shutdown_custody_roots
 from scripts.acceptance.private_cli.supervisor import close_private_root
 from scripts.acceptance.private_cli.supervisor import register_terminal_private_root
-from scripts.acceptance.private_cli.disposal_observer import public_status_observer
+from scripts.acceptance.private_cli.leases.observer import public_status_observer
 
 
 def fence_creator(case, deadline):

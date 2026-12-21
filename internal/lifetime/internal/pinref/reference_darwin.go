@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/incarnation"
-	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/scopeid"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 )
 
 const version = "darwin-pin-v1"

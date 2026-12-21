@@ -2,6 +2,7 @@ package resultrecord
 
 import (
 	"encoding/json"
+
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/inspection/contract"
 	projected "github.com/hishamkaram/delegation-layer/internal/inspection/contract/projection"

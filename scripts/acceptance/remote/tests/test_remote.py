@@ -5,9 +5,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.acceptance.remote.cli import CONTROL_EVIDENCE_CODE
-from scripts.acceptance.remote.cli import CLOSURE_CODE
-from scripts.acceptance.remote.cli import Exercise
+from scripts.acceptance.remote.evidence import CONTROL_EVIDENCE_CODE
+from scripts.acceptance.remote.closure import CLOSURE_CODE
+from scripts.acceptance.remote.session import Exercise
 
 
 class RemoteAcceptanceCleanupTests(unittest.TestCase):

@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 import sys
 
 
-from scripts.acceptance.inspections import cli as inspection_acceptance
+from scripts.acceptance.inspections.definition import fixture_inspection_binding
 
 repository_root = str(Path(__file__).resolve().parents[4])
 if repository_root not in sys.path:
@@ -274,7 +274,7 @@ class InspectionHarnessTests(unittest.TestCase):
         environment = {"FIXTURE": "yes", "LANG": "C"}
         supervisor = supervisor_configuration.supervisor_binding(
             self.fixture.pueue, self.fixture.config, self.fixture.base, digest(self.fixture.config), "pueue fixture")
-        binding = inspection_acceptance.fixture_inspection_binding(
+        binding = fixture_inspection_binding(
             helper, helper_config, self.fixture.base / "workspace", environment,
             self.fixture.runner, supervisor)
 
@@ -292,7 +292,7 @@ class InspectionHarnessTests(unittest.TestCase):
         self.assertEqual(bound_supervisor["config_digest"], digest(self.fixture.config))
 
         changed_environment = dict(environment, FIXTURE="changed")
-        changed = inspection_acceptance.fixture_inspection_binding(
+        changed = fixture_inspection_binding(
             helper, helper_config, self.fixture.base / "workspace", changed_environment,
             self.fixture.runner, supervisor)
         self.assertNotEqual(binding["definition_sha256"], changed["definition_sha256"])
@@ -300,7 +300,7 @@ class InspectionHarnessTests(unittest.TestCase):
         changed_helper_config = self.fixture.base / "other-helper.json"
         changed_helper_config.write_bytes(helper_config.read_bytes())
         changed_helper_config.chmod(0o600)
-        changed_path = inspection_acceptance.fixture_inspection_binding(
+        changed_path = fixture_inspection_binding(
             helper, changed_helper_config, self.fixture.base / "workspace", environment,
             self.fixture.runner, supervisor)
         self.assertNotEqual(binding["definition_sha256"], changed_path["definition_sha256"])

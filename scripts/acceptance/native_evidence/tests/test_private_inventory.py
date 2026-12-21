@@ -12,8 +12,7 @@ from scripts.acceptance.native_evidence.contract import PRIVATE_INVENTORY_MAX_EN
 from scripts.acceptance.native_evidence.filesystem import _tree_summary
 from scripts.acceptance.native_evidence.contract import _empty_summary
 from scripts.acceptance.native_evidence.contract import _summary_with_removed
-# Import the module, not the TestCase, so its tests are discovered only once.
-from scripts.acceptance.native_evidence.tests import test_evidence as evidence_tests
+from scripts.acceptance.native_evidence.tests.matrix import MatrixFixture
 
 
 # The retained Mac timeout case: one capture root holding 1,153 runner-status
@@ -106,8 +105,7 @@ class InventoryAggregateTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="native-inventory-aggregate-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve(strict=True)
-        self.fixture = object.__new__(evidence_tests.NativeAcceptanceEvidenceTests)
-        self.fixture.root = self.root
+        self.fixture = MatrixFixture(self.root)
 
     def test_observed_size_resolves_a_pass_and_retains_a_genuine_failure(self):
         root = self.root / "native-aggregate-observed-inventory"

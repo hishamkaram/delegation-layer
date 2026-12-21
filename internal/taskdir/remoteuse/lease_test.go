@@ -71,7 +71,11 @@ func TestRemoteByteLeaseProcessExitReleasesOwnership(t *testing.T) {
 // input close and the matching Wait even on an early observation failure.
 func observeLease(t *testing.T, owner *taskdir.Store) (resultErr error) {
 	t.Helper()
-	command := exec.Command(os.Args[0], "-test.run=^TestRemoteByteLeaseProcessExitReleasesOwnership$")
+	self, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate remote byte lease fixture: %w", err)
+	}
+	command := exec.Command(self, "-test.run=^TestRemoteByteLeaseProcessExitReleasesOwnership$")
 	command.Dir = owner.Root
 	command.Env = append(os.Environ(), "DELEGATE_REMOTE_BYTE_CHILD=1", "DELEGATE_REMOTE_BYTE_ROOT="+owner.Root)
 	childIn, input, err := os.Pipe()

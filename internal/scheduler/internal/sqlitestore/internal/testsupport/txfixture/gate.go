@@ -62,7 +62,8 @@ func (c *skipGateConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driv
 // it on every path. It returns only once the driver's BeginTx has been entered.
 func SkipBeforeBegin(t *testing.T, parent context.Context, store interface {
 	RecordSkip(context.Context, contract.Skip) error
-}, gate *Gate, skip contract.Skip) func() error {
+}, gate *Gate, skip contract.Skip,
+) func() error {
 	t.Helper()
 	ctx, cancel := context.WithCancel(parent)
 	release := sync.OnceFunc(func() { close(gate.proceed) })

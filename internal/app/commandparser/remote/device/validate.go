@@ -3,6 +3,7 @@ package device
 import (
 	"errors"
 	"fmt"
+
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 )
 

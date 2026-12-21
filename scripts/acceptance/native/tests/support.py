@@ -16,6 +16,10 @@ if repository_root not in sys.path:
 from scripts.acceptance.tasks import operations as tasks_operations
 
 from scripts.acceptance.native import workflow as gate
+from scripts.acceptance.inspections.binding import INSPECTION_GROUP_PREFIX
+from scripts.acceptance.native.task_ops import NativeAcceptanceTaskOps
+from scripts.acceptance.evidence.files import read_json
+from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.tasks.contracts import TaskCommand
 from scripts.acceptance.tasks.contracts import TaskProcesses
 # The fixture builds the current contract; tests assert its literal pins independently.
@@ -45,7 +49,7 @@ class CapturedCommand:
     result: Mapping[str, object]
 
     def json(self, bound: int = 8 * 1024 * 1024) -> object:
-        return gate.read_json(self.directory / "stdout", bound)
+        return read_json(self.directory / "stdout", bound)
 
 
 def fixture_record(value: object) -> dict[str, object]:
@@ -302,7 +306,7 @@ def queue_oracle_owner(root: Path, runtime_only: bool, check: unittest.TestCase)
             "runtime_preflight_sha256": "a" * 64,
             "environment_recorded": True,
         })
-    gate.write_json(task_directory / "meta.json", metadata)
+    write_json(task_directory / "meta.json", metadata)
     started: dict[str, object] | None = None
     if runtime_only:
         started = {
@@ -327,7 +331,7 @@ def queue_oracle(root: Path, with_inspection: bool = True,
     }}
     groups = {"default": {"status": "Running", "parallel_tasks": 1}}
     if with_inspection:
-        inspection_group = gate.INSPECTION_GROUP_PREFIX + operation.root_id
+        inspection_group = INSPECTION_GROUP_PREFIX + operation.root_id
         inspection_label = f"{inspection_group}-{task}"
         inspection_command = shlex.join([
             str(runner), "--inspection", "--guardian", "--supervised",
@@ -358,7 +362,7 @@ def queue_oracle(root: Path, with_inspection: bool = True,
             }},
             "result": {"reason": "eligible"},
         }
-        check.enterContext(patch.object(operation.ops, "_inspection_journals", return_value={task: inspection_record}))
+        check.enterContext(patch.object(operation.ops, "validate_inspection_journals", return_value={task: inspection_record}))
     return operation, {"tasks": rows, "groups": groups}
 
 
@@ -368,4 +372,4 @@ def acceptance_task_ops(operation: gate.NativeAcceptance, root: Path):
     operation.scenario = "read-only"
     # The task ledger reads its runner wait from the owner's provider case.
     vars(operation).setdefault("provider", "codex:exec")
-    return gate.NativeAcceptanceTaskOps(operation)
+    return NativeAcceptanceTaskOps(operation)

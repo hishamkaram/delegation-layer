@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/procargstest"
-	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeenv"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 	"golang.org/x/sys/unix"
 )
 

@@ -22,7 +22,13 @@ from scripts.acceptance.directories.operations import rollback_owned_directories
 from scripts.acceptance.native import cli as entry
 from scripts.acceptance.native.tests.support import invoke_with_invalid_arguments
 from scripts.acceptance.native import workflow as gate
+from scripts.acceptance.evidence.validation import AcceptanceFailure
+from scripts.acceptance.native.constants import PROFILES
+import scripts.acceptance.native.lifecycle as acceptance_lifecycle
+from scripts.acceptance.evidence.files import read_json
+from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.native import discovery as discovery_impl
+from scripts.acceptance.native.catalog.observation import model_discovery_block_reason
 from scripts.acceptance.native import timeouts as timeouts
 from scripts.acceptance.native.errors import BlockedFailure
 from scripts.acceptance.native_evidence.contract import BlockReason
@@ -54,7 +60,7 @@ class BlockedFailureContractTests(unittest.TestCase):
         error = BlockedFailure("pueue is not discoverable")
         self.assertIs(error.reason, BlockReason.UNCLASSIFIED)
         self.assertEqual(str(error), "pueue is not discoverable")
-        self.assertIsInstance(error, gate.AcceptanceFailure)
+        self.assertIsInstance(error, AcceptanceFailure)
 
     def test_every_canonical_reason_is_carried_exactly(self):
         for reason in BlockReason:
@@ -79,7 +85,7 @@ class AuthenticationStatusSiteTests(unittest.TestCase):
         (process_directory / "stdout").write_text(stdout, encoding="utf-8")
         operation = object.__new__(gate.NativeAcceptance)
         operation.provider = "claude:print"
-        operation.profile = gate.PROFILES[operation.provider]
+        operation.profile = PROFILES[operation.provider]
         operation.provider_executable = Path("/usr/bin/claude")
         operation.direct = Mock(side_effect=lambda name, argv, expected, timeout: SimpleNamespace(
             directory=process_directory, result={"exit_code": exit_code}))
@@ -104,7 +110,7 @@ class AuthenticationStatusSiteTests(unittest.TestCase):
             with self.subTest(stdout=stdout), tempfile.TemporaryDirectory(
                     prefix="block-reason-auth-malformed-") as directory:
                 operation = self._operation(directory, stdout + "\n", 1)
-                with self.assertRaises(gate.AcceptanceFailure) as raised:
+                with self.assertRaises(AcceptanceFailure) as raised:
                     operation.require_authentication_prerequisite()
                 self.assertNotIsInstance(raised.exception, BlockedFailure)
 
@@ -130,13 +136,13 @@ class ModelDiscoverySiteTests(unittest.TestCase):
         self.assertIs(raised.exception.reason, BlockReason.UNCLASSIFIED)
 
     def test_other_blocked_reasons_stay_failures(self):
-        with self.assertRaises(gate.AcceptanceFailure) as raised:
+        with self.assertRaises(AcceptanceFailure) as raised:
             self._prerequisite({"status": "blocked", "reason_code": "supervisor_upgrade_required"})
         self.assertNotIsInstance(raised.exception, BlockedFailure)
 
     def test_classifier_reads_only_the_typed_status_and_reason_code(self):
         neutral = {"status": "blocked", "reason_code": "authentication_unavailable"}
-        self.assertIs(discovery_impl.model_discovery_block_reason(neutral), BlockReason.AUTH_UNAVAILABLE)
+        self.assertIs(model_discovery_block_reason(neutral), BlockReason.AUTH_UNAVAILABLE)
         for response in (
                 {"status": "unavailable", "reason_code": "authentication_unavailable"},
                 {"status": "failed", "reason_code": "authentication_unavailable"},
@@ -147,7 +153,7 @@ class ModelDiscoverySiteTests(unittest.TestCase):
                 {"status": "unavailable", "reason_code": "models_unavailable"},
                 {}, None, ENGLISH_AUTH_TEXT, ["blocked", "authentication_unavailable"]):
             with self.subTest(response=response):
-                self.assertIs(discovery_impl.model_discovery_block_reason(response),
+                self.assertIs(model_discovery_block_reason(response),
                               BlockReason.UNCLASSIFIED)
 
 
@@ -155,7 +161,7 @@ class AdmissionAndCollectionSiteTests(unittest.TestCase):
     def _dispatch_operation(self, response: Mapping[str, object] | None):
         def refuse(*_arguments, **_request):
             if response is None:
-                raise gate.AcceptanceFailure("dispatch refused")
+                raise AcceptanceFailure("dispatch refused")
             raise AdmissionFailure("dispatch refused", dict(response))
 
         # Dispatch binds its request inputs before launch, as the real constructor provides them.
@@ -184,7 +190,7 @@ class AdmissionAndCollectionSiteTests(unittest.TestCase):
             with self.subTest(call=call), self.assertRaises(BlockedFailure) as raised:
                 call()
             self.assertIs(raised.exception.reason, BlockReason.AUTH_UNAVAILABLE)
-            self.assertIsInstance(raised.exception.__cause__, gate.AcceptanceFailure)
+            self.assertIsInstance(raised.exception.__cause__, AcceptanceFailure)
             self.assertEqual(str(raised.exception.__cause__), "dispatch refused")
 
     def test_english_admission_error_text_is_not_a_block(self):
@@ -194,7 +200,7 @@ class AdmissionAndCollectionSiteTests(unittest.TestCase):
                          lambda: operation.continue_public(
                              "resume", self.brief, "a" * 32)):
                 with self.subTest(response=response), self.assertRaises(
-                        gate.AcceptanceFailure) as raised:
+                        AcceptanceFailure) as raised:
                     call()
                 self.assertNotIsInstance(raised.exception, BlockedFailure)
                 self.assertEqual(str(raised.exception), "dispatch refused")
@@ -204,10 +210,10 @@ class AdmissionAndCollectionSiteTests(unittest.TestCase):
         task_directory = state / "tasks" / task
         task_directory.mkdir(parents=True)
         if outcome is not None:
-            gate.write_json(task_directory / "outcome.json", outcome)
+            write_json(task_directory / "outcome.json", outcome)
 
         def failed(*_arguments):
-            raise gate.AcceptanceFailure("supervisor result 'Failed'")
+            raise AcceptanceFailure("supervisor result 'Failed'")
 
         operation = object.__new__(gate.NativeAcceptance)
         operation.root_id = "b" * 32
@@ -232,7 +238,7 @@ class AdmissionAndCollectionSiteTests(unittest.TestCase):
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory(
                     prefix="block-reason-wait-english-") as directory:
                 operation, task = self._wait_operation(Path(directory), outcome)
-                with self.assertRaises(gate.AcceptanceFailure) as raised:
+                with self.assertRaises(AcceptanceFailure) as raised:
                     operation.wait_done("fresh", task)
                 self.assertNotIsInstance(raised.exception, BlockedFailure)
 
@@ -247,9 +253,9 @@ class AdmissionAndCollectionSiteTests(unittest.TestCase):
         evidence = "e" * 64
         outcome = {"verdict": "rejected", "payload": payload, "evidence_sha256": evidence,
                    "diagnostics": diagnostics}
-        gate.write_json(task_directory / "outcome.json", outcome)
+        write_json(task_directory / "outcome.json", outcome)
         (task_directory / "publish.reject").write_bytes(refusal)
-        gate.write_json(task_directory / "provider.exit", {
+        write_json(task_directory / "provider.exit", {
             "root_id": root_id, "task_id": task, "invocation_state": "started",
             "exit_code": 0, "error": "", "raw_manifest": [], "manifest_sha256": evidence})
         response = {"task_id": task, "publication": "rejected", "outcome": outcome,
@@ -273,7 +279,7 @@ class AdmissionAndCollectionSiteTests(unittest.TestCase):
         english: dict[str, object] = {"code": "provider-failed", "event": 1, "message": ENGLISH_AUTH_TEXT}
         with tempfile.TemporaryDirectory(prefix="block-reason-collect-english-") as directory:
             operation, task = self._collect_operation(Path(directory), [english])
-            with self.assertRaises(gate.AcceptanceFailure) as raised:
+            with self.assertRaises(AcceptanceFailure) as raised:
                 operation.collect("fresh-collect", task)
             self.assertNotIsInstance(raised.exception, BlockedFailure)
 
@@ -292,7 +298,7 @@ class ExecutableSiteTests(unittest.TestCase):
         selected = {name: str(tools / name) for name in
                     ("delegate", "delegate-run", "pueue", "pueued", "git",
                      "task-inventory-fixture", "nested-lifetime-fixture",
-                     gate.PROFILES[provider]["executable"])}
+                     PROFILES[provider]["executable"])}
         for name, path in selected.items():
             if name != omit:
                 _write_executable(Path(path))
@@ -309,7 +315,7 @@ class ExecutableSiteTests(unittest.TestCase):
         # The constructor resolves bare names through both the process and the native PATH.
         with patch.dict(os.environ, {"PATH": str(tools)}), \
                 patch.object(gate, "native_environment", return_value={"PATH": str(tools)}), \
-                patch.object(gate.acceptance_lifecycle, "NATIVE_OBSERVER_DIRECTORY", tools), \
+                patch.object(acceptance_lifecycle, "NATIVE_OBSERVER_DIRECTORY", tools), \
                 patch.object(gate, "reject_tmp"):
             return gate.NativeAcceptance(args, managed_runner=managed_runner)
 
@@ -362,7 +368,7 @@ class ExecutableSiteTests(unittest.TestCase):
                     patch("sys.stdout"), patch("sys.stderr"):
                 code = entry.main(["--provider", "pi:json", "--permission", "read-only", "--output", str(output)])
             self.assertEqual(code, 2)
-            receipt = gate.read_json(output / "failure.json")
+            receipt = read_json(output / "failure.json")
             self.assertEqual(receipt["status"], "BLOCKED")
             self.assertIn("native cleanup observer is unavailable", receipt["error"])
             directories.assert_not_called()
@@ -374,7 +380,7 @@ class ExecutableSiteTests(unittest.TestCase):
             return self._reason_in(Path(directory).resolve(), **keywords)
 
     def test_missing_provider_executable_is_executable_unavailable(self):
-        provider = gate.PROFILES["pi:json"]["executable"]
+        provider = PROFILES["pi:json"]["executable"]
         self.assertIs(self._reason(omit=provider), BlockReason.EXECUTABLE_UNAVAILABLE)
 
     def test_explicit_missing_or_non_executable_provider_is_executable_unavailable(self):
@@ -397,7 +403,7 @@ class ExecutableSiteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="block-reason-shadow-") as directory:
             root = Path(directory).resolve()
             (root / "elsewhere").mkdir()
-            shadow = _write_executable(root / "elsewhere" / gate.PROFILES["pi:json"]["executable"])
+            shadow = _write_executable(root / "elsewhere" / PROFILES["pi:json"]["executable"])
             self.assertIs(self._reason_in(root, provider_executable=str(shadow)),
                           BlockReason.UNCLASSIFIED)
 
@@ -448,7 +454,7 @@ class MainReceiptTests(unittest.TestCase):
                     patch("sys.stderr"), patch("sys.stdout"):
                 code = entry.main(["--provider", "pi:json", "--permission", "read-only",
                                    "--output", str(output), *arguments])
-            return code, gate.read_json(output / "failure.json")
+            return code, read_json(output / "failure.json")
 
     @staticmethod
     def _run(*, result: int | None = None, error: BaseException | None = None,
@@ -498,13 +504,13 @@ class MainReceiptTests(unittest.TestCase):
                     code = entry.main(["--provider", provider, "--permission", "workspace-write",
                                        "--output", str(output)])
                 acceptance.assert_not_called()
-                receipt = gate.read_json(output / "failure.json")
+                receipt = read_json(output / "failure.json")
                 self.assertEqual(code, 2)
                 self.assertIn(fragment, receipt["error"])
                 self.assertEqual(receipt["block_reason"], BlockReason.UNCLASSIFIED.value)
 
     def test_failures_never_carry_a_block_reason(self):
-        for error in (gate.AcceptanceFailure("provider rejected the task"),
+        for error in (AcceptanceFailure("provider rejected the task"),
                       RuntimeError("unexpected harness failure"),
                       OSError("disk")):
             with self.subTest(error=type(error).__name__):

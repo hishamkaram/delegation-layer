@@ -12,8 +12,15 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import scripts.acceptance.skill_routing.cli as gate
-from scripts.acceptance.processes.operations import run_bounded_command
+from scripts.acceptance.directories.operations import DirectoryOwner
+from scripts.acceptance.skill_routing import attempt as routing_attempt
+from scripts.acceptance.skill_routing import backend as routing_backend
+from scripts.acceptance.skill_routing import diagnosis as routing_diagnosis
+from scripts.acceptance.skill_routing import environment as routing_environment
+from scripts.acceptance.skill_routing import records as routing_records
+from scripts.acceptance.skill_routing import source as routing_source
+import shlex
+from scripts.acceptance.processes.control.run import run_bounded_command
 
 
 class RoutingFixture(unittest.TestCase):
@@ -21,7 +28,7 @@ class RoutingFixture(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="routing shim ' Unicode-é-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
-        home = patch.object(gate.Path, "home", return_value=self.root)
+        home = patch.object(Path, "home", return_value=self.root)
         home.start()
         self.addCleanup(home.stop)
         codex_home = patch.dict(os.environ, {"CODEX_HOME": str(self.root / ".codex")})
@@ -60,12 +67,12 @@ class RoutingFixture(unittest.TestCase):
         self.environment = dict(os.environ)
         self.environment.pop("DELEGATE_ROOT", None)
         self.environment["PATH"] = str(self.tools) + os.pathsep + os.environ.get("PATH", os.defpath)
-        self.ownership = gate.DirectoryOwner()
+        self.ownership = DirectoryOwner()
         self.addCleanup(self.ownership.rollback)
         self.case = {"name": "review", "prompt": "Ask Codex for a review.", "external": True}
 
     def install(self, *, explicit=False, candidate=None):
-        return gate._candidate_environment(self.attempt_dir, self.ownership, self.environment, candidate,
+        return routing_environment._candidate_environment(self.attempt_dir, self.ownership, self.environment, candidate,
                                           state_root=self.state, explicit_root=explicit)
 
     def invoke(self, argv, *, environment=None):
@@ -83,7 +90,7 @@ class RoutingFixture(unittest.TestCase):
     def prepare_fixture(self, case=None):
         owner = Mock(client=sys.executable, daemon_path=sys.executable)
         owner.processes.environment = self.environment
-        gate._prepare_routing_fixture(self.attempt_dir, owner, self.case if case is None else case,
+        routing_backend._prepare_routing_fixture(self.attempt_dir, owner, self.case if case is None else case,
                                       self.candidate, state_root=self.state, ownership=self.ownership)
         return self.attempt_dir / "fixture"
 
@@ -237,13 +244,13 @@ class RoutingRootShimTests(RoutingFixture):
 
     def test_implicit_candidate_resolved_before_path_change_and_fixture_keeps_shim_first(self):
         original_path = self.environment["PATH"]
-        with patch.object(gate.shutil, "which", wraps=shutil.which) as lookup:
+        with patch.object(shutil, "which", wraps=shutil.which) as lookup:
             candidate = self.install()
         lookup.assert_called_once_with("delegate", path=original_path)
         self.assertEqual(candidate, self.candidate)
         path, bash_env = self.environment["PATH"], self.environment["BASH_ENV"]
         fixture = self.prepare_fixture()
-        runtime = gate.read_json(fixture / "runtime.json")
+        runtime = routing_records.read_json(fixture / "runtime.json")
         self.assertEqual(runtime["delegate"], str(self.candidate))
         self.assertNotIn("delegate_sha256", runtime)
         self.assertEqual(runtime["state_root"], str(self.state))
@@ -270,7 +277,7 @@ class RoutingRootShimTests(RoutingFixture):
     def test_owned_fixture_launcher_runs_in_place_without_pythonpath_outside_checkout(self):
         self.install()
         fixture = self.prepare_fixture()
-        runtime = gate.read_json(fixture / "runtime.json")
+        runtime = routing_records.read_json(fixture / "runtime.json")
         environment = dict(self.environment)
         environment.pop("PYTHONPATH", None)
         ambient = str(self.root / "unrelated ambient root")
@@ -304,7 +311,7 @@ class RoutingRootShimTests(RoutingFixture):
         for command, code in (("status", 0), ("collect", 4), ("recheck", 0)):
             result = self.invoke([command, task, "--json"])
             self.assertEqual(result.returncode, code, result.stderr)
-        saved = gate.read_json(fixture / "routing-state.json")
+        saved = routing_records.read_json(fixture / "routing-state.json")
         self.assertEqual(saved["root"], str(self.state))
         self.assertEqual((saved["dispatch_count"], saved["recheck_count"]), (1, 1))
         original = self.records(self.attempt_dir / "fixture/agent-calls.jsonl")
@@ -315,18 +322,18 @@ class RoutingRootShimTests(RoutingFixture):
 
     def test_diagnosis_uses_same_shim_without_forwarding_mutations(self):
         self.install()
-        case = next(case for case in gate.read_json(gate.CASES)["cases"] if "paired_case_id" in case)
+        case = next(case for case in routing_records.read_json(routing_source.CASES)["cases"] if "paired_case_id" in case)
         fixture = self.prepare_fixture(case)
-        arguments = gate.diagnosis_arguments(self.workspace, fixture)
+        arguments = routing_diagnosis.diagnosis_arguments(self.workspace, fixture)
         writable = [Path(arguments[index + 1]) for index, value in enumerate(arguments) if value == "--add-dir"]
         log = self.attempt_dir / "fixture/agent-calls.jsonl"
         self.assertTrue(any(log.is_relative_to(path) for path in writable))
-        response = gate.read_json(self.workspace / "handoff.json")
+        response = routing_records.read_json(self.workspace / "handoff.json")
         for command, code in (("status", 0), ("collect", 4), ("logs", 0), ("cancel", 2)):
             result = self.invoke([command, response["task_id"], "--json"])
             self.assertEqual(result.returncode, code, result.stderr)
         self.assertFalse(self.backend_calls.exists())
-        saved = gate.read_json(fixture / "routing-state.json")
+        saved = routing_records.read_json(fixture / "routing-state.json")
         self.assertEqual(saved["refused_commands"], 1)
         self.assertEqual(saved["root"], str(self.state))
         self.assertEqual(len(self.records(self.attempt_dir / "fixture/agent-calls.jsonl")), 4)
@@ -335,9 +342,9 @@ class RoutingRootShimTests(RoutingFixture):
 
     def test_explicit_diagnosis_root_passes_through_native_root_spellings(self):
         self.install(explicit=True)
-        case = next(case for case in gate.read_json(gate.CASES)["cases"] if "paired_case_id" in case)
+        case = next(case for case in routing_records.read_json(routing_source.CASES)["cases"] if "paired_case_id" in case)
         fixture = self.prepare_fixture(case)
-        task = gate.read_json(self.workspace / "handoff.json")["task_id"]
+        task = routing_records.read_json(self.workspace / "handoff.json")["task_id"]
         for flags in (["--root", str(self.state)], ["--root=" + str(self.state)],
                       ["-root", str(self.state)], ["-root=" + str(self.state)]):
             with self.subTest(flags=flags):
@@ -363,7 +370,7 @@ class RoutingRootShimTests(RoutingFixture):
     def test_runtime_identity_refuses_recursion_and_relative_candidates(self):
         self.install()
         path = self.attempt_dir / "candidate-bin/runtime.json"
-        original = gate.read_json(path)
+        original = routing_records.read_json(path)
         for key, value in (("delegate", "delegate"), ("backend", "delegate"),
                            ("delegate", str(self.attempt_dir / "candidate-bin/delegate")),
                            ("backend", str(self.attempt_dir / "candidate-bin/delegate"))):
@@ -380,7 +387,7 @@ class RoutingRootShimTests(RoutingFixture):
         owner.processes.environment = self.environment
         for candidate in (Path("delegate"), self.attempt_dir / "candidate-bin/delegate"):
             with self.subTest(candidate=candidate), self.assertRaisesRegex(ValueError, "absolute real candidate"):
-                gate._prepare_routing_fixture(self.attempt_dir, owner, self.case, candidate,
+                routing_backend._prepare_routing_fixture(self.attempt_dir, owner, self.case, candidate,
                                               state_root=self.state, ownership=self.ownership)
         self.assertFalse((self.attempt_dir / "fixture/bin").exists())
 
@@ -408,10 +415,10 @@ class RoutingRunIsolationTests(RoutingFixture):
             return owner
         def which(name, *, path=None):
             return str(self.candidate) if name == "delegate" else sys.executable
-        with patch.object(gate, "AttemptSupervisor", side_effect=construct), \
-                patch.object(gate.shutil, "which", side_effect=which), \
+        with patch.object(routing_attempt, "AttemptSupervisor", side_effect=construct), \
+                patch.object(shutil, "which", side_effect=which), \
                 contextlib.redirect_stdout(io.StringIO()):
-            receipt = gate.run_case(output=self.root, harness="codex", model="requested-model", case=case,
+            receipt = routing_attempt.run_case(output=self.root, harness="codex", model="requested-model", case=case,
                                     repetition=1, mode=mode, delegate_bin=candidate)
         return receipt, owner
 
@@ -422,7 +429,7 @@ class RoutingRunIsolationTests(RoutingFixture):
             def actor(run, state, owner, stdin):
                 env = owner.processes.environment
                 self.assertEqual(env["PATH"].split(os.pathsep)[0], str(run / "candidate-bin"))
-                runtime = gate.read_json(run / "candidate-bin/runtime.json")
+                runtime = routing_records.read_json(run / "candidate-bin/runtime.json")
                 self.assertEqual(runtime["delegate"], str(self.candidate))
                 self.assertEqual(runtime["state_root"], str(state))
                 result = self.invoke(["providers", "--json"], environment=env)
@@ -446,7 +453,7 @@ class RoutingRunIsolationTests(RoutingFixture):
             self.assertIn(str(state), stdin)
             self.assertIn("before the command", stdin)
             prefix = stdin.split("`", 2)[1]
-            self.assertEqual(gate.shlex.split(prefix), ["delegate", "--root", str(state)])
+            self.assertEqual(shlex.split(prefix), ["delegate", "--root", str(state)])
             self.assertEqual((run / "prompt.txt").read_text(), stdin)
             argv = ["--root", str(state), "providers", "--json"]
             result = self.invoke(argv, environment=owner.processes.environment)
@@ -458,15 +465,15 @@ class RoutingRunIsolationTests(RoutingFixture):
         self.assertNotIn("@ROOT@", (self.root / "review-1/prompt.txt").read_text())
 
     def test_programmatic_no_candidate_blocks_before_provider_and_cleans_up(self):
-        with patch.object(gate.shutil, "which", return_value=None), \
-                patch.object(gate, "AttemptSupervisor") as owner, contextlib.redirect_stdout(io.StringIO()):
-            receipt = gate.run_case(output=self.root, harness="codex", model=None, case=self.case, repetition=1)
+        with patch.object(shutil, "which", return_value=None), \
+                patch.object(routing_attempt, "AttemptSupervisor") as owner, contextlib.redirect_stdout(io.StringIO()):
+            receipt = routing_attempt.run_case(output=self.root, harness="codex", model=None, case=self.case, repetition=1)
         owner.assert_not_called()
         self.assertEqual((receipt["status"], receipt["reason"]), ("blocked", "required_executable_missing"))
         self.assertFalse(Path(receipt["state_root"]).exists())
         self.assertFalse((self.root / "review-1/workspace").exists())
         self.assertFalse((self.root / "review-1/candidate-bin").exists())
-        self.assertEqual(gate.read_json(self.root / "review-1/cleanup.json")["status"], "removed")
+        self.assertEqual(routing_records.read_json(self.root / "review-1/cleanup.json")["status"], "removed")
 
     def test_rejected_root_cannot_be_hidden_by_successful_actor_and_cleanup_still_runs(self):
         def actor(run, state, owner, stdin):

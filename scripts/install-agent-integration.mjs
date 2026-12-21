@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { runInstaller } from "./installer/application.mjs";
-import { main as installCliMain } from "./install-cli.mjs";
+import { main as installCliMain } from "./installer/cli/run.mjs";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 process.exitCode = await runInstaller({

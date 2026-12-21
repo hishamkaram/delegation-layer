@@ -30,6 +30,8 @@ from scripts.acceptance.directories.operations import DirectoryOwner
 from scripts.acceptance.directories.operations import rollback_owned_directories
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.native import workflow as gate
+from scripts.acceptance.native.selection import _continuation_command
+from scripts.acceptance.native.selection import _scenario
 from scripts.acceptance.native import dispatch as acceptance_dispatch
 from scripts.acceptance.native import scenarios as scenarios_impl
 from scripts.acceptance.native import continuation_scope as scope
@@ -247,23 +249,23 @@ class SuccessorAdmissionTests(unittest.TestCase):
 
 class ContinuationCommandSelectionTests(unittest.TestCase):
     def test_only_plain_resumable_cases_select_public_continue(self):
-        self.assertEqual(gate._continuation_command("claude:print", "write", None), "dispatch")
-        self.assertEqual(gate._continuation_command("claude:print", "read-only", "continue"), "continue")
-        self.assertEqual(gate._continuation_command("pi:json", scope_scenario(), None), "continue")
+        self.assertEqual(_continuation_command("claude:print", "write", None), "dispatch")
+        self.assertEqual(_continuation_command("claude:print", "read-only", "continue"), "continue")
+        self.assertEqual(_continuation_command("pi:json", scope_scenario(), None), "continue")
         for provider, scenario, requested in (
                 ("codex:exec", "timeout-resume", "continue"), ("claude:print", "interactive", "continue"),
                 ("codex:exec", "non-git", "continue"), ("codex:review", "read-only", "continue"),
                 ("pi:json", scope_scenario(), "dispatch")):
             with self.subTest(provider=provider, scenario=scenario):
                 with self.assertRaises(AcceptanceFailure):
-                    gate._continuation_command(provider, scenario, requested)
+                    _continuation_command(provider, scenario, requested)
 
     def test_pi_session_miss_is_only_a_pi_read_only_case(self):
-        self.assertEqual(gate._scenario("pi:json", "read-only", scope_scenario()), scope_scenario())
+        self.assertEqual(_scenario("pi:json", "read-only", scope_scenario()), scope_scenario())
         for provider, mode in (("claude:print", "read-only"), ("pi:json", "workspace-write")):
             with self.subTest(provider=provider, mode=mode), \
                     self.assertRaisesRegex(AcceptanceFailure, "requires pi:json read-only"):
-                gate._scenario(provider, mode, scope_scenario())
+                _scenario(provider, mode, scope_scenario())
 
     def test_entry_exposes_the_contributor_selector_with_dispatch_by_default(self):
         parser = entry.build_parser()
@@ -576,14 +578,14 @@ class AcceptanceEnvironmentOwnershipTests(unittest.TestCase):
             argv.extend(["--canonical-aggregate", str(self.aggregate)])
         args = entry.build_parser().parse_args(argv)
         read_candidate = (
-            patch.object(gate.supplemental, "candidate_from_aggregate", side_effect=candidate)
+            patch.object(supplemental, "candidate_from_aggregate", side_effect=candidate)
             if isinstance(candidate, Exception) else
-            patch.object(gate.supplemental, "candidate_from_aggregate",
+            patch.object(supplemental, "candidate_from_aggregate",
                          return_value=self.candidate() if candidate is None else candidate))
-        with patch.object(gate.Path, "home", return_value=self.home), \
+        with patch.object(Path, "home", return_value=self.home), \
                 patch.object(gate, "reject_tmp"), patch.object(gate, "require_discovery"), \
                 patch.object(gate, "native_environment", return_value=dict(AMBIENT)), \
-                patch.object(gate.supplemental, "observe_continuation_harness",
+                patch.object(supplemental, "observe_continuation_harness",
                              return_value=self.COMMITTED if observed is None else observed) as observe, \
                 read_candidate as read:
             operation = gate.NativeAcceptance(args, managed_runner=False)

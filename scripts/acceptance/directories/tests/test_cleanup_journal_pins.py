@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from scripts.acceptance.directories import journal as journal
 from scripts.acceptance.directories.operations import DirectoryOwner
+from scripts.acceptance.testing.resources import open_descriptors
 
 
 class CleanupJournalPinsTests(unittest.TestCase):
@@ -39,6 +40,68 @@ class CleanupJournalPinsTests(unittest.TestCase):
         for descriptor in self.adopted_pins:
             with self.assertRaises(OSError):
                 os.fstat(descriptor)
+
+    def test_resume_releases_each_pin_once_on_partial_failure_then_retries(self):
+        quarantine = self.root / "quarantine"
+        quarantine.mkdir()
+        authorization = "a" * 64
+        journal.prepare_directory_cleanup(
+            self.journal_path, "test cleanup", self.identity, quarantine, authorization)
+        native_parent = journal._cleanup_open_parent
+        native_stat = os.fstat
+        native_close = os.close
+        original = self.target.stat()
+        for stage in ("target parent", "directory identity", "contents close", "removal close"):
+            with self.subTest(stage=stage):
+                before = open_descriptors()
+                fault = OSError(stage)
+                attempts = []
+                pins = set()
+                closed = []
+
+                def parent(identity):
+                    if stage == "target parent" and identity == self.identity:
+                        raise fault
+                    fd = native_parent(identity)
+                    pins.add(fd)
+                    return fd
+
+                def observe(fd):
+                    identity = native_stat(fd)
+                    if os.path.samestat(identity, original):
+                        pins.add(fd)
+                        if stage == "directory identity":
+                            raise fault
+                    return identity
+
+                def close(fd):
+                    if fd in closed:
+                        attempts.append(fd)
+                    identity = native_stat(fd)
+                    native_close(fd)
+                    pins.discard(fd)
+                    if os.path.samestat(identity, original):
+                        if stage == "contents close" or (stage == "removal close" and
+                                                         journal.read_json(self.journal_path)["state"] == "contents-removed"):
+                            closed.append(fd)
+                            attempts.append(fd)
+                            raise fault
+
+                try:
+                    with patch.object(journal, "_cleanup_open_parent", side_effect=parent), \
+                            patch.object(os, "fstat", side_effect=observe), \
+                            patch.object(os, "close", side_effect=close), self.assertRaises(OSError) as caught:
+                        journal.resume_directory_cleanup(self.journal_path, authorization, self.identity)
+                    self.assertIs(caught.exception, fault)
+                    self.assertEqual(len(attempts), int(stage.endswith("close")))
+                    self.assertEqual(pins, set())
+                    self.assertEqual(open_descriptors(), before)
+                finally:
+                    for fd in pins:
+                        native_close(fd)
+        outcome = journal.resume_directory_cleanup(self.journal_path, authorization, self.identity)
+        self.assertEqual(outcome["state"], "complete")
+        self.assertEqual(list(quarantine.iterdir()), [])
 
     def test_missing_quarantine_parent_closes_target_pins(self):
         with self.assertRaisesRegex(RuntimeError, "cannot hold owned directory parent") as raised:

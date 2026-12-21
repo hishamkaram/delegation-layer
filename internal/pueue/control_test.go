@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/commandclass"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/queuefixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/restartfailure"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
@@ -58,6 +59,10 @@ func runControlOwnerCallerTest(args []string) int {
 	if len(args) < 4 {
 		return 2
 	}
+	self, lookupErr := os.Executable()
+	if lookupErr != nil {
+		return 1
+	}
 	ctx := context.Background()
 	for _, path := range args[3:] {
 		lockFile, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
@@ -72,7 +77,7 @@ func runControlOwnerCallerTest(args []string) int {
 	command := exec.Command(args[0], args[1], args[2])
 	command.Dir = filepath.Dir(args[0])
 	started := make(chan struct{}, 1)
-	startControlOwnedCapturedWithConsume(ctx, os.Args[0], command, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", func(event protocol.CommandEvent) {
+	startControlOwnedCapturedWithConsume(ctx, self, command, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", func(event protocol.CommandEvent) {
 		if event.Stage == "started" {
 			started <- struct{}{}
 		}
@@ -282,7 +287,7 @@ func startControlOwnerTest(t *testing.T, command *exec.Cmd, commandID, statusVer
 func startControlOwnerTestWithSettlement(t *testing.T, command *exec.Cmd, commandID, statusVersion string, proof *controlCommandSettlement) *Pending {
 	t.Helper()
 	started := make(chan struct{}, 1)
-	pending := startControlOwnedCapturedWithSettlement(t.Context(), os.Args[0], command, commandID, func(event protocol.CommandEvent) {
+	pending := startControlOwnedCapturedWithSettlement(t.Context(), ownerpath.Executable(t), command, commandID, func(event protocol.CommandEvent) {
 		if event.Stage == "started" {
 			started <- struct{}{}
 		}

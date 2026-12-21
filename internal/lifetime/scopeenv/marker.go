@@ -6,8 +6,8 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/scopeid"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 )
 
 const Key = "DELEGATION_LAYER_PROCESS_SCOPE"

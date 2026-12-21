@@ -11,11 +11,11 @@ import unittest
 from unittest.mock import patch
 
 from scripts.acceptance.private_cli.arguments import parse_arguments
-from scripts.acceptance.private_cli.fixtures import install_pi_fixture
+from scripts.acceptance.private_cli.fixture.pi import install_pi_fixture
 from scripts.acceptance.private_cli.teams.scenario import require_public_team
 from scripts.acceptance.private_cli.teams import fixture as team_fixture
-from scripts.acceptance.processes.contracts import BoundedCommandError, CommandFailure
-from scripts.acceptance.processes.operations import run_bounded_command
+from scripts.acceptance.processes.control.contracts import BoundedCommandError, CommandFailure
+from scripts.acceptance.processes.control.run import run_bounded_command
 
 
 NONCE = "a" * 32

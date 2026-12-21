@@ -2,6 +2,7 @@ package capabilities
 
 import (
 	"flag"
+
 	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/config"

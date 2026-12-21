@@ -2,6 +2,7 @@ package observedproof
 
 import (
 	"context"
+
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/inspection/contract"
 	"github.com/hishamkaram/delegation-layer/internal/inspection/operation/internal/dependency"

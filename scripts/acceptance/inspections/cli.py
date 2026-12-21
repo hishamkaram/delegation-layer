@@ -11,20 +11,26 @@ if __package__ in {None, ""}:
 
 
 import argparse
-import os
 import secrets
-import shlex
 import time
-
-
 
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.tasks.operations import NativeTaskOps
-from scripts.acceptance.evidence.encoding import canonical_go_json
+from scripts.acceptance.inspections.installation import build_inspection_tools
+from scripts.acceptance.inspections.privacy import no_secret_bytes
+from scripts.acceptance.inspections.blocker import BLOCKER_ARGV
+from scripts.acceptance.inspections.blocker import ACCEPTANCE_WATCH_SECONDS
+from scripts.acceptance.inspections.blocker import RUNNING_EXPIRY_DELAY_MS
+from scripts.acceptance.inspections.blocker import validate_blocker_row
+from scripts.acceptance.inspections.definition import fixture_inspection_binding
+from scripts.acceptance.inspections.expiry import validate_expired_inspection
+from scripts.acceptance.inspections.response import validate_concurrent_response
+from scripts.acceptance.inspections.response import validate_expired_inspection_response
 from scripts.acceptance.supervisor.queue_policy import canonical_queue
 from scripts.acceptance.supervisor.queue_policy import done_result
 from scripts.acceptance.evidence.records import bounded_text
-from scripts.acceptance.paths.operations import ensure_private_directory
+from scripts.acceptance.directories.privacy import ensure_private_directory, restrict_owned
+from scripts.acceptance.directories.supervisor import PUEUE_PARENT, prepare_parent
 from scripts.acceptance.supervisor.binding import observed_pueue_version
 from scripts.acceptance.evidence.records import parse_json_output
 from scripts.acceptance.evidence.validation import require
@@ -34,9 +40,7 @@ from scripts.acceptance.supervisor.configuration import supervisor_binding
 from scripts.acceptance.tasks.publication import verify_collected_outcome
 from scripts.acceptance.paths.operations import write_bytes
 from scripts.acceptance.evidence.files import write_json
-from scripts.acceptance.processes.contracts import BoundedCommandError
-from scripts.acceptance.processes.contracts import command_closure_unproven
-from scripts.acceptance.processes.operations import run_bounded_command
+from scripts.acceptance.processes.control.contracts import command_closure_unproven
 from scripts.acceptance.tasks.contracts import TaskCommand
 
 from scripts.acceptance.directories.operations import DirectoryOwner
@@ -46,48 +50,13 @@ from scripts.acceptance.supervisor.config_policy import config_for
 from scripts.acceptance.evidence.files import digest
 from scripts.acceptance.processes.observation import failure_cleanup_deadline
 from scripts.acceptance.directories.finalization import finalize_acceptance_artifacts
-from scripts.acceptance.processes.observation import inherited_environment
+from scripts.acceptance.processes.environment import inherited_environment
 from scripts.acceptance.evidence.files import read_json
 from scripts.acceptance.directories.operations import rollback_owned_directories
-from scripts.acceptance.evidence.digests import sha
 from scripts.acceptance.processes.observation import wait_for_failure_cleanup
 
 
 REPO = Path(__file__).resolve().parents[3]
-FIXTURE_BUILD_TIMEOUT_SECONDS = 900
-MAX_FIXTURE_BUILD_OUTPUT = 1024 * 1024
-FIXTURE_COMMANDS = (
-    ("delegate", "./internal/testutil/inspectionfixture/cmd/delegate"),
-    ("delegate-run", "./internal/testutil/inspectionfixture/cmd/delegate-run"),
-    ("inspection-helper", "./internal/testutil/inspectionfixture/cmd/inspection-helper"),
-    ("provider", "./internal/testutil/fakeprovider/cmd/provider"),
-)
-
-
-def build_inspection_tools(source_root: Path, destination: Path) -> None:
-    """Build the four exact fixture commands into the caller's owned installation."""
-    source = Path(source_root).resolve(strict=True)
-    require((source / "go.mod").is_file() and all(
-        (source / package.removeprefix("./") / "main.go").is_file()
-        for _name, package in FIXTURE_COMMANDS),
-        "--source-root must contain go.mod and all four inspection fixture commands")
-    require(all(not (destination / name).exists() and not (destination / name).is_symlink()
-                for name, _package in FIXTURE_COMMANDS), "inspection fixture installation is occupied")
-    environment = inherited_environment()
-    environment.update(GOTOOLCHAIN="local", CGO_ENABLED="0")
-    for name, package in FIXTURE_COMMANDS:
-        target = destination / name
-        try:
-            result = run_bounded_command(
-                ["go", "build", "-buildvcs=false", "-o", str(target), package], environment,
-                cwd=source, timeout=FIXTURE_BUILD_TIMEOUT_SECONDS, max_output=MAX_FIXTURE_BUILD_OUTPUT,
-                capture=True, capture_stderr=True)
-        except BoundedCommandError as error:
-            raise AcceptanceFailure("inspection fixture build failed: " + error.reason.value) from error
-        require(result.exit_code == 0,
-                "inspection fixture build failed with exit " + str(result.exit_code))
-        require(not target.is_symlink() and target.is_file() and os.access(target, os.X_OK),
-                "inspection fixture build did not install executable: " + name)
 
 
 def _command_exit(command: TaskCommand) -> int:
@@ -96,26 +65,6 @@ def _command_exit(command: TaskCommand) -> int:
     if type(code) is not int:
         raise AcceptanceFailure("inspection command has no observed exit code")
     return code
-
-
-def no_secret_bytes(paths: list[Path], sentinel: bytes) -> None:
-    """Scan only owned output trees; fixture input is deliberately outside them."""
-    require(0 < len(sentinel) <= 4096, "invalid private sentinel length")
-    overlap = len(sentinel) - 1
-    for root in paths:
-        require(not root.is_symlink(), "unexpected symlink in inspection output")
-        if not root.exists():
-            continue
-        require(root.is_dir(), "inspection output root is not a directory")
-        for path in root.rglob("*"):
-            require(not path.is_symlink(), "unexpected symlink in inspection output")
-            if path.is_file():
-                with path.open("rb") as stream:
-                    carry = b""
-                    while block := stream.read(65536):
-                        data = carry + block
-                        require(sentinel not in data, "private native sentinel escaped capture")
-                        carry = data[-overlap:] if overlap else b""
 
 
 def _owned_directory_path(token: OwnedDirectory) -> Path:
@@ -131,244 +80,6 @@ def _token_for_directory(tokens: tuple[OwnedDirectory, ...] | list[OwnedDirector
     matches = [token for token in tokens if _owned_directory_path(token) == directory]
     require(len(matches) == 1, "owned directory token is missing or duplicated")
     return matches[0]
-
-
-FRESH_INSPECTION_TIMEOUT_SECONDS = 60
-EXPIRY_MARGIN_SECONDS = 5
-ACCEPTANCE_WATCH_SECONDS = FRESH_INSPECTION_TIMEOUT_SECONDS + 60
-RUNNING_EXPIRY_DELAY_MS = (FRESH_INSPECTION_TIMEOUT_SECONDS + EXPIRY_MARGIN_SECONDS) * 1000
-BLOCKER_ARGV = ["/bin/sleep", str(FRESH_INSPECTION_TIMEOUT_SECONDS + EXPIRY_MARGIN_SECONDS)]
-
-
-def fixture_inspection_binding(helper: Path, helper_config: Path, workspace: Path,
-                               environment: dict[str, str], runner: Path,
-                               supervisor: dict[str, object]) -> dict[str, object]:
-    """Build the expected fixture inspection binding independently of journals."""
-    helper = Path(helper).resolve()
-    helper_config = Path(helper_config).resolve()
-    workspace = Path(workspace).resolve()
-    runner = Path(runner).resolve()
-    definition = {
-        "revision": "inspection-fixture-v1",
-        "executable": str(helper),
-        "executable_sha256": "",
-        "arguments": [str(helper_config)],
-        "directory": str(workspace),
-        "environment": [key + "=" + environment[key] for key in sorted(environment)],
-        "output_limit": 1 << 20,
-    }
-    return {
-        "definition_revision": "inspection-fixture-v1",
-        "definition_sha256": sha(canonical_go_json(definition)),
-        "helper_executable": str(helper),
-        "worker_executable": str(runner),
-        "executable_identity": "installed-path-v1",
-        "runner_ownership": "custom",
-        "worker_exit_proof": "guardian-wait-v1",
-        "environment": [key + "=" + environment[key] for key in sorted(environment)],
-        "environment_recorded": True,
-        "supervisor": supervisor,
-    }
-
-
-def validate_blocker_row(row: dict[str, object], numeric: int, group: str, label: str,
-                        expected_state: str) -> None:
-    """Bind the bounded blocker to its exact identity, argv, and state."""
-    row_id = row.get("id")
-    if not (isinstance(row_id, int) and not isinstance(row_id, bool) and row_id == numeric):
-        raise AcceptanceFailure("bounded blocker numeric identity mismatch")
-    require(row.get("group") == group and row.get("label") == label,
-            "bounded blocker group or label mismatch")
-    require(row_state(row) == expected_state, "bounded blocker state mismatch")
-    if expected_state == "Running":
-        require(done_result(row) is None, "running blocker already has a terminal result")
-    for field in ("command", "original_command"):
-        value = row.get(field)
-        if not (isinstance(value, str)):
-            raise AcceptanceFailure("bounded blocker row is missing " + field)
-        try:
-            command = shlex.split(value)
-        except ValueError as error:
-            raise AcceptanceFailure("bounded blocker command is malformed") from error
-        require(command == BLOCKER_ARGV, "bounded blocker argv changed")
-
-
-def _read_record(path: Path, description: str) -> dict[str, object]:
-    require(path.is_file() and not path.is_symlink(), description + " is not a regular record")
-    value = read_json(path)
-    if not (isinstance(value, dict)):
-        raise AcceptanceFailure(description + " is not an object")
-    return value
-
-
-def _require_absent(path: Path, description: str) -> None:
-    require(not path.exists() and not path.is_symlink(), description + " unexpectedly exists")
-
-
-def validate_expired_inspection(state: Path, task_id: str, row: dict[str, object],
-                                started: bool) -> None:
-    """Validate deadline evidence without inventing worker stop acknowledgments.
-
-    Queued expiry is represented by the immutable request/receipt and the
-    dispatcher deadline error; the worker returns before its start guard and
-    therefore has no result or stop records.  A running worker must persist
-    the stop request.  Reply and ended-state records are independently checked
-    when the self-stop path manages to persist them, but their absence remains
-    an unknown supervisor reply rather than fabricated acknowledgment.
-    """
-    directory = state / "inspections" / task_id
-    request_path = directory / "request.json"
-    request = _read_record(request_path, "inspection request")
-    request_digest = digest(request_path)
-    require(request.get("schema_version") == 1 and request.get("task_id") == task_id,
-            "inspection request identity is invalid")
-    deadline = request.get("deadline")
-    if not (isinstance(deadline, str) and deadline):
-        raise AcceptanceFailure("inspection request deadline is absent")
-
-    receipt_path = directory / "receipt.json"
-    receipt = _read_record(receipt_path, "inspection receipt")
-    numeric = row.get("id")
-    if not (isinstance(numeric, int) and not isinstance(numeric, bool) and numeric >= 0):
-        raise AcceptanceFailure("expired inspection row has no numeric identity")
-    require(receipt.get("schema_version") == 1 and
-            receipt.get("request_sha256") == request_digest and
-            receipt.get("numeric_task_id") == numeric,
-            "inspection receipt does not bind the expired worker")
-
-    start_path = directory / "start.json"
-    if started:
-        start = _read_record(start_path, "inspection start")
-        require(start.get("schema_version") == 1 and
-                start.get("request_sha256") == request_digest,
-                "inspection start does not bind the expired request")
-    else:
-        _require_absent(start_path, "queued inspection start record")
-
-    _validate_expired_inspection_result(directory, request_digest, started)
-    _validate_expired_inspection_stop(directory, request, request_digest, numeric, deadline, started)
-
-
-def _validate_expired_inspection_result(directory: Path, request_digest: str, started: bool) -> None:
-    result_path = directory / "result.json"
-    completion_path = directory / "completion.json"
-    result_present = result_path.exists() or result_path.is_symlink()
-    completion_present = completion_path.exists() or completion_path.is_symlink()
-    if started:
-        if result_present:
-            result = _read_record(result_path, "inspection result")
-            require(result.get("schema_version") == 1 and
-                    result.get("request_sha256") == request_digest and
-                    result.get("reason") == "deadline-expired" and
-                    result.get("facts") == {},
-                    "running expiry result is not an empty deadline result")
-            require(completion_present, "running expiry result has no completion record")
-            completion = _read_record(completion_path, "inspection completion")
-            require(completion.get("schema_version") == 1 and
-                    completion.get("request_sha256") == request_digest and
-                    completion.get("result_sha256") == digest(result_path) and
-                    completion.get("native_exit") == "unavailable",
-                    "running expiry completion is not bound to unavailable work")
-        else:
-            require(not completion_present, "running expiry completion has no result")
-    else:
-        _require_absent(result_path, "queued inspection result")
-        _require_absent(completion_path, "queued inspection completion")
-
-
-def _validate_expired_inspection_stop(directory: Path, request: dict[str, object],
-                                      request_digest: str, numeric: int, deadline: str,
-                                      started: bool) -> None:
-    stop_request_path = directory / "stop-request.json"
-    stop_reply_path = directory / "stop-reply.json"
-    stop_observation_path = directory / "stop-observation.json"
-    if not started:
-        for path, description in ((stop_request_path, "queued stop request"),
-                                  (stop_reply_path, "queued stop reply"),
-                                  (stop_observation_path, "queued stop observation")):
-            _require_absent(path, description)
-        return
-
-    stop_request = _read_record(stop_request_path, "inspection stop request")
-    binding = request.get("binding")
-    if not (isinstance(binding, dict) and isinstance(binding.get("supervisor"), dict)):
-        raise AcceptanceFailure("inspection request supervisor binding is absent")
-    require(stop_request.get("schema_version") == 1 and
-            stop_request.get("request_sha256") == request_digest and
-            stop_request.get("numeric_task_id") == numeric and
-            stop_request.get("deadline") == deadline and
-            stop_request.get("supervisor") == binding["supervisor"],
-            "inspection stop request is not the exact expired target")
-    stop_digest = digest(stop_request_path)
-
-    if stop_reply_path.exists() or stop_reply_path.is_symlink():
-        reply = _read_record(stop_reply_path, "inspection stop reply")
-        acknowledged = reply.get("acknowledged")
-        if not (reply.get("schema_version") == 1 and
-                reply.get("stop_sha256") == stop_digest and
-                reply.get("numeric_task_id") == numeric and
-                reply.get("action") == "kill" and
-                isinstance(acknowledged, bool)):
-            raise AcceptanceFailure("inspection stop reply is not an exact bounded kill result")
-    if stop_observation_path.exists() or stop_observation_path.is_symlink():
-        observation = _read_record(stop_observation_path, "inspection stop observation")
-        require(observation.get("schema_version") == 1 and
-                observation.get("stop_sha256") == stop_digest and
-                observation.get("numeric_task_id") == numeric and
-                observation.get("state") == "ended",
-                "inspection stop observation is not an exact ended target")
-
-
-def validate_concurrent_response(response: dict[str, object], exit_code: int, task_id: str) -> str:
-    require(response.get("task_id") == task_id, "concurrent caller changed task identity")
-    root = response.get("root_id")
-    if not (isinstance(root, str) and len(root) == 32 and
-            all(character in "0123456789abcdef" for character in root)):
-        raise AcceptanceFailure("concurrent caller omitted a canonical root identity")
-    if exit_code == 0:
-        require(response.get("admission") == "admitted", "successful caller did not prove admission")
-        return root
-    failure = response.get("failure")
-    if not (exit_code == 1 and response.get("admission") == "unknown" and
-            response.get("liveness") == "undetermined" and
-            response.get("publication") == "unknown" and isinstance(failure, dict)):
-        raise AcceptanceFailure("concurrent caller did not report a bounded non-admitted result")
-    stage = failure.get("stage")
-    code = failure.get("code")
-    next_action = failure.get("next_action")
-    task_record = response.get("task_record")
-    creation_race = (task_record == "unknown" and code == "dispatch_failed" and
-                     stage == "create-task-record" and next_action == "stop_and_report" and
-                     response.get("error") == "Delegate could not complete the operation.")
-    submission_race = (task_record == "created" and
-                       code == "task_submission_preparation_failed" and
-                       stage == "prepare-task-submission" and next_action == "check_status" and
-                       response.get("error") ==
-                       "Delegate created the task record but could not prepare it for submission. "
-                       "Check its status before taking further action.")
-    require(creation_race or submission_race,
-            "concurrent caller failed outside the known task admission race envelope")
-    return root
-
-
-def validate_expired_inspection_response(
-        response: dict[str, object], exit_code: int, root_id: str, task_id: str) -> None:
-    require(exit_code == 1 and response.get("task_id") == task_id and
-            response.get("root_id") == root_id and response.get("task_record") == "unknown" and
-            response.get("admission") == "unknown" and
-            response.get("liveness") == "undetermined" and
-            response.get("publication") == "unknown" and
-            response.get("failure") == {
-                "code": "provider_preflight_failed",
-                "stage": "inspect-provider",
-                "next_action": "stop_and_report",
-                "inspection": {
-                    "class": "admission_deadline_expired",
-                    "deadline_state": "expired",
-                    "journal_task_id": task_id,
-                },
-            } and response.get("error") == "Delegate could not complete provider preflight.",
-            "expired inspection did not return the stable provider-preflight failure envelope")
 
 
 class InspectionAcceptance:
@@ -435,7 +146,7 @@ class InspectionAcceptance:
         self.config = None
         self.pueue_base = None
         self.pueue_directories: tuple[OwnedDirectory, ...] = ()
-        self.pueue_parent = Path("/Users/Shared") if sys.platform == "darwin" else Path.home() / ".dl-acceptance"
+        self.pueue_parent = PUEUE_PARENT
         self.supervisor_config_digest = None
         self.pueue_version: str | None = None
         self.pueued_version: str | None = None
@@ -447,11 +158,12 @@ class InspectionAcceptance:
         self.blocker: tuple[int, str] | None = None
 
     def setup(self) -> None:
-        base = self.pueue_parent / ("dl-inspect-" + secrets.token_hex(6))
-        base = ensure_private_directory(base, "private supervisor", create=True)
-        self.pueue_base = base
+        parent = prepare_parent(self.pueue_parent)
+        base = parent / ("dl-inspect-" + secrets.token_hex(6))
         try:
-            self._pueue_ownership.adopt_created("private pueue", base, base.parent)
+            token = self._pueue_ownership.create("private pueue", base, parent)
+            restrict_owned(token)
+            self.pueue_base = token.directory
             self.pueue_directories = self._pueue_ownership.transfer()
         except BaseException:
             self._pueue_ownership.rollback()

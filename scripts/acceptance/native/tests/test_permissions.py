@@ -18,7 +18,7 @@ from scripts.acceptance.native import cli
 from scripts.acceptance.native import collection
 from scripts.acceptance.native import operations
 from scripts.acceptance.native import scenarios
-from scripts.acceptance.native import workflow
+from scripts.acceptance.native.selection import _scenario
 from scripts.acceptance.native_evidence.contract import _expected_task_aliases
 
 
@@ -377,15 +377,15 @@ class PermissionScenarioTests(unittest.TestCase):
     def test_new_permission_and_codex_interactive_cases_are_explicit(self):
         for provider in ("claude:print", "codex:exec"):
             for mode in ("read-only", "workspace-write"):
-                self.assertEqual(workflow._scenario(provider, mode, "permissions"), "permissions")
+                self.assertEqual(_scenario(provider, mode, "permissions"), "permissions")
         for mode in ("read-only", "workspace-write"):
             args = cli.build_parser().parse_args([
                 "--provider", "codex:exec", "--permission", mode, "--scenario", "interactive"])
-            self.assertEqual(workflow._scenario(args.provider, args.mode, args.scenario), "interactive")
+            self.assertEqual(_scenario(args.provider, args.mode, args.scenario), "interactive")
         with self.assertRaises(AcceptanceFailure):
-            workflow._scenario("pi:json", "read-only", "permissions")
+            _scenario("pi:json", "read-only", "permissions")
         with self.assertRaises(AcceptanceFailure):
-            workflow._scenario("claude:print", "workspace-write", "interactive")
+            _scenario("claude:print", "workspace-write", "interactive")
 
     def test_probe_briefs_bind_one_exact_command_on_both_turns(self):
         with tempfile.TemporaryDirectory(prefix="native-permission-brief-") as temporary:

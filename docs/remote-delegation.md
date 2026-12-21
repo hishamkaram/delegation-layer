@@ -219,9 +219,18 @@ or create another reference automatically. Reconciliation remains existing-only
 and cannot turn that refusal into a new admission.
 
 After admission might have been sent, reconnection only reconciles the original
-immutable request. Missing or unreadable remote history remains unknown. It does
-not permit fresh admission, another task ID or failover. Transfers resume bytes;
-controls retain IDs. No retry renews the provider's execution budget.
+immutable request. The origin records acceptance for an existing task only
+after the destination proves a durable match. Incomplete or unreadable history
+and a failed directory sync leave acceptance unknown. Once the evidence is
+available, reconcile the same reference. Missing proof never permits fresh
+admission, another task ID or failover. Transfers resume bytes and controls
+retain IDs. No retry renews the provider's execution budget.
+
+When checking an existing task before a control or download, a missing request
+returns `acceptance_unknown`. Reconcile the same identity. An unreadable or
+interrupted request returns `evidence_unavailable`. Inspect the destination
+evidence and retry the same handle once the read problem is resolved. A verified
+`identity_mismatch` calls for checking the destination, root and task handle.
 
 The response keeps the authoritative remote envelope separate from connectivity,
 last-observation time and file-download reports. An unavailable connection does

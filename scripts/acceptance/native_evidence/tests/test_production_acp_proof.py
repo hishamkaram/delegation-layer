@@ -20,8 +20,7 @@ from scripts.acceptance.native_evidence.production_acp import ACP_PREDICATE_VERS
 from scripts.acceptance.native_evidence.production_acp import ACP_PROFILE_REVISION
 from scripts.acceptance.native_evidence.production_acp import compact_production_acp
 from scripts.acceptance.native_evidence.production_acp import production_acp_proof_error
-# Import the module, not the TestCase, so its tests are discovered only once.
-from scripts.acceptance.native_evidence.tests import test_evidence as evidence_tests
+from scripts.acceptance.native_evidence.tests.matrix import MatrixFixture
 
 
 HISTORICAL_CASE_IDS = (
@@ -239,7 +238,7 @@ class ProductionAcpAggregateTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="native-production-acp-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve(strict=True)
-        self.fixture = object.__new__(evidence_tests.NativeAcceptanceEvidenceTests)
+        self.fixture = MatrixFixture(self.root)
 
     def build(self, name, mutate=None):
         root = self.root / name

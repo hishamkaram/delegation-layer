@@ -9,15 +9,16 @@ import shutil
 import unittest
 
 from scripts.release_tests.candidate_install import fixtures as support
-from scripts.release_verification.candidate_install_contract import CHANNEL_NPM
-from scripts.release_verification.candidate_install_contract import CHANNEL_SHELL
-from scripts.release_verification.candidate_install_contract import RequestRecord
-from scripts.release_verification.candidate_install_contract import release_urls
-from scripts.release_verification.assets import platform_identity
-from scripts.release_verification import candidate_install as install
+from scripts.release_tests.candidate_install import distribution, recording as recording_ports, children, executable
+from scripts.release_verification.candidate_install.channels import CHANNEL_NPM
+from scripts.release_verification.candidate_install.channels import CHANNEL_SHELL
+from scripts.release_verification.candidate_install.downloads import RequestRecord
+from scripts.release_verification.candidate_install.downloads import release_urls
+from scripts.release_verification.host import platform_identity
+from scripts.release_verification.candidate_install import install as install
 from scripts.release_tests.release_fixture import FixtureTree
-from scripts.release_verification.candidate_install_setup import CandidateSetup
-from scripts.release_verification.published_ports import prepare_layout
+from scripts.release_verification.candidate_install.setup import CandidateSetup
+from scripts.release_verification.layout import prepare_layout
 from scripts.acceptance.evidence.source import VerificationError
 from scripts.acceptance.evidence.source import child_environment
 
@@ -35,7 +36,7 @@ def doctor_binary(version: str) -> bytes:
         "supervisor": {"binding": "not_initialized", "liveness": "not_checked", "active_work": "unknown"},
         "issues": [],
     }
-    base = support.fake_binary("delegate", version).decode()
+    base = distribution.fake_binary("delegate", version).decode()
     wire = json.dumps(report).replace("ROOT_PATH", "$HOME/doctor-state").replace("ROLE_DIRECTORY", "${0%/*}")
     provider = ',"provider":{"id":"pi:json","status":"static_ready","executable":"fixture-pi","authentication":"unknown","verification":"static_preflight"}'
     branch = '''  doctor)
@@ -57,8 +58,8 @@ class PackedSetupTests(support.PackedCandidateCase):
         self.binaries["delegate"] = doctor_binary(self.tag[1:])
         request = self.request()
         self.layout = install.open_workspace(owner=self.tree.owner, parent=self.parent, receipt=self.receipt)
-        with support.observed_children(self.tree, dependencies=self.dependencies), \
-                support.deny_installed_script_reads(self.layout.root / channel / "setup-home" / ".claude" / "skills" / "agent-integration"):
+        with children.observed_children(self.tree, dependencies=self.dependencies), \
+                executable.deny_installed_script_reads(self.layout.root / channel / "setup-home" / ".claude" / "skills" / "agent-integration"):
             facts = install.verify_candidate_install(
                 request, ports=self.recording.ports(), probe=self.probe, receipt=self.receipt, layout=self.layout,
                 info=platform_identity(), channels=(channel,), onboarding=True)
@@ -93,7 +94,7 @@ class PackedSetupTests(support.PackedCandidateCase):
         # them, as distribution CI does, and build this owned candidate in place.
         tree = FixtureTree.open(Path.home(), prefix="candidate-setup-doctor", label="real setup doctor")
         self.addCleanup(tree.dispose)
-        recording = support.RecordingPorts(tree, dependencies=self.dependencies)
+        recording = recording_ports.RecordingPorts(tree, dependencies=self.dependencies)
         layout = prepare_layout(tree.root)
         base = tree.root / "npm"
         base.mkdir()
@@ -101,7 +102,7 @@ class PackedSetupTests(support.PackedCandidateCase):
         binaries.mkdir()
         recording.run(self.receipt, "build-setup-doctor",
                       ["go", "build", "-buildvcs=false", "-o", str(binaries / "delegate"), "./cmd/delegate"],
-                      child_environment(os.environ), timeout=180, cwd=support.REPO_ROOT)
+                      child_environment(os.environ), timeout=180, cwd=distribution.REPO_ROOT)
         for name in ("delegate-run", "pueue", "pueued"):
             role = binaries / name
             role.write_text("#!/bin/sh\nexit 98\n", encoding="utf-8")
@@ -120,7 +121,7 @@ class PackedSetupTests(support.PackedCandidateCase):
 
     def test_unsupported_doctor_blocks_packed_setup_before_skill_publication_and_bootstrap(self):
         self.layout = install.open_workspace(owner=self.tree.owner, parent=self.parent, receipt=self.receipt)
-        with support.observed_children(self.tree, dependencies=self.dependencies), self.assertRaises(VerificationError) as caught:
+        with children.observed_children(self.tree, dependencies=self.dependencies), self.assertRaises(VerificationError) as caught:
             install.verify_candidate_install(
                 self.request(), ports=self.recording.ports(), probe=self.probe, receipt=self.receipt,
                 layout=self.layout, info=platform_identity(), channels=(CHANNEL_SHELL,), onboarding=True)

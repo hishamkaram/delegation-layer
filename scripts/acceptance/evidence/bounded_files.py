@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import stat
 
+from scripts.acceptance.descriptors import closing_owned
+
 
 class ReadFailure(Enum):
     INVALID = "invalid"
@@ -39,8 +41,9 @@ def _read_pinned(path: Path, limit: int, sink: Callable[[bytes], None]) -> int:
             raise BoundedReadError(ReadFailure.INVALID)
         if metadata.st_size > limit:
             raise BoundedReadError(ReadFailure.TOO_LARGE)
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        try:
+        # A FIFO swapped in after lstat must reach the identity check without a writer.
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+        with closing_owned(descriptor):
             opened = os.fstat(descriptor)
             if (not stat.S_ISREG(opened.st_mode) or opened.st_size > limit
                     or (opened.st_dev, opened.st_ino) != (metadata.st_dev, metadata.st_ino)):
@@ -57,8 +60,6 @@ def _read_pinned(path: Path, limit: int, sink: Callable[[bytes], None]) -> int:
             if os.read(descriptor, 1):
                 raise BoundedReadError(ReadFailure.TOO_LARGE)
             return total
-        finally:
-            os.close(descriptor)
     except BoundedReadError:
         raise
     except (OSError, UnicodeError) as error:

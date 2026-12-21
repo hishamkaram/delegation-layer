@@ -9,12 +9,12 @@ import unittest
 
 
 from scripts.acceptance.native import cli as entry
-from scripts.acceptance.provider_drivers.tests import test_model_forwarding as model_forwarding
+from scripts.acceptance.native.tests.wrapper import WrapperFixture
 from scripts.acceptance.native.tests.support import AGGREGATE_WRAPPER_TEST_TIMEOUT
 from scripts.acceptance.native.tests.support import fake_native_python_script
 from scripts.acceptance.native.tests.support import physical_test_root
 from scripts.acceptance.native.tests.support import repository_root
-from scripts.acceptance.native import workflow as gate
+from scripts.acceptance.native.constants import PROFILES
 
 
 import scripts.acceptance.native_evidence.contract as native_evidence_contract
@@ -34,16 +34,16 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
 
     def test_profiles_and_parser_expose_normal_permission_matrix(self):
         expected = {"antigravity:print", "ccr:print", "claude:print", "codex:exec", "codex:review", "pi:json", "opencode:run"}
-        self.assertEqual(set(gate.PROFILES), expected)
-        self.assertEqual(gate.PROFILES["antigravity:print"]["default_mode"], "workspace-write")
-        for profile in gate.PROFILES.values():
-            if profile is not gate.PROFILES["codex:review"]:
+        self.assertEqual(set(PROFILES), expected)
+        self.assertEqual(PROFILES["antigravity:print"]["default_mode"], "workspace-write")
+        for profile in PROFILES.values():
+            if profile is not PROFILES["codex:review"]:
                 self.assertIn("workspace-write", profile["modes"])
-        self.assertEqual(gate.PROFILES["claude:print"]["default_mode"], "read-only")
-        self.assertEqual(gate.PROFILES["codex:exec"]["default_mode"], "read-only")
-        self.assertEqual(gate.PROFILES["codex:review"]["modes"], ("read-only",))
-        self.assertEqual(gate.PROFILES["pi:json"]["default_mode"], "read-only")
-        self.assertEqual(gate.PROFILES["opencode:run"]["default_mode"], "read-only")
+        self.assertEqual(PROFILES["claude:print"]["default_mode"], "read-only")
+        self.assertEqual(PROFILES["codex:exec"]["default_mode"], "read-only")
+        self.assertEqual(PROFILES["codex:review"]["modes"], ("read-only",))
+        self.assertEqual(PROFILES["pi:json"]["default_mode"], "read-only")
+        self.assertEqual(PROFILES["opencode:run"]["default_mode"], "read-only")
 
         write_args = entry.build_parser().parse_args([
             "--provider", "codex:exec", "--permission", "workspace-write", "--scenario", "write",
@@ -88,7 +88,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             self.assertIn("`effort`", row)
 
     def test_aggregate_wrapper_runs_write_and_read_profiles(self):
-        wrapper = (repository_root() / "scripts/acceptance/native/run_all.sh").read_text()
+        wrapper = (repository_root() / "scripts/acceptance/native/aggregate.sh").read_text()
         self.assertIn("list-cases", wrapper)
         self.assertIn('done <"$case_plan"', wrapper)
         self.assertIn('--runner "$artifact_bin/delegate-run" </dev/null', wrapper)
@@ -96,7 +96,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         self.assertIn('--scenario "$case_scenario"', wrapper)
         self.assertIn('if [ "$case_provider" = opencode:run ] && [ -n "${OPENCODE_LIVE_MODEL:-}" ]; then', wrapper)
         self.assertIn('set -- "$@" --model "$OPENCODE_LIVE_MODEL"', wrapper)
-        forwarding = model_forwarding.AcceptanceModelForwardingTests()
+        forwarding = WrapperFixture()
         for provider, key in (("opencode:run", "OPENCODE_LIVE_MODEL"),
                               ("ccr:print", "CCR_LIVE_MODEL")):
             argv = forwarding.invoke(provider, key)
@@ -107,7 +107,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         self.assertIn("aggregate_status=BLOCKED", wrapper)
 
     def test_aggregate_reports_counts_and_neutral_all_blocked_status(self):
-        wrapper = repository_root() / "scripts/acceptance/native/run_all.sh"
+        wrapper = repository_root() / "scripts/acceptance/native/aggregate.sh"
         with tempfile.TemporaryDirectory(prefix="native-aggregate-unit-") as directory:
             fake_python = Path(directory) / "python3"
             fake_python.write_text(fake_native_python_script())
@@ -179,7 +179,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 successful_timeout.stdout)
 
     def test_aggregate_forwards_agy_model_only_to_agy_cases(self):
-        wrapper = repository_root() / "scripts/acceptance/native/run_all.sh"
+        wrapper = repository_root() / "scripts/acceptance/native/aggregate.sh"
         recorder = (
             "#!/bin/sh\n"
             "case \"$1\" in\n"
@@ -224,7 +224,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                     self.assertEqual(forwarded, [expected] if expected else [], provider)
 
     def test_aggregate_uses_each_case_exit_contract_without_a_second_receipt_oracle(self):
-        wrapper = repository_root() / "scripts/acceptance/native/run_all.sh"
+        wrapper = repository_root() / "scripts/acceptance/native/aggregate.sh"
         with tempfile.TemporaryDirectory(prefix="native-aggregate-timeout-unit-") as directory:
             fake_python = Path(directory) / "python3"
             fake_python.write_text(fake_native_python_script())
@@ -251,7 +251,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 result.stdout)
 
     def test_aggregate_rejects_unexpected_evidence_helper_exit(self):
-        wrapper = repository_root() / "scripts/acceptance/native/run_all.sh"
+        wrapper = repository_root() / "scripts/acceptance/native/aggregate.sh"
         with tempfile.TemporaryDirectory(prefix="native-aggregate-helper-exit-unit-") as directory:
             fake_python = Path(directory) / "python3"
             fake_python.write_text(fake_native_python_script())

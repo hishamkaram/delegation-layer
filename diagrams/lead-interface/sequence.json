@@ -1,0 +1,751 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Delegate \u2014 Task lifecycle, current facts and paged reads",
+    "locale": "en",
+    "output": "diagrams/lead-interface/index.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "git@github.com:hishamkaram/delegation-layer.git",
+      "revision": "3d49fc2b0fa342c74cb8ce37ed9ed1993c76eb77",
+      "link_mode": "local-only"
+    }
+  },
+  "participants": [
+    {
+      "id": "lead",
+      "type": "external",
+      "label": "Caller",
+      "sublabel": "agent/user/Gateway",
+      "sources": [
+        {
+          "path": "cmd/delegate/main.go",
+          "line": 18,
+          "end_line": 35,
+          "label": "Caller enters the CLI"
+        },
+        {
+          "path": "internal/app/scheduler.go",
+          "line": 111,
+          "end_line": 123,
+          "label": "Scheduled entry calls same lifecycle"
+        },
+        {
+          "path": "internal/scheduler/runtime/internal/claiming/claim.go",
+          "line": 62,
+          "end_line": 96,
+          "label": "New committed claim precondition"
+        }
+      ]
+    },
+    {
+      "id": "control",
+      "type": "backend",
+      "label": "Native CLI",
+      "sublabel": "public boundary",
+      "sources": [
+        {
+          "path": "internal/tasklifecycle/dispatch.go",
+          "line": 34,
+          "end_line": 137
+        },
+        {
+          "path": "internal/tasklifecycle/observe/current.go",
+          "line": 33,
+          "end_line": 72
+        },
+        {
+          "path": "internal/taskread/reader.go",
+          "line": 35,
+          "end_line": 94
+        }
+      ]
+    },
+    {
+      "id": "teams",
+      "type": "database",
+      "label": "Team catalog",
+      "sublabel": "optional selection",
+      "sources": [
+        {
+          "path": "internal/tasklifecycle/teamselection/member.go",
+          "line": 18,
+          "end_line": 61,
+          "label": "New defaults versus recorded replay"
+        },
+        {
+          "path": "internal/teams/reads.go",
+          "line": 73,
+          "end_line": 101,
+          "label": "Read current Member snapshot"
+        },
+        {
+          "path": "internal/teams/contract/selection.go",
+          "line": 28,
+          "end_line": 76,
+          "label": "Explicit caller choices take precedence"
+        }
+      ]
+    },
+    {
+      "id": "destination",
+      "type": "backend",
+      "label": "Destination",
+      "sublabel": "remote lifecycle",
+      "sources": [
+        {
+          "path": "internal/app/remote.go",
+          "line": 53,
+          "end_line": 126,
+          "label": "Canonical admission, reconciliation and controls"
+        },
+        {
+          "path": "internal/app/remotecommands/server.go",
+          "line": 149,
+          "end_line": 180,
+          "label": "Single destination operation router"
+        },
+        {
+          "path": "internal/app/remotecommands/resident.go",
+          "line": 11,
+          "end_line": 26,
+          "label": "Require prepared persistent resident"
+        }
+      ]
+    },
+    {
+      "id": "queue",
+      "type": "messagebus",
+      "label": "Task queue",
+      "sublabel": "Pueue worker queue",
+      "sources": [
+        {
+          "path": "internal/pueue/staged.go",
+          "line": 157,
+          "end_line": 248,
+          "label": "Receipt commits before enqueue"
+        },
+        {
+          "path": "internal/tasklifecycle/stop/operation.go",
+          "line": 23,
+          "end_line": 118,
+          "label": "Idle task stopping requires owner lease"
+        }
+      ]
+    },
+    {
+      "id": "execution",
+      "type": "backend",
+      "label": "Execution",
+      "sublabel": "guardian + runner",
+      "sources": [
+        {
+          "path": "internal/execution/run.go",
+          "line": 101,
+          "end_line": 208,
+          "label": "Fresh preflight and provider-scope closure"
+        },
+        {
+          "path": "internal/execution/run.go",
+          "line": 307,
+          "end_line": 376,
+          "label": "Provider Start, Wait and capture joins"
+        },
+        {
+          "path": "internal/guardian/finalization.go",
+          "line": 74,
+          "end_line": 118,
+          "label": "Full closure requires exact worker Wait"
+        }
+      ]
+    },
+    {
+      "id": "provider",
+      "type": "external",
+      "label": "Provider CLI",
+      "sublabel": "one native turn",
+      "sources": [
+        {
+          "path": "internal/app/nativecatalog/registrations.go",
+          "line": 27,
+          "end_line": 52,
+          "label": "Provider registrations"
+        },
+        {
+          "path": "internal/execution/run.go",
+          "line": 259,
+          "end_line": 279,
+          "label": "Installed executable and selected cwd"
+        }
+      ]
+    },
+    {
+      "id": "task-records",
+      "type": "database",
+      "label": "Task records",
+      "sublabel": "outcome \u2260 closure",
+      "sources": [
+        {
+          "path": "internal/taskdir/creation.go",
+          "line": 36,
+          "end_line": 90,
+          "label": "Persist immutable task records"
+        },
+        {
+          "path": "internal/taskdir/receipt.go",
+          "line": 83,
+          "end_line": 118,
+          "label": "Persist exact queue receipt"
+        },
+        {
+          "path": "internal/taskdir/payload.go",
+          "line": 152,
+          "end_line": 204,
+          "label": "Evaluate evidence and commit outcome"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 145,
+      "to": 806,
+      "label": "A \u00b7 Fresh admission \u2014 optional Team, then pressure gate"
+    },
+    {
+      "from": 826,
+      "to": 1300,
+      "label": "B \u00b7 Admitted task \u2014 normal completion"
+    },
+    {
+      "from": 1320,
+      "to": 1590,
+      "label": "C \u00b7 Alternative to B \u2014 cancel while active"
+    },
+    {
+      "from": 1610,
+      "to": 1870,
+      "label": "D \u00b7 Eligible continuation \u2014 a new task"
+    },
+    {
+      "to": 2790,
+      "label": "E \u00b7 Remote alternative \u2014 same destination execution, independent SSH exchanges",
+      "from": 1900
+    },
+    {
+      "from": 2820,
+      "to": 3900,
+      "label": "F \u00b7 Read-only alternative \u2014 current Native facts and complete cursor reads"
+    }
+  ],
+  "messages": [
+    {
+      "id": "request",
+      "from": "lead",
+      "to": "control",
+      "y": 170,
+      "label": "dispatch (no --root)",
+      "variant": "emphasis",
+      "note": "CLI resolves the same OS-default store as user-started scheduler serve."
+    },
+    {
+      "id": "read-recorded-context",
+      "from": "control",
+      "to": "task-records",
+      "y": 280,
+      "label": "same-ID replay: load saved context",
+      "note": "Reuse recorded selection; catalog edits do not change the task."
+    },
+    {
+      "id": "resolve-member",
+      "from": "control",
+      "to": "teams",
+      "y": 390,
+      "label": "if new + Team: resolve Member"
+    },
+    {
+      "id": "member-context",
+      "from": "teams",
+      "to": "control",
+      "y": 430,
+      "label": "current defaults + context",
+      "variant": "return"
+    },
+    {
+      "id": "resource-refusal",
+      "from": "control",
+      "to": "lead",
+      "y": 508,
+      "label": "pressure refusal: follow response",
+      "variant": "dashed",
+      "note": "No new ordinary task record is written. A supplied ID can still report unknown; do not infer absence or retry."
+    },
+    {
+      "id": "create-task",
+      "from": "control",
+      "to": "task-records",
+      "y": 592,
+      "label": "if admitted: save task + Team context",
+      "variant": "emphasis"
+    },
+    {
+      "id": "stage-row",
+      "from": "control",
+      "to": "queue",
+      "y": 632,
+      "label": "stage exact row"
+    },
+    {
+      "id": "save-receipt",
+      "from": "control",
+      "to": "task-records",
+      "y": 672,
+      "label": "save queue receipt",
+      "variant": "emphasis"
+    },
+    {
+      "id": "enqueue",
+      "from": "control",
+      "to": "queue",
+      "y": 712,
+      "label": "enqueue after receipt",
+      "variant": "emphasis"
+    },
+    {
+      "id": "admitted",
+      "from": "control",
+      "to": "lead",
+      "y": 760,
+      "label": "task_record: created + task id",
+      "variant": "return"
+    },
+    {
+      "id": "scheduled",
+      "from": "queue",
+      "to": "execution",
+      "y": 854,
+      "label": "start queued worker",
+      "variant": "emphasis"
+    },
+    {
+      "id": "start-provider",
+      "from": "execution",
+      "to": "provider",
+      "y": 894,
+      "label": "preflight, then Start",
+      "variant": "emphasis",
+      "note": "Guardian owns the scope and budget; runner executes."
+    },
+    {
+      "id": "provider-output",
+      "from": "provider",
+      "to": "execution",
+      "y": 996,
+      "label": "output + exit",
+      "variant": "return"
+    },
+    {
+      "id": "seal-finalize",
+      "from": "execution",
+      "to": "task-records",
+      "y": 1036,
+      "label": "provider scope closed: seal + finalize",
+      "variant": "emphasis",
+      "note": "TaskDir evaluates sealed output and commits outcome.json. Full worker closure can follow publication."
+    },
+    {
+      "id": "collect-request",
+      "from": "lead",
+      "to": "control",
+      "y": 1128,
+      "label": "collect TASK_ID"
+    },
+    {
+      "id": "read-outcome",
+      "from": "control",
+      "to": "task-records",
+      "y": 1168,
+      "label": "read / reconcile outcome"
+    },
+    {
+      "id": "saved-outcome",
+      "from": "task-records",
+      "to": "control",
+      "y": 1208,
+      "label": "committed / rejected",
+      "variant": "return"
+    },
+    {
+      "id": "deliver-result",
+      "from": "control",
+      "to": "lead",
+      "y": 1248,
+      "label": "task result",
+      "variant": "return"
+    },
+    {
+      "id": "cancel-active",
+      "from": "lead",
+      "to": "control",
+      "y": 1348,
+      "label": "cancel ACTIVE_TASK_ID",
+      "variant": "dashed",
+      "note": "Separate path from B. Terminal tasks return unchanged."
+    },
+    {
+      "id": "stop-request",
+      "from": "control",
+      "to": "task-records",
+      "y": 1438,
+      "label": "persist stop request",
+      "variant": "security"
+    },
+    {
+      "id": "stop-ack",
+      "from": "control",
+      "to": "lead",
+      "y": 1476,
+      "label": "stop requested; track task",
+      "variant": "return"
+    },
+    {
+      "id": "termination",
+      "from": "execution",
+      "to": "task-records",
+      "y": 1514,
+      "label": "close scope; record termination",
+      "variant": "security"
+    },
+    {
+      "id": "stopped-outcome",
+      "from": "execution",
+      "to": "task-records",
+      "y": 1554,
+      "label": "seal + finalize stopped task",
+      "variant": "emphasis"
+    },
+    {
+      "id": "continue-eligible",
+      "from": "lead",
+      "to": "control",
+      "y": 1638,
+      "label": "continue eligible task",
+      "variant": "emphasis"
+    },
+    {
+      "id": "load-session",
+      "from": "control",
+      "to": "task-records",
+      "y": 1676,
+      "label": "load saved session + Team context"
+    },
+    {
+      "id": "new-successor",
+      "from": "control",
+      "to": "queue",
+      "y": 1714,
+      "label": "new task; same session",
+      "variant": "emphasis",
+      "note": "Local continuation re-enters fresh admission with saved session and Team context, under allowed overrides."
+    },
+    {
+      "id": "successor-id",
+      "from": "control",
+      "to": "lead",
+      "y": 1834,
+      "label": "new task id",
+      "variant": "return"
+    },
+    {
+      "id": "remote-dispatch",
+      "to": "control",
+      "y": 1930,
+      "label": "dispatch --device worker",
+      "variant": "emphasis",
+      "from": "lead",
+      "note": "Remote alternative to A/B. Queue, execution, provider and task records below are on the destination."
+    },
+    {
+      "id": "ssh-admit",
+      "to": "destination",
+      "y": 2100,
+      "label": "verified SSH: admit once",
+      "variant": "security",
+      "from": "control",
+      "note": "Origin saves immutable intent and a before-send marker first. Destination validates identity and requires its persistent supervisor."
+    },
+    {
+      "id": "remote-task-record",
+      "to": "task-records",
+      "y": 2230,
+      "label": "same lifecycle: save task + binding",
+      "variant": "emphasis",
+      "from": "destination"
+    },
+    {
+      "id": "remote-submit",
+      "to": "queue",
+      "y": 2270,
+      "label": "stage; save receipt; enqueue",
+      "variant": "emphasis",
+      "from": "destination"
+    },
+    {
+      "id": "remote-worker",
+      "to": "execution",
+      "y": 2310,
+      "label": "execute B on destination",
+      "variant": "emphasis",
+      "from": "queue",
+      "note": "Destination guardian owns the task budget and closure. SSH disconnect does not cancel it."
+    },
+    {
+      "id": "remote-admission-response",
+      "to": "control",
+      "y": 2430,
+      "label": "created / unknown / refusal",
+      "variant": "return",
+      "from": "destination",
+      "note": "Origin caches a dated observation; it gains no terminal authority."
+    },
+    {
+      "id": "remote-observe",
+      "to": "control",
+      "y": 2530,
+      "label": "status / collect remote:ID",
+      "variant": "default",
+      "from": "lead"
+    },
+    {
+      "id": "ssh-observe",
+      "to": "destination",
+      "y": 2570,
+      "label": "SSH observe the same identity",
+      "variant": "security",
+      "from": "control"
+    },
+    {
+      "id": "destination-outcome",
+      "to": "task-records",
+      "y": 2610,
+      "label": "read / reconcile outcome",
+      "variant": "default",
+      "from": "destination"
+    },
+    {
+      "id": "destination-response",
+      "to": "control",
+      "y": 2650,
+      "label": "destination envelope",
+      "variant": "return",
+      "from": "destination"
+    },
+    {
+      "id": "remote-result",
+      "to": "lead",
+      "y": 2690,
+      "label": "result + observed connectivity",
+      "variant": "return",
+      "from": "control",
+      "note": "A cached observation or downloaded output is not a new terminal authority."
+    },
+    {
+      "id": "read-current",
+      "from": "lead",
+      "to": "control",
+      "y": 2850,
+      "label": "task-read / current status",
+      "variant": "security",
+      "note": "Root-only local reads need the selected root guard. Attributed controls retain saved origin/project/spec guards; passive resolve stays passive."
+    },
+    {
+      "id": "read-canonical-facts",
+      "from": "control",
+      "to": "task-records",
+      "y": 2990,
+      "label": "validate canonical request + facts",
+      "note": "No repair, enqueue, publication or process signal. Recorded permission source and effective containment are preserved."
+    },
+    {
+      "id": "canonical-facts-return",
+      "from": "task-records",
+      "to": "control",
+      "y": 3120,
+      "label": "outcome / closure facts",
+      "variant": "return",
+      "note": "Outcome and closure are independent. Confirmed closure skips the supervisor probe."
+    },
+    {
+      "id": "queue-observe-only",
+      "from": "control",
+      "to": "queue",
+      "y": 3250,
+      "label": "if closure unproven: finite read",
+      "note": "Submitted only. Existing supervisor. Neither queue state nor output proves provider liveness."
+    },
+    {
+      "id": "queue-observation-return",
+      "from": "queue",
+      "to": "control",
+      "y": 3370,
+      "label": "dated queue fact / typed fault",
+      "variant": "return"
+    },
+    {
+      "id": "current-observation-return",
+      "from": "control",
+      "to": "lead",
+      "y": 3410,
+      "label": "typed current facts / control error",
+      "variant": "return",
+      "note": "A queue refresh fault may retain dated accepted facts only while final authority remains valid; cancellation, total expiry, root change or cleanup failure suppresses them."
+    },
+    {
+      "id": "local-read-page",
+      "from": "lead",
+      "to": "control",
+      "y": 3580,
+      "label": "history / events / log / result page"
+    },
+    {
+      "id": "read-owner-page",
+      "from": "control",
+      "to": "task-records",
+      "y": 3620,
+      "label": "bounded owner read + cursor",
+      "note": "Cursors advance over returned entries/bytes only. History complete requires EOF and complete indexing; result bytes verify the whole committed payload."
+    },
+    {
+      "id": "owner-page-return",
+      "from": "task-records",
+      "to": "control",
+      "y": 3750,
+      "label": "exact bytes + next cursor",
+      "variant": "return"
+    },
+    {
+      "id": "local-page-return",
+      "from": "control",
+      "to": "lead",
+      "y": 3790,
+      "label": "typed local read; no forged origin",
+      "variant": "return",
+      "note": "Repeat current guards for each page. Local reads grant no task mutation or adoption authority."
+    }
+  ],
+  "activations": [
+    {
+      "participant": "control",
+      "from": 166,
+      "to": 790,
+      "type": "backend"
+    },
+    {
+      "participant": "execution",
+      "from": 850,
+      "to": 1102,
+      "type": "backend"
+    },
+    {
+      "participant": "provider",
+      "from": 890,
+      "to": 1006,
+      "type": "external"
+    },
+    {
+      "participant": "task-records",
+      "from": 1032,
+      "to": 1100,
+      "type": "database"
+    },
+    {
+      "participant": "control",
+      "from": 1124,
+      "to": 1270,
+      "type": "backend"
+    },
+    {
+      "participant": "control",
+      "from": 1344,
+      "to": 1492,
+      "type": "backend"
+    },
+    {
+      "participant": "execution",
+      "from": 1510,
+      "to": 1570,
+      "type": "backend"
+    },
+    {
+      "participant": "control",
+      "from": 1634,
+      "to": 1852,
+      "type": "backend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "Local entries; one execution owner",
+      "items": [
+        "Agent and manual commands omit --root and share one OS-default store across project directories. Plain user-started scheduler serve can be ready before the first definition. Its host and calendar are shown in the component map; a scheduled entry calls this lifecycle in process only after a new committed claim.",
+        "Optional Team selection reads current Member defaults before fresh admission. Every new scheduled occurrence resolves them anew; explicit caller choices stay authoritative and Roles grant no permissions (internal/app/teamschedule/create.go:26\u201350; internal/tasklifecycle/teamselection/member.go:18\u201361).",
+        "Same-ID replay uses saved Team selection. Continuation inherits the recorded Team context, provider session and config under existing explicit caller override rules (internal/tasklifecycle/successorrequest/request.go:16\u201363)."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "How to read the alternatives",
+      "items": [
+        "A and B show a local request/completion path only when fresh admission succeeds. Pressure refuses new work before ordinary task-record creation; a caller-supplied ID can retain unknown/stop_and_report, so follow the returned guidance.",
+        "C is a separate active-task cancellation path, not a step after B has published a terminal outcome. D is an explicit new request after the predecessor ends.",
+        "For an intentional custom or historical root, preserve its exact --root for dispatch, reads, controls and continuation. Nothing moves existing task records."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "The result has one owner",
+      "items": [
+        "The runner joins provider output and closes its scope before sealing and TaskDir publication. Full worker closure is separate and can follow publication (internal/execution/run.go:168\u2013208; internal/guardian/finalization.go:74\u2013118).",
+        "A response carrying a task id alone does not establish task creation. Observe only a task_record: created response and follow its failure guidance.",
+        "Collection may reconcile existing saved evidence; it does not launch another provider turn (internal/tasklifecycle/collection/watch.go:28\u201389)."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Cancellation and continuation",
+      "items": [
+        "The active guardian handles native termination. If the task is idle, stopping the saved queue row requires its lifetime-owner lease; an acknowledgement alone does not prove closure (internal/tasklifecycle/stop/operation.go:23\u2013118).",
+        "The new continuation task uses the saved provider session in the caller's current scope. A missing or incompatible session refuses continuation; it does not invent one."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Optional Git isolation",
+      "items": [
+        "This sequence shows the ordinary provider turn. Managed workspace preparation and capture are optional, with their own receipts (internal/workspaces/admission/admission.go:44\u201371; internal/workspaces/capture/reconcile.go:143\u2013168).",
+        "Workspace capture requires its helper lifetime to close and remains independent of the task's terminal verdict."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Remote transport does not own the task",
+      "items": [
+        "E is a separate remote request, not a step after local continuation. Destination reuses A/B execution and C cancellation. The caller owns origin intent and observation records; destination TaskDir alone owns task state (internal/remote/intentrecord/intent.go:36\u201381; internal/remote/reference.go:79\u2013150).",
+        "A durable before-send marker prevents another admit after an uncertain transmission. Reconnection performs existing-only reconciliation under the same destination identity, not a provider restart (internal/remote/coordinator.go:33\u2013100).",
+        "Remote cancellation is sent to the destination with its recorded request identity. Bounded live/sealed stdout/stderr logs are available; continuation remains unsupported, with no local fallback or fresh dispatch implied (internal/app/remotecommands/logs.go:48\u2013145; internal/app/commandparser/remote/dispatch/flags.go:26\u201359)."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Public read parity and independent access policy",
+      "items": [
+        "Gateway current status negotiates status --observe-only; existing resolve remains a passive receipt lookup. Transport timeout or typed control fault is not a Native task failure or closure proof.",
+        "Filesystem/cwd access and Native provider permission are independent. Device reads follow account OS path semantics; workspace scopes retain containment. Native validates cwd bytes and owns execution permission.",
+        "Fresh guarded gateway-v2 admission preserves requested omission and records Native\u2019s effective permission/containment. It does not change local/legacy defaults or rewrite predecessor intent. Read-only calls never trigger recovery.",
+        "Typed root-local task and catalog inventory is paged through public owners. Root-local history includes ordinary and attributed tasks; a root/task read selector grants no mutation authority. Gateway authorization is an independent caller responsibility. SDK module linkage, integrated gates and live acceptance require separate evidence; diagram validation proves none of them."
+      ]
+    }
+  ]
+}

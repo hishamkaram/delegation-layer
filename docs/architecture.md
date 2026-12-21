@@ -8,12 +8,12 @@ runtime owns launch, supervision and publication.
 
 | View | Interactive | SVG | PNG |
 | --- | --- | --- | --- |
-| Components and owners | [Explore](../diagrams/components.html) | [Light](../diagrams/components.light.svg) · [Dark](../diagrams/components.dark.svg) | [Light](../diagrams/components.light.png) · [Dark](../diagrams/components.dark.png) |
-| Task lifecycle | [Explore](../diagrams/lead-interface.html) | [Light](../diagrams/lead-interface.light.svg) · [Dark](../diagrams/lead-interface.dark.svg) | [Light](../diagrams/lead-interface.light.png) · [Dark](../diagrams/lead-interface.dark.png) |
+| Components and owners | [Explore](../diagrams/components/index.html) | [Light](../diagrams/components/light.svg) · [Dark](../diagrams/components/dark.svg) | [Light](../diagrams/components/light.png) · [Dark](../diagrams/components/dark.png) |
+| Task lifecycle | [Explore](../diagrams/lead-interface/index.html) | [Light](../diagrams/lead-interface/light.svg) · [Dark](../diagrams/lead-interface/dark.svg) | [Light](../diagrams/lead-interface/light.png) · [Dark](../diagrams/lead-interface/dark.png) |
 | Terminal task browsing and effects | [Explore](../diagrams/terminal-workbench/index.html) | [Light](../diagrams/terminal-workbench/light.svg) · [Dark](../diagrams/terminal-workbench/dark.svg) | [Light](../diagrams/terminal-workbench/light.png) · [Dark](../diagrams/terminal-workbench/dark.png) |
 
-Editable sources: [components](../diagrams/components.architecture.json),
-[lifecycle](../diagrams/lead-interface.sequence.json), and
+Editable sources: [components](../diagrams/components/architecture.json),
+[lifecycle](../diagrams/lead-interface/sequence.json), and
 [terminal workbench](../diagrams/terminal-workbench/architecture.json). This page owns the
 implementation overview. The packaged [command reference](../skills/agent-integration/references/command-reference.md)
 and [result handling](../skills/agent-integration/references/result-handling.md)
@@ -148,6 +148,7 @@ cache or transfer receipt grants another launch or renews the execution budget.
 | Owner | Responsibility |
 | --- | --- |
 | `internal/app` | Compose commands, capture caller context and project CLI/typed workbench responses. |
+| `internal/app/custody` / `internal/app/prunefacts` | Resolve and release lifetime custody / gather external facts for retirement. The command owns the maintenance lease and closes resources. |
 | `internal/app/command` | Typed command syntax, routing and generated help; application callbacks bind actual flags and validation. |
 | `internal/tui` and its feature packages | Terminal rendering, forms and consumer-owned ports over the application owners. |
 | `internal/tui/presentation` | Pure terminal layout, table/column rendering and grouped detail presentation; no observation or mutation authority. |
@@ -155,18 +156,27 @@ cache or transfer receipt grants another launch or renews the execution budget.
 | `internal/history` | Disposable metadata search, dated observations and elected cache writer; source stores stay authoritative. |
 | `internal/teams/contract` / `internal/teams` | Pure Team definitions/default merging / the authoritative SQLite catalog, project identity and optional project-default references. |
 | `internal/task` / `internal/taskdir` | Task values and validity rules / durable records and terminal publication. |
+| `internal/task/prooferr` / `internal/task/submissionclaim` | Project verdicts under uncertainty / decide whether a lost submission claim permits recovery. |
+| `internal/projecttoken` / `internal/connectorselect` | Encode and parse project identity / match recorded connector receipts and execution choices. The store owns the frozen bytes. |
 | `internal/retention` | Pure task-retirement eligibility and per-invocation tallies; no I/O or clock. |
 | `internal/provider` | Prepare provider launches and interpret native evidence through pure contracts. |
-| `internal/admission` | Required inspections and their admission evidence. |
-| `internal/tasklifecycle` | Create, submit, observe and continue ordinary turns. |
-| `internal/tasklifecycle/stop` | Stop policy, control completion and immutable `Outcome`; callers supply the existing control-client opener. |
+| `internal/inspection/group` | Group journal, generation chain and migration. The operation journal owns individual inspection attempts. |
+| `internal/admission` | Coordinate required inspections. `inspectionbinding` matches saved requests, `inspectioncompletion` decides completion eligibility and `inspectionpoll` owns retries and polling deadlines. |
+| `internal/tasklifecycle` | Create, submit, reconcile, collect and continue ordinary turns. |
+| `internal/tasklifecycle/observe` / `internal/tasklifecycle/replay` | Report evidence and continuation offers without repair / compare a dispatch with its saved request. |
+| `internal/tasklifecycle/handoff` / `internal/tasklifecycle/continuationfailure` | Establish predecessor release eligibility and wait for runner release / preserve the original refusal step and its cause. TaskDir writes session claims and releases. |
+| `internal/tasklifecycle/collectionwait` / `internal/tasklifecycle/supervisorwait` | Bound collection polling and distinguish pending evidence / track supervisor uncertainty and wait for existing commands within the watch. |
+| `internal/tasklifecycle/admissioncleanup` | Keep the store open while a cleanup owner still requires it and distinguish a retained failure from active work. |
+| `internal/tasklifecycle/stop` | Cancellation, stop policy, control completion and immutable `Outcome`; callers supply the existing control-client opener. |
 | `internal/supervisor` | Select bindings, recover generations, classify recovery reasons and authorize private-queue maintenance. |
+| `internal/supervisor/scanread` | Select passive reads for reports, proof without a memo for acting readers, or proof with memo recording for maintenance. |
 | `internal/supervisor/installation` | Installed executable and role selection through `ExecutableLookup`, `BootstrapPair` and runner resolvers. |
 | `internal/supervisor/infrastructure` | Durable owner protocol, provenance, resident lifecycle and accepted launch authority. |
 | `internal/supervisor/guisession` | macOS relay of an outside owner birth to a one-shot `gui/<uid>` launchd helper; owns `<root>/gui-session/` requests, claim/result records and their reaper. |
 | `internal/macsession` | Read-only macOS security-session observation (`SessionGetInfo`); status is derived from its attributes. |
 | `internal/app/infrastructurehost` | Captured invocation routing, installed-runner validation, preparation orchestration, saved bindings and retained Store custody. |
 | `internal/pueue` | Execute supervisor control operations through its protocol boundary. |
+| `internal/pueue/queueidentity` / `internal/pueue/cleanup` | Decode queue labels and compare rows / withhold failed cleanup candidates within a pass. Control revalidates under its lease before removal. |
 | `internal/guardian` / `internal/lifetime` | Shared lifetime transition policy / native process-scope primitives. |
 | `internal/execution` | Provider start, input transport, capture, wait and sealing. |
 | `internal/workspaces` | Optional workspace lifecycle, reservations, capture reconciliation and release. |
@@ -176,6 +186,7 @@ cache or transfer receipt grants another launch or renews the execution budget.
 | `internal/scheduler/command` | Definition construction, mutation decisions and uncertain-write readback over scheduler contracts. |
 | `internal/remote/payload` | Frozen input bytes, staging, post-closure output capture and durable transfer receipts. |
 | `internal/app/remotecommands` | Remote routing, enrollment, exchange, watch and transfer workflows over protocol, payload and frontend ports. |
+| `internal/architecture` | Test-only type-aware guard for the durability rules; no production code. |
 
 Consumer-owned interfaces keep decisions independent of storage and OS details.
 The application retains CLI parsing, root/workspace/brief I/O, public response
@@ -183,14 +194,251 @@ projection and canonical lifecycle composition. Its `scheduling.go`, `remote.go`
 and `infrastructure.go` adapters connect the corresponding owners; package
 moves do not create another lifecycle authority.
 
-`remotecommands.StoreAccess` grants validated root handles; its `LocalCommands`
-port invokes canonical local commands, and `EnvelopeInspector` derives watch
-facts from the frontend's full response decoder. `infrastructurehost.NewHost`
-receives only Store access/custody, native migration and five typed callbacks.
+`remotecommands.Client` opens validated root handles through
+`retiredadmission.Stores`. Its `LocalCommands` port invokes canonical local
+commands and includes `retiredadmission.Projection` for retired responses.
+`watch.EnvelopeInspector` derives watch facts from the frontend's full
+response decoder. `infrastructurehost.NewHost` receives store access and
+custody, native migration and the typed hooks in `hostoptions.Callbacks`.
 Its captured `Invocation` is shared across dependency copies; accepted launch
 records still select executables, environments and resident guards. The
 [architecture guidance](../agents/_data/maintainability-contract.md#architecture-guidance)
 describes ownership and dependency design.
+
+## Durability architecture guard
+
+`internal/architecture` is a test-only package that checks the durability
+rules in [delegation invariants](../agents/_data/delegation-invariants.md) by
+type. Its private `wrapformat` package identifies the arguments wrapped by
+`fmt.Errorf`, including indexed operands. The guard loads every production
+package with `go/packages` and resolves calls and sentinels through `go/types`,
+including facade re-exports, generic origins and method values. A load or type
+error fails the guard, because a partial program cannot prove that a violation
+is absent.
+
+### Rules
+
+- **classify:**
+  - Composition (`classify/compose`): an `errors.Join` or multi-`%w`
+    `fmt.Errorf` that puts a protected class beside a dynamic error, or beside
+    U itself, must use `prooferr.Classify` to add a verdict or `prooferr.JoinOutcome`
+    to combine existing results. A class named inside a composite error
+    literal counts as that class.
+  - Decision (`classify/decide`): an `errors.Is` on a protected class must use
+    `prooferr.DecisionIs`. The exception is a U-excluding leaf predicate of
+    `prooferr.AllErrorCauses`.
+  - A class is recognized by name, through a local variable every
+    assignment of which names a sentinel, and through a range over a known
+    collection: a composite literal written in place or held by a local or
+    package variable. A range binds map keys, map values or elements as
+    written; a collection that is no such literal, or an element that is
+    neither a sentinel nor nil, keeps the ranged variable dynamic.
+  - Nested `errors.Join`, `prooferr.Classify`, `prooferr.JoinOutcome`,
+    `prooferr.RecordObservation` and `%w` operands of `fmt.Errorf` carry their
+    classes into the enclosing expression. For example, `fmt.Errorf("%w: ...", class)` is
+    the class. Spreads from a visible variadic literal preserve keyed indices
+    and gaps. An indexed `%w` selects its own operand, and `*` width and
+    precision consume arguments.
+  - `errors.Join`, `fmt.Errorf` and `errors.Is` are recognized when called
+    directly or through a local function value, such as `is := errors.Is`.
+    Direct conversions of functions and errors preserve their provenance.
+  - Absence (`classify/decide`): in the durability packages, and in every
+    package importing one or an extra record source such as the remote payload
+    store, an `errors.Is` on `ErrNotExist` must use `task.RecordAbsent`. The
+    exception is an error taken directly from a plain filesystem call. For a
+    local variable, every path reaching the check must supply such a call.
+    A later assignment in a different branch cannot clear a record error.
+    Record absence uses `task.RecordAbsent`; where a reader labels absence with its
+    own class, `prooferr.DecisionIs(err, fs.ErrNotExist)` (U-vetoed) is the
+    accepted form.
+  - Registry completeness (`registry`): every exported `Err*` sentinel in a
+    durability package must be listed as protected or non-protected. The
+    guard checks the marker against that classification. Use `prooferr.NewVerdict`
+    for a protected leaf. A typed refusal implements `DurabilityVerdict()`
+    itself so a native cause beneath it can still be recovered.
+- **proof:**
+  - Callback output (`proof/callback-output`): a proving transaction's
+    callback returns its value as data. It may not assign caller-owned
+    variables, including by `for outer = range`, or take their address,
+    such as `tx.Read(name, &outer)` or `p := &outer`; use
+    `taskdir.ControlValue`. A named function or method value handed to a
+    proving transaction, directly or through a local variable, is a callback
+    too, and may not write its receiver or package variables.
+  - Before an effect (`proof/before-effect`): before a registered external
+    effect, a function that holds a transaction needs a checked `tx.Prove()`
+    on that same transaction, on every path to the effect, after the
+    transaction's latest read. Checked means
+    `if err := tx.Prove(); err != nil { return ... }`,
+    `if tx.Prove() != nil { return ... }`, or the proof's error assigned and
+    returned on by `if err != nil { return ... }` before the effect, with no
+    write to it between, even inside a nested block. Any other condition, such
+    as `err == nil`, is no check. A transaction field is one transaction per
+    receiver: proving `b.tx` does not prove `a.tx`. Any call that receives the
+    transaction is a read, as an argument, as its receiver or as the receiver
+    of a method value called through a local variable
+    (`read := tx.Read; read(...)`); so is entry, for a transaction a declared
+    function receives. A read inside an argument to the effect itself invalidates an earlier proof.
+    A literal's own transaction parameter is fresh. Effects
+    include file or directory changes, process start and pueue mutations,
+    called directly or through a local alias.
+  - No rule checks how a verdict leaves a transaction. Withholding an
+    unproven verdict is a runtime property of a proving transaction: when
+    its final proof fails, the runner, such as `WithLock`, returns the
+    failed proof with only the `tx.Independent` branches of the callback's
+    error, and `tx.Refuse` returns its verdict only over a successful proof
+    (`projectFailedProof`). An observing transaction proves nothing and
+    returns its verdicts as a report. Runtime tests prove it:
+    `TestControlTransactionFailedProofReleasesOnlyMarkedFaults` (taskdir),
+    `TestSettlementIdentityVerdictIsWithheldOverAFailedProof`
+    (supervisor/infrastructure) and
+    `TestInvalidReferenceRecordIsAProtocolErrorOnlyOnceProven` (remote).
+  - Independent mark (`proof/independent-mark`): `tx.Independent` marks a
+    fault that survives a failed proof; `tx.IndependentNative`, used by the
+    store primitives and root pinning, marks only when every leaf cause is a
+    native fault. Only registered owners mark, each only with the mark it is
+    registered for, so a raw `Independent` in an `IndependentNative` owner is
+    a finding. The record store may use `IndependentNative` anywhere, but raw
+    `Independent` only inside `IndependentNative` itself. The marked argument
+    may not carry a protected class: named, in a composite literal, composed
+    by `errors.Join`, `%w` or `prooferr.Classify` called directly or through a
+    local alias, or held by a local variable. Mark the fault, then classify
+    it:
+    `prooferr.Classify(task.ErrEvidenceFault, tx.IndependentNative(ioErr))`.
+  - `DurableForTest` is used only in tests (`proof/durable-for-test`).
+- **authority:**
+  - Passive readers are used only by registered observers or mode selectors
+    (`authority/passive-reader`).
+  - Raw task inspection (`authority/inspection-reader`) is confined to named
+    observers and the preview branches of the remote and supervisor checks.
+    The context-free entry point is fixture-only. A mutating command uses
+    durable inspection or, when only publication matters, proves a visible
+    publication or a refusal based on a record it read.
+  - Report-only functions (`authority/report-only`) may wait for report locks.
+    They may not prove, write (including `RemoveCacheRecord`), call a
+    registered external mutation other than an open that creates and changes
+    nothing, or read in a proving or caller-selected mode: the mode argument
+    of a mode-taking read, called directly or through a local alias, must be
+    the observing constant. A function that does any of these may not call a
+    report-only function (`authority/acting-reader`).
+  - Record barriers are unexported in `internal/taskdir` and the pueue control
+    package, so Go visibility confines them; the guard does not re-check this.
+  - Private submission authority is acknowledged only at its gate
+    (`authority/submission-ack`).
+  - The waiting run-lock acquisition is confined to callers that run after the
+    runner has started (`authority/run-lock-wait`).
+- **admission:**
+  - Eager task submission publication (`admission/eager-publish`) and the
+    eager inspection claim `ClaimSubmission` (`admission/marker-owner`)
+    are fixture-only.
+  - The staged add is sequenced only by `(*Client).addStagedAfterGate`
+    (`admission/staged-add-owner`).
+  - A submission marker or guard is claimed only by its final-consume callback
+    (`admission/marker-owner`): a literal handed only as a call argument,
+    directly or through a local variable used only as one. A literal invoked
+    in place or through that variable, returned or stored, or a method value
+    called through a local variable or a chain of local aliases, runs where it
+    stands and is no callback.
+  - Claims and submissions are checked when called directly, through a
+    method expression, or through a local method value or a chain of local
+    aliases of one.
+  - A generic claim (`admission/generic-claim`) may not take a dedicated guard
+    name, or a name that is not a constant.
+  - Production submissions pass a non-nil gate (`admission/nil-gate`),
+    including through a method expression. A gate is nil when it is the
+    literal, a local variable whose every value is nil, followed through local
+    aliases, or one whose last unconditional assignment before the submission
+    is nil.
+
+Package-level variable initializers and every `init` function, even several
+in one file, are checked like function bodies. The
+loader runs with `-mod=readonly` and never rewrites `go.mod` or `go.sum`.
+
+### Limits
+
+The guard is syntactic and per function. It does not prove:
+
+- calls it cannot resolve statically: an effect function passed as a
+  parameter, interface dispatch, or a function value from another scope;
+- provenance across functions, arbitrary custom `Is` implementations or
+  path-sensitive changes in a loop. Visible assignments, including those to
+  range variables and package variables in this function, are conservative;
+- that a transaction primitive, such as `tx.Verify` or
+  `VerifyStageRecord`, counts its own reads before it returns a verdict:
+  that accounting is the record store's responsibility and is proven by its
+  own tests, not by this guard;
+- that the failed-proof projection withholds every verdict: that is a
+  runtime property of the transaction runners, proven by the tests named
+  under the proof rules, and it covers only errors a runner returns, not a
+  value a callback leaks through caller-owned state
+  (`proof/callback-output` checks that);
+- that the causes joined beside a class are semantically independent, or
+  that a fault marked by `tx.Independent` is really independent of the
+  records read; a protected class reaching that mark through a helper's
+  result, a parameter or a field is not seen;
+- that every `tx.Independent` mark of a registered owner has a regression:
+  registration is per function and mark, so once an owner is registered for
+  a mark, every use of that mark in it is permitted, including uses no test
+  covers. For example, a test of a failed snapshot open does not exercise
+  the root close in that same function. Check individual fault paths in
+  the owner's tests and the coverage notes in `permission/rules.go`;
+- path-sensitive dominance beyond block structure: a proof is accepted when a
+  preceding statement of the effect's block or an enclosing block proves;
+- code in build configurations other than the one loaded (the host's
+  `GOOS`/`GOARCH` and default tags).
+
+Those remain review obligations; each rule's fixture shows the direct form it
+does catch.
+
+### Running it
+
+```sh
+go test -count=1 ./internal/architecture
+DELEGATE_ARCH_REPORT=1 go test -count=1 -v -run 'TestDurabilityArchitecture$' ./internal/architecture
+```
+
+The first command runs the guard against the module. It also runs the fixture
+module under `internal/architecture/testdata/mod`, which has a flagged case and
+a corrected twin for each rule. The second command prints the full inventory
+with counts per package. The guard is part of the ordinary `go test ./...`
+suite.
+
+### Registering an owner, observer or exception
+
+Start at `internal/architecture/registry_test.go`. It composes the policies in
+`internal/architecture/internal/`. Use module-relative names
+for functions and sentinels, such as `(*internal/taskdir.ControlDir).WithLock`.
+A restriction can grant a package ownership when its primitives share
+that responsibility, as `internal/taskdir` does for `IndependentNative`.
+Record the reason on the entry or on the group sharing the rule. Changing
+an owner here is an architecture decision.
+
+- **Exception:** add `exception{rule, fn, why}` to `exceptions()` when one
+  function needs a result that the rule's general form cannot express, such as
+  a proven winner beside its conflict.
+- **Observer or mode selector:** use `reading/access.go` for report-only
+  functions (`Observers` or `InspectionReports`) and `ModeSelectors` for a
+  choice between passive and proving reads. Note which branch reads passively.
+- **Journal writer:** register the operation and its owning packages in
+  `journal/grants.go`. The registry derives both the write restriction and
+  the observer check from the grant.
+- **Independent-fault owner:** add the function to the callers of the
+  `proof/independent-mark` restriction in `permission/rules.go` for the mark
+  it uses. Use `tx.Independent`
+  for an I/O, external-effect or cancellation fault raised outside the
+  journal while a read is unproven, `tx.IndependentNative` for a store
+  primitive's own native fault, such as a root pin's. Note the rationale and
+  the regression that fails the proof and keeps the fault.
+- **Plain file helper:** add the function to `plainFiles` when a module helper
+  only opens or creates plain files. A standard-library function or
+  interface method used only for plain files, such as `(io/fs.FS).Open` and
+  `io/fs.Stat` for cgroupfs reads, is listed the same way.
+- **New sentinel:** use `Classes` in `errorcatalog/sentinels.go` for a protected
+  class or the matching reason group in `NonProtected` for other sentinels.
+
+A registry entry that no longer resolves fails the guard. So does an exception
+that excuses no finding, an owner that marks nothing, and an exported
+sentinel that is not listed. A stale entry
+must be removed, never kept.
 
 ## Ownership boundaries
 
@@ -200,7 +448,9 @@ A normal task passes through these boundaries:
 2. Resolve the provider profile and prepare the private or explicitly selected
    external supervisor. Run admission inspection where the profile requires it.
 3. Persist immutable request, brief and metadata. Stage one supervisor row,
-   persist its exact receipt, then enqueue that row.
+   persist its exact receipt, then enqueue that row. One control owner,
+   `(*Client).addStagedAfterGate`, sequences the gate, queue lease, final
+   consume, add, receipt and enqueue for ordinary and inspection submissions.
 4. The guardian registers the task's native scope and starts its managed worker.
 5. The worker reconstructs the recorded contract and performs fresh runtime
    checks before starting the provider once.
@@ -244,10 +494,13 @@ winner. No-Team requests and exact-session continuation do not read the catalog.
 Passive project Git probes use `execution.RunIsolatedCommand` in a dedicated
 one-shot helper, so the CLI/scheduler process neither calls `BindOwnerProcess`
 nor becomes a subreaper. The helper owns native process-group identity and
-cleanup on deadline or caller disconnect; the parent joins stream draining and
-`Wait`, without creating a task, supervisor, execution root or journal. This
-read-only ephemeral probe explicitly selects the cooperative backend to avoid
-unrecoverable cgroup allocation; task/guardian backend selection is unchanged.
+cleanup on deadline or caller disconnect. On Linux, only the helper's
+`Cmd.Wait` collects the direct child's exit status. The helper keeps tracking
+and stopping descendants during that wait, then reaps adopted children before
+reporting successful cleanup. The parent drains the streams and waits for the
+helper without creating a task, supervisor, execution root or journal. This
+read-only probe uses the cooperative backend to avoid unrecoverable cgroup
+allocation. Task and guardian backend selection is unchanged.
 
 The existing task create-once boundary remains execution authority. Admitted
 context records the catalog ID, scoped target, revision and explanatory Role
@@ -320,7 +573,9 @@ Checkpoints reuse the same supervised helper runtime. Their owner publishes a
 full-tree candidate and owned ref without moving HEAD, a branch or the real
 index. Managed checkpoints are workspace uses; ordinary checkpoints own no
 workspace reservation. Current availability is derived from recorded removal
-attempts, and forgetting a workspace does not remove checkpoint refs.
+attempts, and forgetting a workspace does not remove checkpoint refs. A
+succeeded helper result is accepted only beside a registered native closure whose
+bound worker `Wait` exited successfully; any other closure leaves it unavailable.
 
 See the packaged [workspace and checkpoint guidance](../skills/agent-integration/references/workspaces.md)
 for commands, capture limits, continuation and cleanup decisions.
@@ -528,7 +783,16 @@ reads never write it. A reader takes the same exclusions, then trusts the memo
 only when the lifetime inventory, every bound digest and every bound absence
 still match; any
 mismatch falls back to canonical proof without replacing the memo, and an
-invalid or incomplete memo fails closed. The schema version is in the file
+invalid or incomplete memo fails closed. Only the recording owner's proof
+makes the closure's files and directories durable; status, connector status
+and maintenance assessment observe the same records, check them twice for
+equal bytes and issue no proof. The task store has one entry per purpose:
+`ReadTaskExecutionClosureContext` observes, `ProveTaskExecutionClosureWithoutMemoContext`
+proves and writes nothing for a caller that acts outside the task store, such
+as the runtime quiescence check before root-context replacement, and
+`ProveTaskExecutionClosureContext` proves and records the memo for a
+maintenance owner. A failed proof barrier is uncertain durability and returns
+no closure. The schema version is in the file
 name; each version ignores other versions' memos. An unclassified lifetime
 entry skips memo creation. A failed memo write removes its own stage, keeps the
 proven closure and is logged as a diagnostic by the recording owner; memo
@@ -565,6 +829,10 @@ Queue observation is streamed by record; individual control records stay bounded
 
 Private-task observation only requests elected maintenance when necessary;
 maintenance warnings do not change the task's outcome, payload or exit code.
+Overlapping callers share one queue snapshot through a derived record in the
+private store. If publication fails, a successful discard lets the caller
+report a diagnostic and keep its fresh snapshot. A failed discard returns
+both errors.
 Recovery and cleanup share their existing owners rather than a second policy.
 
 ## Execution and native lifetime
@@ -578,7 +846,53 @@ hello, records the worker's exact `Wait` without a worker binding, proves the
 scope empty and closes the lifetime; the unpublished turn then reports
 `interrupted` like any other closed turn without an outcome. Earlier releases
 reject that cooperative closure as an evidence fault, so keep a compatible build
-for a root that holds one.
+for a root that holds one. A worker whose hello acknowledgement was never
+attempted, including one stalled before hello under an unlimited budget, is
+ended through its exact child identity before the guardian awaits its `Wait`
+result, and a failed abort is retried while that result is pending. On Linux
+the guardian uses the child's original pidfd when available. Without one,
+it keeps the child unreaped while an abort checks identity and signals it.
+The blocking exit observation runs outside the lock so a stalled worker
+can still be stopped. Once the worker is handed to `Wait`, the PID signal
+path stays closed. If `waitid` is unsupported the abort is refused. A worker
+whose identity could not be observed is killed by PID before its single `Wait`
+starts, while its unreaped PID cannot be reused. A `Wait` that failed before
+reaping the worker proves nothing about its exit, so its `wait-error` is
+recorded only after the observed worker is proven absent by its exact identity.
+A conflicting durable worker `Wait` winner is kept and reported as an invariant
+fault under the lifetime commit order in the [supervision invariants](../agents/_data/delegation-invariants.md#3-supervision-deadlines-and-forbidden-signals).
+Owned recovery and guardian replay, for task, workspace and inspection
+lifetimes alike, first re-establish the durability of existing lifetime
+evidence under the owner lease. A replay over durable lifetime evidence starts
+no scope or worker. A recorded worker already decides the lifetime's single
+worker, even before its `Wait` is recorded. A durably refused task launch is
+terminal, but any lifetime an earlier owner prepared is resolved first. The
+replay is refused as terminal only when the canonical closure resolver accepts
+the complete evidence as closed; an open closure, such as a termination whose
+`Wait` the earlier owner never recorded, is reconciled through owned recovery
+first, a failed recovery is reported as itself, and contradictory evidence is
+reported as an evidence fault. A record that grants authority, such as a launch
+refusal, a session handoff witness, a user stop request, a supervisor receipt,
+the private supervisor's generation, restart and scheduling records behind a
+submission, an inspection migration edge or the closure behind a custody
+release, scheduler release, workspace or remote capture, remote byte retirement
+or legacy migration, is proven durable before that change is made, under the
+[published-record reading rule](../agents/_data/delegation-invariants.md#5-durability-staging-and-filesystem-placement).
+Reports of current state, such as `status`, `collect`, continuation and recheck
+offers, maintenance assessment and workspace or checkpoint descriptions, read
+the same records without proving them, through journal handles that refuse to
+write. A successor inspection journal records `chain-proven-v1.json` once every
+migration edge behind it and its own request are proven; a matching record lets
+later opens skip that proof, a journal without one is proven on its next acting
+open, and older binaries ignore the file. Reopening an existing lock syncs
+nothing; only creating one does. A user stop the guardian cannot prove durable terminates nothing: the
+work stays supervised under its deadline and the next poll repeats the
+proof.
+The worker, `Wait`, launch and termination writes, which the guardian retries
+until durable, report a failed stage removal as `task.ErrStageCleanup` on the
+private diagnostic line even when a retry finds the record durable, and the
+lifetime result is unchanged. Other writes return that cause with their result.
+Every lifetime reader ignores the orphaned stage file.
 
 Passive observation (`status`, `collect`, continuation offers) never takes the
 runner's `.run.lock` before the runner has acquired it (`provider.start`,
@@ -819,7 +1133,8 @@ waiting for any predecessor that still holds E. After E is free, the H owner
 acquires E and publishes a closure witness bound to the exact stopped intent.
 It then finishes accepted controls and releases E before H. Completed stop
 requires the validated witness and exact host absence; host death before the
-witness remains accepted but pending. A validated authenticated acceptance
+witness remains accepted but pending, as does a fence readback that its context
+interrupted: that read proves neither absence nor a fault. A validated authenticated acceptance
 survives a later readback error, alongside that error. Timeout is not completed
 shutdown. The host also joins its single metadata probe while servicing
 controls. A blocked kernel filesystem call can retain H indefinitely; the

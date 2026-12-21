@@ -11,6 +11,11 @@ from unittest.mock import Mock, patch
 from scripts.acceptance.native.tests.support import fixture_record
 from scripts.acceptance.native.tests.support import task_owner
 from scripts.acceptance.native import workflow as gate
+from scripts.acceptance.evidence.validation import AcceptanceFailure
+from scripts.acceptance.native.task_ops import NativeAcceptanceTaskOps
+from scripts.acceptance.native.constants import PROFILES
+from scripts.acceptance.processes.operations import Processes
+from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.tasks.request_intent import TaskRequest
 
 
@@ -47,7 +52,7 @@ class NativeCaseBudgetContractTests(unittest.TestCase):
         task.mkdir(parents=True)
         brief = b"review\n"
         (task / "brief.md").write_bytes(brief)
-        gate.write_json(task / "task.json", {
+        write_json(task / "task.json", {
             "root_id": operation.root_id, "task_id": task_id, "provider": operation.provider,
             "mode": operation.mode, "canonical_cwd": str(operation.workspace),
             "requested_config": {"permission": operation.mode, "budget": budget},
@@ -83,10 +88,10 @@ class NativeCaseBudgetContractTests(unittest.TestCase):
     def _wait_timeout(self, provider: str, root: Path) -> float:
         owner = task_owner(self,
             provider=provider,
-            processes=gate.Processes(root / "processes", {"PATH": "/usr/bin:/bin"}),
+            processes=Processes(root / "processes", {"PATH": "/usr/bin:/bin"}),
             delegate=Path("/delegate"), runner=Path("/runner"), pueue=Path("/pueue"),
             base=root, state=root / "state", output=root / "evidence")
-        ops = gate.NativeAcceptanceTaskOps(owner)
+        ops = NativeAcceptanceTaskOps(owner)
         ops.root_id = "b" * 32
         observed: dict[str, float] = {}
 
@@ -115,7 +120,7 @@ class NativeCaseBudgetContractTests(unittest.TestCase):
         self.assertEqual(request.budget, "1h")
 
     def test_ordinary_profiles_keep_the_finite_five_minute_and_timeout_budgets(self):
-        for provider in sorted(set(gate.PROFILES) - {"codex:review"}):
+        for provider in sorted(set(PROFILES) - {"codex:review"}):
             with self.subTest(provider=provider), tempfile.TemporaryDirectory(
                     prefix="native-ordinary-budget-") as directory:
                 root = Path(directory)
@@ -144,7 +149,7 @@ class NativeCaseBudgetContractTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory(prefix="native-persisted-budget-") as directory:
                     operation = self._operation(provider, Path(directory))
                     task_id = self._persist_request(operation, foreign, foreign_nanos)
-                    with self.assertRaisesRegex(gate.AcceptanceFailure, "request binding is invalid"):
+                    with self.assertRaisesRegex(AcceptanceFailure, "request binding is invalid"):
                         operation._request_binding(task_id)
 
     def test_timeout_source_budget_override_stays_three_minutes(self):
@@ -153,9 +158,9 @@ class NativeCaseBudgetContractTests(unittest.TestCase):
             task_id = self._persist_request(operation, "3m0s", 180_000_000_000)
             self._assert_request_budget_accepted(
                 operation, task_id, budget="3m0s", budget_nanos=180_000_000_000)
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "request binding is invalid"):
+            with self.assertRaisesRegex(AcceptanceFailure, "request binding is invalid"):
                 operation._request_binding(task_id)
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "both its text and nanoseconds"):
+            with self.assertRaisesRegex(AcceptanceFailure, "both its text and nanoseconds"):
                 operation._request_binding(task_id, budget="3m0s")
 
     def test_outer_runner_wait_outlives_the_persisted_budget_within_the_native_suite(self):

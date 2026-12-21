@@ -10,6 +10,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/privatepath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/pathcontext"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
@@ -31,7 +32,7 @@ func newRevocableShutdownFixture(t *testing.T) (supervisorfixture.Paths, *Client
 	if bindErr != nil {
 		t.Fatal(bindErr)
 	}
-	client.options.ControlOwnerExecutable = os.Args[0]
+	client.options.ControlOwnerExecutable = ownerpath.Executable(t)
 	return fixture, client
 }
 

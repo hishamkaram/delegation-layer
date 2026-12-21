@@ -359,7 +359,12 @@ func snapshotDarwinProcess(
 	}, true, nil
 }
 
-func abortOwnedChild(ctx context.Context, _ *os.Process, ref processidentity.ProcessRef) error {
+func bindChild(process *os.Process, wait func() error) childOperations {
+	pid := process.Pid
+	return childOperations{wait: wait, abort: abortOwnedChild, kill: func() error { return killUnwaitedChild(pid) }}
+}
+
+func abortOwnedChild(ctx context.Context, ref processidentity.ProcessRef) error {
 	// Process-group membership is irrelevant to the caller's own child; the
 	// audit-token path verifies pid, pidversion and start identity in-kernel,
 	// so a PID reused after a concurrent reap is never signalled. Go cannot

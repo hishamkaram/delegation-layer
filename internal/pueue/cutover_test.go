@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/restartfixture"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/bootstraprecord"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/controlwire"
@@ -39,7 +40,8 @@ func TestPrivateSupervisorNativeRuntimeRestartShutdownFailureFreshScopeRetry(t *
 func testRuntimeRestartShutdownFreshScope(t *testing.T, failedStart bool) {
 	t.Helper()
 	fixture, client, owner, from := runtimeRestartNativeFixture(t)
-	client.options.ControlOwnerExecutable = os.Args[0]
+	controlOwner := ownerpath.Executable(t)
+	client.options.ControlOwnerExecutable = controlOwner
 	missing, priorEntries := runtimeShutdownFaultOwner(t, fixture.stateRoot, failedStart)
 	authorize := client.options.PrivateRuntimeRestartAuthorizer
 	firstAdmission := true
@@ -65,7 +67,7 @@ func testRuntimeRestartShutdownFreshScope(t *testing.T, failedStart bool) {
 	var initialErr, repeatedErr error
 	err := WithExistingBootstrapLockContext(restartfixture.Context(t), fixture.stateRoot, func(ctx context.Context) error {
 		initial, initialErr = client.QuiesceForRuntimeRestart(ctx, fixture.stateRoot, from)
-		client.options.ControlOwnerExecutable = os.Args[0] // Restore before any assertion or fixture cleanup.
+		client.options.ControlOwnerExecutable = controlOwner // Restore before any assertion or fixture cleanup.
 		repeated, repeatedErr = client.QuiesceForRuntimeRestart(ctx, fixture.stateRoot, from)
 		return nil // Both expected failure observations are asserted below.
 	})

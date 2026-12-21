@@ -7,7 +7,7 @@ from scripts.acceptance.evidence.records import _read_control_record
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.private_cli.capacity.policy import _validate_capacity_launch
 from scripts.acceptance.private_cli.capacity.policy import _validate_capacity_registration
-from scripts.acceptance.private_cli.lease_policy import lease_fifo_path
+from scripts.acceptance.private_cli.leases.path import lease_fifo_path
 from scripts.acceptance.lifetime.identity import MAX_LIFETIME_LAUNCH_BYTES
 from scripts.acceptance.lifetime.identity import MAX_LIFETIME_LAUNCHES
 from scripts.acceptance.lifetime.identity import _lifetime_launch_sequences

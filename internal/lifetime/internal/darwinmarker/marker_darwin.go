@@ -10,9 +10,9 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/incarnation"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/procargs"
-	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/scopepoll"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeenv"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 	"golang.org/x/sys/unix"
 )
 

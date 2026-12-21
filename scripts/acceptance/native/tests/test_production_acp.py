@@ -8,9 +8,13 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-from scripts.acceptance.testing.tests.test_foundation_owners import failing_lstat
+from scripts.acceptance.testing.statfault import failing_lstat
 from scripts.acceptance.native.tests.support import fixture_record
 from scripts.acceptance.native import workflow as gate
+from scripts.acceptance.evidence.validation import AcceptanceFailure
+from scripts.acceptance.evidence.files import digest
+from scripts.acceptance.evidence.files import read_json
+from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.native import operations as operations_impl
 from scripts.acceptance.native.production_acp import ProductionAcpEvidence
 from scripts.acceptance.native.production_acp import production_acp_marker
@@ -35,27 +39,27 @@ class AcpTask:
         self.record: dict[str, object] = {"root_id": ROOT, "task_id": task_id, "provider": "opencode:run",
                        "requested_config": {"permission": "workspace-write"},
                        "prior_session": prior}
-        gate.write_json(self.directory / "task.json", self.record)
-        self.spec_digest = gate.digest(self.directory / "task.json")
+        write_json(self.directory / "task.json", self.record)
+        self.spec_digest = digest(self.directory / "task.json")
         self.meta: dict[str, object] = {"root_id": ROOT, "task_id": task_id, "spec_sha256": self.spec_digest,
                      "requested_config": {"permission": "workspace-write"},
                      "effective_config": {"policy": {"profile_revision": "opencode-acp-v1"}},
                      "predicate": dict(predicate)}
         self.write_meta()
-        gate.write_json(self.directory / "provider.exit", {
+        write_json(self.directory / "provider.exit", {
             "task_id": task_id, "predicate": dict(predicate), "exit_code": 0, "error": "",
             "raw_manifest": [{"path": "raw/stderr"}, {"path": "raw/stdout"}],
             "manifest_sha256": "a" * 64,
         })
-        gate.write_json(self.directory / "outcome.json", {
+        write_json(self.directory / "outcome.json", {
             "task_id": task_id, "verdict": "committed", "predicate": dict(predicate),
             "evidence_sha256": "a" * 64,
         })
 
     def write_meta(self) -> None:
-        gate.write_json(self.directory / "meta.json", self.meta, replace=True)
-        self.meta_digest = gate.digest(self.directory / "meta.json")
-        gate.write_json(self.directory / "provider.ref.json", {
+        write_json(self.directory / "meta.json", self.meta, replace=True)
+        self.meta_digest = digest(self.directory / "meta.json")
+        write_json(self.directory / "provider.ref.json", {
             "root_id": ROOT, "task_id": self.task_id, "provider": "opencode:run",
             "spec_sha256": self.spec_digest, "meta_sha256": self.meta_digest,
             "conversation_id": "ses-acp-1",
@@ -83,8 +87,8 @@ class ProductionAcpMarkerTests(unittest.TestCase):
             "meta_sha256": self.fresh.meta_digest, "noninteractive": True,
             "interaction_journal": "absent", "publication": "committed",
             "manifest_sha256": "a" * 64,
-            "seal_sha256": gate.digest(self.fresh.directory / "provider.exit"),
-            "outcome_sha256": gate.digest(self.fresh.directory / "outcome.json"),
+            "seal_sha256": digest(self.fresh.directory / "provider.exit"),
+            "outcome_sha256": digest(self.fresh.directory / "outcome.json"),
         })
 
     def test_resume_binds_the_exact_predecessor_session(self):
@@ -95,7 +99,7 @@ class ProductionAcpMarkerTests(unittest.TestCase):
                            ("predecessor_task_id", "not-a-task"), ("provider", "codex:exec")):
             with self.subTest(key=key):
                 task = AcpTask(self.base / key, RESUME, prior={**prior, key: value})
-                with self.assertRaisesRegex(gate.AcceptanceFailure, "exact predecessor ACP session"):
+                with self.assertRaisesRegex(AcceptanceFailure, "exact predecessor ACP session"):
                     task.marker()
 
     def test_legacy_run_or_wrong_predicate_is_never_production_acp(self):
@@ -111,7 +115,7 @@ class ProductionAcpMarkerTests(unittest.TestCase):
                 task = AcpTask(self.base / label.replace(" ", "-"), FRESH)
                 task.meta = {**task.meta, **change}
                 task.write_meta()
-                with self.assertRaisesRegex(gate.AcceptanceFailure, message):
+                with self.assertRaisesRegex(AcceptanceFailure, message):
                     task.marker()
 
     def test_coherent_historical_acp_task_is_not_current_production_acp(self):
@@ -121,7 +125,7 @@ class ProductionAcpMarkerTests(unittest.TestCase):
         for label, task, publishes in (("committed", committed, True),
                                        ("unpublished", unpublished, False)):
             with self.subTest(source=label):
-                with self.assertRaisesRegex(gate.AcceptanceFailure,
+                with self.assertRaisesRegex(AcceptanceFailure,
                                             "does not bind the production ACP predicate"):
                     task.marker(committed=publishes)
         control = AcpTask(self.base / "current", FRESH)
@@ -133,28 +137,28 @@ class ProductionAcpMarkerTests(unittest.TestCase):
                 task = AcpTask(self.base / target, FRESH)
                 requested = getattr(task, target)["requested_config"]
                 requested["interactive"] = True
-                with self.assertRaisesRegex(gate.AcceptanceFailure, "requested interactive"):
+                with self.assertRaisesRegex(AcceptanceFailure, "requested interactive"):
                     task.marker()
         for entry in ("interaction", ".interaction.lock", "raw/interaction"):
             with self.subTest(entry=entry):
                 task = AcpTask(self.base / entry.replace("/", "-"), FRESH)
                 (task.directory / entry).mkdir()
-                with self.assertRaisesRegex(gate.AcceptanceFailure, "user interaction journal"):
+                with self.assertRaisesRegex(AcceptanceFailure, "user interaction journal"):
                     task.marker()
 
     def test_an_uninspectable_journal_entry_keeps_its_label_and_cause(self):
         denied = PermissionError(13, "injected permission denied")
         with failing_lstat(self.fresh.directory / "interaction", denied), \
-                self.assertRaisesRegex(gate.AcceptanceFailure,
+                self.assertRaisesRegex(AcceptanceFailure,
                                        f"task {FRESH} interaction entry interaction cannot be inspected") as raised:
             self.fresh.marker()
         self.assertIs(raised.exception.__cause__, denied)
 
     def test_session_and_core_seal_tampering_is_refused(self):
-        reference = gate.read_json(self.fresh.directory / "provider.ref.json")
-        gate.write_json(self.fresh.directory / "provider.ref.json",
+        reference = read_json(self.fresh.directory / "provider.ref.json")
+        write_json(self.fresh.directory / "provider.ref.json",
                         {**reference, "meta_sha256": "0" * 64}, replace=True)
-        with self.assertRaisesRegex(gate.AcceptanceFailure, "exact ACP session binding"):
+        with self.assertRaisesRegex(AcceptanceFailure, "exact ACP session binding"):
             self.fresh.marker()
         for index, (name, change) in enumerate((
                 ("provider.exit", {"predicate": {**PREDICATE, "version": "native-v1"}}),
@@ -163,9 +167,9 @@ class ProductionAcpMarkerTests(unittest.TestCase):
                 ("outcome.json", {"evidence_sha256": "b" * 64}))):
             with self.subTest(name=name, change=change):
                 task = AcpTask(self.base / f"seal-{index}", FRESH)
-                record = gate.read_json(task.directory / name)
-                gate.write_json(task.directory / name, {**record, **change}, replace=True)
-                with self.assertRaisesRegex(gate.AcceptanceFailure, "committed production ACP core seal"):
+                record = read_json(task.directory / name)
+                write_json(task.directory / name, {**record, **change}, replace=True)
+                with self.assertRaisesRegex(AcceptanceFailure, "committed production ACP core seal"):
                     task.marker()
 
     def test_uncommitted_timeout_source_records_only_that_it_published_nothing(self):
@@ -175,7 +179,7 @@ class ProductionAcpMarkerTests(unittest.TestCase):
             (marker["publication"], marker["manifest_sha256"], marker["seal_sha256"],
              marker["outcome_sha256"]), ("unpublished", None, None, None))
         published = AcpTask(self.base / "published", FRESH)
-        with self.assertRaisesRegex(gate.AcceptanceFailure, "published an outcome"):
+        with self.assertRaisesRegex(AcceptanceFailure, "published an outcome"):
             published.marker(committed=False)
 
 
@@ -206,11 +210,11 @@ class ProductionAcpOwnerTests(unittest.TestCase):
         marker: dict[str, object] = {"task_id": FRESH, "publication": "committed"}
         owner.record(FRESH, marker)
         owner.record(FRESH, dict(marker))
-        with self.assertRaisesRegex(gate.AcceptanceFailure, "changed its production ACP marker"):
+        with self.assertRaisesRegex(AcceptanceFailure, "changed its production ACP marker"):
             owner.record(FRESH, {**marker, "publication": "unpublished"})
-        with self.assertRaisesRegex(gate.AcceptanceFailure, "marker identity"):
+        with self.assertRaisesRegex(AcceptanceFailure, "marker identity"):
             owner.record(RESUME, marker)
-        with self.assertRaisesRegex(gate.AcceptanceFailure, "coverage is incomplete"):
+        with self.assertRaisesRegex(AcceptanceFailure, "coverage is incomplete"):
             owner.receipt({"fresh": FRESH, "resume": RESUME})
         receipt = owner.receipt({"fresh": FRESH})
         self.assertEqual((receipt["kind"], receipt["profile_revision"], receipt["tasks"]),
@@ -221,7 +225,7 @@ class ProductionAcpOwnerTests(unittest.TestCase):
         operation.provider = "codex:exec"
         self.assertEqual(operations_impl.production_acp_receipt(operation, {"fresh": FRESH}), {})
         operation.provider = "opencode:run"
-        with self.assertRaisesRegex(gate.AcceptanceFailure, "coverage is incomplete"):
+        with self.assertRaisesRegex(AcceptanceFailure, "coverage is incomplete"):
             operation.production_acp_receipt({"fresh": FRESH})
         operation._production_acp.record(FRESH, {"task_id": FRESH})
         self.assertEqual(fixture_record(operation.production_acp_receipt({"fresh": FRESH})["production_acp"])["tasks"],
@@ -252,13 +256,13 @@ class ProductionAcpBindingWiringTests(unittest.TestCase):
             codex = self.operation("codex:exec", task)
             codex.task_binding(FRESH)
             self.assertEqual(codex.production_acp_receipt({"fresh": FRESH}), {})
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "coverage is incomplete"):
+            with self.assertRaisesRegex(AcceptanceFailure, "coverage is incomplete"):
                 codex._production_acp.receipt({"fresh": FRESH})
 
             fixture_record(fixture_record(task.meta["effective_config"])["policy"])["profile_revision"] = "opencode-native-v2"
             task.write_meta()
             legacy = self.operation("opencode:run", task)
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "production OpenCode ACP profile"):
+            with self.assertRaisesRegex(AcceptanceFailure, "production OpenCode ACP profile"):
                 legacy.task_binding(FRESH)
 
     def test_timeout_source_binding_records_an_unpublished_marker(self):

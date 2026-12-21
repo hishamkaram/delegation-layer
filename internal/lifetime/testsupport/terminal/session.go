@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
 	lifetimebackend "github.com/hishamkaram/delegation-layer/internal/lifetime/backend"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/fixturerecord"
 	launchidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/launch"
 	lifetimeplan "github.com/hishamkaram/delegation-layer/internal/lifetime/plan"
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
@@ -249,13 +250,5 @@ func writeTerminalUIReceipt(path string, value terminalUIReceipt) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.OpenFile(path+".tmp", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, writeErr := file.Write(data)
-	if err = errors.Join(writeErr, file.Close()); err != nil {
-		return err
-	}
-	return os.Rename(path+".tmp", path)
+	return fixturerecord.Replace(path, data)
 }

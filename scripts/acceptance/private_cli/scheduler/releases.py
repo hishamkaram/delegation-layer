@@ -9,9 +9,9 @@ import platform
 import tarfile
 import tempfile
 
-from scripts import github_release_asset
+from scripts.release_verification import assetcli as github_release_asset
 from scripts.acceptance.evidence.validation import require
-from scripts.fetch_pueue_assets import copy_bounded
+from scripts.pueue_assets.bounded import copy_bounded
 
 
 MAX_ARCHIVE = 128 << 20

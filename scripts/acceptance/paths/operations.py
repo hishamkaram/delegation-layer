@@ -21,16 +21,6 @@ def path_is_within(path: Path, parent: Path) -> bool:
     return child == ancestor or ancestor in child.parents
 
 
-def ensure_private_directory(path: Path, label: str, create: bool = False) -> Path:
-    reject_tmp(path, label)
-    if create:
-        path.mkdir(mode=0o700, parents=True, exist_ok=False)
-    require(path.is_dir() and not path.is_symlink(), f"{label} is not a private directory: {path}")
-    os.chmod(path, 0o700)
-    require(path.stat().st_mode & 0o077 == 0, f"{label} is group/world accessible: {path}")
-    return path.resolve()
-
-
 def write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with path.open("xb") as stream:

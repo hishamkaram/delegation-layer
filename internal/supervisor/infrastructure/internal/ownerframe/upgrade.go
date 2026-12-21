@@ -2,6 +2,7 @@ package ownerframe
 
 import (
 	"errors"
+
 	infradisposition "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/disposition"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/ownerwire"
 	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"

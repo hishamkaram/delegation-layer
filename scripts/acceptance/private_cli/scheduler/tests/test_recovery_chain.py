@@ -15,10 +15,10 @@ from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.evidence.files import digest
 from scripts.acceptance.lifetime.closure import validate_managed_lifetime_closure
 from scripts.acceptance.inspections.tests.fixtures import InspectionFixture, ROOT, TASK
-from scripts.acceptance.processes.contracts import BoundedCommandResult
+from scripts.acceptance.processes.control.contracts import BoundedCommandResult
 from scripts.acceptance.private_cli.fingerprints import REPOSITORY
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
-from scripts.acceptance.private_cli.fixture_records import FixtureInstallation
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.records import FixtureInstallation
 from scripts.acceptance.private_cli.pair_evidence import assert_state_supervisor_pair
 from scripts.acceptance.private_cli.scheduler.cases import SchedulerCase
 from scripts.acceptance.private_cli.scheduler.occurrences import json_object

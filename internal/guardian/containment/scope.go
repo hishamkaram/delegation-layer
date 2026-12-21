@@ -75,7 +75,8 @@ func ReleaseScopeUncanceled(parent context.Context, scope lifetimeReleaseScope) 
 
 func ObserveLaunch(ctx context.Context, scope interface {
 	ObserveStarted(int) (launchidentity.LaunchRef, error)
-}, pid int) (launchidentity.LaunchRef, error) {
+}, pid int,
+) (launchidentity.LaunchRef, error) {
 	if ctx == nil {
 		return launchidentity.LaunchRef{}, scopeerr.ErrNilContext
 	}

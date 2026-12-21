@@ -8,11 +8,13 @@ import subprocess
 import threading
 import time
 
-import scripts.acceptance.private_cli.leases as private_cli_leases
+from scripts.acceptance.private_cli.leases import disposal as private_cli_leases
+from scripts.acceptance.private_cli.leases import fifo as fixture_fifo
+from scripts.acceptance.private_cli.leases import gate as fixture_gate
 import scripts.acceptance.private_cli.supervisor as private_cli_supervisor
-from scripts.acceptance.private_cli.fixture_lifetime import SupervisorCleanup
+from scripts.acceptance.private_cli.fixture.lifetime import SupervisorCleanup
 import scripts.acceptance.private_cli.root_cleanup as private_cli_root_cleanup
-from scripts.acceptance.processes.contracts import command_closure_unproven
+from scripts.acceptance.processes.control.contracts import command_closure_unproven
 from scripts.acceptance.directories.operations import DirectoryOwner
 from scripts.acceptance.directories.operations import OwnedDirectory
 from scripts.acceptance.directories.operations import release_owned_directories
@@ -158,8 +160,8 @@ class WorkspaceContext:
     workspace_ids: list[str] = field(default_factory=list)
     container_parent_token: OwnedDirectory | None = None
     container_token: OwnedDirectory | None = None
-    gates: list[private_cli_leases.LockedReleaseGate] = field(default_factory=list)
-    cohorts: list[private_cli_leases.LiveFIFOLeaseCohort] = field(default_factory=list)
+    gates: list[fixture_gate.LockedReleaseGate] = field(default_factory=list)
+    cohorts: list[fixture_fifo.LiveFIFOLeaseCohort] = field(default_factory=list)
     native_proofs: list[dict[str, object]] = field(default_factory=list)
     command_count: int = 0
     command_lock: threading.Lock = field(default_factory=threading.Lock)

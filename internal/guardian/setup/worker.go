@@ -30,25 +30,50 @@ func withWorkerProcessDefaults(options Options) Options {
 			return cmd.Wait()
 		}
 	}
-	if options.AbortWorker == nil {
-		worker := options.Worker
-		options.AbortWorker = func(ctx context.Context, ref processidentity.ProcessRef) error {
-			if worker == nil {
-				return ErrInvalid
-			}
-			return lifetime.AbortOwnedChild(ctx, worker.Process, ref)
-		}
-	}
 	if options.AwaitWorkerAbsent == nil {
 		options.AwaitWorkerAbsent = processwatch.WaitProcessAbsent
 	}
-	if options.KillUnwaitedWorker == nil {
-		options.KillUnwaitedWorker = func(cmd *exec.Cmd) error {
-			if cmd == nil || cmd.Process == nil {
-				return ErrInvalid
-			}
-			return lifetime.KillUnwaitedChild(cmd.Process.Pid)
-		}
+	if options.AbortWorker == nil || options.KillUnwaitedWorker == nil {
+		bindWorker(&options)
 	}
 	return options
+}
+
+// Capture the actual start and wait callbacks together. A custom Wait can
+// reap the child just as cmd.Wait can, so it must share the abort interlock.
+func bindWorker(options *Options) {
+	worker, start, wait := options.Worker, options.StartWorker, options.WaitWorker
+	var child lifetime.OwnedChild
+	options.StartWorker = func(cmd *exec.Cmd) error {
+		if cmd != worker || child != nil {
+			return ErrInvalid
+		}
+		owned, err := lifetime.StartOwnedChild(cmd, start, wait)
+		if err == nil {
+			child = owned
+		}
+		return err
+	}
+	options.WaitWorker = func(cmd *exec.Cmd) error {
+		if cmd != worker || child == nil {
+			return ErrInvalid
+		}
+		return child.Wait()
+	}
+	if options.AbortWorker == nil {
+		options.AbortWorker = func(ctx context.Context, ref processidentity.ProcessRef) error {
+			if child == nil {
+				return ErrInvalid
+			}
+			return child.Abort(ctx, ref)
+		}
+	}
+	if options.KillUnwaitedWorker == nil {
+		options.KillUnwaitedWorker = func(cmd *exec.Cmd) error {
+			if cmd != worker || child == nil {
+				return ErrInvalid
+			}
+			return child.KillUnwaited()
+		}
+	}
 }

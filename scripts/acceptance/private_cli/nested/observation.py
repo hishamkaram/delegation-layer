@@ -21,9 +21,9 @@ from scripts.acceptance.private_cli.capacity.records import capacity_lease_speci
 from scripts.acceptance.evidence.timestamps import _canonical_timestamp
 from scripts.acceptance.lifetime.evidence import _read_lifetime_launches
 from scripts.acceptance.private_cli.capacity.ownership import lease_candidate_specifications
-from scripts.acceptance.private_cli.fixture_lifetime import ClosedRoot
-from scripts.acceptance.private_cli.leases import LiveFIFOLeaseCohort
-from scripts.acceptance.private_cli.leases import ordinary_lifetime_owner_live
+from scripts.acceptance.private_cli.fixture.lifetime import ClosedRoot
+from scripts.acceptance.private_cli.leases.fifo import LiveFIFOLeaseCohort
+from scripts.acceptance.private_cli.leases.lifetime import ordinary_lifetime_owner_live
 from scripts.acceptance.private_cli.nested.fixture import native_observation
 from scripts.acceptance.private_cli.nested.fixture import fixture_environment
 from scripts.acceptance.private_cli.capture import run_captured_text_command

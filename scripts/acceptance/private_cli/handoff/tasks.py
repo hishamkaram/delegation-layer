@@ -2,7 +2,7 @@
 
 from scripts.acceptance.private_cli.configuration import EXTERNAL_INSPECTION_HANDOFF_TASK_BUDGET
 from scripts.acceptance.private_cli.configuration import EXTERNAL_OBSERVATION_PHASE
-from scripts.acceptance.private_cli.leases import LiveFIFOLeaseCohort
+from scripts.acceptance.private_cli.leases.fifo import LiveFIFOLeaseCohort
 from scripts.acceptance.private_cli.capacity.records import capacity_lease_specifications
 import hashlib
 import json
@@ -11,7 +11,7 @@ from scripts.acceptance.directories.policy import require
 from scripts.acceptance.private_cli.commands import run_json
 import time
 from scripts.acceptance.private_cli.supervisor import wait_for_pueue_state
-from scripts.acceptance.private_cli.wrappers import wrapper_call_records
+from scripts.acceptance.private_cli.wrappers.calls import wrapper_call_records
 
 
 class HandoffTaskCommands:

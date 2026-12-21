@@ -222,7 +222,7 @@ def _finalize_owned_entries(
                 record_retained(retained_entry)
                 try:
                     retained_entry.consume()
-                except RuntimeError as consume_error:
+                except (OSError, RuntimeError) as consume_error:
                     failures.append(_cleanup_failure(retained_entry, "consume", consume_error))
             break
         if any(_is_ancestor_entry(entry, failed) for failed in failed_entries):

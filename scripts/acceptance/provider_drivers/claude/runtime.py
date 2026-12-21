@@ -8,7 +8,6 @@ from pathlib import Path
 import pwd
 import secrets
 import shutil
-import sys
 import tempfile
 import uuid
 from scripts.acceptance.evidence.validation import AcceptanceFailure
@@ -17,6 +16,8 @@ from scripts.acceptance.evidence.validation import require
 from scripts.acceptance.tasks.runtime_metadata import runtime_capability_sha
 from scripts.acceptance.supervisor.configuration import supervisor_binding
 from scripts.acceptance.directories.operations import DirectoryOwner
+from scripts.acceptance.directories.privacy import restrict_owned
+from scripts.acceptance.directories.supervisor import PUEUE_PARENT, prepare_parent
 from scripts.acceptance.evidence.digests import sha
 from scripts.acceptance.provider_drivers.claude.constants import CLAUDE_XDG_DIRECTORY
 from scripts.acceptance.provider_drivers.claude.constants import NATIVE_DISCOVERY_ENVIRONMENT_KEYS
@@ -39,32 +40,6 @@ class BlockedFailure(AcceptanceFailure):
     """A required native prerequisite is unavailable on this host."""
 
 
-def pueue_parent_for_platform(platform: str, home: Path) -> Path:
-    """Keep the live supervisor/workspace parent outside provider temp roots."""
-    return Path("/Users/Shared") if platform == "darwin" else Path(home) / ".dl-acceptance"
-
-
-PUEUE_PARENT = pueue_parent_for_platform(sys.platform, Path.home())
-
-
-def ensure_acceptance_temp_parent(parent: Path, platform: str) -> Path:
-    """Create and validate the dedicated parent used for private temp roots."""
-    try:
-        if parent.exists() and parent.is_symlink():
-            raise AcceptanceFailure("acceptance temporary parent must not be a symlink: " + str(parent))
-        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if platform != "darwin":
-            os.chmod(parent, 0o700)
-    except OSError as error:
-        raise BlockedFailure(f"cannot create acceptance temporary parent: {parent}") from error
-    require(parent.is_dir() and not parent.is_symlink(),
-            f"acceptance temporary parent is not a directory: {parent}")
-    if platform != "darwin":
-        require(parent.stat().st_mode & 0o077 == 0,
-                f"acceptance temporary parent is group/world accessible: {parent}")
-    return parent.resolve()
-
-
 def private_mkdtemp_under_parent(prefix: str, label: str, owner: DirectoryOwner,
                                  parent: Path):
     """Allocate one private, owner-tracked directory below a validated parent."""
@@ -73,17 +48,16 @@ def private_mkdtemp_under_parent(prefix: str, label: str, owner: DirectoryOwner,
     except OSError as error:
         raise BlockedFailure(f"cannot create {label}") from error
     token = owner.adopt_created(label, path, parent)
-    os.chmod(token.directory, 0o700)
-    require(token.directory.is_dir() and not token.directory.is_symlink(),
-            f"{label} is not a private directory: {token.directory}")
-    require(token.directory.stat().st_mode & 0o077 == 0,
-            f"{label} is group/world accessible: {token.directory}")
+    restrict_owned(token)
     return token
 
 
 def acceptance_temp_parent() -> Path:
     """Create the platform-specific mkdtemp parent before allocating children."""
-    return ensure_acceptance_temp_parent(PUEUE_PARENT, sys.platform)
+    try:
+        return prepare_parent(PUEUE_PARENT)
+    except OSError as error:
+        raise BlockedFailure(f"cannot create acceptance temporary parent: {PUEUE_PARENT}") from error
 
 
 def private_mkdtemp(prefix: str, label: str, owner: DirectoryOwner):

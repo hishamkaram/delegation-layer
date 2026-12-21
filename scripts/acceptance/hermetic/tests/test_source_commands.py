@@ -10,18 +10,18 @@ from unittest.mock import Mock, patch
 
 import scripts.acceptance.contributor.cli as contributor
 import scripts.acceptance.supervisor.cli as native
-from scripts.acceptance.hermetic.tests.test_installation import forbid_program_content
-from scripts.acceptance.hermetic.tests.test_installation import source_tree
-from scripts.acceptance.hermetic.tests.test_installation import write_program
+from scripts.acceptance.hermetic.tests.programs import forbid_program_content
+from scripts.acceptance.hermetic.tests.programs import source_tree
+from scripts.acceptance.hermetic.tests.programs import write_program
 from scripts.acceptance.testing.resources import DirectoryPinOwner
 from scripts.acceptance.directories.operations import DirectoryOwner
 from scripts.acceptance.directories.operations import rollback_owned_directories
 from scripts.acceptance.hermetic import case as case_module
 from scripts.acceptance.hermetic import installation as installation
 from scripts.acceptance.hermetic.cli import main as hermetic_main
-from scripts.acceptance.processes.contracts import BoundedCommandError
-from scripts.acceptance.processes.contracts import BoundedCommandResult
-from scripts.acceptance.processes.contracts import CommandFailure
+from scripts.acceptance.processes.control.contracts import BoundedCommandError
+from scripts.acceptance.processes.control.contracts import BoundedCommandResult
+from scripts.acceptance.processes.control.contracts import CommandFailure
 from scripts.acceptance.evidence import source as source_commands
 
 
@@ -248,6 +248,7 @@ class SourceCommandTests(unittest.TestCase):
                             cleanup.adopt_created("retained fixture", owner.base, owner.base.parent)
                             self.assertTrue(cleanup.rollback())
                             self.assertFalse(owner.base.exists())
+                        self.assertEqual(owner.base.parent, Path.home().resolve(strict=True))
 
     def test_retired_tools_flag_is_refused_before_any_driver_is_created(self):
         for main in (contributor.main, native.main, hermetic_main):

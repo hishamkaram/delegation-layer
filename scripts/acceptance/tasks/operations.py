@@ -21,6 +21,8 @@ from scripts.acceptance.evidence.validation import _task_identity
 from scripts.acceptance.evidence.validation import require
 from scripts.acceptance.inspections.binding import _validate_inspection_binding
 from scripts.acceptance.inspections.data import InspectionEvidence
+from scripts.acceptance.inspections.history import select_history
+from scripts.acceptance.inspections.inventory import journal_paths
 from scripts.acceptance.inspections.journal import validate_inspection_evidence
 from scripts.acceptance.lifetime.closure import _ordinary_lifetime_control_started
 from scripts.acceptance.processes.observation import failure_cleanup_deadline
@@ -45,11 +47,9 @@ from scripts.acceptance.tasks.contracts import TaskProcesses
 from scripts.acceptance.tasks.publication import snapshot
 from scripts.acceptance.tasks.publication import verify_collected_outcome
 from scripts.acceptance.tasks import request_intent as intents
-from scripts.acceptance.tasks.refusal_policy import empty_private_queue
+from scripts.acceptance.supervisor.implicit import empty_private_queue
 from scripts.acceptance.tasks.refusal_policy import is_static_refusal_observation
 from scripts.acceptance.tasks.refusal_policy import is_resource_refusal_observation
-from scripts.acceptance.workspaces.admission_evidence import _inspection_request_identity
-from scripts.acceptance.workspaces.admission_evidence import _validate_historical_workspace_attempt
 from pathlib import Path
 from typing import Callable, Mapping
 
@@ -439,30 +439,7 @@ class NativeTaskOps:
         return value
 
     def _inspection_journal_paths(self) -> dict[str, list[Path]]:
-        parent = self.state / "inspections"
-        try:
-            parent.lstat()
-        except FileNotFoundError:
-            return {}
-        except OSError as error:
-            raise AcceptanceFailure(f"cannot inspect inspection journal parent: {error}") from error
-        require(parent.is_dir() and not parent.is_symlink(),
-                "inspection journal parent is not a regular directory")
-        root = self._known_root_id()
-        paths: dict[str, list[Path]] = {}
-        for path in parent.iterdir():
-            require(_task_identity(path.name), "inspection journal has an invalid task identity")
-            require(path.is_dir() and not path.is_symlink(),
-                    "inspection journal task entry is not a regular directory")
-            request = _read_control_record(
-                path / "request.json", f"inspection request for {path.name}")
-            identity = _inspection_request_identity(
-                self.state, root, request, path.name,
-                f"inspection request for {path.name}")
-            task = identity["task_id"]
-            require(task in self.dispatch_attempts,
-                    "inspection journal exists for an unattempted task")
-            paths.setdefault(task, []).append(path)
+        paths = journal_paths(self.state, self._known_root_id, self.dispatch_attempts)
         self.inspection_attempts.update(paths)
         return paths
 
@@ -477,12 +454,6 @@ class NativeTaskOps:
         so it may disable only that equality check while retaining every
         structural, timing, executable, supervisor, and result predicate.
         """
-        return self._validate_inspection_journal(
-            task, directory, allow_failure, expected_binding_required)
-
-    def _validate_inspection_journal(self, task: str, directory: Path,
-                                     allow_failure: bool,
-                                     expected_binding_required: bool = True) -> InspectionEvidence:
         root = self._known_root_id()
         return validate_inspection_evidence(
             state=self.state, root=root, root_created_at=self.root_created_at,
@@ -496,59 +467,17 @@ class NativeTaskOps:
         """Validate every inspection journal and require exact expected coverage."""
         if expected_binding_required is None:
             expected_binding_required = self.expected_inspection_binding_required
-        return self._inspection_journals(allow_failure, expected_binding_required)
-
-    def _inspection_journals(self, allow_failure: bool,
-                             expected_binding_required: bool | None = None) -> dict[str, InspectionEvidence]:
-        if expected_binding_required is None:
-            expected_binding_required = self.expected_inspection_binding_required
         journals: dict[str, InspectionEvidence] = {}
         for task, directories in self._inspection_journal_paths().items():
             candidates = [
-                self._validate_inspection_journal(
+                self.validate_inspection_journal(
                     task, directory, allow_failure, expected_binding_required)
                 for directory in directories
             ]
-            exact = [candidate for candidate in candidates
-                     if candidate["ordinary_task_matches"] is True]
-            current = [candidate for candidate in candidates
-                       if candidate["historical_aborted"] is False]
-            require(len(exact) <= 1,
-                    f"multiple inspection journals bind ordinary task {task}")
-            require(len(current) <= 1,
-                    f"multiple current inspection journals exist for {task}")
-            if exact:
-                selected = exact[0]
-            elif current:
-                selected = current[0]
-            else:
-                require(candidates, f"inspection journal candidates are absent for {task}")
-                require(all(candidate["historical_aborted"] is True
-                            for candidate in candidates),
-                        f"inspection journal history is not positively aborted for {task}")
-                selected = max(
-                    candidates,
-                    key=lambda candidate: (
-                        candidate["attempt"]["sequence"]
-                        if candidate["attempt"] is not None else 0,
-                        candidate["operation_id"],
-                    ),
-                )
-            selected["historical_attempts"] = [
-                candidate for candidate in candidates if candidate is not selected
-            ]
-            for historical in selected["historical_attempts"]:
-                _validate_historical_workspace_attempt(
-                    self.state, historical["attempt"], selected["request"]["task"],
-                    selected["root_id"], f"inspection task history for {task}")
-            journals[task] = selected
+            journals[task] = select_history(self.state, task, candidates)
         require(self.inspection_attempts <= set(journals),
                 "an expected inspection journal is missing")
         return journals
-
-    @staticmethod
-    def _validate_group_snapshot(groups: object, expected: set[str]) -> None:
-        return validate_group_snapshot(groups, expected)
 
     def _validate_inspection_queue_row(self, row: dict[str, object], journal: Mapping[str, object],
                                        allow_failure: bool,
@@ -574,8 +503,8 @@ class NativeTaskOps:
             status=status, allow_failure=allow_failure, tasks_by_name=self.tasks, labels_by_name=self.labels,
             numbers_by_name=self.numbers,
             expected_results=self.expected_results, dispatch_attempts=self.dispatch_attempts,
-            expected_binding_required=self.expected_inspection_binding_required, inspection_journals=self._inspection_journals,
-            durable_admission=self._durable_ordinary_admission, validate_groups=self._validate_group_snapshot,
+            expected_binding_required=self.expected_inspection_binding_required, inspection_journals=self.validate_inspection_journals,
+            durable_admission=self._durable_ordinary_admission, validate_groups=validate_group_snapshot,
             validate_ordinary_row=self.validate_ordinary_queue_row, validate_inspection_row=self._validate_inspection_queue_row,
             absent_refusals=absent)
         if absent:
@@ -647,18 +576,12 @@ class NativeTaskOps:
             return True
         return False
 
-    @staticmethod
-    def _empty_private_queue(status: dict[str, object]) -> bool:
-        # Shared native-provider acceptance uses an explicit external
-        # supervisor config; it must not impose private-supervisor policy.
-        return empty_private_queue(status)
-
     def _unattempted_queue_finished(self, status: dict[str, object]) -> bool:
         """Allow setup cleanup only with no attempted or durable task work."""
         if (self.tasks or self.labels or self.numbers or self.dispatch_attempts or
                 self.dispatch_observations or self.inspection_attempts or self.inspection_bindings):
             return False
-        if not self._empty_private_queue(status) or not static_refusal_state_is_clean(self.state, initialized=False):
+        if not empty_private_queue(status) or not static_refusal_state_is_clean(self.state, initialized=False):
             return False
         try:
             if (self.state / "root.json").exists():
@@ -690,7 +613,7 @@ class NativeTaskOps:
             tasks.append(task)
         if len(set(tasks)) != len(tasks) or set(tasks) != self.dispatch_attempts:
             return False
-        if not self._empty_private_queue(status):
+        if not empty_private_queue(status):
             return False
         try:
             root = self._known_root_id()

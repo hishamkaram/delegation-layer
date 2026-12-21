@@ -20,6 +20,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/rootfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/socketfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/supervisorroot"
@@ -414,7 +415,7 @@ func TestPrivateSupervisorNativeEndpointObservations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner, err := NewClient(direct.Binding(), Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: testsupport.NativeObservationTimeout, ControlOwnerExecutable: os.Args[0]})
+	owner, err := NewClient(direct.Binding(), Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: testsupport.NativeObservationTimeout, ControlOwnerExecutable: ownerpath.Executable(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +511,7 @@ func (fixture nativePrivateSupervisorFixture) labelQueryClient(t *testing.T, pat
 		Observer:               recorder.observe,
 	}
 	if path == "owner" {
-		options.ControlOwnerExecutable = os.Args[0]
+		options.ControlOwnerExecutable = ownerpath.Executable(t)
 	}
 	client, err := NewClient(bound.Binding(), options)
 	if err != nil {

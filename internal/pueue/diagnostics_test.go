@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/transporttest"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
@@ -101,7 +102,7 @@ func TestStartedCommandsRetainTheirInvocationDiagnosticSink(t *testing.T) {
 			command.Dir = filepath.Dir(command.Path)
 			var pending *Pending
 			if independent {
-				pending = startControlOwnedCapturedWithConsume(t.Context(), os.Args[0], command, strings.Repeat("d", 32), nil, "", nil, report)
+				pending = startControlOwnedCapturedWithConsume(t.Context(), ownerpath.Executable(t), command, strings.Repeat("d", 32), nil, "", nil, report)
 			} else {
 				pending = transport.StartOwnedCaptured(command, "diagnostic-test", nil, "", report)
 			}

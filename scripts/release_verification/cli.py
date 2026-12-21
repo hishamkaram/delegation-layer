@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import argparse
-from scripts.release_verification.assets import GITHUB_AUTH_MODES
-from scripts.release_verification.published import run_published
-from scripts.release_verification.published_contract import CHANNELS
-from scripts.release_verification.verification import finalize_native
-from scripts.release_verification.verification import verify
+from scripts.release_verification.auth import GITHUB_AUTH_MODES
+from scripts.release_verification.published.arguments import run_published
+from scripts.release_verification.published.contract import CHANNELS
+from scripts.release_verification.native.gate import finalize_native
+from scripts.release_verification.archive.gate import verify
 
 
 def main(argv: list[str] | None = None) -> int:

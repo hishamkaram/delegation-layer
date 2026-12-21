@@ -12,7 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/runtimerestart"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorview"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/commandcapture"
-	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/nativecli/internal/ownerretry"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/ownerretry"
 	upgradeoutcome "github.com/hishamkaram/delegation-layer/internal/app/upgradecommand/outcome"
 	infrarestart "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/restart"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"

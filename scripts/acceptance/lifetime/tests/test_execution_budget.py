@@ -13,7 +13,9 @@ class LifetimeBudgetTests(unittest.TestCase):
                 finite = {"deadline": "2026-10-13T00:01:00Z"}
                 deadline = _lifetime_deadline(finite, owner, "fixture")
                 self.assertIsNotNone(deadline)
-                self.assertEqual(_lifetime_deadline({**finite, "unlimited": False}, owner, "fixture"), deadline)
+                # Go omits the zero marker for every owner store.
+                with self.assertRaises(AcceptanceFailure):
+                    _lifetime_deadline({**finite, "unlimited": False}, owner, "fixture")
                 with self.assertRaises(AcceptanceFailure):
                     _lifetime_deadline({"deadline": ""}, owner, "fixture")
 

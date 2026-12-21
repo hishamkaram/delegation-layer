@@ -21,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/recoverybinding"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/restartrecord"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/fixturefiles"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/restartstate"
@@ -35,7 +36,7 @@ import (
 func runtimeRestartJournalFixture(t *testing.T) (generationGuardFixture, restartstate.RuntimeRestartReference) {
 	t.Helper()
 	fixture := newGenerationGuardFixture(t)
-	fixture.client.options.ControlOwnerExecutable = os.Args[0]
+	fixture.client.options.ControlOwnerExecutable = ownerpath.Executable(t)
 	if err := publishPrivateSupervisorBindingIfAbsentContext(t.Context(), fixture.root, fixture.client.Binding(), allowPrivateGenerationForTest{}); err != nil {
 		t.Fatal(err)
 	}

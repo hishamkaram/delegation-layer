@@ -11,13 +11,13 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/queueobservation"
 	supervisorfixtureexecutable "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/executable"
-	supervisorfixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	taskqueueidentity "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/queueidentity"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
 
 // This finite supervisor fixture can only report version and an empty queue.
@@ -27,7 +27,7 @@ func Submitted(t *testing.T) (*taskdir.Store, *taskdir.TaskDir) {
 	t.Helper()
 	store, template, original := lifecyclefixture.NewAppTestTask(t, false)
 	t.Cleanup(func() { lifecyclefixture.CloseAppTestTask(t, store, template) })
-	base := supervisorfixturepaths.CanonicalTempDir(t)
+	base := socketfixture.TempRoot(t)
 	executable, configPath := filepath.Join(base, "pueue"), filepath.Join(base, "pueue.json")
 	supervisorfixtureexecutable.WriteExecutable(t, executable, `#!/bin/sh
 set -eu
@@ -72,7 +72,7 @@ esac
 
 func Private(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, supervisorref.SupervisorRef) {
 	t.Helper()
-	store, err := taskdir.InitStore(supervisorfixturepaths.CanonicalTempDir(t))
+	store, err := taskdir.InitStore(socketfixture.TempRoot(t))
 	if err != nil {
 		t.Fatal(err)
 	}

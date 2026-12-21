@@ -33,7 +33,7 @@ from scripts.acceptance.supervisor.queue_policy import done_result
 from scripts.acceptance.tasks.publication import verify_collected_outcome
 
 
-CONTINUATION_COMMANDS = ("dispatch", "continue")
+
 TMPDIR_MARKERS = MappingProxyType({"predecessor": "tp", "successor": "ts"})
 PI_SESSION_DIRECTORY_KEY = "PI_CODING_AGENT_SESSION_DIR"
 # Pi 1.4.0 main.ts: an unmatched --session logs this line to stderr and exits 1

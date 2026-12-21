@@ -12,6 +12,7 @@ from typing import TypedDict
 from unittest.mock import Mock, patch
 
 from scripts.acceptance.testing.record_fixtures import object_at
+from scripts.acceptance.testing.resources import DirectoryPinOwner
 from scripts.acceptance.evidence.digests import sha
 from scripts.acceptance.evidence.encoding import canonical_go_json
 from scripts.acceptance.evidence.files import write_json
@@ -311,8 +312,7 @@ class InstalledProviderSetupTests(unittest.TestCase):
             owner.provider_version = ""
             for path in (owner.pueue, owner.pueued):
                 path.write_bytes(b"owned supervisor")
-            ownership = Mock()
-            ownership.adopt_created.return_value.directory = base
+            ownership = DirectoryPinOwner(self)
             owner.processes = Mock()
             owner.processes.entries = []
             calls = []
@@ -322,12 +322,15 @@ class InstalledProviderSetupTests(unittest.TestCase):
             owner.processes.run = run
             owner.processes.start.side_effect = StopIteration("setup observed")
             with patch.object(agy_runner, "PUEUE_PARENT", root), \
-                    patch.object(agy_runner, "ensure_private_directory"), \
+                    patch.object(agy_runner, "prepare_parent", return_value=root), \
                     patch.object(agy_runner, "DirectoryOwner", return_value=ownership), \
                     patch.object(agy_runner.tempfile, "mkdtemp", return_value=str(base)):
                 with self.assertRaisesRegex(StopIteration, "setup observed"):
                     owner.setup()
             self.assertEqual(calls, ["pueue-version", "pueued-version", "isolation-probe"])
+            self.assertEqual(owner.pueue_base, base)
+            for token in owner.pueue_owned_directories:
+                token.assert_live()
             self.assertEqual(owner.pueue_version, "pueue fixture")
             self.assertEqual(owner.pueued_version, "pueue fixture")
 

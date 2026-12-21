@@ -15,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/commandclass"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/queuefixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/commandlog"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
@@ -334,7 +335,7 @@ func newControlOwnerStatusFake(t *testing.T) *fakeSupervisor {
 	if err := fake.client.verify(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	fake.client.options.ControlOwnerExecutable = os.Args[0]
+	fake.client.options.ControlOwnerExecutable = ownerpath.Executable(t)
 	return fake
 }
 

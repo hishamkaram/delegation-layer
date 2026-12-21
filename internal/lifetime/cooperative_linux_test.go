@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,145 +13,39 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/hostprocess"
-	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/procfs"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/procstat"
 	launchidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/launch"
-	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/pidfixture"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/orphan"
 	"golang.org/x/sys/unix"
 )
 
-const (
-	linuxOrphanHelperMode = "DELEGATE_LINUX_ORPHAN_HELPER"
-	linuxOrphanPIDFile    = "DELEGATE_LINUX_ORPHAN_PID_FILE"
-)
-
 func TestLinuxProcessScopeTerminatesReparentedMarkedSession(t *testing.T) {
-	if runLinuxOrphanHelperMode(t) {
+	if orphan.LinuxHelper(t) {
 		return
 	}
-	fixture := startLinuxOrphanFixture(t)
-	assertLinuxOrphanRetainedAndTerminated(t, fixture)
+	started := time.Now()
+	path := filepath.Join(t.TempDir(), "orphan.pid")
+	fixture := newAdoptionFixture(t)
+	t.Cleanup(func() { cleanupLinuxOrphanFixture(t, *fixture) })
+	fixture.requirePublication(t, orphan.LinuxSession(t, path), path)
+	assertLinuxOrphanRetainedAndTerminated(t, *fixture)
+	if time.Since(started) >= orphan.LinuxBackstop {
+		t.Fatal("cannot credit scope termination after the child backstop")
+	}
 }
 
 func TestLinuxProcessScopeReapsAdoptedZombie(t *testing.T) {
-	if runLinuxOrphanHelperMode(t) {
+	if orphan.LinuxHelper(t) {
 		return
 	}
-	pidFile := filepath.Join(t.TempDir(), "zombie.pid")
-	ref := testProcessGroupRef(t)
-	scope, err := Open(ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = scope.BindOwnerProcess(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if releaseErr := scope.Release(); releaseErr != nil {
-			t.Errorf("scope Release: %v", releaseErr)
-		}
-	})
-
-	cmd := exec.Command(os.Args[0], "-test.run=^TestLinuxProcessScopeReapsAdoptedZombie$")
-	cmd.Env = append(os.Environ(), linuxOrphanHelperMode+"=zombie-root", linuxOrphanPIDFile+"="+pidFile)
-	if err = scope.Configure(cmd); err != nil {
-		t.Fatal(err)
-	}
-	if err = cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	rootRef, err := scope.ObserveStarted(cmd.Process.Pid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	childPID := pidfixture.Wait(t, pidFile)
-	if err = cmd.Wait(); err != nil {
-		t.Fatal(err)
-	}
-	waitForLinuxWaitableZombie(t, childPID)
-	empty, err := scope.Empty([]launchidentity.LaunchRef{rootRef})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !empty {
-		t.Fatal("scope remained populated after reaping its adopted zombie")
-	}
-	present, _, _, err := procfs.Inspect(childPID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if present {
-		t.Fatalf("adopted zombie PID %d remained present", childPID)
-	}
-}
-
-type linuxOrphanFixture struct {
-	scope    *Scope
-	rootRef  launchidentity.LaunchRef
-	childRef launchidentity.LaunchRef
-	childPID int
-	rootCmd  *exec.Cmd
-}
-
-func startLinuxOrphanFixture(t *testing.T) linuxOrphanFixture {
-	t.Helper()
-	pidFile := filepath.Join(t.TempDir(), "orphan.pid")
-	ref := testProcessGroupRef(t)
-	scope, err := Open(ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = scope.BindOwnerProcess(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if releaseErr := scope.Release(); releaseErr != nil {
-			t.Errorf("scope Release: %v", releaseErr)
-		}
-	})
-	fixture := &linuxOrphanFixture{scope: scope}
-	t.Cleanup(func() { cleanupLinuxOrphanFixture(t, *fixture) })
-
-	cmd := exec.Command(os.Args[0], "-test.run=^TestLinuxProcessScopeTerminatesReparentedMarkedSession$")
-	cmd.Env = append(os.Environ(), linuxOrphanHelperMode+"=root", linuxOrphanPIDFile+"="+pidFile)
-	if err = scope.Configure(cmd); err != nil {
-		t.Fatal(err)
-	}
-	if err = cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	fixture.rootCmd = cmd
-	rootRef, err := scope.ObserveStarted(cmd.Process.Pid)
-	if err != nil {
-		if waitErr := cmd.Wait(); waitErr != nil {
-			t.Logf("failed root helper exited with: %v", waitErr)
-		}
-		t.Fatal(err)
-	}
-	fixture.rootRef = rootRef
-	childPID := pidfixture.Wait(t, pidFile)
-	childPresent, childToken, err := hostprocess.Started(childPID)
-	if err != nil || !childPresent {
-		t.Fatalf("observe orphan child PID %d: present=%t err=%v", childPID, childPresent, err)
-	}
-	childPGID, err := processGroupID(childPID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	childRef, err := launchidentity.NewLaunchRef(childPID, childToken, childPGID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture.childRef = childRef
-	fixture.childPID = childPID
-	return *fixture
+	path := filepath.Join(t.TempDir(), "zombie.pid")
+	fixture := newAdoptionFixture(t)
+	fixture.requirePublication(t, orphan.LinuxZombie(t, path), path)
+	fixture.assertReaped(t)
 }
 
 func assertLinuxOrphanRetainedAndTerminated(t *testing.T, fixture linuxOrphanFixture) {
 	t.Helper()
-	if waitErr := fixture.rootCmd.Wait(); waitErr != nil {
-		t.Fatalf("orphan root helper: %v", waitErr)
-	}
 	rootPresent, _, err := hostprocess.Live(fixture.rootRef.PID())
 	if err != nil {
 		t.Fatal(err)
@@ -173,12 +66,12 @@ func assertLinuxOrphanRetainedAndTerminated(t *testing.T, fixture linuxOrphanFix
 	if err = fixture.scope.Terminate(ctx, []launchidentity.LaunchRef{fixture.rootRef}); err != nil {
 		t.Fatal(err)
 	}
-	childAlive, _, err := hostprocess.Live(fixture.childPID)
+	childAlive, _, err := hostprocess.Live(fixture.childRef.PID())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if childAlive {
-		t.Fatalf("marked orphan child PID %d survived Linux scope termination", fixture.childPID)
+		t.Fatalf("marked orphan child PID %d survived Linux scope termination", fixture.childRef.PID())
 	}
 }
 
@@ -193,42 +86,13 @@ func cleanupLinuxOrphanFixture(t *testing.T, fixture linuxOrphanFixture) {
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	if len(refs) > 0 {
+	if fixture.started {
 		if err := fixture.scope.Terminate(cleanupCtx, refs); err != nil {
-			t.Logf("cleanup orphan scope: %v", err)
+			t.Errorf("cleanup orphan scope: %v", err)
 			for _, ref := range refs {
 				killVerifiedLinuxTestProcess(t, ref)
 			}
 		}
-	} else if fixture.rootCmd != nil && fixture.rootCmd.Process != nil && fixture.rootCmd.ProcessState == nil {
-		if err := fixture.scope.Terminate(cleanupCtx, nil); err != nil {
-			t.Logf("cleanup root helper scope: %v", err)
-		}
-	}
-	if fixture.rootCmd != nil && fixture.rootCmd.Process != nil && fixture.rootCmd.ProcessState == nil {
-		if err := fixture.rootCmd.Wait(); err != nil {
-			t.Logf("wait root helper during cleanup: %v", err)
-		}
-	}
-}
-
-func runLinuxOrphanHelperMode(t *testing.T) bool {
-	t.Helper()
-	switch os.Getenv(linuxOrphanHelperMode) {
-	case "root":
-		runLinuxOrphanRootHelper(t)
-		return true
-	case "child":
-		for {
-			time.Sleep(time.Hour)
-		}
-	case "zombie-root":
-		runLinuxZombieRootHelper(t)
-		return true
-	case "zombie-child":
-		return true
-	default:
-		return false
 	}
 }
 
@@ -250,24 +114,6 @@ func killVerifiedLinuxTestProcess(t *testing.T, ref launchidentity.LaunchRef) {
 	}()
 	if err = unix.PidfdSendSignal(handle.fd, unix.SIGKILL, nil, 0); err != nil && !errors.Is(err, unix.ESRCH) {
 		t.Errorf("kill verified cleanup PID %d: %v", ref.PID(), err)
-	}
-}
-
-func runLinuxZombieRootHelper(t *testing.T) {
-	pidFile := os.Getenv(linuxOrphanPIDFile)
-	if pidFile == "" {
-		t.Fatal("zombie PID file is empty")
-	}
-	child := exec.Command(os.Args[0], "-test.run=^TestLinuxProcessScopeReapsAdoptedZombie$")
-	child.Env = append(os.Environ(), linuxOrphanHelperMode+"=zombie-child")
-	if err := configureProcessGroupCommand(nil, child); err != nil {
-		t.Fatal(err)
-	}
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
-	}
-	if err := pidfixture.Publish(pidFile, child.Process.Pid); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -300,24 +146,6 @@ func TestLinuxPidfdVerificationRejectsProcessReusedAfterHandleOpen(t *testing.T)
 	}
 	if len(handles) != 0 || closed != 1 {
 		t.Fatalf("reused PID retained handles=%+v closed=%d", handles, closed)
-	}
-}
-
-func runLinuxOrphanRootHelper(t *testing.T) {
-	pidFile := os.Getenv(linuxOrphanPIDFile)
-	if pidFile == "" {
-		t.Fatal("orphan PID file is empty")
-	}
-	child := exec.Command(os.Args[0], "-test.run=^TestLinuxProcessScopeTerminatesReparentedMarkedSession$")
-	child.Env = append(os.Environ(), linuxOrphanHelperMode+"=child")
-	if err := configureProcessGroupCommand(nil, child); err != nil {
-		t.Fatal(err)
-	}
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
-	}
-	if err := pidfixture.Publish(pidFile, child.Process.Pid); err != nil {
-		t.Fatal(err)
 	}
 }
 

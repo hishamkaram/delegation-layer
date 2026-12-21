@@ -17,7 +17,7 @@ from unittest import mock
 import scripts.acceptance.native_evidence.aggregate as native_evidence_aggregate
 import scripts.acceptance.native_evidence.contract as native_evidence_contract
 import scripts.acceptance.native_evidence.directories as native_evidence_directories
-from scripts.acceptance.native_evidence.tests import test_evidence as evidence_tests
+from scripts.acceptance.native_evidence.tests.matrix import MatrixFixture
 from scripts.acceptance.native.tests.support import lifetime_closure_source
 from scripts.acceptance.native.tests.support import production_acp_source
 from scripts.acceptance.native.constants import PI_SESSION_MISS_GATE
@@ -526,8 +526,7 @@ class CanonicalCandidateTests(unittest.TestCase):
         self.fixture = SupplementalFixture(self.root)
 
     def test_blocked_or_failed_canonical_aggregate_is_not_a_candidate(self):
-        builder = object.__new__(evidence_tests.NativeAcceptanceEvidenceTests)
-        builder.root = self.root
+        builder = MatrixFixture(self.root)
         for label, options in (("blocked", {}), ("failed", {"status": "PASS", "failed_index": 2})):
             with self.subTest(label):
                 target = self.root / label

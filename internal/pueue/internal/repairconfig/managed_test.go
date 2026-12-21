@@ -9,6 +9,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/configfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/installedpath"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	protocolconfig "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/config"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
@@ -22,7 +23,7 @@ func TestRepairConfigPublishesBoundManagedImage(t *testing.T) {
 	if err := os.WriteFile(path, source, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	editor, err := installedpath.Canonical(os.Args[0])
+	editor, err := installedpath.Canonical(ownerpath.Executable(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +46,7 @@ func TestRepairConfigNeverUsesExternalShell(t *testing.T) {
 	if err := os.WriteFile(path, source, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	editor, err := installedpath.Canonical(os.Args[0])
+	editor, err := installedpath.Canonical(ownerpath.Executable(t))
 	if err != nil {
 		t.Fatal(err)
 	}

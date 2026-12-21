@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/admission/testsupport/runtimefixture"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/launch"
 	lifetimesession "github.com/hishamkaram/delegation-layer/internal/lifetime/session"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/stimulus"
 	pueueenv "github.com/hishamkaram/delegation-layer/internal/pueue/controlenv"
@@ -29,15 +30,12 @@ func Launch(t *testing.T) {
 	if root == "" {
 		t.Skip("subprocess helper")
 	}
-	executable, err := filepath.EvalSymlinks(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = queueprocess.LaunchQueueMaintenanceOwnerWithEnvironment(context.Background(), executable, root, pueueenv.Default()); err != nil {
+	executable := launch.Executable(t)
+	if err := queueprocess.LaunchQueueMaintenanceOwnerWithEnvironment(context.Background(), executable, root, pueueenv.Default()); err != nil {
 		t.Fatal(err)
 	}
 	if readyPath := os.Getenv(queueMaintenanceParentReady); readyPath != "" {
-		if err = os.WriteFile(readyPath, []byte("ready\n"), 0o600); err != nil {
+		if err := os.WriteFile(readyPath, []byte("ready\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		// A successful interruption terminates this helper before Await returns.
@@ -58,7 +56,7 @@ type Caller struct {
 
 func Start(t *testing.T, root string) *Caller {
 	t.Helper()
-	executable := Executable(t)
+	executable := launch.Executable(t)
 	caller := &Caller{readyPath: filepath.Join(root, ".supervisor", "maintenance-parent-ready")}
 	t.Cleanup(func() { caller.cleanup(t) })
 	caller.command = exec.Command(executable, "-test.run", "^TestQueueMaintenanceLaunchParent$", "-test.count=1")
@@ -133,18 +131,9 @@ func (caller *Caller) cleanup(t *testing.T) {
 	}
 }
 
-func Executable(t *testing.T) string {
-	t.Helper()
-	executable, err := filepath.EvalSymlinks(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	return executable
-}
-
 func Exit(t *testing.T, root string) {
 	t.Helper()
-	executable := Executable(t)
+	executable := launch.Executable(t)
 	parent := exec.Command(executable, "-test.run", "^TestQueueMaintenanceLaunchParent$", "-test.count=1")
 	parent.Env = append(os.Environ(), queueMaintenanceLaunchHelper+"="+root)
 	if output, runErr := parent.CombinedOutput(); runErr != nil {

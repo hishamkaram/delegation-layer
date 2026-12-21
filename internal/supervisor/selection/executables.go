@@ -2,6 +2,7 @@ package selection
 
 import (
 	"context"
+
 	supervisorconfig "github.com/hishamkaram/delegation-layer/internal/supervisor/configuration"
 )
 

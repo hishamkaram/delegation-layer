@@ -11,10 +11,10 @@ from scripts.acceptance.private_cli.capacity.ownership import lease_candidate_sp
 from scripts.acceptance.private_cli.capacity.ownership import prove_lifetime_owner_cohort
 from scripts.acceptance.private_cli.capacity.records import capacity_lease_specifications
 from scripts.acceptance.private_cli.commands import run_json
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
-from scripts.acceptance.private_cli.fixture_records import FixtureInstallation
-from scripts.acceptance.private_cli.leases import LiveFIFOLeaseCohort
-from scripts.acceptance.private_cli.leases import LockedReleaseGate
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.records import FixtureInstallation
+from scripts.acceptance.private_cli.leases.fifo import LiveFIFOLeaseCohort
+from scripts.acceptance.private_cli.leases.gate import LockedReleaseGate
 from scripts.acceptance.private_cli.pair_evidence import assert_state_supervisor_pair
 from scripts.acceptance.private_cli.receipt import AcceptanceReceipt
 from scripts.acceptance.private_cli.scheduler.admission import not_created_failure

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 from scripts.acceptance.directories.operations import OwnedDirectory
-from scripts.acceptance.private_cli.leases import LiveFIFOLeaseCohort
+from scripts.acceptance.private_cli.leases.fifo import LiveFIFOLeaseCohort
 from scripts.acceptance.private_cli.receipt import AcceptanceReceipt
 
 

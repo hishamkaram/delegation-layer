@@ -36,6 +36,7 @@ from scripts.acceptance.native.production_acp import production_acp_marker
 from scripts.acceptance.native.workspace import task_digest_snapshot
 from scripts.acceptance.native.workspace import workspace_snapshot
 from scripts.acceptance.supervisor.queue_policy import done_result
+from scripts.acceptance.supervisor.implicit import empty_private_queue, require_terminal_default_group
 from scripts.acceptance.tasks.publication import verify_collected_outcome
 from scripts.acceptance.tasks.publication import read_outcome_payload
 from scripts.acceptance.native.constants import CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET
@@ -48,7 +49,7 @@ def terminal_private_queue(owner, status: dict[str, object]) -> bool:
     try:
         status = acceptance._without_model_discovery_queue(status)
         if acceptance.root_id is None:
-            return acceptance._empty_private_queue(status)
+            return empty_private_queue(status)
         return acceptance._terminal_private_queue(status)
     except (AcceptanceFailure, KeyError, OSError, RuntimeError, TypeError,
             UnicodeError, ValueError, RecursionError):
@@ -144,7 +145,7 @@ def _terminal_private_queue(owner, status: dict[str, object]) -> bool:
     require(acceptance.root_id is not None, "root identity is unavailable")
     acceptance.ops.root_id = acceptance.root_id
     acceptance._expected_inspection_attempts()
-    acceptance._validate_terminal_default_group(status)
+    require_terminal_default_group(status)
     journals = acceptance.ops._validate_queue_membership(status, allow_failure=False)
     acceptance._validate_inspection_runtime_bindings(journals)
     return True

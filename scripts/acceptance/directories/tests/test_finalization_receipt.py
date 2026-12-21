@@ -276,6 +276,70 @@ class CleanupReceiptTests(unittest.TestCase):
         self.assert_sanitized(receipt, text, ["deadline", "consume", "consume"], error_class="RuntimeError")
         self.assertEqual([item["label"] for item in receipt["failures"]], ["second", "second", "first"])
 
+    def test_both_close_faults_stay_private_and_refuse_cleanup_success(self):
+        for success in (True, False):
+            with self.subTest(success=success):
+                owner = directory_operations.DirectoryOwner()
+                label = "remove" if success else "retain"
+                token = owner.create(label, self.root / label, self.root)
+                pins = (token.directory_fd, token.parent_fd)
+                failures = []
+                native_close = os.close
+
+                def close(fd):
+                    native_close(fd)
+                    if fd in pins and not any(closed == fd for closed, _ in failures):
+                        failure = canary_error()
+                        failures.append((fd, failure))
+                        raise failure
+
+                with patch.object(os, "close", side_effect=close):
+                    result, receipt, text, _ = self.finalize(
+                        owner.transfer(), success=success, retained=() if success else (token,))
+                self.assertEqual(tuple(closed for closed, _ in failures), pins)
+                self.assertIn(CANARY, str(failures[0][1].__notes__))
+                self.assertTrue(token.consumed)
+                self.assertFalse(result)
+                self.assertEqual(receipt["completion"], "passed" if success else "failed")
+                self.assertEqual(receipt["status"], "partial")
+                self.assert_sanitized(receipt, text, ["remove" if success else "retained_release"])
+                self.assertEqual(token.directory.exists(), not success)
+
+    def test_a_pin_close_fault_after_a_deadline_consumes_remaining_pins_and_records_failure(self):
+        first = self.create("first")
+        second = self.create("second")
+        entries = self.owner.transfer()
+        pin = second.directory_fd
+        native_close = os.close
+        refused = []
+
+        def close(fd):
+            native_close(fd)
+            if fd == pin and not refused:
+                refused.append(fd)
+                raise canary_error()
+
+        try:
+            with patch.object(directory_finalization, "failure_cleanup_deadline", return_value=0), \
+                    patch.object(os, "close", side_effect=close):
+                result, receipt, text, _ = self.finalize(entries)
+            self.assertEqual(refused, [pin])
+            self.assertTrue(first.consumed and second.consumed)
+            self.assertFalse(result)
+            self.assertEqual(receipt["retained"], ["second", "first"])
+            self.assertEqual(receipt["failures"], [
+                {"label": "second", "operation": "deadline", "error_class": "RuntimeError",
+                 "error": FAILURE_MESSAGES["deadline"]},
+                {"label": "second", "operation": "consume", "error_class": "PermissionError",
+                 "error": FAILURE_MESSAGES["consume"]},
+            ])
+            self.assertNotIn(CANARY, text)
+            self.assertNotIn(CANARY_FILENAME, text)
+        finally:
+            for entry in entries:
+                if not entry.consumed:
+                    entry.consume()
+
     def test_the_status_and_completed_paths_are_unchanged(self):
         self.create("owned")
         entries = self.owner.transfer()

@@ -1,91 +1,108 @@
-"""Pure ownership-oracle tests for the native supervisor acceptance driver."""
+"""Native supervisor acceptance driver cleanup and failure paths."""
 
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 import scripts.acceptance.supervisor.cli as native
+from scripts.acceptance.processes.control import capture, run as operations
+from scripts.acceptance.processes.control.contracts import BoundedCommandError, CommandFailure
 from scripts.acceptance.testing.resources import track_directory_pins
 from scripts.acceptance.tasks.operations import NativeTaskOps
 
 
-class NativeEventOracleTests(unittest.TestCase):
-    def test_add_capability_probe_is_not_counted_as_a_queue_mutation(self):
-        prefix = ["/tmp/pueue", "-c", "/tmp/pueue.yml"]
-        self.assertEqual(
-            native.supervisor_operation([*prefix, "add", "--help"]),
-            "add-probe",
-        )
-        self.assertEqual(
-            native.supervisor_operation([*prefix, "add", "--", "/tmp/runner"]),
-            "add",
-        )
-
-    def test_enqueue_capability_probe_is_not_counted_as_a_queue_mutation(self):
-        prefix = ["/tmp/pueue", "-c", "/tmp/pueue.yml"]
-        self.assertEqual(
-            native.supervisor_operation([*prefix, "enqueue", "--help"]),
-            "enqueue-probe",
-        )
-        self.assertEqual(
-            native.supervisor_operation([*prefix, "enqueue", "7"]),
-            "enqueue",
-        )
-
-    def fake_events(self, names=None):
-        if names is None:
-            names = list(native.EXPECTED_EXECUTION_EVENTS)
-        return [{"name": name, "sequence": index + 1} for index, name in enumerate(names)]
-
-    def test_current_runner_events_are_accepted(self):
-        events = self.fake_events()
-        native.validate_execution_event_sequence([event["name"] for event in events])
-
-    def test_missing_event_is_rejected(self):
-        events = self.fake_events()[:-1]
-        with self.assertRaises(RuntimeError):
-            native.validate_execution_event_sequence([event["name"] for event in events])
-
-    def test_duplicate_event_is_rejected(self):
-        events = self.fake_events()
-        events[-1]["name"] = events[-2]["name"]
-        with self.assertRaises(RuntimeError):
-            native.validate_execution_event_sequence([event["name"] for event in events])
-
-    def test_reordered_authorization_events_are_rejected(self):
-        events = self.fake_events()
-        first = native.EXPECTED_EXECUTION_EVENTS.index("preflight-authorized")
-        second = native.EXPECTED_EXECUTION_EVENTS.index("start-authorized")
-        events[first], events[second] = events[second], events[first]
-        with self.assertRaises(RuntimeError):
-            native.validate_execution_event_sequence([event["name"] for event in events])
-
-    def test_capture_pair_may_interleave_but_close_order_is_required(self):
-        names = list(native.EXPECTED_EXECUTION_EVENTS)
-        stdout_eof = names.index("stdout-eof")
-        stderr_eof = names.index("stderr-eof")
-        names[stdout_eof], names[stderr_eof] = names[stderr_eof], names[stdout_eof]
-        native.validate_execution_event_sequence(names)
-
-        names = list(native.EXPECTED_EXECUTION_EVENTS)
-        stdout_eof = names.index("stdout-eof")
-        stdout_close = names.index("stdout-raw-closed")
-        names[stdout_eof], names[stdout_close] = names[stdout_close], names[stdout_eof]
-        with self.assertRaises(RuntimeError):
-            native.validate_execution_event_sequence(names)
-
-    def test_deadline_event_is_rejected_even_with_the_success_set(self):
-        names = list(native.EXPECTED_EXECUTION_EVENTS)
-        names[names.index("timer-disarmed")] = "deadline-observed"
-        with self.assertRaises(RuntimeError):
-            native.validate_execution_event_sequence(names)
-
-
 class FailureCleanupTests(unittest.TestCase):
+    def test_base_resolve_fault_has_an_owned_rollback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            (root / "go.mod").write_text("module fixture\n")
+            (root / "pueue").touch()
+            (root / "pueued").touch()
+            base = root / "private"
+            resolve = Path.resolve
+
+            def allocate(**_options):
+                base.mkdir()
+                return str(base)
+
+            def refuse_base(path, *args, **kwargs):
+                if path == base:
+                    raise OSError("base observation failed")
+                return resolve(path, *args, **kwargs)
+
+            with (
+                patch.object(tempfile, "mkdtemp", side_effect=allocate),
+                patch.object(Path, "resolve", new=refuse_base),
+                self.assertRaisesRegex(OSError, "base observation failed"),
+            ):
+                native.NativeSuite(root, root / "pueue", root / "pueued", root / "out")
+            self.assertFalse(base.exists())
+
+    def test_fixture_build_rollback_requires_a_settled_wait_despite_pipe_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            (root / "go.mod").write_text("module fixture\n")
+            (root / "internal/testutil/harnesscli/cmd/delegate").mkdir(parents=True)
+            for command in ("pueue", "pueued"):
+                (root / command).touch()
+
+            for attempt, status in enumerate((None, 7)):
+                base = root / f"base-{attempt}"
+                output = root / f"output-{attempt}"
+                child = Mock(returncode=None)
+                child.stdout.fileno.return_value = 12
+                child.stderr.fileno.return_value = 13
+                child.stdout.close.side_effect = OSError("close failed")
+
+                def allocate(**_kwargs):
+                    base.mkdir()
+                    return str(base)
+
+                def wait(*, timeout):
+                    if status is None:
+                        raise subprocess.TimeoutExpired("build", timeout)
+                    child.returncode = status
+                    return status
+
+                child.wait.side_effect = wait
+                with (
+                    self.subTest(status=status),
+                    patch.object(native.tempfile, "mkdtemp", side_effect=allocate),
+                    patch.object(operations.subprocess, "Popen", return_value=child) as spawn,
+                    patch.object(capture.selectors, "DefaultSelector", side_effect=OSError("capture unavailable")),
+                ):
+                    with self.assertRaises(RuntimeError) as caught:
+                        native.NativeSuite(root, root / "pueue", root / "pueued", output)
+                    spawn.assert_called_once()
+                    self.assertEqual(spawn.call_args.args[0][:2], ["go", "build"])
+                    child.wait.assert_called()
+                    child.stdout.close.assert_called_once()
+                    child.stderr.close.assert_called_once()
+                    self.assertEqual(base.exists(), status is None)
+                    self.assertEqual((output / "processes").exists(), status is None)
+                    install_error = caught.exception
+                    if status is None:
+                        self.assertIn("fixture installation closure unproven", str(install_error))
+                        install_error = install_error.__cause__
+                    else:
+                        child.kill.assert_not_called()
+                    if not isinstance(install_error, RuntimeError):
+                        self.fail("fixture installation failure was lost")
+                    failure = install_error.__cause__
+                    if not isinstance(failure, BoundedCommandError):
+                        self.fail("installation failure lost its bounded command diagnosis")
+                    self.assertIs(failure.reason, CommandFailure.CAPTURE_UNAVAILABLE)
+                    self.assertEqual(failure.exit_code, status)
+                    if status is None:
+                        if not isinstance(failure.__cause__, BoundedCommandError):
+                            self.fail("pipe close failure lost the unverified Wait")
+                        self.assertIs(failure.__cause__.reason, CommandFailure.TERMINATION_TIMEOUT)
+
     def test_constructor_rolls_back_allocated_private_base(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

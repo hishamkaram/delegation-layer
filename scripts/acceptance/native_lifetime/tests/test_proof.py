@@ -1,5 +1,8 @@
+import contextlib
 import hashlib
+import io
 import json
+import os
 import tempfile
 import unittest
 import sys
@@ -11,18 +14,16 @@ repository_root = str(Path(__file__).resolve().parents[4])
 if repository_root not in sys.path:
     sys.path.insert(0, repository_root)
 
-from scripts.acceptance.processes.contracts import BoundedCommandResult
+from scripts.acceptance.processes.control.contracts import BoundedCommandResult
 from scripts.acceptance.testing.record_fixtures import object_at
+from scripts.acceptance.testing.resources import open_descriptors
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from scripts.acceptance.native_lifetime import cli as proof
 from scripts.acceptance.evidence.encoding import canonical_go_json
-from scripts.acceptance.native_lifetime.cli import MAX_RECEIPT_BYTES
-from scripts.acceptance.native_lifetime.cli import native_go_architecture
-from scripts.acceptance.native_lifetime.cli import read_receipt
-from scripts.acceptance.native_lifetime.cli import validate_receipt
+from scripts.acceptance.native_lifetime.contract import _primitive_digest, native_go_architecture, validate_receipt
 
 
 def expected_source() -> tuple[str, str, str]:
@@ -96,6 +97,100 @@ def fixture_receipt(host_os: str, backend: str, assurance_name: str) -> dict[str
 
 
 class NativeLifetimeProofTests(unittest.TestCase):
+    def test_gate_clears_only_the_selected_receipt_before_preflight(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "chosen.json"
+            output.write_text("previous proof", encoding="utf-8")
+            sibling = root / "chosen.json.tmp"
+            sibling.write_bytes(b"another invocation")
+            identity = sibling.stat()
+            with patch.object(proof, "native_os", side_effect=RuntimeError("preflight failed")), \
+                    self.assertRaisesRegex(RuntimeError, "preflight failed"):
+                proof.run_gate(output, root)
+            self.assertFalse(output.exists())
+            self.assertTrue(sibling.is_file())
+            self.assertEqual(sibling.read_bytes(), b"another invocation")
+            self.assertEqual(sibling.stat().st_ino, identity.st_ino)
+
+    def test_gate_validates_the_actual_receipt_bytes_after_wait(self) -> None:
+        host = BoundedCommandResult(0, b"linux\namd64\nlinux\namd64\n")
+        receipt = json.dumps(fixture_receipt("linux", "process-group", "cooperative"))
+        for encoding, status in (("utf-8", 0), ("utf-16", 1)):
+            with self.subTest(encoding=encoding), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                output = root / "proof.json"
+                stderr = root / "stderr"
+                stderr.write_bytes(b"")
+                diagnostics = io.StringIO()
+                result = io.StringIO()
+
+                def finish(**_kwargs):
+                    self.assertFalse(output.exists())
+                    output.write_bytes(receipt.encode(encoding))
+                    return 0
+
+                with patch.object(proof, "native_os", return_value="linux"), \
+                        patch.object(proof.platform, "machine", return_value="x86_64"), \
+                        patch.object(proof, "source_fingerprint", return_value=expected_source()), \
+                        patch.object(proof, "run_bounded_command", return_value=host), \
+                        patch.object(proof.shutil, "which", return_value="/installed/go"), \
+                        patch.object(proof.Processes, "start") as start, \
+                        contextlib.redirect_stdout(result), contextlib.redirect_stderr(diagnostics):
+                    start.return_value.wait.side_effect = finish
+                    start.return_value.output.return_value = b""
+                    start.return_value.stderr_path = stderr
+                    self.assertEqual(proof.run_gate(output, root), status)
+                start.return_value.wait.assert_called_once()
+                if status:
+                    self.assertIn("not valid UTF-8 JSON", diagnostics.getvalue())
+                    self.assertNotIn("native lifetime proof receipt:", result.getvalue())
+                else:
+                    self.assertIn("native lifetime proof receipt:", result.getvalue())
+
+    def test_gate_releases_capture_pins_on_setup_and_start_failures(self) -> None:
+        host = BoundedCommandResult(0, b"linux\namd64\nlinux\namd64\n")
+        for setup in (True, False):
+            with self.subTest(stage="setup" if setup else "start"), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                owner = proof.DirectoryOwner()
+                release = owner.release
+                primary = OSError("setup refused") if setup else RuntimeError("start refused")
+                diagnostics = io.StringIO()
+
+                def settle():
+                    release()
+                    if not setup:
+                        raise OSError("release refused")
+
+                barrier = patch.object(os, "fsync", side_effect=primary) if setup else contextlib.nullcontext()
+                before = open_descriptors()
+                with patch.object(proof, "native_os", return_value="linux"), \
+                        patch.object(proof.platform, "machine", return_value="x86_64"), \
+                        patch.object(proof, "source_fingerprint", return_value=expected_source()), \
+                        patch.object(proof, "run_bounded_command", return_value=host), \
+                        patch.object(proof.shutil, "which", return_value="/installed/go"), \
+                        patch.object(proof, "DirectoryOwner", return_value=owner), \
+                        patch.object(owner, "release", side_effect=settle) as released, \
+                        patch.object(proof.Processes, "start", side_effect=primary) as start, \
+                        contextlib.redirect_stderr(diagnostics), barrier:
+                    try:
+                        with self.assertRaises((OSError, RuntimeError)) as raised:
+                            proof.run_gate(root / "proof.json", root)
+                        self.assertEqual(open_descriptors(), before)
+                        released.assert_called_once()
+                        self.assertIs(raised.exception, primary)
+                        if setup:
+                            start.assert_not_called()
+                        else:
+                            start.assert_called_once()
+                            self.assertIn("release refused", " ".join(primary.__notes__))
+                            self.assertIn("capture release failed", diagnostics.getvalue())
+                        self.assertEqual(len(list(root.glob("proof-processes-*"))), 1)
+                    finally:
+                        if not released.called:
+                            release()
+
     def test_accepts_installed_path_metadata_without_program_digest(self) -> None:
         receipt = fixture_receipt("linux", "process-group", "cooperative")
         receipt["schema_version"] = 2
@@ -118,7 +213,7 @@ class NativeLifetimeProofTests(unittest.TestCase):
         encoded = ('{"binary":{"name":"lifetime.test",'
                    '"path":"/installed/café\\u003c\\u0026\\u003e/lifetime.test",'
                    '"size_bytes":1,"go_version":"go1.27.3"}}').encode("utf-8")
-        self.assertEqual(proof._primitive_digest(primitive), hashlib.sha256(encoded).hexdigest())
+        self.assertEqual(_primitive_digest(primitive), hashlib.sha256(encoded).hexdigest())
 
     def test_installed_binary_metadata_refuses_malformed_or_legacy_hash_shapes(self) -> None:
         for changes in (
@@ -195,32 +290,6 @@ class NativeLifetimeProofTests(unittest.TestCase):
                 receipt["cleanup_status"] = status
                 errors = validate_receipt(receipt, "linux", "amd64", expected_source())
                 self.assertIn("receipt cleanup status is missing or unresolved", errors)
-
-    def test_source_fingerprint_includes_extracted_contract_and_native_files(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="native-fingerprint-") as temporary:
-            root = Path(temporary)
-            sources = (
-                "internal/lifetime/first.go", "internal/lifetime/process_marker_darwin.go",
-                "scripts/acceptance/native_lifetime/cli.py", "scripts/acceptance/native_lifetime/tests/test_proof.py",
-                "scripts/acceptance/native_lifetime/__init__.py",
-                "scripts/acceptance/native_lifetime/contract.py",
-            )
-            for name in sources:
-                path = root / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(name, encoding="utf-8")
-            with patch.object(proof, "run_bounded_command", return_value=BoundedCommandResult(0, b"a" * 40)):
-                first = proof.source_fingerprint(root)
-                contract = root / sources[-1]
-                contract.write_text("changed pure receipt validation", encoding="utf-8")
-                changed_gate = proof.source_fingerprint(root)
-                self.assertEqual(first[:2], changed_gate[:2])
-                self.assertNotEqual(first[2], changed_gate[2])
-                (root / sources[1]).write_text("changed Darwin backend", encoding="utf-8")
-                changed_package = proof.source_fingerprint(root)
-                self.assertEqual(changed_gate[0], changed_package[0])
-                self.assertNotEqual(changed_gate[1], changed_package[1])
-                self.assertEqual(changed_gate[2], changed_package[2])
 
     def test_maps_uname_architecture_to_go_architecture(self) -> None:
         self.assertEqual(native_go_architecture("x86_64"), "amd64")
@@ -307,25 +376,6 @@ class NativeLifetimeProofTests(unittest.TestCase):
         receipt["failure"] = {"code": "destroy-empty-failed", "stage": "scope-released"}
         errors = validate_receipt(receipt, "linux", "amd64", expected_source())
         self.assertIn("receipt failure details are incomplete or unexpected", errors)
-
-    def test_receipt_reader_rejects_missing_and_oversized_files(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "receipt.json"
-            value, errors = read_receipt(path)
-            self.assertIsNone(value)
-            self.assertTrue(errors)
-            path.write_bytes(b"x" * (MAX_RECEIPT_BYTES + 1))
-            value, errors = read_receipt(path)
-            self.assertIsNone(value)
-            self.assertTrue(errors)
-
-    def test_receipt_reader_rejects_duplicate_json_fields(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "receipt.json"
-            path.write_text('{"verdict":"passed","verdict":"failed"}', encoding="utf-8")
-            value, errors = read_receipt(path)
-            self.assertIsNone(value)
-            self.assertTrue(errors)
 
 
 if __name__ == "__main__":

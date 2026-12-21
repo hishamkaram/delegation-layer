@@ -14,7 +14,7 @@ from scripts.acceptance.directories.operations import DirectoryOwner
 from scripts.acceptance.directories.operations import rollback_owned_directories
 from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.evidence.validation import AcceptanceFailure
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
 from scripts.acceptance.private_cli.nested.case import NestedCase
 from scripts.acceptance.private_cli.nested.refusal import RefusedLeaderCase
 from scripts.acceptance.private_cli.nested.refusal import dispose_retained_root
@@ -23,7 +23,7 @@ from scripts.acceptance.private_cli.nested.refusal import require_inner_failure
 from scripts.acceptance.private_cli.nested.refusal import run_refused_leader
 from scripts.acceptance.private_cli.receipt import AcceptanceReceipt
 from scripts.acceptance.private_cli.receipt import resource_admission_evidence
-from scripts.acceptance.private_cli.stop_policy import default_stop_dispatch_evidence
+from scripts.acceptance.private_cli.stop.policy import default_stop_dispatch_evidence
 from scripts.acceptance.testing.record_fixtures import object_at
 
 

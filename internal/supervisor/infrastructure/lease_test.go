@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/instanceprobe"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/leasefixture"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -133,10 +134,8 @@ func TestAdoptRejectsInvalidDescriptors(t *testing.T) {
 }
 
 func TestCloseSerializesWithBorrower(t *testing.T) {
-	base, err := os.MkdirTemp("", "lease-borrow-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	directory, permitRemoval := fixturepath.Retained(t, "lease-borrow-")
+	base := directory.Path()
 	var lease *Lease
 	entered, release, borrowed := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	releaseBorrower := sync.OnceFunc(func() { close(release) })
@@ -162,16 +161,11 @@ func TestCloseSerializesWithBorrower(t *testing.T) {
 				return
 			}
 		}
-		if removeErr := os.RemoveAll(base); removeErr != nil {
-			t.Error(removeErr)
-		}
+		permitRemoval()
 	})
-	resolved, err := filepath.EvalSymlinks(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(resolved, "instance.lock")
+	path := filepath.Join(base, "instance.lock")
 	var acquired bool
+	var err error
 	lease, acquired, err = TryAcquireLease(t.Context(), path)
 	if err != nil || !acquired {
 		t.Fatalf("acquire: %v, %v", acquired, err)

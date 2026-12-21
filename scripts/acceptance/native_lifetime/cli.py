@@ -12,40 +12,23 @@ if __package__ in {None, ""}:
 
 
 import argparse
-import hashlib
-import json
 import os
 import platform
-import re
-import stat
 import shutil
 import uuid
 
 
 from scripts.acceptance.directories.operations import DirectoryOwner
-from scripts.acceptance.processes.contracts import BoundedCommandError
+from scripts.acceptance.processes.control.contracts import BoundedCommandError
+from scripts.acceptance.processes.diagnostics import note_cleanup_failures
 from scripts.acceptance.processes.operations import Processes
-from scripts.acceptance.processes.operations import run_bounded_command
+from scripts.acceptance.processes.control.run import run_bounded_command
 
-from scripts.acceptance.native_lifetime.contract import FINAL_CLEANUP_STATUSES as FINAL_CLEANUP_STATUSES
-from scripts.acceptance.native_lifetime.contract import MAX_EVIDENCE_ITEMS as MAX_EVIDENCE_ITEMS
-from scripts.acceptance.native_lifetime.contract import MAX_EVIDENCE_LENGTH as MAX_EVIDENCE_LENGTH
-from scripts.acceptance.native_lifetime.contract import MAX_STAGE_LENGTH as MAX_STAGE_LENGTH
-from scripts.acceptance.native_lifetime.contract import _bounded_evidence as _bounded_evidence
-from scripts.acceptance.native_lifetime.contract import _bounded_text as _bounded_text
-from scripts.acceptance.native_lifetime.contract import _digest as _digest
-from scripts.acceptance.native_lifetime.contract import _has_exact_keys as _has_exact_keys
-from scripts.acceptance.native_lifetime.contract import _mapping as _mapping
-from scripts.acceptance.native_lifetime.contract import _primitive_digest as _primitive_digest
-from scripts.acceptance.native_lifetime.contract import _text as _text
-from scripts.acceptance.native_lifetime.contract import _unique_object as _unique_object
-from scripts.acceptance.native_lifetime.contract import native_go_architecture as native_go_architecture
-from scripts.acceptance.native_lifetime.contract import validate_receipt as validate_receipt
+from scripts.acceptance.native_lifetime.contract import native_go_architecture, validate_receipt
+from scripts.acceptance.native_lifetime.fingerprint import source_fingerprint
+from scripts.acceptance.native_lifetime.receipt import read_receipt
 
 
-MAX_RECEIPT_BYTES = 16 * 1024
-MAX_SOURCE_BYTES = 32 * 1024 * 1024
-MAX_SOURCE_FILES = 256
 RECEIPT_ENV = "DELEGATE_NATIVE_LIFETIME_RECEIPT"
 
 
@@ -58,72 +41,11 @@ def native_os() -> str:
     raise RuntimeError("native lifetime proof supports Linux and macOS only")
 
 
-def source_fingerprint(root: Path) -> tuple[str, str, str]:
-    revision_result = run_bounded_command(
-        ["git", "rev-parse", "--verify", "HEAD"], dict(os.environ),
-        cwd=root, capture=True, max_output=64 * 1024,
-    )
-    if revision_result.exit_code != 0:
-        raise RuntimeError("git could not resolve the native proof source revision")
-    revision = revision_result.output.decode("utf-8").strip()
-    if re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", revision) is None:
-        raise RuntimeError("git returned an invalid source revision")
-
-    package_files = sorted((root / "internal/lifetime").glob("*.go"))
-    if not package_files or len(package_files) > MAX_SOURCE_FILES:
-        raise RuntimeError("lifetime package source file count is outside the proof bound")
-    package_hash = hashlib.sha256()
-    total_bytes = 0
-    for path in package_files:
-        content = path.read_bytes()
-        total_bytes += len(content)
-        if total_bytes > MAX_SOURCE_BYTES:
-            raise RuntimeError("lifetime package source exceeds the proof bound")
-        package_hash.update(path.relative_to(root).as_posix().encode("utf-8"))
-        package_hash.update(b"\0")
-        package_hash.update(content)
-
-    gate_hash = hashlib.sha256()
-    gate_paths = [
-        root / "scripts/acceptance/native_lifetime/cli.py",
-        root / "scripts/acceptance/native_lifetime/tests/test_proof.py",
-        *sorted((root / "scripts/acceptance/native_lifetime").glob("*.py")),
-    ]
-    for path in gate_paths:
-        content = path.read_bytes()
-        gate_hash.update(path.relative_to(root).as_posix().encode("utf-8"))
-        gate_hash.update(b"\0")
-        gate_hash.update(content)
-    return revision.lower(), package_hash.hexdigest(), gate_hash.hexdigest()
-
-
-def read_receipt(path: Path) -> tuple[object | None, list[str]]:
-    try:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(path, flags)
-        with os.fdopen(descriptor, "rb") as receipt_file:
-            info = os.fstat(receipt_file.fileno())
-            if not stat.S_ISREG(info.st_mode):
-                return None, ["native lifetime receipt is not a regular file"]
-            if info.st_size == 0 or info.st_size > MAX_RECEIPT_BYTES:
-                return None, ["native lifetime receipt is empty or exceeds its byte limit"]
-            content = receipt_file.read(MAX_RECEIPT_BYTES + 1)
-    except OSError:
-        return None, ["native lifetime receipt is missing or unreadable"]
-    if len(content) == 0 or len(content) > MAX_RECEIPT_BYTES:
-        return None, ["native lifetime receipt is empty or exceeds its byte limit"]
-    try:
-        return json.loads(content, object_pairs_hook=_unique_object), []
-    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
-        return None, ["native lifetime receipt is not valid UTF-8 JSON"]
-
-
 def run_gate(output: Path, root: Path) -> int:
     output = Path(os.path.abspath(output))
     output.parent.mkdir(parents=True, exist_ok=True)
-    for stale in (output, Path(str(output) + ".tmp")):
-        if stale.exists() or stale.is_symlink():
-            stale.unlink()
+    # The caller selected this receipt. Only the producer owns any temporary sibling.
+    output.unlink(missing_ok=True)
 
     host_os = native_os()
     env = os.environ.copy()
@@ -151,8 +73,8 @@ def run_gate(output: Path, root: Path) -> int:
         raise RuntimeError("Go executable is unavailable for the native proof")
     capture_directory = output.parent / ("proof-processes-" + uuid.uuid4().hex)
     ownership = DirectoryOwner()
-    processes = Processes(capture_directory, environment=env, owner=ownership)
     try:
+        processes = Processes(capture_directory, environment=env, owner=ownership)
         process = processes.start(
             "native-lifetime", [str(Path(go_executable).absolute()), "test", "-count=1", "-run",
                                 "^TestNativeBackendProof$", "./internal/lifetime"], cwd=root,
@@ -162,7 +84,20 @@ def run_gate(output: Path, root: Path) -> int:
         code = process.wait(timeout=660, expected=None)
         sys.stdout.write(process.output().decode("utf-8", errors="replace"))
         sys.stderr.write(process.stderr_path.read_text(encoding="utf-8", errors="replace"))
-    finally:
+    except BaseException as primary:
+        # Setup itself can leave a published capture with provisional pins.
+        notice = f"native lifetime proof capture path: {capture_directory}"
+        try:
+            ownership.release()
+        except BaseException as cleanup:
+            note_cleanup_failures(primary, [("capture release", cleanup)])
+            notice += " (capture release failed)"
+        try:
+            print(notice, file=sys.stderr)
+        except (OSError, ValueError) as diagnostic:
+            note_cleanup_failures(primary, [("capture reporting", diagnostic)])
+        raise
+    else:
         ownership.release()
         print(f"native lifetime proof process evidence: {capture_directory}", file=sys.stderr)
     receipt, receipt_errors = read_receipt(output)

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeenv"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 )
 
 var (

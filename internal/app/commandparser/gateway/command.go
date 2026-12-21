@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"flag"
+
 	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	gatewayinput "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/input"

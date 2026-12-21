@@ -51,10 +51,10 @@ lifecycle or native guidance only when the change affects those boundaries.
    evidence. Verify writer completion at process exit and stream EOF; a stable
    file alone is insufficient.
    For finite profiles with continuation, supply `PreparedProfile.Identity`
-   using the bounded `execution.IdentityObserver` interface. Non-interactive
+   using the bounded `transport.IdentityObserver` interface. Non-interactive
    machine channels use `PreparedProfile.Protocol`; explicit native user
    interaction uses `PreparedProfile.Interaction`. Follow the
-   [canonical transport selection rules](../../internal/execution/interaction_contract.go):
+   [canonical transport selection rules](../../internal/execution/transport/selection.go):
    a machine Protocol cannot be combined with Identity or Interaction. The
    selected native protocol is the sole stdout observer. Each selected path
    reports validated session identity through its runner-owned callback so the
@@ -64,7 +64,7 @@ lifecycle or native guidance only when the change affects those boundaries.
    then prove fresh-to-resume dispatch with the compiled CLI.
 3. Register the adapter once in the explicit catalog. `Registration.Prepare`
    accepts the shared `PrepareCandidate` hook. For an ordinary finite profile
-   factory, use `provider.ReadyCandidate(Prepare)`; no inspection implementation
+   factory, use `candidate.ReadyCandidate(Prepare)`; no inspection implementation
    is needed. A provider that requires native metadata declares a
    `ProfileCandidate` with static placement, an `InspectionDefinition`, and a
    pure finalizer over nonsecret facts. Read the

@@ -14,7 +14,7 @@ import (
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
 )
 
-// Reconcile only explicit pending progress from this exact public operation.
+// Reconcile only instructed repeats of this preparation or its pinned operation.
 // Readiness loss, unknown birth or another refusal is never a retry permission.
 func Step(t *testing.T, ctx context.Context, root, rootID string, run func(context.Context, ...string) (controlresponse.Envelope, int, error), operation string, phase infraupgrade.UpgradePhase, arguments ...string) supervisorupgrade.Response {
 	t.Helper()
@@ -23,7 +23,7 @@ func Step(t *testing.T, ctx context.Context, root, rootID string, run func(conte
 	result, err := driveColdUpgrade(ctx, rootID, operation, phase, func(callContext context.Context, attempt int) coldUpgradeCommandResult {
 		response, code, commandErr := run(callContext, arguments...)
 		return coldUpgradeCommandResult{
-			response: response, code: code, err: commandErr,
+			arguments: arguments, response: response, code: code, err: commandErr,
 			diagnostic: upgradefacts.Observe(root, rootID, response, attempt, code, commandErr),
 		}
 	}, ticker.C)
@@ -42,6 +42,7 @@ const (
 const errColdUpgradeCadenceClosed policy.DriverError = "test cadence closed"
 
 type coldUpgradeCommandResult struct {
+	arguments  []string
 	response   controlresponse.Envelope
 	code       int
 	err        error
@@ -75,7 +76,7 @@ func driveColdUpgrade(ctx context.Context, root, operation string, phase infraup
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		view, repeat, decisionErr := policy.Decide(root, result.operation, phase, commandcapture.Of(command.response, command.code, command.err))
+		view, repeat, decisionErr := policy.Decide(root, result.operation, phase, command.arguments, commandcapture.Of(command.response, command.code, command.err))
 		if decisionErr != nil {
 			return result, decisionErr
 		}

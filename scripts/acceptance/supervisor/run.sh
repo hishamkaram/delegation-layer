@@ -7,7 +7,7 @@ PUEUE_TEST_CLIENT="${DELEGATE_TEST_PUEUE:-${REPO_ROOT}/bin/test-supervisor/pueue
 PUEUE_TEST_DAEMON="${DELEGATE_TEST_PUEUED:-${REPO_ROOT}/bin/test-supervisor/pueued}"
 for binary in "${PUEUE_TEST_CLIENT}" "${PUEUE_TEST_DAEMON}"; do
     if [[ "${binary}" != /* || ! -x "${binary}" ]]; then
-        echo "ERROR: An absolute executable pueue/pueued test pair is required. Run scripts/install-test-supervisor.sh first." >&2
+        echo "ERROR: An absolute executable pueue/pueued test pair is required. Run scripts/pueue_assets/install.sh first." >&2
         exit 1
     fi
 done
@@ -25,7 +25,7 @@ python3 "${REPO_ROOT}/scripts/acceptance/supervisor/cli.py" \
     --source-root "${REPO_ROOT}" --pueue "${PUEUE_TEST_CLIENT}" \
     --pueued "${PUEUE_TEST_DAEMON}" --output "${ACCEPTANCE_OUTPUT}/native"
 NATIVE_BOOTSTRAP_TEST=TestPrivateSupervisorNativeBootstrap
-NATIVE_BOOTSTRAP_PACKAGE=./internal/pueue/internal/control
+NATIVE_BOOTSTRAP_PACKAGE=./internal/pueue
 # Go exits successfully for an empty selection; require the owned case first.
 SELECTED_BOOTSTRAP_TESTS=$(go test -race -list "^${NATIVE_BOOTSTRAP_TEST}$" "${NATIVE_BOOTSTRAP_PACKAGE}")
 if ! grep -Fxq "${NATIVE_BOOTSTRAP_TEST}" <<<"${SELECTED_BOOTSTRAP_TESTS}"; then

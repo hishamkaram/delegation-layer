@@ -36,14 +36,46 @@ and test requirements.
 
 ### Module organization
 
-Choose the owning package before adding a new capability. Group its implementation,
-command handling and tests in a cohesive feature package; do not use filename
-prefixes as the default substitute for that boundary. Review an emerging
-filename family before adding another member, including the actual callers,
-state owner and allowed dependency direction.
+Group each capability in its own package or native module. Never use a shared
+filename prefix to group maintained files, including tests, fixtures, tooling,
+configuration and documentation. Put `x_read.go` and `x_access.go` in the
+actual owner, such as `x/read.go` and `x/access.go`. If the decisions vary
+independently, give each its own owner. Removing separators or changing the
+order of words cannot repair mixed ownership.
 
-Use a cohesive package when it makes that owner and its dependencies clearer;
-import defining owners instead of reaching through broad compatibility facades.
+`make check-organization` rejects sibling families with distinct stems sharing
+a leading word after native test and supported compiler suffix normalization.
+Keep external naming contracts and identify their source. Independent review
+checks actual ownership, private state and dependency direction, including
+files whose names give no hint that they duplicate a decision.
+
+Review growth in maintained sources, including tests, scripts, fixtures and
+files assembled from several earlier ones. Trace the old responsibilities
+through moves and renames. Separate independent decisions even in short
+files. Keep the steps of one decision together.
+
+The [cohesion check](../../internal/organization/cohesion/decision.go) uses
+fixed review triggers based on the nearest-rank 99th percentile of physical
+line counts in `a595183` for production Go, Go tests and Python. Smaller
+language groups use their historical maximum. Count the last line even
+without a newline. Recalibrate only with evidence from a representative
+source inventory and independent review. A change cannot set its own limit.
+
+For each source above its trigger, either extract the independent owners or
+explain why the remaining work is cohesive in
+[cohesion.json](cohesion.json). Bind that decision to the current path and
+source digest. Name the authority, invariant, consumers and concrete constraint
+on extraction. Remove stale decisions after moves or shrinkage. The check
+can detect missing or outdated evidence. The independent reviewer must verify
+the reasoning, including private state and indirect callers. Reject a digest
+refresh without that assessment, as well as file chopping or consolidation
+that conceals mixed ownership.
+
+Each independent decision belongs to one cohesive package or native module
+from its first implementation. Changing a mixed responsibility includes moving
+the whole decision, its state and its consumers to that owner. Keep steps of
+the same decision together. Import defining owners directly. Preserve order,
+error precedence, compatibility, lifetime and recovery through the move.
 Review the complete capability: command entrypoints, implementation, fixtures,
 tests and actual consumers. Keep entrypoints thin and put feature tests with
 their owner; shared test setup must not become a production dependency. A root
@@ -58,11 +90,26 @@ Do not leave a second implementation or an unused forwarding facade behind.
 When private owner state or required dependency direction prevents extraction,
 keep that capability in one cohesive owner-local file and explain the concrete
 constraint; do not export authority or add forwarding layers just to create a
-folder. File length and one consumer do not justify artificial splits. Existing
-families move when the current change already has an ownership, contract,
-dependency or test-selection benefit, not as unrelated churn. Remove obsolete
+folder. File length and one consumer do not justify artificial splits. Private
+state does not permit a filename family. Remove obsolete
 facades after their consumers migrate. The integrated review checks this package
-choice and the remaining exceptions, rather than merely counting files.
+choice and the remaining exceptions. File counts and shared name prefixes
+cannot establish whether two decisions have the same owner.
+
+The author and independent reviewer must both account for the affected
+decisions, authoritative state, writers, readers, invariants and dependency
+direction in the PR. Reject duplicate policy, newly exported mutable handles,
+mixed responsibilities, unexplained owner-local choices and test coverage lost
+through relocation. This applies to Go, scripts, fixtures, installers and
+contributor tools. Follow capabilities through callbacks and indirect calls
+even when the static checks cannot resolve them.
+
+Use language visibility to confine write access. Extend existing typed
+architecture or script ownership checks when adding protected operations or
+changing permitted dependencies. Include a violating case and a corrected
+counterpart. Move the permission with its owner and remove the old grant.
+The [contributor guide](../../docs/contributing.md#architecture-and-maintained-source)
+describes how those checks run.
 
 ## Lifecycle tests
 
@@ -147,7 +194,9 @@ consumers that need operational state until they can finish from durable facts.
 Admission does not wait for background maintenance. Shutdown acknowledgement
 is not independently observed process exit.
 
-One Start owner owns one Wait. Retain pending-command handles, original errors
+One `Cmd.Start` owner owns one `Cmd.Wait`. See the
+[lifetime rules](delegation-invariants.md#forbidden-signal-policy) for the
+fixed parent-exit fixture. Retain pending-command handles, original errors
 and resource cleanup before outer-boundary sanitization. Directory/FIFO removal
 requires pinned invocation-owned object and parent identities; replacement,
 unknown closure or a pathname alone cannot authorize deletion. Never remove

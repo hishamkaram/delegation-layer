@@ -16,7 +16,7 @@ from scripts.acceptance.supervisor.binding import _SUPERVISOR_BINDING_OPTIONAL_K
 from scripts.acceptance.supervisor.binding import _validate_supervisor_binding
 from scripts.acceptance.tasks.metadata import _validate_ordinary_metadata
 from scripts.acceptance.tasks.specification import _validate_task_record
-from scripts.acceptance.workspaces.admission_evidence import _validate_historical_workspace_attempt
+from scripts.acceptance.workspaces.admission.evidence import _validate_historical_workspace_attempt
 from pathlib import Path
 from typing import Callable
 

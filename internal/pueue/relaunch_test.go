@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/restartfixture"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport/waitfixture"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
@@ -196,7 +197,7 @@ func runtimeRestartNativeFixture(t *testing.T) (nativePrivateSupervisorFixture, 
 	client, err := fixture.bindWithControlOwner(t, func(legacy DaemonWaitOwner) DaemonWaitOwner {
 		owner.legacy = legacy
 		return owner
-	}, os.Args[0])
+	}, ownerpath.Executable(t))
 	if err != nil {
 		t.Fatal(err)
 	}

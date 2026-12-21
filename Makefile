@@ -17,41 +17,42 @@ GOVULN_BIN := $(BIN_DIR)/govulncheck
 GORELEASER_BIN := $(BIN_DIR)/goreleaser
 # Repository validators; their focused targets add their own tests, while check runs
 # only these because test-python already runs every Python test.
-VERIFY_SKILLS := python3 scripts/verify_skills.py
-VERIFY_ACCEPTANCE_OWNERSHIP := python3 scripts/verify_acceptance_ownership.py
+REQUIRE_GO_GUARDS := python3 -m scripts.maintainability.gotests.results
+VERIFY_SKILLS := python3 scripts/maintainability/skills/cli.py
+VERIFY_ACCEPTANCE_OWNERSHIP := python3 scripts/maintainability/ownership/cli.py
 
 .PHONY: tools tool-versions fmt fmt-check config-check vet lint verify-gates verify-tooling-regressions verify-skills verify-diagram-checksums verify-acceptance-ownership skill-package-check plugin-package-check test-race test-python test-native-harness test-evidence-tools build smoke-cli vuln check acceptance-protocol supervisor-fixtures acceptance-supervisor acceptance-private-cli acceptance-private-cli-default-stop acceptance-supervisor-handoff acceptance-supervisor-upgrade-recovery acceptance-workspaces acceptance-agy codex-acceptance-tools acceptance-codex acceptance-codex-timeout-resume acceptance-codex-review claude-acceptance-tools acceptance-claude acceptance-claude-interactive acceptance-pi acceptance-opencode acceptance-native acceptance-native-lifetime
 
 tools: tools-go
-	python3 scripts/static_tools.py install
+	python3 scripts/maintainability/static/tools.py install
 
 .PHONY: tools-go tools-node check-platform
 tools-go:
-	./scripts/install-tools.sh
+	./scripts/tooling/install.sh
 
 tools-node:
-	python3 -c 'from scripts.static_tools import node_tools; node_tools(install=True)'
+	python3 -c 'from scripts.maintainability.static.node import node_tools; node_tools(install=True)'
 
 .PHONY: static-tool-versions lint-static verify-static-gates diagnostic-tools diagnostics
 static-tool-versions:
-	python3 scripts/static_tools.py verify
+	python3 scripts/maintainability/static/tools.py verify
 
 lint-static: static-tool-versions
-	python3 scripts/static_analysis.py all
+	python3 scripts/maintainability/static/analysis.py all
 
 verify-static-gates: static-tool-versions
-	python3 scripts/verify_static_gates.py
+	python3 scripts/maintainability/static/proof.py
 
 diagnostic-tools:
-	python3 scripts/static_tools.py install --diagnostic
+	python3 scripts/maintainability/static/tools.py install --diagnostic
 
 diagnostics:
-	python3 scripts/static_tools.py verify --diagnostic
-	python3 scripts/verify_static_gates.py --diagnostic
-	python3 scripts/static_analysis.py diagnostics
+	python3 scripts/maintainability/static/tools.py verify --diagnostic
+	python3 scripts/maintainability/static/proof.py --diagnostic
+	python3 scripts/maintainability/static/analysis.py diagnostics
 
 tool-versions:
-	./scripts/check-tool-versions.sh
+	./scripts/tooling/versions.sh
 
 fmt: tool-versions
 	@formatter_sources=$$(mktemp) || exit $$?; trap 'rm -f "$$formatter_sources"' EXIT; \
@@ -80,16 +81,15 @@ lint: tool-versions
 	"$(GOLANGCI_BIN)" run ./...
 
 verify-tooling-regressions: tool-versions
-	./scripts/verify-tooling-regressions.sh
+	./scripts/tooling/regressions.sh
 
 verify-gates: tool-versions
-	./scripts/verify-gates.sh
-	./scripts/verify-tooling-regressions.sh
+	./scripts/tooling/lint.sh
+	./scripts/tooling/regressions.sh
 
 verify-skills:
 	$(VERIFY_SKILLS)
-	python3 -m unittest discover -s scripts -p 'test_verify_skills.py' -v
-	python3 -m unittest discover -s scripts -p 'test_skill_examples.py' -v
+	python3 -m unittest discover -s scripts/maintainability/skills/tests -t scripts -p 'test_*.py' -v
 
 verify-diagram-checksums:
 	@if command -v sha256sum >/dev/null 2>&1; then \
@@ -103,49 +103,54 @@ verify-diagram-checksums:
 
 verify-acceptance-ownership:
 	$(VERIFY_ACCEPTANCE_OWNERSHIP)
-	python3 -m unittest discover -s scripts -p 'test_verify_acceptance_ownership.py' -v
+	python3 -m unittest discover -s scripts/maintainability/ownership/tests -t scripts -p 'test_*.py' -v
 
 skill-package-check:
-	./scripts/check-skill-package.sh
+	./scripts/installer_tests/package.sh
 
 plugin-package-check:
-	./scripts/check-plugin-package.sh
+	./scripts/plugin_tests/package.sh
 
-.PHONY: check-docs
+.PHONY: check-docs check-organization
+check-organization:
+	go run ./cmd/check-organization
+
 # Content validators use the project compiler, not the runtime tool/native matrix.
-check-docs:
+check-docs: check-organization
 	$(VERIFY_SKILLS)
 	$(MAKE) verify-diagram-checksums plugin-package-check
-	python3 -m unittest discover -s scripts -p 'test_verify_skills.py' -v
-	python3 -m unittest discover -s scripts -p 'test_skill_examples.py' -v
-	python3 -m unittest discover -s scripts/acceptance/skill_routing/tests -t scripts -p 'test_skill_routing.py' -v
+	python3 -m unittest discover -s scripts/maintainability/skills/tests -t scripts -p 'test_*.py' -v
+	python3 -m unittest discover -s scripts/acceptance/skill_routing/tests/contracts -t scripts -p 'test_*.py' -v
 	python3 -m unittest discover -s scripts/acceptance/native/tests -t scripts -p 'test_aggregate.py' -k test_public_option_docs_cover_ccr_required_model_and_effort -v
-	go test -count=1 ./internal/app -run '^TestProviderGuideMatchesNativeCatalog$$'
+	go test -count=1 ./internal/app/nativecatalog -run '^TestProviderGuideMatchesNativeCatalog$$'
 
 # -timeout is the per-test-binary aggregate hang watchdog, not a latency requirement;
 # functional and cleanup deadlines stay inside each test.
-# Run the process-heavy app suite separately on macOS to keep other test binaries
-# off the runner while it executes. Its aggregate watchdog accounts for host variance.
+# Process-heavy tests also live in app subpackages. On macOS keep them off
+# the other suites and run one app test binary at a time under the longer watchdog.
+# GNU Make 3.81 ignores .SHELLFLAGS. Preserve failures from both stages of each pipeline.
 test-race: tool-versions
-	@host=$$(uname -s) || exit $$?; \
+	@set -o pipefail || exit $$?; \
+	host=$$(uname -s) || exit $$?; \
 	if [[ "$$host" != Darwin ]]; then \
 	    echo "Running Go race tests (30m package watchdog)"; \
-	    exec go test -race -count=1 -timeout=30m ./...; \
+	    go test -race -json -count=1 -timeout=30m ./... | $(REQUIRE_GO_GUARDS); exit $$?; \
 	fi; \
 	app=$$(go list -race ./internal/app) || exit $$?; \
 	packages=$$(go list -race ./...) || exit $$?; \
-	other=(); found_app=false; \
+	other=(); application=(); found_app=false; \
 	while IFS= read -r package; do \
-	    if [[ "$$package" == "$$app" ]]; then found_app=true; \
+	    if [[ "$$package" == "$$app" ]]; then found_app=true; application+=("$$package"); \
+	    elif [[ "$$package" == "$$app/"* ]]; then application+=("$$package"); \
 	    else other+=("$$package"); fi; \
 	done <<< "$$packages"; \
 	if [[ "$$found_app" != true || -z "$${other[0]:-}" ]]; then \
 	    echo "ERROR: could not partition the app race suite from other Go packages" >&2; exit 1; \
 	fi; \
 	echo "Running Go race tests for other packages (30m package watchdog)"; \
-	go test -race -count=1 -timeout=30m "$${other[@]}" || exit $$?; \
+	go test -race -json -count=1 -timeout=30m "$${other[@]}" | $(REQUIRE_GO_GUARDS) base || exit $$?; \
 	echo "Running internal/app race tests (45m package watchdog)"; \
-	go test -race -count=1 -timeout=45m ./internal/app
+	go test -race -json -count=1 -p 1 -timeout=45m "$${application[@]}" | $(REQUIRE_GO_GUARDS) app
 
 # The one standard discovery of every Python test below scripts; check runs Python tests only here.
 # The focused targets below stay for direct contributor and acceptance use.
@@ -157,13 +162,9 @@ test-native-harness:
 
 test-evidence-tools:
 	python3 -m unittest discover -s scripts/acceptance/native_evidence/tests -t scripts -p 'test_*.py' -v
-	python3 -m unittest discover -s scripts -p 'test_verify_release_archive.py' -v
-	python3 -m unittest discover -s scripts -p 'test_release_*.py' -v
-	python3 -m unittest discover -s scripts -p 'test_published_install*.py' -v
-	python3 -m unittest discover -s scripts -p 'test_candidate_*.py' -v
 	python3 -m unittest discover -s scripts/release_tests -t scripts -p 'test_*.py' -v
-	python3 -m unittest discover -s scripts -p 'test_homebrew_formula_render.py' -v
-	python3 -m unittest discover -s scripts -p 'test_actions_artifacts.py' -v
+	python3 -m unittest discover -s scripts/maintainability/workflow -t scripts -p 'test_discovery.py' -v
+	python3 -m unittest discover -s scripts/acceptance/skill_routing/tests/candidate -t scripts -p 'test_*.py' -v
 
 build: tool-versions
 	@mkdir -p bin dist/delegate-darwin-amd64 dist/delegate-darwin-arm64 dist/delegate-linux-amd64 dist/delegate-linux-arm64
@@ -197,7 +198,7 @@ tui-fixtures: tool-versions
 	CGO_ENABLED=0 go test -c -buildvcs=false -o bin/tui-native ./internal/lifetime
 
 acceptance-tui: build tui-fixtures
-	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/tui-acceptance.XXXXXX"); \
+	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/tui-acceptance.XXXXXX") || exit $$?; \
 	receipt_dir="$$receipt_dir/proof"; \
 	echo "Native TUI acceptance evidence: $$receipt_dir/receipt.json"; \
 	python3 -m scripts.acceptance.tui.cli \
@@ -223,7 +224,7 @@ acceptance-supervisor: tool-versions
 	./scripts/acceptance/supervisor/run.sh
 
 acceptance-private-cli: tool-versions
-	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/private-cli-acceptance.XXXXXX"); \
+	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/private-cli-acceptance.XXXXXX") || exit $$?; \
 	echo "Private CLI acceptance evidence: $$receipt_dir/receipt.json"; \
 	python3 scripts/acceptance/private_cli/cli.py \
 		--source-root "$(CURDIR)" \
@@ -235,7 +236,7 @@ acceptance-private-cli: tool-versions
 
 .PHONY: acceptance-scheduler acceptance-scheduler-upgrade acceptance-upgrade-chain
 acceptance-scheduler: tool-versions
-	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/scheduler-acceptance.XXXXXX"); \
+	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/scheduler-acceptance.XXXXXX") || exit $$?; \
 	echo "Scheduler acceptance output: $$receipt_dir/results"; \
 	python3 scripts/acceptance/private_cli/scheduler/cli.py \
 		--source-root "$(CURDIR)" \
@@ -244,7 +245,7 @@ acceptance-scheduler: tool-versions
 		--output "$$receipt_dir/results"
 
 acceptance-scheduler-upgrade: tool-versions
-	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/scheduler-upgrade.XXXXXX"); \
+	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/scheduler-upgrade.XXXXXX") || exit $$?; \
 	python3 -m scripts.acceptance.private_cli.scheduler.upgrade \
 		--source-root "$(CURDIR)" --baseline all \
 		--pueue "$${DELEGATE_TEST_PUEUE:-$(BIN_DIR)/test-supervisor/pueue}" \
@@ -252,7 +253,7 @@ acceptance-scheduler-upgrade: tool-versions
 		--output "$$receipt_dir/results"
 
 acceptance-upgrade-chain: tool-versions
-	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/upgrade-chain.XXXXXX"); \
+	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/upgrade-chain.XXXXXX") || exit $$?; \
 	python3 -m scripts.acceptance.private_cli.scheduler.recovery_chain \
 		--source-root "$(CURDIR)" \
 		--pueue "$${DELEGATE_TEST_PUEUE:-$(BIN_DIR)/test-supervisor/pueue}" \
@@ -260,7 +261,7 @@ acceptance-upgrade-chain: tool-versions
 		--output "$$receipt_dir/results"
 
 acceptance-private-cli-default-stop: tool-versions
-	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/private-cli-acceptance.XXXXXX"); \
+	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/private-cli-acceptance.XXXXXX") || exit $$?; \
 	echo "Default stop acceptance evidence: $$receipt_dir/receipt.json"; \
 	python3 scripts/acceptance/private_cli/cli.py \
 		--source-root "$(CURDIR)" \
@@ -310,7 +311,7 @@ acceptance-nested-survival: nested-survival-fixture
 		--output "$$receipt_dir/receipt.json"
 
 acceptance-supervisor-handoff: tool-versions
-	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/private-cli-acceptance.XXXXXX"); \
+	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/private-cli-acceptance.XXXXXX") || exit $$?; \
 	echo "Supervisor handoff acceptance evidence: $$receipt_dir/receipt.json"; \
 	python3 scripts/acceptance/private_cli/cli.py \
 		--source-root "$(CURDIR)" \
@@ -322,7 +323,7 @@ acceptance-supervisor-handoff: tool-versions
 		--output "$$receipt_dir/receipt.json"
 
 acceptance-supervisor-upgrade-recovery: tool-versions
-	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/private-cli-acceptance.XXXXXX"); \
+	@receipt_dir=$$(mktemp -d "$(BIN_DIR)/private-cli-acceptance.XXXXXX") || exit $$?; \
 	echo "Supervisor upgrade recovery evidence: $$receipt_dir/receipt.json"; \
 	python3 scripts/acceptance/private_cli/cli.py \
 		--source-root "$(CURDIR)" \
@@ -381,11 +382,11 @@ acceptance-opencode: build test-native-harness nested-survival-fixture task-inve
 # login prerequisite is unavailable. The aggregate keeps that explicit state
 # neutral while still failing on a real acceptance failure (exit 1).
 acceptance-native: build test-native-harness nested-survival-fixture task-inventory-fixture
-	./scripts/acceptance/native/run_all.sh
+	./scripts/acceptance/native/aggregate.sh
 
 .PHONY: acceptance-independent-startup acceptance-independent-startup-prepared
 acceptance-independent-startup: tool-versions
-	./scripts/install-test-supervisor.sh
+	./scripts/pueue_assets/install.sh
 	$(MAKE) acceptance-independent-startup-prepared
 
 acceptance-independent-startup-prepared: tool-versions
@@ -397,12 +398,12 @@ acceptance-independent-startup-prepared: tool-versions
 		./internal/lifetime ./internal/scheduler/host
 	# Check native identity and shutdown leases before resident fixtures.
 	go test -race -count=1 -timeout=4m -v \
-		-run '^Test(SameProcess|NewProcessRefRejectsMalformedRecognizedDarwinTokens|DarwinProcessPresent|ProcessGroupObservesStartedZombieBeforeWait|NestedNativeObservationPreservesCallerContext)' ./internal/lifetime
+		-run '^Test(SameProcess|NewProcessRefRejectsMalformedRecognizedDarwinTokens|DarwinProcessPresent|ProcessGroupObservesStartedZombieBeforeWait|NestedNativeObservationPreservesCallerContext)' ./internal/lifetime ./internal/lifetime/process ./internal/lifetime/processwatch
 	DELEGATE_SHUTDOWN_LEASE_PROOF=1 \
 	DELEGATE_SHUTDOWN_LEASE_PUEUE="$(BIN_DIR)/test-supervisor/pueue" \
-	go test -race -count=1 -timeout=4m -v -run '^TestShutdownLease' ./internal/lifetime
+	go test -race -count=1 -timeout=4m -v -run '^TestShutdownLease' ./internal/lifetime ./internal/lifetime/testsupport/descriptors ./internal/lifetime/testsupport/exitwatch ./internal/lifetime/testsupport/leasefixture ./internal/lifetime/testsupport/pueuefixture
 	go build -buildvcs=false -o "$(BIN_DIR)/test-supervisor/delegate-run" ./cmd/delegate-run
-	go test -c -race -o "$(BIN_DIR)/test-supervisor/private-control-fixture.test" ./internal/pueue/internal/control
+	go test -c -race -o "$(BIN_DIR)/test-supervisor/private-control-fixture.test" ./internal/pueue
 	DELEGATE_SHUTDOWN_LEASE_PROOF=1 \
 	DELEGATE_SHUTDOWN_LEASE_PUEUE="$(BIN_DIR)/test-supervisor/pueue" \
 	DELEGATE_SHUTDOWN_LEASE_CONTROL_FIXTURE="$(BIN_DIR)/test-supervisor/private-control-fixture.test" \
@@ -410,21 +411,26 @@ acceptance-independent-startup-prepared: tool-versions
 	go test -race -count=1 -timeout=4m -v -run '^TestManagedShutdownLease' ./internal/lifetime
 	go test -race -count=1 -timeout=4m -v \
 		-run '^Test(Infrastructure|Lease|Adopt|CloseSerializesWithBorrower|Origin|ReadOrigin|Startup|OwnerPublication|OwnerJournal|RootPin|IntentJournal|Context|IntentRequires|Endpoint|DecodeStrictByteSlice|WithoutProcessScopeMarker|ConfigureProcessScopeEnvironment)' \
-		./internal/supervisor ./internal/supervisor/installation ./internal/taskdir ./internal/task ./internal/lifetime
+		./internal/taskdir ./internal/controlrecord ./internal/task/prooferr ./internal/lifetime/scopeenv ./internal/supervisor/control ./internal/supervisor/control/internal/launchcontext ./internal/taskdir/internal/rootidentity ./internal/taskdir/origininventory
 	go test -race -count=1 -timeout=4m -v \
 		-run '^Test(ContinuationPair|ResolveSavedSupervisorClient|AcceptedSupervisorPair|ControlContinuation|ControlRuntimeSaved|RecoveryCandidate|PrepareAdmissionSupervisorAcceptsCompatibleDaemonBeforeScheduling|PrivateAdmissionRuntimeRefusesDifferentLogicalGenerationWithoutAuthorization|PrepareTaskSupervisorDefersCompatibleRuntimeMaintenance|ReadTaskMetadataSupervisor|RoutedCleanup)' \
-		./internal/supervisor ./internal/supervisor/installation ./internal/tasklifecycle
+		./internal/supervisor/installation ./internal/supervisor/selection ./internal/supervisor/control ./internal/supervisor/binding ./internal/supervisor/binding/recovery ./internal/tasklifecycle/admissioncleanup
 	go test -race -count=1 -timeout=4m -v \
-		-run '^Test(Issue135PublicContinuation|InfrastructureEstablishmentHost|InfrastructureRouting|ModelDiscoveryPrivatePreparationUsesCapturedRoutingFault|ModelDiscoveryCleanupRetainsRoutingStore|SchedulerObservationCleanupRetainsRoutingStore|SchedulerCleanup|SchedulerObserveRetains|SchedulerDispatchRetains|RoutedManualMigration|ManualMigrationReport)' ./internal/app ./internal/app/infrastructurehost
+		-run '^Test(PublicContinuation|InfrastructureEstablishmentHost|InfrastructureRouting|ModelDiscoveryPrivatePreparationUsesCapturedRoutingFault|ModelDiscoveryCleanupRetainsRoutingStore|SchedulerObservationCleanupRetainsRoutingStore|SchedulerCleanup|SchedulerObserveRetains|SchedulerDispatchRetains|RoutedManualMigration|ManualMigrationReport)' ./internal/app ./internal/app/infrastructurehost ./internal/app/infrastructurehost/outsidehost ./internal/app/infrastructurehost/ownercontact ./internal/app/infrastructurehost/helperrefresh ./internal/app/supervisormigration ./internal/app/schedulerloop ./internal/app/modeldiscovery ./internal/app/schedulercleanup
 	go test -race -count=1 -timeout=4m -v \
 		-run '^Test(Scheduler(CleanupUnresolved|TaskCleanupMarker|SelectedResult|RunJoinsRemainingWorker)|Host(PermanentChildFault|CleanupFrame|UnverifiedCleanup|ReportsOneCleanup))' \
 		./internal/scheduler/runtime ./internal/scheduler/host
 	go test -race -count=1 -timeout=4m -v \
-		-run '^Test(ObservePrivateRestore|PrivateRestore|ProbeSavedPrivateCompatible|ProbeSavedPrivateTaskObservation|ExactPrivatePairComparisonReadFaultStaysHard|PrivateAdmissionRuntime|CheckPrivateAdmissionRuntime|PrivateBootstrap|ManagedShutdown|LegacyUnscopedShutdown|StopRecoveredWithinBootstrap|BootstrapCleanup|FinishPrivateBootstrap|RetainBootstrapLock)' ./internal/pueue/internal/control
-	go test -race -count=1 -timeout=4m -v ./internal/supervisor/infrastructure
+		-run '^Test(ObservePrivateRestore|PrivateRestore|ProbeSavedPrivateCompatible|ProbeSavedPrivateTaskObservation|ExactPrivatePairComparisonReadFaultStaysHard|PrivateAdmissionRuntime|CheckPrivateAdmissionRuntime|PrivateBootstrap|ManagedShutdown|LegacyUnscopedShutdown|StopRecoveredWithinBootstrap|BootstrapCleanup|FinishPrivateBootstrap|RetainBootstrapLock)' ./internal/pueue ./internal/pueue/internal/restorearchive ./internal/pueue/internal/restorestream ./internal/pueue/internal/generationphase
+	# Bound each serial infrastructure test binary without changing native deadlines.
+	# Keep subtests with their parent. The final complement also runs new names.
+	go test -race -count=1 -timeout=4m -v -run '^TestOwner[A-M]' ./internal/supervisor/infrastructure/...
+	go test -race -count=1 -timeout=4m -v -run '^TestOwner([^A-M]|$$)' ./internal/supervisor/infrastructure/...
+	go test -race -count=1 -timeout=4m -v -run '^Test[RS]' ./internal/supervisor/infrastructure/...
+	go test -race -count=1 -timeout=4m -v -skip '^Test(Owner|[RS])' ./internal/supervisor/infrastructure/...
 
 acceptance-native-lifetime: tool-versions
-	python3 -m unittest discover -s scripts/acceptance/native_lifetime/tests -t scripts -p 'test_proof.py' -v
+	python3 -m unittest discover -s scripts/acceptance/native_lifetime/tests -t scripts -p 'test_*.py' -v
 	python3 scripts/acceptance/native_lifetime/cli.py --output "$${DELEGATE_NATIVE_LIFETIME_RECEIPT:-bin/native-lifetime-proof/receipt.json}"
 
 # Note: vuln requires access to the public vulnerability database (https://vuln.go.dev);
@@ -438,6 +444,7 @@ check:
 
 check-platform:
 	$(MAKE) tool-versions
+	$(MAKE) check-organization
 	$(VERIFY_SKILLS)
 	$(MAKE) verify-diagram-checksums
 	$(VERIFY_ACCEPTANCE_OWNERSHIP)
@@ -466,12 +473,12 @@ acceptance-inspection: tool-versions test-native-harness
 
 .PHONY: acceptance-remote acceptance-remote-prepared
 acceptance-remote: tool-versions
-	./scripts/install-test-supervisor.sh
+	./scripts/pueue_assets/install.sh
 	$(MAKE) acceptance-remote-prepared
 
 acceptance-remote-prepared: tool-versions
 	@mkdir -p "$(BIN_DIR)/remote-acceptance"
-	@run_directory=$$(mktemp -d "$(BIN_DIR)/remote-acceptance/run.XXXXXXXX"); \
+	@run_directory=$$(mktemp -d "$(BIN_DIR)/remote-acceptance/run.XXXXXXXX") || exit $$?; \
 	python3 scripts/acceptance/remote/cli.py --build \
 		--candidate "$$run_directory/installation" \
 		--supervisor "$(BIN_DIR)/test-supervisor/pueue" \

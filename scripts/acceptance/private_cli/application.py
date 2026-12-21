@@ -15,10 +15,10 @@ from scripts.acceptance.private_cli.contention.controls import run_prepared_mode
 from scripts.acceptance.private_cli.contention.policy import MODERN_CONTENTION_SCENARIO
 
 
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
 from scripts.acceptance.private_cli.finalization import finalize_fixture
 from scripts.acceptance.private_cli.arguments import parse_arguments
-from scripts.acceptance.private_cli.fixture_setup import prepare_fixture
+from scripts.acceptance.private_cli.fixture.setup import prepare_fixture
 from scripts.acceptance.private_cli.initial import prepare_initial_observations
 from scripts.acceptance.private_cli.arguments import prepare_receipt
 from scripts.acceptance.private_cli.capacity.entry import run_capacity_scenario

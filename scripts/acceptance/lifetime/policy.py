@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 import posixpath
+from typing import TypeGuard
 from scripts.acceptance.evidence.digests import sha
 from scripts.acceptance.evidence.encoding import canonical_go_json
 from scripts.acceptance.evidence.limits import MAX_CONTROL_BYTES
@@ -18,10 +19,22 @@ from scripts.acceptance.evidence.validation import require
 from scripts.acceptance.lifetime.identity import _lifetime_token
 
 
+# Go decodes a record's `int` fields as int64 on the supported 64-bit hosts.
+GO_INT_MIN = -(1 << 63)
+GO_INT_MAX = (1 << 63) - 1
+
+
+def _go_int(value: object) -> TypeGuard[int]:
+    """Report whether a decoded JSON value is one Go `int` would accept (never bool)."""
+    return type(value) is int and GO_INT_MIN <= value <= GO_INT_MAX
+
+
 def _lifetime_deadline(record: Mapping[str, object], owner_kind: str,
                        label: str) -> tuple[datetime, int] | None:
     unlimited = record.get("unlimited", False)
     require(type(unlimited) is bool, label + " unlimited marker must be boolean")
+    # Go omits the zero marker; a written-out false is evidence Go never wrote.
+    require(unlimited or "unlimited" not in record, label + " unlimited marker is not canonical")
     if unlimited:
         require(owner_kind == "task" and record.get("deadline") == "",
                 label + " unlimited execution requires a task owner and no deadline")
@@ -162,30 +175,42 @@ def _validate_lifetime_wait(
         _exact_keys(wait, {
             "schema_version", "root_id", "task_id", "registration_sha256",
             "child_pid", "result", "observed_at",
-        }, {"worker_sha256", "exit_code"}, label=f"{evidence} lifetime worker Wait for {task}")
+        }, {"worker_sha256", "exit_code", "intent_sha256", "absence_proof", "observed_boot_id"},
+            label=f"{evidence} lifetime worker Wait for {task}")
+        # Absence fields belong only to a recovered absence disposition.
+        require(all(key not in wait for key in ("intent_sha256", "absence_proof", "observed_boot_id")),
+                f"{evidence} lifetime worker Wait binding mismatch for {task}")
         wait_result = wait.get("result")
+        # Go's DecodeStrict rejects an explicit null for every present field;
+        # only omission yields a nil exit code.
         exit_code = wait.get("exit_code")
+        exit_code_omitted = "exit_code" not in wait
+        require(exit_code_omitted or _go_int(exit_code),
+                f"{evidence} lifetime worker Wait exit code is invalid for {task}")
         worker_sha = wait.get("worker_sha256", "")
         child_pid = wait.get("child_pid")
         started_wait = (
-            (wait_result == "success" and type(exit_code) is int and exit_code == 0) or
-            (wait_result == "exit-error" and type(exit_code) is int and exit_code != 0) or
-            (wait_result == "wait-error" and (exit_code is None or type(exit_code) is int)))
-        not_started = (wait_result == "not-started" and worker_sha == "" and
-                       child_pid == 0 and exit_code is None)
+            (wait_result == "success" and exit_code == 0 and not exit_code_omitted) or
+            (wait_result == "exit-error" and not exit_code_omitted and exit_code != 0) or
+            wait_result == "wait-error")
+        # A workerless disposition carries no worker digest; Go omits it.
+        workerless = "worker_sha256" not in wait
+        not_started = (wait_result == "not-started" and workerless and
+                       child_pid == 0 and exit_code_omitted)
         if not (type(wait.get("schema_version")) is int and wait["schema_version"] == 1 and
                 wait.get("root_id") == root and wait.get("task_id") == task and
                 wait.get("registration_sha256") == registration_digest and
                 (worker_sha == "" or _hex_digest(worker_sha)) and
-                type(child_pid) is int and (started_wait or not_started)):
+                _go_int(child_pid) and (started_wait or not_started)):
             raise AcceptanceFailure(f"{evidence} lifetime worker Wait binding mismatch for {task}")
         if worker is None:
-            # A started child Wait without a bound worker identity: the worker
-            # never received its hello acknowledgement, so it launched nothing.
-            # Only an exact scope proves that independently of the launch set.
-            unbound_started = (started_wait and "worker_sha256" not in wait and child_pid > 0 and
+            # A not-started disposition launched nothing. A started child Wait
+            # without a bound worker identity: the worker never received its
+            # hello acknowledgement, so it launched nothing. Only an exact
+            # scope proves that independently of the launch set.
+            unbound_started = (started_wait and workerless and child_pid > 0 and
                                (assurance == "exact" or not launches))
-            require(not_started or unbound_started,
+            require((not_started and not launches) or unbound_started,
                     f"{evidence} lifetime worker Wait binding mismatch for {task}")
         else:
             require(worker_sha == worker_digest and child_pid == worker["pid"] and started_wait,

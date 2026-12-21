@@ -9,7 +9,7 @@ import time
 from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.evidence.records import _read_control_record
 from scripts.acceptance.evidence.validation import require
-from scripts.acceptance.private_cli.capture import borrow_capture_root
+from scripts.acceptance.directories.borrow import borrow_capture_root
 from scripts.acceptance.private_cli.capture import run_captured_text_command
 from scripts.acceptance.private_cli.commands import run_json
 from scripts.acceptance.private_cli.nested.policy import timestamp_ns

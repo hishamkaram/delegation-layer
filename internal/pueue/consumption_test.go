@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/commandlog"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/queueobservation"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -93,7 +94,7 @@ func TestControlAdmissionReleasedDuringDupDoesNotConsumePermit(t *testing.T) {
 	original := consumeTestDecoy(t)
 	interposer := &admissionReleaseDuringDup{resource: resource, original: original}
 	ctx := WithControlLease(WithControlLease(t.Context(), interposer), resource)
-	fake.client.options.ControlOwnerExecutable = os.Args[0]
+	fake.client.options.ControlOwnerExecutable = ownerpath.Executable(t)
 	fake.client.options.Observer = interposer.observe
 	_, err := fake.client.SubmitStagedWithGate(ctx, permit, launch, noApplicationGate(), func(queueobservation.Observation) error { return nil })
 	if !errors.Is(err, task.ErrPermitAlreadyUsed) || errors.Is(err, ErrSubmissionUncertain) {
@@ -133,7 +134,7 @@ func TestControlOwnerConsumeFailureClosesPreparedResources(t *testing.T) {
 	resource := consumeTestLifetimeLease(t, fixture.store)
 	interposer := &admissionReleaseDuringDup{original: consumeTestDecoy(t), armed: true}
 	ctx := WithControlLease(WithControlLease(t.Context(), resource), interposer)
-	fake.client.options.ControlOwnerExecutable = os.Args[0]
+	fake.client.options.ControlOwnerExecutable = ownerpath.Executable(t)
 	cause := errors.New("canonical consume refused")
 	result, err := fake.client.command(ctx, func() error {
 		if len(interposer.duplicates) != 1 {
@@ -214,7 +215,7 @@ func TestControlOwnerManagedStagedSubmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { releaseStagedSubmissionPermit(t, permit) })
-	fake.client.options.ControlOwnerExecutable = os.Args[0]
+	fake.client.options.ControlOwnerExecutable = ownerpath.Executable(t)
 	if fake.client.privateConstruction != nil {
 		t.Fatal("fixture must exercise an external bound supervisor")
 	}
@@ -243,7 +244,7 @@ func TestControlOwnerManagedStagedSubmission(t *testing.T) {
 func TestControlAdmissionManagedSubmissionRequiresACommit(t *testing.T) {
 	fake := newFakeSupervisor(t, "ok")
 	_, permit, _, launch := prepareStagedOrdinarySubmission(t, fake)
-	fake.client.options.ControlOwnerExecutable = os.Args[0]
+	fake.client.options.ControlOwnerExecutable = ownerpath.Executable(t)
 	before := len(commandlog.Read(t, fake.logPath))
 	observation, err := fake.client.SubmitStagedWithGate(context.Background(), permit, launch, noApplicationGate(), nil)
 	if !errors.Is(err, protocol.ErrConfiguration) || observation.Matched || permit.IsConsumed() {
@@ -256,7 +257,8 @@ func TestControlAdmissionManagedSubmissionRequiresACommit(t *testing.T) {
 
 func TestControlAdmissionClientViewsFollowImmutableClone(t *testing.T) {
 	fake := newFakeSupervisor(t, "ok")
-	client, err := NewClient(fake.client.Binding(), Options{ObservationTimeout: time.Second, ControlOwnerExecutable: os.Args[0]})
+	executable := ownerpath.Executable(t)
+	client, err := NewClient(fake.client.Binding(), Options{ObservationTimeout: time.Second, ControlOwnerExecutable: executable})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +271,7 @@ func TestControlAdmissionClientViewsFollowImmutableClone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if client.options.ControlOwnerExecutable != os.Args[0] || clone.options.ControlOwnerExecutable != os.Args[0] || client.ControlTimeout() != PrivateControlTimeout(Options{ObservationTimeout: time.Second}) || clone.ControlTimeout() != PrivateControlTimeout(Options{ObservationTimeout: 2 * time.Second}) {
+	if client.options.ControlOwnerExecutable != executable || clone.options.ControlOwnerExecutable != executable || client.ControlTimeout() != PrivateControlTimeout(Options{ObservationTimeout: time.Second}) || clone.ControlTimeout() != PrivateControlTimeout(Options{ObservationTimeout: 2 * time.Second}) {
 		t.Fatal("derived views lost selected owner/budget or changed original")
 	}
 	var absent *Client

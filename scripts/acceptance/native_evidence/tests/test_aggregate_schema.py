@@ -11,8 +11,7 @@ from unittest.mock import patch
 import scripts.acceptance.native_evidence.aggregate as native_evidence_aggregate
 import scripts.acceptance.native_evidence.contract as native_evidence_contract
 import time as time
-# Import the module, not the TestCase, so its tests are discovered only once.
-from scripts.acceptance.native_evidence.tests import test_evidence as evidence_tests
+from scripts.acceptance.native_evidence.tests.matrix import MatrixFixture
 from scripts.acceptance.native_evidence import cli as cli
 from scripts.acceptance.native_evidence import validation as validation
 from scripts.acceptance.native_evidence.contract import EvidenceError
@@ -28,8 +27,7 @@ class AggregateSchemaTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="native-aggregate-schema-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve(strict=True)
-        self.fixture = object.__new__(evidence_tests.NativeAcceptanceEvidenceTests)
-        self.fixture.root = self.root
+        self.fixture = MatrixFixture(self.root)
 
     def build(self, label, **keywords):
         value, code = self.fixture.build(root=self.root / label, status="PASS", **keywords)

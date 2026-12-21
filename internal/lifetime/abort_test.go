@@ -12,13 +12,14 @@ import (
 
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 )
 
 // reapKilledChild reaps a child this test killed. Its exit by signal is the
 // expected outcome; any other Wait failure is returned.
-func reapKilledChild(cmd *exec.Cmd) error {
+func reapKilledChild(child OwnedChild) error {
 	var exitErr *exec.ExitError
-	if err := cmd.Wait(); err != nil && !errors.As(err, &exitErr) {
+	if err := child.Wait(); err != nil && !errors.As(err, &exitErr) {
 		return err
 	}
 	return nil
@@ -27,30 +28,43 @@ func reapKilledChild(cmd *exec.Cmd) error {
 // startOwnedChild starts a long-lived child and guarantees it is reaped: the
 // cleanup kills it by exact identity before its single Wait if a test failed
 // before ending it.
-func startOwnedChild(t *testing.T) (*exec.Cmd, processidentity.ProcessRef, <-chan error) {
+func startOwnedChild(t *testing.T) (OwnedChild, processidentity.ProcessRef, <-chan error) {
 	t.Helper()
-	cmd := exec.Command("sleep", "300")
-	if err := cmd.Start(); err != nil {
+	child, ref := prepareChild(t, bindChild)
+	return child, ref, awaitChild(t, child, ref)
+}
+
+func prepareChild(t *testing.T, bind childBinder) (OwnedChild, processidentity.ProcessRef) {
+	t.Helper()
+	cmd := exec.Command("sleep", "20")
+	cmd.Dir = t.TempDir()
+	child, err := startChild(cmd, (*exec.Cmd).Start, (*exec.Cmd).Wait, bind)
+	if err != nil {
 		t.Fatal(err)
 	}
 	ref, err := processwatch.ObserveStartedProcess(cmd.Process.Pid)
 	if err != nil {
-		t.Fatal(errors.Join(err, KillUnwaitedChild(cmd.Process.Pid), reapKilledChild(cmd)))
+		t.Fatal(errors.Join(err, child.KillUnwaited(), reapKilledChild(child)))
 	}
+	return child, ref
+}
+
+func awaitChild(t *testing.T, child OwnedChild, ref processidentity.ProcessRef) <-chan error {
+	t.Helper()
 	done := make(chan error, 1)
 	reaped := make(chan struct{})
 	go func() {
-		done <- cmd.Wait()
+		done <- child.Wait()
 		close(reaped)
 	}()
 	t.Cleanup(func() {
 		// t.Context is already cancelled while cleanup runs.
-		if abortErr := AbortOwnedChild(context.Background(), cmd.Process, ref); abortErr != nil {
+		if abortErr := child.Abort(context.Background(), ref); abortErr != nil {
 			t.Errorf("cleanup abort: %v", abortErr)
 		}
 		<-reaped
 	})
-	return cmd, ref, done
+	return done
 }
 
 func requireKilled(t *testing.T, done <-chan error) {
@@ -71,19 +85,22 @@ func requireKilled(t *testing.T, done <-chan error) {
 }
 
 func TestAbortOwnedChildKillsExactIdentity(t *testing.T) {
-	cmd, ref, done := startOwnedChild(t)
-	if err := AbortOwnedChild(t.Context(), cmd.Process, ref); err != nil {
+	child, ref, done := startOwnedChild(t)
+	if err := child.Abort(t.Context(), ref); err != nil {
 		t.Fatal(err)
 	}
 	requireKilled(t, done)
 	// The exited, reaped child is absent: a repeated abort is a no-op.
-	if err := AbortOwnedChild(t.Context(), cmd.Process, ref); err != nil {
+	if err := child.Abort(t.Context(), ref); err != nil {
 		t.Fatalf("abort after exit: %v", err)
+	}
+	if err := child.KillUnwaited(); !errors.Is(err, scopeerr.ErrUnverifiableLaunch) {
+		t.Fatalf("numeric kill after reap = %v", err)
 	}
 }
 
 func TestAbortOwnedChildIgnoresDifferentIdentity(t *testing.T) {
-	cmd, ref, done := startOwnedChild(t)
+	child, ref, done := startOwnedChild(t)
 	other, err := processwatch.ObserveProcess(ref.PID())
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +109,7 @@ func TestAbortOwnedChildIgnoresDifferentIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = AbortOwnedChild(t.Context(), cmd.Process, stale); err != nil {
+	if err = child.Abort(t.Context(), stale); err != nil {
 		t.Fatalf("abort of a different identity: %v", err)
 	}
 	select {
@@ -103,30 +120,11 @@ func TestAbortOwnedChildIgnoresDifferentIdentity(t *testing.T) {
 }
 
 func TestKillUnwaitedChildBeforeWait(t *testing.T) {
-	cmd := exec.Command("sleep", "300")
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
 	// The exact identity is observed first only so that cleanup can end the
 	// child even when the kill under test reports success without ending it.
-	ref, err := processwatch.ObserveStartedProcess(cmd.Process.Pid)
-	if err != nil {
-		t.Fatal(errors.Join(err, KillUnwaitedChild(cmd.Process.Pid), reapKilledChild(cmd)))
+	child, ref := prepareChild(t, bindChild)
+	if err := child.KillUnwaited(); err != nil {
+		t.Fatal(errors.Join(err, child.Abort(context.Background(), ref), reapKilledChild(child)))
 	}
-	if err = KillUnwaitedChild(cmd.Process.Pid); err != nil {
-		t.Fatal(errors.Join(err, AbortOwnedChild(context.Background(), cmd.Process, ref), reapKilledChild(cmd)))
-	}
-	done := make(chan error, 1)
-	reaped := make(chan struct{})
-	go func() {
-		done <- cmd.Wait()
-		close(reaped)
-	}()
-	t.Cleanup(func() {
-		if abortErr := AbortOwnedChild(context.Background(), cmd.Process, ref); abortErr != nil {
-			t.Errorf("cleanup abort: %v", abortErr)
-		}
-		<-reaped
-	})
-	requireKilled(t, done)
+	requireKilled(t, awaitChild(t, child, ref))
 }

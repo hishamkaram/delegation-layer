@@ -419,6 +419,11 @@ exception above retains its exact predicate and retry bound.
    A returned `failure.inspection.class: inspection_worker_failed` identifies
    Delegate's inspection worker as the failed component, not provider setup;
    the worker's underlying cause can still be unknown.
+   `failure.inspection.class: inspection_durability_uncertain` means Delegate
+   could not prove a record durable. It cannot act on that read. A record
+   just published may already exist. Preserve the task identity and follow
+   `failure.next_action`. A `stop_and_report` ends the attempt. If a retry
+   is authorized, reconcile the same identity without starting new work.
    Ask for a real decision, not permission to perform the bounded diagnosis
    already authorized here.
 
@@ -695,6 +700,10 @@ Read the acknowledgement before observing or repeating a workspace mutation:
 | --- | --- |
 | Exit `3`, reason `requested_action_not_authorized`, next action `retry_exec`, `retry_release`, or `retry_forget` | The requested mutation was not accepted. Observe the workspace without `--operation` until the prior use ends, then retry that exact mutation. `exec` and `release` need `state: retained`; `forget` needs `state: released`. |
 | Exit `3`, next action `watch_workspace` | The action is accepted. Observe the same workspace; add `--operation OP` only when its response supplies `operation_id`. Do not repeat the mutation or invent an operation ID. |
+| Exit `1`, uncertain workspace durability with `state: undetermined` and `evidence_state: unknown` | Report uncertainty. Check workspace status with the same ID and any supplied operation ID. Never infer success, failure or permission to repeat from a missing result. |
+| Exit `1`, failed forget operation, reason `workspace_ref_hidden`, next action `inspect_owned_ref` | An owned ref name still exists in Git ref storage. Report it with the operation's `error.txt` path if retained. Do not retry forget automatically and do not delete the ref yourself. |
+| Exit `1`, failed forget operation, reason `git_ref_absence_unprovable`, next action `upgrade_git` | The selected Git cannot prove bulk ref absence. Report it; the user upgrades Git before retrying forget. Do not retry automatically. |
+| Exit `1`, failed forget operation, reason `workspace_forget_failed` | Generic forget failure, including legacy records. Treat it as a concrete failure: preserve and report it with any retained `error.txt`; no automatic retry. |
 | A concrete failure or `stop_and_report` | Preserve the response and report it; do not turn it into a pending watch or provider fallback. |
 
 Use `workspace status ID [--operation OP] --watch DURATION --json` for these

@@ -76,8 +76,6 @@ func (*processGroupScope) discoverProcessScopeLaunches(context.Context, []launch
 	return nil, scopeerr.ErrUnsupported
 }
 
-func abortOwnedChild(context.Context, *os.Process, processidentity.ProcessRef) error {
-	return scopeerr.ErrUnsupported
+func bindChild(_ *os.Process, wait func() error) childOperations {
+	return childOperations{wait: wait, abort: func(context.Context, processidentity.ProcessRef) error { return scopeerr.ErrUnsupported }, kill: func() error { return scopeerr.ErrUnsupported }}
 }
-
-func killUnwaitedChild(int) error { return scopeerr.ErrUnsupported }

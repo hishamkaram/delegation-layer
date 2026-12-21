@@ -3,6 +3,7 @@ package controlfixture
 import (
 	"context"
 	"errors"
+
 	infrabinding "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/binding"
 	infradisposition "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/disposition"
 	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"

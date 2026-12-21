@@ -14,7 +14,7 @@ from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.tasks.operations import NativeTaskOps
 from scripts.acceptance.evidence.records import bounded_text
 from scripts.acceptance.paths.policy import clean_absolute
-from scripts.acceptance.paths.operations import ensure_private_directory
+from scripts.acceptance.directories.privacy import restrict_directory, shared_private_directory
 from scripts.acceptance.paths.operations import no_prompt_argv
 from scripts.acceptance.supervisor.binding import observed_pueue_version
 from scripts.acceptance.paths.operations import path_is_within
@@ -113,16 +113,11 @@ class ClaudeAcceptance:
         reject_runtime_roots(self.output, "evidence output", path_validation_environment(os.environ))
         require(not self.output.exists(), f"evidence output already exists: {self.output}")
         self.output.mkdir(mode=0o700, parents=True, exist_ok=False)
-        os.chmod(self.output, 0o700)
+        restrict_directory(self.output, "evidence output")
 
     def _initialize_state(self) -> None:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(6)
-        if not DEFAULT_STATE_PARENT.exists() and not DEFAULT_STATE_PARENT.is_symlink():
-            state_root = self._constructor_ownership.create(
-                "acceptance state root", DEFAULT_STATE_PARENT,
-                DEFAULT_STATE_PARENT.parent, parents=True).directory
-        else:
-            state_root = ensure_private_directory(DEFAULT_STATE_PARENT, "acceptance state root")
+        state_root = shared_private_directory(DEFAULT_STATE_PARENT, "acceptance state root")
         self.state_parent = self._constructor_ownership.create(
             "acceptance state", state_root / ("claude-" + stamp), state_root).directory
         self.test_tmp = self._constructor_ownership.create(

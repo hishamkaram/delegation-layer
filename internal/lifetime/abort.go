@@ -4,41 +4,99 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"sync"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/incarnation"
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 )
 
-// AbortOwnedChild sends SIGKILL to the caller's own started child, matched by
-// its exact recorded identity at signal time. It exists only for a child the
-// caller never acknowledged, so the child cannot have launched governed work.
-// The child's Wait may run concurrently: a child that already exited, or a
-// reused PID, is not signalled. process is the child's own handle; where the
-// platform can, the signal goes through it, so a concurrent reap can never
-// redirect the signal to a later process with the same PID.
-func AbortOwnedChild(ctx context.Context, process *os.Process, ref processidentity.ProcessRef) error {
+// OwnedChild retains the sole Wait and the two permitted ways of ending an
+// unacknowledged worker. The caller cannot rebind it to another command.
+type OwnedChild interface {
+	Wait() error
+	Abort(context.Context, processidentity.ProcessRef) error
+	KillUnwaited() error
+}
+
+type ownedChild struct {
+	command *exec.Cmd
+	process *os.Process
+	pid     int
+	mu      sync.Mutex
+	waiting bool
+	childOperations
+}
+
+type childOperations struct {
+	wait  func() error
+	kill  func() error
+	abort func(context.Context, processidentity.ProcessRef) error
+}
+
+type childBinder func(*os.Process, func() error) childOperations
+
+// StartOwnedChild binds only the process produced by this Start. Even if
+// observation then fails, the successful Start has its original Wait owner.
+func StartOwnedChild(cmd *exec.Cmd, start, wait func(*exec.Cmd) error) (OwnedChild, error) {
+	return startChild(cmd, start, wait, bindChild)
+}
+
+func startChild(cmd *exec.Cmd, start, wait func(*exec.Cmd) error, bind childBinder) (OwnedChild, error) {
+	if cmd == nil || cmd.Process != nil || cmd.ProcessState != nil || start == nil || wait == nil {
+		return nil, scopeerr.ErrUnverifiableLaunch
+	}
+	if err := start(cmd); err != nil {
+		return nil, err
+	}
+	child := &ownedChild{command: cmd, process: cmd.Process}
+	child.wait = func() error { return wait(cmd) }
+	if child.process != nil {
+		child.pid = child.process.Pid
+		child.childOperations = bind(child.process, child.wait)
+	}
+	return child, nil
+}
+
+func (c *ownedChild) bound() bool {
+	return c.process != nil && c.pid > 1 && c.command.Process == c.process && c.process.Pid == c.pid
+}
+
+func (c *ownedChild) Wait() error {
+	c.mu.Lock()
+	if c.waiting || c.command.Process != c.process {
+		c.mu.Unlock()
+		return scopeerr.ErrUnverifiableLaunch
+	}
+	c.waiting = true
+	c.mu.Unlock()
+	return c.wait()
+}
+
+func (c *ownedChild) Abort(ctx context.Context, ref processidentity.ProcessRef) error {
 	if ctx == nil {
 		return scopeerr.ErrNilContext
 	}
 	if err := incarnation.Validate(ref.PID(), ref.StartToken()); err != nil {
 		return err
 	}
-	if process == nil || process.Pid != ref.PID() {
+	if !c.bound() || c.pid != ref.PID() {
 		return fmt.Errorf("%w: child process handle does not match its identity", scopeerr.ErrUnverifiableLaunch)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return abortOwnedChild(ctx, process, ref)
+	return c.abort(ctx, ref)
 }
 
-// KillUnwaitedChild sends SIGKILL to the caller's own started child whose
-// identity could not be observed. It is sound only before any Wait on that
-// child begins: until the parent reaps it, the PID cannot be reused.
-func KillUnwaitedChild(pid int) error {
-	if pid <= 1 {
-		return fmt.Errorf("%w: invalid child PID %d", scopeerr.ErrInvalidLaunchRef, pid)
+// KillUnwaited is the only authority when even initial observation failed.
+// Do not release the Wait gate until the signal attempt returns.
+func (c *ownedChild) KillUnwaited() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.waiting || !c.bound() {
+		return scopeerr.ErrUnverifiableLaunch
 	}
-	return killUnwaitedChild(pid)
+	return c.kill()
 }
