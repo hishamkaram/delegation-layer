@@ -8,7 +8,7 @@ from scripts.acceptance.directories import journal as journal
 from scripts.acceptance.directories import operations as directories
 from scripts.acceptance.evidence.files import read_json
 from scripts.acceptance.testing.ownership import OwnershipFixture
-from scripts.acceptance.testing.resources import open_descriptors
+from scripts.acceptance.testing.resources import DirectoryPinOwner, open_descriptors
 
 
 class DirectoryOwnerTests(OwnershipFixture):
@@ -171,6 +171,36 @@ class DirectoryOwnerTests(OwnershipFixture):
         self.assertEqual(read_json(record)["state"], "complete")
         self.assertFalse((self.root / "target").exists())
         self.assertEqual(list(quarantine.iterdir()), [])
+
+    def test_failed_parent_sync_after_stage_removal_leaves_rollback_unverified(self):
+        owner = DirectoryPinOwner(self)
+        target = self.root / "candidate"
+        primary = OSError("publication refused")
+        sync_fault = OSError("parent sync refused after removal")
+        rename = directories._rename_noreplace
+        before = open_descriptors()
+
+        def refuse_publication(source_fd, source, parent_fd, destination):
+            if destination == target.name:
+                self.assertTrue((self.root / source).is_dir())
+                raise primary
+            return rename(source_fd, source, parent_fd, destination)
+
+        def fail_after_removal(descriptor):
+            self.assertTrue(os.path.samestat(os.fstat(descriptor), self.root.stat()))
+            self.assertEqual(list(self.root.iterdir()), [])
+            raise sync_fault
+
+        with patch.object(directories, "_rename_noreplace", side_effect=refuse_publication), \
+                patch.object(os, "fsync", side_effect=fail_after_removal), \
+                self.assertRaises(OSError) as caught:
+            owner.create("candidate", target, self.root)
+        self.assertIs(caught.exception, primary)
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual(open_descriptors(), before)
+        self.assertIn(str(sync_fault), " ".join(getattr(primary, "__notes__", ())))
+        with self.assertRaises(RuntimeError):
+            owner.rollback()
 
 
 if __name__ == "__main__":
