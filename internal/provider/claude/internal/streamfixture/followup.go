@@ -50,17 +50,29 @@ func NativeFollowUpTrace() []string {
 	}
 }
 
+type resultHeader struct {
+	Type       string `json:"type"`
+	Subtype    string `json:"subtype"`
+	IsError    bool   `json:"is_error"`
+	Result     string `json:"result"`
+	StopReason string `json:"stop_reason"`
+	SessionID  string `json:"session_id"`
+}
+
 func AttributedResultLine(answer, attribution string, numTurns int, cost string) string {
-	result, err := json.Marshal(answer)
+	header, err := json.Marshal(resultHeader{
+		Type:       "result",
+		Subtype:    "success",
+		Result:     answer,
+		StopReason: "end_turn",
+		SessionID:  clsessionfixture.UUID,
+	})
 	if err != nil {
 		panic(err)
 	}
-	session, err := json.Marshal(clsessionfixture.UUID)
-	if err != nil {
-		panic(err)
-	}
-	// Keep attribution as supplied so malformed and duplicate fields reach the parser.
-	return fmt.Sprintf(`{"type":"result","subtype":"success","is_error":false,"result":%s,"stop_reason":"end_turn","session_id":%s,"permission_denials":[],"queued_turn_count":0,"terminal_reason":"completed","usage":{"input_tokens":12,"output_tokens":8},"modelUsage":{"claude-test":{"inputTokens":12,"outputTokens":8,"costUSD":%s}},"total_cost_usd":%s,"duration_ms":1500,"num_turns":%d%s}`, result, session, cost, cost, numTurns, attribution)
+	// Keep numeric spellings and raw attribution, including malformed and
+	// duplicate fields used to exercise the parser.
+	return string(fmt.Appendf(header[:len(header)-1], `,"permission_denials":[],"queued_turn_count":0,"terminal_reason":"completed","usage":{"input_tokens":12,"output_tokens":8},"modelUsage":{"claude-test":{"inputTokens":12,"outputTokens":8,"costUSD":%s}},"total_cost_usd":%s,"duration_ms":1500,"num_turns":%d%s}`, cost, cost, numTurns, attribution))
 }
 
 func NotificationAttribution(index int) string {

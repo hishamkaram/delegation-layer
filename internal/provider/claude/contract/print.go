@@ -62,8 +62,12 @@ const (
 // These are frozen descriptions of public wire fields, never values from
 // a session. The historical limit is independent of MaxCurrentToolCount.
 const (
-	originalInventory = "provider-owned apiKeySource, tools, and mcp_servers fields are accepted when structurally valid"
-	boundedInventory  = "provider-owned apiKeySource, tools (at most 4096 names), and mcp_servers fields are accepted when structurally valid"
+	originalToolList  = "tools, and mcp_servers"
+	boundedToolList   = "tools (at most 4096 names), and mcp_servers"
+	inventoryPrefix   = "provider-owned apiKeySource, "
+	inventorySuffix   = " fields are accepted when structurally valid"
+	originalInventory = inventoryPrefix + originalToolList + inventorySuffix
+	boundedInventory  = inventoryPrefix + boundedToolList + inventorySuffix
 )
 
 // nativeContractV1 is the original native read-only evidence policy for
@@ -90,20 +94,24 @@ const contractV1 = `{"adapter":"claude:print","mode":"read-only","version":"runt
 const workspaceWriteContractV1 = `{"adapter":"claude:print","mode":"workspace-write","version":"runtime-reported","native":"Claude Code print stream-json producer","init":"permissionMode=acceptEdits and tools contain Read, Edit, Write, Glob, and Grep, with no other tool except EndConversation; mcp_servers is empty and apiKeySource is none","events":"the same strict UTF-8 JSONL, identity, message, result, usage, and bounded-output rules as the read-only interpreter","success":"invocation started, exit_code=0, exact expected and recorded session identity, valid write-mode init, one successful non-whitespace result","failure":"malformed, truncated, conflicting, identity-mismatched, provider-failed, or non-terminal output never publishes"}` + "\n"
 
 func previousNativeProbeContractForMode(mode string) string {
-	if mode == Mode {
-		contract := strings.Replace(nativeContractV1, `"version":"native-permissions-v1"`, `"version":"native-permissions-v2"`, 1)
-		contract = strings.Replace(contract, originalInventory, boundedInventory, 1)
-		contract = strings.Replace(contract, "one UTF-8 JSON object per line, each line at most 1048576 bytes;", "one UTF-8 JSON object per line;", 1)
-		contract = strings.Replace(contract, "the parser retains one bounded line and bounded scalar fields only; modelUsage has at most 128 model records", "the parser retains offsets, hashes, and bounded scalar fields only; final result text is replayed from sealed offsets; modelUsage remains optional accounting", 1)
-		return contract
+	toolLimit := contractEdit{originalToolList, boundedToolList}
+	switch mode {
+	case Mode:
+		return applyContractEdits(nativeContractV1, []contractEdit{
+			{`"version":"native-permissions-v1"`, `"version":"native-permissions-v2"`},
+			toolLimit,
+			{"one UTF-8 JSON object per line, each line at most 1048576 bytes;", "one UTF-8 JSON object per line;"},
+			{"the parser retains one bounded line and bounded scalar fields only; modelUsage has at most 128 model records", "the parser retains offsets, hashes, and bounded scalar fields only; final result text is replayed from sealed offsets; modelUsage remains optional accounting"},
+		})
+	case WorkspaceWriteMode:
+		return applyContractEdits(nativeWorkspaceWriteContractV2, []contractEdit{
+			{`"version":"native-permissions-v2"`, `"version":"native-permissions-v3"`},
+			toolLimit,
+			{"the same strict UTF-8 JSONL, identity, message, result, usage, and bounded-output rules", "the same strict UTF-8 JSONL, identity, message, result, usage, and offset-streamed answer rules"},
+		})
+	default:
+		return ""
 	}
-	if mode == WorkspaceWriteMode {
-		contract := strings.Replace(nativeWorkspaceWriteContractV2, `"version":"native-permissions-v2"`, `"version":"native-permissions-v3"`, 1)
-		contract = strings.Replace(contract, originalInventory, boundedInventory, 1)
-		contract = strings.Replace(contract, "the same strict UTF-8 JSONL, identity, message, result, usage, and bounded-output rules", "the same strict UTF-8 JSONL, identity, message, result, usage, and offset-streamed answer rules", 1)
-		return contract
-	}
-	return ""
 }
 
 func preAttributionNativeContractForMode(mode string) string {
