@@ -99,7 +99,7 @@ not install or repair the CLI. A trusted plugin startup hook normally handles bo
 ### 2. Discover Teams before deciding how to handle substantive work
 
 When allocating work, follow [automatic Team discovery and Member selection](references/team-selection.md).
-Read it afresh before each applicable decision or batch, respecting the
+Refresh Team data before each applicable decision or batch, respecting the
 [exceptions](#when-to-use). Discovery starts no work. Prefer a suitable
 Member for separate assignments. Keep work local when that fits.
 An explicit native-only request or another integration choice wins.
