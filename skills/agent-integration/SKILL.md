@@ -1,6 +1,6 @@
 ---
 name: agent-integration
-description: As lead, load before deciding whether to keep or assign substantive research, planning, implementation, testing or review. Discover Delegate Teams passively where applicable. Load before choosing tools or provider skills for work assigned to another agent, model or separate harness session, including named CLIs, consultations, comparisons and debates. Use Delegate unless another integration was explicitly chosen. Load before managing Delegate Teams or schedules, selecting Members, interpreting Delegate receipts or observing, collecting, replaying or continuing Delegate tasks. Recheck at phase changes and after compaction. Ordinary same-harness subagents and tool questions stay local. For Delegate installation upgrades and recovery, use delegate-upgrade first or this skill's fallback if installed alone.
+description: As lead, load before deciding whether to keep or assign substantive research, planning, implementation, testing or review. Discover Delegate Teams passively where applicable. Load before choosing tools or provider skills for work assigned to another agent, model or separate harness session, including named CLIs, consultations, comparisons and debates. Use Delegate unless another integration was explicitly chosen. Load before managing Delegate Teams or schedules, selecting Members, interpreting Delegate receipts or observing, collecting, replaying or continuing Delegate tasks. Do not classify an admission, even provisionally, before reading this skill and its task creation rules. Recheck at phase changes and after compaction. Ordinary same-harness subagents and tool questions stay local. For Delegate installation upgrades and recovery, use delegate-upgrade first or this skill's fallback if installed alone.
 ---
 
 # Delegation Layer
@@ -19,8 +19,9 @@ the dependent work. This does not require a configured Team.
 
 For an existing Delegate task or receipt, load this skill before interpreting
 the evidence or choosing a next action. Keep the recorded root and selection
-without Team discovery. Apply [task creation](references/result-handling.md#task-creation)
-before observation or retry and [continuation](references/continuation.md)
+without Team discovery. Do not classify admission, even provisionally,
+until you read and apply [task creation](references/result-handling.md#task-creation).
+Apply those rules before observation or retry and [continuation](references/continuation.md)
 before a follow-up. Never poll an unknown or uncreated task. Preserve stops,
 budget each new turn and [report](#completion-report) the verified result or
 blocker. A pending response is not completion.
@@ -188,7 +189,7 @@ Never dispatch again to recover output or discover the prior exit code.
 Keep concurrent requests independently associated; see
 [parallel reviews and debates](references/collaboration.md).
 
-**Before any observation or retry, read and apply
+**Before classifying admission, observing or retrying, read and apply
 [task creation](references/result-handling.md#task-creation).**
 A task ID alone is not creation. That reference owns admission decisions,
 including the same-root supervisor migration exception, workspace waits,

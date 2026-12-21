@@ -5,9 +5,7 @@ whether to keep or assign substantive research, planning, implementation,
 testing or review work, including work it expects to keep local. Skip automatic
 discovery for quick answers, tool/configuration discussion, explicit native-only
 or no-delegation instructions, and named providers, models or integrations;
-still resolve any explicit Team/Member target. For an explicit target, skip
-automatic comparison across Teams. Inspect the named Team, honor a specified
-Member or select within that Team, and use the target flags in step 5.
+still resolve any explicit Team/Member target.
 Agents working from bounded briefs or assignments skip discovery unless
 explicitly authorized to allocate work. A Team grants no permission, budget
 or authority to invent assignments.
@@ -19,21 +17,30 @@ this advisory instruction for the allocating lead. Use the
 for eligibility and reporting. Older strict readers reject definitions that
 populate this field, so remove it using a compatible binary before downgrading.
 
-1. Keep the actual absolute workspace `--cwd` throughout discovery. Use an
-   explicit `--project-root` only for an already identified non-Git project.
-   Read `teams default show` and `teams list` in that same context. The default
+Keep the actual absolute workspace `--cwd` for project context. Use an explicit
+`--project-root` only for an already identified non-Git project. For either
+selection path, retain the selected Team's complete inspected definition and
+revision for this decision, including optional `member_unavailable`.
+
+**Explicit Team or Member.** Resolve the target's scope and Team ID from the
+request and known context. Ask if still ambiguous. Skip default and list
+reads and comparisons with other Teams. Inspect only that Team using the
+scoped `teams show` command in step 2. Honor a specified Member, or apply
+step 3's Role, capability and tie rules within that Team. State the selection
+as in step 3, then follow steps 4–5.
+
+**Automatic discovery.** Start at step 1.
+
+1. Read `teams default show` and `teams list` in that same context. The default
    response already contains its full Team record; do not fetch it again.
    List includes Global and current-project Teams; never infer Local identity
    from a remote URL or silently prefer a same-named Local Team.
-   Retain the selected Team's complete inspected definition and revision for
-   this decision, including optional `member_unavailable`. Its application is
-   owned by [unavailable Team members](result-handling.md#unavailable-team-members).
 2. Follow returned `next_cursor` values unchanged with bounded list pages.
    Inspect full definitions of plausible alternatives before selecting Members,
    using each list row's `reference.scope` and `reference.team_id`. User scope uses
    `teams show --scope user --team TEAM_ID --json` without project context.
    Project scope uses `teams show --scope project --team TEAM_ID --cwd ABS --json`,
-   retaining step 1's explicit `--project-root` when applicable. A generic or
+   retaining the explicit `--project-root` when applicable. A generic or
    truncated summary cannot rule out an uncertain candidate. Look for alternatives
    even when the default is suitable.
 3. Match the assigned work to Members' Roles and supported provider capabilities.

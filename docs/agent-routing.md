@@ -15,7 +15,7 @@ their assignment authorizes work allocation. Hooks deliver context only: they
 do not read the catalog or launch work. No shell interception or provider
 restriction is added.
 
-Before interpreting a saved receipt, load the
+Before saying whether a task was admitted, even provisionally, load the
 [integration skill](../skills/agent-integration/SKILL.md#when-to-use) and
 check [task creation](../skills/agent-integration/references/result-handling.md#task-creation).
 Keep the recorded selection for observation, replay and continuation. No

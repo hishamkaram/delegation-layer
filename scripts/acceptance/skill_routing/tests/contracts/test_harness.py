@@ -37,6 +37,8 @@ class HarnessTests(RoutingCase):
             self.assertIn("still resolve any explicit Team/Member target", context)
             self.assertIn("retain its saved selection without Team discovery", context)
             self.assertIn("including after compaction", context)
+            self.assertIn("Before classifying admission, even provisionally, read and apply "
+                          "references/result-handling.md#task-creation", context)
             self.assertEqual("You are a native subagent:" in context, event == "SubagentStart")
 
     def test_commands_do_not_preload_skill_or_disable_competitors(self):
