@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/contributorprovider/protocol"
 )
 
@@ -46,7 +46,7 @@ func writeOnce(path string, data []byte) error {
 }
 
 func writeJSONOnce(path string, value any) error {
-	data, err := task.MarshalCanonical(value)
+	data, err := controlrecord.MarshalCanonical(value)
 	if err != nil {
 		return err
 	}

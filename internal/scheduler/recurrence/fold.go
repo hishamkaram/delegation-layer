@@ -3,6 +3,8 @@ package recurrence
 import (
 	"fmt"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/recurrence/lookup"
 )
 
 func wallPoint(instant time.Time, location *time.Location) time.Time {
@@ -31,7 +33,7 @@ func firstRealization(candidate time.Time, location *time.Location) (bool, error
 		}
 		previous := start.Add(-time.Nanosecond)
 		if !previous.Before(probe) {
-			return false, fmt.Errorf("%w: native zone interval did not progress backwards", ErrLookup)
+			return false, fmt.Errorf("%w: native zone interval did not progress backwards", lookup.ErrLookup)
 		}
 		probe = previous.In(location)
 	}

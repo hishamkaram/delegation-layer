@@ -20,7 +20,7 @@ agents, their accounts and settings.
 · [Documentation](docs/README.md)
 
 <p align="center">
-  <img src="docs/assets/delegation-layer-banner.png" alt="Delegation Layer and Gateway: delegate the work, keep control. Plan, review and schedule with your installed agents on Mac or Linux." width="1400">
+  <img src="docs/assets/overview/banner.png" alt="Delegation Layer and Gateway: delegate the work, keep control. Plan, review and schedule with your installed agents on Mac or Linux." width="1400">
 </p>
 
 ## From request to result
@@ -58,7 +58,7 @@ supported CLI profiles and their native requirements.
 
 https://github.com/user-attachments/assets/dc40dd7a-3bbf-4961-aae9-171eb1cf3d2c
 
-[Download video](docs/assets/delegation-layer-demo.mp4) · [Demo guide](docs/demo.md)
+[Download video](docs/assets/demo/video.mp4) · [Demo guide](docs/demo.md)
 
 **In the demo:** Claude requests a read-only Codex review through Gateway. The
 task runs on the selected Mac, and the review returns to the same chat. Waiting

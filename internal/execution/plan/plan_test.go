@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/launchfiles"
+	"github.com/hishamkaram/delegation-layer/internal/task/launchstamp"
 )
 
 func TestPlanSerializesWithUnchangedFieldNames(t *testing.T) {
@@ -12,13 +13,13 @@ func TestPlanSerializesWithUnchangedFieldNames(t *testing.T) {
 		Executable:             "/bin/provider",
 		ExecutableSHA256:       "exe",
 		RuntimePreflightSHA256: "pending",
-		ProviderRuntime:        task.ProviderRuntimeIdentity{},
+		ProviderRuntime:        launchstamp.ProviderRuntimeIdentity{},
 		Arguments:              []string{"--flag", ""},
 		Directory:              "/work",
 		Environment:            []string{"A=B"},
-		InputFiles:             []task.InputFile{{Name: "in", ArgumentIndex: 1}},
-		OutputArtifacts:        []task.OutputArtifact{{Name: "out", ArgumentIndex: 0}},
-		OutputWriterContract:   task.OutputWriterProcessExitEOF,
+		InputFiles:             []launchfiles.InputFile{{Name: "in", ArgumentIndex: 1}},
+		OutputArtifacts:        []launchfiles.OutputArtifact{{Name: "out", ArgumentIndex: 0}},
+		OutputWriterContract:   launchfiles.OutputWriterProcessExitEOF,
 	}
 	encoded, err := json.Marshal(value)
 	if err != nil {

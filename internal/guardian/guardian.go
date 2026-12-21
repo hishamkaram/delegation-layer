@@ -6,25 +6,31 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
-	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	guardianreader "github.com/hishamkaram/delegation-layer/internal/guardian/internal/reader"
+	guardianreplay "github.com/hishamkaram/delegation-layer/internal/guardian/internal/replay"
+	guardianwire "github.com/hishamkaram/delegation-layer/internal/guardian/internal/wire"
+	guardiansetup "github.com/hishamkaram/delegation-layer/internal/guardian/setup"
+	launchidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/launch"
+	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
+	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
+	lifetimeplacement "github.com/hishamkaram/delegation-layer/internal/task/lifetime/placement"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
 )
 
 // Guardian owns one managed worker, its native scope handle, and the lifetime
 // lease through durable finalization. Its mutable transition state is private.
 type Guardian struct {
-	options Options
+	options guardiansetup.Options
 
 	runMu   sync.Mutex
 	running bool
 
-	owner  Owner
-	scope  Scope
-	codec  *lifetimeCodec
+	owner  guardiansetup.Owner
+	scope  guardiansetup.Scope
+	codec  *guardianwire.Codec
 	bootID string
 	// placement is resolved once before scope creation and never mutated.
-	placement *task.LifetimeCustodyPlacement
+	placement *lifetimeplacement.LifetimeCustodyPlacement
 
 	registrationRecorded   bool
 	unregisteredDisposed   bool
@@ -36,12 +42,15 @@ type Guardian struct {
 	terminal               bool
 	workerStarted          bool
 	workerPID              int
+	workerRef              *processidentity.ProcessRef
+	workerAborted          bool
 	workerSHA256           string
 	workerWait             <-chan error
 	workerWaitObserved     bool
 	workerWaitErr          error
-	workerWaitFacts        *taskdir.LifetimeWorkerWaitFacts
+	workerWaitFacts        *lifetimefacts.LifetimeWorkerWaitFacts
 	workerWaitRecorded     bool
+	workerWaitConflict     error
 	pendingStartFenced     bool
 	scopeDestroyed         bool
 	scopeReleased          bool
@@ -49,17 +58,17 @@ type Guardian struct {
 	authorizedSequence     uint64
 	activeSequence         uint64
 	nextSequence           uint64
-	launchRefs             []lifetime.LaunchRef
+	launchRefs             []launchidentity.LaunchRef
 }
 
 // Run acquires the task lifetime owner, registers the strongest available
 // scope, starts one worker, and then serves the private lifetime protocol.
 func (g *Guardian) Run(ctx context.Context) (resultErr error) {
 	if g == nil || ctx == nil {
-		return errLifetimeGuardianInvalid
+		return guardiansetup.ErrInvalid
 	}
 	if !g.beginRun() {
-		return fmt.Errorf("%w: guardian already running", errLifetimeGuardianInvalid)
+		return fmt.Errorf("%w: guardian already running", guardiansetup.ErrInvalid)
 	}
 	defer g.endRun()
 	return g.runOwned(ctx)
@@ -83,11 +92,11 @@ func (g *Guardian) runOwned(ctx context.Context) (resultErr error) {
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, g.finalizeOwnedRun(ctx)) }()
-	if err = g.refuseTerminalReplay(preparationCtx); err != nil {
+	if err = g.replay().BeforeLaunch(preparationCtx); err != nil {
 		return err
 	}
 	if g.deadlineReached() {
-		return g.recoverExpiredStart(ctx)
+		return g.replay().RecoverExpired(ctx, errLifetimeGuardianDeadline)
 	}
 
 	// Startup persistence runs under the immutable business deadline, so a
@@ -106,9 +115,9 @@ func (g *Guardian) runOwned(ctx context.Context) (resultErr error) {
 		return g.recoverWithCause(ctx, errLifetimeGuardianStartupDeadline)
 	}
 	if g.deadlineReached() {
-		return g.recoverWithCauseAndKind(ctx, errLifetimeGuardianDeadline, task.LifetimeTerminationBudget)
+		return g.recoverWithCauseAndKind(ctx, errLifetimeGuardianDeadline, lifetimerecord.LifetimeTerminationBudget)
 	}
-	codec, err := newLifetimeCodec(g.options.Connection)
+	codec, err := guardianwire.New(g.options.Connection)
 	if err != nil {
 		cause := fmt.Errorf("create lifetime control codec: %w", err)
 		return errors.Join(cause, g.recoverWithCause(ctx, cause))
@@ -116,7 +125,7 @@ func (g *Guardian) runOwned(ctx context.Context) (resultErr error) {
 	g.codec = codec
 	receiveCtx, cancelReceive := g.receiveContext(ctx)
 	defer cancelReceive()
-	reader := startLifetimeGuardianReader(codec, receiveCtx)
+	reader := guardianreader.Start(codec, receiveCtx)
 
 	waitDone, err := g.startAndRecordWorker(preparationCtx, reader, bootID)
 	if err != nil {
@@ -128,126 +137,7 @@ func (g *Guardian) runOwned(ctx context.Context) (resultErr error) {
 	return errors.Join(serveResult.err, readerErr)
 }
 
-// recoverExpiredStart refuses fresh work after its immutable deadline while
-// preserving recovery authority for durable state left by an earlier owner.
-func (g *Guardian) recoverExpiredStart(ctx context.Context) error {
-	intent, err := OptionalIntent(g.options.Records.ReadLifetimeIntentContext(ctx))
-	if err != nil {
-		return errors.Join(errLifetimeGuardianDeadline, err)
-	}
-	registration, err := OptionalRegistration(g.options.Records.ReadLifetimeRegistrationContext(ctx))
-	if err != nil {
-		return errors.Join(errLifetimeGuardianDeadline, err)
-	}
-	if intent == nil && registration == nil {
-		return errLifetimeGuardianDeadline
-	}
-	recoveryCtx, cancel := g.recoveryContext(ctx)
-	defer cancel()
-	return errors.Join(errLifetimeGuardianDeadline, g.options.ReconcileOwned(recoveryCtx))
-}
-
-func (g *Guardian) refuseTerminalReplay(ctx context.Context) error {
-	if ctx == nil {
-		return context.Canceled
-	}
-	if err := g.refuseRefusedTaskLaunch(ctx); err != nil {
-		return err
-	}
-	// Any durable completion disposition decides this lifetime's single worker:
-	// an absence witness, or the Wait of a worker that already started. A
-	// second worker's Wait could never be recorded over that create-once winner.
-	completion, completionErr := g.options.Records.ReadLifetimeWorkerWaitContext(ctx)
-	if completionErr == nil && task.LifetimeWorkerWaitProvesAbsence(completion) {
-		return task.ErrTerminalTask
-	}
-	if completionErr != nil && !task.RecordAbsent(completionErr) {
-		return fmt.Errorf("read recovered lifetime completion before launch: %w", completionErr)
-	}
-	if err := g.refuseAuxiliaryUnlaunchedReplay(ctx); err != nil {
-		return err
-	}
-	if completionErr == nil && completion != nil {
-		return g.reconcileDecidedLifetime(ctx)
-	}
-	record, err := g.options.Records.ReadLifetimeTerminationContext(ctx)
-	if task.RecordAbsent(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read lifetime termination before launch: %w", err)
-	}
-	if record == nil || !record.ScopeEmpty {
-		return fmt.Errorf("%w: termination reader returned invalid record", task.ErrEvidenceFault)
-	}
-	return task.ErrTerminalTask
-}
-
-// refuseRefusedTaskLaunch refuses a task whose launch was durably refused.
-// Other owner kinds have no task launch refusal.
-func (g *Guardian) refuseRefusedTaskLaunch(ctx context.Context) error {
-	if g.options.OwnerKind != task.LifetimeOwnerTask {
-		return nil
-	}
-	reader, ok := g.options.Records.(lifetimeTaskLaunchRefusalReader)
-	if !ok {
-		return fmt.Errorf("%w: task lifetime records do not expose launch refusal", errLifetimeGuardianInvalid)
-	}
-	refused, err := reader.TaskLaunchRefusedContext(ctx)
-	if err != nil {
-		return err
-	}
-	if refused {
-		return task.ErrTerminalTask
-	}
-	return nil
-}
-
-// reconcileDecidedLifetime refuses a replay whose worker is already decided.
-// An earlier owner can stop after recording a started worker's Wait and before
-// its empty-scope termination, so the unfinished lifetime is first reconciled
-// under this owner lease: the same owned recovery a scope collision runs.
-func (g *Guardian) reconcileDecidedLifetime(ctx context.Context) error {
-	termination, err := g.options.Records.ReadLifetimeTerminationContext(ctx)
-	if err == nil {
-		if termination == nil || !termination.ScopeEmpty {
-			return fmt.Errorf("%w: termination reader returned invalid record", task.ErrEvidenceFault)
-		}
-		return task.ErrTerminalTask
-	}
-	if !task.RecordAbsent(err) {
-		return fmt.Errorf("read lifetime termination before launch: %w", err)
-	}
-	recoveryCtx, cancel := g.recoveryContext(ctx)
-	defer cancel()
-	if err = g.options.ReconcileOwned(recoveryCtx); err != nil {
-		return errors.Join(task.ErrTerminalTask, fmt.Errorf("reconcile decided lifetime: %w", err))
-	}
-	return task.ErrTerminalTask
-}
-
-func (g *Guardian) refuseAuxiliaryUnlaunchedReplay(ctx context.Context) error {
-	if g.options.OwnerKind != task.LifetimeOwnerWorkspace && g.options.OwnerKind != task.LifetimeOwnerInspection {
-		return nil
-	}
-	reader, ok := g.options.Records.(lifetimeUnlaunchedReader)
-	if !ok {
-		return fmt.Errorf("%w: auxiliary lifetime records do not expose the unlaunched reader", errLifetimeGuardianInvalid)
-	}
-	unlaunched, err := reader.ReadLifetimeUnlaunchedContext(ctx)
-	if task.RecordAbsent(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read lifetime unlaunched fence before launch: %w", err)
-	}
-	if unlaunched == nil {
-		return fmt.Errorf("%w: unlaunched reader returned nil record", task.ErrEvidenceFault)
-	}
-	return task.ErrLifetimeUnlaunched
-}
-
-func (g *Guardian) acquireRunOwner(ctx context.Context) (Owner, error) {
+func (g *Guardian) acquireRunOwner(ctx context.Context) (guardiansetup.Owner, error) {
 	owner, err := g.options.AcquireOwner(ctx)
 	if owner != nil {
 		g.owner = owner
@@ -256,7 +146,7 @@ func (g *Guardian) acquireRunOwner(ctx context.Context) (Owner, error) {
 		return owner, fmt.Errorf("acquire lifetime owner: %w", releaseOwnerWithError(owner, err))
 	}
 	if owner == nil {
-		return nil, fmt.Errorf("%w: owner acquisition returned nil lease", errLifetimeGuardianInvalid)
+		return nil, fmt.Errorf("%w: owner acquisition returned nil lease", guardiansetup.ErrInvalid)
 	}
 	g.owner = owner
 	return owner, nil
@@ -280,7 +170,7 @@ func (g *Guardian) endRun() {
 
 // Concrete native owners retain their cleanup handle in an error. Other Owner
 // implementations remain owned by Guardian and use the original Release port.
-func releaseOwnerWithError(owner Owner, cause error) error {
+func releaseOwnerWithError(owner guardiansetup.Owner, cause error) error {
 	if owner == nil {
 		return cause
 	}
@@ -293,4 +183,20 @@ func releaseOwnerWithError(owner Owner, cause error) error {
 
 type retainingOwner interface {
 	ReleaseWithError(error) error
+}
+
+// New constructs the canonical lifecycle owner. Runtime state stays private
+// to the guardian after validating its options.
+func New(options guardiansetup.Options) (*Guardian, error) {
+	resolved, err := guardiansetup.Resolve(options)
+	if err != nil {
+		return nil, err
+	}
+	return &Guardian{options: resolved}, nil
+}
+
+// replay passes only the durable record reader and the already-owned
+// reconciliation action. It never transfers the live guardian lease.
+func (g *Guardian) replay() guardianreplay.Gate {
+	return guardianreplay.Gate{Records: g.options.Records, OwnerKind: g.options.OwnerKind, ReconcileOwned: g.options.ReconcileOwned}
 }

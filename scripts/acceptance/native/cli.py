@@ -18,11 +18,11 @@ import traceback
 
 from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.evidence.validation import AcceptanceFailure
-from scripts.acceptance.native.workflow import PROFILES
-from scripts.acceptance.native.workflow import BlockedFailure
-from scripts.acceptance.native.workflow import BlockReason
+from scripts.acceptance.native.constants import PROFILES
+from scripts.acceptance.native.errors import BlockedFailure
+from scripts.acceptance.native.errors import BlockReason
 from scripts.acceptance.native.workflow import NativeAcceptance
-from scripts.acceptance.native.discovery import model_discovery_block_reason
+from scripts.acceptance.native.catalog.observation import model_discovery_block_reason
 from scripts.acceptance.native.discovery import require_discovery
 from scripts.acceptance.native.discovery import resolve_executable
 from scripts.acceptance.native.constants import MODEL_DISCOVERY_OPERATION_BUDGET
@@ -32,7 +32,7 @@ from scripts.acceptance.native.constants import case_task_budget
 from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
 from scripts.acceptance.native.constants import CANCELLATION_GATE
 from scripts.acceptance.native.constants import cancellation_budget
-from scripts.acceptance.native.continuation_scope import CONTINUATION_COMMANDS
+from scripts.acceptance.native.selection import CONTINUATION_COMMANDS
 from scripts.acceptance.native.output import choose_output as _choose_output
 from scripts.acceptance.native.workspace import has_git_ancestor
 from scripts.acceptance.paths.operations import reject_tmp

@@ -1,89 +1,51 @@
+// Package gatewaycommand owns Native's Gateway command application. The SDK
+// owns its profile/network, taskdir owns Native state and gatewayservice owns
+// per-user service definitions. This package coordinates those public owners.
 package gatewaycommand
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer-gateway/deviceclient"
-	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/browser"
-	"github.com/hishamkaram/delegation-layer/internal/gatewayservice"
-	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/connect"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/disconnect"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/reconcile"
+	gatewaystatus "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/status"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/access"
+	gatewayoptions "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/options"
+
+	gatewayoutput "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/output"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/doctor"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/foreground"
+	gatewayreply "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/reply"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/workspace"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/input"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/profilepath"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/sdk"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/guiupgrade"
 	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
-	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
+	taskstatepath "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
 )
 
-// Dependencies are selected command-edge resources, never global hooks.
-// The caller owns the input streams and immutable Native catalog snapshot.
-type Dependencies struct {
-	Client             Client
-	Executable         string
-	Predicates         predicate.Registry
-	Environment        []string
-	Input              io.Reader
-	OpenBrowser        func(context.Context, string) error
-	Services           ServiceFactory
-	NativeInstallation NativeInstallation
-	NativeMaintenance  NativeMaintenance
-	GUIUpgrade         gatewayservice.GUIUpgradeControl
-	GUIUpgradeObserver GUIUpgradeInvocationObserver
-	GUIUpgradeProgress GUIUpgradeProgressObserver
-	GUIUpgradeResume   GUIUpgradeResumeCurrentControl
-	// RootContextGate can supply the runtime owner at the application boundary.
-	// The default composes Native's existing bootstrap and closure authorities.
-	RootContextGate taskdir.RootContextReconciliationGate
-}
-
-type Response struct {
-	SourceConflict     *gatewayservice.GUIUpgradeSourceConflictDetail `json:"source_conflict,omitempty"`
-	guiExitCode        *int
-	SchemaVersion      int                                   `json:"schema_version"`
-	Command            string                                `json:"command"`
-	Action             string                                `json:"action"`
-	Profile            string                                `json:"profile,omitempty"`
-	Credential         *deviceclient.ConnectionStatus        `json:"credential,omitempty"`
-	Online             string                                `json:"online"`
-	ExecutionReadiness string                                `json:"execution_readiness"`
-	Workspaces         *[]deviceclient.Workspace             `json:"workspaces,omitempty"`
-	Workspace          *deviceclient.Workspace               `json:"workspace,omitempty"`
-	Doctor             *DoctorObservation                    `json:"doctor,omitempty"`
-	Service            *gatewayservice.Status                `json:"service,omitempty"`
-	Revoked            bool                                  `json:"revoked,omitempty"`
-	Failure            string                                `json:"failure,omitempty"`
-	NextAction         string                                `json:"next_action,omitempty"`
-	RootContext        *taskdir.RootContextReconciliation    `json:"root_context,omitempty"`
-	Upgrade            *UpgradeObservation                   `json:"upgrade,omitempty"`
-	Access             *deviceclient.AccessPolicy            `json:"access,omitempty"`
-	ProfileMigration   *deviceclient.ProfileMigrationPreview `json:"profile_migration,omitempty"`
-}
-
-type DoctorObservation struct {
-	NativeRoot             string    `json:"native_root"`
-	RootContextMatches     bool      `json:"root_context_matches"`
-	WorkspaceFeature       bool      `json:"workspace_feature"`
-	ProviderAuthentication string    `json:"provider_authentication"`
-	CheckedAt              time.Time `json:"checked_at"`
-}
-
 type invocation struct {
-	arguments            Arguments
+	arguments            input.Arguments
 	root                 string
 	profile              string
-	dependencies         Dependencies
+	dependencies         gatewayoptions.Dependencies
 	diagnostic           io.Writer
 	expectedOperation    string
 	guiChild             bool
-	guiSource            *gatewayservice.GUIUpgradeSource
+	guiSource            *guiupgrade.Source
 	noNewNativeOperation bool
 }
 
-func Run(parent context.Context, a Arguments, rawRoot string, jsonOutput bool, stdout, stderr io.Writer, deps Dependencies) int {
+func Run(parent context.Context, a input.Arguments, rawRoot string, jsonOutput bool, stdout, stderr io.Writer, deps gatewayoptions.Dependencies) int {
 	if parent == nil {
 		return 1
 	}
@@ -94,32 +56,32 @@ func Run(parent context.Context, a Arguments, rawRoot string, jsonOutput bool, s
 		defer cancel()
 	}
 	if deps.Client == nil {
-		deps.Client = sdkClient{}
+		deps.Client = sdk.Installed{}
 	}
-	response := Response{SchemaVersion: 1, Command: "gateway", Action: a.Action, Online: "unknown", ExecutionReadiness: "unknown"}
-	root, err := tasklifecycle.ResolveRoot(rawRoot)
+	response := gatewayreply.Response{SchemaVersion: 1, Command: "gateway", Action: a.Action, Online: "unknown", ExecutionReadiness: "unknown"}
+	root, err := taskstatepath.ResolveRoot(rawRoot)
 	if err != nil {
-		return present(response, err, jsonOutput, stdout, stderr)
+		return gatewayoutput.Present(response, err, jsonOutput, stdout, stderr)
 	}
-	profile, err := profileDirectory(root, a.Profile)
+	profile, err := profilepath.Directory(root, a.Profile)
 	response.Profile = profile
 	if err != nil {
-		return present(response, err, jsonOutput, stdout, stderr)
+		return gatewayoutput.Present(response, err, jsonOutput, stdout, stderr)
 	}
 	call := invocation{arguments: a, root: root, profile: profile, dependencies: deps, diagnostic: stderr}
 	if rawRoot != "" && a.Action != "connect" {
 		if err = call.requireSelectedRoot(ctx); err != nil {
-			return present(response, err, jsonOutput, stdout, stderr)
+			return gatewayoutput.Present(response, err, jsonOutput, stdout, stderr)
 		}
 	}
 	response, err = call.execute(ctx, response)
-	if err == nil && response.guiExitCode != nil {
-		if code := present(response, nil, jsonOutput, stdout, stderr); code != 0 {
+	if err == nil && response.GUIExitCode != nil {
+		if code := gatewayoutput.Present(response, nil, jsonOutput, stdout, stderr); code != 0 {
 			return code
 		}
-		return *response.guiExitCode
+		return *response.GUIExitCode
 	}
-	return present(response, err, jsonOutput, stdout, stderr)
+	return gatewayoutput.Present(response, err, jsonOutput, stdout, stderr)
 }
 
 func (c invocation) requireSelectedRoot(ctx context.Context) error {
@@ -133,207 +95,29 @@ func (c invocation) requireSelectedRoot(ctx context.Context) error {
 	return nil
 }
 
-func (c invocation) execute(ctx context.Context, response Response) (Response, error) {
+func (c invocation) execute(ctx context.Context, response gatewayreply.Response) (gatewayreply.Response, error) {
 	switch c.arguments.Action {
 	case "connect":
-		return c.connect(ctx, response)
+		return connect.Run(ctx, c.arguments, c.root, c.profile, c.dependencies, c.diagnostic, response)
 	case "status":
-		return c.status(ctx, response)
+		return gatewaystatus.Read(ctx, c.dependencies.Selected(c.profile), response)
 	case "upgrade":
 		return c.upgrade(ctx, response)
 	case "doctor":
-		return c.doctor(ctx, response)
+		return doctor.Inspect(ctx, c.dependencies.Selected(c.profile), response)
 	case "repair-context":
-		return c.repairContext(ctx, response)
+		return reconcile.Run(ctx, c.arguments, c.profile, c.dependencies, response)
 	case "workspace":
-		return c.workspace(ctx, response)
+		return workspace.Run(ctx, c.dependencies.Selected(c.profile), c.arguments, response)
 	case "access":
-		return c.access(ctx, response)
+		return access.Run(ctx, c.dependencies.Selected(c.profile), c.arguments, response)
 	case "disconnect":
-		return c.disconnect(ctx, response)
+		return disconnect.Run(ctx, c.arguments, c.profile, c.dependencies, c.diagnostic, response)
 	case "serve":
-		return c.serve(ctx, response)
+		return foreground.Serve(ctx, c.dependencies.Selected(c.profile), response)
 	case "service":
-		return c.service(ctx, response)
+		return c.dependencies.ServiceSelection(c.profile).Run(ctx, c.arguments.ServiceAction, response)
 	default:
 		return response, errors.New("unsupported_gateway_action")
-	}
-}
-
-func (c invocation) connect(ctx context.Context, response Response) (Response, error) {
-	auth, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	response, err := c.enroll(auth, response)
-	cancel()
-	if err != nil {
-		return response, err
-	}
-	if c.arguments.Foreground {
-		return c.serve(ctx, response)
-	}
-	return c.installAndStart(ctx, response)
-}
-
-func (c invocation) enroll(ctx context.Context, response Response) (Response, error) {
-	accessMode, err := c.connectAccessMode(ctx)
-	if err != nil {
-		return response, err
-	}
-	root, observed, err := rootContext(ctx, c.root, c.dependencies.Predicates, true, accessMode == deviceclient.AccessUnrestricted)
-	if err != nil {
-		return response, err
-	}
-	executable, err := c.currentExecutable()
-	if err != nil {
-		return response, err
-	}
-	name := c.arguments.DeviceName
-	if name == "" {
-		name, err = os.Hostname()
-		if err != nil {
-			return response, err
-		}
-	}
-	options := deviceclient.ConnectOptions{GatewayURL: c.arguments.GatewayURL, ProfileDirectory: c.profile, DelegateExecutable: executable, DelegateRoot: root, DelegateRootContext: observed.RootToken, DeviceName: name, ReplaceExisting: c.arguments.Replace, PresentChallenge: c.challenge(executable)}
-	options.AccessMode = deviceclient.AccessMode(c.arguments.AccessMode)
-	if c.arguments.PrivateCA != "" {
-		options.PrivateCAFile, err = filepath.Abs(c.arguments.PrivateCA)
-		if err != nil {
-			return response, err
-		}
-	}
-	if c.arguments.TokenFile == "-" {
-		options.EnrollmentTokenReader = c.dependencies.Input
-	} else if c.arguments.TokenFile != "" {
-		options.EnrollmentTokenFile, err = filepath.Abs(c.arguments.TokenFile)
-		if err != nil {
-			return response, err
-		}
-	}
-	status, err := c.dependencies.Client.Connect(ctx, options)
-	response.Credential = &status
-	return response, err
-}
-
-func (c invocation) currentExecutable() (string, error) {
-	executable := c.dependencies.Executable
-	if executable == "" {
-		var err error
-		executable, err = os.Executable()
-		if err != nil {
-			return "", err
-		}
-	}
-	return verifiedexec.LocatePath(executable)
-}
-
-func (c invocation) selectedContext(ctx context.Context) (deviceclient.LocalContextInfo, error) {
-	local, err := c.dependencies.Client.LocalContext(ctx, c.profile)
-	if err != nil {
-		return local, err
-	}
-	if selected, sourceErr := verifiedexec.LocatePath(local.DelegateExecutable); sourceErr != nil || selected != local.DelegateExecutable {
-		return local, errors.Join(ErrInstallationMigrationRequired, sourceErr)
-	}
-	root, observation, err := rootContext(ctx, local.DelegateRoot, c.dependencies.Predicates, false)
-	if err != nil {
-		return local, err
-	}
-	if root != local.DelegateRoot || observation.RootToken != local.DelegateRootContext {
-		return local, task.ErrIdentityMismatch
-	}
-	return local, nil
-}
-
-func (c invocation) doctor(ctx context.Context, response Response) (Response, error) {
-	status, err := c.dependencies.Client.Status(ctx, c.profile)
-	response.Credential = &status
-	if err != nil {
-		return response, err
-	}
-	local, err := c.selectedContext(ctx)
-	if err != nil {
-		return response, err
-	}
-	response.Doctor = &DoctorObservation{NativeRoot: local.DelegateRoot, RootContextMatches: true, WorkspaceFeature: true, ProviderAuthentication: "unknown", CheckedAt: time.Now().UTC()}
-	workspaces, err := c.dependencies.Client.ListWorkspaces(ctx, c.profile)
-	response.Workspaces = &workspaces
-	return response, err
-}
-
-func publicError(err error) (failure, next string, exitCode int) {
-	if contextFailure, contextNext, contextCode, matched := rootContextPublicError(err); matched {
-		return contextFailure, contextNext, contextCode
-	}
-	if guiFailure, guiNext, code, matched := guiUpgradePublicError(err); matched {
-		return guiFailure, guiNext, code
-	}
-	if upgradeFailure, upgradeNext, code, matched := upgradePublicError(err); matched {
-		return upgradeFailure, upgradeNext, code
-	}
-	serviceFailure, serviceNext, serviceCode, serviceMatched := servicePublicError(err)
-	switch {
-	case errors.Is(err, ErrDevicePathActivationRequired):
-		return "device_path_activation_required", "run_explicit_device_path_root_cutover", 1
-	case errors.Is(err, ErrOfflineCutoverRequired):
-		return "root_cutover_required", "run_explicit_offline_cutover", 1
-	case errors.Is(err, ErrRootExists):
-		return "root_exists", "inspect_existing_root", 1
-	case deviceclient.IsBusy(err):
-		return "gateway_profile_in_use", "inspect_same_profile", 3
-	case errors.Is(err, deviceclient.ErrTrustChanged):
-		return "gateway_trust_changed", "stop_and_report", 1
-	case errors.Is(err, deviceclient.ErrConflict):
-		return "gateway_connection_conflict", "inspect_same_profile", 1
-	case publicInterruption(err):
-		return "gateway_operation_interrupted", "inspect_same_profile", 1
-	case errors.Is(err, task.ErrIdentityMismatch):
-		return "native_context_changed", "stop_and_report", 1
-	case errors.Is(err, task.ErrRequestConflict):
-		return "gateway_source_conflict", "inspect_same_profile", 1
-	case serviceMatched:
-		return serviceFailure, serviceNext, serviceCode
-	default:
-		failure, next = publicSDKError(err)
-		return failure, next, 1
-	}
-}
-
-func publicInterruption(err error) bool {
-	return task.ContextInterruptionOnly(err)
-}
-
-func publicSDKError(err error) (code, next string) {
-	if errors.Is(err, deviceclient.ErrReplacementRequired) {
-		return deviceclient.ErrReplacementRequired.Error(), "authorize_same_profile_replacement"
-	}
-	for _, kind := range []error{deviceclient.ErrConfiguration, deviceclient.ErrProfile, deviceclient.ErrCapacity, deviceclient.ErrPersistence, deviceclient.ErrDiscovery, deviceclient.ErrUnsupported, deviceclient.ErrTransport, deviceclient.ErrDenied, deviceclient.ErrEnrollment, deviceclient.ErrRevocation} {
-		if errors.Is(err, kind) {
-			return kind.Error(), "inspect_same_profile"
-		}
-	}
-	return "gateway_operation_failed", "inspect_same_profile"
-}
-
-func (c invocation) challenge(executable string) func(context.Context, deviceclient.Challenge) error {
-	return func(ctx context.Context, challenge deviceclient.Challenge) error {
-		if _, err := fmt.Fprintf(c.diagnostic, "Authorize this device at %s\nUser code: %s\n", challenge.VerificationURI, challenge.UserCode); err != nil {
-			return err
-		}
-		if c.arguments.Headless {
-			return nil
-		}
-		opener := c.dependencies.OpenBrowser
-		if opener == nil {
-			opener = func(ctx context.Context, uri string) error {
-				return browser.Open(ctx, executable, c.dependencies.Environment, uri)
-			}
-		}
-		openCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		if err := opener(openCtx, challenge.VerificationURI); err != nil {
-			_, writeErr := io.WriteString(c.diagnostic, "Browser activation was not confirmed; open the URL above in a browser and enter the same code.\n")
-			return writeErr
-		}
-		return nil
 	}
 }

@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ repository_root = str(Path(__file__).resolve().parents[4])
 if repository_root not in sys.path:
     sys.path.insert(0, repository_root)
 
+from internal.lifetime.testsupport.interruption import capture_invocation
 from scripts.acceptance.directories import finalization as directories_finalization
 from scripts.acceptance.directories import operations as directories_operations
 from scripts.acceptance.evidence import files as evidence_files
@@ -26,7 +28,7 @@ from scripts.acceptance.hermetic.suite import HermeticSuite
 from scripts.acceptance.hermetic import case as hermetic_case
 from scripts.acceptance.hermetic import suite as hermetic_suite
 from scripts.acceptance.hermetic import observations as hermetic_observations
-from scripts.acceptance.hermetic import scenarios_admission as scenarios_admission
+from scripts.acceptance.hermetic.scenarios import admission as scenarios_admission
 from scripts.acceptance.hermetic.contract import HarnessFailure
 from scripts.acceptance.hermetic.tests.fixtures import retry_case
 from scripts.acceptance.testing.resources import track_directory_pins
@@ -220,17 +222,15 @@ class SupervisorDiagnosticsTests(unittest.TestCase):
             root = Path(temporary)
             processes = process_operations.Processes(root / "processes")
             track_directory_pins(self, (processes.capture_root,))
-            process = processes.start(
-                "signaled",
-                [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"],
-                root,
-            )
+            command, trigger = capture_invocation()
+            process = processes.start("signaled", command, root, stdin=trigger)
 
             pending = processes.drain(timeout=1)
 
             self.assertEqual(len(pending), 1)
             self.assertEqual(pending[0]["pid"], process.pid)
             self.assertFalse(process.result["natural_wait"])
+            self.assertEqual(process.result["exit_code"], -signal.SIGTERM)
             self.assertFalse(processes.finished_naturally())
 
     def test_directory_owner_rolls_back_only_created_exact_paths(self):

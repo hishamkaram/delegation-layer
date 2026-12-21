@@ -1,19 +1,18 @@
 package contract
 
 import (
-	"errors"
-
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 )
 
-var ErrStopAlreadyClaimed = errors.New("inspection stop already claimed")
+var ErrStopAlreadyClaimed = prooferr.NewVerdict("inspection stop already claimed")
 
 type StopRequestRecord struct {
-	SchemaVersion int                `json:"schema_version"`
-	RequestSHA256 string             `json:"request_sha256"`
-	NumericTaskID int64              `json:"numeric_task_id"`
-	Supervisor    task.SupervisorRef `json:"supervisor"`
-	Deadline      string             `json:"deadline"`
+	SchemaVersion int                         `json:"schema_version"`
+	RequestSHA256 string                      `json:"request_sha256"`
+	NumericTaskID int64                       `json:"numeric_task_id"`
+	Supervisor    supervisorref.SupervisorRef `json:"supervisor"`
+	Deadline      string                      `json:"deadline"`
 }
 
 type StopReplyRecord struct {

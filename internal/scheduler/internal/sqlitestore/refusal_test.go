@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
 
 // foreignFixture creates a database that this store must refuse, then
@@ -142,7 +143,7 @@ func TestNonDatabaseFileIsForeign(t *testing.T) {
 	if err := os.WriteFile(DatabasePath(root), []byte("not a sqlite database, just private bytes......."), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	requireRefused(t, root, task.ErrUnsupportedSchema)
+	requireRefused(t, root, taskfault.ErrUnsupportedSchema)
 	data, err := os.ReadFile(DatabasePath(root))
 	if err != nil || string(data) != "not a sqlite database, just private bytes......." {
 		t.Fatalf("foreign file changed: %q %v", data, err)

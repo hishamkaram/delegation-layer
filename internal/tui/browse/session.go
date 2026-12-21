@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/history"
-	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/tui/browse/internal/binding"
+	"github.com/hishamkaram/delegation-layer/internal/tui/browse/internal/cadence"
+	"github.com/hishamkaram/delegation-layer/internal/tui/browse/internal/maintenancefaults"
 )
 
 type Session struct {
@@ -91,7 +93,7 @@ func (s *Session) Maintain(ctx context.Context, report func(error)) error {
 		}
 		var err error
 		nextScan, err = s.maintainPass(ctx, nextScan)
-		if err != nil && !expectedMaintenanceError(err) {
+		if err != nil && !maintenancefaults.Expected(err) {
 			report(err)
 			if errors.Is(err, history.ErrRootChanged) {
 				return nil
@@ -127,17 +129,13 @@ func (s *Session) maintainPass(ctx context.Context, nextScan time.Time) (time.Ti
 	if !time.Now().Before(nextScan) {
 		start := time.Now()
 		err = s.scan(ctx, c)
-		nextScan = time.Now().Add(max(history.DefaultScanInterval, 20*time.Since(start)))
+		nextScan = cadence.AfterScan(time.Now(), time.Since(start))
 		if err != nil {
 			return nextScan, err
 		}
 	}
 	_, err = c.RefreshObservations(ctx, history.DefaultObservationBatch)
 	return nextScan, err
-}
-
-func expectedMaintenanceError(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, history.ErrNotWriter) || errors.Is(err, history.ErrCacheBusy)
 }
 
 func (s *Session) scan(ctx context.Context, c *history.Catalog) error {
@@ -258,16 +256,7 @@ func (s *Session) AssertBinding(ctx context.Context) error {
 	previous := s.sourcePin
 	s.mu.Unlock()
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return err
-		}
-		if previous != nil {
-			return errors.Join(history.ErrRootChanged, err)
-		}
-		if task.RecordAbsent(err) {
-			return nil
-		}
-		return err
+		return binding.OpenFailure(err, previous != nil)
 	}
 	pin, pinErr := reader.PinRootContext(ctx)
 	closeErr := reader.Close()

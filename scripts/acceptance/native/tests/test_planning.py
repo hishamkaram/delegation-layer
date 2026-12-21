@@ -9,7 +9,7 @@ import unittest
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.native.operations import brief
 from scripts.acceptance.native.planning import REQUIREMENTS, verify_plan
-from scripts.acceptance.native.workflow import _scenario
+from scripts.acceptance.native.selection import _scenario
 
 
 class PlanningCheckpointTests(unittest.TestCase):

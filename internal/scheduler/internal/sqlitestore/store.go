@@ -15,9 +15,13 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/schema"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
-	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/diskbarrier"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/privatestat"
+
 	"golang.org/x/sys/unix"
 	"modernc.org/sqlite"
 )
@@ -71,7 +75,7 @@ func newStore(connector driver.Connector, path, rootID, goos string) *Store {
 // root. Only the scheduler owner-lease holder may call it; the lease creates
 // the private scheduler directory.
 func Initialize(ctx context.Context, root, rootID string) error {
-	if err := task.ValidateRootID(rootID); err != nil {
+	if err := recordid.ValidateRootID(rootID); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -91,10 +95,10 @@ func Initialize(ctx context.Context, root, rootID string) error {
 	if err != nil {
 		return fmt.Errorf("scheduler database connector: %w", err)
 	}
-	return initializeWithConnector(ctx, connector, path, rootID, runtime.GOOS, schemaObjects())
+	return initializeWithConnector(ctx, connector, path, rootID, runtime.GOOS, schema.Current())
 }
 
-func initializeWithConnector(ctx context.Context, connector driver.Connector, path, rootID, goos string, objects []schemaObject) error {
+func initializeWithConnector(ctx context.Context, connector driver.Connector, path, rootID, goos string, objects []schema.Object) error {
 	store := newStore(connector, path, rootID, goos)
 	err := store.transact(ctx, store.connectionGuard, func(ctx context.Context, tx *sql.Tx) error {
 		return store.initialize(ctx, tx, objects)
@@ -102,17 +106,17 @@ func initializeWithConnector(ctx context.Context, connector driver.Connector, pa
 	return errors.Join(err, store.db.Close())
 }
 
-func (s *Store) initialize(ctx context.Context, tx *sql.Tx, objects []schemaObject) error {
+func (s *Store) initialize(ctx context.Context, tx *sql.Tx, objects []schema.Object) error {
 	version, err := userVersion(ctx, tx)
 	if err != nil {
 		return err
 	}
 	switch {
-	case version == schemaVersion:
+	case version == schema.Version:
 		return s.verifySchemaAndRoot(ctx, tx)
 	case version == 1:
 		return s.migrateV1(ctx, tx)
-	case version > schemaVersion:
+	case version > schema.Version:
 		return fmt.Errorf("%w: user_version %d", errNewerSchema, version)
 	case version < 0:
 		return fmt.Errorf("%w: user_version %d", errForeignDatabase, version)
@@ -125,14 +129,14 @@ func (s *Store) initialize(ctx context.Context, tx *sql.Tx, objects []schemaObje
 		return errForeignDatabase
 	}
 	for _, object := range objects {
-		if _, err := tx.ExecContext(ctx, object.sql); err != nil {
-			return fmt.Errorf("creating scheduler %s %s: %w", object.kind, object.name, classify(err))
+		if _, err := tx.ExecContext(ctx, object.SQL); err != nil {
+			return fmt.Errorf("creating scheduler %s %s: %w", object.Kind, object.Name, classify(err))
 		}
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO scheduler_metadata (singleton, root_id) VALUES (1, ?)", s.rootID); err != nil {
 		return classify(err)
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schema.Version)); err != nil {
 		return classify(err)
 	}
 	return s.verifySchemaAndRoot(ctx, tx)
@@ -144,7 +148,7 @@ func noStep(context.Context, *sql.Tx) error { return nil }
 func (s *Store) Close() error { return s.db.Close() }
 
 func existingDatabase(root, rootID string) (string, error) {
-	if err := task.ValidateRootID(rootID); err != nil {
+	if err := recordid.ValidateRootID(rootID); err != nil {
 		return "", err
 	}
 	if err := checkPrivate(Directory(root), true); err != nil {
@@ -165,10 +169,10 @@ func createEmptyDatabase(path string) error {
 	if err != nil {
 		return fmt.Errorf("creating scheduler database: %w", err)
 	}
-	if err := closeAfterBarrier(taskdir.BarrierFile(file), file.Close()); err != nil {
+	if err := closeAfterBarrier(diskbarrier.BarrierFile(file), file.Close()); err != nil {
 		return err
 	}
-	return taskdir.SyncDirectoryEntry(filepath.Dir(path))
+	return diskbarrier.SyncDirectoryEntry(filepath.Dir(path))
 }
 
 // closeAfterBarrier reports both a barrier failure and a close failure of the
@@ -195,7 +199,7 @@ func checkPrivate(path string, directory bool) error {
 		}
 		return fmt.Errorf("inspecting %s: %w", path, err)
 	}
-	if taskdir.CheckPrivateStat(&stat, os.Geteuid(), directory) != taskdir.PrivateStatAccepted {
+	if privatestat.Check(&stat, os.Geteuid(), directory) != privatestat.Accepted {
 		return fmt.Errorf("%w: %s", errUnsafeFile, path)
 	}
 	return nil

@@ -259,7 +259,8 @@ def reply(state: UpgradeState, argv: list[str]) -> tuple[dict[str, object], int]
 
 def invoke(runtime: Path, argv: list[str]) -> int:
     """Execute only the finite fixture state machine under an owned file lock."""
-    from scripts.acceptance.skill_routing.delegate_fixture import append_json, read_json, state_lock, write_json
+    from scripts.acceptance.skill_routing.delegate_fixture import append_json, state_lock, write_json
+    from scripts.acceptance.skill_routing.records import read_json
     read_json(runtime)
     state_path = runtime.with_name("upgrade-state.json")
     with state_lock(state_path):

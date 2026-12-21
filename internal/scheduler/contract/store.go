@@ -10,6 +10,8 @@ package contract
 import (
 	"context"
 	"errors"
+
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
 )
 
 // ErrConflict reports a compare-and-set that lost: the schedule state or
@@ -43,17 +45,17 @@ type Store interface {
 	// ClaimNewlyCommitted authorizes the caller's single invocation. A due time
 	// that is already claimed returns ClaimExisting; an uncertain commit
 	// returns ClaimUnknown with its error, even if a later read shows the row.
-	ClaimAndArm(ctx context.Context, claim Claim) (ClaimResult, error)
+	ClaimAndArm(ctx context.Context, claim scheduleoccurrence.Claim) (scheduleoccurrence.ClaimResult, error)
 	// RecordObservation replaces the cached observation only with a strictly
 	// newer ObservedAt; an equal or older one leaves it unchanged.
-	RecordObservation(ctx context.Context, observation OccurrenceObservation) error
+	RecordObservation(ctx context.Context, observation scheduleoccurrence.OccurrenceObservation) error
 	// Release releases an active occurrence once. A repeat is decided by
-	// CheckRepeatedRelease.
-	Release(ctx context.Context, release OccurrenceRelease) error
+	// release.CheckRepeatedRelease.
+	Release(ctx context.Context, release scheduleoccurrence.OccurrenceRelease) error
 	// RecordSkip stores the span and advances the cursor in one transaction.
 	RecordSkip(ctx context.Context, skip Skip) error
 	// GetOccurrence returns the occurrence keyed by its task ID.
-	GetOccurrence(ctx context.Context, taskID string) (Occurrence, error)
+	GetOccurrence(ctx context.Context, taskID string) (scheduleoccurrence.Occurrence, error)
 	// History returns one schedule's occurrences and skip spans together.
 	History(ctx context.Context, page HistoryPage) (HistoryPageResult, error)
 	// ActiveOccurrences returns occurrences that still hold their reservation.

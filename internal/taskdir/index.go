@@ -3,41 +3,19 @@ package taskdir
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/dirscan"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/prepared"
 )
-
-// IndexKind selects an existing record family. It grants no control authority.
-type IndexKind string
-
-const (
-	IndexLocal  IndexKind = "local"
-	IndexRemote IndexKind = "remote"
-)
-
-func indexDirectory(kind IndexKind) (string, error) {
-	switch kind {
-	case IndexLocal:
-		return "tasks", nil
-	case IndexRemote:
-		return "remote-refs", nil
-	default:
-		return "", fmt.Errorf("invalid index record family %q", kind)
-	}
-}
-
-// IndexCandidate counts one directory entry, including invalid names and
-// unsafe entries. Err is a source fault, never a fabricated task outcome.
-type IndexCandidate struct {
-	ID  string
-	Err error
-}
 
 // IndexScan owns a directory descriptor. Next bounds enumeration work, not a
 // portable resumable offset or an atomic snapshot. Close before its reader.
@@ -49,19 +27,19 @@ type IndexScan struct {
 	done   bool
 }
 
-func (r *ReadOnlyStore) OpenIndexScan(ctx context.Context, kind IndexKind) (*IndexScan, error) {
+func (r *ReadOnlyStore) OpenIndexScan(ctx context.Context, kind indexrecord.IndexKind) (*IndexScan, error) {
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 	if err := r.checkReadContext(ctx); err != nil {
 		return nil, err
 	}
-	family, err := indexDirectory(kind)
+	family, err := kind.Directory()
 	if err != nil {
 		return nil, err
 	}
 	parent := filepath.Join(r.store.Root, family)
 	dir, err := r.store.openDir(parent)
-	if directoryAbsent(err) {
+	if dirscan.Absent(err) {
 		return &IndexScan{reader: r, parent: parent, done: true}, nil
 	}
 	if err != nil {
@@ -70,11 +48,11 @@ func (r *ReadOnlyStore) OpenIndexScan(ctx context.Context, kind IndexKind) (*Ind
 	return &IndexScan{reader: r, dir: dir, parent: parent}, nil
 }
 
-func (s *IndexScan) Next(ctx context.Context, limit int) ([]IndexCandidate, bool, error) {
+func (s *IndexScan) Next(ctx context.Context, limit int) ([]indexrecord.IndexCandidate, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if limit < 1 || limit > 1024 {
-		return nil, false, errors.New("index batch limit must be 1..1024")
+	if err := indexrecord.ValidateLimit(limit); err != nil {
+		return nil, false, err
 	}
 	s.reader.store.mu.Lock()
 	defer s.reader.store.mu.Unlock()
@@ -88,17 +66,18 @@ func (s *IndexScan) Next(ctx context.Context, limit int) ([]IndexCandidate, bool
 	if errors.Is(err, io.EOF) {
 		s.done, err = true, nil
 	}
-	values := make([]IndexCandidate, 0, len(names))
+	values := make([]indexrecord.IndexCandidate, 0, len(names))
 	for _, name := range names {
 		if cancelErr := ctx.Err(); cancelErr != nil {
 			return values, false, cancelErr
 		}
 		candidateErr := s.reader.store.requirePrivateDirectoryCandidate(s.parent, name, "index")
 		// A task retired after enumeration is no longer a candidate.
-		if s.reader.store.retiredScanCandidate(ctx, s.parent, name, candidateErr) {
+		candidateErr = s.reader.store.classifyScanCandidate(ctx, s.parent, name, candidateErr)
+		if prooferr.DecisionIs(candidateErr, taskretirement.ErrTaskPruned) {
 			continue
 		}
-		values = append(values, IndexCandidate{ID: name, Err: candidateErr})
+		values = append(values, indexrecord.IndexCandidate{ID: name, Err: candidateErr})
 	}
 	return values, s.done, err
 }
@@ -115,93 +94,59 @@ func (s *IndexScan) Close() error {
 	return err
 }
 
-// IndexMetadata is an allowlist for disposable search indexes. It deliberately
-// excludes briefs, environment, executables, purpose text and provider output.
-// Its digests identify records, not installed executables or launch authority.
-type IndexMetadata struct {
-	TaskID, Provider, Model, Effort, Cwd string
-	WorkspaceID, TeamID, MemberID        string
-	CreatedAt                            time.Time
-	CreatedAtKnown                       bool
-	RequestDigest, MetadataDigest        string
-}
-
 // ReadTaskIndexMetadata validates the immutable record fragments only. Missing
 // meta.json is a partial admission with unknown creation time. This is not a
 // prepared-set proof: it does not read the brief, logs, guards or lifecycle.
-func (r *ReadOnlyStore) ReadTaskIndexMetadata(ctx context.Context, id string) (_ IndexMetadata, resultErr error) {
+func (r *ReadOnlyStore) ReadTaskIndexMetadata(ctx context.Context, id string) (_ indexrecord.IndexMetadata, resultErr error) {
 	defer r.classifyTaskRead(ctx, id, &resultErr)
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 	if err := r.checkReadContext(ctx); err != nil {
-		return IndexMetadata{}, err
+		return indexrecord.IndexMetadata{}, err
 	}
-	if err := task.ValidateTaskID(id); err != nil {
-		return IndexMetadata{}, err
+	if err := recordid.ValidateTaskID(id); err != nil {
+		return indexrecord.IndexMetadata{}, err
 	}
 	td := &TaskDir{store: r.store, TaskID: id, Dir: filepath.Join(r.store.Root, "tasks", id)}
-	data, err := r.store.readBytesContext(ctx, filepath.Join(td.Dir, "task.json"), task.MaxControlRecordSize)
+	data, err := r.store.readBytesContext(ctx, filepath.Join(td.Dir, "task.json"), controlrecord.MaxControlRecordSize)
 	if err != nil {
-		return IndexMetadata{}, err
+		return indexrecord.IndexMetadata{}, err
 	}
-	request, err := td.decodeTaskRequest(data)
+	request, err := prepared.DecodeRequest(td.store.RootID, td.TaskID, data)
 	if err != nil {
-		return IndexMetadata{}, err
+		return indexrecord.IndexMetadata{}, err
 	}
-	value := IndexMetadata{
-		TaskID: id, Provider: request.Provider, Model: request.RequestedConfig.Model, Effort: request.RequestedConfig.Effort,
-		Cwd: request.CanonicalCwd, RequestDigest: task.ComputeSHA256(data),
-	}
-	if request.Workspace != nil {
-		value.WorkspaceID = request.Workspace.ID
-	}
-	if request.Team != nil {
-		value.TeamID, value.MemberID = request.Team.Target.Team.TeamID, request.Team.Target.MemberID
-	}
-	metaBytes, err := r.store.readBytesContext(ctx, filepath.Join(td.Dir, "meta.json"), task.MaxControlRecordSize)
-	if directoryAbsent(err) {
+	value := indexrecord.FromRequest(id, &request, data)
+	metaBytes, err := r.store.readBytesContext(ctx, filepath.Join(td.Dir, "meta.json"), controlrecord.MaxControlRecordSize)
+	if dirscan.Absent(err) {
 		return value, nil
 	}
 	if err != nil {
-		return IndexMetadata{}, err
+		return indexrecord.IndexMetadata{}, err
 	}
-	var meta task.MetaRecord
-	if err = task.DecodeStrict(metaBytes, &meta); err != nil {
-		return IndexMetadata{}, err
-	}
-	if err = task.ValidateMetaRecord(&meta); err != nil {
-		return IndexMetadata{}, err
-	}
-	// Reuse the prepared-set owner's matching rules without asserting that the
-	// brief itself was read: this projection describes only the two records.
-	if err = td.matchPrepared(&request, &meta, briefIdentity{sha256: request.BriefSHA256, length: request.BriefLength}, value.RequestDigest); err != nil {
-		return IndexMetadata{}, err
-	}
-	value.CreatedAt, err = time.Parse(time.RFC3339Nano, meta.CreatedAt)
+	value, err = value.WithMetadata(td.store.RootID, &request, metaBytes)
 	if err != nil {
-		return IndexMetadata{}, err
+		return indexrecord.IndexMetadata{}, err
 	}
-	value.MetadataDigest = task.ComputeSHA256(metaBytes)
-	value.CreatedAtKnown = true
 	return value, ctx.Err()
 }
 
 // IndexEntryExists checks presence only, never following the candidate leaf.
-func (r *ReadOnlyStore) IndexEntryExists(ctx context.Context, kind IndexKind, id string) (bool, error) {
+func (r *ReadOnlyStore) IndexEntryExists(ctx context.Context, kind indexrecord.IndexKind, id string) (bool, error) {
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 	if err := r.checkReadContext(ctx); err != nil {
 		return false, err
 	}
-	if err := task.ValidateTaskID(id); err != nil {
+	if err := recordid.ValidateTaskID(id); err != nil {
 		return false, err
 	}
-	family, err := indexDirectory(kind)
+	family, err := kind.Directory()
 	if err != nil {
 		return false, err
 	}
 	exists, err := r.store.entryExists(filepath.Join(r.store.Root, family, id))
-	if directoryAbsent(err) {
+	if dirscan.Absent(err) {
 		return false, nil
 	}
 	return exists, err

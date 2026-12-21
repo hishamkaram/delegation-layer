@@ -2,9 +2,10 @@
 
 from pathlib import Path
 from scripts.acceptance.directories.operations import DirectoryOwner
+from scripts.acceptance.directories.supervisor import socket_parent
 from scripts.acceptance.processes.operations import Processes
 from scripts.acceptance.evidence.files import digest
-from scripts.acceptance.processes.observation import inherited_environment
+from scripts.acceptance.processes.environment import inherited_environment
 from scripts.acceptance.evidence.files import read_json
 from scripts.acceptance.directories.operations import rollback_owned_directories
 from scripts.acceptance.processes.observation import wait_until
@@ -24,7 +25,7 @@ from scripts.acceptance.hermetic.contract import status_document
 from scripts.acceptance.hermetic.contract import status_job
 from scripts.acceptance.hermetic.evidence import require_bound_records
 from scripts.acceptance.hermetic.installation import build_source_command
-from scripts.acceptance.processes.contracts import command_closure_unproven
+from scripts.acceptance.processes.control.contracts import command_closure_unproven
 from scripts.acceptance.hermetic.files import owned_directory_path
 from scripts.acceptance.hermetic.files import task_id
 from scripts.acceptance.hermetic.files import write_bytes
@@ -46,14 +47,15 @@ class Case:
         self.case_id = case_id
         ownership = DirectoryOwner()
         try:
-            temporary_parent = Path("/tmp").resolve(strict=True)
+            temporary_parent = socket_parent()
             allocated = Path(tempfile.mkdtemp(
                 prefix="dl-hermetic-" + case_id + "-", dir=temporary_parent))
-            allocated_parent = allocated.parent.resolve(strict=True)
-            allocated = allocated_parent / allocated.name
             self.base_token = ownership.adopt_created(
-                "hermetic case", allocated, allocated_parent)
-            self.base = owned_directory_path(self.base_token).resolve(strict=True)
+                "hermetic case", allocated, allocated.parent)
+            owned = owned_directory_path(self.base_token)
+            canonical = owned.parent.resolve(strict=True) / owned.name
+            self.base = canonical.resolve(strict=True)
+            self.base_token.assert_live()
             self.base.chmod(0o700)
         except BaseException:
             ownership.rollback()

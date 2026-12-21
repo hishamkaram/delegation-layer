@@ -96,3 +96,34 @@ func languageSourceFixture(t *testing.T, root, extension string) []string {
 	}
 	return names
 }
+
+func TestMaintainedIncludesWholeCandidate(t *testing.T) {
+	root := t.TempDir()
+	runFormatGit(t, root, "init", "--quiet")
+	runFormatGit(t, root, "config", "core.excludesFile", os.DevNull)
+	writeFormatFile(t, root, ".gitignore", []byte("local/\n"), 0o600)
+	writeFormatFile(t, root, "deleted.go", nil, 0o600)
+	writeFormatFile(t, root, "Makefile", nil, 0o600)
+	runFormatGit(t, root, "add", "--", "Makefile", "deleted.go")
+	if err := os.Remove(filepath.Join(root, "deleted.go")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"docs/guide.md", "testdata/data.json", ".github/ci.yml", "local/private", "src/x_linux_test.go"} {
+		writeFormatFile(t, root, name, nil, 0o600)
+	}
+	paths, err := Maintained(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := []string{".github/ci.yml", ".gitignore", "Makefile", "docs/guide.md", "src/x_linux_test.go", "testdata/data.json"}
+	for i, name := range expected {
+		expected[i] = filepath.Join(canonical, name)
+	}
+	if !slices.Equal(paths, expected) {
+		t.Fatalf("got %q, want %q", paths, expected)
+	}
+}

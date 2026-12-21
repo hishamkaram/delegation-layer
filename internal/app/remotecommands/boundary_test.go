@@ -3,20 +3,56 @@ package remotecommands
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
-
+	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/testsupport/pinnedstores"
+	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/testsupport/referencefixture"
 	"github.com/hishamkaram/delegation-layer/internal/remote"
+	connretry "github.com/hishamkaram/delegation-layer/internal/remote/connection"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
 )
+
+func TestRemoteBindingFailuresKeepAbsenceMismatchAndUnreadableEvidenceDistinct(t *testing.T) {
+	store, dir, record := lifecyclefixture.NewAppTestTask(t, false)
+	identity := remoteprotocol.Identity{Host: "worker.example", Port: 22, User: "runner", HostKey: "SHA256:fixture", Root: store.Root, RootID: store.RootID}
+	request := remoteprotocol.Request{
+		Version: remoteprotocol.ProtocolVersion, Operation: remoteprotocol.Status, Expected: &identity,
+		Root: store.Root, TaskID: record.TaskID, IntentSHA256: taskdigest.ComputeSHA256([]byte("other intent")),
+	}
+	client := Client{Stores: pinnedstores.Access{}}
+	check := func(code string) {
+		t.Helper()
+		response := client.Execute(t.Context(), request)
+		if err := response.Validate(); err != nil || response.Failure == nil || response.Failure.Code != code || response.TaskRecord != "" || response.Existing || len(response.Envelope) != 0 {
+			t.Fatalf("request binding = %+v, %v; want %s without task outcome", response.Failure, err, code)
+		}
+		if strings.Contains(response.Failure.Message, "private-fixture") || strings.Contains(response.Failure.Message, store.Root) {
+			t.Fatal("binding failure disclosed stored request data or path")
+		}
+	}
+	check("identity_mismatch") // Local request, no remote binding.
+	path := filepath.Join(dir.Dir, "task.json")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	check("acceptance_unknown")
+	if err := os.WriteFile(path, []byte(`{"private-fixture":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("evidence_unavailable")
+}
 
 type payloadReadExchange struct {
 	data             []byte
-	descriptor       remote.Descriptor
+	descriptor       remoteprotocol.Descriptor
 	calls            int
 	changeDescriptor bool
 }
@@ -26,20 +62,20 @@ type stalledPayloadExchange struct {
 	entered chan<- time.Time
 }
 
-func (e stalledPayloadExchange) Call(ctx context.Context, _ remote.Request) (remote.Response, error) {
+func (e stalledPayloadExchange) Call(ctx context.Context, _ remoteprotocol.Request) (remoteprotocol.Response, error) {
 	deadline, _ := ctx.Deadline()
 	e.entered <- deadline
 	select {
 	case <-ctx.Done():
-		return remote.Response{}, ctx.Err()
+		return remoteprotocol.Response{}, ctx.Err()
 	case <-e.release:
-		return remote.Response{}, context.Canceled
+		return remoteprotocol.Response{}, context.Canceled
 	}
 }
 
 func TestPayloadStreamPreservesCallerBoundAndCancelsStalledExchange(t *testing.T) {
-	reference, _ := newTestReference(t)
-	intent, err := reference.Intent()
+	reference, _ := referencefixture.New(t)
+	intent, err := reference.Intent(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,12 +92,12 @@ func TestPayloadStreamPreservesCallerBoundAndCancelsStalledExchange(t *testing.T
 	})
 	reader := &payloadReader{
 		ctx: ctx, coordinator: remote.Coordinator{Exchange: stalledPayloadExchange{release: release, entered: entered}},
-		request: remote.Request{
-			Version: remote.ProtocolVersion, Operation: remote.Download, Expected: &intent.Destination,
-			Root: intent.Destination.Root, TaskID: intent.TaskID, IntentSHA256: task.ComputeSHA256([]byte("intent")),
-			Transfer: &remote.TransferRequest{Selector: "payload"},
+		request: remoteprotocol.Request{
+			Version: remoteprotocol.ProtocolVersion, Operation: remoteprotocol.Download, Expected: &intent.Destination,
+			Root: intent.Destination.Root, TaskID: intent.TaskID, IntentSHA256: taskdigest.ComputeSHA256([]byte("intent")),
+			Transfer: &remoteprotocol.TransferRequest{Selector: "payload"},
 		},
-		descriptor: remote.Descriptor{Name: "result.txt", Length: 1, SHA256: task.ComputeSHA256([]byte("x"))},
+		descriptor: remoteprotocol.Descriptor{Name: "result.txt", Length: 1, SHA256: taskdigest.ComputeSHA256([]byte("x"))},
 	}
 	result := make(chan error, 1)
 	go func() {
@@ -89,30 +125,30 @@ func TestPayloadStreamPreservesCallerBoundAndCancelsStalledExchange(t *testing.T
 	}
 }
 
-func (e *payloadReadExchange) Call(_ context.Context, request remote.Request) (remote.Response, error) {
+func (e *payloadReadExchange) Call(_ context.Context, request remoteprotocol.Request) (remoteprotocol.Response, error) {
 	e.calls++
 	start, length := request.Transfer.Offset, request.Transfer.Length
 	descriptor := e.descriptor
 	if e.changeDescriptor {
-		descriptor.SHA256 = task.ComputeSHA256([]byte("changed"))
+		descriptor.SHA256 = taskdigest.ComputeSHA256([]byte("changed"))
 	}
-	return remote.Response{Version: remote.ProtocolVersion, Identity: *request.Expected, Data: append([]byte(nil), e.data[start:start+length]...), Transfer: &remote.TransferReceipt{Availability: "available", Descriptor: descriptor, Length: length, Offset: start + length, Complete: start+length == int64(len(e.data))}}, nil
+	return remoteprotocol.Response{Version: remoteprotocol.ProtocolVersion, Identity: *request.Expected, Data: append([]byte(nil), e.data[start:start+length]...), Transfer: &remoteprotocol.TransferReceipt{Availability: "available", Descriptor: descriptor, Length: length, Offset: start + length, Complete: start+length == int64(len(e.data))}}, nil
 }
 
 func TestPayloadReaderUsesBoundedExistingDownloadAndRejectsDescriptorDrift(t *testing.T) {
-	reference, _ := newTestReference(t)
-	intent, err := reference.Intent()
+	reference, _ := referencefixture.New(t)
+	intent, err := reference.Intent(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := bytes.Repeat([]byte("z"), remote.MaxDataBytes+3)
-	descriptor := remote.Descriptor{Name: "result.txt", Length: int64(len(data)), SHA256: task.ComputeSHA256(data)}
+	data := bytes.Repeat([]byte("z"), remoteprotocol.MaxDataBytes+3)
+	descriptor := remoteprotocol.Descriptor{Name: "result.txt", Length: int64(len(data)), SHA256: taskdigest.ComputeSHA256(data)}
 	exchange := &payloadReadExchange{data: data, descriptor: descriptor}
-	request := remote.Request{Version: remote.ProtocolVersion, Operation: remote.Download, Expected: &intent.Destination, Root: intent.Destination.Root, TaskID: intent.TaskID, IntentSHA256: task.ComputeSHA256([]byte("intent")), Transfer: &remote.TransferRequest{Selector: "payload"}}
+	request := remoteprotocol.Request{Version: remoteprotocol.ProtocolVersion, Operation: remoteprotocol.Download, Expected: &intent.Destination, Root: intent.Destination.Root, TaskID: intent.TaskID, IntentSHA256: taskdigest.ComputeSHA256([]byte("intent")), Transfer: &remoteprotocol.TransferRequest{Selector: "payload"}}
 	reader := &payloadReader{ctx: t.Context(), coordinator: remote.Coordinator{Exchange: exchange}, request: request, descriptor: descriptor}
 	buffer := make([]byte, len(data))
 	n, err := reader.Read(buffer)
-	if err != nil || n != remote.MaxDataBytes {
+	if err != nil || n != remoteprotocol.MaxDataBytes {
 		t.Fatalf("first bounded read=%d, %v", n, err)
 	}
 	if n, err = reader.Read(buffer); err != nil || n != 3 {
@@ -123,120 +159,21 @@ func TestPayloadReaderUsesBoundedExistingDownloadAndRejectsDescriptorDrift(t *te
 	}
 	exchange.changeDescriptor = true
 	reader.offset = 0
-	if n, err = reader.Read(buffer); n != 0 || !errors.Is(err, remote.ErrProtocol) {
+	if n, err = reader.Read(buffer); n != 0 || !errors.Is(err, remoteprotocol.ErrProtocol) {
 		t.Fatalf("descriptor drift accepted=%d,%v", n, err)
 	}
 }
 
-func TestRemoteInputBoundsIncompleteControlFrame(t *testing.T) {
-	reader, writer := io.Pipe()
-	defer func() {
-		if err := writer.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	bounded, err := newRemoteInput(t.Context(), reader, 20*time.Millisecond)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := make(chan error, 1)
-	go func() { _, readErr := (remote.Framer{Reader: bounded}).ReadRequest(); result <- readErr }()
-	var header [4]byte
-	binary.BigEndian.PutUint32(header[:], 10)
-	if _, err = writer.Write(header[:]); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err = <-result:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("unbounded or wrong read error: %v", err)
-		}
-	case <-time.After(time.Second):
-		if closeErr := reader.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-		t.Fatal("incomplete control frame exceeded idle bound")
-	}
-}
-
-func TestRemoteInputBoundsIncompleteDataFrame(t *testing.T) {
-	reader, writer := io.Pipe()
-	defer func() {
-		if err := writer.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	bounded, err := newRemoteInput(t.Context(), reader, 20*time.Millisecond)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := make(chan error, 1)
-	go func() { _, readErr := (remote.Framer{Reader: bounded}).ReadData(); result <- readErr }()
-	var header [4]byte
-	binary.BigEndian.PutUint32(header[:], remote.MaxDataBytes)
-	if _, err = writer.Write(append(header[:], byte(1))); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err = <-result:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("wrong data read error: %v", err)
-		}
-	case <-time.After(time.Second):
-		if closeErr := reader.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-		t.Fatal("incomplete data frame exceeded idle bound")
-	}
-}
-
-func TestRemoteInputHonorsOverallDeadline(t *testing.T) {
-	reader, writer := io.Pipe()
-	defer func() {
-		if err := writer.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	bounded, err := newRemoteInput(ctx, reader, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var data [1]byte
-	_, err = bounded.Read(data[:])
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("overall deadline lost: %v", err)
-	}
-}
-
-func TestRemoteOutputBoundsUnreadResponse(t *testing.T) {
-	reader, writer := io.Pipe()
-	defer func() {
-		if err := reader.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	bounded, err := newRemoteOutput(t.Context(), writer, 20*time.Millisecond)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = bounded.Write([]byte("response"))
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("unread response lost idle bound: %v", err)
-	}
-}
-
 func TestRemoteFinalPinFailureKeepsAdmissionUnknown(t *testing.T) {
-	for _, operation := range []remote.Operation{remote.Admit, remote.Reconcile} {
+	for _, operation := range []remoteprotocol.Operation{remoteprotocol.Admit, remoteprotocol.Reconcile} {
 		for _, record := range []string{"created", "not_created"} {
-			response := remote.Response{Version: remote.ProtocolVersion, Identity: remote.Identity{Root: "/recorded-root"}, TaskRecord: record, Existing: true, Envelope: []byte(`{"task_record":"created"}`)}
-			result := remoteFinalPinFailure(operation, response, remote.ErrIdentity)
+			response := remoteprotocol.Response{Version: remoteprotocol.ProtocolVersion, Identity: remoteprotocol.Identity{Root: "/recorded-root"}, TaskRecord: record, Existing: true, Envelope: []byte(`{"task_record":"created"}`)}
+			result := remoteFinalPinFailure(operation, response, remoteprotocol.ErrIdentity)
 			if result.TaskRecord != "unknown" || result.Failure == nil || result.Failure.Code != "acceptance_unknown" || result.Existing || len(result.Envelope) != 0 {
 				t.Fatalf("root change became definite failure: %+v", result)
 			}
-			err := &remote.OperationError{Code: result.Failure.Code, Message: result.Failure.Message}
-			if !errors.Is(err, remote.ErrAcceptanceUnknown) {
+			err := &connretry.OperationError{Code: result.Failure.Code, Message: result.Failure.Message}
+			if !errors.Is(err, remoteprotocol.ErrAcceptanceUnknown) {
 				t.Fatalf("uncertainty classification lost: %v", err)
 			}
 		}

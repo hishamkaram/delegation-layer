@@ -5,7 +5,9 @@ import (
 	"errors"
 	"path/filepath"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
 )
 
 const schedulerHostDirectory = "scheduler-host"
@@ -41,10 +43,10 @@ func (r *ReadOnlyStore) ReadSchedulerHostRecordContext(ctx context.Context, name
 	if err := r.checkReadContext(ctx); err != nil {
 		return nil, err
 	}
-	if err := validateControlName(name); err != nil {
+	if err := recordcodec.ValidateName(name); err != nil {
 		return nil, err
 	}
-	return r.store.readBytesContext(ctx, filepath.Join(r.store.Root, schedulerHostDirectory, name), task.MaxControlRecordSize)
+	return r.store.readBytesContext(ctx, filepath.Join(r.store.Root, schedulerHostDirectory, name), controlrecord.MaxControlRecordSize)
 }
 
 // VerifySchedulerHostRecordContext is explicit stop-recovery authority only.
@@ -57,10 +59,10 @@ func (r *ReadOnlyStore) VerifySchedulerHostRecordContext(ctx context.Context, na
 	if err := r.checkReadContext(ctx); err != nil {
 		return err
 	}
-	if err := validateControlName(name); err != nil {
+	if err := recordcodec.ValidateName(name); err != nil {
 		return err
 	}
-	if len(expected) == 0 || len(expected) > task.MaxControlRecordSize {
+	if len(expected) == 0 || len(expected) > controlrecord.MaxControlRecordSize {
 		return task.ErrEvidenceFault
 	}
 	err := r.store.verifyCanonicalControlRecord(filepath.Join(r.store.Root, schedulerHostDirectory), name, expected)

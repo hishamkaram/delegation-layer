@@ -3,14 +3,32 @@ package infrastructurehost
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
-	"reflect"
 	"runtime"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/helperrefresh"
+	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/outsidehost"
+	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/ownercontact"
+	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/ownerendpoint"
+	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/ownerrefresh"
+	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/routingpin"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
-	"github.com/hishamkaram/delegation-layer/internal/supervisor"
+	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	supervisorconfiguration "github.com/hishamkaram/delegation-layer/internal/supervisor/configuration"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	infrabinding "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/binding"
+	infraclient "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/client"
+	infradisposition "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/disposition"
+	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
+	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/ownerstatus"
+	infrapreparation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/preparation"
+	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
+	ownershutdown "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/shutdown"
+	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
+	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
@@ -23,38 +41,38 @@ type Routing struct {
 	defaultRunner string
 }
 
-var _ supervisor.OwnerRouting = Routing{}
+var _ supervisorconfiguration.OwnerRouting = Routing{}
 
-func (r Routing) EnsurePrivate(ctx context.Context, store *taskdir.Store, selected infrastructure.LaunchContext) (infrastructure.Disposition, error) {
-	outcome, err := r.prepare(ctx, store, selected, infrastructure.InitialOperation{})
+func (r Routing) EnsurePrivate(ctx context.Context, store *taskdir.Store, selected infralaunch.LaunchContext) (infradisposition.Disposition, error) {
+	outcome, err := r.prepare(ctx, store, selected, infrastartup.InitialOperation{})
 	return outcome.Disposition, err
 }
 
-func (r Routing) RecoverSaved(ctx context.Context, store *taskdir.Store, selected infrastructure.LaunchContext, source infrastructure.SavedBindingSource) (infrastructure.Disposition, error) {
-	outcome, err := r.prepare(ctx, store, selected, infrastructure.InitialOperation{Kind: infrastructure.InitialRecoverSaved, Source: source})
+func (r Routing) RecoverSaved(ctx context.Context, store *taskdir.Store, selected infralaunch.LaunchContext, source infrabinding.SavedBindingSource) (infradisposition.Disposition, error) {
+	outcome, err := r.prepare(ctx, store, selected, infrastartup.InitialOperation{Kind: infrastartup.InitialRecoverSaved, Source: source})
 	return outcome.Disposition, err
 }
 
-func (r Routing) PrepareContinuation(ctx context.Context, store *taskdir.Store, selected infrastructure.LaunchContext, source infrastructure.SavedBindingSource) (infrastructure.Disposition, error) {
-	outcome, err := r.prepare(ctx, store, selected, infrastructure.InitialOperation{Kind: infrastructure.InitialPrepareContinuation, Source: source})
+func (r Routing) PrepareContinuation(ctx context.Context, store *taskdir.Store, selected infralaunch.LaunchContext, source infrabinding.SavedBindingSource) (infradisposition.Disposition, error) {
+	outcome, err := r.prepare(ctx, store, selected, infrastartup.InitialOperation{Kind: infrastartup.InitialPrepareContinuation, Source: source})
 	return outcome.Disposition, err
 }
 
-func (r Routing) MigrateOwn(ctx context.Context, store *taskdir.Store, selected infrastructure.LaunchContext) (infrastructure.Disposition, infrastructure.ManualMigrationReport, error) {
-	outcome, err := r.prepare(ctx, store, selected, infrastructure.InitialOperation{Kind: infrastructure.InitialMigrateOwn})
+func (r Routing) MigrateOwn(ctx context.Context, store *taskdir.Store, selected infralaunch.LaunchContext) (infradisposition.Disposition, infrapreparation.ManualMigrationReport, error) {
+	outcome, err := r.prepare(ctx, store, selected, infrastartup.InitialOperation{Kind: infrastartup.InitialMigrateOwn})
 	return outcome.Disposition, outcome.Report, err
 }
 
 type infrastructureRoutingSelection struct {
-	initial   infrastructure.InitialOperation
-	context   infrastructure.LaunchContext
-	reference infrastructure.LaunchContextReference
+	initial   infrastartup.InitialOperation
+	context   infralaunch.LaunchContext
+	reference infralaunch.LaunchContextReference
 	staged    infrastructure.StagedLaunchContext
-	owner     infrastructure.StartupReference
+	owner     infrastartup.StartupReference
 	probeErr  error
 }
 
-func (r Routing) prepare(ctx context.Context, target *taskdir.Store, selected infrastructure.LaunchContext, initial infrastructure.InitialOperation) (outcome infrastructure.PreparationOutcome, resultErr error) {
+func (r Routing) prepare(ctx context.Context, target *taskdir.Store, selected infralaunch.LaunchContext, initial infrastartup.InitialOperation) (outcome infrapreparation.PreparationOutcome, resultErr error) {
 	if ctx == nil || target == nil {
 		return outcome, os.ErrInvalid
 	}
@@ -65,7 +83,7 @@ func (r Routing) prepare(ctx context.Context, target *taskdir.Store, selected in
 		return outcome, os.ErrInvalid
 	}
 	if r.invocation == nil {
-		return outcome, infrastructure.ErrIdentity
+		return outcome, infraorigin.ErrIdentity
 	}
 	if r.invocation.err != nil {
 		return outcome, r.invocation.err
@@ -85,11 +103,11 @@ func (r Routing) prepare(ctx context.Context, target *taskdir.Store, selected in
 	if err != nil {
 		return outcome, err
 	}
-	if err = requireInfrastructureRoutingPin(ctx, resources.reader, pin); err != nil {
+	if err = routingpin.Require(ctx, resources.reader, pin); err != nil {
 		return outcome, err
 	}
-	observed, err := host.probePreparationOwner(ctx, resources.reader)
-	selection.owner, selection.probeErr = observed.owner, observed.probeErr
+	observed, err := host.Probe(ctx, resources.reader)
+	selection.owner, selection.probeErr = observed.Owner, observed.ProbeErr
 	if err != nil {
 		return outcome, err
 	}
@@ -105,65 +123,65 @@ func (r Routing) prepare(ctx context.Context, target *taskdir.Store, selected in
 	if err = established.Validate(); err != nil {
 		return outcome, err
 	}
-	return requestInfrastructurePreparation(ctx, selection.initial, established, infrastructurePreparationContact{
+	return helperrefresh.Request(ctx, selection.initial, established, infrastructurePreparationContact{
 		routing: r, resources: resources, selection: selection,
 	})
 }
 
-func (r Routing) selectPreparation(ctx context.Context, pin taskdir.RootPin, selected infrastructure.LaunchContext, initial infrastructure.InitialOperation) (infrastructureRoutingSelection, infrastructureEstablishmentHost, error) {
+func (r Routing) selectPreparation(ctx context.Context, pin taskdir.RootPin, selected infralaunch.LaunchContext, initial infrastartup.InitialOperation) (infrastructureRoutingSelection, outsidehost.Host, error) {
 	if err := initial.Validate(pin.RootID()); err != nil {
-		return infrastructureRoutingSelection{}, infrastructureEstablishmentHost{}, err
+		return infrastructureRoutingSelection{}, outsidehost.Host{}, err
 	}
-	if err := validateOwnerEndpointPath(pin.Root()); err != nil {
-		return infrastructureRoutingSelection{}, infrastructureEstablishmentHost{}, err
+	if err := ownerendpoint.Validate(pin.Root()); err != nil {
+		return infrastructureRoutingSelection{}, outsidehost.Host{}, err
 	}
 	digest, err := selected.Digest()
 	if err != nil {
-		return infrastructureRoutingSelection{}, infrastructureEstablishmentHost{}, err
+		return infrastructureRoutingSelection{}, outsidehost.Host{}, err
 	}
-	reference := infrastructure.LaunchContextReference{SHA256: digest}
+	reference := infralaunch.LaunchContextReference{SHA256: digest}
 	if err = reference.ValidateContext(selected, pin.Root(), pin.RootID()); err != nil || selected.OS != runtime.GOOS {
-		return infrastructureRoutingSelection{}, infrastructureEstablishmentHost{}, errors.Join(infrastructure.ErrIdentity, err)
+		return infrastructureRoutingSelection{}, outsidehost.Host{}, prooferr.Classify(infraorigin.ErrIdentity, err)
 	}
 	if origin, found := r.invocation.source.Origin(); found {
 		if origin.Root() == pin.Root() && origin.RootID() != pin.RootID() {
-			return infrastructureRoutingSelection{}, infrastructureEstablishmentHost{}, infrastructure.ErrIdentity
+			return infrastructureRoutingSelection{}, outsidehost.Host{}, infraorigin.ErrIdentity
 		}
 	}
-	host := newInfrastructureEstablishmentHost(r.defaultRunner, initial)
+	host := outsidehost.New(r.defaultRunner, initial)
 	return infrastructureRoutingSelection{initial: initial, context: selected.Clone(), reference: reference}, host, nil
 }
 
-func (r Routing) establish(ctx context.Context, resources *infrastructureRoutingResources, pin taskdir.RootPin, selection infrastructureRoutingSelection, host infrastructureEstablishmentHost) (infrastructure.EstablishedOwner, error) {
-	if selection.owner != (infrastructure.StartupReference{}) {
-		return infrastructure.EstablishedOwner{Owner: selection.owner}, nil
+func (r Routing) establish(ctx context.Context, resources *infrastructureRoutingResources, pin taskdir.RootPin, selection infrastructureRoutingSelection, host outsidehost.Host) (infrapreparation.EstablishedOwner, error) {
+	if selection.owner != (infrastartup.StartupReference{}) {
+		return infrapreparation.EstablishedOwner{Owner: selection.owner}, nil
 	}
 	origin, found := r.invocation.source.Origin()
 	if found {
 		if err := origin.ValidateRoot(ctx); err != nil {
-			return infrastructure.EstablishedOwner{}, err
+			return infrapreparation.EstablishedOwner{}, err
 		}
 		if origin.Root() == pin.Root() {
-			owner, err := infrastructure.ProbeOwner(ctx, resources.reader)
-			return infrastructure.EstablishedOwner{Owner: owner}, err
+			owner, err := infraclient.ProbeOwner(ctx, resources.reader)
+			return infrapreparation.EstablishedOwner{Owner: owner}, err
 		}
 		var err error
 		resources.origin, err = taskdir.OpenReadOnlyStoreContext(ctx, origin.Root(), predicate.Default())
 		if err != nil {
-			return infrastructure.EstablishedOwner{}, err
+			return infrapreparation.EstablishedOwner{}, err
 		}
 		if resources.origin.Root() != origin.Root() || resources.origin.RootID() != origin.RootID() {
-			return infrastructure.EstablishedOwner{}, infrastructure.ErrIdentity
+			return infrapreparation.EstablishedOwner{}, infraorigin.ErrIdentity
 		}
-		owner, err := infrastructure.ProbeOwner(ctx, resources.origin)
+		owner, err := infraclient.ProbeOwner(ctx, resources.origin)
 		if err != nil {
-			return infrastructure.EstablishedOwner{}, err
+			return infrapreparation.EstablishedOwner{}, err
 		}
-		target, err := infrastructure.NewOrigin(pin.Root(), pin.RootID())
+		target, err := infraorigin.NewOrigin(pin.Root(), pin.RootID())
 		if err != nil {
-			return infrastructure.EstablishedOwner{}, err
+			return infrapreparation.EstablishedOwner{}, err
 		}
-		return infrastructure.RequestOtherEstablishment(ctx, resources.origin, owner, target, selection.reference, selection.initial)
+		return infraclient.RequestOtherEstablishment(ctx, resources.origin, owner, target, selection.reference, selection.initial)
 	}
 	deadline, _ := ctx.Deadline() // prepare requires the caller's finite deadline.
 	if established, relayed, err := r.establishInGUISession(ctx, resources.target, pin, selection, host, deadline); relayed {
@@ -173,33 +191,172 @@ func (r Routing) establish(ctx context.Context, resources *infrastructureRouting
 	resources.attempt, err = r.invocation.source.EstablishOutside(ctx, resources.target, infrastructure.EstablishmentRequest{
 		Context: selection.context, Initial: selection.initial, Deadline: deadline, Staged: selection.staged,
 	}, host)
-	return awaitEstablishedOwner(ctx, resources.attempt, err)
+	return ownercontact.Await(ctx, resources.attempt, err)
 }
 
-func infrastructureRoutingContact(err error) (infrastructure.StartupReference, bool) {
-	if infrastructureRoutingRetainsCleanup(err) {
-		return infrastructure.StartupReference{}, false
-	}
-	var contact *infrastructure.OwnerContactRequiredError
-	if !errors.As(err, &contact) || contact == nil || contact.Startup.Validate() != nil {
-		return infrastructure.StartupReference{}, false
-	}
-	clean := task.AllErrorCauses(err, func(cause error) bool {
-		var current *infrastructure.OwnerContactRequiredError
-		// A virtual As projection cannot certify that this leaf is a clean contact refusal.
-		return errors.As(cause, &current) && current != nil &&
-			reflect.TypeOf(cause) == reflect.TypeOf(current) && current.Startup == contact.Startup
-	})
-	return contact.Startup, clean
+func NewRouting(invocation *Invocation, defaultRunner string) Routing {
+	return Routing{invocation: invocation, defaultRunner: defaultRunner}
 }
 
-func requireInfrastructureRoutingPin(ctx context.Context, reader *taskdir.ReadOnlyStore, expected taskdir.RootPin) error {
-	current, err := reader.PinRootContext(ctx)
+// This invocation owns parent references only. Closing them cannot stop a
+// resident or certify native closure. The caller continues owning target.
+type infrastructureRoutingResources struct {
+	target  *taskdir.Store
+	reader  *taskdir.ReadOnlyStore
+	origin  *taskdir.ReadOnlyStore
+	attempt *infrastructure.StartupAttempt
+}
+
+func (r *infrastructureRoutingResources) finishPreparation(cause, probeErr error) error {
+	result := r.finish(cause)
+	if result != nil && probeErr != nil {
+		return &infrastructureRoutingProbeError{probe: probeErr, cause: result}
+	}
+	return result
+}
+
+// An unselected status probe is diagnostic history. Its cause must not alter
+// the pending/uncertain classification of the canonical establishment result.
+type infrastructureRoutingProbeError struct {
+	probe error
+	cause error
+}
+
+func (e *infrastructureRoutingProbeError) Error() string {
+	return e.cause.Error() + "; initial owner probe: " + e.probe.Error()
+}
+
+func (e *infrastructureRoutingProbeError) Unwrap() error { return e.cause }
+
+func (r *infrastructureRoutingResources) finish(cause error) error {
+	var cleanupErr error
+	if r.attempt != nil {
+		cleanupErr = errors.Join(cleanupErr, r.attempt.Close())
+	}
+	if r.origin != nil {
+		cleanupErr = errors.Join(cleanupErr, r.origin.Close())
+	}
+	if r.reader != nil {
+		cleanupErr = errors.Join(cleanupErr, r.reader.Close())
+	}
+	if cleanupErr != nil {
+		return &infrastructureRoutingCleanupError{resources: r, cause: errors.Join(cause, cleanupErr)}
+	}
+	return cause
+}
+
+// Preserve the actual borrowed Store and partial cleanup graph. No automatic
+// Close retry or native lifecycle authority is created by this error view.
+type infrastructureRoutingCleanupError struct {
+	resources *infrastructureRoutingResources
+	cause     error
+}
+
+func (*infrastructureRoutingCleanupError) Error() string {
+	return "infrastructure routing cleanup unresolved"
+}
+
+func (e *infrastructureRoutingCleanupError) Unwrap() error { return e.cause }
+
+func (e *infrastructureRoutingCleanupError) AsCleanup(target any) bool {
+	return taskdir.MatchStoreCleanup(e, target)
+}
+
+func (e *infrastructureRoutingCleanupError) RetainedStore() *taskdir.Store {
+	if e == nil || e.resources == nil {
+		return nil
+	}
+	return e.resources.target
+}
+
+// This stateless edge borrows the existing invocation's readers and producer.
+// Canonical records own selection; no contact result becomes a mutable head.
+type infrastructurePreparationContact struct {
+	routing   Routing
+	resources *infrastructureRoutingResources
+	selection infrastructureRoutingSelection
+}
+
+func (c infrastructurePreparationContact) ReadArtifacts(ctx context.Context, owner infrastartup.StartupReference) (infrastartup.Artifacts, error) {
+	return infraclient.ReadOwnerArtifacts(ctx, c.resources.reader, owner)
+}
+
+func (c infrastructurePreparationContact) ReleaseServing(ctx context.Context, owner infrastartup.StartupReference) (ownerstatus.OwnerStopResult, error) {
+	if err := c.preflightReplacement(ctx); err != nil {
+		return ownerstatus.OwnerStopResult{}, err
+	}
+	pin, err := c.resources.target.PinRootContext(ctx)
 	if err != nil {
+		return ownerstatus.OwnerStopResult{}, err
+	}
+	var released ownerstatus.OwnerStopResult
+	// Missing-helper replacement is already a decided mutation. Legacy roots
+	// may need the canonical EX provisioned; observation alone never does this.
+	err = pueue.WithBootstrapLockContext(ctx, pin.Root(), func(locked context.Context) error {
+		current, pinErr := c.resources.target.PinRootContext(locked)
+		if pinErr != nil {
+			return pinErr
+		}
+		if !current.Equal(pin) {
+			return infraorigin.ErrIdentity
+		}
+		if pinErr = routingpin.Require(locked, c.resources.reader, pin); pinErr != nil {
+			return pinErr
+		}
+		if _, _, eligibilityErr := ownerrefresh.EligibleWithLock(locked, pin, "", ownerrefresh.Needed); eligibilityErr != nil {
+			return eligibilityErr
+		}
+		var stopErr error
+		released, stopErr = ownershutdown.StopOwnerServingAt(locked, c.resources.reader, owner)
+		return stopErr
+	})
+	return released, err
+}
+
+func (c infrastructurePreparationContact) preflightReplacement(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !current.Equal(expected) {
-		return infrastructure.ErrIdentity
+	if _, nested := c.routing.invocation.source.Origin(); nested {
+		return fmt.Errorf("%w: missing infrastructure helper replacement requires an outside invocation", infraprotocol.ErrOwnerRequest)
 	}
-	return nil
+	host := outsidehost.New(c.routing.defaultRunner, c.selection.initial)
+	if _, err := host.PrepareOutsideRunner(ctx, c.resources.target); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func (c infrastructurePreparationContact) EstablishReplacement(ctx context.Context) (infrapreparation.EstablishedOwner, error) {
+	pin, err := c.resources.target.PinRootContext(ctx)
+	if err != nil {
+		return infrapreparation.EstablishedOwner{}, err
+	}
+	if err = routingpin.Require(ctx, c.resources.reader, pin); err != nil {
+		return infrapreparation.EstablishedOwner{}, err
+	}
+	selection := c.selection
+	selection.owner = infrastartup.StartupReference{}
+	return c.routing.establish(ctx, c.resources, pin, selection, outsidehost.New(c.routing.defaultRunner, selection.initial))
+}
+
+func (c infrastructurePreparationContact) Request(ctx context.Context, established infrapreparation.EstablishedOwner) (infrapreparation.PreparationOutcome, error) {
+	return infraclient.RequestBoundPreparation(ctx, c.resources.reader, established.Owner, infrapreparation.PreparationRequest{
+		Operation: c.selection.initial, Context: c.selection.reference, InitialResultFor: established.InitialResultFor,
+	})
+}
+
+func (c infrastructurePreparationContact) WaitProcessClosed(ctx context.Context, owner infrastartup.StartupReference) error {
+	_, err := ownerstatus.WaitOwnerProcessClosed(ctx, c.resources.reader, owner)
+	return err
+}
+
+// Upgrade cleanup adds observations while retaining the existing resource owner.
+func (r *infrastructureRoutingResources) finishUpgradePreparation(cause, probeErr error) error {
+	cleanupErr := infraupgrade.WrapUpgradeClientFailure(infraupgrade.UpgradeClientPrepare, infraupgrade.UpgradeClientCleanup, false, r.finish(nil))
+	result := errors.Join(cause, cleanupErr)
+	if result != nil && probeErr != nil {
+		return &infrastructureRoutingProbeError{probe: probeErr, cause: result}
+	}
+	return result
 }

@@ -8,13 +8,15 @@ import (
 	"strconv"
 	"testing"
 
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
-	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/testchild"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/testsupport/testchild"
 )
 
 // raceClaims starts one helper process per claim, releases them together
 // after every helper has opened its Store, and returns their result lines.
-func raceClaims(t *testing.T, root string, claims ...contract.Claim) []string {
+func raceClaims(t *testing.T, root string, claims ...scheduleoccurrence.Claim) []string {
 	t.Helper()
 	helpers := make([]*testchild.Child, 0, len(claims))
 	for _, claim := range claims {
@@ -45,7 +47,7 @@ func TestCompetingProcessesClaimADuplicateDueOnce(t *testing.T) {
 		testClaim(testScheduleID, testTaskID, 1_000, 2_000),
 		testClaim(testScheduleID, otherTaskID, 1_000, 2_000))
 	winner := requireOneGrant(t, lines, []string{testTaskID, otherTaskID})
-	loserLine := fmt.Sprintf("outcome=%d task=%s conflict=false", contract.ClaimExisting, winner)
+	loserLine := fmt.Sprintf("outcome=%d task=%s conflict=false", scheduleoccurrence.ClaimExisting, winner)
 	for _, line := range lines {
 		if line != grantLine(winner) && line != loserLine {
 			t.Fatalf("results %q: the loser must see the winner as existing", lines)
@@ -62,7 +64,7 @@ func TestCompetingProcessesForTheActiveReservationGrantOnce(t *testing.T) {
 		testClaim(testScheduleID, otherTaskID, 1_000, 3_000))
 	winner := requireOneGrant(t, lines, []string{testTaskID, otherTaskID})
 	for _, line := range lines {
-		if line != grantLine(winner) && line != fmt.Sprintf("outcome=%d task= conflict=true", contract.ClaimUnknown) {
+		if line != grantLine(winner) && line != fmt.Sprintf("outcome=%d task= conflict=true", scheduleoccurrence.ClaimUnknown) {
 			t.Fatalf("results %q: the loser must conflict with zero ClaimUnknown", lines)
 		}
 	}
@@ -74,7 +76,7 @@ func TestCompetingConnectionsInOneProcessGrantOnce(t *testing.T) {
 	first, second := openStore(t, root), openStore(t, root)
 	createSchedule(t, first, testScheduleID)
 	type attempt struct {
-		result contract.ClaimResult
+		result scheduleoccurrence.ClaimResult
 		err    error
 	}
 	attempts := make(chan attempt, 2)
@@ -96,7 +98,7 @@ func TestCompetingConnectionsInOneProcessGrantOnce(t *testing.T) {
 		switch {
 		case err == nil && result.AuthorizesInvocation():
 			grants++
-		case errors.Is(err, contract.ErrConflict) && result == (contract.ClaimResult{}):
+		case errors.Is(err, contract.ErrConflict) && result == (scheduleoccurrence.ClaimResult{}):
 			conflicts++
 		default:
 			t.Fatalf("unexpected claim result %+v, %v", result, err)
@@ -108,7 +110,7 @@ func TestCompetingConnectionsInOneProcessGrantOnce(t *testing.T) {
 }
 
 func grantLine(taskID string) string {
-	return fmt.Sprintf("outcome=%d task=%s conflict=false", contract.ClaimNewlyCommitted, taskID)
+	return fmt.Sprintf("outcome=%d task=%s conflict=false", scheduleoccurrence.ClaimNewlyCommitted, taskID)
 }
 
 func requireOneGrant(t *testing.T, lines, candidates []string) string {

@@ -17,14 +17,15 @@ from scripts.acceptance.native.tests.support import CapturedCommand
 from scripts.acceptance.native.tests.support import construct_with_invalid_fields
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.native import workflow as gate
+from scripts.acceptance.native.task_ops import NativeAcceptanceTaskOps
 from scripts.acceptance.native.constants import MODEL_DISCOVERY_TASK_BUDGET
 from scripts.acceptance.native.constants import MODEL_DISCOVERY_TASK_BUDGET_NANOS
 from scripts.acceptance.native.constants import PROFILES
 from scripts.acceptance.native.constants import TASK_BUDGET
 from scripts.acceptance.native.constants import TIMEOUT_RESUME_SOURCE_BUDGET
-from scripts.acceptance.native.model_discovery import ModelDiscoveryState
-from scripts.acceptance.native.model_discovery_intent import MODEL_DISCOVERY_DEFINITION_REVISION
-from scripts.acceptance.native.model_discovery_intent import ModelDiscoveryIntent
+from scripts.acceptance.native.catalog.state import ModelDiscoveryState
+from scripts.acceptance.native.catalog.intent import MODEL_DISCOVERY_DEFINITION_REVISION
+from scripts.acceptance.native.catalog.intent import ModelDiscoveryIntent
 from scripts.acceptance.tasks.contracts import TaskCommand
 from scripts.acceptance.tasks.request_intent import TaskRequestIntent
 
@@ -85,7 +86,7 @@ class NativeRequestIntentTests(unittest.TestCase):
         process_patch = patch.object(operation, "processes", probe, create=True)
         process_patch.start()
         self.addCleanup(process_patch.stop)
-        operation.ops = gate.NativeAcceptanceTaskOps(operation, managed_runner=False)
+        operation.ops = NativeAcceptanceTaskOps(operation, managed_runner=False)
         return operation, probe
 
     def test_lost_timeout_source_reply_retains_role_budget_and_brief(self) -> None:

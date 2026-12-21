@@ -3,22 +3,28 @@ package codex
 import (
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	cxcontract "github.com/hishamkaram/delegation-layer/internal/provider/codex/contract"
+	cxinteraction "github.com/hishamkaram/delegation-layer/internal/provider/codex/interaction"
+	cxruntime "github.com/hishamkaram/delegation-layer/internal/provider/codex/runtime"
+	cxstream "github.com/hishamkaram/delegation-layer/internal/provider/codex/stream"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 // Description returns Codex's static request capabilities. The executable
 // and its supported flags are checked by the shared supervised inspection
 // before a task is finalized for launch.
-func Description() commonprovider.Description {
-	return commonprovider.Description{
-		ID:               Provider,
-		Interaction:      task.InteractionCapabilities{SupportedModes: []string{Mode, WorkspaceWriteMode, UnrestrictedMode}, Clarification: true, Steering: true},
-		SupportedModes:   []string{Mode, WorkspaceWriteMode, UnrestrictedMode},
+func Description() providercontract.Description {
+	return providercontract.Description{
+		ID:               cxcontract.Provider,
+		Interaction:      taskinteraction.InteractionCapabilities{SupportedModes: []string{cxcontract.Mode, cxcontract.WorkspaceWriteMode, cxcontract.UnrestrictedMode}, Clarification: true, Steering: true},
+		SupportedModes:   []string{cxcontract.Mode, cxcontract.WorkspaceWriteMode, cxcontract.UnrestrictedMode},
 		ByteCwd:          true,
-		SupportedOptions: []string{commonprovider.OptionInteractive, commonprovider.OptionContinuation, commonprovider.OptionEffort, commonprovider.OptionModel},
-		Continuation:     commonprovider.ContinuationNative,
-		ReadOnly:         commonprovider.ReadOnlyCapability{Supported: true, Mechanism: commonprovider.ReadOnlyNativeSandbox, Containment: commonprovider.ReadOnlyProviderOwned},
-		Runtime:          RuntimeRequirements(),
+		SupportedOptions: []string{providercontract.OptionInteractive, providercontract.OptionContinuation, providercontract.OptionEffort, providercontract.OptionModel},
+		Continuation:     providercontract.ContinuationNative,
+		ReadOnly:         providercontract.ReadOnlyCapability{Supported: true, Mechanism: providercontract.ReadOnlyNativeSandbox, Containment: providercontract.ReadOnlyProviderOwned},
+		Runtime:          cxruntime.RuntimeRequirements(),
 		Discoverable:     true,
 	}
 }
@@ -32,29 +38,29 @@ func Registration() commonprovider.Registration {
 		PrepareExisting:  PrepareExistingCandidate,
 		PrepareSuccessor: PrepareSuccessorCandidate,
 		Interpreters: []predicate.Interpreter{
-			NewInterpreter(Mode), NewInterpreter(WorkspaceWriteMode), NewInterpreter(UnrestrictedMode),
-			newHistoricalV3Interpreter(Mode), newHistoricalV3Interpreter(WorkspaceWriteMode),
-			newHistoricalCurrentInterpreter(Mode), newHistoricalCurrentInterpreter(WorkspaceWriteMode),
-			newHistoricalRuntimeInterpreter(Mode), newHistoricalRuntimeInterpreter(WorkspaceWriteMode),
-			newLegacyInterpreter(),
-			newInteractionInterpreter(Mode), newInteractionInterpreter(WorkspaceWriteMode), newInteractionInterpreter(UnrestrictedMode),
-			newStrictInteractionInterpreter(Mode), newStrictInteractionInterpreter(WorkspaceWriteMode),
-			newHistoricalInteractionInterpreter(Mode), newHistoricalInteractionInterpreter(WorkspaceWriteMode),
+			cxstream.NewInterpreter(cxcontract.Mode), cxstream.NewInterpreter(cxcontract.WorkspaceWriteMode), cxstream.NewInterpreter(cxcontract.UnrestrictedMode),
+			cxstream.NewHistoricalV3Interpreter(cxcontract.Mode), cxstream.NewHistoricalV3Interpreter(cxcontract.WorkspaceWriteMode),
+			cxstream.NewHistoricalCurrentInterpreter(cxcontract.Mode), cxstream.NewHistoricalCurrentInterpreter(cxcontract.WorkspaceWriteMode),
+			cxstream.NewHistoricalRuntimeInterpreter(cxcontract.Mode), cxstream.NewHistoricalRuntimeInterpreter(cxcontract.WorkspaceWriteMode),
+			cxstream.NewLegacyInterpreter(),
+			cxinteraction.NewInterpreter(cxcontract.Mode), cxinteraction.NewInterpreter(cxcontract.WorkspaceWriteMode), cxinteraction.NewInterpreter(cxcontract.UnrestrictedMode),
+			cxinteraction.NewStrictInterpreter(cxcontract.Mode), cxinteraction.NewStrictInterpreter(cxcontract.WorkspaceWriteMode),
+			cxinteraction.NewHistoricalInterpreter(cxcontract.Mode), cxinteraction.NewHistoricalInterpreter(cxcontract.WorkspaceWriteMode),
 		},
 	}
 }
 
 // ReviewDescription returns Codex's explicit read-only review capability.
-func ReviewDescription() commonprovider.Description {
-	return commonprovider.Description{
+func ReviewDescription() providercontract.Description {
+	return providercontract.Description{
 		ByteCwd:          true,
-		ID:               ReviewProvider,
-		SupportedModes:   []string{Mode},
-		SupportedOptions: []string{commonprovider.OptionEffort, commonprovider.OptionModel, commonprovider.OptionReviewTarget},
-		RequiredOptions:  []string{commonprovider.OptionReviewTarget},
-		Continuation:     commonprovider.ContinuationUnsupported,
-		ReadOnly:         commonprovider.ReadOnlyCapability{Supported: true, Mechanism: commonprovider.ReadOnlyNativeSandbox, Containment: commonprovider.ReadOnlyProviderOwned},
-		Runtime:          reviewRuntimeRequirementsForRequest(task.TaskRecord{}),
+		ID:               cxcontract.ReviewProvider,
+		SupportedModes:   []string{cxcontract.Mode},
+		SupportedOptions: []string{providercontract.OptionEffort, providercontract.OptionModel, providercontract.OptionReviewTarget},
+		RequiredOptions:  []string{providercontract.OptionReviewTarget},
+		Continuation:     providercontract.ContinuationUnsupported,
+		ReadOnly:         providercontract.ReadOnlyCapability{Supported: true, Mechanism: providercontract.ReadOnlyNativeSandbox, Containment: providercontract.ReadOnlyProviderOwned},
+		Runtime:          cxruntime.ReviewRuntimeRequirementsForRequest(taskspec.TaskRecord{}),
 		Discoverable:     true,
 	}
 }
@@ -67,6 +73,6 @@ func ReviewRegistration() commonprovider.Registration {
 		Description:     ReviewDescription(),
 		Prepare:         PrepareReviewCandidate,
 		PrepareExisting: PrepareExistingReviewCandidate,
-		Interpreters:    []predicate.Interpreter{newReviewInterpreter()},
+		Interpreters:    []predicate.Interpreter{cxstream.NewReviewInterpreter()},
 	}
 }

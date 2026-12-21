@@ -4,7 +4,8 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/pathwire"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
 const DefaultCatalogPageSize = 50
@@ -25,12 +26,12 @@ func NormalizeCatalogRequest(op CatalogOperation, request CatalogRequest) (Catal
 	if err = validateCatalogIdentity(op, request); err != nil {
 		return request, err
 	}
-	request.Cwd, err = task.DecodePathJSON(request.Cwd, request.CwdBase64)
+	request.Cwd, err = pathwire.DecodePathJSON(request.Cwd, request.CwdBase64)
 	if err != nil {
 		return request, err
 	}
 	request.CwdBase64 = ""
-	request.ProjectRoot, err = task.DecodePathJSON(request.ProjectRoot, request.ProjectRootBase64)
+	request.ProjectRoot, err = pathwire.DecodePathJSON(request.ProjectRoot, request.ProjectRootBase64)
 	if err != nil {
 		return request, err
 	}
@@ -49,7 +50,7 @@ func NormalizeCatalogRequest(op CatalogOperation, request CatalogRequest) (Catal
 func validateCatalogIdentity(op CatalogOperation, request CatalogRequest) error {
 	for _, id := range []string{request.ID, request.OperationID} {
 		if id != "" {
-			if err := task.ValidateTaskID(id); err != nil {
+			if err := recordid.ValidateTaskID(id); err != nil {
 				return err
 			}
 		}

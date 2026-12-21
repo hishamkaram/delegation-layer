@@ -15,13 +15,14 @@ if __package__ in {None, ""}:
     sys.path[:] = [_ENTRY_ROOT, *(value for value in sys.path[1:] if value != _ENTRY_ROOT)]
 
 from contextlib import contextmanager
-import hashlib
 import json
 import os
 import re
-from scripts.acceptance.processes.contracts import BoundedCommandError
-from scripts.acceptance.processes.operations import run_bounded_command
+from scripts.acceptance.processes.control.contracts import BoundedCommandError
+from scripts.acceptance.processes.control.run import run_bounded_command
 from scripts.acceptance.skill_routing.teams import backend_environment
+from scripts.acceptance.evidence.digests import sha as digest_bytes
+from scripts.acceptance.skill_routing.records import digest, read_json
 
 
 SYNTHETIC_EVIDENCE = "synthetic-routing-evidence"
@@ -42,18 +43,6 @@ SCENARIOS = {
     "still-rejected-recheck": "rejected",
 }
 DIAGNOSIS_SCENARIOS = frozenset("handoff-" + char for char in "abcdef")
-
-
-def digest_bytes(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def digest(path):
-    return digest_bytes(Path(path).read_bytes())
-
-
-def read_json(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def write_json(path, value):

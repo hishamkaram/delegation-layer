@@ -1,0 +1,86 @@
+package workbench
+
+import (
+	"context"
+	"errors"
+
+	"github.com/hishamkaram/delegation-layer/internal/history"
+	"github.com/hishamkaram/delegation-layer/internal/tui/internal/worker"
+	"github.com/hishamkaram/delegation-layer/internal/tui/session"
+	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
+	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/pagination"
+)
+
+func (m *model) resetPage() {
+	m.page = ui.Page{}
+	m.pageSearch = ""
+	m.position = pagination.Position{}
+	m.cursor = 0
+}
+
+func (m *model) load() {
+	if m.pageSearch != m.appliedSearch {
+		m.loadPage(pagination.Position{}, pagination.Change)
+		return
+	}
+	m.loadPage(m.position, pagination.Refresh)
+}
+
+func (m *model) cancelPageLoad() {
+	m.generation++
+	m.pageLoad = pagination.Idle
+	if m.cancelLoad != nil {
+		m.cancelLoad()
+		m.cancelLoad = nil
+	}
+}
+
+func (m *model) loadPage(position pagination.Position, kind pagination.Kind) {
+	if m.quitting || len(m.sections) == 0 {
+		return
+	}
+	m.cancelPageLoad()
+	generation, section := m.generation, m.selected
+	loader := m.sections[section].Load
+	if loader == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(m.tracker.ReadContext())
+	m.cancelLoad = cancel
+	request := ui.PageRequest{Search: m.appliedSearch, After: position.After}
+	m.pageLoad = kind
+	_, err := m.tracker.Start(session.Read, session.Reference{Description: "refresh " + m.sections[section].Name}, func(context.Context) error {
+		page, loadErr := loader(ctx, request)
+		m.publish(loadedMsg{generation: generation, section: section, page: page, search: request.Search, position: position, err: loadErr})
+		return nil
+	}, m.completed)
+	if err != nil {
+		m.cancelPageLoad()
+		m.problem = err.Error()
+	}
+}
+func (m *model) completed(_ uint64, err error) { m.publish(worker.Finished{Err: err}) }
+func (m *model) loaded(msg loadedMsg) {
+	if msg.generation != m.generation || msg.section != m.selected {
+		return
+	}
+	selectFirst := m.pageLoad == pagination.Change
+	m.pageLoad = pagination.Idle
+	if errors.Is(msg.err, context.Canceled) {
+		return
+	}
+	if msg.err != nil {
+		if errors.Is(msg.err, history.ErrRootChanged) {
+			m.invalidateContext()
+		}
+		m.problem = msg.err.Error()
+		return
+	}
+	previous, hasPrevious := m.selectedEntry()
+	m.page = msg.page
+	m.pageSearch = msg.search
+	m.position = msg.position
+	m.cursor = pagination.Cursor(m.page.Entries, m.cursor, previous.ID, hasPrevious, selectFirst)
+	m.problem = ""
+	m.sizeViewport()
+}

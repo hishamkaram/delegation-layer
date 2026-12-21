@@ -1,6 +1,6 @@
 """Initial task completion and supervisor launch provenance observations."""
 
-from scripts.acceptance.private_cli.fixture_records import InitialObservation
+from scripts.acceptance.private_cli.fixture.records import InitialObservation
 
 
 import json

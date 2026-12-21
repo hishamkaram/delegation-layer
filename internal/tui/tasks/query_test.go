@@ -10,11 +10,16 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/history"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/remote"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	obscache "github.com/hishamkaram/delegation-layer/internal/remote/observation"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/tui/tasks/internal/rowfixture"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
 )
 
@@ -27,7 +32,7 @@ func TestTaskPageObservedOrderUsesDatedRemoteEvidenceWithoutInventingCreation(t 
 	if _, err := catalog.ScanAndObserve(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	section := NewSection(nil, app.Arguments{Root: store.Root}, "", catalog)
+	section := NewSection(nil, app.Arguments{Values: commandinput.Values{Root: store.Root}}, "", catalog)
 	for _, fixture := range []struct{ search, first, summary string }{
 		{"order:created", "remote:" + old, "Order: created"},
 		{"order:observed", "remote:" + newer, "Order: last observed"},
@@ -40,7 +45,7 @@ func TestTaskPageObservedOrderUsesDatedRemoteEvidenceWithoutInventingCreation(t 
 			t.Fatalf("order selector lost at actual page consumer: %+v", page)
 		}
 		for _, entry := range page.Entries {
-			if got := entryFields(entry)["Identity/Created"]; got != "unknown" {
+			if got := rowfixture.Fields(entry)["Identity/Created"]; got != "unknown" {
 				t.Fatalf("observation time became creation time: %q", got)
 			}
 		}
@@ -53,7 +58,7 @@ func TestTaskEmptyHistoryHasTableAndDatedCoverage(t *testing.T) {
 	if _, err := catalog.ScanAndObserve(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	page, err := NewSection(nil, app.Arguments{Root: store.Root}, "", catalog).Load(t.Context(), ui.PageRequest{})
+	page, err := NewSection(nil, app.Arguments{Values: commandinput.Values{Root: store.Root}}, "", catalog).Load(t.Context(), ui.PageRequest{})
 	if err != nil || len(page.Entries) != 0 {
 		t.Fatalf("empty history page failed: %+v %v", page, err)
 	}
@@ -78,7 +83,7 @@ func TestTaskPageClearsRecoveredObservationFault(t *testing.T) {
 	hiddenObservation := filepath.Join(fixture, "hidden-observation.json")
 	recordRemoteCatalogFaults(t, catalog, observation, hiddenObservation)
 
-	section := NewSection(nil, app.Arguments{Root: store.Root}, "", catalog)
+	section := NewSection(nil, app.Arguments{Values: commandinput.Values{Root: store.Root}}, "", catalog)
 	faulted := loadRemoteTaskObservation(t, section, id, at)
 	const metadataFault = "source metadata unavailable or invalid"
 	for _, cell := range faulted.Cells[2:5] {
@@ -86,7 +91,7 @@ func TestTaskPageClearsRecoveredObservationFault(t *testing.T) {
 			t.Fatalf("failed read did not mark retained lifecycle evidence: %+v", faulted.Cells)
 		}
 	}
-	if faults := entryFaults(faulted); !slices.Equal(faults, []string{metadataFault, "visible passive refresh unavailable; previous evidence retained"}) {
+	if faults := rowfixture.Faults(faulted); !slices.Equal(faults, []string{metadataFault, "visible passive refresh unavailable; previous evidence retained"}) {
 		t.Fatalf("failed read lost fault details: %v", faults)
 	}
 
@@ -100,7 +105,7 @@ func TestTaskPageClearsRecoveredObservationFault(t *testing.T) {
 			break
 		}
 	}
-	if faults := entryFaults(recovered); !slices.Equal(faults, []string{metadataFault}) {
+	if faults := rowfixture.Faults(recovered); !slices.Equal(faults, []string{metadataFault}) {
 		t.Errorf("successful read left stale observation fault details: %v", faults)
 	}
 	cached, err := catalog.Query(t.Context(), history.Query{})
@@ -167,7 +172,7 @@ func loadRemoteTaskObservation(t *testing.T, section ui.Section, id, at string) 
 		t.Fatalf("remote history row unavailable: %+v %v", page, err)
 	}
 	entry := page.Entries[0]
-	fields := entryFields(entry)
+	fields := rowfixture.Fields(entry)
 	if fields["Evidence/Observed"] != at || fields["Evidence/Source"] != "origin-cache" || fields["Evidence/Publication"] != "pending" {
 		t.Fatalf("remote observation facts changed: %+v", fields)
 	}
@@ -180,8 +185,8 @@ func loadRemoteTaskObservation(t *testing.T, section ui.Section, id, at string) 
 func historicalRemote(t *testing.T, store *taskdir.Store, id, at, publication string) string {
 	t.Helper()
 	brief := []byte("bounded fixture")
-	destination := remote.Identity{Host: "fixture", Port: 22, User: "fixture", HostKey: "pinned", Root: t.TempDir(), RootID: strings.Repeat("c", 32)}
-	intent := remote.Intent{Version: remote.ProtocolVersion, OriginRootID: store.RootID, TaskID: id, Device: "fixture", Executable: "delegate", Destination: destination, Provider: "fixture:test", Config: task.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: destination.Root, Brief: remote.Descriptor{Name: "brief.md", Length: int64(len(brief)), SHA256: task.ComputeSHA256(brief)}}
+	destination := remoteprotocol.Identity{Host: "fixture", Port: 22, User: "fixture", HostKey: "pinned", Root: t.TempDir(), RootID: strings.Repeat("c", 32)}
+	intent := remoteprotocol.Intent{Version: remoteprotocol.ProtocolVersion, OriginRootID: store.RootID, TaskID: id, Device: "fixture", Executable: "delegate", Destination: destination, Provider: "fixture:test", Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: destination.Root, Brief: remoteprotocol.Descriptor{Name: "brief.md", Length: int64(len(brief)), SHA256: taskdigest.ComputeSHA256(brief)}}
 	ref, err := remote.OpenReference(t.Context(), store, id, true)
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +216,7 @@ func historicalRemote(t *testing.T, store *taskdir.Store, id, at, publication st
 		t.Fatal(err)
 	}
 	const observationName = "observation-00000000000000000001.json"
-	_, err = records.PutContext(t.Context(), observationName, remote.Observation{Sequence: 1, ObservedAt: at, Response: remote.Response{Version: remote.ProtocolVersion, Identity: destination, Envelope: envelope}})
+	_, err = records.PutContext(t.Context(), observationName, obscache.Record{Sequence: 1, ObservedAt: at, Response: remoteprotocol.Response{Version: remoteprotocol.ProtocolVersion, Identity: destination, Envelope: envelope}})
 	if err != nil {
 		t.Fatal(err)
 	}

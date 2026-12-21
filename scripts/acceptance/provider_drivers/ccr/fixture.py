@@ -21,7 +21,7 @@ import threading
 import time
 
 
-from scripts.acceptance.native.cli import NativeAcceptance
+from scripts.acceptance.native.workflow import NativeAcceptance
 from scripts.acceptance.native.cli import build_parser
 from scripts.acceptance.native.cli import choose_output
 from scripts.acceptance.evidence.cpu_snapshot import CPU_SNAPSHOT_ARGV

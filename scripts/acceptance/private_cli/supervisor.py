@@ -14,9 +14,9 @@ from scripts.acceptance.evidence.validation import _hex_digest
 from scripts.acceptance.evidence.validation import _task_identity
 from scripts.acceptance.private_cli.configuration import DEFAULT_DISPATCH_WORKERS
 from scripts.acceptance.private_cli.environment import phase_environment
-from scripts.acceptance.private_cli.leases import private_fixture_transition_until
-from scripts.acceptance.private_cli.noexec_state import custody_release_pending
-from scripts.acceptance.private_cli.noexec_state import describe_pending_custody
+from scripts.acceptance.private_cli.leases.transition import private_fixture_transition_until
+from scripts.acceptance.private_cli.noexec.custody import custody_release_pending
+from scripts.acceptance.private_cli.noexec.custody import describe_pending_custody
 from scripts.acceptance.private_cli.queue_policy import pueue_state
 import errno
 import json
@@ -27,7 +27,7 @@ import threading
 import time
 
 if TYPE_CHECKING:
-    from scripts.acceptance.private_cli.fixture_lifetime import ClosedRoot, SupervisorCleanup
+    from scripts.acceptance.private_cli.fixture.lifetime import ClosedRoot, SupervisorCleanup
 
 
 def pueue_snapshot(client, config, env, metrics=None, phase=None, *, capture_root, deadline=None):
@@ -129,7 +129,7 @@ def private_shutdown_evidence(config):
     runtime = config.parent / "run"
     if runtime.resolve(strict=True) != runtime:
         raise RuntimeError("unsafe private supervisor runtime directory")
-    # These are the exact quoted fields written by privateConfigYAML, not a
+    # These are the exact quoted fields written by managedconfig.YAML, not a
     # general YAML parser or a fallback to the user's ambient Pueue config.
     lines = config.read_text(encoding="utf-8").splitlines()
     for key, path in (("runtime_directory", runtime), ("pid_path", runtime / "pueue.pid")):

@@ -10,12 +10,23 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/execution"
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	providercli "github.com/hishamkaram/delegation-layer/internal/provider/cli"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	providerfacts "github.com/hishamkaram/delegation-layer/internal/provider/facts"
+	providerinspection "github.com/hishamkaram/delegation-layer/internal/provider/inspection"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	"github.com/hishamkaram/delegation-layer/internal/task/launchfiles"
+	"github.com/hishamkaram/delegation-layer/internal/task/launchstamp"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/contributorprovider/fixture"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/contributorprovider/protocol"
-	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
+	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/envsnapshot"
 )
 
 const contributorRuntimeEnvironment = "DELEGATE_CONTRIBUTOR_RUNTIME"
@@ -38,45 +49,45 @@ type prepareDependencies struct {
 // and fingerprinted here; its version and help output are observed by the
 // inspection worker immediately before launch. environment is the caller's
 // selected environment; it alone names the optional runtime directory override.
-func PrepareCandidate(request task.TaskRecord, environment []string) (commonprovider.ProfileCandidate, error) {
+func PrepareCandidate(request taskspec.TaskRecord, environment []string) (providercandidate.ProfileCandidate, error) {
 	if err := validatePreparationRequest(request); err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	identity, err := resolveRuntime(request.CanonicalCwd)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	if err = validateStaticIdentity(identity); err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	runtimeDir, err := resolveRuntimeDirectory(environment)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	if pathsOverlap(request.CanonicalCwd, runtimeDir) {
-		return commonprovider.ProfileCandidate{}, fmt.Errorf("%w: contributor runtime must be outside the workspace", ErrUnsupportedProfile)
+		return providercandidate.ProfileCandidate{}, fmt.Errorf("%w: contributor runtime must be outside the workspace", ErrUnsupportedProfile)
 	}
-	definition, err := commonprovider.NewRuntimeInspectionDefinition(
-		commonprovider.CLIInfo{Path: identity.Executable, SHA256: identity.SHA256},
+	definition, err := providerinspection.NewRuntimeInspectionDefinition(
+		providercli.CLIInfo{Path: identity.Executable, SHA256: identity.SHA256},
 		request.CanonicalCwd,
 		[]string{},
 		RuntimeRequirements(),
 	)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, fmt.Errorf("%w: runtime inspection: %w", ErrUnsupportedProfile, err)
+		return providercandidate.ProfileCandidate{}, fmt.Errorf("%w: runtime inspection: %w", ErrUnsupportedProfile, err)
 	}
-	return commonprovider.ProfileCandidate{
+	return providercandidate.ProfileCandidate{
 		Directory:     request.CanonicalCwd,
 		WritableRoots: []string{runtimeDir},
 		Inspection:    &definition,
-		Finalize: func(data json.RawMessage, _ time.Time) (commonprovider.PreparedProfile, error) {
-			facts, decodeErr := commonprovider.DecodeInspectionFacts(data)
+		Finalize: func(data json.RawMessage, _ time.Time) (providerprofile.PreparedProfile, error) {
+			facts, decodeErr := providerfacts.DecodeInspectionFacts(data)
 			if decodeErr != nil || facts.Runtime == nil || facts.Native != nil {
-				return commonprovider.PreparedProfile{}, fmt.Errorf("%w: invalid runtime inspection facts", ErrUnsupportedProfile)
+				return providerprofile.PreparedProfile{}, fmt.Errorf("%w: invalid runtime inspection facts", ErrUnsupportedProfile)
 			}
 			observed := facts.Runtime
 			if observed.Executable != identity.Executable || observed.SHA256 != identity.SHA256 {
-				return commonprovider.PreparedProfile{}, fmt.Errorf("%w: runtime executable changed during inspection", ErrUnsupportedProfile)
+				return providerprofile.PreparedProfile{}, fmt.Errorf("%w: runtime executable changed during inspection", ErrUnsupportedProfile)
 			}
 			return prepareWithDependencies(request, prepareDependencies{
 				Identity:   runtimeIdentity{Executable: observed.Executable, Version: observed.Version, SHA256: observed.SHA256},
@@ -90,10 +101,10 @@ func PrepareCandidate(request task.TaskRecord, environment []string) (commonprov
 // private runtime directory. It performs no process, supervisor,
 // authentication, or native-provider probe. environment is the caller's
 // selected environment.
-func Prepare(request task.TaskRecord, environment []string) (commonprovider.PreparedProfile, error) {
+func Prepare(request taskspec.TaskRecord, environment []string) (providerprofile.PreparedProfile, error) {
 	identity, err := resolveRuntime(request.CanonicalCwd)
 	if err != nil {
-		return commonprovider.PreparedProfile{}, err
+		return providerprofile.PreparedProfile{}, err
 	}
 	// Prepare is retained for deterministic fixture unit tests. Production and
 	// acceptance composition use PrepareCandidate, whose finalizer receives the
@@ -101,7 +112,7 @@ func Prepare(request task.TaskRecord, environment []string) (commonprovider.Prep
 	identity.Version = fixture.RuntimeVersion
 	runtimeDir, err := resolveRuntimeDirectory(environment)
 	if err != nil {
-		return commonprovider.PreparedProfile{}, err
+		return providerprofile.PreparedProfile{}, err
 	}
 	return prepareWithDependencies(request, prepareDependencies{Identity: identity, RuntimeDir: runtimeDir})
 }
@@ -116,7 +127,7 @@ func resolveRuntime(directory string) (runtimeIdentity, error) {
 		return runtimeIdentity{}, err
 	}
 	executable := filepath.Join(filepath.Dir(wrapper), "provider")
-	cli, err := commonprovider.LocateCLIPath(executable)
+	cli, err := providercli.LocateCLIPath(executable)
 	if err != nil {
 		return runtimeIdentity{}, fmt.Errorf("%w: contributor provider executable: %w", ErrUnsupportedProfile, err)
 	}
@@ -124,7 +135,7 @@ func resolveRuntime(directory string) (runtimeIdentity, error) {
 }
 
 func resolveRuntimeDirectory(environment []string) (string, error) {
-	raw := verifiedexec.EnvironmentValue(environment, contributorRuntimeEnvironment)
+	raw := envsnapshot.Value(environment, contributorRuntimeEnvironment)
 	if raw == "" {
 		// The acceptance supervisor intentionally strips unrelated environment
 		// variables from queued workers. Derive the fixture runtime beside the
@@ -148,34 +159,34 @@ func resolveRuntimeDirectory(environment []string) (string, error) {
 	return raw, nil
 }
 
-func prepareWithDependencies(request task.TaskRecord, dependencies prepareDependencies) (commonprovider.PreparedProfile, error) {
+func prepareWithDependencies(request taskspec.TaskRecord, dependencies prepareDependencies) (providerprofile.PreparedProfile, error) {
 	if err := validatePreparationRequest(request); err != nil {
-		return commonprovider.PreparedProfile{}, err
+		return providerprofile.PreparedProfile{}, err
 	}
 	if err := validateIdentity(dependencies.Identity); err != nil {
-		return commonprovider.PreparedProfile{}, err
+		return providerprofile.PreparedProfile{}, err
 	}
 	runtimeDir, err := validateRuntimeDirectory(dependencies.RuntimeDir)
 	if err != nil {
-		return commonprovider.PreparedProfile{}, err
+		return providerprofile.PreparedProfile{}, err
 	}
 	if pathsOverlap(request.CanonicalCwd, runtimeDir) {
-		return commonprovider.PreparedProfile{}, fmt.Errorf("%w: contributor runtime must be outside the workspace", ErrUnsupportedProfile)
+		return providerprofile.PreparedProfile{}, fmt.Errorf("%w: contributor runtime must be outside the workspace", ErrUnsupportedProfile)
 	}
 	arguments := prepareArguments(request)
 	inputs, err := configurationInputs(runtimeDir)
 	if err != nil {
-		return commonprovider.PreparedProfile{}, err
+		return providerprofile.PreparedProfile{}, err
 	}
 	effective, err := effectiveConfiguration(request, runtimeDir, dependencies.Identity.SHA256)
 	if err != nil {
-		return commonprovider.PreparedProfile{}, err
+		return providerprofile.PreparedProfile{}, err
 	}
-	return commonprovider.PreparedProfile{
+	return providerprofile.PreparedProfile{
 		Plan: execution.Plan{
 			Executable: dependencies.Identity.Executable, ExecutableSHA256: dependencies.Identity.SHA256, Arguments: arguments, Directory: request.CanonicalCwd,
 			Environment: []string{}, Predicate: Reference(), InputFiles: inputs,
-			OutputArtifacts: []task.OutputArtifact{{Name: OutputName, ArgumentIndex: 5}}, OutputWriterContract: OutputWriterContract,
+			OutputArtifacts: []launchfiles.OutputArtifact{{Name: OutputName, ArgumentIndex: 5}}, OutputWriterContract: OutputWriterContract,
 		},
 		ObservedVersion: dependencies.Identity.Version,
 		Effective:       effective,
@@ -184,14 +195,14 @@ func prepareWithDependencies(request task.TaskRecord, dependencies prepareDepend
 	}, nil
 }
 
-func validatePreparationRequest(request task.TaskRecord) error {
+func validatePreparationRequest(request taskspec.TaskRecord) error {
 	if err := validateRequestProfile(request); err != nil {
 		return err
 	}
 	if err := validateBriefLength(request.BriefLength); err != nil {
 		return err
 	}
-	if err := task.ValidateTaskID(request.TaskID); err != nil {
+	if err := recordid.ValidateTaskID(request.TaskID); err != nil {
 		return fmt.Errorf("%w: %w", ErrUnsupportedProfile, err)
 	}
 	if err := validateExistingCanonicalDirectory(request.CanonicalCwd, "workspace"); err != nil {
@@ -203,7 +214,7 @@ func validatePreparationRequest(request task.TaskRecord) error {
 	return nil
 }
 
-func validateRequestProfile(request task.TaskRecord) error {
+func validateRequestProfile(request taskspec.TaskRecord) error {
 	if request.Provider != Provider || request.Mode != Mode || request.RequestedConfig.Permission != Mode {
 		return fmt.Errorf("%w: contributor proof requires the read-only permission profile", ErrUnsupportedProfile)
 	}
@@ -223,11 +234,11 @@ func validateBriefLength(length int64) error {
 	return nil
 }
 
-func validatePriorSession(prior task.PriorSession) error {
+func validatePriorSession(prior taskspec.PriorSession) error {
 	if prior.Provider != Provider || !validSessionID(prior.ConversationID) {
 		return fmt.Errorf("%w: invalid continuation session", ErrUnsupportedProfile)
 	}
-	if err := task.ValidateTaskID(prior.PredecessorTaskID); err != nil {
+	if err := recordid.ValidateTaskID(prior.PredecessorTaskID); err != nil {
 		return fmt.Errorf("%w: invalid continuation predecessor: %w", ErrUnsupportedProfile, err)
 	}
 	return nil
@@ -240,7 +251,7 @@ func validateIdentity(identity runtimeIdentity) error {
 	if identity.Executable == "" {
 		return fmt.Errorf("%w: executable identity is incomplete", ErrUnsupportedProfile)
 	}
-	if err := task.ValidateProviderRuntimeIdentity(task.ProviderRuntimeIdentity{Executable: identity.Executable, Version: identity.Version, SHA256: identity.SHA256}); err != nil {
+	if err := launchstamp.ValidateProviderRuntimeIdentity(launchstamp.ProviderRuntimeIdentity{Executable: identity.Executable, Version: identity.Version, SHA256: identity.SHA256}); err != nil {
 		return fmt.Errorf("%w: executable identity: %w", ErrUnsupportedProfile, err)
 	}
 	return nil
@@ -250,7 +261,7 @@ func validateStaticIdentity(identity runtimeIdentity) error {
 	if !filepath.IsAbs(identity.Executable) || filepath.Clean(identity.Executable) != identity.Executable {
 		return fmt.Errorf("%w: executable identity is incomplete", ErrUnsupportedProfile)
 	}
-	if err := commonprovider.ValidateOptionalExecutableSHA256(identity.SHA256); err != nil {
+	if err := providercontract.ValidateOptionalExecutableSHA256(identity.SHA256); err != nil {
 		return fmt.Errorf("%w: executable identity digest: %w", ErrUnsupportedProfile, err)
 	}
 	return nil
@@ -311,7 +322,7 @@ func validateExistingCanonicalDirectory(path, label string) error {
 	return nil
 }
 
-func prepareArguments(request task.TaskRecord) []string {
+func prepareArguments(request taskspec.TaskRecord) []string {
 	sessionID := "session-" + request.TaskID
 	arguments := []string{"--runtime-config", "", "--tools-config", "", "--output", "", "--task-id", request.TaskID, "--session-id", sessionID}
 	if request.PriorSession == nil {
@@ -322,31 +333,31 @@ func prepareArguments(request task.TaskRecord) []string {
 	return append(arguments, "--resume")
 }
 
-func configurationInputs(runtimeDir string) ([]task.InputFile, error) {
-	runtimeData, err := task.MarshalCanonical(protocol.RuntimeConfig{SchemaVersion: protocol.SchemaVersion, RuntimeDir: runtimeDir})
+func configurationInputs(runtimeDir string) ([]launchfiles.InputFile, error) {
+	runtimeData, err := controlrecord.MarshalCanonical(protocol.RuntimeConfig{SchemaVersion: protocol.SchemaVersion, RuntimeDir: runtimeDir})
 	if err != nil {
 		return nil, err
 	}
-	toolsData, err := task.MarshalCanonical(protocol.ToolsConfig{SchemaVersion: protocol.SchemaVersion, AllowedTools: []string{}, WorkspaceWrite: false})
+	toolsData, err := controlrecord.MarshalCanonical(protocol.ToolsConfig{SchemaVersion: protocol.SchemaVersion, AllowedTools: []string{}, WorkspaceWrite: false})
 	if err != nil {
 		return nil, err
 	}
-	return []task.InputFile{
+	return []launchfiles.InputFile{
 		{Name: RuntimeInputName, ArgumentIndex: 1, Content: string(runtimeData)},
 		{Name: ToolsInputName, ArgumentIndex: 3, Content: string(toolsData)},
 	}, nil
 }
 
-func effectiveConfiguration(request task.TaskRecord, runtimeDir, runtimeSHA256 string) (task.EffectiveConfig, error) {
-	policy := &task.PolicyDetails{ProfileRevision: ProfileRevision, RuntimeSHA256: runtimeSHA256, Workspace: request.CanonicalCwd, WritableRoots: []string{runtimeDir}}
-	effective := task.EffectiveConfig{Containment: Mode, Approval: "never", Policy: policy}
-	encoded, err := task.MarshalCanonical(effective)
+func effectiveConfiguration(request taskspec.TaskRecord, runtimeDir, runtimeSHA256 string) (effectivepolicy.EffectiveConfig, error) {
+	policy := &effectivepolicy.PolicyDetails{ProfileRevision: ProfileRevision, RuntimeSHA256: runtimeSHA256, Workspace: request.CanonicalCwd, WritableRoots: []string{runtimeDir}}
+	effective := effectivepolicy.EffectiveConfig{Containment: Mode, Approval: "never", Policy: policy}
+	encoded, err := controlrecord.MarshalCanonical(effective)
 	if err != nil {
-		return task.EffectiveConfig{}, err
+		return effectivepolicy.EffectiveConfig{}, err
 	}
-	effective.Digest = task.ComputeSHA256(encoded)
-	if err := task.ValidateEffectiveConfig(effective); err != nil {
-		return task.EffectiveConfig{}, err
+	effective.Digest = taskdigest.ComputeSHA256(encoded)
+	if err := effectivepolicy.ValidateEffectiveConfig(effective); err != nil {
+		return effectivepolicy.EffectiveConfig{}, err
 	}
 	return effective, nil
 }

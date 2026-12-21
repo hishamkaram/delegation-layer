@@ -4,13 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/schema"
 )
 
 // migrateV1 preserves the referenced schedules parent and reconstructs only
 // skip_spans, which has no incoming foreign keys. Canonical DDL is the guard's
 // authority; ALTER-generated spelling is not a compatible schema.
 func (s *Store) migrateV1(ctx context.Context, tx *sql.Tx) error {
-	if err := verifyObjectSet(ctx, tx, legacySchemaObjects()); err != nil {
+	if err := verifyObjectSet(ctx, tx, schema.Legacy()); err != nil {
 		return err
 	}
 	var root string
@@ -24,12 +26,12 @@ func (s *Store) migrateV1(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 
-	for _, object := range reliabilityObjects() {
-		if _, err := tx.ExecContext(ctx, object.sql); err != nil {
+	for _, object := range schema.Reliability() {
+		if _, err := tx.ExecContext(ctx, object.SQL); err != nil {
 			return classify(err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schema.Version)); err != nil {
 		return classify(err)
 	}
 	return s.verifySchemaAndRoot(ctx, tx)
@@ -44,9 +46,9 @@ func rebuildSkipSpans(ctx context.Context, tx *sql.Tx) error {
 			return classify(err)
 		}
 	}
-	for _, object := range schemaObjects() {
-		if object.name == "skip_spans" || object.name == "skip_spans_immutable" || object.name == "skip_spans_permanent" {
-			if _, err := tx.ExecContext(ctx, object.sql); err != nil {
+	for _, object := range schema.Current() {
+		if object.Name == "skip_spans" || object.Name == "skip_spans_immutable" || object.Name == "skip_spans_permanent" {
+			if _, err := tx.ExecContext(ctx, object.SQL); err != nil {
 				return classify(err)
 			}
 		}

@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	scheduleinstant "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/instant"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract/internal/scheduleid"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
 
 // MaxPageLimit bounds every list, active, and history page.
@@ -27,13 +30,13 @@ const (
 // within a schedule and order its history. The zero value is invalid.
 type HistoryEntry struct {
 	kind       historyKind
-	occurrence Occurrence
+	occurrence scheduleoccurrence.Occurrence
 	skip       SkipSpan
 }
 
 // OccurrenceEntry wraps a copy of an occurrence as a history entry.
-func OccurrenceEntry(o Occurrence) HistoryEntry {
-	return HistoryEntry{kind: historyOccurrence, occurrence: o.clone()}
+func OccurrenceEntry(o scheduleoccurrence.Occurrence) HistoryEntry {
+	return HistoryEntry{kind: historyOccurrence, occurrence: o.Clone()}
 }
 
 // SkipEntry wraps a skip span as a history entry.
@@ -42,8 +45,8 @@ func SkipEntry(span SkipSpan) HistoryEntry {
 }
 
 // Occurrence returns a copy of the entry's occurrence when it is one.
-func (e HistoryEntry) Occurrence() (Occurrence, bool) {
-	return e.occurrence.clone(), e.kind == historyOccurrence
+func (e HistoryEntry) Occurrence() (scheduleoccurrence.Occurrence, bool) {
+	return e.occurrence.Clone(), e.kind == historyOccurrence
 }
 
 // Skip returns the entry's span when it is one.
@@ -69,11 +72,11 @@ func (e HistoryEntry) Endpoint() (time.Time, error) {
 func ValidateHistoryEntry(scheduleID string, entry HistoryEntry) error {
 	switch entry.kind {
 	case historyOccurrence:
-		if err := ValidateOccurrence(entry.occurrence); err != nil {
+		if err := scheduleoccurrence.ValidateOccurrence(entry.occurrence); err != nil {
 			return err
 		}
 		if entry.occurrence.ScheduleID != scheduleID {
-			return fmt.Errorf("%w: occurrence %s belongs to another schedule", task.ErrIdentityMismatch, entry.occurrence.TaskID)
+			return fmt.Errorf("%w: occurrence %s belongs to another schedule", taskfault.ErrIdentityMismatch, entry.occurrence.TaskID)
 		}
 		return nil
 	case historySkip:
@@ -107,7 +110,7 @@ type ActivePage struct {
 
 // ActivePageResult holds at most Limit occurrences; More reports a later page.
 type ActivePageResult struct {
-	Occurrences []Occurrence
+	Occurrences []scheduleoccurrence.Occurrence
 	More        bool
 }
 
@@ -128,7 +131,7 @@ type HistoryPageResult struct {
 // ValidateSchedulePage checks a schedule list request.
 func ValidateSchedulePage(page SchedulePage) error {
 	if page.AfterScheduleID != "" {
-		if err := validateScheduleID(page.AfterScheduleID); err != nil {
+		if err := scheduleid.Validate(page.AfterScheduleID); err != nil {
 			return err
 		}
 	}
@@ -138,7 +141,7 @@ func ValidateSchedulePage(page SchedulePage) error {
 // ValidateActivePage checks an active-occurrence list request.
 func ValidateActivePage(page ActivePage) error {
 	if page.AfterScheduleID != "" {
-		if err := validateScheduleID(page.AfterScheduleID); err != nil {
+		if err := scheduleid.Validate(page.AfterScheduleID); err != nil {
 			return err
 		}
 	}
@@ -147,11 +150,11 @@ func ValidateActivePage(page ActivePage) error {
 
 // ValidateHistoryPage checks a history request.
 func ValidateHistoryPage(page HistoryPage) error {
-	if err := validateScheduleID(page.ScheduleID); err != nil {
+	if err := scheduleid.Validate(page.ScheduleID); err != nil {
 		return err
 	}
 	if page.Before != nil {
-		if err := ValidateInstant("history before", *page.Before); err != nil {
+		if err := scheduleinstant.ValidateInstant("history before", *page.Before); err != nil {
 			return err
 		}
 	}

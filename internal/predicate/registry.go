@@ -5,11 +5,12 @@ import (
 	"reflect"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 )
 
 type (
 	entry struct {
-		ref         task.PredicateRef
+		ref         predicateref.PredicateRef
 		interpreter Interpreter
 		recovery    RecoveryInterpreter
 	}
@@ -24,7 +25,7 @@ func New(interpreters ...Interpreter) (Registry, error) {
 			return Registry{}, fmt.Errorf("nil interpreter")
 		}
 		ref := v.Reference()
-		if err := task.ValidatePredicateRef(ref); err != nil {
+		if err := predicateref.ValidatePredicateRef(ref); err != nil {
 			return Registry{}, err
 		}
 		for _, old := range r.entries {
@@ -38,7 +39,7 @@ func New(interpreters ...Interpreter) (Registry, error) {
 			if !candidate.Target().Equal(ref) {
 				return Registry{}, fmt.Errorf("recovery target must match registered interpreter")
 			}
-			if err := task.ValidatePredicateRef(candidate.Target()); err != nil {
+			if err := predicateref.ValidatePredicateRef(candidate.Target()); err != nil {
 				return Registry{}, fmt.Errorf("invalid recovery target: %w", err)
 			}
 		}
@@ -47,7 +48,7 @@ func New(interpreters ...Interpreter) (Registry, error) {
 	return r, nil
 }
 
-func (r Registry) Resolve(ref task.PredicateRef) (Interpreter, error) {
+func (r Registry) Resolve(ref predicateref.PredicateRef) (Interpreter, error) {
 	for _, v := range r.entries {
 		if ref.Equal(v.ref) {
 			return v.interpreter, nil
@@ -60,8 +61,8 @@ func (r Registry) Resolve(ref task.PredicateRef) (Interpreter, error) {
 // accepts source for offline recovery. Selection is independent of catalog
 // registration order so equal catalogs produce equal answers. A target equal
 // to source is ignored to prevent an endless recheck loop.
-func (r Registry) ResolveRecovery(source task.PredicateRef) (RecoveryInterpreter, error) {
-	if err := task.ValidatePredicateRef(source); err != nil {
+func (r Registry) ResolveRecovery(source predicateref.PredicateRef) (RecoveryInterpreter, error) {
+	if err := predicateref.ValidatePredicateRef(source); err != nil {
 		return nil, err
 	}
 	candidates := make([]RecoveryInterpreter, 0)
@@ -82,7 +83,7 @@ func (r Registry) ResolveRecovery(source task.PredicateRef) (RecoveryInterpreter
 
 // Default retains exactly the built-in fixture contract.
 func Default() Registry {
-	return Registry{entries: []entry{{ref: task.FixturePredicateRef(), interpreter: fixtureV1{}}}}
+	return Registry{entries: []entry{{ref: predicateref.FixturePredicateRef(), interpreter: fixtureV1{}}}}
 }
 
 func isNilInterpreter(v Interpreter) bool {

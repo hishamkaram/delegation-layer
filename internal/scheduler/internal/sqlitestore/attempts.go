@@ -7,17 +7,22 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/occurrencerow"
+
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/storedvalue"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
 var _ contract.ReliabilityStore = (*Store)(nil)
 
-func (s *Store) RecordAttempt(ctx context.Context, id string, f contract.AttemptFailure) error {
-	if err := task.ValidateTaskID(id); err != nil {
+func (s *Store) RecordAttempt(ctx context.Context, id string, f scheduleoccurrence.AttemptFailure) error {
+	if err := recordid.ValidateTaskID(id); err != nil {
 		return err
 	}
-	if err := contract.ValidateAttempt(f); err != nil {
+	if err := scheduleoccurrence.ValidateAttempt(f); err != nil {
 		return err
 	}
 	encoded, err := json.Marshal(f)
@@ -29,7 +34,7 @@ func (s *Store) RecordAttempt(ctx context.Context, id string, f contract.Attempt
 		err := tx.QueryRowContext(ctx, "SELECT attempt_json FROM occurrence_attempts WHERE task_id = ?", id).Scan(&prior)
 		if err == nil {
 			if !bytes.Equal(prior, encoded) {
-				return storedFault("attempt", errors.New("immutable attempt changed"))
+				return storedvalue.Fault("attempt", errors.New("immutable attempt changed"))
 			}
 			return normalizeResultAttempt(ctx, tx, id)
 		}
@@ -44,8 +49,8 @@ func (s *Store) RecordAttempt(ctx context.Context, id string, f contract.Attempt
 	})
 }
 
-func (s *Store) RecordResult(ctx context.Context, f contract.ResultFact) error {
-	if err := contract.ValidateResultFact(f); err != nil {
+func (s *Store) RecordResult(ctx context.Context, f scheduleoccurrence.ResultFact) error {
+	if err := scheduleoccurrence.ValidateResultFact(f); err != nil {
 		return err
 	}
 	return s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
@@ -63,7 +68,7 @@ func (s *Store) RecordResult(ctx context.Context, f contract.ResultFact) error {
 				return nil
 			}
 			if verdict != f.Verdict || reference.String != f.OutcomeSHA256 {
-				return storedFault("result", errors.New("terminal outcome projection changed"))
+				return storedvalue.Fault("result", errors.New("terminal outcome projection changed"))
 			}
 			return normalizeResultAttempt(ctx, tx, f.TaskID)
 		}
@@ -76,7 +81,7 @@ func (s *Store) RecordResult(ctx context.Context, f contract.ResultFact) error {
 
 // The transaction owner decides whether replacement is allowed; this primitive
 // stores only that approved projection, preserving its monotonic observed time.
-func upsertResultProjection(ctx context.Context, tx *sql.Tx, f contract.ResultFact) error {
+func upsertResultProjection(ctx context.Context, tx *sql.Tx, f scheduleoccurrence.ResultFact) error {
 	var quota sql.NullInt64
 	if !f.QuotaNotBefore.IsZero() {
 		quota = sql.NullInt64{Int64: f.QuotaNotBefore.UnixNano(), Valid: true}
@@ -102,14 +107,14 @@ func normalizeResultAttempt(ctx context.Context, tx *sql.Tx, id string) error {
 	if err != nil {
 		return classify(err)
 	}
-	var attempt contract.AttemptFailure
-	if err = task.DecodeStrict(encoded, &attempt); err != nil {
-		return storedFault("attempt", err)
+	var attempt scheduleoccurrence.AttemptFailure
+	if err = controlrecord.DecodeStrict(encoded, &attempt); err != nil {
+		return storedvalue.Fault("attempt", err)
 	}
-	if err = contract.ValidateAttempt(attempt); err != nil {
-		return storedFault("attempt", err)
+	if err = scheduleoccurrence.ValidateAttempt(attempt); err != nil {
+		return storedvalue.Fault("attempt", err)
 	}
-	effective := contract.EffectiveFailureCode(code.String, &attempt)
+	effective := scheduleoccurrence.EffectiveFailureCode(code.String, &attempt)
 	if effective == code.String {
 		return nil
 	}
@@ -119,25 +124,25 @@ func normalizeResultAttempt(ctx context.Context, tx *sql.Tx, id string) error {
 
 // ReconciliationPage pages immutable occurrence identities, not just active
 // reservations. Repeating rounds revisits late publications without launching.
-func (s *Store) ReconciliationPage(ctx context.Context, scheduleID, after string, limit int) ([]contract.Occurrence, bool, error) {
+func (s *Store) ReconciliationPage(ctx context.Context, scheduleID, after string, limit int) ([]scheduleoccurrence.Occurrence, bool, error) {
 	if scheduleID != "" {
-		if err := task.ValidateTaskID(scheduleID); err != nil {
+		if err := recordid.ValidateTaskID(scheduleID); err != nil {
 			return nil, false, err
 		}
 	}
 	if after != "" {
-		if err := task.ValidateTaskID(after); err != nil {
+		if err := recordid.ValidateTaskID(after); err != nil {
 			return nil, false, err
 		}
 	}
 	if limit < 1 || limit > contract.MaxPageLimit {
 		return nil, false, errors.New("invalid reconciliation page limit")
 	}
-	var occurrences []contract.Occurrence
+	var occurrences []scheduleoccurrence.Occurrence
 	var more bool
 	err := s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
 		var err error
-		occurrences, more, err = queryOccurrences(ctx, tx, limit, `SELECT `+occurrenceColumns+` FROM occurrences WHERE task_id > ? AND (? = '' OR schedule_id = ?) AND NOT EXISTS (SELECT 1 FROM occurrence_results r WHERE r.task_id=occurrences.task_id AND r.verdict IN ('committed','rejected','not_created')) ORDER BY task_id LIMIT ?`, after, scheduleID, scheduleID, limit+1)
+		occurrences, more, err = queryOccurrences(ctx, tx, limit, `SELECT `+occurrencerow.Columns+` FROM occurrences WHERE task_id > ? AND (? = '' OR schedule_id = ?) AND NOT EXISTS (SELECT 1 FROM occurrence_results r WHERE r.task_id=occurrences.task_id AND r.verdict IN ('committed','rejected','not_created')) ORDER BY task_id LIMIT ?`, after, scheduleID, scheduleID, limit+1)
 		return err
 	})
 	return occurrences, more, err

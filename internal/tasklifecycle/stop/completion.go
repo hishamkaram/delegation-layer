@@ -1,17 +1,11 @@
 package stop
 
 import (
-	"context"
-	"errors"
-
-	"github.com/hishamkaram/delegation-layer/internal/guardian"
-	"github.com/hishamkaram/delegation-layer/internal/pueue"
-
+	guardiansetup "github.com/hishamkaram/delegation-layer/internal/guardian/setup"
 	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
-func releaseLifetimeOwnerAfterPending(pending <-chan struct{}, owner guardian.Owner) error {
+func releaseLifetimeOwnerAfterPending(pending <-chan struct{}, owner guardiansetup.Owner) error {
 	if owner == nil {
 		return task.ErrEvidenceFault
 	}
@@ -22,27 +16,4 @@ func releaseLifetimeOwnerAfterPending(pending <-chan struct{}, owner guardian.Ow
 		<-pending
 	}
 	return owner.Release()
-}
-
-func recordStoppedTaskTermination(ctx context.Context, td *taskdir.TaskDir, requestID string, result pueue.StopResult) (bool, error) {
-	if ctx == nil {
-		return false, context.Canceled
-	}
-	if td == nil {
-		return false, task.ErrEvidenceFault
-	}
-	if !result.Matched || result.ObservedState != pueue.StateEnded || result.NumericTaskID == nil {
-		return false, nil
-	}
-	if err := guardian.RecoverTaskLifetime(ctx, td); errors.Is(err, guardian.ErrRecoveryPending) {
-		return false, nil
-	} else if err != nil {
-		return false, err
-	}
-	ready, err := td.StopTerminationReadyContext(ctx)
-	if err != nil || !ready {
-		return false, err
-	}
-	err = td.RecordStopObservationContext(ctx, requestID, task.StopObservationFacts{NumericTaskID: *result.NumericTaskID, State: "ended", Terminated: true})
-	return err == nil, err
 }

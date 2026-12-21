@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/providerjson/fieldfault"
 )
 
 func valueOf(s string) Value { return Value{Reader: strings.NewReader(s), End: int64(len(s))} }
@@ -26,7 +28,7 @@ func TestSelectedFieldsIgnoreOpaqueDuplicatesAndOrder(t *testing.T) {
 	}
 	for _, s := range []string{`{"type":"success","type":"error"}`, `{"type":"success","TYPE":"error"}`, `{"t\u0079pe":"success","type":"error"}`} {
 		_, err := valueOf(s).Object("type")
-		var fault *FieldError
+		var fault *fieldfault.FieldError
 		if !errors.As(err, &fault) || fault.Code != "duplicate_control_field" {
 			t.Fatalf("duplicate accepted: %v", err)
 		}
@@ -63,7 +65,7 @@ func TestLargeOpaqueAndAnswerStreaming(t *testing.T) {
 		if err = fields["answer"].CopyString(count); err != nil {
 			t.Fatal(err)
 		}
-		if count.n != size || count.max > BufferSize {
+		if count.n != size || count.max > 32<<10 {
 			t.Fatalf("count=%+v", count)
 		}
 	}
@@ -141,9 +143,79 @@ func TestValidateUniqueKeysRejectsNestedCaseFoldedDuplicates(t *testing.T) {
 		if err := valueOf(input).ValidateUniqueKeys(); err == nil {
 			t.Fatalf("duplicate key accepted: %s", input)
 		} else {
-			var fieldErr *FieldError
+			var fieldErr *fieldfault.FieldError
 			if !errors.As(err, &fieldErr) || fieldErr.Code != "duplicate_control_field" {
 				t.Fatalf("duplicate error=%v", err)
+			}
+		}
+	}
+}
+
+func TestOversizedOpaqueKeyIsSkippedOnlyInSelectiveMode(t *testing.T) {
+	const limit = 4096
+	for _, size := range []int{limit, limit + 1} {
+		v := valueOf(`{"` + strings.Repeat("a", size) + `":null,"ok":true}`)
+		fields, err := v.Object("ok")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data, readErr := fields["ok"].Raw(4); readErr != nil || string(data) != "true" {
+			t.Fatalf("size %d: control field=%q err=%v", size, data, readErr)
+		}
+		err = v.ValidateUniqueKeys()
+		if size == limit {
+			if err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		var fieldErr *fieldfault.FieldError
+		if !errors.As(err, &fieldErr) || fieldErr.Code != "object_key_too_large" {
+			t.Fatalf("size %d: strict key validation error=%v", size, err)
+		}
+	}
+}
+
+type interruptedValue struct {
+	*strings.Reader
+	cut     int
+	failure error
+}
+
+func (r *interruptedValue) ReadAt(p []byte, off int64) (int, error) {
+	if r.failure == nil {
+		return r.Reader.ReadAt(p, off)
+	}
+	err := r.failure
+	r.failure = nil
+	n, readErr := r.Reader.ReadAt(p[:min(len(p), r.cut)], off)
+	if readErr != nil {
+		return n, errors.Join(err, readErr)
+	}
+	return n, err
+}
+
+func TestCompleteExtentCanReturnEOFWithLastData(t *testing.T) {
+	r := &interruptedValue{Reader: strings.NewReader("null"), cut: 4, failure: io.EOF}
+	if err := (Value{Reader: r, End: 4}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValueRejectsIncompleteOrInterruptedEvidence(t *testing.T) {
+	for _, payload := range []string{"null", "123", `"ok"`} {
+		v := valueOf(payload)
+		v.End++
+		if err := v.Validate(); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("truncated %q error = %v", payload, err)
+		}
+	}
+	for _, fault := range []error{errors.New("interrupted"), errors.Join(io.EOF, io.ErrClosedPipe)} {
+		for _, cut := range []int{0, 1, 2, 4} {
+			r := &interruptedValue{Reader: strings.NewReader("1.25 "), cut: cut, failure: fault}
+			v := Value{Reader: r, End: 5}
+			if err := v.Validate(); !errors.Is(err, fault) {
+				t.Errorf("read cut at %d lost %v: %v", cut, fault, err)
 			}
 		}
 	}
@@ -215,7 +287,7 @@ func TestLargeStringAllocationIsBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime.ReadMemStats(&after)
-	if writer.n != size || writer.max > BufferSize {
+	if writer.n != size || writer.max > 32<<10 {
 		t.Fatalf("stream=%+v", writer)
 	}
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 8<<20 {

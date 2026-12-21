@@ -6,47 +6,123 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/workspace"
-	workspacefixture "github.com/hishamkaram/delegation-layer/internal/workspaces/testsupport"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	forgetcontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/forget"
+	gitrepocontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/gitrepo"
+	releasecontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/release"
+	workspacegit "github.com/hishamkaram/delegation-layer/internal/workspace/git"
+	workspaceoperation "github.com/hishamkaram/delegation-layer/internal/workspace/operation"
+	workspaceresource "github.com/hishamkaram/delegation-layer/internal/workspace/resource"
+	capturefixture "github.com/hishamkaram/delegation-layer/internal/workspaces/testsupport/capture"
+	resourcefixture "github.com/hishamkaram/delegation-layer/internal/workspaces/testsupport/resource"
 )
 
 func TestSeededWorkspaceForgetFailureDoesNotPublishTerminalTombstone(t *testing.T) {
-	store, resource := workspacefixture.NewFinalizeFixture(t)
+	store, resource, _ := seedWorkspaceForgetArtifacts(t, []byte("actual"), taskdigest.ComputeSHA256([]byte("expected")), "stdout")
+	if err := forgetManagedWorkspace(t.Context(), store, resource, workspacegit.Git{}); !errors.Is(err, task.ErrEvidenceFault) {
+		t.Fatalf("forget failure=%v, want evidence fault", err)
+	}
+	if _, err := resource.Forgotten(t.Context()); !task.RecordAbsent(err) {
+		t.Fatalf("partial forget terminal record=%v, want absent", err)
+	}
+}
+
+type forgetArtifactBarrierFault struct {
+	faultfixture.BaseFaultInjector
+	directory string
+	cause     error
+	proofs    int
+}
+
+func (f *forgetArtifactBarrierFault) OnDirBarrier(path string) error {
+	if path == f.directory {
+		f.proofs++
+		return f.cause
+	}
+	return nil
+}
+
+func TestWorkspaceForgetRetriesUnprovenArtifactRemoval(t *testing.T) {
+	data := []byte("output")
+	store, resource, directory := seedWorkspaceForgetArtifacts(t, data, taskdigest.ComputeSHA256(data), "stdout", "stderr")
+	fault := &forgetArtifactBarrierFault{directory: directory, cause: syscall.EIO}
+	store.SetFaultInjector(fault)
+	t.Cleanup(func() { store.SetFaultInjector(nil) })
+	// A retry must not advance one file per failure and then declare
+	// success as soon as the entire inventory looks absent.
+	for attempt := 1; attempt <= 3; attempt++ {
+		err := forgetManagedWorkspace(t.Context(), store, resource, workspacegit.Git{})
+		if !errors.Is(err, prooferr.ErrUncertainDurability) || !errors.Is(err, syscall.EIO) || fault.proofs != attempt {
+			t.Errorf("attempt %d after %d directory proofs: %v", attempt, fault.proofs, err)
+		}
+		if _, err = os.Lstat(filepath.Join(directory, "stdout")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("attempt %d did not reach the unlink: %v", attempt, err)
+		}
+		if got, readErr := os.ReadFile(filepath.Join(directory, "stderr")); readErr != nil || string(got) != string(data) {
+			t.Errorf("attempt %d advanced beyond the disputed unlink: %q, %v", attempt, got, readErr)
+		}
+		if _, err = resource.Forgotten(t.Context()); !task.RecordAbsent(err) {
+			t.Fatalf("partial forget terminal record: %v", err)
+		}
+	}
+	fault.cause = nil
+	if err := forgetManagedWorkspace(t.Context(), store, resource, workspacegit.Git{}); err != nil {
+		t.Fatalf("forget retry after barrier recovery: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(directory, "stderr")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retry left the second listed artifact: %v", err)
+	}
+}
+
+func seedWorkspaceForgetArtifacts(t *testing.T, data []byte, digest string, names ...string) (*taskdir.Store, *workspaceresource.Resource, string) {
+	t.Helper()
+	store, resource := resourcefixture.NewFinalizeFixture(t)
 	workspaceRoot := filepath.Join(t.TempDir(), "source")
-	if err := workspacefixture.EnsureSourceDirs(workspaceRoot); err != nil {
+	if err := capturefixture.EnsureSourceDirs(workspaceRoot); err != nil {
 		t.Fatal(err)
 	}
-	if err := resource.RecordSource(t.Context(), workspace.Source{Root: workspaceRoot, CommonDir: filepath.Join(workspaceRoot, ".git"), GitDir: filepath.Join(workspaceRoot, ".git"), RelativeCwd: ".", BaseOID: strings.Repeat("a", 40), ObjectFormat: "sha1"}); err != nil {
+	seedRemovedWorkspace(t, resource, gitrepocontract.Source{Root: workspaceRoot, CommonDir: filepath.Join(workspaceRoot, ".git"), GitDir: filepath.Join(workspaceRoot, ".git"), RelativeCwd: ".", BaseOID: strings.Repeat("a", 40), ObjectFormat: "sha1"})
+	operationID := strings.Repeat("a", 32)
+	directory := workspaceoperation.ScratchPath(store.Root, operationID)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := resource.RecordRelease(t.Context(), workspace.ReleaseRecord{SchemaVersion: task.SchemaVersion, WorkspaceID: resource.Request().WorkspaceID, OperationID: strings.Repeat("9", 32)}); err != nil {
+	intent := forgetcontract.ForgetIntent{
+		SchemaVersion: task.SchemaVersion, WorkspaceID: resource.Request().WorkspaceID, OperationID: strings.Repeat("b", 32),
+		BudgetNanos: int64(time.Minute), Deadline: time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano),
+	}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(directory, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		intent.Artifacts = append(intent.Artifacts, forgetcontract.ForgetArtifact{OperationID: operationID, Name: name, Length: int64(len(data)), SHA256: digest})
+	}
+	if err := resource.RecordForgetIntent(t.Context(), intent); err != nil {
+		t.Fatal(err)
+	}
+	return store, resource, directory
+}
+
+// seedRemovedWorkspace records source, release and removal, so a forget
+// intent is the only remaining step.
+func seedRemovedWorkspace(t *testing.T, resource *workspaceresource.Resource, source gitrepocontract.Source) {
+	t.Helper()
+	if err := resource.RecordSource(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+	if err := resource.RecordRelease(t.Context(), releasecontract.ReleaseRecord{SchemaVersion: task.SchemaVersion, WorkspaceID: resource.Request().WorkspaceID, OperationID: strings.Repeat("9", 32)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := resource.RecordRemoved(t.Context(), strings.Repeat("9", 32)); err != nil {
 		t.Fatal(err)
-	}
-	operationID := strings.Repeat("a", 32)
-	artifactData := []byte("actual")
-	artifact := workspace.ForgetArtifact{OperationID: operationID, Name: "stdout", Length: int64(len(artifactData)), SHA256: task.ComputeSHA256([]byte("expected"))}
-	directory := workspace.ScratchPath(store.Root, operationID)
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(directory, artifact.Name), artifactData, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := resource.RecordForgetIntent(t.Context(), workspace.ForgetIntent{SchemaVersion: task.SchemaVersion, WorkspaceID: resource.Request().WorkspaceID, OperationID: strings.Repeat("b", 32), Artifacts: []workspace.ForgetArtifact{artifact}, BudgetNanos: int64(time.Minute), Deadline: time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := forgetManagedWorkspace(t.Context(), store, resource, workspace.Git{}); !errors.Is(err, task.ErrEvidenceFault) {
-		t.Fatalf("forget failure=%v, want evidence fault", err)
-	}
-	if _, err := resource.Forgotten(t.Context()); !workspace.OperationAbsent(err) {
-		t.Fatalf("partial forget terminal record=%v, want absent", err)
 	}
 }
 

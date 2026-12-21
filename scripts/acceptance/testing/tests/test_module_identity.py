@@ -51,6 +51,9 @@ class AcceptanceModuleIdentityTests(unittest.TestCase):
     def test_direct_and_package_entries_share_defining_objects(self):
         root = Path(__file__).resolve().parents[4]
         bridges = (
+            ("scripts.acceptance.remote.cli", "Exercise", "scripts.acceptance.remote.session"),
+            ("scripts.acceptance.skill_routing.cli", "run_case", "scripts.acceptance.skill_routing.attempt"),
+            ("scripts.acceptance.skill_routing.cli", "summarize", "scripts.acceptance.skill_routing.summary"),
             ("scripts.acceptance.workspaces.cli", "Processes", "scripts.acceptance.processes.operations"),
             ("scripts.acceptance.workspaces.cli", "OwnedDirectory", "scripts.acceptance.directories.operations"),
             ("scripts.acceptance.workspaces.cli", "DirectoryOwner", "scripts.acceptance.directories.operations"),

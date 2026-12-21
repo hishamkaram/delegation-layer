@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from scripts.acceptance.evidence.validation import AcceptanceFailure
-from scripts.acceptance.native import cancellation, cli, workflow
+from scripts.acceptance.native import cancellation, cli
+from scripts.acceptance.native.selection import _scenario
 from scripts.acceptance.native import dispatch
 from scripts.acceptance.native import operations as native_operations
 from scripts.acceptance.native.constants import WATCH_SECONDS, cancellation_budget
@@ -368,12 +369,12 @@ class CancellationControlTests(unittest.TestCase):
     def test_cancellation_selection_is_explicit_and_outside_positive_modes(self):
         for scenario, mode in (("cancel-output", "workspace-write"), ("cancel-question", "read-only")):
             for provider in ("claude:print", "codex:exec"):
-                self.assertEqual(workflow._scenario(provider, mode, scenario), scenario)
+                self.assertEqual(_scenario(provider, mode, scenario), scenario)
                 args = cli.build_parser().parse_args(["--provider", provider, "--permission", mode,
                     "--scenario", scenario, "--cancel-budget", "unlimited"])
                 self.assertEqual(cli._budget_fields(args)["canonical_task_budget"], "unlimited")
         with self.assertRaises(AcceptanceFailure):
-            workflow._scenario("pi:json", "workspace-write", "cancel-output")
+            _scenario("pi:json", "workspace-write", "cancel-output")
 
     def test_completed_prose_cannot_stand_in_for_a_pending_native_question(self):
         owner = SimpleNamespace(_interaction_observer=SimpleNamespace(next_name=lambda: "pending"),

@@ -8,7 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.acceptance.private_cli.nested import diagnostics
+from scripts.acceptance.evidence.limits import MAX_CONTROL_BYTES
+from scripts.acceptance.private_cli.nested import causes, diagnostics
 from scripts.acceptance.private_cli.nested.case import NestedCase
 from scripts.acceptance.private_cli.nested.diagnostics import collection_failure_evidence
 
@@ -46,6 +47,7 @@ class CollectionFailureEvidenceTests(unittest.TestCase):
             b"error: x delegate: lifetime worker failed: causes=task.ErrLockBusy\n"
             b"2026/12/13 10:03:33 delegate: lifetime guardian failed: causes=task.ErrLockBusy,/private/demo\n"
             b"2026/12/13 10:03:33 delegate: lifetime guardian failed: causes=unknown:*fs.PathError,omitted:2,io.EOF\n"
+            b"2026/12/13 10:03:33 delegate: lifetime guardian stage cleanup failed: causes=task.ErrStageCleanup,errno:5\n"
             # Identifier-shaped invented names are not exported either.
             b"2026/12/13 10:03:34 delegate: lifetime worker failed: causes=task.ErrPrivateCanary91,unknown:*fs.PrivateCanary92\n")
 
@@ -69,6 +71,7 @@ class CollectionFailureEvidenceTests(unittest.TestCase):
             {"role": "worker", "causes": ["task.ErrLockBusy", "errno:35"]},
             {"role": "guardian", "causes": ["task.ErrLockBusy", "unrecognized"]},
             {"role": "guardian", "causes": ["unknown", "omitted:2", "io.EOF"]},
+            {"role": "guardian stage cleanup", "causes": ["task.ErrStageCleanup", "errno:5"]},
             {"role": "worker", "causes": ["unrecognized", "unknown"]},
         ])
         self.assertNotIn(CANARY, json.dumps(evidence))
@@ -79,7 +82,7 @@ class CollectionFailureEvidenceTests(unittest.TestCase):
         target.write_text(json.dumps({"result": CANARY}))
         os.remove(self.task / "lifetime" / "worker-wait.json")
         os.symlink(target, self.task / "lifetime" / "worker-wait.json")
-        (self.task / "lifetime" / "terminated.json").write_text(" " * (diagnostics.CONTROL_RECORD_LIMIT + 1))
+        (self.task / "lifetime" / "terminated.json").write_text(" " * (MAX_CONTROL_BYTES + 1))
 
         evidence = collection_failure_evidence(self.state, ROOT_ID, TASK_ID)
 
@@ -88,10 +91,10 @@ class CollectionFailureEvidenceTests(unittest.TestCase):
         self.assertNotIn(CANARY, json.dumps(evidence))
 
     def test_cause_sentinels_match_the_producer(self):
-        source = (Path(__file__).resolve().parents[5] / "internal" / "app" / "lifetime_guardian_failure.go").read_text()
+        source = (Path(__file__).resolve().parents[5] / "internal" / "app" / "lifetimediag" / "causes.go").read_text()
         body = source[source.index("func lifetimeGuardianSentinels()"):]
         body = body[:body.index("\n}\n")]
-        self.assertEqual(set(re.findall(r'\{"([A-Za-z.]+)", ', body)), diagnostics.CAUSE_SENTINELS)
+        self.assertEqual(set(re.findall(r'\{"([A-Za-z.]+)", ', body)), causes.CAUSE_SENTINELS)
 
     def test_foreign_or_redirected_lifetime_evidence_is_not_attributed(self):
         self._write("lifetime/terminated.json", {"root_id": ROOT_ID, "task_id": "f" * 32, "cause": "budget"})

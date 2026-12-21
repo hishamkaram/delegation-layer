@@ -3,23 +3,29 @@ package pi
 import (
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	picontract "github.com/hishamkaram/delegation-layer/internal/provider/pi/contract"
+	piruntime "github.com/hishamkaram/delegation-layer/internal/provider/pi/runtime"
+	pistream "github.com/hishamkaram/delegation-layer/internal/provider/pi/stream"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 // Description returns Pi's static request capabilities. Executable and flag
 // compatibility are checked by the shared supervised runtime probe.
-func Description() commonprovider.Description {
-	return commonprovider.Description{
-		ID:             Provider,
-		SupportedModes: []string{ModeReadOnly, ModeWorkspaceWrite},
+func Description() providercontract.Description {
+	return providercontract.Description{
+		ID:             picontract.Provider,
+		SupportedModes: []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite},
 		SupportedOptions: []string{
-			commonprovider.OptionContinuation,
-			commonprovider.OptionEffort,
-			commonprovider.OptionModel,
+			providercontract.OptionContinuation,
+			providercontract.OptionEffort,
+			providercontract.OptionModel,
 		},
-		Continuation: commonprovider.ContinuationNative,
-		ReadOnly:     commonprovider.ReadOnlyCapability{Supported: true, Mechanism: commonprovider.ReadOnlyToolAllowlist, Containment: commonprovider.ReadOnlyProviderOwned},
-		Runtime:      RuntimeRequirements(),
+		Continuation: providercontract.ContinuationNative,
+		ReadOnly:     providercontract.ReadOnlyCapability{Supported: true, Mechanism: providercontract.ReadOnlyToolAllowlist, Containment: providercontract.ReadOnlyProviderOwned},
+		Runtime:      piruntime.RuntimeRequirements(),
 		Discoverable: true,
 	}
 }
@@ -35,29 +41,29 @@ func Registration() commonprovider.Registration {
 		PrepareSuccessor:     PrepareSuccessorCandidate,
 		ValidateContinuation: validateContinuation,
 		Interpreters: []predicate.Interpreter{
-			NewInterpreter(ModeReadOnly),
-			NewInterpreter(ModeWorkspaceWrite),
-			newPriorCurrentInterpreter(ModeReadOnly),
-			newPriorCurrentInterpreter(ModeWorkspaceWrite),
-			newHistoricalV7Interpreter(ModeWorkspaceWrite),
-			newHistoricalV5Interpreter(ModeReadOnly),
-			newHistoricalV5Interpreter(ModeWorkspaceWrite),
-			newHistoricalV4Interpreter(ModeReadOnly),
-			newHistoricalV4Interpreter(ModeWorkspaceWrite),
-			newHistoricalV3Interpreter(ModeReadOnly),
-			newHistoricalV3Interpreter(ModeWorkspaceWrite),
-			newReadOnlyV2Interpreter(),
-			newLegacyInterpreter(),
+			pistream.NewInterpreter(picontract.ModeReadOnly),
+			pistream.NewInterpreter(picontract.ModeWorkspaceWrite),
+			pistream.NewPriorCurrentInterpreter(picontract.ModeReadOnly),
+			pistream.NewPriorCurrentInterpreter(picontract.ModeWorkspaceWrite),
+			pistream.NewHistoricalV7Interpreter(picontract.ModeWorkspaceWrite),
+			pistream.NewHistoricalV5Interpreter(picontract.ModeReadOnly),
+			pistream.NewHistoricalV5Interpreter(picontract.ModeWorkspaceWrite),
+			pistream.NewHistoricalV4Interpreter(picontract.ModeReadOnly),
+			pistream.NewHistoricalV4Interpreter(picontract.ModeWorkspaceWrite),
+			pistream.NewHistoricalV3Interpreter(picontract.ModeReadOnly),
+			pistream.NewHistoricalV3Interpreter(picontract.ModeWorkspaceWrite),
+			pistream.NewReadOnlyV2Interpreter(),
+			pistream.NewLegacyInterpreter(),
 		},
 	}
 }
 
-func validateContinuation(predecessor task.TaskRecord, _ task.MetaRecord, successor task.TaskRecord) error {
+func validateContinuation(predecessor taskspec.TaskRecord, _ taskmeta.MetaRecord, successor taskspec.TaskRecord) error {
 	if predecessor.CanonicalCwd != successor.CanonicalCwd {
 		// Pi's exact-session resume searches globally and prompts to fork when
 		// the stored session belongs to another workspace. The JSON adapter
 		// cannot answer that prompt while preserving session identity.
-		return task.ErrIdentityMismatch
+		return taskfault.ErrIdentityMismatch
 	}
 	return nil
 }

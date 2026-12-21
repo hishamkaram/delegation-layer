@@ -4,25 +4,27 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
+	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 )
 
 // bindingJSON is a derived wire view. Pointers distinguish historical required
 // empty SHA fields from omitted installed-path fields without changing order.
 type bindingJSON struct {
-	DefinitionRevision  string                  `json:"definition_revision"`
-	DefinitionSHA256    string                  `json:"definition_sha256"`
-	CapabilitySHA256    string                  `json:"capability_sha256,omitempty"`
-	HelperExecutable    string                  `json:"helper_executable"`
-	HelperSHA256        *string                 `json:"helper_sha256,omitempty"`
-	WorkerExecutable    string                  `json:"worker_executable"`
-	WorkerSHA256        *string                 `json:"worker_sha256,omitempty"`
-	ExecutableIdentity  task.ExecutableIdentity `json:"executable_identity,omitempty"`
-	RunnerOwnership     string                  `json:"runner_ownership,omitempty"`
-	WorkerExitProof     string                  `json:"worker_exit_proof,omitempty"`
-	Environment         []string                `json:"environment,omitempty"`
-	EnvironmentRecorded bool                    `json:"environment_recorded,omitempty"`
-	Supervisor          task.SupervisorRef      `json:"supervisor"`
+	DefinitionRevision  string                          `json:"definition_revision"`
+	DefinitionSHA256    string                          `json:"definition_sha256"`
+	CapabilitySHA256    string                          `json:"capability_sha256,omitempty"`
+	HelperExecutable    string                          `json:"helper_executable"`
+	HelperSHA256        *string                         `json:"helper_sha256,omitempty"`
+	WorkerExecutable    string                          `json:"worker_executable"`
+	WorkerSHA256        *string                         `json:"worker_sha256,omitempty"`
+	ExecutableIdentity  execidentity.ExecutableIdentity `json:"executable_identity,omitempty"`
+	RunnerOwnership     string                          `json:"runner_ownership,omitempty"`
+	WorkerExitProof     string                          `json:"worker_exit_proof,omitempty"`
+	Environment         []string                        `json:"environment,omitempty"`
+	EnvironmentRecorded bool                            `json:"environment_recorded,omitempty"`
+	Supervisor          supervisorref.SupervisorRef     `json:"supervisor"`
 }
 
 // MarshalJSON preserves legacy encoding, including the required empty helper
@@ -32,7 +34,7 @@ func (binding Binding) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	helperSHA, workerSHA := &binding.HelperSHA256, &binding.WorkerSHA256
-	if binding.ExecutableIdentity == task.ExecutableIdentityInstalledPathV1 {
+	if binding.ExecutableIdentity == execidentity.ExecutableIdentityInstalledPathV1 {
 		helperSHA, workerSHA = nil, nil
 	}
 	return json.Marshal(bindingJSON{
@@ -47,7 +49,7 @@ func (binding Binding) MarshalJSON() ([]byte, error) {
 func (binding *Binding) UnmarshalJSON(data []byte) error {
 	type plain Binding
 	var decoded plain
-	if err := task.DecodeStrict(data, &decoded); err != nil {
+	if err := controlrecord.DecodeStrict(data, &decoded); err != nil {
 		return err
 	}
 	if err := validateBindingExecutableIdentity(Binding(decoded)); err != nil {

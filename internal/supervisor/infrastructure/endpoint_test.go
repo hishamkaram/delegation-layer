@@ -16,32 +16,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/instancefile"
+	ownerargs "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/invocation"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/ownerframe"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/ownerrpc"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/ownerwire"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/peerauth"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/recordpath"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/sockets"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/startupfixture"
+	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
+	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
+	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
+	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 	"golang.org/x/sys/unix"
 )
-
-func shortEndpointRoot(t *testing.T) string {
-	t.Helper()
-	directory, err := os.MkdirTemp("", "di-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if removeErr := os.RemoveAll(directory); removeErr != nil {
-			t.Error(removeErr)
-		}
-	})
-	root, err := filepath.EvalSymlinks(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Chmod(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return root
-}
 
 func endpointJournalAt(t *testing.T, root, temporary string) ownerJournalFixture {
 	t.Helper()
@@ -74,13 +67,13 @@ func endpointJournalAt(t *testing.T, root, temporary string) ownerJournalFixture
 	})
 	intent := liveJournalIntent(t, journal)
 	if temporary != "" {
-		record := LaunchContext{Protocol: RecordProtocolVersion, Root: root, RootID: store.RootID, OS: runtime.GOOS, ControlEnvironment: []string{"TMPDIR=" + temporary}, MaintenanceEnvironment: []string{"TMPDIR=" + temporary}, SupervisorExecutable: filepath.Join(root, "pueue")}
+		record := infralaunch.LaunchContext{Protocol: infraprotocol.RecordProtocolVersion, Root: root, RootID: store.RootID, OS: runtime.GOOS, ControlEnvironment: []string{"TMPDIR=" + temporary}, MaintenanceEnvironment: []string{"TMPDIR=" + temporary}, SupervisorExecutable: filepath.Join(root, "pueue")}
 		reference, _, stageErr := journal.stageContext(t.Context(), record)
 		if stageErr != nil {
 			t.Fatal(stageErr)
 		}
 		intent.Inputs.Context = reference
-		refreshIntentDigest(t, &intent)
+		startupfixture.RefreshIntentDigest(t, &intent)
 	}
 	requireJournalPut(t, journal, lease, intent)
 	assumption, publication := evidenceForIntent(t, intent)
@@ -127,14 +120,14 @@ func requireEndpointListenerClosed(t *testing.T, endpoint *ownedEndpoint) {
 }
 
 func TestEndpointBindsInitialPrivateRootSocket(t *testing.T) {
-	fixture := endpointJournalAt(t, shortEndpointRoot(t), "")
+	fixture := endpointJournalAt(t, socketfixture.TempRoot(t), "")
 	endpoint := createEndpoint(t, fixture)
 	identity := endpoint.Identity()
-	if identity.Path != ownerEndpointPath(fixture.journal.pin.Root(), fixture.intent.Sequence) || identity.DirectoryDev != fixture.journal.pin.Device() || identity.DirectoryInode != fixture.journal.pin.Inode() {
+	if identity.Path != infrastartup.OwnerEndpointPath(fixture.journal.pin.Root(), fixture.intent.Sequence) || identity.DirectoryDev != fixture.journal.pin.Device() || identity.DirectoryInode != fixture.journal.pin.Inode() {
 		t.Fatal("endpoint did not retain actual root identity")
 	}
-	socket, err := observeEndpointSocket(identity.Path)
-	if err != nil || !endpoint.sameSocket(socket) || uint32(socket.Mode)&0o7777 != 0o600 {
+	socket, err := sockets.Observe(identity.Path)
+	if err != nil || !sockets.SameInode(socket, endpoint.Identity()) || uint32(socket.Mode)&0o7777 != 0o600 {
 		t.Fatalf("private socket identity: %v", err)
 	}
 	checkEndpointCloexec(t, endpoint)
@@ -191,8 +184,8 @@ func TestEndpointRefusesOccupiedLiveAndDeadSockets(t *testing.T) {
 
 func checkOccupiedEndpointSocket(t *testing.T, live bool) {
 	t.Helper()
-	fixture := endpointJournalAt(t, shortEndpointRoot(t), "")
-	path := ownerEndpointPath(fixture.journal.pin.Root(), fixture.intent.Sequence)
+	fixture := endpointJournalAt(t, socketfixture.TempRoot(t), "")
+	path := infrastartup.OwnerEndpointPath(fixture.journal.pin.Root(), fixture.intent.Sequence)
 	existing, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +222,7 @@ func checkOccupiedEndpointSocket(t *testing.T, live bool) {
 }
 
 func TestEndpointClosePreservesReplacementAndCanRetry(t *testing.T) {
-	fixture := endpointJournalAt(t, shortEndpointRoot(t), "")
+	fixture := endpointJournalAt(t, socketfixture.TempRoot(t), "")
 	endpoint := createEndpoint(t, fixture)
 	path := endpoint.Identity().Path
 	retained := path + "-retained"
@@ -250,7 +243,7 @@ func TestEndpointClosePreservesReplacementAndCanRetry(t *testing.T) {
 	if err := os.WriteFile(path, []byte("replacement"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := endpoint.Close(); !errors.Is(err, ErrIdentity) {
+	if err := endpoint.Close(); !errors.Is(err, infraorigin.ErrIdentity) {
 		t.Errorf("replacement cleanup was not refused: %v", err)
 	}
 	requireEndpointListenerClosed(t, endpoint)
@@ -261,7 +254,7 @@ func TestEndpointClosePreservesReplacementAndCanRetry(t *testing.T) {
 }
 
 func TestEndpointClosePreservesReplacementRootAndCanRetry(t *testing.T) {
-	root := shortEndpointRoot(t)
+	root := socketfixture.TempRoot(t)
 	fixture := endpointJournalAt(t, root, "")
 	endpoint := createEndpoint(t, fixture)
 	metadata, err := os.ReadFile(filepath.Join(root, "root.json"))
@@ -289,7 +282,7 @@ func TestEndpointClosePreservesReplacementRootAndCanRetry(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(root, "root.json"), metadata, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	replacement := ownerEndpointPath(root, fixture.intent.Sequence)
+	replacement := infrastartup.OwnerEndpointPath(root, fixture.intent.Sequence)
 	if err = os.WriteFile(replacement, []byte("replacement"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -304,19 +297,22 @@ func TestEndpointClosePreservesReplacementRootAndCanRetry(t *testing.T) {
 }
 
 func TestEndpointDoesNotDependOnOriginTemporaryDirectory(t *testing.T) {
-	temporary := shortEndpointRoot(t)
-	fixture := endpointJournalAt(t, shortEndpointRoot(t), temporary)
-	if err := os.RemoveAll(temporary); err != nil {
+	temporary := filepath.Join(socketfixture.TempRoot(t), "origin")
+	if err := os.Mkdir(temporary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fixture := endpointJournalAt(t, socketfixture.TempRoot(t), temporary)
+	if err := os.Remove(temporary); err != nil {
 		t.Fatal(err)
 	}
 	endpoint := createEndpoint(t, fixture)
-	if endpoint.Identity().Path != ownerEndpointPath(fixture.journal.pin.Root(), fixture.intent.Sequence) {
+	if endpoint.Identity().Path != infrastartup.OwnerEndpointPath(fixture.journal.pin.Root(), fixture.intent.Sequence) {
 		t.Fatal("endpoint depended on origin temporary path")
 	}
 }
 
 func TestEndpointNativeLengthErrorDoesNotRenderPath(t *testing.T) {
-	parent := shortEndpointRoot(t)
+	parent := socketfixture.TempRoot(t)
 	root := filepath.Join(parent, strings.Repeat("private-context-", 12))
 	if err := os.Mkdir(root, 0o700); err != nil {
 		t.Fatal(err)
@@ -328,7 +324,7 @@ func TestEndpointNativeLengthErrorDoesNotRenderPath(t *testing.T) {
 		t.Fatal("overlong native endpoint was accepted")
 	}
 	var refusal *endpointError
-	if !errors.As(err, &refusal) || refusal.pathBytes != len(ownerEndpointPath(root, fixture.intent.Sequence)) {
+	if !errors.As(err, &refusal) || refusal.pathBytes != len(infrastartup.OwnerEndpointPath(root, fixture.intent.Sequence)) {
 		t.Fatalf("typed endpoint length lost: %v", err)
 	}
 	var native *net.OpError
@@ -341,23 +337,23 @@ func TestEndpointNativeLengthErrorDoesNotRenderPath(t *testing.T) {
 }
 
 func TestEndpointRequiresStoredSelfAssumption(t *testing.T) {
-	fixture := endpointJournalAt(t, shortEndpointRoot(t), "")
+	fixture := endpointJournalAt(t, socketfixture.TempRoot(t), "")
 	changed := fixture.assumption
 	changed.UID++
-	data, err := task.MarshalCanonical(changed)
+	data, err := controlrecord.MarshalCanonical(changed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := filepath.Join(fixture.journal.pin.Root(), "infrastructure", assumptionName(changed.Startup.Sequence))
+	record := filepath.Join(fixture.journal.pin.Root(), "infrastructure", recordpath.AssumptionName(changed.Startup.Sequence))
 	if err = os.WriteFile(record, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	endpoint, listenErr := fixture.journal.listenEndpoint(t.Context(), fixture.lease, changed.Startup)
 	ownEndpointResult(t, endpoint)
-	if endpoint != nil || !errors.Is(listenErr, ErrIdentity) {
+	if endpoint != nil || !errors.Is(listenErr, infraorigin.ErrIdentity) {
 		t.Fatalf("non-self stored assumption accepted: %v", listenErr)
 	}
-	if _, err = os.Lstat(ownerEndpointPath(fixture.journal.pin.Root(), fixture.intent.Sequence)); !errors.Is(err, os.ErrNotExist) {
+	if _, err = os.Lstat(infrastartup.OwnerEndpointPath(fixture.journal.pin.Root(), fixture.intent.Sequence)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("non-self refusal created socket: %v", err)
 	}
 }
@@ -370,8 +366,8 @@ func TestEndpointRefusesOccupiedNonSocketPaths(t *testing.T) {
 
 func checkOccupiedEndpointPath(t *testing.T, kind string) {
 	t.Helper()
-	fixture := endpointJournalAt(t, shortEndpointRoot(t), "")
-	path := ownerEndpointPath(fixture.journal.pin.Root(), fixture.intent.Sequence)
+	fixture := endpointJournalAt(t, socketfixture.TempRoot(t), "")
+	path := infrastartup.OwnerEndpointPath(fixture.journal.pin.Root(), fixture.intent.Sequence)
 	switch kind {
 	case "file":
 		if err := os.WriteFile(path, []byte("occupied"), 0o600); err != nil {
@@ -402,7 +398,7 @@ func checkOccupiedEndpointPath(t *testing.T, kind string) {
 }
 
 func TestEndpointCancelledCleanupClosesListenerAndRetainsRetry(t *testing.T) {
-	fixture := endpointJournalAt(t, shortEndpointRoot(t), "")
+	fixture := endpointJournalAt(t, socketfixture.TempRoot(t), "")
 	endpoint := createEndpoint(t, fixture)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -410,8 +406,8 @@ func TestEndpointCancelledCleanupClosesListenerAndRetainsRetry(t *testing.T) {
 		t.Fatalf("canceled cleanup did not report incomplete removal: %v", err)
 	}
 	requireEndpointListenerClosed(t, endpoint)
-	socket, err := observeEndpointSocket(endpoint.Identity().Path)
-	if err != nil || !endpoint.sameSocket(socket) {
+	socket, err := sockets.Observe(endpoint.Identity().Path)
+	if err != nil || !sockets.SameInode(socket, endpoint.Identity()) {
 		t.Fatalf("canceled cleanup removed/lost owned socket: %v", err)
 	}
 	if err = endpoint.Close(); err != nil {
@@ -433,7 +429,7 @@ type rootSwapEndpointObserver struct {
 func (o *rootSwapEndpointObserver) PinRootContext(ctx context.Context) (taskdir.RootPin, error) {
 	if !o.triggered {
 		o.triggered = true
-		socket, err := observeEndpointSocket(ownerEndpointPath(o.store.Root, o.sequence))
+		socket, err := sockets.Observe(infrastartup.OwnerEndpointPath(o.store.Root, o.sequence))
 		if err != nil {
 			return taskdir.RootPin{}, err
 		}
@@ -452,7 +448,7 @@ func (o *rootSwapEndpointObserver) PinRootContext(ctx context.Context) (taskdir.
 		if err = os.WriteFile(filepath.Join(o.store.Root, "root.json"), metadata, 0o600); err != nil {
 			return taskdir.RootPin{}, err
 		}
-		if err = os.WriteFile(ownerEndpointPath(o.store.Root, o.sequence), []byte("replacement"), 0o600); err != nil {
+		if err = os.WriteFile(infrastartup.OwnerEndpointPath(o.store.Root, o.sequence), []byte("replacement"), 0o600); err != nil {
 			return taskdir.RootPin{}, err
 		}
 	}
@@ -478,7 +474,7 @@ func restoreEndpointRoot(t *testing.T, observer *rootSwapEndpointObserver) {
 }
 
 func TestEndpointFailedBirthRetainsCleanupOwnership(t *testing.T) {
-	fixture := endpointJournalAt(t, shortEndpointRoot(t), "")
+	fixture := endpointJournalAt(t, socketfixture.TempRoot(t), "")
 	observer := &rootSwapEndpointObserver{store: fixture.journal.store, sequence: fixture.intent.Sequence}
 	endpoint, err := bindInitialEndpoint(t.Context(), observer, fixture.journal.pin, fixture.intent)
 	// Own every returned resource before interpreting the error. Restore runs
@@ -493,7 +489,7 @@ func TestEndpointFailedBirthRetainsCleanupOwnership(t *testing.T) {
 	if identity.SocketInode == 0 || identity.SocketInode != uint64(observer.originalSocket.Ino) || identity.SocketDev != uint64(observer.originalSocket.Dev) {
 		t.Fatal("failed birth lost original native socket identity")
 	}
-	data, readErr := os.ReadFile(ownerEndpointPath(fixture.journal.pin.Root(), fixture.intent.Sequence))
+	data, readErr := os.ReadFile(infrastartup.OwnerEndpointPath(fixture.journal.pin.Root(), fixture.intent.Sequence))
 	if readErr != nil || string(data) != "replacement" {
 		t.Fatalf("failed birth cleanup changed replacement: %v", readErr)
 	}
@@ -507,14 +503,14 @@ func TestEndpointFailedBirthRetainsCleanupOwnership(t *testing.T) {
 }
 
 func TestEndpointCleanupUsesIdentityAfterSocketModeChange(t *testing.T) {
-	fixture := endpointJournalAt(t, shortEndpointRoot(t), "")
+	fixture := endpointJournalAt(t, socketfixture.TempRoot(t), "")
 	endpoint := createEndpoint(t, fixture)
 	identity := endpoint.Identity()
 	if err := os.Chmod(identity.Path, 0o400); err != nil {
 		t.Fatal(err)
 	}
-	socket, err := observeEndpointSocket(identity.Path)
-	if err != nil || !endpoint.sameSocket(socket) || uint32(socket.Mode)&0o7777 != 0o400 {
+	socket, err := sockets.Observe(identity.Path)
+	if err != nil || !sockets.SameInode(socket, endpoint.Identity()) || uint32(socket.Mode)&0o7777 != 0o400 {
 		t.Fatalf("fixture did not change mode on original socket: %v", err)
 	}
 	if err = endpoint.Close(); err != nil {
@@ -523,32 +519,6 @@ func TestEndpointCleanupUsesIdentityAfterSocketModeChange(t *testing.T) {
 	requireEndpointListenerClosed(t, endpoint)
 	if _, err = os.Lstat(identity.Path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("cleanup left owned socket: %v", err)
-	}
-}
-
-func TestOwnerEndpointCanonicalSequencePaths(t *testing.T) {
-	root := filepath.Join(string(filepath.Separator), "state")
-	for _, tc := range []struct {
-		sequence uint64
-		leaf     string
-	}{
-		{1, "0000000000001"}, {2, "0000000000002"}, {10, "000000000000a"}, {417, "00000000000bl"}, {0x0102030405060708, "00jv30clup820"}, {^uint64(0), "3w5e11264sgsf"},
-	} {
-		want := filepath.Join(root, tc.leaf)
-		if got := ownerEndpointPath(root, tc.sequence); got != want {
-			t.Fatalf("sequence %d path = %q, want %q", tc.sequence, got, want)
-		}
-		if len(tc.leaf) != 13 || OwnerEndpointPathBytes(root) != len(want) {
-			t.Fatal("endpoint width changed")
-		}
-	}
-	unicodeRoot := filepath.Join(root, "家", "δοκιμή")
-	want := filepath.Join(unicodeRoot, "0000000000001")
-	if ownerEndpointPath(unicodeRoot, 1) != want || OwnerEndpointPathBytes(unicodeRoot) != len(want) || len(want) != len(unicodeRoot)+14 {
-		t.Fatal("multibyte root byte budget changed")
-	}
-	if OwnerEndpointPathBytes(root) != len(ownerEndpointPath(root, ^uint64(0))) || OwnerEndpointPathBytes(unicodeRoot) != len(ownerEndpointPath(unicodeRoot, ^uint64(0))) {
-		t.Fatal("preflight byte budget does not cover maximum sequence")
 	}
 }
 
@@ -582,25 +552,25 @@ func TestSequenceEndpointCrashChild(t *testing.T) {
 	if err = ready.Close(); err != nil {
 		t.Fatal(err)
 	}
-	serveSequenceEndpointContact(t, entry, invocation.startup)
+	serveSequenceEndpointContact(t, entry, invocation.Startup)
 }
 
-func bindSequenceCrashBeforePublication(t *testing.T, invocation ownerInvocation) {
+func bindSequenceCrashBeforePublication(t *testing.T, invocation ownerargs.Invocation) {
 	t.Helper()
 	entry := &ownedResidentEntry{}
 	ownComponentEntry(t, entry)
-	if err := matchOwnerInheritedDescriptor(invocation.root); err != nil {
+	if err := instancefile.MatchInherited(invocation.Root); err != nil {
 		t.Fatal(err)
 	}
 	var err error
-	entry.lease, err = AdoptInheritedLease(os.NewFile(3, "sequence-component-lease"), filepath.Join(invocation.root, instanceLeaseName))
+	entry.lease, err = AdoptInheritedLease(os.NewFile(3, "sequence-component-lease"), filepath.Join(invocation.Root, instancefile.Name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = entry.prepareRoot(t.Context(), invocation, &componentEntryHost{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = entry.assumeAndBind(t.Context(), invocation.startup); err != nil {
+	if _, err = entry.assumeAndBind(t.Context(), invocation.Startup); err != nil {
 		t.Fatal(err)
 	}
 	if entry.grant != nil {
@@ -608,7 +578,7 @@ func bindSequenceCrashBeforePublication(t *testing.T, invocation ownerInvocation
 	}
 }
 
-func serveSequenceEndpointContact(t *testing.T, entry *ownedResidentEntry, reference StartupReference) {
+func serveSequenceEndpointContact(t *testing.T, entry *ownedResidentEntry, reference infrastartup.StartupReference) {
 	t.Helper()
 	if err := entry.endpoint.listener.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
@@ -625,7 +595,7 @@ func serveSequenceEndpointContact(t *testing.T, entry *ownedResidentEntry, refer
 	if err = connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	request, err := readOwnerFrame[ownerRequest](bufio.NewReader(connection))
+	request, err := ownerframe.ReadOwnerFrame[ownerframe.OwnerRequest](bufio.NewReader(connection))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,14 +607,14 @@ func serveSequenceEndpointContact(t *testing.T, entry *ownedResidentEntry, refer
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = authenticateOwnerRequest(t.Context(), connection, entry.operation.Intent(), assumption, publication, request); err != nil {
+	if err = peerauth.Request(t.Context(), connection, entry.operation.Intent(), assumption, publication, request); err != nil {
 		t.Fatal(err)
 	}
-	if request.Action != ownerStatus {
+	if request.Action != ownerframe.OwnerStatus {
 		t.Fatal("component only serves status")
 	}
-	reply := ownerReply{Protocol: ownerProtocolVersion, RootID: request.RootID, OwnerRef: reference, PublicationSHA256: request.PublicationSHA256, Action: ownerStatus, Code: ownerOK}
-	if err = writeOwnerFrame(connection, reply); err != nil {
+	reply := ownerframe.OwnerReply{Protocol: ownerwire.Protocol, RootID: request.RootID, OwnerRef: reference, PublicationSHA256: request.PublicationSHA256, Action: ownerframe.OwnerStatus, Code: ownerframe.OwnerOK}
+	if err = ownerframe.WriteOwnerFrame(connection, reply); err != nil {
 		t.Fatal(err)
 	}
 	// Retain the native endpoint until the client completes its final recheck.
@@ -760,8 +730,8 @@ func exerciseSequenceEndpointCrash(t *testing.T, phase string) {
 	fixture := newComponentEntryFixture(t, "valid")
 	crashed := launchSequenceEndpointChild(t, fixture, phase)
 	crashed.join(t) // Exact parent cmd.Wait before interpreting PID or lease absence.
-	oldPath := ownerEndpointPath(fixture.root, fixture.intent.Sequence)
-	oldSocket, err := observeEndpointSocket(oldPath)
+	oldPath := infrastartup.OwnerEndpointPath(fixture.root, fixture.intent.Sequence)
+	oldSocket, err := sockets.Observe(oldPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -771,11 +741,11 @@ func exerciseSequenceEndpointCrash(t *testing.T, phase string) {
 	successor.awaitPublication(t)
 	contactSequenceSuccessor(t, fixture)
 	successor.join(t)
-	current, err := observeEndpointSocket(oldPath)
+	current, err := sockets.Observe(oldPath)
 	if err != nil || current.Dev != oldSocket.Dev || current.Ino != oldSocket.Ino || current.Mode != oldSocket.Mode || current.Uid != oldSocket.Uid {
 		t.Fatalf("old socket identity changed: %v", err)
 	}
-	if _, err = os.Lstat(ownerEndpointPath(fixture.root, fixture.intent.Sequence)); !errors.Is(err, os.ErrNotExist) {
+	if _, err = os.Lstat(infrastartup.OwnerEndpointPath(fixture.root, fixture.intent.Sequence)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("closed successor left endpoint residue: %v", err)
 	}
 	requireSequenceInstanceFree(t, fixture)
@@ -791,7 +761,7 @@ func requireSequenceCrashClosed(t *testing.T, fixture *componentEntryFixture, pi
 	if err != nil {
 		t.Fatal(err)
 	}
-	present, err := lifetime.ProcessPresent(reference)
+	present, err := processwatch.ProcessPresent(reference)
 	if err != nil || present {
 		fixture.retain = true
 		t.Fatalf("crashed native child remains present: %v", err)
@@ -833,7 +803,7 @@ func appendSequenceSuccessor(t *testing.T, fixture *componentEntryFixture) {
 			if _, err := historical.Digest(); err != nil {
 				return err
 			}
-			created, err := tx.Put(intentName(sequence), historical)
+			created, err := tx.Put(recordpath.IntentName(sequence), historical)
 			if err != nil {
 				return err
 			}
@@ -851,13 +821,13 @@ func appendSequenceSuccessor(t *testing.T, fixture *componentEntryFixture) {
 	next.Epoch = strings.Repeat("b", 32)
 	next.AcceptedAt = time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
 	next.Deadline = time.Now().UTC().Add(time.Minute).Format(time.RFC3339Nano)
-	refreshIntentDigest(t, &next)
+	startupfixture.RefreshIntentDigest(t, &next)
 	created, err := fixture.journal.putIntent(ctx, fixture.lease, next)
 	if err != nil || !created {
 		t.Fatalf("append fixture successor: created=%t err=%v", created, err)
 	}
 	fixture.intent = next
-	fixture.reference, err = ReferenceStartup(next)
+	fixture.reference, err = infrastartup.ReferenceStartup(next)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -876,52 +846,22 @@ func contactSequenceSuccessor(t *testing.T, fixture *componentEntryFixture) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	self, err := lifetime.ObserveProcess(os.Getpid())
+	self, err := processwatch.ObserveProcess(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := ownerRequest{Protocol: ownerProtocolVersion, RootID: fixture.store.RootID, Owner: fixture.reference, PublicationSHA256: digest, Client: ProcessIdentity{PID: self.PID(), StartToken: self.StartToken()}, Action: ownerStatus, Deadline: time.Now().UTC().Add(5 * time.Second).Format(time.RFC3339Nano)}
-	reply, err := contactOwner(t.Context(), contextPassiveReader(t, fixture.journal), fixture.journal.pin, request)
-	if err != nil || reply.Code != ownerOK {
+	request := ownerframe.OwnerRequest{Protocol: ownerwire.Protocol, RootID: fixture.store.RootID, Owner: fixture.reference, PublicationSHA256: digest, Client: infrastartup.ProcessIdentity{PID: self.PID(), StartToken: self.StartToken()}, Action: ownerframe.OwnerStatus, Deadline: time.Now().UTC().Add(5 * time.Second).Format(time.RFC3339Nano)}
+	reply, err := ownerrpc.Contact(t.Context(), contextPassiveReader(t, fixture.journal), fixture.journal.pin, request)
+	if err != nil || reply.Code != ownerframe.OwnerOK {
 		t.Fatalf("new native endpoint authentication failed: %v", err)
 	}
 }
 
-func mustReadSequenceAssumption(t *testing.T, fixture *componentEntryFixture) StartupAssumption {
+func mustReadSequenceAssumption(t *testing.T, fixture *componentEntryFixture) infrastartup.StartupAssumption {
 	t.Helper()
 	assumption, err := fixture.journal.readAssumption(t.Context(), fixture.reference)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return assumption
-}
-
-func TestOwnerEndpointCaseFoldInjectivity(t *testing.T) {
-	root := filepath.Join(string(filepath.Separator), "state")
-	seen := make(map[string]uint64)
-	for _, sequence := range []uint64{1, 417, ^uint64(0)} {
-		name := filepath.Base(ownerEndpointPath(root, sequence))
-		folded := strings.ToLower(name)
-		if len(name) != 13 || name != folded || strings.Trim(name, "0123456789abcdefghijklmnopqrstuvwxyz") != "" {
-			t.Fatalf("noncanonical reserved leaf %q", name)
-		}
-		if previous, exists := seen[folded]; exists {
-			t.Fatalf("casefold aliases sequences %d and %d", previous, sequence)
-		}
-		seen[folded] = sequence
-	}
-}
-
-func TestOwnerEndpointNamespaceExcludesFixedRootNames(t *testing.T) {
-	// Fixed/lazy root entries from taskdir store/control/workspace/infrastructure,
-	// scheduler host, and the private-supervisor layout. This is a namespace
-	// collision assertion, never an inventory or permission to delete by shape.
-	for _, name := range []string{
-		"root.json", ".probe", ".maintenance.lock", ".root-admission.lock", instanceLeaseName, ".scheduler-host.lock", ".supervisor",
-		"tasks", "inspections", "inspection-group", "runner-repair", "workspaces", "workspace-registry", "workspace-operations", "infrastructure", "scheduler-host",
-	} {
-		if len(name) == 13 && strings.Trim(name, "0123456789abcdefghijklmnopqrstuvwxyz") == "" {
-			t.Fatalf("fixed root name enters reserved endpoint namespace: %s", name)
-		}
-	}
 }

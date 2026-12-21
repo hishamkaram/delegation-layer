@@ -6,13 +6,6 @@ import (
 	provider "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 )
 
-func InspectionFactsLimit(limits []int) int {
-	if len(limits) > 0 {
-		return limits[0]
-	}
-	return MaxProjectedFacts
-}
-
 const (
 	// ModelDiscoveryTimeout is the finite window for native model metadata
 	// initialization. Provider CLIs may populate a remote model/cache catalog on

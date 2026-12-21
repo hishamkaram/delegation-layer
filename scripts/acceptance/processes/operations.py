@@ -8,7 +8,6 @@ if __name__ != "scripts.acceptance.processes.operations":
 import fcntl
 import json
 import os
-import selectors
 import stat
 import subprocess
 import time
@@ -19,19 +18,14 @@ from scripts.acceptance.evidence.digests import sha
 from scripts.acceptance.evidence.files import digest
 from scripts.acceptance.evidence.files import read_json
 from scripts.acceptance.evidence.files import write_json
-from scripts.acceptance.processes.contracts import BoundedCommandError
-from scripts.acceptance.processes.contracts import BoundedCommandResult
 from scripts.acceptance.processes.contracts import BorrowedInput
-from scripts.acceptance.processes.contracts import CommandFailure
 from scripts.acceptance.processes.contracts import OutputCapture
-from scripts.acceptance.processes.contracts import OutputSink
 from scripts.acceptance.processes.contracts import TerminalIO
-from scripts.acceptance.processes.observation import _bounded_command_pending_bytes
-from scripts.acceptance.processes.observation import inherited_environment
-from scripts.acceptance.processes.observation import selected_environment
-from scripts.acceptance.processes.observation import validate_bounded_command_bounds
+from scripts.acceptance.processes.diagnostics import note_cleanup_failures
+from scripts.acceptance.processes.environment import inherited_environment
+from scripts.acceptance.processes.environment import selected_environment
 from pathlib import Path
-from typing import IO, Callable, Mapping, NoReturn, Sequence
+from typing import Callable, Mapping, NoReturn
 
 
 class Process:
@@ -85,7 +79,7 @@ class Process:
         ownership = DirectoryOwner()
         try:
             _require_capture_parent(capture_root=capture_root, directory=self.directory)
-            ownership.create("process capture", self.directory, self.directory.parent)
+            ownership.create_child("process capture", self.directory, capture_root)
             _record_process_invocation(cwd=cwd, environment_keys_only=environment_keys_only, process=self, stdin=stdin)
             self.stdout = self.stdout_path.open("xb")
             self.stderr = self.stderr_path.open("xb")
@@ -113,7 +107,7 @@ class Process:
                 if on_start_uncertain is not None:
                     on_start_uncertain(self)
             except BaseException as registration_error:
-                _note_cleanup_failures(error, [("uncertain start registration", registration_error)])
+                note_cleanup_failures(error, [("uncertain start registration", registration_error)])
             _retain_uncertain_process(ownership=ownership, process=self, error=error)
             _raise_process_failure(error, self._failure_type)
         try:
@@ -302,16 +296,22 @@ class Processes:
                 if self.directory.exists() or self.directory.is_symlink():
                     raise RuntimeError("process capture root identity token is required for an existing directory")
                 capture_owner = owner if owner is not None else DirectoryOwner()
+                if owner is None:
+                    self._capture_owner = capture_owner
                 self.capture_root = capture_owner.create(
                     "raw process captures", self.directory, self.directory.parent,
                     mode=0o700, parents=False)
-                self._capture_owner = capture_owner if owner is None else None
+            self.environment = inherited_environment() if environment is None else dict(environment)
         except BaseException as error:
+            if self._capture_owner is not None:
+                try:
+                    self._capture_owner.rollback()
+                except BaseException as cleanup:
+                    note_cleanup_failures(error, [("capture setup rollback", cleanup)])
             if (isinstance(error, RuntimeError) and self.failure_type is not RuntimeError and
                     not isinstance(error, self.failure_type)):
                 raise self.failure_type(str(error)) from error
             raise
-        self.environment = inherited_environment() if environment is None else dict(environment)
         self.stdout_capture_factory = stdout_capture_factory
         self.environment_keys_only = environment_keys_only
         self.return_result = return_result
@@ -492,7 +492,6 @@ def _require_capture_parent(*, capture_root: OwnedDirectory, directory: Path) ->
             "process capture root identity token is invalid")
     require(directory.parent == capture_root.directory,
             "process capture is not a direct child of its capture root: " + str(directory))
-    capture_root.assert_live()
 
 
 def _raise_process_failure(error: BaseException, failure_type) -> NoReturn:
@@ -500,11 +499,6 @@ def _raise_process_failure(error: BaseException, failure_type) -> NoReturn:
             not isinstance(error, failure_type)):
         raise failure_type(str(error)) from error
     raise error
-
-
-def _note_cleanup_failures(error: BaseException, failures: Sequence[tuple[str, BaseException]]) -> None:
-    for label, failure in failures:
-        error.add_note("%s failed: %s: %s" % (label, type(failure).__name__, failure))
 
 
 def _close_parent_handles(process: Process) -> list[tuple[str, BaseException]]:
@@ -541,7 +535,7 @@ def _rollback_unstarted_process(
             ownership.release()
         except (OSError, RuntimeError) as release_error:
             failures.append(("capture directory release", release_error))
-    _note_cleanup_failures(error, failures)
+    note_cleanup_failures(error, failures)
 
 
 def _retain_uncertain_process(
@@ -562,7 +556,7 @@ def _retain_uncertain_process(
         ownership.release()
     except (OSError, RuntimeError) as release_error:
         failures.append(("capture directory release", release_error))
-    _note_cleanup_failures(error, failures)
+    note_cleanup_failures(error, failures)
     error.add_note("process launch outcome uncertain; capture retained: " + str(process.directory))
 
 
@@ -591,7 +585,7 @@ def _retain_started_process(
         ownership.release()
     except (OSError, RuntimeError) as release_error:
         failures.append(("capture directory release", release_error))
-    _note_cleanup_failures(error, failures)
+    note_cleanup_failures(error, failures)
 
 
 def _commit_sanitized_stdout(process: Process, code: int) -> None:
@@ -639,7 +633,7 @@ def _close_finished_streams(process: Process) -> None:
             failures.append((label, close_error))
     if failures:
         first = failures[0][1]
-        _note_cleanup_failures(first, failures[1:])
+        note_cleanup_failures(first, failures[1:])
         raise first
 
 
@@ -661,214 +655,3 @@ def _observed_result(process: Process, code: int) -> dict[str, object]:
         result["stdout_redaction"] = "pueue-status-envs"
         result["capture_error"] = process._stdout_capture.error
     return result
-
-
-_BOUNDED_COMMAND_READ_SIZE = 64 * 1024
-
-
-def _kill_wait_bounded_command(process: subprocess.Popen[bytes]) -> None:
-    try:
-        process.kill()
-    except ProcessLookupError:
-        pass  # Absence still requires the exact child's Wait below.
-    finally:
-        process.wait(timeout=1)
-
-
-def _terminate_bounded_command(process: subprocess.Popen[bytes]) -> None:
-    try:
-        _kill_wait_bounded_command(process)
-    except subprocess.TimeoutExpired:
-        try:
-            _kill_wait_bounded_command(process)
-        except subprocess.TimeoutExpired:
-            raise BoundedCommandError(CommandFailure.TERMINATION_TIMEOUT) from None
-
-
-def _close_bounded_command_selector(
-        selector: selectors.BaseSelector | None, failure: BaseException | None) -> None:
-    if selector is not None:
-        try:
-            selector.close()
-        except BaseException as close_error:
-            if failure is not None:
-                raise failure from close_error
-            raise
-
-
-def _read_bounded_command_chunk(
-        process: subprocess.Popen[bytes], pipe: IO[bytes], room: int) -> bytes:
-    """Read one ready chunk of at most ``room`` bytes; ``b""`` is this pipe's EOF.
-
-    With no room left, any pending or further byte is an overflow.
-    """
-    if room == 0:
-        pending = _bounded_command_pending_bytes(pipe)
-        if pending is not None:
-            if pending > 0:
-                raise BoundedCommandError(CommandFailure.OUTPUT_EXCEEDED)
-            chunk = b""
-            if process.poll() is None:
-                chunk = os.read(pipe.fileno(), 1)
-            if chunk:
-                raise BoundedCommandError(CommandFailure.OUTPUT_EXCEEDED)
-            return b""
-        read_size = 1
-    else:
-        read_size = min(_BOUNDED_COMMAND_READ_SIZE, room)
-    chunk = os.read(pipe.fileno(), read_size)
-    if len(chunk) > room:
-        raise BoundedCommandError(CommandFailure.OUTPUT_EXCEEDED)
-    return chunk
-
-
-def _bounded_command_bytes(
-        process: subprocess.Popen[bytes], max_output: int, timeout: float,
-        sink: OutputSink | None = None, *, capture_stderr: bool = False) -> BoundedCommandResult:
-    """Drain every captured pipe to its EOF under one shared bound and deadline, then Wait."""
-    stdout, stderr = process.stdout, (process.stderr if capture_stderr else None)
-    if stdout is None or (capture_stderr and stderr is None):
-        raise BoundedCommandError(CommandFailure.CAPTURE_UNAVAILABLE)
-    captured, errors = bytearray(), bytearray()
-    # Each still-open pipe and its receiver; a pipe leaves at its own EOF.
-    receivers: dict[int, tuple[IO[bytes], Callable[[bytes], None]]] = {
-        stdout.fileno(): (stdout, captured.extend if sink is None else sink)}
-    if stderr is not None:
-        receivers[stderr.fileno()] = (stderr, errors.extend)
-    selector = None
-    failure = None
-    try:
-        selector = selectors.DefaultSelector()
-        for pipe, _receive in receivers.values():
-            selector.register(pipe, selectors.EVENT_READ)
-        total = 0
-        deadline = time.monotonic() + timeout
-        while receivers:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise BoundedCommandError(CommandFailure.TIMEOUT)
-            events = selector.select(remaining)
-            if not events:
-                if process.poll() is None:
-                    raise BoundedCommandError(CommandFailure.TIMEOUT)
-                continue
-            for key, _mask in events:
-                pipe, receive = receivers[key.fd]
-                chunk = _read_bounded_command_chunk(process, pipe, max_output - total)
-                if chunk:
-                    receive(chunk)
-                    total += len(chunk)
-                else:
-                    selector.unregister(pipe)
-                    del receivers[key.fd]
-    except BaseException as error:
-        failure = error
-        raise
-    finally:
-        _close_bounded_command_selector(selector, failure)
-    try:
-        code = process.wait(timeout=max(0.0, deadline - time.monotonic()))
-    except subprocess.TimeoutExpired:
-        raise BoundedCommandError(CommandFailure.TIMEOUT) from None
-    return BoundedCommandResult(code, bytes(captured), bytes(errors))
-
-
-def _bounded_command_error(error: BaseException, code: int | None, capture: bool) -> BaseException:
-    if isinstance(error, BoundedCommandError):
-        # This operation enriches its original failure with the exact Wait result.
-        error.exit_code = code
-        return error
-    if capture and isinstance(error, OSError):
-        return BoundedCommandError(CommandFailure.CAPTURE_UNAVAILABLE, code)
-    return error
-
-
-def _abort_bounded_command(process: subprocess.Popen[bytes], primary: BaseException, capture: bool) -> NoReturn:
-    try:
-        _terminate_bounded_command(process)
-    except BaseException as cleanup_error:
-        primary = _bounded_command_error(primary, process.returncode, capture)
-        if process.returncode is None:
-            reason = (cleanup_error.reason if isinstance(cleanup_error, BoundedCommandError)
-                      else CommandFailure.TERMINATION_FAILED)
-            raise BoundedCommandError(reason) from primary
-        raise primary from cleanup_error
-    error = _bounded_command_error(primary, process.returncode, capture)
-    if error is not primary:
-        raise error from None
-    raise error
-
-
-def _close_bounded_command_pipes(
-        process: subprocess.Popen[bytes], failure: BaseException | None, *, capture_stderr: bool) -> None:
-    """Attempt every owned pipe close; report the first fault and note any later one."""
-    pipes = (("stdout", process.stdout),)
-    if capture_stderr:
-        pipes += (("stderr", process.stderr),)
-    faults: list[tuple[str, BaseException]] = []
-    for label, pipe in pipes:
-        if pipe is not None:
-            try:
-                pipe.close()
-            except BaseException as close_error:
-                faults.append((f"{label} pipe close", close_error))
-    if not faults:
-        return
-    (_label, first), *later = faults
-    error = _bounded_command_error(first, process.returncode, True)
-    _note_cleanup_failures(error, later)
-    if failure is not None:
-        raise error from failure
-    if error is not first:
-        raise error from first
-    raise error
-
-
-def run_bounded_command(
-        argv: list[str], environment: dict[str, str], *, max_output: int,
-        capture: bool = False, capture_stderr: bool = False, timeout: float = 30,
-        cwd: Path | None = None, sink: OutputSink | None = None) -> BoundedCommandResult:
-    """Own one finite direct control child through capture, failure cleanup and Wait.
-
-    This operation alone may terminate its direct release-control child. The
-    Process/Processes natural-only policy and provider/native scopes are separate.
-    Cleanup failures retain the primary exception through ordinary chaining;
-    unavailable Wait proof reports a typed closure failure with no exit code.
-    A ``sink`` receives the bounded stdout stream instead of an in-memory copy
-    and requires ``capture``; the bound is still enforced before delivery.
-    ``capture_stderr`` also requires ``capture`` and returns stderr separately in
-    ``BoundedCommandResult.stderr``; the streams are never merged and share the
-    one ``max_output`` bound (sink-delivered bytes included) and one deadline.
-    """
-    timeout = validate_bounded_command_bounds(timeout, max_output)
-    if sink is not None and not capture:
-        raise ValueError("bounded command sink requires capture")
-    if capture_stderr and not capture:
-        raise ValueError("bounded command stderr capture requires capture")
-    try:
-        process = subprocess.Popen(
-            argv, env=environment, cwd=cwd, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
-            stderr=subprocess.PIPE if capture_stderr else subprocess.DEVNULL,
-        )
-    except subprocess.TimeoutExpired:
-        raise BoundedCommandError(CommandFailure.TIMEOUT) from None
-    except OSError:
-        raise BoundedCommandError(CommandFailure.START_FAILED) from None
-    failure = None
-    try:
-        if capture:
-            return _bounded_command_bytes(process, max_output, timeout, sink, capture_stderr=capture_stderr)
-        try:
-            code = process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            raise BoundedCommandError(CommandFailure.TIMEOUT) from None
-        return BoundedCommandResult(code, b"")
-    except BaseException as error:
-        try:
-            _abort_bounded_command(process, error, capture)
-        except BaseException as final_error:
-            failure = final_error
-            raise
-    finally:
-        _close_bounded_command_pipes(process, failure, capture_stderr=capture_stderr)

@@ -10,8 +10,16 @@ import (
 	"testing"
 	"time"
 
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	providercli "github.com/hishamkaram/delegation-layer/internal/provider/cli"
+	providerfacts "github.com/hishamkaram/delegation-layer/internal/provider/facts"
+	providernative "github.com/hishamkaram/delegation-layer/internal/provider/native"
+	oclaunch "github.com/hishamkaram/delegation-layer/internal/provider/opencode/launch"
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/nativemode"
+	ocfixture "github.com/hishamkaram/delegation-layer/internal/provider/opencode/testsupport"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 // launchHome is one caller's launch selectors. The saved task and the command
@@ -120,11 +128,11 @@ func requireSelectors(t *testing.T, label string, environment, selectors []strin
 
 // profileDifferences names the profile components that differ from the
 // admitted profile and recorded environment.
-func profileDifferences(rebuilt, admitted commonprovider.PreparedProfile, recorded []string) []string {
+func profileDifferences(rebuilt, admitted providerprofile.PreparedProfile, recorded []string) []string {
 	var differences []string
 	for name, same := range map[string]bool{
 		"environment": slices.Equal(rebuilt.Plan.Environment, recorded), "arguments": slices.Equal(rebuilt.Plan.Arguments, admitted.Plan.Arguments),
-		"writable roots": slices.Equal(rebuilt.WritableRoots, admitted.WritableRoots), "effective config": task.CompareEffectiveConfigs(rebuilt.Effective, admitted.Effective),
+		"writable roots": slices.Equal(rebuilt.WritableRoots, admitted.WritableRoots), "effective config": effectivepolicy.CompareEffectiveConfigs(rebuilt.Effective, admitted.Effective),
 	} {
 		if !same {
 			differences = append(differences, name)
@@ -136,7 +144,7 @@ func profileDifferences(rebuilt, admitted commonprovider.PreparedProfile, record
 
 // recordedEnvironmentFixture installs a fake provider CLI on PATH so every
 // reconstruction resolves the same executable regardless of the caller's HOME.
-func recordedEnvironmentFixture(t *testing.T, mode string) task.TaskRecord {
+func recordedEnvironmentFixture(t *testing.T, mode string) taskspec.TaskRecord {
 	t.Helper()
 	directory, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -146,13 +154,13 @@ func recordedEnvironmentFixture(t *testing.T, mode string) task.TaskRecord {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", directory)
-	request := profileRequest(mode)
+	request := ocfixture.ProfileRequest(mode)
 	request.CanonicalCwd = directory
 	return request
 }
 
 func TestExistingNativeCandidateUsesRecordedEnvironmentNotAmbient(t *testing.T) {
-	for _, mode := range []string{ModeReadOnly, ModeWorkspaceWrite} {
+	for _, mode := range []string{oclaunch.ModeReadOnly, oclaunch.ModeWorkspaceWrite} {
 		t.Run(mode, func(t *testing.T) {
 			request := recordedEnvironmentFixture(t, mode)
 			saved, ambient := newLaunchHome(t, "saved"), newLaunchHome(t, "ambient")
@@ -165,7 +173,7 @@ func TestExistingNativeCandidateUsesRecordedEnvironmentNotAmbient(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			meta := task.MetaRecord{
+			meta := taskmeta.MetaRecord{
 				EffectiveConfig: admitted.Effective, RuntimePreflightSHA256: admitted.RuntimePreflightSHA256,
 				Environment: slices.Clone(admitted.Plan.Environment), EnvironmentRecorded: true, Predicate: admitted.Plan.Predicate,
 			}
@@ -175,7 +183,7 @@ func TestExistingNativeCandidateUsesRecordedEnvironmentNotAmbient(t *testing.T) 
 	}
 }
 
-func assertRecordedReconstruction(t *testing.T, request task.TaskRecord, meta task.MetaRecord, admitted commonprovider.PreparedProfile, saved, ambient launchHome) {
+func assertRecordedReconstruction(t *testing.T, request taskspec.TaskRecord, meta taskmeta.MetaRecord, admitted providerprofile.PreparedProfile, saved, ambient launchHome) {
 	t.Helper()
 	existing, err := PrepareExistingCandidate(request, meta, os.Environ())
 	if err != nil {
@@ -203,14 +211,14 @@ func assertRecordedReconstruction(t *testing.T, request task.TaskRecord, meta ta
 }
 
 func TestExistingFinalizedProfileMatchesRecordUnderDifferentAmbientEnvironment(t *testing.T) {
-	request := recordedEnvironmentFixture(t, ModeWorkspaceWrite)
+	request := recordedEnvironmentFixture(t, oclaunch.ModeWorkspaceWrite)
 	saved, ambient := newLaunchHome(t, "saved"), newLaunchHome(t, "ambient")
 	saved.apply(t)
 	candidate, err := PrepareCandidate(request, os.Environ())
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts, err := commonprovider.EncodeInspectionFacts(commonprovider.RuntimeFacts{
+	facts, err := providerfacts.EncodeInspectionFacts(providerfacts.RuntimeFacts{
 		Executable: candidate.Inspection.Executable, SHA256: candidate.Inspection.ExecutableSHA256,
 	}, nil)
 	if err != nil {
@@ -220,7 +228,7 @@ func TestExistingFinalizedProfileMatchesRecordUnderDifferentAmbientEnvironment(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	meta := task.MetaRecord{
+	meta := taskmeta.MetaRecord{
 		EffectiveConfig: original.Effective, ProviderExecutable: original.Plan.Executable, ProviderVersion: original.ObservedVersion,
 		Environment: slices.Clone(original.Plan.Environment), EnvironmentRecorded: true, Predicate: original.Plan.Predicate,
 	}
@@ -240,12 +248,12 @@ func TestExistingFinalizedProfileMatchesRecordUnderDifferentAmbientEnvironment(t
 }
 
 func TestExistingLegacyCandidateUsesRecordedEnvironmentNotAmbient(t *testing.T) {
-	request := recordedEnvironmentFixture(t, ModeReadOnly)
+	request := recordedEnvironmentFixture(t, oclaunch.ModeReadOnly)
 	saved, ambient := newLaunchHome(t, "saved"), newLaunchHome(t, "ambient")
 	recorded := append(saved.selectors(), "PATH="+os.Getenv("PATH"))
 	slices.Sort(recorded)
 	ambient.apply(t)
-	candidate, err := PrepareExistingCandidate(request, task.MetaRecord{Environment: recorded, EnvironmentRecorded: true}, os.Environ())
+	candidate, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{Environment: recorded, EnvironmentRecorded: true}, os.Environ())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,13 +266,13 @@ func TestExistingLegacyCandidateUsesRecordedEnvironmentNotAmbient(t *testing.T) 
 func TestExistingCandidateFallsBackToProvidedOnlyWithoutRecordedEnvironment(t *testing.T) {
 	for _, native := range []bool{true, false} {
 		name := "legacy"
-		meta := task.MetaRecord{}
+		meta := taskmeta.MetaRecord{}
 		if native {
 			name = "native"
-			meta = task.MetaRecord{EffectiveConfig: task.EffectiveConfig{Policy: &task.PolicyDetails{ProfileRevision: commonprovider.NativeProfileRevision}}}
+			meta = taskmeta.MetaRecord{EffectiveConfig: effectivepolicy.EffectiveConfig{Policy: &effectivepolicy.PolicyDetails{ProfileRevision: providernative.NativeProfileRevision}}}
 		}
 		t.Run(name, func(t *testing.T) {
-			request := recordedEnvironmentFixture(t, ModeReadOnly)
+			request := recordedEnvironmentFixture(t, oclaunch.ModeReadOnly)
 			ambient, provided := newLaunchHome(t, "ambient"), newLaunchHome(t, "provided")
 			ambient.apply(t)
 			environment, cliPath := provided.selectedEnvironment(t)
@@ -282,10 +290,10 @@ func TestExistingCandidateFallsBackToProvidedOnlyWithoutRecordedEnvironment(t *t
 }
 
 func TestExistingCandidateFailsClosedForRecordedEmptyEnvironment(t *testing.T) {
-	native := task.EffectiveConfig{Policy: &task.PolicyDetails{ProfileRevision: commonprovider.NativeProfileRevision}}
+	native := effectivepolicy.EffectiveConfig{Policy: &effectivepolicy.PolicyDetails{ProfileRevision: providernative.NativeProfileRevision}}
 	for _, testCase := range []struct {
 		name        string
-		effective   task.EffectiveConfig
+		effective   effectivepolicy.EffectiveConfig
 		environment []string
 	}{
 		{name: "native nil slice with flag", effective: native},
@@ -294,19 +302,19 @@ func TestExistingCandidateFailsClosedForRecordedEmptyEnvironment(t *testing.T) {
 		{name: "legacy empty slice with flag", environment: []string{}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			request := recordedEnvironmentFixture(t, ModeReadOnly)
+			request := recordedEnvironmentFixture(t, oclaunch.ModeReadOnly)
 			newLaunchHome(t, "ambient").apply(t)
 			provided, _ := newLaunchHome(t, "provided").selectedEnvironment(t)
-			meta := task.MetaRecord{EffectiveConfig: testCase.effective, Environment: testCase.environment, EnvironmentRecorded: true}
-			if _, err := PrepareExistingCandidate(request, meta, provided); !errors.Is(err, ErrUnsupportedProfile) {
-				t.Fatalf("recorded empty environment error=%v want ErrUnsupportedProfile instead of the provided HOME", err)
+			meta := taskmeta.MetaRecord{EffectiveConfig: testCase.effective, Environment: testCase.environment, EnvironmentRecorded: true}
+			if _, err := PrepareExistingCandidate(request, meta, provided); !errors.Is(err, nativemode.ErrUnsupportedProfile) {
+				t.Fatalf("recorded empty environment error=%v want nativemode.ErrUnsupportedProfile instead of the provided HOME", err)
 			}
 		})
 	}
 }
 
 func TestFreshCandidateReadsProvidedEnvironmentNotAmbient(t *testing.T) {
-	request := recordedEnvironmentFixture(t, ModeReadOnly)
+	request := recordedEnvironmentFixture(t, oclaunch.ModeReadOnly)
 	ambient, provided := newLaunchHome(t, "ambient"), newLaunchHome(t, "provided")
 	ambient.apply(t)
 	environment, cliPath := provided.selectedEnvironment(t)
@@ -322,16 +330,16 @@ func TestFreshCandidateReadsProvidedEnvironmentNotAmbient(t *testing.T) {
 }
 
 func TestPrepareDoesNotResolveExecutableFromAmbientPath(t *testing.T) {
-	request := recordedEnvironmentFixture(t, ModeReadOnly)
+	request := recordedEnvironmentFixture(t, oclaunch.ModeReadOnly)
 	environment, _ := newLaunchHome(t, "provided").selectedEnvironment(t)
 	withoutPath := slices.DeleteFunc(slices.Clone(environment), func(entry string) bool { return strings.HasPrefix(entry, "PATH=") })
-	if _, err := PrepareCandidate(request, withoutPath); !errors.Is(err, ErrUnsupportedProfile) {
-		t.Fatalf("fresh candidate without a provided PATH error=%v want ErrUnsupportedProfile although the ambient PATH has opencode", err)
+	if _, err := PrepareCandidate(request, withoutPath); !errors.Is(err, nativemode.ErrUnsupportedProfile) {
+		t.Fatalf("fresh candidate without a provided PATH error=%v want nativemode.ErrUnsupportedProfile although the ambient PATH has opencode", err)
 	}
 }
 
 func TestSuccessorCandidateReadsProvidedEnvironmentWhetherOrNotRecorded(t *testing.T) {
-	fixture := newSuccessorFixture(t, ModeReadOnly, dialectNativeV2)
+	fixture := newSuccessorFixture(t, oclaunch.ModeReadOnly, oclaunch.NativeV2)
 	ambient, provided := newLaunchHome(t, "ambient"), newLaunchHome(t, "provided")
 	ambient.apply(t)
 	environment, _ := provided.selectedEnvironment(t)
@@ -362,18 +370,18 @@ func TestSuccessorCandidateReadsProvidedEnvironmentWhetherOrNotRecorded(t *testi
 // environment. An ordinary --resume-task successor runs under the caller's
 // scope while its predecessor recorded another one.
 func TestRecordedLaunchEnvironmentResolvesExecutableFromProvidedScope(t *testing.T) {
-	request := recordedEnvironmentFixture(t, ModeReadOnly)
+	request := recordedEnvironmentFixture(t, oclaunch.ModeReadOnly)
 	saved, provided := newLaunchHome(t, "saved"), newLaunchHome(t, "provided")
 	recorded, _ := saved.selectedEnvironment(t)
 	scope, providedCLI := provided.selectedEnvironment(t)
-	providedInfo, err := commonprovider.LocateCLIPath(providedCLI)
+	providedInfo, err := providercli.LocateCLIPath(providedCLI)
 	if err != nil {
 		t.Fatal(err)
 	}
 	withoutPath := slices.DeleteFunc(slices.Clone(recorded), func(entry string) bool { return strings.HasPrefix(entry, "PATH=") })
 	for name, environment := range map[string][]string{"recorded": recorded, "recorded without PATH": withoutPath} {
-		candidate, prepareErr := PrepareExistingCandidate(request, task.MetaRecord{
-			EffectiveConfig: task.EffectiveConfig{Policy: &task.PolicyDetails{ProfileRevision: commonprovider.NativeProfileRevision}},
+		candidate, prepareErr := PrepareExistingCandidate(request, taskmeta.MetaRecord{
+			EffectiveConfig: effectivepolicy.EffectiveConfig{Policy: &effectivepolicy.PolicyDetails{ProfileRevision: providernative.NativeProfileRevision}},
 			Environment:     environment, EnvironmentRecorded: true,
 		}, scope)
 		if prepareErr != nil {
@@ -387,10 +395,10 @@ func TestRecordedLaunchEnvironmentResolvesExecutableFromProvidedScope(t *testing
 	}
 	environment := []string{}
 	scopeWithoutPath := slices.DeleteFunc(slices.Clone(scope), func(entry string) bool { return strings.HasPrefix(entry, "PATH=") })
-	if _, err = PrepareExistingCandidate(request, task.MetaRecord{
-		EffectiveConfig: task.EffectiveConfig{Policy: &task.PolicyDetails{ProfileRevision: commonprovider.NativeProfileRevision}},
+	if _, err = PrepareExistingCandidate(request, taskmeta.MetaRecord{
+		EffectiveConfig: effectivepolicy.EffectiveConfig{Policy: &effectivepolicy.PolicyDetails{ProfileRevision: providernative.NativeProfileRevision}},
 		Environment:     environment, EnvironmentRecorded: true,
-	}, scopeWithoutPath); !errors.Is(err, ErrUnsupportedProfile) || strings.Contains(err.Error(), "provider executable") {
+	}, scopeWithoutPath); !errors.Is(err, nativemode.ErrUnsupportedProfile) || strings.Contains(err.Error(), "provider executable") {
 		t.Fatalf("invalid recorded environment error=%v want its validation error before executable lookup", err)
 	}
 }

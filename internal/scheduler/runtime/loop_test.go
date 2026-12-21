@@ -7,20 +7,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testsupport/storefixture"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testsupport/testgate"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testclock"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
 func TestSchedulerStartupMissedSpansAndRollback(t *testing.T) {
-	store := database(t)
-	created := instant("1926-01-01T00:00:00Z")
-	startup := instant("2026-01-01T00:00:02Z")
-	create(t, store, 1, created)
-	clock := newClock(startup)
+	store := storefixture.Database(t)
+	created := testclock.Instant("1926-01-01T00:00:00Z")
+	startup := testclock.Instant("2026-01-01T00:00:02Z")
+	storefixture.Create(t, store, 1, created)
+	clock := testclock.New(startup)
 	started := make(chan DispatchRequest, 4)
 	l, ctx := testLoop(t, Config{Store: store, Clock: clock, Tasks: blockedTasks(t.Context(), started)})
 	scan(t, ctx, l)
-	entries := history(t, store, id(1))
+	entries := storefixture.History(t, store, storefixture.ID(1))
 	if len(entries) != 1 {
 		t.Fatalf("startup must produce one span: %+v", entries)
 	}
@@ -29,20 +34,20 @@ func TestSchedulerStartupMissedSpansAndRollback(t *testing.T) {
 		t.Fatalf("startup must compact a century into one span: %+v", entries)
 	}
 	// A forward jump skips only expired ticks, preserving the fresh minute.
-	clock.set(instant("2026-01-01T03:00:04Z"))
+	clock.Set(testclock.Instant("2026-01-01T03:00:04Z"))
 	scan(t, ctx, l)
-	request := receive(t, started)
+	request := testgate.Receive(t, started)
 	occurrence, err := store.GetOccurrence(ctx, request.TaskID)
-	if err != nil || !occurrence.Due.Equal(instant("2026-01-01T03:00:00Z")) {
+	if err != nil || !occurrence.Due.Equal(testclock.Instant("2026-01-01T03:00:00Z")) {
 		t.Fatalf("fresh tick: %+v %v", occurrence, err)
 	}
-	entries = history(t, store, id(1))
+	entries = storefixture.History(t, store, storefixture.ID(1))
 	if len(entries) != 3 {
 		t.Fatalf("missed ticks were enumerated: %d entries", len(entries))
 	}
-	clock.set(startup)
+	clock.Set(startup)
 	scan(t, ctx, l)
-	if len(history(t, store, id(1))) != 3 {
+	if len(storefixture.History(t, store, storefixture.ID(1))) != 3 {
 		t.Fatal("clock rollback changed the cursor/history")
 	}
 	select {
@@ -53,12 +58,12 @@ func TestSchedulerStartupMissedSpansAndRollback(t *testing.T) {
 }
 
 func TestSchedulerCapacityIsImmediateAndFairAcrossPages(t *testing.T) {
-	store := database(t)
-	created := instant("2026-01-01T00:00:00Z")
+	store := storefixture.Database(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
 	for number := 1; number <= 105; number++ {
-		create(t, store, number, created)
+		storefixture.Create(t, store, number, created)
 	}
-	clock := newClock(created.Add(30 * time.Second))
+	clock := testclock.New(created.Add(30 * time.Second))
 	started := make(chan DispatchRequest, 8)
 	settle := make(chan struct{}, 4)
 	ownerCtx := t.Context()
@@ -73,16 +78,16 @@ func TestSchedulerCapacityIsImmediateAndFairAcrossPages(t *testing.T) {
 		}
 	}
 	l, ctx := testLoop(t, Config{Store: store, Clock: clock, Tasks: tasks})
-	clock.set(created.Add(time.Minute))
+	clock.Set(created.Add(time.Minute))
 	scan(t, ctx, l)
 	for range AdmissionLimit {
-		receive(t, started)
+		testgate.Receive(t, started)
 	}
 	if l.admissions != 4 {
 		t.Fatalf("admissions=%d, want four live invocations", l.admissions)
 	}
 	for _, number := range []int{5, 100, 105} {
-		entries := history(t, store, id(number))
+		entries := storefixture.History(t, store, storefixture.ID(number))
 		span, ok := entries[0].Skip()
 		if len(entries) != 1 || !ok || span.Reason != contract.SkipMissedCapacity {
 			t.Fatalf("capacity %d: %+v", number, entries)
@@ -94,11 +99,11 @@ func TestSchedulerCapacityIsImmediateAndFairAcrossPages(t *testing.T) {
 	for range AdmissionLimit {
 		finish(t, ctx, l)
 	}
-	clock.set(created.Add(2 * time.Minute))
+	clock.Set(created.Add(2 * time.Minute))
 	scan(t, ctx, l)
 	for range AdmissionLimit {
-		request := receive(t, started)
-		if request.Definition.ScheduleID <= id(4) || request.Definition.ScheduleID > id(8) {
+		request := testgate.Receive(t, started)
+		if request.Definition.ScheduleID <= storefixture.ID(4) || request.Definition.ScheduleID > storefixture.ID(8) {
 			t.Fatalf("selection did not rotate: %s", request.Definition.ScheduleID)
 		}
 	}
@@ -114,14 +119,14 @@ func TestSchedulerFreshReservationHeldUntilExpiry(t *testing.T) {
 
 func testHeldReservation(t *testing.T, admission task.Admission) {
 	t.Helper()
-	store := database(t)
-	created := instant("2026-01-01T00:00:00Z")
-	create(t, store, 1, created)
-	prior := claimPrior(t, store, 1, 90, created, created.Add(time.Minute))
-	if err := store.RecordObservation(context.Background(), contract.OccurrenceObservation{TaskID: prior.TaskID, Observation: pending(created.Add(time.Minute), admission).Observation}); err != nil {
+	store := storefixture.Database(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	storefixture.Create(t, store, 1, created)
+	prior := storefixture.ClaimPrior(t, store, 1, 90, created, created.Add(time.Minute))
+	if err := store.RecordObservation(context.Background(), scheduleoccurrence.OccurrenceObservation{TaskID: prior.TaskID, Observation: pending(created.Add(time.Minute), admission).Observation}); err != nil {
 		t.Fatal(err)
 	}
-	clock := newClock(created.Add(90 * time.Second))
+	clock := testclock.New(created.Add(90 * time.Second))
 	observed := make(chan string, 2)
 	ownerCtx := t.Context()
 	tasks := blockedTasks(t.Context(), make(chan DispatchRequest, 4))
@@ -131,17 +136,17 @@ func testHeldReservation(t *testing.T, admission task.Admission) {
 		return TaskState{}, ownerCtx.Err()
 	}
 	l, ctx := testLoop(t, Config{Store: store, Clock: clock, Tasks: tasks})
-	clock.set(created.Add(2 * time.Minute))
+	clock.Set(created.Add(2 * time.Minute))
 	scan(t, ctx, l)
-	if got := receive(t, observed); got != prior.TaskID {
+	if got := testgate.Receive(t, observed); got != prior.TaskID {
 		t.Fatalf("observation=%s", got)
 	}
-	if len(history(t, store, id(1))) != 1 || l.admissions != 0 {
+	if len(storefixture.History(t, store, storefixture.ID(1))) != 1 || l.admissions != 0 {
 		t.Fatal("fresh blocker consumed capacity or skipped early")
 	}
-	clock.set(created.Add(2*time.Minute + 5*time.Second))
+	clock.Set(created.Add(2*time.Minute + 5*time.Second))
 	scan(t, ctx, l)
-	span, ok := history(t, store, id(1))[0].Skip()
+	span, ok := storefixture.History(t, store, storefixture.ID(1))[0].Skip()
 	want := contract.SkipBlockedUncertain
 	if admission == task.AdmissionAdmitted {
 		want = contract.SkipOverlapActive
@@ -157,15 +162,15 @@ func testHeldReservation(t *testing.T, admission task.Admission) {
 }
 
 func TestSchedulerExpiredFirstSeenIgnoresHistoricalBlocker(t *testing.T) {
-	store := database(t)
-	created := instant("2026-01-01T00:00:00Z")
-	create(t, store, 1, created)
-	claimPrior(t, store, 1, 90, created, created.Add(time.Minute))
-	clock := newClock(created.Add(90 * time.Second))
+	store := storefixture.Database(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	storefixture.Create(t, store, 1, created)
+	storefixture.ClaimPrior(t, store, 1, 90, created, created.Add(time.Minute))
+	clock := testclock.New(created.Add(90 * time.Second))
 	l, ctx := testLoop(t, Config{Store: store, Clock: clock, Tasks: blockedTasks(t.Context(), make(chan DispatchRequest, 4))})
-	clock.set(created.Add(2*time.Minute + 5*time.Second))
+	clock.Set(created.Add(2*time.Minute + 5*time.Second))
 	scan(t, ctx, l)
-	span, ok := history(t, store, id(1))[0].Skip()
+	span, ok := storefixture.History(t, store, storefixture.ID(1))[0].Skip()
 	if !ok || span.Reason != contract.SkipMissedUnavailable {
 		t.Fatalf("first-seen expired tick: %+v", span)
 	}
@@ -181,18 +186,18 @@ func TestSchedulerReleaseWithinWindowAndCapacityAfterRelease(t *testing.T) {
 
 func testReleasedCapacity(t *testing.T, full bool) {
 	t.Helper()
-	store := database(t)
-	created := instant("2026-01-01T00:00:00Z")
-	create(t, store, 1, created)
-	prior := claimPrior(t, store, 1, 90, created, created.Add(time.Minute))
-	clock := newClock(created.Add(90 * time.Second))
+	store := storefixture.Database(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	storefixture.Create(t, store, 1, created)
+	prior := storefixture.ClaimPrior(t, store, 1, 90, created, created.Add(time.Minute))
+	clock := testclock.New(created.Add(90 * time.Second))
 	gate := make(chan struct{})
 	started := make(chan DispatchRequest, 4)
 	ownerCtx := t.Context()
 	tasks := blockedTasks(t.Context(), started)
 	if full {
 		for number := 2; number <= 5; number++ {
-			create(t, store, number, created)
+			storefixture.Create(t, store, number, created)
 		}
 	}
 	tasks.observe = func(string) (TaskState, error) {
@@ -204,9 +209,9 @@ func testReleasedCapacity(t *testing.T, full bool) {
 		}
 	}
 	l, ctx := testLoop(t, Config{Store: store, Clock: clock, Tasks: tasks})
-	clock.set(created.Add(2 * time.Minute))
+	clock.Set(created.Add(2 * time.Minute))
 	scan(t, ctx, l)
-	clock.set(clock.Now().Add(time.Second))
+	clock.Set(clock.Now().Add(time.Second))
 	close(gate)
 	finish(t, ctx, l)
 	scan(t, ctx, l)
@@ -215,22 +220,22 @@ func testReleasedCapacity(t *testing.T, full bool) {
 		t.Fatalf("release=%+v %v", stored, err)
 	}
 	if full {
-		span, ok := history(t, store, id(1))[0].Skip()
+		span, ok := storefixture.History(t, store, storefixture.ID(1))[0].Skip()
 		if !ok || span.Reason != contract.SkipMissedCapacity {
 			t.Fatalf("released capacity tick: %+v", span)
 		}
 	} else {
-		receive(t, started)
+		testgate.Receive(t, started)
 	}
 }
 
 func TestSchedulerTaskErrorReportsAndOtherSchedulesContinue(t *testing.T) {
-	store := database(t)
-	created := instant("2026-01-01T00:00:00Z")
+	store := storefixture.Database(t)
+	created := testclock.Instant("2026-01-01T00:00:00Z")
 	for number := 1; number <= 2; number++ {
-		create(t, store, number, created)
+		storefixture.Create(t, store, number, created)
 	}
-	clock := newClock(created.Add(30 * time.Second))
+	clock := testclock.New(created.Add(30 * time.Second))
 	started := make(chan DispatchRequest, 4)
 	tasks := blockedTasks(t.Context(), started)
 	tasks.dispatch = func(request DispatchRequest) (TaskState, error) {
@@ -239,10 +244,10 @@ func TestSchedulerTaskErrorReportsAndOtherSchedulesContinue(t *testing.T) {
 	}
 	var events []Event
 	l, ctx := testLoop(t, Config{Store: store, Clock: clock, Tasks: tasks, Report: func(event Event) { events = append(events, event) }})
-	clock.set(created.Add(time.Minute))
+	clock.Set(created.Add(time.Minute))
 	scan(t, ctx, l)
 	for range 2 {
-		receive(t, started)
+		testgate.Receive(t, started)
 		finish(t, ctx, l)
 	}
 	if len(events) < 4 || l.admissions != 0 {
@@ -253,9 +258,9 @@ func TestSchedulerTaskErrorReportsAndOtherSchedulesContinue(t *testing.T) {
 			t.Fatal("raw diagnostics escaped")
 		}
 	}
-	clock.set(created.Add(2 * time.Minute))
+	clock.Set(created.Add(2 * time.Minute))
 	scan(t, ctx, l)
 	for range 2 {
-		receive(t, started)
+		testgate.Receive(t, started)
 	}
 }

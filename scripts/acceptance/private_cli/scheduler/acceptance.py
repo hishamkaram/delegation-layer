@@ -16,8 +16,8 @@ from scripts.acceptance.directories.operations import release_owned_directories
 from scripts.acceptance.private_cli.errors import AcceptanceBlocked
 from scripts.acceptance.private_cli.finalization import finalize_fixture
 from scripts.acceptance.private_cli.fingerprints import REPOSITORY
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
-from scripts.acceptance.private_cli.fixture_setup import prepare_fixture
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.setup import prepare_fixture
 from scripts.acceptance.private_cli.receipt import AcceptanceReceipt
 from scripts.acceptance.private_cli.scheduler.cases import CASE_SECONDS
 from scripts.acceptance.private_cli.scheduler.cases import SUCCESSIVE_SECONDS

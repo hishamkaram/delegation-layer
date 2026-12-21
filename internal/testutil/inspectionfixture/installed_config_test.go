@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 )
 
 func TestInspectionFixtureSelectsExecutableMetadataWithoutContentFingerprint(t *testing.T) {
@@ -31,14 +31,14 @@ func TestInspectionFixtureSelectsExecutableMetadataWithoutContentFingerprint(t *
 		HelperConfig       string   `json:"helper_config"`
 		HelperConfigSHA256 string   `json:"helper_config_sha256"`
 		Environment        []string `json:"environment"`
-	}{SchemaVersion, helperPath, helperConfig, task.ComputeSHA256(helperData), []string{}}
+	}{SchemaVersion, helperPath, helperConfig, taskdigest.ComputeSHA256(helperData), []string{}}
 	path := filepath.Join(dir, ConfigName)
 	raw := writeFixtureJSON(t, path, cfg)
 	loaded, err := loadConfig(path)
 	if err != nil {
 		t.Fatalf("installed metadata helper config was rejected: %v", err)
 	}
-	if loaded.Config.HelperExecutable != helperPath || loaded.SHA256 != task.ComputeSHA256(raw) {
+	if loaded.Config.HelperExecutable != helperPath || loaded.SHA256 != taskdigest.ComputeSHA256(raw) {
 		t.Fatal("helper selection or fixture config digest changed")
 	}
 	request := fixtureRequest(dir)

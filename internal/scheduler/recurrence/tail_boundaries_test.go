@@ -6,7 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	scheduleinstant "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/instant"
+
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/recurrence/internal/testsupport/testtime"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/recurrence/internal/testsupport/zonedata"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/recurrence/lookup"
 )
 
 type fixtureWallClock struct{ utc, wall string }
@@ -15,7 +19,7 @@ func assertFixedOffsetClocks(t *testing.T, location *time.Location, offset int32
 	t.Helper()
 	const layout = "2006-01-02T15:04:05.999999999"
 	for _, clock := range clocks {
-		utc := instant(t, clock.utc)
+		utc := testtime.Parse(t, clock.utc)
 		wall, err := time.Parse(layout, clock.wall)
 		if err != nil {
 			t.Fatal(err)
@@ -37,8 +41,8 @@ func assertFixedOffsetClocks(t *testing.T, location *time.Location, offset int32
 }
 
 func TestNextSecondOffsetStoreTails(t *testing.T) {
-	minimum := contract.InstantFromUnixNanos(math.MinInt64)
-	maximum := contract.InstantFromUnixNanos(math.MaxInt64)
+	minimum := scheduleinstant.InstantFromUnixNanos(math.MinInt64)
+	maximum := scheduleinstant.InstantFromUnixNanos(math.MaxInt64)
 	for _, test := range []struct {
 		name        string
 		offset      int32
@@ -65,19 +69,19 @@ func TestNextSecondOffsetStoreTails(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			location := tzdataFixture(t, "fixture/FixedSeconds", []fixtureZone{{offset: test.offset}}, nil, "")
+			location := zonedata.Fixed(t, test.offset)
 			assertFixedOffsetClocks(t, location, test.offset, test.clocks)
-			last := instant(t, test.last)
+			last := testtime.Parse(t, test.last)
 			for _, query := range []struct{ after, want time.Time }{
-				{minimum, instant(t, test.first)}, {last.Add(-time.Nanosecond), last},
+				{minimum, testtime.Parse(t, test.first)}, {last.Add(-time.Nanosecond), last},
 			} {
-				got, err := nextInZone("* * * * *", location, query.after, maximum, defaultCron)
+				got, err := nextInZone("* * * * *", location, query.after, maximum, lookup.Default)
 				if err != nil || !got.Equal(query.want) || got.Location() != time.UTC {
 					t.Fatalf("after %s: next=%s err=%v; want %s", query.after, got, err, query.want)
 				}
 			}
 			for _, after := range []time.Time{last, last.Add(time.Nanosecond), maximum} {
-				if _, err := nextInZone("* * * * *", location, after, maximum, defaultCron); !errors.Is(err, ErrRangeExhausted) {
+				if _, err := nextInZone("* * * * *", location, after, maximum, lookup.Default); !errors.Is(err, ErrRangeExhausted) {
 					t.Fatalf("remaining tail after %s: %v", after, err)
 				}
 			}
@@ -86,10 +90,10 @@ func TestNextSecondOffsetStoreTails(t *testing.T) {
 }
 
 func TestSyntheticTransitionExactBounds(t *testing.T) {
-	location := gapBackwardFixture(t)
-	probe := instant(t, "2000-01-01T00:29:00Z").In(location)
+	location := zonedata.GapBackward(t)
+	probe := testtime.Parse(t, "2000-01-01T00:29:00Z").In(location)
 	_, end := probe.ZoneBounds()
-	if !end.Equal(instant(t, "2000-01-01T00:30:00Z")) {
+	if !end.Equal(testtime.Parse(t, "2000-01-01T00:30:00Z")) {
 		t.Fatalf("fixture transition is not the authored UTC boundary: %s", end)
 	}
 	for _, delta := range []time.Duration{-time.Nanosecond, 0, time.Nanosecond} {
@@ -109,14 +113,14 @@ func TestSyntheticTransitionExactBounds(t *testing.T) {
 		{"after past end", "2000-01-01T00:30:00.000000001Z", "2000-01-01T00:31:00Z", "2000-01-01T00:31:00Z"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := nextInZone("* * * * *", location, instant(t, test.after), instant(t, test.through), defaultCron)
+			got, err := nextInZone("* * * * *", location, testtime.Parse(t, test.after), testtime.Parse(t, test.through), lookup.Default)
 			if test.want == "" {
 				if !errors.Is(err, ErrRangeExhausted) {
 					t.Fatalf("out-of-bound transition accepted: next=%s err=%v", got, err)
 				}
 				return
 			}
-			if err != nil || !got.Equal(instant(t, test.want)) {
+			if err != nil || !got.Equal(testtime.Parse(t, test.want)) {
 				t.Fatalf("transition lookup: next=%s err=%v; want %s", got, err, test.want)
 			}
 		})
@@ -124,11 +128,11 @@ func TestSyntheticTransitionExactBounds(t *testing.T) {
 }
 
 func TestNextNamedZoneTailAndExhaustion(t *testing.T) {
-	if _, err := Next("0 0 31 2 *", "America/New_York", instant(t, "2026-01-01T00:00:00Z")); !errors.Is(err, ErrRangeExhausted) {
+	if _, err := Next("0 0 31 2 *", "America/New_York", testtime.Parse(t, "2026-01-01T00:00:00Z")); !errors.Is(err, ErrRangeExhausted) {
 		t.Fatalf("bounded calendar exhaustion lost its category: %v", err)
 	}
-	got, err := Next("0 0 * * *", "America/New_York", instant(t, "2040-12-30T06:00:00Z"))
-	if err != nil || !got.Equal(instant(t, "2040-12-31T05:00:00Z")) {
+	got, err := Next("0 0 * * *", "America/New_York", testtime.Parse(t, "2040-12-30T06:00:00Z"))
+	if err != nil || !got.Equal(testtime.Parse(t, "2040-12-31T05:00:00Z")) {
 		t.Fatalf("daily leap tail: next=%s err=%v; want 2040-12-31T05:00:00Z", got, err)
 	}
 }

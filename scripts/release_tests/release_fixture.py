@@ -17,9 +17,9 @@ from typing import TypeVar
 
 from scripts.acceptance.directories.operations import DirectoryOwner
 from scripts.acceptance.directories.operations import OwnedDirectory
-from scripts.acceptance.processes.contracts import BoundedCommandError
+from scripts.acceptance.processes.control.contracts import BoundedCommandError
 from scripts.acceptance.evidence.source import VerificationError
-from scripts.release_verification.published_contract import UNRESOLVED_OWNERSHIP_CODES
+from scripts.release_verification.closure import UNRESOLVED_OWNERSHIP_CODES
 
 
 # Path, parent, then the (device, inode) pins of the directory and of its parent.

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	schedulehookcontract "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/hook"
+
+	schedulerequest "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/request"
 )
 
 // OperationTimeout bounds a schedule command's storage work and uncertain-write readback.
@@ -21,9 +23,9 @@ type CreateInput struct {
 	Cron        string
 	Timezone    string
 	TimezoneSet bool
-	Request     contract.Request
+	Request     schedulerequest.Request
 	Brief       []byte
-	Hook        *contract.FailureHook
+	Hook        *schedulehookcontract.FailureHook
 }
 
 var ErrInvalidInput = errors.New("invalid schedule request")

@@ -5,16 +5,16 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 )
 
 func TestScopeUniquenessAndListing(t *testing.T) {
 	catalog := testCatalog(t)
-	project := task.TeamProject{Kind: "directory", Path: t.TempDir()}
-	other := task.TeamProject{Kind: "directory", Path: t.TempDir()}
+	project := taskteam.TeamProject{Kind: "directory", Path: t.TempDir()}
+	other := taskteam.TeamProject{Kind: "directory", Path: t.TempDir()}
 	user := userRef("review")
-	local := task.TeamReference{Scope: "project", TeamID: "review", Project: &project}
-	foreign := task.TeamReference{Scope: "project", TeamID: "review", Project: &other}
+	local := taskteam.TeamReference{Scope: "project", TeamID: "review", Project: &project}
+	foreign := taskteam.TeamReference{Scope: "project", TeamID: "review", Project: &other}
 	registerTeam(t, catalog, user)
 	registerTeam(t, catalog, local)
 	registerTeam(t, catalog, foreign)
@@ -42,9 +42,9 @@ func TestScopeUniquenessAndListing(t *testing.T) {
 
 func TestDeletedProjectDefaultStaysStale(t *testing.T) {
 	catalog := testCatalog(t)
-	project := task.TeamProject{Kind: "directory", Path: t.TempDir()}
+	project := taskteam.TeamProject{Kind: "directory", Path: t.TempDir()}
 	user := userRef("review")
-	local := task.TeamReference{Scope: "project", TeamID: "review", Project: &project}
+	local := taskteam.TeamReference{Scope: "project", TeamID: "review", Project: &project}
 	registerTeam(t, catalog, user)
 	registerTeam(t, catalog, local)
 	if err := catalog.SetDefault(t.Context(), project, local); err != nil {
@@ -64,7 +64,7 @@ func TestDeletedProjectDefaultStaysStale(t *testing.T) {
 
 func TestProjectDefaultReadsLatestDefinitionAndClearsIdempotently(t *testing.T) {
 	catalog := testCatalog(t)
-	project := task.TeamProject{Kind: "directory", Path: t.TempDir()}
+	project := taskteam.TeamProject{Kind: "directory", Path: t.TempDir()}
 	user := userRef("review")
 	registerTeam(t, catalog, user)
 	if err := catalog.SetDefault(t.Context(), project, user); err != nil {
@@ -91,7 +91,7 @@ func TestProjectDefaultReadsLatestDefinitionAndClearsIdempotently(t *testing.T) 
 
 func TestInvalidProjectRequestsDoNotCreateCatalog(t *testing.T) {
 	catalog := testCatalog(t)
-	invalid := task.TeamProject{Kind: "directory", Path: "relative/path"}
+	invalid := taskteam.TeamProject{Kind: "directory", Path: "relative/path"}
 	if err := catalog.SetDefault(t.Context(), invalid, userRef("review")); !errors.Is(err, ErrProjectContext) {
 		t.Fatalf("set invalid project: %v", err)
 	}

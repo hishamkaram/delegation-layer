@@ -12,13 +12,29 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/admission"
-	"github.com/hishamkaram/delegation-layer/internal/admission/testsupport"
+	admissionprofile "github.com/hishamkaram/delegation-layer/internal/admission/profile"
+	admissionprofilefixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/profilefixture"
+	"github.com/hishamkaram/delegation-layer/internal/admission/testsupport/runtimefixture"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/inspectioncandidate"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/execution"
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	testsupportcore "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport"
+	execoutcome "github.com/hishamkaram/delegation-layer/internal/execution/outcome"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	providercli "github.com/hishamkaram/delegation-layer/internal/provider/cli"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	providerfacts "github.com/hishamkaram/delegation-layer/internal/provider/facts"
+	providerinspection "github.com/hishamkaram/delegation-layer/internal/provider/inspection"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
+	inspectionfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
+	supervisorfixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
 	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
+	"github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
+	"github.com/hishamkaram/delegation-layer/internal/task/startedrecord"
+	tasktaskmeta "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/taskmeta"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 )
 
 func TestPendingRuntimeAdmissionSurvivesExecutableRefreshAndRechecksPayload(t *testing.T) {
@@ -29,43 +45,43 @@ func TestPendingRuntimeAdmissionSurvivesExecutableRefreshAndRechecksPayload(t *t
 
 func testPendingRuntimeUpgrade(t *testing.T, name string) {
 	t.Helper()
-	store := newBareInspectionStore(t)
-	request := newBareInspectionRequest(t, store)
-	directory := testsupportcore.CanonicalTempDir(t)
+	store := inspectionfixture.NewInspectionStore(t)
+	request := inspectionfixture.NewInspectionRequest(t, store)
+	directory := supervisorfixturepaths.CanonicalTempDir(t)
 	versionPath, helpPath := filepath.Join(directory, "version"), filepath.Join(directory, "help")
-	writeAppTestFile(t, versionPath, []byte("provider-v1\n"))
-	writeAppTestFile(t, helpPath, []byte("--run\n"))
+	testfile.Write(t, versionPath, []byte("provider-v1\n"))
+	testfile.Write(t, helpPath, []byte("--run\n"))
 	oldPath := filepath.Join(directory, "provider-old")
 	writeRuntimeUpgradeLauncher(t, oldPath, versionPath, helpPath)
 	admitted := runtimeUpgradeCandidate(t, request, oldPath)
-	profile, err := admission.AdmitCandidate(admitted, request)
-	testsupport.RequireAppTest(t, err)
-	supervisor, _, _ := newUncertainGroupSupervisor(t, store.RootID)
-	meta := tasklifecycle.NewMeta(request, profile, supervisor.Binding(), "", task.RunnerOwnershipManaged, "app-test")
+	profile, err := admitted.AdmissionProfile(request)
+	admissionprofilefixture.RequireAppTest(t, err)
+	supervisor, _, _ := runtimefixture.NewUncertainGroupSupervisor(t, store.RootID)
+	meta := tasktaskmeta.NewMeta(request, profile, supervisor.Binding(), "", metarecord.RunnerOwnershipManaged, "app-test")
 	td, err := store.CreateTask(request.TaskID, &request, []byte("inspection brief"), &meta)
-	testsupport.RequireAppTest(t, err)
-	t.Cleanup(func() { testsupport.RequireAppTest(t, td.Close()) })
+	admissionprofilefixture.RequireAppTest(t, err)
+	t.Cleanup(func() { admissionprofilefixture.RequireAppTest(t, td.Close()) })
 	persistedRequest, persistedMeta, err := td.PreparedRecords()
-	testsupport.RequireAppTest(t, err)
+	admissionprofilefixture.RequireAppTest(t, err)
 	metadataBefore, err := os.ReadFile(filepath.Join(td.Dir, "meta.json"))
-	testsupport.RequireAppTest(t, err)
+	admissionprofilefixture.RequireAppTest(t, err)
 	currentPath := oldPath
 	if name == "relinked executable" {
 		currentPath = filepath.Join(directory, "provider-new")
 		writeRuntimeUpgradeLauncher(t, currentPath, versionPath, helpPath)
-		testsupport.RequireAppTest(t, os.Remove(oldPath))
+		admissionprofilefixture.RequireAppTest(t, os.Remove(oldPath))
 	}
-	writeAppTestFile(t, versionPath, []byte("must-not-be-observed\n"))
+	testfile.Write(t, versionPath, []byte("must-not-be-observed\n"))
 	incompatible := name == "unchanged launcher incompatible payload"
 	if incompatible {
-		writeAppTestFile(t, helpPath, []byte("--different\n"))
+		testfile.Write(t, helpPath, []byte("--different\n"))
 	}
 	current := runtimeUpgradeCandidate(t, request, currentPath)
-	deps := Dependencies{ResourceChecker: fixtureResources, Environment: os.Environ(), PrepareCandidate: func(task.TaskRecord, []string) (commonprovider.ProfileCandidate, error) { return current, nil }}
+	deps := Dependencies{ResourceChecker: resourcecheck.Clear(), Environment: os.Environ(), PrepareCandidate: func(taskspec.TaskRecord, []string) (providercandidate.ProfileCandidate, error) { return current, nil }}
 	rebuilt, err := prepareMatchedProfile(deps, store.Root, *persistedRequest, *persistedMeta)
-	testsupport.RequireAppTest(t, err)
+	admissionprofilefixture.RequireAppTest(t, err)
 	permit, err := td.PrepareStart(0)
-	testsupport.RequireAppTest(t, err)
+	admissionprofilefixture.RequireAppTest(t, err)
 	starts := 0
 	result := execution.Run(td, permit, rebuilt.Plan, execution.Options{
 		PreflightPlan: func(scope execution.PreflightScope, _ execution.Plan) (execution.Plan, error) {
@@ -73,16 +89,16 @@ func testPendingRuntimeUpgrade(t *testing.T, name string) {
 		},
 		Hooks: execution.Hooks{Start: func(command *exec.Cmd) error { starts++; return command.Start() }},
 	})
-	testsupport.RequireAppTest(t, errors.Join(result.Error, result.CleanupError, result.ReceiptError, result.StopError))
+	admissionprofilefixture.RequireAppTest(t, errors.Join(result.Error, result.CleanupError, result.ReceiptError, result.StopError))
 	assertPendingRuntimeUpgradeOutcome(t, td.Dir, result, incompatible, starts, currentPath)
 	metadataAfter, err := os.ReadFile(filepath.Join(td.Dir, "meta.json"))
-	testsupport.RequireAppTest(t, err)
+	admissionprofilefixture.RequireAppTest(t, err)
 	if !bytes.Equal(metadataBefore, metadataAfter) {
 		t.Fatal("runtime refresh mutated admission metadata")
 	}
 }
 
-func assertPendingRuntimeUpgradeOutcome(t *testing.T, directory string, result execution.Result, incompatible bool, starts int, executable string) {
+func assertPendingRuntimeUpgradeOutcome(t *testing.T, directory string, result execoutcome.Result, incompatible bool, starts int, executable string) {
 	t.Helper()
 	verdict, expectedStarts := task.VerdictCommitted, 1
 	if incompatible {
@@ -93,9 +109,9 @@ func assertPendingRuntimeUpgradeOutcome(t *testing.T, directory string, result e
 	}
 	if !incompatible {
 		data, err := os.ReadFile(filepath.Join(directory, "provider.started.json"))
-		testsupport.RequireAppTest(t, err)
-		var started task.ProviderStartedRecord
-		testsupport.RequireAppTest(t, task.DecodeStrict(data, &started))
+		admissionprofilefixture.RequireAppTest(t, err)
+		var started startedrecord.ProviderStartedRecord
+		admissionprofilefixture.RequireAppTest(t, controlrecord.DecodeStrict(data, &started))
 		if started.ProviderExecutable != executable || started.ProviderVersion != "" || started.ProviderSHA256 != "" {
 			t.Fatalf("launch did not record refreshed runtime: %+v", started)
 		}
@@ -106,32 +122,32 @@ func writeRuntimeUpgradeLauncher(t *testing.T, executable, version, help string)
 	t.Helper()
 	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
 	source := fmt.Sprintf("#!/bin/sh\ncase ${1-} in\n--version) exec /bin/cat %s ;;\n--help) exec /bin/cat %s ;;\n*) exec /bin/cat ;;\nesac\n", quote(version), quote(help))
-	testsupport.RequireAppTest(t, os.WriteFile(executable, []byte(source), 0o700))
+	admissionprofilefixture.RequireAppTest(t, os.WriteFile(executable, []byte(source), 0o700))
 }
 
-func runtimeUpgradeCandidate(t *testing.T, request task.TaskRecord, executable string) commonprovider.ProfileCandidate {
+func runtimeUpgradeCandidate(t *testing.T, request taskspec.TaskRecord, executable string) providercandidate.ProfileCandidate {
 	t.Helper()
-	cli, err := commonprovider.LocateCLIPath(executable)
-	testsupport.RequireAppTest(t, err)
-	definition, err := commonprovider.NewRuntimeInspectionDefinition(cli, request.CanonicalCwd, []string{"LANG=C"}, commonprovider.RuntimeCapability{RequiredFlags: []string{"--run"}})
-	testsupport.RequireAppTest(t, err)
-	capability, err := commonprovider.RuntimeCapabilityDigest(definition)
-	testsupport.RequireAppTest(t, err)
-	build := func(version, pending string) commonprovider.PreparedProfile {
-		profile := appInspectionPreparedProfile(request, request.CanonicalCwd, nil)
+	cli, err := providercli.LocateCLIPath(executable)
+	admissionprofilefixture.RequireAppTest(t, err)
+	definition, err := providerinspection.NewRuntimeInspectionDefinition(cli, request.CanonicalCwd, []string{"LANG=C"}, providercontract.RuntimeCapability{RequiredFlags: []string{"--run"}})
+	admissionprofilefixture.RequireAppTest(t, err)
+	capability, err := providerinspection.RuntimeCapabilityDigest(definition)
+	admissionprofilefixture.RequireAppTest(t, err)
+	build := func(version, pending string) providerprofile.PreparedProfile {
+		profile := inspectioncandidate.Profile(request, request.CanonicalCwd, nil)
 		profile.Plan.Executable = cli.Path
 		profile.Plan.Arguments = []string{"--run"}
 		profile.Plan.Environment = []string{"LANG=C"}
 		profile.ObservedVersion, profile.RuntimePreflightSHA256 = version, pending
 		return profile
 	}
-	return commonprovider.ProfileCandidate{
+	return providercandidate.ProfileCandidate{
 		Directory: request.CanonicalCwd, Inspection: &definition,
-		Admit: func() (commonprovider.PreparedProfile, error) { return build("", capability), nil },
-		Finalize: func(data json.RawMessage, _ time.Time) (commonprovider.PreparedProfile, error) {
-			facts, decodeErr := commonprovider.DecodeInspectionFacts(data)
+		Admit: func() (providerprofile.PreparedProfile, error) { return build("", capability), nil },
+		Finalize: func(data json.RawMessage, _ time.Time) (providerprofile.PreparedProfile, error) {
+			facts, decodeErr := providerfacts.DecodeInspectionFacts(data)
 			if decodeErr != nil || facts.Runtime == nil {
-				return commonprovider.PreparedProfile{}, task.ErrEvidenceFault
+				return providerprofile.PreparedProfile{}, task.ErrEvidenceFault
 			}
 			return build(facts.Runtime.Version, ""), nil
 		},
@@ -139,26 +155,26 @@ func runtimeUpgradeCandidate(t *testing.T, request task.TaskRecord, executable s
 }
 
 func TestPendingRuntimeAdmissionReconstructsFromTaskMetadataWithoutInspection(t *testing.T) {
-	store := newBareInspectionStore(t)
-	request := newBareInspectionRequest(t, store)
+	store := inspectionfixture.NewInspectionStore(t)
+	request := inspectionfixture.NewInspectionRequest(t, store)
 	candidate := pendingRuntimeCandidate(t, request)
-	profile, err := admission.ProfileForAdmission(candidate, request, true)
-	testsupport.RequireAppTest(t, err)
-	supervisor, _, _ := newUncertainGroupSupervisor(t, store.RootID)
-	meta := tasklifecycle.NewMeta(request, profile, supervisor.Binding(), "", task.RunnerOwnershipManaged, "app-test")
+	profile, err := admissionprofile.ProfileForAdmission(candidate, request, true)
+	admissionprofilefixture.RequireAppTest(t, err)
+	supervisor, _, _ := runtimefixture.NewUncertainGroupSupervisor(t, store.RootID)
+	meta := tasktaskmeta.NewMeta(request, profile, supervisor.Binding(), "", metarecord.RunnerOwnershipManaged, "app-test")
 	td, err := store.CreateTask(request.TaskID, &request, []byte("inspection brief"), &meta)
-	testsupport.RequireAppTest(t, err)
-	t.Cleanup(func() { testsupport.RequireAppTest(t, td.Close()) })
+	admissionprofilefixture.RequireAppTest(t, err)
+	t.Cleanup(func() { admissionprofilefixture.RequireAppTest(t, td.Close()) })
 	persistedRequest, persistedMeta, err := td.PreparedRecords()
-	testsupport.RequireAppTest(t, err)
+	admissionprofilefixture.RequireAppTest(t, err)
 	if persistedMeta.RuntimePreflightSHA256 == "" || persistedMeta.ProviderVersion != "" {
 		t.Fatalf("admission fabricated runtime verification: %+v", persistedMeta)
 	}
-	deps := Dependencies{ResourceChecker: fixtureResources, Environment: os.Environ(), PrepareCandidate: func(task.TaskRecord, []string) (commonprovider.ProfileCandidate, error) {
+	deps := Dependencies{ResourceChecker: resourcecheck.Clear(), Environment: os.Environ(), PrepareCandidate: func(taskspec.TaskRecord, []string) (providercandidate.ProfileCandidate, error) {
 		return candidate, nil
 	}}
 	rebuilt, err := prepareMatchedProfile(deps, store.Root, *persistedRequest, *persistedMeta)
-	testsupport.RequireAppTest(t, err)
+	admissionprofilefixture.RequireAppTest(t, err)
 	if rebuilt.RuntimePreflightSHA256 != persistedMeta.RuntimePreflightSHA256 || rebuilt.ObservedVersion != "" ||
 		rebuilt.Plan.RuntimePreflightSHA256 != persistedMeta.RuntimePreflightSHA256 {
 		t.Fatalf("reconstruction lost pending authority: %+v", rebuilt)
@@ -169,51 +185,51 @@ func TestPendingRuntimeAdmissionReconstructsFromTaskMetadataWithoutInspection(t 
 }
 
 func TestPendingRuntimeCandidateRejectsChangedContractBeforeProbe(t *testing.T) {
-	store := newBareInspectionStore(t)
-	request := newBareInspectionRequest(t, store)
+	store := inspectionfixture.NewInspectionStore(t)
+	request := inspectionfixture.NewInspectionRequest(t, store)
 	candidate := pendingRuntimeCandidate(t, request)
-	profile, err := admission.AdmitCandidate(candidate, request)
-	testsupport.RequireAppTest(t, err)
-	meta := task.MetaRecord{RuntimePreflightSHA256: profile.RuntimePreflightSHA256, Environment: profile.Plan.Environment, EnvironmentRecorded: true}
-	testsupport.RequireAppTest(t, admission.ValidatePendingRuntimeCandidate(candidate, meta))
+	profile, err := candidate.AdmissionProfile(request)
+	admissionprofilefixture.RequireAppTest(t, err)
+	meta := metarecord.MetaRecord{RuntimePreflightSHA256: profile.RuntimePreflightSHA256, Environment: profile.Plan.Environment, EnvironmentRecorded: true}
+	admissionprofilefixture.RequireAppTest(t, admissionprofile.ValidatePendingRuntimeCandidate(candidate, meta))
 	for _, test := range []struct {
 		name   string
-		mutate func(*commonprovider.InspectionDefinition)
+		mutate func(*providerinspection.InspectionDefinition)
 	}{
-		{"capability", func(definition *commonprovider.InspectionDefinition) {
+		{"capability", func(definition *providerinspection.InspectionDefinition) {
 			definition.Runtime.RequiredFlags = []string{"--changed"}
 		}},
-		{"environment", func(definition *commonprovider.InspectionDefinition) {
+		{"environment", func(definition *providerinspection.InspectionDefinition) {
 			definition.Environment = []string{"LANG=en_US.UTF-8"}
 		}},
-		{"native projection", func(definition *commonprovider.InspectionDefinition) {
+		{"native projection", func(definition *providerinspection.InspectionDefinition) {
 			definition.Project = func([]byte) (json.RawMessage, error) { return json.RawMessage(`{}`), nil }
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			changed := pendingRuntimeCandidate(t, request)
 			test.mutate(changed.Inspection)
-			if err := admission.ValidatePendingRuntimeCandidate(changed, meta); !errors.Is(err, task.ErrIdentityMismatch) {
+			if err := admissionprofile.ValidatePendingRuntimeCandidate(changed, meta); !errors.Is(err, taskfault.ErrIdentityMismatch) {
 				t.Fatalf("changed contract passed before probe: %v", err)
 			}
 		})
 	}
 }
 
-func pendingRuntimeCandidate(t *testing.T, request task.TaskRecord) commonprovider.ProfileCandidate {
+func pendingRuntimeCandidate(t *testing.T, request taskspec.TaskRecord) providercandidate.ProfileCandidate {
 	t.Helper()
-	candidate := runtimeAdmissionCandidate(t, request, "provider", "--run")
-	capability, err := commonprovider.RuntimeCapabilityDigest(*candidate.Inspection)
-	testsupport.RequireAppTest(t, err)
-	profile := appInspectionPreparedProfile(request, request.CanonicalCwd, nil)
+	candidate := inspectioncandidate.Runtime(t, request, "provider", "--run")
+	capability, err := providerinspection.RuntimeCapabilityDigest(*candidate.Inspection)
+	admissionprofilefixture.RequireAppTest(t, err)
+	profile := inspectioncandidate.Profile(request, request.CanonicalCwd, nil)
 	profile.Plan.Executable = candidate.Inspection.Executable
 	profile.Plan.ExecutableSHA256 = candidate.Inspection.ExecutableSHA256
 	profile.Plan.Environment = append([]string(nil), candidate.Inspection.Environment...)
 	profile.ObservedVersion = ""
 	profile.RuntimePreflightSHA256 = capability
-	candidate.Admit = func() (commonprovider.PreparedProfile, error) { return profile, nil }
-	candidate.Finalize = func(json.RawMessage, time.Time) (commonprovider.PreparedProfile, error) {
-		return commonprovider.PreparedProfile{}, errors.New("unexpected inspection finalization")
+	candidate.Admit = func() (providerprofile.PreparedProfile, error) { return profile, nil }
+	candidate.Finalize = func(json.RawMessage, time.Time) (providerprofile.PreparedProfile, error) {
+		return providerprofile.PreparedProfile{}, errors.New("unexpected inspection finalization")
 	}
 	return candidate
 }

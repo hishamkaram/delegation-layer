@@ -7,7 +7,7 @@ import uuid
 from scripts.acceptance.private_cli.admission import observe_created_admission
 from scripts.acceptance.private_cli.commands import run_json
 from scripts.acceptance.private_cli.configuration import COLLECT_TIMEOUT_SECONDS, COLLECT_WATCH, TASK_BUDGET
-from scripts.acceptance.private_cli.disposal_observer import public_status_observer
+from scripts.acceptance.private_cli.leases.observer import public_status_observer
 from scripts.acceptance.private_cli.supervisor import shutdown_terminal_private_supervisor
 
 

@@ -16,15 +16,16 @@ if repository_root not in sys.path:
     sys.path.insert(0, repository_root)
 
 from scripts.release_tests.candidate_install import fixtures as support
-from scripts.release_verification.assets import platform_identity
-from scripts.release_verification.candidate_install_contract import CHANNEL_NPM
-from scripts.release_verification.candidate_install_contract import CHANNEL_SHELL
+from scripts.release_tests.candidate_install import distribution
+from scripts.release_verification.host import platform_identity
+from scripts.release_verification.candidate_install.channels import CHANNEL_NPM
+from scripts.release_verification.candidate_install.channels import CHANNEL_SHELL
 from scripts.acceptance.evidence.source import VerificationError
 
 
 SHELL = (CHANNEL_SHELL,)
 NPM = (CHANNEL_NPM,)
-ROOT_INSTALLER = support.REPO_ROOT / "install.sh"
+ROOT_INSTALLER = distribution.REPO_ROOT / "install.sh"
 
 
 class ObservationCase(support.CandidateCase):
@@ -74,8 +75,8 @@ class ShellInstallerObservationTests(ObservationCase):
         facts = self.verify(request, channels=SHELL)
         (shell,) = facts.installs
         executed = installer.read_bytes()
-        self.assertEqual(shell.installer_sha256, support.sha256(executed))
-        self.assertNotEqual(shell.installer_sha256, support.sha256(ROOT_INSTALLER.read_bytes()))
+        self.assertEqual(shell.installer_sha256, distribution.sha256(executed))
+        self.assertNotEqual(shell.installer_sha256, distribution.sha256(ROOT_INSTALLER.read_bytes()))
         self.assertEqual({role for role, _ in facts.candidate_files}, {"archive", "checksums"})
         self.finish_workspace()
 
@@ -106,7 +107,7 @@ class NpmInstallerObservationTests(support.PackedCandidateCase):
         request = self.request()
         facts = self.verify(request, channels=NPM)
         (npm,) = facts.installs
-        package = support.sha256(self.package.read_bytes())
+        package = distribution.sha256(self.package.read_bytes())
         self.assertEqual(npm.installer_sha256, package)
         self.assertEqual(dict(facts.candidate_files)["package"], package)
         self.finish_workspace()
@@ -114,8 +115,8 @@ class NpmInstallerObservationTests(support.PackedCandidateCase):
     def test_each_channel_records_the_installer_it_executed(self):
         facts = self.verify(self.request(), channels=(CHANNEL_SHELL, CHANNEL_NPM))
         self.assertEqual({item.channel: item.installer_sha256 for item in facts.installs}, {
-            CHANNEL_SHELL: support.sha256(ROOT_INSTALLER.read_bytes()),
-            CHANNEL_NPM: support.sha256(self.package.read_bytes()),
+            CHANNEL_SHELL: distribution.sha256(ROOT_INSTALLER.read_bytes()),
+            CHANNEL_NPM: distribution.sha256(self.package.read_bytes()),
         })
         self.finish_workspace()
 

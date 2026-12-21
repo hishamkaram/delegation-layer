@@ -16,7 +16,7 @@ from scripts.acceptance.inspections.authority import _inspection_managed_authori
 from scripts.acceptance.inspections.authority import _validate_unsubmitted_inspection_records
 from scripts.acceptance.inspections.binding import _validate_inspection_binding
 from scripts.acceptance.lifetime.evidence import _validate_managed_ordinary_lifetime
-from scripts.acceptance.workspaces.admission_evidence import _inspection_request_identity
+from scripts.acceptance.workspaces.admission.evidence import _inspection_request_identity
 from scripts.acceptance.workspaces.closure import _scan_managed_workspace_lifetime_closure
 from pathlib import Path
 from typing import Callable, Iterable

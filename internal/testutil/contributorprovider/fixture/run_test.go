@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/contributorprovider/protocol"
 )
 
@@ -78,7 +78,7 @@ func TestRunHelpAdvertisesAdapterFlags(t *testing.T) {
 
 func marshalBrief(t *testing.T, brief protocol.Brief) []byte {
 	t.Helper()
-	data, err := task.MarshalCanonical(brief)
+	data, err := controlrecord.MarshalCanonical(brief)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func runFixtureOnce(t *testing.T, fixture runFixture, brief protocol.Brief, resu
 func decodeEnvelope(t *testing.T, data []byte) protocol.Envelope {
 	t.Helper()
 	var envelope protocol.Envelope
-	if err := task.DecodeStrict(data, &envelope); err != nil {
+	if err := controlrecord.DecodeStrict(data, &envelope); err != nil {
 		t.Fatal(err)
 	}
 	return envelope
@@ -118,7 +118,7 @@ func readReceipt(t *testing.T, path string) executionReceipt {
 func decodeReceipt(t *testing.T, data []byte) executionReceipt {
 	t.Helper()
 	var receipt executionReceipt
-	if err := task.DecodeStrict(data, &receipt); err != nil {
+	if err := controlrecord.DecodeStrict(data, &receipt); err != nil {
 		t.Fatal(err)
 	}
 	return receipt
@@ -206,7 +206,7 @@ func assertFreshSession(t *testing.T, fixture runFixture, brief protocol.Brief) 
 	t.Helper()
 	session := readFixtureFile(t, filepath.Join(fixture.runtimeDir, "sessions", fixture.sessionID+".json"))
 	var recorded sessionRecord
-	if err := task.DecodeStrict(session, &recorded); err != nil {
+	if err := controlrecord.DecodeStrict(session, &recorded); err != nil {
 		t.Fatal(err)
 	}
 	wantRemembered := brief.Nonce

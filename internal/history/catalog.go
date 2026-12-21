@@ -11,6 +11,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
 )
 
 // Catalog has no background goroutines. The session owns scheduling, cancelling
@@ -28,8 +29,8 @@ type Catalog struct {
 	dbCloseErr error
 	reader     *taskdir.ReadOnlyStore
 	viewer     *taskdir.ReadOnlyStore
-	useLease   *taskdir.LockFile
-	writer     *taskdir.LockFile
+	useLease   *filelease.LockFile
+	writer     *filelease.LockFile
 	pin        taskdir.RootPin
 	registry   predicate.Registry
 	path       string

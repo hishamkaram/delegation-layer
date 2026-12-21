@@ -7,11 +7,27 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/app/runnerargs"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/fixtureturn"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/priorfixture"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/recoveryfixture"
+	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
+	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
+
 	"github.com/hishamkaram/delegation-layer/internal/execution"
+	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskrecheck "github.com/hishamkaram/delegation-layer/internal/task/recheck"
+	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
@@ -24,8 +40,8 @@ var errProtocolFactoryFault = errors.New("protocol factory fault")
 // appMachineProtocol is a machine Protocol. It records the provider identity
 // through the supplied callback when the answer arrives.
 type appMachineProtocol struct {
-	identity  task.SessionIdentity
-	record    func(task.SessionIdentity) error
+	identity  tasksession.SessionIdentity
+	record    func(tasksession.SessionIdentity) error
 	recordErr error
 	brief     []byte
 	done      bool
@@ -36,10 +52,10 @@ func (p *appMachineProtocol) Start(brief []byte) ([][]byte, error) {
 	return [][]byte{[]byte("start")}, nil
 }
 
-func (p *appMachineProtocol) Receive([]byte) (execution.InteractionUpdate, error) {
+func (p *appMachineProtocol) Receive([]byte) (exectransport.InteractionUpdate, error) {
 	p.recordErr = p.record(p.identity)
 	p.done = true
-	return execution.InteractionUpdate{Done: true}, nil
+	return exectransport.InteractionUpdate{Done: true}, nil
 }
 
 func (p *appMachineProtocol) Complete() error {
@@ -51,13 +67,13 @@ func (p *appMachineProtocol) Complete() error {
 
 type protocolFactoryProbe struct {
 	calls    int
-	expected task.SessionExpectation
+	expected tasksession.SessionExpectation
 	protocol *appMachineProtocol
 }
 
 // factory returns the production-shaped Protocol factory under test.
-func (p *protocolFactoryProbe) factory(identity task.SessionIdentity) func(task.SessionExpectation, func(task.SessionIdentity) error) (execution.Protocol, error) {
-	return func(expected task.SessionExpectation, record func(task.SessionIdentity) error) (execution.Protocol, error) {
+func (p *protocolFactoryProbe) factory(identity tasksession.SessionIdentity) func(tasksession.SessionExpectation, func(tasksession.SessionIdentity) error) (exectransport.Protocol, error) {
+	return func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.Protocol, error) {
 		p.calls++
 		p.expected = expected
 		p.protocol = &appMachineProtocol{identity: identity, record: record}
@@ -69,9 +85,9 @@ func (p *protocolFactoryProbe) factory(identity task.SessionIdentity) func(task.
 // admitted plan; it cannot replace the admitted factory.
 func protocolFactoryDependencies(profile PreparedProfile, launches *launchCounter) Dependencies {
 	return Dependencies{
-		ResourceChecker: fixtureResources,
+		ResourceChecker: resourcecheck.Clear(),
 		Environment:     os.Environ(),
-		PrepareProfile:  func(task.TaskRecord) (PreparedProfile, error) { return profile, nil },
+		PrepareProfile:  func(taskspec.TaskRecord) (PreparedProfile, error) { return profile, nil },
 		ExecutionHooks:  launches.hooks(),
 	}
 }
@@ -85,14 +101,14 @@ func (c *launchCounter) hooks() execution.Hooks {
 	}}
 }
 
-func protocolFactoryTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *task.TaskRecord, PreparedProfile) {
+func protocolFactoryTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *taskspec.TaskRecord, PreparedProfile) {
 	t.Helper()
-	store, td, req := newAppTestTaskWithPrior(t, false, testPriorSession())
+	store, td, req := priorfixture.New(t, false, testPriorSession())
 	if err := td.ClaimSession(req.Provider, req.PriorSession.ConversationID); err != nil {
 		t.Fatal(err)
 	}
 	rewriteAppProviderExecutable(t, td, "/bin/sh")
-	return store, td, req, appTestExecutionProfile(req, "/bin/sh", []string{"-c", protocolFactoryScript})
+	return store, td, req, fixtureturn.ExecutionProfile(req, "/bin/sh", []string{"-c", protocolFactoryScript})
 }
 
 func assertNoStartEvidence(t *testing.T, td *taskdir.TaskDir) {
@@ -111,12 +127,12 @@ func assertNoStartEvidence(t *testing.T, td *taskdir.TaskDir) {
 
 func TestRunProviderComposesMachineProtocolFactoryOnTheSharedRunner(t *testing.T) {
 	store, td, req, profile := protocolFactoryTask(t)
-	defer closeAppTestTask(t, store, td)
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
 	probe := &protocolFactoryProbe{}
-	identity := task.SessionIdentity{Provider: req.Provider, ConversationID: req.PriorSession.ConversationID}
+	identity := tasksession.SessionIdentity{Provider: req.Provider, ConversationID: req.PriorSession.ConversationID}
 	profile.Protocol = probe.factory(identity)
 	launches := &launchCounter{}
-	result := runProvider(newResponse("dispatch"), store, td, req, profile, nil, nil, protocolFactoryDependencies(profile, launches))
+	result := runProvider(controlresponse.New("dispatch"), store, td, req, profile, nil, nil, protocolFactoryDependencies(profile, launches))
 	if result.code != 0 || result.err != nil {
 		t.Fatalf("machine protocol run failed: %+v", result)
 	}
@@ -126,7 +142,7 @@ func TestRunProviderComposesMachineProtocolFactoryOnTheSharedRunner(t *testing.T
 	if launches.starts != 1 || probe.calls != 1 {
 		t.Fatalf("launches=%d factory calls=%d, want one each", launches.starts, probe.calls)
 	}
-	wantExpected := task.SessionExpectation{Required: true, ID: req.PriorSession.ConversationID}
+	wantExpected := tasksession.SessionExpectation{Required: true, ID: req.PriorSession.ConversationID}
 	if probe.expected != wantExpected {
 		t.Fatalf("expected session=%+v, want %+v", probe.expected, wantExpected)
 	}
@@ -150,32 +166,32 @@ func TestRunProviderRefusesUnusableProtocolFactoriesBeforeStart(t *testing.T) {
 		want    error
 	}{
 		{name: "protocol nil", profile: func(p *PreparedProfile) {
-			p.Protocol = func(task.SessionExpectation, func(task.SessionIdentity) error) (execution.Protocol, error) {
+			p.Protocol = func(tasksession.SessionExpectation, func(tasksession.SessionIdentity) error) (exectransport.Protocol, error) {
 				return nil, nil
 			}
-		}, want: task.ErrInteractionUnavailable},
+		}, want: taskinteraction.ErrInteractionUnavailable},
 		{name: "protocol typed nil", profile: func(p *PreparedProfile) {
-			p.Protocol = func(task.SessionExpectation, func(task.SessionIdentity) error) (execution.Protocol, error) {
+			p.Protocol = func(tasksession.SessionExpectation, func(tasksession.SessionIdentity) error) (exectransport.Protocol, error) {
 				return typedNil, nil
 			}
-		}, want: task.ErrInteractionUnavailable},
+		}, want: taskinteraction.ErrInteractionUnavailable},
 		{name: "protocol error", profile: func(p *PreparedProfile) {
-			p.Protocol = func(task.SessionExpectation, func(task.SessionIdentity) error) (execution.Protocol, error) {
+			p.Protocol = func(tasksession.SessionExpectation, func(tasksession.SessionIdentity) error) (exectransport.Protocol, error) {
 				return nil, errProtocolFactoryFault
 			}
 		}, want: errProtocolFactoryFault},
 		{name: "interaction nil", profile: func(p *PreparedProfile) {
-			p.Interaction = func(task.SessionExpectation, func(task.SessionIdentity) error) (execution.InteractionProtocol, error) {
+			p.Interaction = func(tasksession.SessionExpectation, func(tasksession.SessionIdentity) error) (exectransport.InteractionProtocol, error) {
 				return nil, nil
 			}
-		}, want: task.ErrInteractionUnavailable},
+		}, want: taskinteraction.ErrInteractionUnavailable},
 		{name: "interaction typed nil", profile: func(p *PreparedProfile) {
-			p.Interaction = func(task.SessionExpectation, func(task.SessionIdentity) error) (execution.InteractionProtocol, error) {
+			p.Interaction = func(tasksession.SessionExpectation, func(tasksession.SessionIdentity) error) (exectransport.InteractionProtocol, error) {
 				return typedNilInteraction, nil
 			}
-		}, want: task.ErrInteractionUnavailable},
+		}, want: taskinteraction.ErrInteractionUnavailable},
 		{name: "interaction error", profile: func(p *PreparedProfile) {
-			p.Interaction = func(task.SessionExpectation, func(task.SessionIdentity) error) (execution.InteractionProtocol, error) {
+			p.Interaction = func(tasksession.SessionExpectation, func(tasksession.SessionIdentity) error) (exectransport.InteractionProtocol, error) {
 				return nil, errProtocolFactoryFault
 			}
 		}, want: errProtocolFactoryFault},
@@ -183,10 +199,10 @@ func TestRunProviderRefusesUnusableProtocolFactoriesBeforeStart(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			store, td, req, profile := protocolFactoryTask(t)
-			defer closeAppTestTask(t, store, td)
+			defer lifecyclefixture.CloseAppTestTask(t, store, td)
 			testCase.profile(&profile)
 			launches := &launchCounter{}
-			result := runProvider(newResponse("dispatch"), store, td, req, profile, nil, nil, protocolFactoryDependencies(profile, launches))
+			result := runProvider(controlresponse.New("dispatch"), store, td, req, profile, nil, nil, protocolFactoryDependencies(profile, launches))
 			if result.code != 1 || !errors.Is(result.err, testCase.want) {
 				t.Fatalf("unusable factory result=%+v, want %v", result, testCase.want)
 			}
@@ -203,11 +219,13 @@ func TestRunProviderRefusesUnusableProtocolFactoriesBeforeStart(t *testing.T) {
 }
 
 // typedNilInteraction is a nil pointer inside a non-nil InteractionProtocol.
-var typedNilInteraction execution.InteractionProtocol = (*appInteractionFixture)(nil)
+var typedNilInteraction exectransport.InteractionProtocol = (*appInteractionFixture)(nil)
 
 type appInteractionFixture struct{ appMachineProtocol }
 
-func (*appInteractionFixture) Encode(task.InteractionMessage) ([]byte, error) { return nil, nil }
+func (*appInteractionFixture) Encode(taskinteraction.InteractionMessage) ([]byte, error) {
+	return nil, nil
+}
 
 func TestRunRunnerRefusesInvalidProtocolSelectionBeforeAnyFactory(t *testing.T) {
 	fixture := newRunnerRefreshFixture(t)
@@ -217,12 +235,12 @@ func TestRunRunnerRefusesInvalidProtocolSelectionBeforeAnyFactory(t *testing.T) 
 	interactionCalls := 0
 	launches := &launchCounter{}
 	deps := Dependencies{
-		ResourceChecker: fixtureResources,
+		ResourceChecker: resourcecheck.Clear(),
 		Environment:     os.Environ(),
-		PrepareProfile: func(task.TaskRecord) (PreparedProfile, error) {
+		PrepareProfile: func(taskspec.TaskRecord) (PreparedProfile, error) {
 			profile := fixture.profile()
-			profile.Protocol = probe.factory(task.SessionIdentity{})
-			profile.Interaction = func(task.SessionExpectation, func(task.SessionIdentity) error) (execution.InteractionProtocol, error) {
+			profile.Protocol = probe.factory(tasksession.SessionIdentity{})
+			profile.Interaction = func(tasksession.SessionExpectation, func(tasksession.SessionIdentity) error) (exectransport.InteractionProtocol, error) {
 				interactionCalls++
 				return nil, nil
 			}
@@ -231,8 +249,8 @@ func TestRunRunnerRefusesInvalidProtocolSelectionBeforeAnyFactory(t *testing.T) 
 		SupervisorOptions: pueue.Options{Environment: fixture.environment},
 		ExecutionHooks:    launches.hooks(),
 	}
-	result := runRunner(runnerArguments{Root: fixture.store.Root, TaskID: fixture.req.TaskID}, deps)
-	if result.code == 0 || !errors.Is(result.err, commonprovider.ErrUnsupportedOption) {
+	result := runRunner(runnerargs.Values{Root: fixture.store.Root, TaskID: fixture.req.TaskID}, deps)
+	if result.code == 0 || !errors.Is(result.err, providerpermission.ErrUnsupportedOption) {
 		t.Fatalf("invalid selection was admitted: %+v", result)
 	}
 	if probe.calls != 0 || interactionCalls != 0 || launches.starts != 0 {
@@ -247,19 +265,19 @@ func TestRunRunnerRefusesInvalidProtocolSelectionBeforeAnyFactory(t *testing.T) 
 }
 
 func TestSealedRecoveryAndCollectInvokeNoProtocolFactory(t *testing.T) {
-	store, td, req := newAppTestTask(t, true)
-	defer closeAppTestTask(t, store, td)
+	store, td, req := lifecyclefixture.NewAppTestTask(t, true)
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
 	probe := &protocolFactoryProbe{}
-	deps := Dependencies{Environment: os.Environ(), PrepareProfile: func(task.TaskRecord) (PreparedProfile, error) {
-		profile := appTestExecutionProfile(req, "/bin/sh", nil)
-		profile.Protocol = probe.factory(task.SessionIdentity{})
+	deps := Dependencies{Environment: os.Environ(), PrepareProfile: func(taskspec.TaskRecord) (PreparedProfile, error) {
+		profile := fixtureturn.ExecutionProfile(req, "/bin/sh", nil)
+		profile.Protocol = probe.factory(tasksession.SessionIdentity{})
 		return profile, nil
 	}}
-	recovered := runRunner(runnerArguments{Root: store.Root, TaskID: req.TaskID}, deps)
+	recovered := runRunner(runnerargs.Values{Root: store.Root, TaskID: req.TaskID}, deps)
 	if recovered.code != 0 || recovered.err != nil || recovered.response.Publication != task.PublicationCommitted.String() {
 		t.Fatalf("sealed recovery failed: %+v", recovered)
 	}
-	arguments := Arguments{Root: store.Root, TaskID: req.TaskID}
+	arguments := Arguments{Values: commandinput.Values{Root: store.Root, TaskID: req.TaskID}}
 	if collected := collect(arguments, deps.storeDependencies()); collected.code != 0 || collected.err != nil {
 		t.Fatalf("collect failed: %+v", collected)
 	}
@@ -269,24 +287,24 @@ func TestSealedRecoveryAndCollectInvokeNoProtocolFactory(t *testing.T) {
 }
 
 func TestRecheckInvokesNoProtocolFactory(t *testing.T) {
-	target := task.PredicateRef{Adapter: "codex:exec", Mode: "read-only", Version: "app-recovery-v1", SHA256: task.ComputeSHA256([]byte("app-recovery-v1"))}
-	registry, err := predicate.New(&appRecoveryInterpreter{ref: task.FixturePredicateRef()}, &appRecoveryInterpreter{ref: target, answer: "offline answer"})
+	target := predicateref.PredicateRef{Adapter: "codex:exec", Mode: "read-only", Version: "app-recovery-v1", SHA256: taskdigest.ComputeSHA256([]byte("app-recovery-v1"))}
+	registry, err := predicate.New(recoveryfixture.New(predicateref.FixturePredicateRef(), "", nil), recoveryfixture.New(target, "offline answer", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, taskID := appRejectedRecoveryTask(t, registry)
+	root, taskID := recoveryfixture.Rejected(t, registry)
 	probe := &protocolFactoryProbe{}
 	deps := Dependencies{
 		Environment:       os.Environ(),
 		PredicateRegistry: func() predicate.Registry { return registry },
-		PrepareProfile: func(task.TaskRecord) (PreparedProfile, error) {
-			profile := appTestExecutionProfile(&task.TaskRecord{}, "/bin/sh", nil)
-			profile.Protocol = probe.factory(task.SessionIdentity{})
+		PrepareProfile: func(taskspec.TaskRecord) (PreparedProfile, error) {
+			profile := fixtureturn.ExecutionProfile(&taskspec.TaskRecord{}, "/bin/sh", nil)
+			profile.Protocol = probe.factory(tasksession.SessionIdentity{})
 			return profile, nil
 		},
 	}
-	result := recheck(Arguments{Root: root, TaskID: taskID}, deps.storeDependencies())
-	if result.code != 0 || result.err != nil || result.response.Recheck == nil || result.response.Recheck.Status != task.RecheckStatusRecovered {
+	result := recheck(Arguments{Values: commandinput.Values{Root: root, TaskID: taskID}}, deps.storeDependencies())
+	if result.code != 0 || result.err != nil || result.response.Recheck == nil || result.response.Recheck.Status != taskrecheck.RecheckStatusRecovered {
 		t.Fatalf("recheck failed: %+v", result)
 	}
 	if probe.calls != 0 {

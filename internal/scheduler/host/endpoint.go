@@ -9,6 +9,11 @@ import (
 	"path/filepath"
 	"sync"
 
+	hostreply "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/reply"
+
+	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -71,7 +76,7 @@ func (e *endpoint) close() error {
 				if err == nil && os.SameFile(current, e.socketInfo) {
 					err = e.directory.Remove("s")
 				} else if err == nil {
-					err = ErrIdentity
+					err = protocol.ErrIdentity
 				}
 				e.closeErr = errors.Join(e.closeErr, err)
 			}
@@ -81,7 +86,7 @@ func (e *endpoint) close() error {
 		if err == nil && os.SameFile(current, e.dirInfo) {
 			err = e.parent.Remove(e.name) // Refuses nonempty/replaced contents.
 		} else if err == nil {
-			err = ErrIdentity
+			err = protocol.ErrIdentity
 		}
 		e.closeErr = errors.Join(e.closeErr, err, e.parent.Close())
 	})
@@ -90,7 +95,7 @@ func (e *endpoint) close() error {
 
 // accept owns one bounded handler at a time. Cancel closes the listener and
 // the active connection; completion joins both before the H owner can return.
-func (e *endpoint) accept(ctx context.Context, epoch epochRecord, requests chan<- controlRequest, done chan<- error) {
+func (e *endpoint) accept(ctx context.Context, epoch hostjournal.Epoch, requests chan<- controlRequest, done chan<- error) {
 	var resultErr error
 	for {
 		conn, err := e.listener.AcceptUnix()
@@ -101,7 +106,7 @@ func (e *endpoint) accept(ctx context.Context, epoch epochRecord, requests chan<
 			done <- resultErr
 			return
 		}
-		if err = serveConnection(ctx, conn, epoch, requests); err != nil && ctx.Err() == nil && !errors.Is(err, ErrIdentity) && !lostReplyOnly(err) {
+		if err = serveConnection(ctx, conn, epoch, requests); err != nil && ctx.Err() == nil && !errors.Is(err, protocol.ErrIdentity) && !hostreply.LostOnly(err) {
 			// Invalid clients are refused, not authority to end the host. Retain
 			// one bounded fault for the owner instead of accumulating requests.
 			resultErr = errors.New("scheduler host refused a control connection")

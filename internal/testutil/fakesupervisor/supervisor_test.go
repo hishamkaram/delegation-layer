@@ -15,15 +15,18 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/clientfixture"
 )
 
 type testHarness struct {
-	executable     string
-	config         string
-	expected       string
-	artifact       string
-	status         string
-	cleanupPending *pueue.Pending
+	executable string
+	config     string
+	expected   string
+	artifact   string
+	status     string
+	root       *clientfixture.Root
 }
 
 func newTestHarness(t *testing.T) testHarness {
@@ -59,32 +62,14 @@ func newTestHarness(t *testing.T) testHarness {
 
 func newCompiledHarness(t *testing.T) *testHarness {
 	t.Helper()
-	rawBase, err := os.MkdirTemp("/tmp", "dls-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	base, err := filepath.EvalSymlinks(rawBase)
-	if err != nil {
-		t.Fatal(err)
-	}
-	executable := filepath.Join(base, "pueue")
-	h := &testHarness{
-		executable: executable,
-		config:     filepath.Join(base, ConfigName),
-		expected:   filepath.Join(base, "pueue.yml"),
-		artifact:   filepath.Join(base, "receipts"),
-		status:     filepath.Join(base, "status.json"),
-	}
-	t.Cleanup(func() {
-		if h.cleanupPending != nil && !waitPendingNaturally(h.cleanupPending, 15*time.Second) {
-			t.Logf("preserving compiled supervisor files while Bind remains in flight: %s", base)
-			return
-		}
-		if err := os.RemoveAll(base); err != nil {
-			t.Error(err)
-		}
-	})
-	buildCompiledFake(t, executable)
+	h := &testHarness{root: clientfixture.New(t, "dls-")}
+	base := h.root.Path()
+	h.executable = filepath.Join(base, "pueue")
+	h.config = filepath.Join(base, ConfigName)
+	h.expected = filepath.Join(base, "pueue.yml")
+	h.artifact = filepath.Join(base, "receipts")
+	h.status = filepath.Join(base, "status.json")
+	buildCompiledFake(t, h.executable)
 	if err := os.WriteFile(h.status, []byte(`{"tasks":{},"groups":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -113,16 +98,15 @@ func waitPendingNaturally(pending *pueue.Pending, timeout time.Duration) bool {
 func bindCompiledHarness(t *testing.T, h *testHarness) *pueue.Client {
 	t.Helper()
 	client, err := pueue.Bind(context.Background(), h.executable, h.expected, pueue.Options{ObservationTimeout: pueue.DefaultObservationTimeout})
+	h.root.Own(client)
 	if err == nil {
 		return client
 	}
 	var inFlight *pueue.InFlightError
 	if errors.As(err, &inFlight) && inFlight.Pending != nil {
-		h.cleanupPending = inFlight.Pending
 		if !waitPendingNaturally(inFlight.Pending, 15*time.Second) {
 			t.Fatalf("compiled supervisor binding remained in flight: %v", err)
 		}
-		h.cleanupPending = nil
 	}
 	t.Fatal(err)
 	return nil
@@ -601,12 +585,46 @@ func TestBuildStatusFixtureMatchesPueueParser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jobs, err := pueue.ParseStatus(data, "4.0.4")
-	if err != nil || len(jobs) != 1 || jobs[0].ID != 7 || jobs[0].State != pueue.StateRunning {
+	jobs, err := queuestatus.ParseStatus(data, "4.0.4")
+	if err != nil || len(jobs) != 1 || jobs[0].ID != 7 || jobs[0].State != queueprotocol.StateRunning {
 		t.Fatalf("status fixture did not satisfy parser: jobs=%+v err=%v", jobs, err)
 	}
 	if _, err := BuildStatusFixture([]StatusJob{{ID: -1, Label: "label", State: "running"}}); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("invalid fixture ID accepted: %v", err)
+	}
+}
+
+func TestCompiledHarnessJoinsStatusBeforeRemoval(t *testing.T) {
+	var base string
+	var pending *pueue.Pending
+	t.Run("observation expires", func(t *testing.T) {
+		h := newCompiledHarness(t)
+		base = filepath.Dir(h.config)
+		cfg, err := LoadConfig(h.config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Status.Delay = time.Second
+		if err = WriteConfig(h.config, cfg); err != nil {
+			t.Fatal(err)
+		}
+		client, err := bindCompiledHarness(t, h).WithObservationTimeout(100 * time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = client.Snapshot(t.Context())
+		var flight *pueue.InFlightError
+		if !errors.As(err, &flight) || flight.Pending == nil {
+			t.Fatalf("missing owned status command: %v", err)
+		}
+		pending = flight.Pending
+	})
+	result, done := pending.Result()
+	if !done || !result.Started || result.Err != nil || result.ExitCode != 0 {
+		t.Fatalf("removed fixture before successful status completion: done=%v started=%v exit=%d error=%v", done, result.Started, result.ExitCode, result.Err)
+	}
+	if _, err := os.Stat(base); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("drained fixture still present: %v", err)
 	}
 }
 
@@ -626,7 +644,7 @@ func TestPueueBindUsesSeparateProductionAndFixtureConfig(t *testing.T) {
 	if client.Binding().ConfigPath != h.expected {
 		t.Fatalf("binding used fixture config path: %+v", client.Binding())
 	}
-	identity := pueue.Identity{
+	identity := queueprotocol.Identity{
 		RootID: rootID, TaskID: taskID,
 		SpecSHA256: strings.Repeat("c", 64), MetaSHA256: strings.Repeat("d", 64),
 	}
@@ -634,7 +652,7 @@ func TestPueueBindUsesSeparateProductionAndFixtureConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !observation.Matched || observation.NumericTaskID != 7 || observation.State != pueue.StateRunning {
+	if !observation.Matched || observation.NumericTaskID != 7 || observation.State != queueprotocol.StateRunning {
 		t.Fatalf("unexpected separate-config observation: %+v", observation)
 	}
 	versionArgs := []string{"-c", h.expected, "--version"}

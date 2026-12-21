@@ -4,14 +4,15 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
 )
 
 func validateBindingExecutableIdentity(binding Binding) error {
 	if err := binding.ExecutableIdentity.Validate(); err != nil {
 		return fmt.Errorf("inspection executable identity: %w", err)
 	}
-	if binding.ExecutableIdentity == task.ExecutableIdentityInstalledPathV1 && (binding.HelperSHA256 != "" || binding.WorkerSHA256 != "") {
+	if binding.ExecutableIdentity == execidentity.ExecutableIdentityInstalledPathV1 && (binding.HelperSHA256 != "" || binding.WorkerSHA256 != "") {
 		return errors.New("installed inspection identity contains executable digests")
 	}
 	return nil
@@ -26,15 +27,15 @@ func validateBindingExecutables(binding Binding) error {
 			return err
 		}
 	}
-	if binding.ExecutableIdentity == task.ExecutableIdentityInstalledPathV1 {
+	if binding.ExecutableIdentity == execidentity.ExecutableIdentityInstalledPathV1 {
 		return nil
 	}
 	if binding.HelperSHA256 != "" {
-		if err := task.ValidateSHA256(binding.HelperSHA256); err != nil {
+		if err := taskdigest.ValidateSHA256(binding.HelperSHA256); err != nil {
 			return fmt.Errorf("inspection helper digest: %w", err)
 		}
 	}
-	if err := task.ValidateSHA256(binding.WorkerSHA256); err != nil {
+	if err := taskdigest.ValidateSHA256(binding.WorkerSHA256); err != nil {
 		return fmt.Errorf("inspection worker digest: %w", err)
 	}
 	return nil

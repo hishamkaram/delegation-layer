@@ -9,9 +9,9 @@ import sys
 from scripts.acceptance.private_cli.errors import InstallationFailure
 from scripts.acceptance.private_cli.errors import InstallationPhase
 from scripts.acceptance.private_cli.fingerprints import REPOSITORY
-from scripts.acceptance.processes.contracts import BoundedCommandError
-from scripts.acceptance.processes.observation import inherited_environment
-from scripts.acceptance.processes.operations import run_bounded_command
+from scripts.acceptance.processes.control.contracts import BoundedCommandError
+from scripts.acceptance.processes.environment import inherited_environment
+from scripts.acceptance.processes.control.run import run_bounded_command
 
 
 INSTALL_TIMEOUT_SECONDS = 900
@@ -68,7 +68,7 @@ def build_candidate_pair(source_root: Path, destination: Path, *, version: str =
 def install_supervisor_pair(destination: Path) -> None:
     """Install the independently verified original archive through its one pin owner."""
     _install_command(
-        [sys.executable, str(REPOSITORY / "scripts/fetch_pueue_assets.py"), "--host", str(destination)],
+        [sys.executable, str(REPOSITORY / "scripts/pueue_assets/cli.py"), "--host", str(destination)],
         cwd=REPOSITORY, phase=InstallationPhase.INSTALL_SUPERVISOR,
     )
 

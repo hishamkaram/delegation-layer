@@ -3,7 +3,8 @@ package resourceadmission
 import (
 	"math"
 	"slices"
-	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/resourceadmission/internal/limits"
 )
 
 // CPUCounterUnit names the native unit of the consumed host CPU counters.
@@ -44,28 +45,12 @@ type HostCPUDiagnostics struct {
 	Intervals      []HostCPUInterval
 }
 
-func hostCPUInterval(elapsed time.Duration, result hostCPUEvaluation) HostCPUInterval {
-	interval := HostCPUInterval{
-		ElapsedMilliseconds: elapsed.Milliseconds(),
-		BusyDelta:           result.busyDelta, TotalDelta: result.totalDelta, BusyFraction: result.busyFraction,
-		Classification: CPUIntervalUnavailable, UnavailableReason: result.outcome.reason,
-	}
-	switch result.outcome.state {
-	case outcomeHot:
-		interval.Classification = CPUIntervalHot
-	case outcomeClear:
-		interval.Classification = CPUIntervalClear
-	case outcomeUnknown, outcomeCritical, outcomeSkipped:
-	}
-	return interval
-}
-
 // copyHostCPUDiagnostics validates representation only. The evaluator alone
 // decides pressure; invalid optional evidence never changes that decision.
 func copyHostCPUDiagnostics(source *HostCPUDiagnostics) *HostCPUDiagnostics {
 	if source == nil || (source.CounterUnit != CPUCounterTicks && source.CounterUnit != CPUCounterSeconds) ||
-		source.BusyThreshold != cpuBusyThreshold || source.RequiredStreak != requiredStreak ||
-		len(source.Intervals) == 0 || len(source.Intervals) > requiredStreak {
+		source.BusyThreshold != limits.CPUBusyThreshold || source.RequiredStreak != limits.RequiredStreak ||
+		len(source.Intervals) == 0 || len(source.Intervals) > limits.RequiredStreak {
 		return nil
 	}
 	copy := *source
@@ -119,7 +104,7 @@ func validCPUUnavailableReason(reason Reason) bool {
 	switch reason {
 	case ReasonUnreadable, ReasonMalformed, ReasonCounterReset, ReasonNoElapsedTime, ReasonDeadline, ReasonUnsupportedPlatform:
 		return true
-	case ReasonTargetUnavailable, ReasonTargetChanged, ReasonScopeUnresolved, ReasonCgroupUnsupported, ReasonPressureUnavailable, reasonNotApplicable:
+	case ReasonTargetUnavailable, ReasonTargetChanged, ReasonScopeUnresolved, ReasonCgroupUnsupported, ReasonPressureUnavailable, ReasonNotApplicable:
 		return false
 	}
 	return false

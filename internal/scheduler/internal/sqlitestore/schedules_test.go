@@ -4,9 +4,11 @@ import (
 	"errors"
 	"io/fs"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/testsupport/txfixture"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
@@ -172,5 +174,145 @@ func requireHistoryLength(t *testing.T, store *Store, want int) {
 	page, err := store.History(testContext(t), contract.HistoryPage{ScheduleID: testScheduleID, Limit: contract.MaxPageLimit})
 	if err != nil || len(page.Entries) != want {
 		t.Fatalf("history %+v, %v; want %d entries", page, err, want)
+	}
+}
+
+func TestRecordSkipAdvancesEnabledSchedule(t *testing.T) {
+	store, _ := initializedStore(t)
+	createSchedule(t, store, testScheduleID)
+	seed := historySkip(1_000, 2_000)
+	if err := store.RecordSkip(testContext(t), seed); err != nil {
+		t.Fatal(err)
+	}
+	skip := historySkip(2_000, 3_000)
+	if err := store.RecordSkip(testContext(t), skip); err != nil {
+		t.Fatalf("enabled skip: %v", err)
+	}
+	requireSchedule(t, store, contract.StateEnabled, 3_000)
+	requireSkipHistory(t, store, skip.Span, seed.Span)
+}
+
+func TestRecordSkipRequiresEnabledSchedule(t *testing.T) {
+	for _, state := range []contract.State{contract.StatePaused, contract.StateDeleted} {
+		t.Run(string(state), func(t *testing.T) {
+			store, _ := initializedStore(t)
+			createSchedule(t, store, testScheduleID)
+			seed := historySkip(1_000, 2_000)
+			if err := store.RecordSkip(testContext(t), seed); err != nil {
+				t.Fatal(err)
+			}
+			change := contract.StateChange{ScheduleID: testScheduleID, From: contract.StateEnabled, To: state}
+			if err := store.ChangeState(testContext(t), change); err != nil {
+				t.Fatal(err)
+			}
+			skip := historySkip(2_000, 3_000)
+			err := store.RecordSkip(testContext(t), skip)
+			if !errors.Is(err, contract.ErrConflict) {
+				t.Errorf("%s skip err=%v, want ErrConflict", state, err)
+			}
+			requireSchedule(t, store, state, 2_000)
+			requireSkipHistory(t, store, seed.Span)
+		})
+	}
+}
+
+func TestRecordSkipRechecksStateAndCursorAtTransactionBegin(t *testing.T) {
+	for _, state := range []contract.State{contract.StatePaused, contract.StateDeleted, contract.StateEnabled} {
+		name := string(state)
+		if state == contract.StateEnabled {
+			name = "cursor advanced"
+		}
+		t.Run(name, func(t *testing.T) {
+			writer, root := initializedStore(t)
+			createSchedule(t, writer, testScheduleID)
+			seed := historySkip(1_000, 2_000)
+			if err := writer.RecordSkip(testContext(t), seed); err != nil {
+				t.Fatal(err)
+			}
+			store, gate := gatedSkipStore(t, root)
+			finish := txfixture.SkipBeforeBegin(t, testContext(t), store, gate, historySkip(2_000, 4_000))
+			cursor, spans := int64(2_000), []contract.SkipSpan{seed.Span}
+			if state == contract.StateEnabled {
+				winner := historySkip(2_000, 3_000)
+				if err := writer.RecordSkip(testContext(t), winner); err != nil {
+					t.Fatal(err)
+				}
+				cursor, spans = 3_000, []contract.SkipSpan{winner.Span, seed.Span}
+			} else {
+				change := contract.StateChange{ScheduleID: testScheduleID, From: contract.StateEnabled, To: state}
+				if err := writer.ChangeState(testContext(t), change); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := finish(); !errors.Is(err, contract.ErrConflict) {
+				t.Errorf("skip after concurrent %s err=%v, want ErrConflict", name, err)
+			}
+			requireSchedule(t, writer, state, cursor)
+			requireSkipHistory(t, writer, spans...)
+		})
+	}
+}
+
+func historySkip(from, to int64) contract.Skip {
+	return contract.Skip{
+		ScheduleID: testScheduleID, ExpectedCursor: at(from),
+		Span: contract.SkipSpan{From: at(from), To: at(to), Reason: contract.SkipMissedCapacity},
+	}
+}
+
+func requireSkipHistory(t *testing.T, store *Store, want ...contract.SkipSpan) {
+	t.Helper()
+	page, err := store.History(testContext(t), contract.HistoryPage{ScheduleID: testScheduleID, Limit: contract.MaxPageLimit})
+	if err != nil || page.More || len(page.Entries) != len(want) {
+		t.Fatalf("history %+v, %v; want %d skip spans", page, err, len(want))
+	}
+	for i, span := range want {
+		got, isSkip := page.Entries[i].Skip()
+		if !isSkip || !got.From.Equal(span.From) || !got.To.Equal(span.To) || got.Reason != span.Reason {
+			t.Errorf("history entry %d = %+v, isSkip=%t; want %+v", i, got, isSkip, span)
+		}
+	}
+}
+
+func gatedSkipStore(t *testing.T, root string) (*Store, *txfixture.Gate) {
+	t.Helper()
+	connector, gate := txfixture.HoldBegin(storeConnector(t, DatabasePath(root)))
+	store, err := openWithConnector(testContext(t), connector, DatabasePath(root), testRootID, runtime.GOOS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close gated skip store: %v", err)
+		}
+	})
+	return store, gate
+}
+
+func TestRecordSkipIsACompareAndSet(t *testing.T) {
+	store, _ := initializedStore(t)
+	createSchedule(t, store, testScheduleID)
+	stale := contract.Skip{
+		ScheduleID: testScheduleID, ExpectedCursor: at(900),
+		Span: contract.SkipSpan{From: at(1_000), To: at(2_000), Reason: contract.SkipOverlapActive},
+	}
+	if err := store.RecordSkip(testContext(t), stale); !errors.Is(err, contract.ErrConflict) {
+		t.Fatalf("stale skip err=%v, want ErrConflict", err)
+	}
+	requireSchedule(t, store, contract.StateEnabled, 1_000)
+	requireHistoryLength(t, store, 0)
+	paused := contract.Skip{
+		ScheduleID: testScheduleID, ExpectedCursor: at(1_000),
+		Span: contract.SkipSpan{From: at(1_000), To: at(2_000), Reason: contract.SkipPaused},
+	}
+	if err := store.RecordSkip(testContext(t), paused); err == nil {
+		t.Fatal("paused skip recorded outside resume")
+	}
+	missing := contract.Skip{
+		ScheduleID: otherSchedule, ExpectedCursor: at(1_000),
+		Span: contract.SkipSpan{From: at(1_000), To: at(2_000), Reason: contract.SkipBlockedUncertain},
+	}
+	if err := store.RecordSkip(testContext(t), missing); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing schedule skip err=%v, want fs.ErrNotExist", err)
 	}
 }

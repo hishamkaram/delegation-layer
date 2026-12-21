@@ -7,7 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
+	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 )
 
 // Synthetic records use the real validators and read-only source. There are no
@@ -16,25 +24,25 @@ func syntheticSource(b *testing.B, count int) sourceFixture {
 	b.Helper()
 	f := newSource(b)
 	require(b, os.Mkdir(filepath.Join(f.store.Root, "tasks"), 0o700))
-	config := task.TaskConfig{Permission: "read-only", Budget: "1m0s"}
+	config := taskrequest.TaskConfig{Permission: "read-only", Budget: "1m0s"}
 	brief := []byte("not-indexed")
 	for i := range count {
 		id := fmt.Sprintf("%032x", i+1)
-		request := task.TaskRecord{
+		request := taskspec.TaskRecord{
 			SchemaVersion: task.SchemaVersion, RootID: f.store.RootID, TaskID: id, Provider: "fixture:test", Mode: "read-only", CanonicalCwd: f.cwd,
-			RequestedConfig: config, BudgetNanos: int64(time.Minute), BriefSHA256: task.ComputeSHA256(brief), BriefLength: int64(len(brief)),
+			RequestedConfig: config, BudgetNanos: int64(time.Minute), BriefSHA256: taskdigest.ComputeSHA256(brief), BriefLength: int64(len(brief)),
 		}
-		data, err := task.MarshalCanonical(request)
+		data, err := controlrecord.MarshalCanonical(request)
 		require(b, err)
-		meta := task.MetaRecord{
-			SchemaVersion: task.SchemaVersion, RootID: f.store.RootID, TaskID: id, SpecSHA256: task.ComputeSHA256(data), RequestedConfig: config,
-			Predicate: task.FixturePredicateRef(), EffectiveConfig: task.EffectiveConfig{Containment: "fixture-only", Approval: "never", Digest: task.ComputeSHA256([]byte("effective"))}, Containment: "fixture-only", Approval: "never",
+		meta := taskmeta.MetaRecord{
+			SchemaVersion: task.SchemaVersion, RootID: f.store.RootID, TaskID: id, SpecSHA256: taskdigest.ComputeSHA256(data), RequestedConfig: config,
+			Predicate: predicateref.FixturePredicateRef(), EffectiveConfig: effectivepolicy.EffectiveConfig{Containment: "fixture-only", Approval: "never", Digest: taskdigest.ComputeSHA256([]byte("effective"))}, Containment: "fixture-only", Approval: "never",
 			ProviderExecutable: filepath.Join(f.cwd, "provider"), ProviderVersion: "fixture-v1", PublisherBuild: "test", PublisherVersion: "test",
-			SupervisorConfig: task.SupervisorRef{ConfigPath: filepath.Join(f.cwd, "pueue.yml"), ConfigDigest: task.ComputeSHA256([]byte("pueue")), Endpoint: filepath.Join(f.cwd, "socket"), ObservedVersion: "fixture-v1"}, CreatedAt: "2026-01-01T00:00:00Z",
+			SupervisorConfig: supervisorref.SupervisorRef{ConfigPath: filepath.Join(f.cwd, "pueue.yml"), ConfigDigest: taskdigest.ComputeSHA256([]byte("pueue")), Endpoint: filepath.Join(f.cwd, "socket"), ObservedVersion: "fixture-v1"}, CreatedAt: "2026-01-01T00:00:00Z",
 		}
-		require(b, task.ValidateTaskRecord(&request))
-		require(b, task.ValidateMetaRecord(&meta))
-		metaBytes, err := task.MarshalCanonical(meta)
+		require(b, taskspec.ValidateTaskRecord(&request))
+		require(b, taskmeta.ValidateMetaRecord(&meta))
+		metaBytes, err := controlrecord.MarshalCanonical(meta)
 		require(b, err)
 		directory := filepath.Join(f.store.Root, "tasks", id)
 		require(b, os.Mkdir(directory, 0o700))

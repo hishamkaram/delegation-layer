@@ -28,6 +28,7 @@ from scripts.acceptance.workspaces.checkpoint_records import checkpoint_removal_
 from scripts.acceptance.workspaces.checkpoint_records import checkpoint_removal_record
 from scripts.acceptance.workspaces.checkpoint_records import require_receipt_closure
 from scripts.acceptance.workspaces.checkpoint_records import resolved_closure_kind
+from scripts.acceptance.workspaces.checkpoint_records import worker_wait_admits_success
 from scripts.acceptance.workspaces.specification import _canonical_operation_guard_bytes
 from scripts.acceptance.workspaces.specification import _canonical_operation_receipt_bytes
 from scripts.acceptance.workspaces.specification import _canonical_operation_request_bytes
@@ -288,7 +289,8 @@ def _operation_closure_proof(directory: Path, closure: dict[str, object]) -> Clo
             directory / "lifetime-termination.json"),
         termination_cause="" if termination is None else str(termination["cause"]),
         worker_wait_sha256="" if wait is None else digest(
-            directory / "lifetime-worker-wait.json"))
+            directory / "lifetime-worker-wait.json"),
+        worker_wait_admits_success=worker_wait_admits_success(wait))
 
 
 def _checkpoint_creation_evidence(

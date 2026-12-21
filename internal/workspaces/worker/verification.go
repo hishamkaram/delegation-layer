@@ -11,25 +11,29 @@ import (
 	"slices"
 
 	"github.com/hishamkaram/delegation-layer/internal/execution"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/execution/commandenv"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
-	"github.com/hishamkaram/delegation-layer/internal/workspace"
-	workspacescore "github.com/hishamkaram/delegation-layer/internal/workspaces"
+	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/pathsearch"
+	workspace "github.com/hishamkaram/delegation-layer/internal/workspace/contract"
+	artifactcontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/artifact"
+	workspaceoperation "github.com/hishamkaram/delegation-layer/internal/workspace/operation"
+	workspaceresource "github.com/hishamkaram/delegation-layer/internal/workspace/resource"
+	wscheckout "github.com/hishamkaram/delegation-layer/internal/workspaces/checkout"
 )
 
 // verifyManagedCheckout runs the verification command in the worker's captured
 // environment, with the native working directory entries of an inherited
 // environment.
-func verifyManagedCheckout(scope execution.PreflightScope, store *taskdir.Store, resource *workspace.Resource, request workspace.OperationRequest, environment []string) (exit *int, artifacts []workspace.Artifact, resultErr error) {
+func verifyManagedCheckout(scope execution.PreflightScope, store *taskdir.Store, resource *workspaceresource.Resource, request workspace.OperationRequest, environment []string) (exit *int, artifacts []artifactcontract.Artifact, resultErr error) {
 	if len(request.Arguments) == 0 {
-		return nil, nil, task.ErrIdentityMismatch
+		return nil, nil, taskfault.ErrIdentityMismatch
 	}
-	checkout, err := workspacescore.RegisteredExecutionCheckout(scope.Context(), resource)
+	checkout, err := wscheckout.RegisteredExecutionCheckout(scope.Context(), resource)
 	if err != nil {
 		return nil, nil, err
 	}
-	scratch := workspace.ScratchPath(store.Root, request.OperationID)
+	scratch := workspaceoperation.ScratchPath(store.Root, request.OperationID)
 	if err = os.MkdirAll(scratch, 0o700); err != nil {
 		return nil, nil, err
 	}
@@ -59,7 +63,7 @@ func verifyManagedCheckout(scope execution.PreflightScope, store *taskdir.Store,
 	if closeErr != nil {
 		return nil, nil, closeErr
 	}
-	return &code, []workspace.Artifact{stdout.Artifact(), stderr.Artifact()}, nil
+	return &code, []artifactcontract.Artifact{stdout.Artifact(), stderr.Artifact()}, nil
 }
 
 // verificationCommand builds the command as exec.Command does, except that a
@@ -68,9 +72,9 @@ func verifyManagedCheckout(scope execution.PreflightScope, store *taskdir.Store,
 // exec.Command, an explicit path is left for the kernel to resolve against the
 // checkout directory, and a lookup failure stays in Err for Start to report.
 func verificationCommand(arguments []string, directory string, environment []string) *exec.Cmd {
-	command := &exec.Cmd{Path: arguments[0], Args: slices.Clone(arguments), Dir: directory, Env: execution.InheritedCommandEnvironment(environment, directory)}
+	command := &exec.Cmd{Path: arguments[0], Args: slices.Clone(arguments), Dir: directory, Env: commandenv.Inherited(environment, directory)}
 	if filepath.Base(arguments[0]) == arguments[0] {
-		path, err := verifiedexec.LookPath(arguments[0], environment)
+		path, err := pathsearch.LookPath(arguments[0], environment)
 		if path != "" {
 			command.Path = path
 		}
@@ -118,7 +122,7 @@ func (w *workspaceDiagnostic) Write(data []byte) (int, error) {
 	if w.fault != nil {
 		return len(data), w.fault
 	}
-	keep := min(int64(len(data)), workspace.ArtifactLimit-w.length)
+	keep := min(int64(len(data)), artifactcontract.ArtifactLimit-w.length)
 	if keep < int64(len(data)) {
 		w.truncated = true
 	}
@@ -141,6 +145,6 @@ func (w *workspaceDiagnostic) Close() error {
 	return errors.Join(w.fault, w.file.Sync(), w.file.Close())
 }
 
-func (w *workspaceDiagnostic) Artifact() workspace.Artifact {
-	return workspace.Artifact{Name: w.name, Length: w.length, SHA256: hex.EncodeToString(w.digest.Sum(nil)), Truncated: w.truncated}
+func (w *workspaceDiagnostic) Artifact() artifactcontract.Artifact {
+	return artifactcontract.Artifact{Name: w.name, Length: w.length, SHA256: hex.EncodeToString(w.digest.Sum(nil)), Truncated: w.truncated}
 }

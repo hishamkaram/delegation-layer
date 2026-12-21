@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/app/commandparser"
 )
 
 type errWriter struct{}
@@ -17,7 +17,7 @@ func (e errWriter) Write(_ []byte) (int, error) {
 }
 
 func TestRunSuccessHelp(t *testing.T) {
-	expected, err := app.HelpText(nil)
+	expected, err := commandparser.HelpText(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

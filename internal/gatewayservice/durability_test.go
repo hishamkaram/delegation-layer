@@ -8,7 +8,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/servicefault"
+
+	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/diskbarrier"
 )
 
 type serviceBarrierFault struct {
@@ -23,10 +26,10 @@ func (f *serviceBarrierFault) barrier(directory *os.File) error {
 	if path == f.path {
 		return f.err
 	}
-	return taskdir.BarrierFile(directory)
+	return diskbarrier.BarrierFile(directory)
 }
 
-func nestedServiceFixture(t *testing.T, platform Platform) *serviceFixture {
+func nestedServiceFixture(t *testing.T, platform servicedef.Platform) *serviceFixture {
 	t.Helper()
 	f := newServiceFixture(t, platform)
 	c := f.manager.config
@@ -41,7 +44,7 @@ func nestedServiceFixture(t *testing.T, platform Platform) *serviceFixture {
 }
 
 func TestServiceInstallRequiresAncestorBarriersOnCreationAndRetry(t *testing.T) {
-	f := nestedServiceFixture(t, Linux)
+	f := nestedServiceFixture(t, servicedef.Linux)
 	parent := filepath.Dir(f.manager.config.Directory)
 	fault := &serviceBarrierFault{path: parent, err: errors.New("injected parent sync failure")}
 	f.manager.directoryBarrier = fault.barrier
@@ -100,7 +103,7 @@ func TestServiceAbsentUninstallRetriesFailedRemovalBarrier(t *testing.T) {
 
 func testServiceAbsentUninstall(t *testing.T, missingDirectories bool) {
 	t.Helper()
-	f := nestedServiceFixture(t, MacOS)
+	f := nestedServiceFixture(t, servicedef.MacOS)
 	if _, err := f.manager.Install(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -153,13 +156,13 @@ func removeServiceDirectories(t *testing.T, unitDirectory string) {
 }
 
 func TestServiceUninstallRechecksAbsenceAfterBarrier(t *testing.T) {
-	f := newServiceFixture(t, MacOS)
+	f := newServiceFixture(t, servicedef.MacOS)
 	if _, err := f.manager.Install(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	var reappeared bool
 	f.manager.directoryBarrier = func(directory *os.File) error {
-		if err := taskdir.BarrierFile(directory); err != nil {
+		if err := diskbarrier.BarrierFile(directory); err != nil {
 			return err
 		}
 		if directory.Name() == string(filepath.Separator) {
@@ -168,7 +171,7 @@ func TestServiceUninstallRechecksAbsenceAfterBarrier(t *testing.T) {
 		}
 		return nil
 	}
-	if _, err := f.manager.Uninstall(f.ctx); !errors.Is(err, ErrServiceChanged) {
+	if _, err := f.manager.Uninstall(f.ctx); !errors.Is(err, servicefault.ErrServiceChanged) {
 		t.Fatalf("uninstall acknowledged a reappearing definition: %v", err)
 	}
 	if !reappeared {
@@ -178,10 +181,10 @@ func TestServiceUninstallRechecksAbsenceAfterBarrier(t *testing.T) {
 }
 
 func TestServiceInstallRejectsReplacedAncestorWithUnchangedLeaf(t *testing.T) {
-	f := nestedServiceFixture(t, Linux)
+	f := nestedServiceFixture(t, servicedef.Linux)
 	var heldLeaf os.FileInfo
 	f.manager.directoryBarrier = func(directory *os.File) error {
-		if err := taskdir.BarrierFile(directory); err != nil {
+		if err := diskbarrier.BarrierFile(directory); err != nil {
 			return err
 		}
 		if filepath.Clean(directory.Name()) != f.manager.config.Directory {
@@ -221,7 +224,7 @@ func TestServiceLinuxUninstallReloadsAfterUnlinkBarrierFailure(t *testing.T) {
 
 func testLinuxRemovalBarrier(t *testing.T, reloadFailure bool) {
 	t.Helper()
-	f := nestedServiceFixture(t, Linux)
+	f := nestedServiceFixture(t, servicedef.Linux)
 	if _, err := f.manager.Install(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +234,7 @@ func testLinuxRemovalBarrier(t *testing.T, reloadFailure bool) {
 	}
 	fault := &serviceBarrierFault{path: f.manager.config.Directory, err: errors.New("injected post-unlink barrier failure")}
 	f.manager.directoryBarrier = fault.barrier
-	if _, err := f.manager.Uninstall(f.ctx); !errors.Is(err, fault.err) || reloadFailure && !errors.Is(err, ErrManager) {
+	if _, err := f.manager.Uninstall(f.ctx); !errors.Is(err, fault.err) || reloadFailure && !errors.Is(err, servicefault.ErrManager) {
 		t.Fatalf("unlink/reload failures were lost: %v", err)
 	}
 	if _, err := os.Lstat(f.manager.unitPath()); !errors.Is(err, os.ErrNotExist) {
@@ -260,7 +263,7 @@ func assertLinuxAbsentRemovalRetry(t *testing.T, f *serviceFixture, fault *servi
 		t.Fatal(err)
 	}
 	reopened.directoryBarrier = fault.barrier
-	if _, err = reopened.Uninstall(f.ctx); !errors.Is(err, fault.err) || errors.Is(err, ErrForeignService) {
+	if _, err = reopened.Uninstall(f.ctx); !errors.Is(err, fault.err) || errors.Is(err, servicedef.ErrForeignService) {
 		t.Fatalf("reopened retry could not confirm absent cache and failed barrier: %v", err)
 	}
 	fault.path = ""
@@ -291,7 +294,7 @@ func (r replacingDisableRunner) Run(ctx context.Context, executable string, args
 }
 
 func TestServiceLinuxUninstallDoesNotReloadOnPreUnlinkValidationFailure(t *testing.T) {
-	f := newServiceFixture(t, Linux)
+	f := newServiceFixture(t, servicedef.Linux)
 	if _, err := f.manager.Install(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +304,7 @@ func TestServiceLinuxUninstallDoesNotReloadOnPreUnlinkValidationFailure(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = manager.Uninstall(f.ctx); !errors.Is(err, ErrForeignService) {
+	if _, err = manager.Uninstall(f.ctx); !errors.Is(err, servicedef.ErrForeignService) {
 		t.Fatalf("pre-unlink validation did not fail: %v", err)
 	}
 	data, err := os.ReadFile(manager.unitPath())

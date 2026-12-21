@@ -10,20 +10,28 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	lifetimeclosure "github.com/hishamkaram/delegation-layer/internal/task/lifetime/closure"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/executionclosure"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/taskfixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/treefixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
 )
 
 func TestTryControlObservationRefusesContendedOperationWithoutWaiting(t *testing.T) {
-	store := testStore(t)
+	store := storefixture.Open(t, InitStore)
 	id := strings.Repeat("7", 32)
 	owner, err := store.OpenInspectionContext(t.Context(), id, true)
-	must(t, err)
-	t.Cleanup(func() { must(t, owner.Close()) })
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, owner.Close()) })
 	observer, err := store.TryOpenInspectionContext(t.Context(), id)
-	must(t, err)
-	t.Cleanup(func() { must(t, observer.Close()) })
-	before := existingControlTree(t, store.Root)
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, observer.Close()) })
+	before := treefixture.Snapshot(t, store.Root)
 
-	must(t, owner.WithLock(t.Context(), func(*ControlTransaction) error {
+	testassert.Must(t, owner.WithLock(t.Context(), func(*ControlTransaction) error {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		called := false
@@ -36,30 +44,30 @@ func TestTryControlObservationRefusesContendedOperationWithoutWaiting(t *testing
 		}
 		return nil
 	}))
-	if after := existingControlTree(t, store.Root); !reflect.DeepEqual(before, after) {
+	if after := treefixture.Snapshot(t, store.Root); !reflect.DeepEqual(before, after) {
 		t.Fatal("read observation changed the stored tree")
 	}
-	must(t, observer.TryWithLock(t.Context(), func(*ControlTransaction) error { return nil }))
+	testassert.Must(t, observer.TryWithLock(t.Context(), func(*ControlTransaction) error { return nil }))
 }
 
 func TestTryControlOpenMissingCreatesNothing(t *testing.T) {
-	store := testStore(t)
-	before := existingControlTree(t, store.Root)
+	store := storefixture.Open(t, InitStore)
+	before := treefixture.Snapshot(t, store.Root)
 	for _, open := range []func(context.Context, string) (*ControlDir, error){store.TryOpenInspectionContext, store.TryOpenWorkspaceOperation} {
 		control, err := open(t.Context(), strings.Repeat("9", 32))
 		if control != nil || !task.RecordAbsent(err) {
 			t.Fatalf("missing observation = (%v, %v)", control, err)
 		}
 	}
-	if after := existingControlTree(t, store.Root); !reflect.DeepEqual(before, after) {
+	if after := treefixture.Snapshot(t, store.Root); !reflect.DeepEqual(before, after) {
 		t.Fatal("missing observation created storage")
 	}
 }
 
 func TestExistingReadObservationRefusesMaintenanceContention(t *testing.T) {
-	store := testStore(t)
-	must(t, store.maintLock.LockEX(t.Context()))
-	defer func() { must(t, store.maintLock.Unlock()) }()
+	store := storefixture.Open(t, InitStore)
+	testassert.Must(t, store.maintLock.LockEX(t.Context()))
+	defer func() { testassert.Must(t, store.maintLock.Unlock()) }()
 	called := false
 	err := store.WithExistingReadObservation(t.Context(), func(context.Context) error {
 		called = true
@@ -75,35 +83,35 @@ func TestExistingReadObservationRefusesMaintenanceContention(t *testing.T) {
 }
 
 func TestExistingReadObservationKeepsNestedCanonicalReaders(t *testing.T) {
-	store := testStore(t)
-	before := existingControlTree(t, store.Root)
-	must(t, store.WithExistingReadObservation(t.Context(), func(ctx context.Context) error {
+	store := storefixture.Open(t, InitStore)
+	before := treefixture.Snapshot(t, store.Root)
+	testassert.Must(t, store.WithExistingReadObservation(t.Context(), func(ctx context.Context) error {
 		ids, err := store.TaskIDs(ctx)
 		if err != nil || len(ids) != 0 {
 			t.Fatalf("task candidates = (%v, %v)", ids, err)
 		}
 		return err
 	}))
-	if after := existingControlTree(t, store.Root); !reflect.DeepEqual(before, after) {
+	if after := treefixture.Snapshot(t, store.Root); !reflect.DeepEqual(before, after) {
 		t.Fatal("nested read observation changed storage")
 	}
-	must(t, store.maintLock.LockEXNonblockingContext(t.Context()))
-	must(t, store.maintLock.Unlock())
+	testassert.Must(t, store.maintLock.LockEXNonblockingContext(t.Context()))
+	testassert.Must(t, store.maintLock.Unlock())
 }
 
 func TestLifetimeTransactionReaderCannotEscapeItsOperation(t *testing.T) {
 	_, control, lifetime := newWorkspaceControlLifetime(t, time.Now().Add(-time.Minute))
 	_, err := lifetime.SealLifetimeUnlaunchedContext(t.Context())
-	must(t, err)
-	var escaped ControlLifetimeRecords
-	must(t, control.TryWithLock(t.Context(), func(tx *ControlTransaction) error {
+	testassert.Must(t, err)
+	var escaped lifetimeread.ControlLifetimeRecords
+	testassert.Must(t, control.TryWithLock(t.Context(), func(tx *ControlTransaction) error {
 		var readErr error
 		escaped, readErr = lifetime.TransactionReader(tx)
 		if readErr != nil {
 			return readErr
 		}
 		fence, readErr := escaped.ReadLifetimeUnlaunchedContext(t.Context())
-		if readErr != nil || fence.TaskID != lifetime.operationID || fence.RootID != lifetime.rootID {
+		if readErr != nil || fence.TaskID != lifetime.identity.OperationID || fence.RootID != lifetime.identity.RootID {
 			t.Fatalf("canonical fence = (%+v, %v)", fence, readErr)
 		}
 		return nil
@@ -120,36 +128,36 @@ func TestLifetimeTransactionReaderCannotEscapeItsOperation(t *testing.T) {
 }
 
 func TestTaskExecutionObservationReusesOrdinaryClosureAndExclusions(t *testing.T) {
-	store := testStore(t)
-	td := preparedTask(t, store)
-	recordHandoffLifetime(t, td, task.LifetimeClosureRegisteredNative)
-	before := existingControlTree(t, store.Root)
+	store := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+	recordHandoffLifetime(t, td, lifetimeclosure.LifetimeClosureRegisteredNative)
+	before := treefixture.Snapshot(t, store.Root)
 	observed, err := store.ReadTaskExecutionClosureContext(t.Context(), td.TaskID)
-	if err != nil || observed.Proof == nil || observed.Proof.Kind != ConnectorClosureRegisteredNative {
+	if err != nil || observed.Proof == nil || observed.Proof.Kind != executionclosure.ConnectorClosureRegisteredNative {
 		t.Fatalf("ordinary closure = (%+v, %v)", observed, err)
 	}
-	owner, err := td.AcquireLifetimeOwner(t.Context())
-	must(t, err)
-	defer func() { must(t, owner.Release()) }()
+	owner, err := ownerlease.Acquire(t.Context(), t, td.AcquireLifetimeOwner)
+	testassert.Must(t, err)
+	defer func() { testassert.Must(t, owner.Release()) }()
 	observed, err = store.ReadTaskExecutionClosureContext(t.Context(), td.TaskID)
-	if err != nil || observed.Proof != nil || observed.PendingReason != ConnectorClosureOwnerBusy {
+	if err != nil || observed.Proof != nil || observed.PendingReason != executionclosure.ConnectorClosureOwnerBusy {
 		t.Fatalf("owned ordinary closure = (%+v, %v)", observed, err)
 	}
-	must(t, owner.Release())
-	if after := existingControlTree(t, store.Root); !reflect.DeepEqual(before, after) {
+	testassert.Must(t, owner.Release())
+	if after := treefixture.Snapshot(t, store.Root); !reflect.DeepEqual(before, after) {
 		t.Fatal("ordinary closure observation changed task or lock files")
 	}
 }
 
 func TestTaskPreparationObservationDoesNotCreateClosureOrOwner(t *testing.T) {
-	store := testStore(t)
-	td := preparedTask(t, store)
-	before := existingControlTree(t, store.Root)
+	store := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+	before := treefixture.Snapshot(t, store.Root)
 	prepared, err := store.ReadTaskPreparationOnlyContext(t.Context(), td.TaskID)
 	if err != nil || !prepared {
 		t.Fatalf("preparation = (%v, %v)", prepared, err)
 	}
-	if after := existingControlTree(t, store.Root); !reflect.DeepEqual(before, after) {
+	if after := treefixture.Snapshot(t, store.Root); !reflect.DeepEqual(before, after) {
 		t.Fatal("preparation observation created evidence or owner inode")
 	}
 	observed, err := store.ReadTaskExecutionClosureContext(t.Context(), td.TaskID)

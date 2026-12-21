@@ -10,10 +10,16 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
-	"github.com/hishamkaram/delegation-layer/internal/pueue"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/queueobservation"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
+	taskoutcome "github.com/hishamkaram/delegation-layer/internal/task/outcome"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	"github.com/hishamkaram/delegation-layer/internal/task/supervisorreceipt"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/taskfacts"
+	taskcollectattempt "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/collectattempt"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/taskread"
 )
@@ -56,7 +62,7 @@ type readDeadlineQueue struct {
 	queueDeadline time.Time
 }
 
-func (q *readDeadlineQueue) ObserveQueue(ctx context.Context, _ taskdir.TaskReadRecords, _ *task.SupervisorReceipt) (pueue.Observation, error) {
+func (q *readDeadlineQueue) ObserveQueue(ctx context.Context, _ taskfacts.TaskReadRecords, _ *supervisorreceipt.SupervisorReceipt) (queueobservation.Observation, error) {
 	q.called = true
 	q.queueDeadline, _ = ctx.Deadline()
 	if q.exhaustTotal {
@@ -65,9 +71,9 @@ func (q *readDeadlineQueue) ObserveQueue(ctx context.Context, _ taskdir.TaskRead
 		<-ctx.Done()
 	}
 	if q.lateSuccess {
-		return pueue.Observation{Matched: true, State: pueue.StateRunning}, nil
+		return queueobservation.Observation{Matched: true, State: queueprotocol.StateRunning}, nil
 	}
-	return pueue.Observation{}, ctx.Err()
+	return queueobservation.Observation{}, ctx.Err()
 }
 
 func TestTaskReadStatusDeadlineRetainsFactsOnlyInsideTotalGuardBudget(t *testing.T) {
@@ -108,7 +114,7 @@ func checkTaskReadStatusDeadline(t *testing.T, exhaustTotal, lateSuccess bool) {
 	}
 }
 
-func acceptedReadDeadlineTask(t *testing.T, td *taskdir.TaskDir) *task.OutcomeRecord {
+func acceptedReadDeadlineTask(t *testing.T, td *taskdir.TaskDir) *taskoutcome.OutcomeRecord {
 	t.Helper()
 	_, meta, err := td.PreparedRecords()
 	if err != nil {
@@ -135,13 +141,13 @@ func acceptedReadDeadlineTask(t *testing.T, td *taskdir.TaskDir) *task.OutcomeRe
 			t.Fatal(err)
 		}
 	}
-	if _, err = td.Seal(task.InvocationStarted, 0, "", task.FixturePredicateRef()); err != nil {
+	if _, err = td.Seal(exitrecord.InvocationStarted, 0, "", predicateref.FixturePredicateRef()); err != nil {
 		t.Fatal(err)
 	}
 	if err = permit.Release(); err != nil {
 		t.Fatal(err)
 	}
-	outcome, err := tasklifecycle.CollectAttemptContext(t.Context(), td, task.FixturePredicateRef())
+	outcome, err := taskcollectattempt.CollectAttemptContext(t.Context(), td, predicateref.FixturePredicateRef())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +157,7 @@ func acceptedReadDeadlineTask(t *testing.T, td *taskdir.TaskDir) *task.OutcomeRe
 func TestTaskReadLocalTaskHasNoForgedOriginAndExactResultBytes(t *testing.T) {
 	store, reader, root := nativeReader(t)
 	td, request := testsupport.NewAppTaskInStore(t, store, strings.Repeat("a", 32), true, nil)
-	outcome, err := tasklifecycle.CollectAttemptContext(t.Context(), td, task.FixturePredicateRef())
+	outcome, err := taskcollectattempt.CollectAttemptContext(t.Context(), td, predicateref.FixturePredicateRef())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +183,7 @@ func TestTaskReadLocalTaskHasNoForgedOriginAndExactResultBytes(t *testing.T) {
 			break
 		}
 	}
-	if !bytes.Equal(reconstructed, []byte("answer\n")) || int64(len(reconstructed)) != outcome.Payload.Length || task.ComputeSHA256(reconstructed) != outcome.Payload.SHA256 {
+	if !bytes.Equal(reconstructed, []byte("answer\n")) || int64(len(reconstructed)) != outcome.Payload.Length || taskdigest.ComputeSHA256(reconstructed) != outcome.Payload.SHA256 {
 		t.Fatalf("result ranges changed original bytes: %q %+v", reconstructed, outcome.Payload)
 	}
 }

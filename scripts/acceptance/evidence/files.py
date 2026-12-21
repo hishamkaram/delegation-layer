@@ -4,27 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import tempfile
-from scripts.acceptance.directories.operations import _DIRECTORY_OPEN_FLAGS
-from scripts.acceptance.directories.operations import _close_parent_descriptor
+from pathlib import Path
+
 from scripts.acceptance.directories.operations import _rename_noreplace
 from scripts.acceptance.directories.policy import require
-from pathlib import Path
+from scripts.acceptance.evidence import publication
+from scripts.acceptance.evidence.publication import staging_prefix
 
 
 STAGING_SUFFIX = ".staging"
-
-
-def staging_prefix(path: Path) -> str:
-    return "." + Path(path).name + "."
 
 
 def is_staging_file_for(path: Path, name: str) -> bool:
     prefix = staging_prefix(path)
     if not name.startswith(prefix) or not name.endswith(STAGING_SUFFIX):
         return False
-    # The directory owner reserves the prefix/suffix; tempfile owns the nonce.
+    # The directory owner reserves the prefix and suffix, not the nonce format.
     return len(name) > len(prefix) + len(STAGING_SUFFIX)
 
 
@@ -57,33 +52,8 @@ def write_json(path, value, replace=False):
 
 def write_bytes(path: Path, data: bytes, *, replace: bool = False) -> None:
     """Publish complete bytes through the same durable, create-once owner as JSON."""
-    path = Path(path)
-    descriptor, stage_name = tempfile.mkstemp(
-        prefix=staging_prefix(path), suffix=STAGING_SUFFIX, dir=path.parent,
-    )
-    stage = Path(stage_name)
-    parent = -1
-    try:
-        stream = os.fdopen(descriptor, "wb")
-        descriptor = -1
-        with stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(stage, 0o600)
-        parent = os.open(path.parent, _DIRECTORY_OPEN_FLAGS)
-        if replace:
-            os.replace(stage, path)
-        else:
-            _rename_noreplace(parent, stage.name, parent, path.name)
-        os.fsync(parent)
-    finally:
-        _close_parent_descriptor(descriptor)
-        _close_parent_descriptor(parent)
-        try:
-            stage.unlink()
-        except FileNotFoundError:
-            pass
+    rename = publication.replace if replace else _rename_noreplace
+    publication.publish(Path(path), data, rename=rename, suffix=STAGING_SUFFIX)
 
 
 def read_json(path, bound=1024 * 1024):

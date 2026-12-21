@@ -13,11 +13,11 @@ from pathlib import Path
 
 from scripts.acceptance.evidence.encoding import canonical_go_json
 from scripts.acceptance.evidence.validation import require
-from scripts.acceptance.private_cli.leases import private_fixture_transition
+from scripts.acceptance.private_cli.leases.transition import private_fixture_transition
 from scripts.acceptance.directories.operations import DirectoryOwner, OwnedDirectory
 
 
-FIXTURE_PATH = Path("internal/inspection/internal/journal/testdata/upgrade-maintenance")
+FIXTURE_PATH = Path("internal/inspection/operation/internal/historical/testdata/upgrade-maintenance")
 
 
 def record_digest(record: object) -> str:

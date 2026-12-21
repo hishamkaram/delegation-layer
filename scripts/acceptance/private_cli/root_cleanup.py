@@ -7,8 +7,8 @@ from scripts.acceptance.directories.operations import OwnedDirectory
 from scripts.acceptance.directories.operations import rollback_owned_directories
 from scripts.acceptance.directories.policy import require
 from scripts.acceptance.private_cli.configuration import PRIVATE_ACCEPTANCE_PREFIX
-from scripts.acceptance.private_cli.noexec_state import custody_release_pending
-from scripts.acceptance.private_cli.noexec_state import describe_pending_custody
+from scripts.acceptance.private_cli.noexec.custody import custody_release_pending
+from scripts.acceptance.private_cli.noexec.custody import describe_pending_custody
 from scripts.acceptance.private_cli.supervisor import authorize_managed_lifetime_closure
 from scripts.acceptance.private_cli.supervisor import read_managed_closure
 

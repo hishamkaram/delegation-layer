@@ -17,14 +17,14 @@ if repository_root not in sys.path:
 from scripts.release_tests.candidate_install import fixtures as support
 from scripts.release_tests.release_fixture import FixtureTree
 from scripts.acceptance.testing.resources import open_descriptors
-from scripts.acceptance.processes import operations as operations
-from scripts.acceptance.processes.contracts import BoundedCommandError
-from scripts.acceptance.processes.contracts import CommandFailure
+from scripts.acceptance.processes.control import run as operations
+from scripts.acceptance.processes.control.contracts import BoundedCommandError
+from scripts.acceptance.processes.control.contracts import CommandFailure
 from scripts.acceptance.evidence import source as commands
-from scripts.release_verification.candidate_install_contract import CHANNEL_NPM
-from scripts.release_verification.candidate_install_contract import CHANNEL_SHELL
+from scripts.release_verification.candidate_install.channels import CHANNEL_NPM
+from scripts.release_verification.candidate_install.channels import CHANNEL_SHELL
 from scripts.acceptance.evidence.source import VerificationError
-from scripts.test_candidate_source_support import ChildFault, settle_retained
+from scripts.release_tests.fault import ChildFault, settle_retained
 
 
 SHELL = (CHANNEL_SHELL,)

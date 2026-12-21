@@ -5,7 +5,8 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import time
 
-import scripts.acceptance.private_cli.leases as private_cli_leases
+from scripts.acceptance.private_cli.leases import fifo as private_cli_leases
+from scripts.acceptance.private_cli.leases import gate as fixture_gate
 import scripts.acceptance.private_cli.capacity.ownership as private_cli_capacity_ownership
 import scripts.acceptance.private_cli.capacity.records as private_cli_capacity_records
 from scripts.acceptance.directories.policy import require
@@ -144,7 +145,7 @@ def _release_capacity(
 
 
 def _run_capacity(context: WorkspaceContext, count: int, workers: int) -> dict[str, object]:
-    gate = private_cli_leases.LockedReleaseGate.acquire(context.gate_path)
+    gate = fixture_gate.LockedReleaseGate.acquire(context.gate_path)
     context.gates.append(gate)
     tasks, burst_seconds = _dispatch_capacity(context, count, workers)
     task_ids = [task["task_id"] for task in tasks]

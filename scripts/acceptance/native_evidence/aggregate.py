@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from scripts.acceptance.native_evidence.summaries import TreeSummary
-from scripts.acceptance.directories.journal import acquire_exclusive_file_lock
+from scripts.acceptance.directories.exclusive import file_lock
 import re
-from scripts.acceptance.directories.journal import release_exclusive_file_lock
 import stat
 import time
 from scripts.acceptance.native_evidence.cases import _case_reference
@@ -50,9 +49,9 @@ from scripts.acceptance.native_evidence.filesystem import _tree_summary
 from scripts.acceptance.native_evidence.filesystem import _write_atomic
 from scripts.acceptance.native_evidence.proof import _cleanup_observation
 from scripts.acceptance.native_evidence.proof import _source_proof
-from scripts.acceptance.native_evidence.retention import _enforce_retention
-from scripts.acceptance.native_evidence.retention import _publish_completed_retention_receipt
-from scripts.acceptance.native_evidence.retention_records import _retention_count
+from scripts.acceptance.native_evidence.retention.operations import _enforce_retention
+from scripts.acceptance.native_evidence.retention.operations import _publish_completed_retention_receipt
+from scripts.acceptance.native_evidence.retention.records import _retention_count
 from scripts.acceptance.native_evidence.validation import validate_aggregate_receipt
 
 
@@ -110,12 +109,7 @@ def build_aggregate(
     """Build one aggregate while holding its single-writer ownership lock."""
     root = aggregate_root.absolute()
     lock_path = root.parent / ("." + root.name + ".lock")
-    retention_lock_fd = acquire_exclusive_file_lock(
-        root.parent / ".native-acceptance-retention.lock",
-    )
-    lock_fd = -1
-    try:
-        lock_fd = acquire_exclusive_file_lock(lock_path)
+    with file_lock(root.parent / ".native-acceptance-retention.lock"), file_lock(lock_path):
         return _build_aggregate_locked(
             aggregate_root,
             matrix_path,
@@ -125,10 +119,6 @@ def build_aggregate(
             require_pass=require_pass,
             retention_count=retention_count,
         )
-    finally:
-        if lock_fd >= 0:
-            release_exclusive_file_lock(lock_fd)
-        release_exclusive_file_lock(retention_lock_fd)
 
 
 def _existing_aggregate(

@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	taskdirectory "github.com/hishamkaram/delegation-layer/internal/task/directory"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/projectdir"
 )
 
 type selection struct {
@@ -48,56 +48,56 @@ func openScope(ctx context.Context, scope Scope) (*selection, error) {
 	return &selection{root: root, id: digest(string(scope.Kind) + "\x00" + path + "\x00" + scope.ExpectedWorkspace)}, nil
 }
 
-func resolveScope(ctx context.Context, scope Scope) (string, task.DirectoryIdentity, error) {
+func resolveScope(ctx context.Context, scope Scope) (string, taskdirectory.DirectoryIdentity, error) {
 	switch scope.Kind {
 	case Workspace:
 		return resolveWorkspace(ctx, scope)
 	case SharedTemp, UserTemp:
 		if scope.ExpectedWorkspace != "" {
-			return "", task.DirectoryIdentity{}, failure(InvalidRequest, "temp_scope", nil)
+			return "", taskdirectory.DirectoryIdentity{}, failure(InvalidRequest, "temp_scope", nil)
 		}
 		scopes, err := nativeTempScopes(ctx)
 		if err != nil {
-			return "", task.DirectoryIdentity{}, err
+			return "", taskdirectory.DirectoryIdentity{}, err
 		}
 		for _, observed := range scopes {
 			if observed.Kind == scope.Kind {
 				if scope.Directory != "" && scope.Directory != observed.Directory {
-					return "", task.DirectoryIdentity{}, failure(OutsideScope, "temp_scope", nil)
+					return "", taskdirectory.DirectoryIdentity{}, failure(OutsideScope, "temp_scope", nil)
 				}
-				return observed.Directory, task.DirectoryIdentity{}, nil
+				return observed.Directory, taskdirectory.DirectoryIdentity{}, nil
 			}
 		}
-		return "", task.DirectoryIdentity{}, failure(TempUnavailable, "temp_scope", nil)
+		return "", taskdirectory.DirectoryIdentity{}, failure(TempUnavailable, "temp_scope", nil)
 	case DeviceScope:
-		return "", task.DirectoryIdentity{}, failure(InvalidRequest, "scope", nil)
+		return "", taskdirectory.DirectoryIdentity{}, failure(InvalidRequest, "scope", nil)
 	default:
-		return "", task.DirectoryIdentity{}, failure(InvalidRequest, "scope", nil)
+		return "", taskdirectory.DirectoryIdentity{}, failure(InvalidRequest, "scope", nil)
 	}
 }
 
-func resolveWorkspace(ctx context.Context, scope Scope) (string, task.DirectoryIdentity, error) {
+func resolveWorkspace(ctx context.Context, scope Scope) (string, taskdirectory.DirectoryIdentity, error) {
 	if scope.ExpectedWorkspace == "" {
-		return "", task.DirectoryIdentity{}, failure(InvalidRequest, "workspace_guard", nil)
+		return "", taskdirectory.DirectoryIdentity{}, failure(InvalidRequest, "workspace_guard", nil)
 	}
-	identity, err := taskdir.ResolveProjectTokenContext(ctx, scope.ExpectedWorkspace)
+	identity, err := projectdir.ResolveToken(ctx, scope.ExpectedWorkspace)
 	if err != nil {
-		return "", task.DirectoryIdentity{}, classify("workspace_guard", err)
+		return "", taskdirectory.DirectoryIdentity{}, classify("workspace_guard", err)
 	}
 	if scope.Directory != "" && scope.Directory != identity.Path {
-		return "", task.DirectoryIdentity{}, failure(OutsideScope, "workspace_guard", nil)
+		return "", taskdirectory.DirectoryIdentity{}, failure(OutsideScope, "workspace_guard", nil)
 	}
 	canonical, err := filepath.EvalSymlinks(identity.Path)
 	if err != nil {
-		return "", task.DirectoryIdentity{}, classify("workspace_guard", err)
+		return "", taskdirectory.DirectoryIdentity{}, classify("workspace_guard", err)
 	}
 	if canonical != identity.Path {
-		return "", task.DirectoryIdentity{}, failure(Changed, "workspace_guard", nil)
+		return "", taskdirectory.DirectoryIdentity{}, failure(Changed, "workspace_guard", nil)
 	}
 	return canonical, identity, nil
 }
 
-func validateScopeRoot(root *os.Root, path string, expected task.DirectoryIdentity) (resultErr error) {
+func validateScopeRoot(root *os.Root, path string, expected taskdirectory.DirectoryIdentity) (resultErr error) {
 	file, err := root.Open(".")
 	if err != nil {
 		return classify("scope_identity", err)

@@ -8,7 +8,10 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
 )
 
 // Scan performs one finite pass. Session scheduling controls cadence. The
@@ -46,7 +49,7 @@ func (c *Catalog) scanPass(ctx context.Context, observe bool) (progress Progress
 	}
 	complete := true
 	var invalid int64
-	for _, kind := range []taskdir.IndexKind{taskdir.IndexLocal, taskdir.IndexRemote} {
+	for _, kind := range []indexrecord.IndexKind{indexrecord.IndexLocal, indexrecord.IndexRemote} {
 		clean, faults, scanErr := c.scanFamily(ctx, conn, kind, observe)
 		if scanErr != nil {
 			return progress, scanErr
@@ -81,7 +84,7 @@ func closeScanConnection(ctx context.Context, conn *sql.Conn) error {
 	return errors.Join(dropErr, conn.Close())
 }
 
-func (c *Catalog) scanFamily(ctx context.Context, conn *sql.Conn, kind taskdir.IndexKind, observe bool) (clean bool, invalid int64, resultErr error) {
+func (c *Catalog) scanFamily(ctx context.Context, conn *sql.Conn, kind indexrecord.IndexKind, observe bool) (clean bool, invalid int64, resultErr error) {
 	scan, err := c.reader.OpenIndexScan(ctx, kind)
 	if err != nil {
 		return false, 0, err
@@ -128,12 +131,12 @@ func (c *Catalog) finishScanBatch(ctx context.Context, observe bool) error {
 	return nil
 }
 
-func (c *Catalog) readMetadataBatch(ctx context.Context, kind taskdir.IndexKind, candidates []taskdir.IndexCandidate) ([]Row, bool, int64) {
+func (c *Catalog) readMetadataBatch(ctx context.Context, kind indexrecord.IndexKind, candidates []indexrecord.IndexCandidate) ([]Row, bool, int64) {
 	batch := make([]Row, 0, len(candidates))
 	clean := true
 	var invalid int64
 	for _, candidate := range candidates {
-		if task.ValidateTaskID(candidate.ID) != nil {
+		if recordid.ValidateTaskID(candidate.ID) != nil {
 			invalid++
 			continue
 		}
@@ -143,7 +146,7 @@ func (c *Catalog) readMetadataBatch(ctx context.Context, kind taskdir.IndexKind,
 		if err == nil {
 			row, err = c.readMetadata(ctx, id)
 		}
-		if errors.Is(err, task.ErrTaskPruned) {
+		if prooferr.DecisionIs(err, taskretirement.ErrTaskPruned) {
 			// A task retired after enumeration is absent, not a source fault.
 			continue
 		}
@@ -258,7 +261,7 @@ func unseenEntries(ctx context.Context, conn *sql.Conn, kind, id string) (values
 // represent valid timestamps before 1678 or after 2262.
 const timestampLayout = "2006-01-02T15:04:05.000000000Z"
 
-func createdValue(value taskdir.IndexMetadata) string {
+func createdValue(value indexrecord.IndexMetadata) string {
 	if !value.CreatedAtKnown {
 		return ""
 	}

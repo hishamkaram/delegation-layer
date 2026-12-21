@@ -45,7 +45,7 @@ jobs:
       - name: Install pinned supervisor test binaries
         env:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: ./scripts/install-test-supervisor.sh
+        run: ./scripts/pueue_assets/install.sh
       - name: Install locked Claude Code
         run: |
           provider_dir="$RUNNER_TEMP/ccr-provider"
@@ -71,7 +71,7 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/bin:$GITHUB_WORKSPACE/bin/test-supervisor:$PATH"
           # Prove the native ps format/Wait before the failure-only diagnostic consumer runs.
-          python3 -m unittest discover -s scripts/acceptance/provider_drivers/ccr/tests -t scripts -p test_ccr_fixture.py -k native_cpu_snapshot -v
+          python3 -m unittest discover -s scripts/acceptance/provider_drivers/ccr/tests -t scripts -p test_cpu.py -k native_cpu_snapshot -v
           # This job proves provider lifecycle. macOS host load is not owned by
           # the fixture; the platform gate retains default-on resource tests.
           # Temporary mitigation, owned by CI maintainers: this scenario does

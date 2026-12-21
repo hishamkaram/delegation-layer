@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.acceptance.directories import operations as directory_operations
+from scripts.acceptance.testing.resources import DirectoryPinOwner
 
 
 SEALED_MODE = 0o500
@@ -115,7 +116,7 @@ class SealedOwnedCleanupTests(unittest.TestCase):
 
     def owned_tree(self, workspace=None):
         workspace = self.root if workspace is None else workspace
-        owner = directory_operations.DirectoryOwner()
+        owner = DirectoryPinOwner(self)
         token = owner.create("owned", workspace / "owned", workspace)
         (token.directory / "views" / "ns").mkdir(parents=True)
         return token

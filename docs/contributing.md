@@ -47,7 +47,7 @@ relative to their directory, or through `PATH`. `PATH` lookup selects `pueue`;
 `pueued` must sit beside the resolved client, rather than elsewhere on `PATH`.
 `make build` does not supply that pair. Runtime compatibility follows required
 command/schema behavior; `4.0.4` is the
-[test download](../scripts/install-test-supervisor.sh) and
+[test download](../scripts/pueue_assets/install.sh) and
 [fixture baseline](../internal/pueue/testdata/README.md), not a runtime version
 pin or provider allowlist. The download helper installs only Pueue from fixed,
 verified `v0.3.1` distribution archives. It verifies the compressed archive and
@@ -97,7 +97,7 @@ Run focused tests while editing. Recognized documentation, skill-content, and
 diagram changes use `make check-docs`. Pull requests and pushes to main use the
 light content checks only when every changed entry matches the content paths
 and ordinary non-executable file modes in the authoritative
-[CI selector](../scripts/ci_scope.py). Unknown paths, including historical
+[CI selector](../scripts/change_scope/cli.py). Unknown paths, including historical
 fixtures under `internal/`, unexpected modes, runtime, install/build logic, CI
 policy, and uncertain or mixed changes use the full project gate on stable source:
 
@@ -200,7 +200,7 @@ result through the user's installed Codex account, explicitly opt in:
 DELEGATE_TEST_LIVE_CODEX=1 \
 DELEGATE_TEST_PUEUE=/absolute/installed/pueue \
 DELEGATE_TEST_PUEUED=/absolute/installed/pueued \
-go test -race -count=1 -timeout=30m ./internal/app -run '^TestSupervisorRuntimeRestartOrphanPublicCLINative$'
+go test -race -count=1 -timeout=30m ./internal/app/testsupport/nativecli -run '^TestSupervisorRuntimeRestartOrphanPublicCLINative$'
 ```
 
 Run outside a supervised task on native Linux or macOS with the pinned compiler
@@ -265,8 +265,8 @@ this controlled provider fixture.
 
 The frontend packages own form values/presentation; `app.Workbench` and existing
 domain owners retain validation and writes. CLI help and form defaults derive
-from real command registration in `internal/app/cli.go` and the typed command
-engine, rather than another command/flag catalog. Changes to user-visible
+from the typed command engine in `internal/app/commandparser/commands.go`.
+Changes to user-visible
 controls also reconcile the [TUI guide](terminal-workbench.md), command/result
 references and affected architecture guidance before final review.
 
@@ -311,6 +311,40 @@ Neither check establishes native child-process closure by itself.
 
 Use the [architecture guidance](../agents/_data/maintainability-contract.md#architecture-guidance)
 when changing ownership or dependencies. Tests and fixtures are maintained code.
+Every change follows the [module organization rule](../agents/_data/maintainability-contract.md#module-organization).
+Complete the PR ownership section with source evidence, including the independent
+assessment. If no responsibility changes, explain why.
+
+Run `make check-organization` after adding or moving files. Both platform
+and documentation gates check tracked and untracked paths, including tests,
+fixtures and scripts. Put related files in the actual owner instead of giving
+them a common prefix. Preserve native test discovery and platform suffixes.
+Keep unrelated decisions separate even if the names happen to match.
+
+When the check flags an unusually large source, follow the
+[growth review rule](../agents/_data/maintainability-contract.md#module-organization).
+Compare earlier and current owners, including files combined in the change.
+Split independent decisions and move their consumers and tests. For cohesive
+sources still flagged, use the path and source digest printed by the check and
+record the reason in [cohesion.json](../agents/_data/cohesion.json).
+Explain the decision in the PR for independent review. Check growth below
+the automated triggers too.
+
+The Linux and macOS platform gates run the typed guard in the ordinary race
+suite. The gate requires actual passes from the guard, its paired fixtures and
+its registry checks. A skipped or missing guard fails the gate. Use
+`go test -count=1 ./internal/architecture` for focused feedback. The guard
+checks resolved control journal writers and import direction. Presentation
+can use a log descriptor without acquiring a store. A new writer must belong
+to the journal's owner. Moving the writer requires updating the permission
+and its fixtures. Test sources share the capability checks, while external
+tests can exercise the real entry points.
+
+An import check cannot identify duplicated business decisions. Direct typed
+references cannot establish the behavior of a dynamic callback. Inspect those
+paths, the actual test selections and any source outside the host build during
+independent review. Preserve the existing script ownership and static gates.
+
 `make fmt` and `make fmt-check` use the Git source inventory, including untracked
 and build-excluded Go source and excluding ignored scratch. The formatter uses
 `--kind go --allow-empty` so a checkout with no Go files is a no-op.
@@ -360,8 +394,9 @@ private stderr. Permanent, rate-limit, unknown and process-lifecycle failures
 stop; source completeness, size and Git-blob checks still apply. Installer
 mutations and provider tasks are not replayed by this policy.
 
-The repository-wide `scripts/verify_acceptance_ownership.py` and its root test
-remain governance tools: their owner is the repository inventory, not a scenario.
+The repository-wide acceptance guard and its tests live under
+`scripts/maintainability/ownership/`. Run `make verify-acceptance-ownership`
+to check the inventory and exercise the guard.
 Unrelated release, toolchain, static-analysis and skill checks also keep their
 existing owners. Follow [module organization](../agents/_data/maintainability-contract.md#module-organization)
 when moving a complete capability and its tests; flat files alone do not justify
@@ -944,7 +979,7 @@ and hidden expected actions/artifacts plus rationale. IDs are unique and never
 leak into visible text. Inputs are synthetic. Both sides get the same bounded
 assignment and differ only in the fact/constraint being tested. Grade behavior,
 not keywords; a hypothetical exercise is not runtime evidence or merge approval.
-The existing scripts/skill_eval_cases.py owns the format and closed vocabulary.
+`scripts/maintainability/skills/cases.py` owns the format and closed vocabulary.
 Paid model evaluations require their own authorization; no new evaluation
 framework or contributor receipt format is introduced.
 

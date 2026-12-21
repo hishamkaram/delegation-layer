@@ -35,7 +35,7 @@ download_tool_archive() {
     # API route. Certificate, permanent HTTP and local write errors stay errors.
     if [[ "${status}" =~ ^(7|18|28|52|55|56)$ || ( "${status}" -eq 22 && "${http_status}" =~ ^5[0-9][0-9]$ ) ]]; then
         echo "Release download failed (curl ${status}, HTTP ${http_status}); trying the exact pinned asset through GitHub's API." >&2
-        if python3 "${SCRIPT_DIR}/github_release_asset.py" --url "${url}" --max-bytes "${max_bytes}" >"${destination}"; then
+        if python3 "${SCRIPT_DIR}/release_verification/assetcli.py" --url "${url}" --max-bytes "${max_bytes}" >"${destination}"; then
             return 0
         fi
         echo "ERROR: API fallback failed after release download failure (curl ${status}, HTTP ${http_status})." >&2

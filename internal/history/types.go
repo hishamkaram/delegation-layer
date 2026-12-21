@@ -9,7 +9,9 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
 )
 
 var (
@@ -41,19 +43,19 @@ type Options struct {
 }
 
 type Identity struct {
-	Kind   taskdir.IndexKind
+	Kind   indexrecord.IndexKind
 	TaskID string
 }
 
 func (id Identity) Validate() error {
-	if id.Kind != taskdir.IndexLocal && id.Kind != taskdir.IndexRemote {
+	if id.Kind != indexrecord.IndexLocal && id.Kind != indexrecord.IndexRemote {
 		return fmt.Errorf("invalid history source kind %q", id.Kind)
 	}
-	return task.ValidateTaskID(id.TaskID)
+	return recordid.ValidateTaskID(id.TaskID)
 }
 
 func (id Identity) Handle() string {
-	if id.Kind == taskdir.IndexRemote {
+	if id.Kind == indexrecord.IndexRemote {
 		return "remote:" + id.TaskID
 	}
 	return id.TaskID
@@ -78,7 +80,7 @@ type ObservationResult struct {
 
 type Row struct {
 	Identity
-	Metadata         taskdir.IndexMetadata
+	Metadata         indexrecord.IndexMetadata
 	Device           string
 	Observation      *Observation
 	Fault            string
@@ -94,7 +96,7 @@ const (
 
 // Filters apply to dated observations, never a claim of global current state.
 type Query struct {
-	Kind                                             taskdir.IndexKind
+	Kind                                             indexrecord.IndexKind
 	Search, Admission, Liveness, Publication, Status string
 	After                                            string
 	Limit                                            int

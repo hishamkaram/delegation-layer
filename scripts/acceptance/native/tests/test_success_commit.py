@@ -14,6 +14,8 @@ from scripts.acceptance.native.tests.support import lifetime_closure_source
 from scripts.acceptance.evidence.bounded_files import BoundedReadError
 from scripts.acceptance.evidence.bounded_files import ReadFailure
 from scripts.acceptance.native import workflow as gate
+from scripts.acceptance.evidence.validation import AcceptanceFailure
+import scripts.acceptance.native.scenarios as acceptance_scenarios
 from scripts.acceptance.native import lifecycle as lifecycle_impl
 
 
@@ -77,13 +79,13 @@ class SuccessCommitTests(unittest.TestCase):
 
     def main(self, *patches) -> tuple[int, RecordingAcceptance]:
         home = self.root / "home"
-        with patch.object(gate.Path, "home", return_value=home), \
+        with patch.object(Path, "home", return_value=home), \
                 patch.object(entry, "choose_output", return_value=self.output), \
                 patch.object(entry, "NativeAcceptance", RecordingAcceptance), \
                 patch.object(gate, "reject_tmp"), \
                 patch.object(gate, "require_discovery"), \
                 patch.object(lifecycle_impl, "NATIVE_OBSERVER_DIRECTORY", self.delegate.parent), \
-                patch.object(gate.acceptance_scenarios, "run", side_effect=self.scenario):
+                patch.object(acceptance_scenarios, "run", side_effect=self.scenario):
             for active in patches:
                 active.start()
             try:
@@ -146,7 +148,7 @@ class SuccessCommitTests(unittest.TestCase):
                     self.assertFalse(run.finalize(False))
                     self.assertFalse(run.finalize(True))
                 self.assert_everything_retained(run)
-                with self.assertRaisesRegex(gate.AcceptanceFailure, "candidate was not committed"):
+                with self.assertRaisesRegex(AcceptanceFailure, "candidate was not committed"):
                     run.publish_success()
 
     def test_publication_failure_after_cleanup_keeps_the_full_committed_candidate(self):
@@ -214,7 +216,7 @@ class SuccessCommitTests(unittest.TestCase):
                     owner.publish_success(**options)
                     self.assertEqual((output / "success.json").read_bytes(), (output / CANDIDATE).read_bytes())
                 else:
-                    with self.assertRaises(gate.AcceptanceFailure):
+                    with self.assertRaises(AcceptanceFailure):
                         owner.publish_success(**options)
                     self.assertFalse((output / "success.json").exists())
 

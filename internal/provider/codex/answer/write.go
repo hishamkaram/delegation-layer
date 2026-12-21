@@ -1,0 +1,35 @@
+package answer
+
+import (
+	"errors"
+	"fmt"
+	"io"
+
+	cxcontract "github.com/hishamkaram/delegation-layer/internal/provider/codex/contract"
+)
+
+func Write(out io.Writer, data []byte) error {
+	if out == nil {
+		return errors.New("nil codex answer sink")
+	}
+	for len(data) > 0 {
+		chunk := data
+		if len(chunk) > cxcontract.AnswerChunkBytes {
+			chunk = chunk[:cxcontract.AnswerChunkBytes]
+		}
+		n, err := out.Write(chunk)
+		if n < 0 || n > len(chunk) {
+			return fmt.Errorf("answer writer returned invalid byte count %d", n)
+		}
+		if n > 0 {
+			data = data[n:]
+		}
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+	}
+	return nil
+}

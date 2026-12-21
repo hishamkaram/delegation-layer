@@ -5,27 +5,35 @@ import (
 	"errors"
 	"io"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
+	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/framing"
+	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/retiredadmission"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/remotecontrol"
 	"github.com/hishamkaram/delegation-layer/internal/remote"
-	"github.com/hishamkaram/delegation-layer/internal/remote/payload"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	peercheck "github.com/hishamkaram/delegation-layer/internal/remote/capability"
+	"github.com/hishamkaram/delegation-layer/internal/remote/intentrecord"
+	remoteinputsbinding "github.com/hishamkaram/delegation-layer/internal/remote/payload/inputs/binding"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	remotewire "github.com/hishamkaram/delegation-layer/internal/remote/wire"
+	"github.com/hishamkaram/delegation-layer/internal/task/connectorfeature"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskremote "github.com/hishamkaram/delegation-layer/internal/task/remotebinding"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
+	taskstatepath "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
 )
 
 func (c Client) Serve(input io.Reader, output io.Writer) int {
-	lifetime.PrepareRemoteControlProcess()
+	remotecontrol.PrepareRemoteControlProcess()
 	ctx, cancel := context.WithTimeout(context.Background(), remote.DefaultTransferTimeout)
 	defer cancel()
-	reader, err := newRemoteInput(ctx, input, remote.DefaultTransferIdleTimeout)
+	reader, err := framing.NewInput(ctx, input, remote.DefaultTransferIdleTimeout)
 	if err != nil {
 		return 2
 	}
-	writer, err := newRemoteOutput(ctx, output, remote.DefaultTransferIdleTimeout)
+	writer, err := framing.NewOutput(ctx, output, remote.DefaultTransferIdleTimeout)
 	if err != nil {
 		return 2
 	}
-	frame := remote.Framer{Reader: reader, Writer: writer}
+	frame := remotewire.Framer{Reader: reader, Writer: writer}
 	request, err := frame.ReadRequest()
 	if err != nil {
 		return 2
@@ -37,35 +45,35 @@ func (c Client) Serve(input io.Reader, output io.Writer) int {
 	return 0
 }
 
-func (c Client) Execute(ctx context.Context, request remote.Request) (response remote.Response) {
-	response.Version = remote.ProtocolVersion
-	if request.Operation == remote.Admit {
+func (c Client) Execute(ctx context.Context, request remoteprotocol.Request) (response remoteprotocol.Response) {
+	response.Version = remoteprotocol.ProtocolVersion
+	if request.Operation == remoteprotocol.Admit {
 		response.TaskRecord = "not_created"
 	}
-	if request.Operation == remote.Reconcile {
+	if request.Operation == remoteprotocol.Reconcile {
 		response.TaskRecord = "unknown"
 	}
 	if err := request.Validate(); err != nil {
-		response.Failure = remote.FailureResponse("invalid_request", err)
+		response.Failure = remoteprotocol.FailureResponse("invalid_request", err)
 		return response
 	}
-	root, err := tasklifecycle.ResolveRoot(request.Root)
+	root, err := taskstatepath.ResolveRoot(request.Root)
 	if err != nil {
-		response.Failure = remote.FailureResponse("root_unavailable", err)
+		response.Failure = remoteprotocol.FailureResponse("root_unavailable", err)
 		return response
 	}
 	response.Identity.Root = root
 	if request.Expected != nil && request.Root != request.Expected.Root {
-		response.Failure = remote.FailureResponse("identity_mismatch", remote.ErrIdentity)
+		response.Failure = remoteprotocol.FailureResponse("identity_mismatch", remoteprotocol.ErrIdentity)
 		return response
 	}
 	if err = c.prepareRemoteRoot(ctx, request.Operation, root); err != nil {
-		response.Failure = remote.FailureResponse("root_unavailable", err)
+		response.Failure = remoteprotocol.FailureResponse("root_unavailable", err)
 		return response
 	}
 	reader, err := c.Stores.Read(ctx, root, c.pin)
 	if err != nil {
-		response.Failure = remote.FailureResponse("root_unavailable", err)
+		response.Failure = remoteprotocol.FailureResponse("root_unavailable", err)
 		return response
 	}
 	defer func() {
@@ -75,7 +83,7 @@ func (c Client) Execute(ctx context.Context, request remote.Request) (response r
 	}()
 	pin, err := reader.PinRootContext(ctx)
 	if err != nil {
-		response.Failure = remote.FailureResponse("root_unavailable", err)
+		response.Failure = remoteprotocol.FailureResponse("root_unavailable", err)
 		return response
 	}
 	// Retain the original rooted reader until the operation settles. Every actual
@@ -84,24 +92,27 @@ func (c Client) Execute(ctx context.Context, request remote.Request) (response r
 		response = verifyRemoteFinalPin(ctx, reader, pin, request.Operation, response)
 	}()
 	if err = bindRemoteResponseIdentity(request, pin, &response); err != nil {
-		response.Failure = remote.FailureResponse("identity_mismatch", err)
+		response.Failure = remoteprotocol.FailureResponse("identity_mismatch", err)
 		return response
 	}
 	c.pin = &pin
-	response.Capabilities = []string{"remote-v1", "existing-only-reconcile", "five-attempt-recovery", "declared-files", remote.OutputSilenceCapability, task.ExecutionBudgetFeature, remote.ResourceGuardCapability, remote.DataLayoutCapability, remote.LogsCapability, remote.RetirementCapability}
+	response.Capabilities = []string{"remote-v1", "existing-only-reconcile", "five-attempt-recovery", "declared-files", peercheck.OutputSilenceCapability, connectorfeature.ExecutionBudgetFeature, peercheck.ResourceGuardCapability, remoteprotocol.DataLayoutCapability, remoteprotocol.LogsCapability, remoteprotocol.RetirementCapability}
 	request.Root = response.Identity.Root
-	if err = verifyRemoteOperationBinding(ctx, reader, request); err != nil {
-		response.Failure = remoteBindingFailure(err)
-		return response
+	if remoteTaskOperation(request.Operation) {
+		stored, readErr := reader.ReadTaskRequest(ctx, request.TaskID)
+		if failure := request.BindingFailure(stored, readErr); failure != nil {
+			response.Failure = failure
+			return response
+		}
 	}
 
 	return c.routeRemoteOperation(ctx, request, response)
 }
 
-func verifyRemoteFinalPin(ctx context.Context, reader *taskdir.ReadOnlyStore, pin taskdir.RootPin, operation remote.Operation, response remote.Response) remote.Response {
+func verifyRemoteFinalPin(ctx context.Context, reader *taskdir.ReadOnlyStore, pin taskdir.RootPin, operation remoteprotocol.Operation, response remoteprotocol.Response) remoteprotocol.Response {
 	observed, err := reader.PinRootContext(ctx)
 	if err == nil && !observed.Equal(pin) {
-		err = remote.ErrIdentity
+		err = remoteprotocol.ErrIdentity
 	}
 	if err != nil {
 		return remoteFinalPinFailure(operation, response, err)
@@ -109,8 +120,8 @@ func verifyRemoteFinalPin(ctx context.Context, reader *taskdir.ReadOnlyStore, pi
 	return response
 }
 
-func (c Client) prepareRemoteRoot(ctx context.Context, operation remote.Operation, root string) error {
-	if operation != remote.Prepare {
+func (c Client) prepareRemoteRoot(ctx context.Context, operation remoteprotocol.Operation, root string) error {
+	if operation != remoteprotocol.Prepare {
 		return nil
 	}
 	store, err := c.Stores.Open(ctx, root, true, c.pin)
@@ -122,7 +133,7 @@ func (c Client) prepareRemoteRoot(ctx context.Context, operation remote.Operatio
 
 // bindRemoteResponseIdentity derives the reply identity from the selected root
 // pin, retaining the caller's authenticated host and accepted root identity.
-func bindRemoteResponseIdentity(request remote.Request, pin taskdir.RootPin, response *remote.Response) error {
+func bindRemoteResponseIdentity(request remoteprotocol.Request, pin taskdir.RootPin, response *remoteprotocol.Response) error {
 	response.Identity.RootID, response.Identity.RootDevice, response.Identity.RootInode = pin.RootID(), pin.Device(), pin.Inode()
 	if request.Expected == nil {
 		return nil
@@ -135,52 +146,52 @@ func bindRemoteResponseIdentity(request remote.Request, pin taskdir.RootPin, res
 	return nil
 }
 
-func (c Client) routeRemoteOperation(ctx context.Context, request remote.Request, response remote.Response) remote.Response {
-	if request.Operation == remote.Hello || request.Operation == remote.Prepare {
+func (c Client) routeRemoteOperation(ctx context.Context, request remoteprotocol.Request, response remoteprotocol.Response) remoteprotocol.Response {
+	if request.Operation == remoteprotocol.Hello || request.Operation == remoteprotocol.Prepare {
 		return c.probeRemoteContext(ctx, request, response)
 	}
 	if request.Expected == nil {
-		response.Failure = remote.FailureResponse("identity_required", remote.ErrIdentity)
+		response.Failure = remoteprotocol.FailureResponse("identity_required", remoteprotocol.ErrIdentity)
 		return response
 	}
 	if response.RootPinChanged && !remotePassiveRequest(request) {
-		response.Failure = remote.FailureResponse("root_pin_changed", remote.ErrIdentity)
+		response.Failure = remoteprotocol.FailureResponse("root_pin_changed", remoteprotocol.ErrIdentity)
 		return response
 	}
 	switch request.Operation {
-	case remote.Status, remote.Collect, remote.Events:
+	case remoteprotocol.Status, remoteprotocol.Collect, remoteprotocol.Events:
 		return c.Local.Observe(ctx, *c.pin, request, response, response.RootPinChanged)
-	case remote.Usage, remote.Retire:
+	case remoteprotocol.Usage, remoteprotocol.Retire:
 		return c.storageRemote(ctx, request, response)
-	case remote.Download:
+	case remoteprotocol.Download:
 		return c.downloadRemote(ctx, request, response)
-	case remote.Admit, remote.Reconcile:
+	case remoteprotocol.Admit, remoteprotocol.Reconcile:
 		return c.admitRemote(ctx, request, response)
-	case remote.Cancel, remote.Reply, remote.Steer:
+	case remoteprotocol.Cancel, remoteprotocol.Reply, remoteprotocol.Steer:
 		return c.Local.Observe(ctx, *c.pin, request, response, false)
-	case remote.StageBegin, remote.StageChunk, remote.StageCommit:
+	case remoteprotocol.StageBegin, remoteprotocol.StageChunk, remoteprotocol.StageCommit:
 		return c.transferRemote(ctx, request, response)
-	case remote.Hello, remote.Prepare:
-		response.Failure = remote.FailureResponse("unsupported_operation", remote.ErrProtocol)
+	case remoteprotocol.Hello, remoteprotocol.Prepare:
+		response.Failure = remoteprotocol.FailureResponse("unsupported_operation", remoteprotocol.ErrProtocol)
 		return response
 	}
-	response.Failure = remote.FailureResponse("unsupported_operation", remote.ErrProtocol)
+	response.Failure = remoteprotocol.FailureResponse("unsupported_operation", remoteprotocol.ErrProtocol)
 	return response
 }
 
-func remotePassiveRequest(request remote.Request) bool {
+func remotePassiveRequest(request remoteprotocol.Request) bool {
 	switch request.Operation {
-	case remote.Status, remote.Collect, remote.Events, remote.Usage, remote.Download:
+	case remoteprotocol.Status, remoteprotocol.Collect, remoteprotocol.Events, remoteprotocol.Usage, remoteprotocol.Download:
 		return true
-	case remote.Retire:
+	case remoteprotocol.Retire:
 		return !request.Apply
-	case remote.Hello, remote.Prepare, remote.Admit, remote.Reconcile, remote.Cancel, remote.Reply, remote.Steer, remote.StageBegin, remote.StageChunk, remote.StageCommit:
+	case remoteprotocol.Hello, remoteprotocol.Prepare, remoteprotocol.Admit, remoteprotocol.Reconcile, remoteprotocol.Cancel, remoteprotocol.Reply, remoteprotocol.Steer, remoteprotocol.StageBegin, remoteprotocol.StageChunk, remoteprotocol.StageCommit:
 		return false
 	}
 	return false
 }
 
-func (c Client) verifyRemoteAdmissionInputs(ctx context.Context, intent remote.Intent, digest string) error {
+func (c Client) verifyRemoteAdmissionInputs(ctx context.Context, intent remoteprotocol.Intent, digest string) error {
 	if intent.InputSHA256 == "" {
 		return nil
 	}
@@ -188,64 +199,35 @@ func (c Client) verifyRemoteAdmissionInputs(ctx context.Context, intent remote.I
 	if err != nil {
 		return err
 	}
-	inputErr := payload.VerifyInputs(ctx, store, intent, digest)
+	inputErr := remoteinputsbinding.VerifyInputs(ctx, store, intent, digest)
 	return errors.Join(inputErr, store.Close())
 }
 
-func remoteTaskOperation(operation remote.Operation) bool {
+func remoteTaskOperation(operation remoteprotocol.Operation) bool {
 	switch operation {
-	case remote.Status, remote.Collect, remote.Events, remote.Cancel, remote.Reply, remote.Steer, remote.Download, remote.Usage, remote.Retire:
+	case remoteprotocol.Status, remoteprotocol.Collect, remoteprotocol.Events, remoteprotocol.Cancel, remoteprotocol.Reply, remoteprotocol.Steer, remoteprotocol.Download, remoteprotocol.Usage, remoteprotocol.Retire:
 		return true
-	case remote.Hello, remote.Prepare, remote.Admit, remote.Reconcile, remote.StageBegin, remote.StageChunk, remote.StageCommit:
+	case remoteprotocol.Hello, remoteprotocol.Prepare, remoteprotocol.Admit, remoteprotocol.Reconcile, remoteprotocol.StageBegin, remoteprotocol.StageChunk, remoteprotocol.StageCommit:
 		return false
 	}
 	return false
 }
 
-func verifyRemoteTaskBinding(ctx context.Context, reader *taskdir.ReadOnlyStore, request remote.Request) error {
-	stored, err := reader.ReadTaskRequest(ctx, request.TaskID)
-	if task.RecordAbsent(err) {
-		return remote.ErrAcceptanceUnknown
-	}
-	if err != nil {
-		return err
-	}
-	if request.IntentSHA256 == "" || stored.Remote == nil || stored.Remote.IntentSHA256 != request.IntentSHA256 {
-		return remote.ErrIdentity
-	}
-	return nil
-}
-
-func verifyRemoteOperationBinding(ctx context.Context, reader *taskdir.ReadOnlyStore, request remote.Request) error {
-	if !remoteTaskOperation(request.Operation) {
-		return nil
-	}
-	return verifyRemoteTaskBinding(ctx, reader, request)
-}
-
-func remoteBindingFailure(err error) *remote.Failure {
-	code := "identity_mismatch"
-	if errors.Is(err, remote.ErrAcceptanceUnknown) {
-		code = "acceptance_unknown"
-	}
-	return remote.FailureResponse(code, err)
-}
-
 // A changed destination binding invalidates even an earlier absence receipt.
 // Admission or recovery may already have progressed against the original root;
 // the caller must reconcile the same identity rather than treat it as failed.
-func remoteFinalPinFailure(operation remote.Operation, response remote.Response, cause error) remote.Response {
-	failed := remote.Response{Version: remote.ProtocolVersion, Identity: response.Identity, Failure: remote.FailureResponse("root_identity_changed", cause), Diagnostics: response.Diagnostics}
-	if operation == remote.Admit || operation == remote.Reconcile {
+func remoteFinalPinFailure(operation remoteprotocol.Operation, response remoteprotocol.Response, cause error) remoteprotocol.Response {
+	failed := remoteprotocol.Response{Version: remoteprotocol.ProtocolVersion, Identity: response.Identity, Failure: remoteprotocol.FailureResponse("root_identity_changed", cause), Diagnostics: response.Diagnostics}
+	if operation == remoteprotocol.Admit || operation == remoteprotocol.Reconcile {
 		failed.TaskRecord = "unknown"
-		failed.Failure = remote.FailureResponse("acceptance_unknown", errors.Join(remote.ErrAcceptanceUnknown, cause))
+		failed.Failure = remoteprotocol.FailureResponse("acceptance_unknown", errors.Join(remoteprotocol.ErrAcceptanceUnknown, cause))
 	}
 	return failed
 }
 
-func (c Client) probeRemoteContext(ctx context.Context, request remote.Request, response remote.Response) remote.Response {
+func (c Client) probeRemoteContext(ctx context.Context, request remoteprotocol.Request, response remoteprotocol.Response) remoteprotocol.Response {
 	if err := c.requireRemoteResident(ctx, response.Identity.Root); err != nil {
-		response.Failure = remote.FailureResponse("resident_not_ready", err)
+		response.Failure = remoteprotocol.FailureResponse("resident_not_ready", err)
 		return response
 	}
 	if request.Provider != "" && request.Cwd != "" {
@@ -254,43 +236,43 @@ func (c Client) probeRemoteContext(ctx context.Context, request remote.Request, 
 	return response
 }
 
-func (c Client) admitRemote(ctx context.Context, request remote.Request, response remote.Response) remote.Response {
+func (c Client) admitRemote(ctx context.Context, request remoteprotocol.Request, response remoteprotocol.Response) remoteprotocol.Response {
 	if request.Intent == nil || request.Intent.TaskID != request.TaskID {
-		response.Failure = remote.FailureResponse("invalid_intent", remote.ErrProtocol)
+		response.Failure = remoteprotocol.FailureResponse("invalid_intent", remoteprotocol.ErrProtocol)
 		return response
 	}
 	intent := *request.Intent
 	if err := intent.Destination.Match(response.Identity); err != nil {
-		response.Failure = remote.FailureResponse("identity_mismatch", err)
+		response.Failure = remoteprotocol.FailureResponse("identity_mismatch", err)
 		return response
 	}
-	if int64(len(request.Data)) != intent.Brief.Length || task.ComputeSHA256(request.Data) != intent.Brief.SHA256 {
-		response.Failure = remote.FailureResponse("brief_mismatch", remote.ErrConflict)
+	if int64(len(request.Data)) != intent.Brief.Length || taskdigest.ComputeSHA256(request.Data) != intent.Brief.SHA256 {
+		response.Failure = remoteprotocol.FailureResponse("brief_mismatch", remoteprotocol.ErrConflict)
 		return response
 	}
-	digest, err := remote.IntentDigest(intent)
+	digest, err := intentrecord.Digest(intent)
 	if err != nil {
-		response.Failure = remote.FailureResponse("invalid_intent", err)
+		response.Failure = remoteprotocol.FailureResponse("invalid_intent", err)
 		return response
 	}
 	request.IntentSHA256 = digest
-	if retained, retired, retireErr := c.RetiredAdmission(ctx, *c.pin, request, response, nil); retireErr != nil {
+	if retained, retired, retireErr := (retiredadmission.Proof{Stores: c.Stores, Local: c.Local}).Admit(ctx, *c.pin, request, response, nil); retireErr != nil {
 		response.TaskRecord = "unknown"
-		response.Failure = remote.FailureResponse("retirement_evidence_unavailable", retireErr)
+		response.Failure = remoteprotocol.FailureResponse("retirement_evidence_unavailable", retireErr)
 		return response
 	} else if retired {
 		return retained
 	}
-	if request.Operation == remote.Admit {
+	if request.Operation == remoteprotocol.Admit {
 		if err = c.requireRemoteResident(ctx, intent.Destination.Root); err != nil {
-			response.Failure = remote.FailureResponse("resident_not_ready", err)
+			response.Failure = remoteprotocol.FailureResponse("resident_not_ready", err)
 			return response
 		}
 	}
 	if err = c.verifyRemoteAdmissionInputs(ctx, intent, digest); err != nil {
-		response.Failure = remote.FailureResponse("input_unavailable", err)
+		response.Failure = remoteprotocol.FailureResponse("input_unavailable", err)
 		return response
 	}
-	binding := &task.RemoteBinding{OriginRootID: intent.OriginRootID, IntentSHA256: digest, InputSHA256: intent.InputSHA256, OutputPaths: intent.OutputPaths, StorageLayout: intent.StorageLayout}
+	binding := &taskremote.RemoteBinding{OriginRootID: intent.OriginRootID, IntentSHA256: digest, InputSHA256: intent.InputSHA256, OutputPaths: intent.OutputPaths, StorageLayout: intent.StorageLayout}
 	return c.Local.Admit(ctx, *c.pin, request, binding, response)
 }

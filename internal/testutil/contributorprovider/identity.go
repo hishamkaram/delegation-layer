@@ -4,15 +4,16 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/hishamkaram/delegation-layer/internal/execution"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
 )
 
 // identityFactory observes the fixture's bounded envelope. Only the runner's
 // callback owns persistence; this observer never opens protocol records.
-func identityFactory(taskID string) func(task.SessionExpectation, func(task.SessionIdentity) error) (execution.IdentityObserver, error) {
-	return func(expected task.SessionExpectation, record func(task.SessionIdentity) error) (execution.IdentityObserver, error) {
-		if err := task.ValidateTaskID(taskID); err != nil {
+func identityFactory(taskID string) func(tasksession.SessionExpectation, func(tasksession.SessionIdentity) error) (exectransport.IdentityObserver, error) {
+	return func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.IdentityObserver, error) {
+		if err := recordid.ValidateTaskID(taskID); err != nil {
 			return nil, err
 		}
 		if record == nil {
@@ -33,7 +34,7 @@ type identityObserver struct {
 	mu        sync.Mutex
 	taskID    string
 	sessionID string
-	record    func(task.SessionIdentity) error
+	record    func(tasksession.SessionIdentity) error
 	data      []byte
 	overflow  bool
 	completed bool
@@ -68,6 +69,6 @@ func (o *identityObserver) Complete() error {
 	if o.overflow || decodeEnvelope(o.data, &envelope) != nil || envelope.TaskID != o.taskID || envelope.SessionID != o.sessionID {
 		return nil
 	}
-	o.err = o.record(task.SessionIdentity{Provider: Provider, ConversationID: envelope.SessionID})
+	o.err = o.record(tasksession.SessionIdentity{Provider: Provider, ConversationID: envelope.SessionID})
 	return o.err
 }

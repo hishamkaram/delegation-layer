@@ -7,8 +7,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
 type schemaObject struct {
@@ -35,7 +36,7 @@ BEGIN SELECT RAISE(ABORT, 'catalog identity is permanent'); END`},
 	PRIMARY KEY (scope, project_kind, project_path, team_id),
 	CHECK ((scope = 'user' AND project_kind = '' AND project_path = '') OR
 		(scope = 'project' AND project_kind IN ('git', 'directory') AND project_path <> ''))
-) STRICT`, task.MaxControlRecordSize)},
+) STRICT`, controlrecord.MaxControlRecordSize)},
 		{"trigger", "teams_permanent", `CREATE TRIGGER teams_permanent BEFORE DELETE ON teams
 BEGIN SELECT RAISE(ABORT, 'team revision tombstones are permanent'); END`},
 		{"table", "project_defaults", `CREATE TABLE project_defaults (
@@ -96,7 +97,7 @@ func readCatalogID(ctx context.Context, tx *sql.Tx) (string, error) {
 		}
 		return "", unavailable(ctx, "reading catalog identity", err)
 	}
-	if err := task.ValidateRootID(id); err != nil {
+	if err := recordid.ValidateRootID(id); err != nil {
 		return "", fmt.Errorf("%w: metadata identity: %w", ErrSchema, err)
 	}
 	return id, nil

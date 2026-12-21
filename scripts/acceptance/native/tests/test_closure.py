@@ -18,7 +18,7 @@ from scripts.acceptance.evidence.files import digest
 from scripts.acceptance.inspections.tests.fixtures import ROOT
 from scripts.acceptance.inspections.tests.fixtures import TASK
 from scripts.acceptance.inspections.tests.fixtures import InspectionFixture
-from scripts.acceptance.testing.tests.test_foundation_owners import failing_lstat
+from scripts.acceptance.testing.statfault import failing_lstat
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.native import lifecycle as lifecycle_impl
 from scripts.acceptance.native_evidence.lifetime_closure import INSPECTION_FACT_KEYS

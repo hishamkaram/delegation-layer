@@ -67,6 +67,9 @@ func (t *Tally) RecordFault() {
 	t.Faulted++
 }
 
+// RecordSizeFault applies to an eligible task already counted by RecordDecision.
+func (t *Tally) RecordSizeFault() { t.Faulted++ }
+
 // Refused is the number of examined tasks that were refused.
 func (t Tally) Refused() int {
 	total := 0

@@ -1,13 +1,13 @@
 """Capacity scenario entry and final receipt composition."""
 
-from scripts.acceptance.private_cli.disposal_observer import public_status_observer
-from scripts.acceptance.private_cli.leases import LockedReleaseGate
-from scripts.acceptance.private_cli.wrapper_policy import compact_sequence_evidence
+from scripts.acceptance.private_cli.leases.observer import public_status_observer
+from scripts.acceptance.private_cli.leases.gate import LockedReleaseGate
+from scripts.acceptance.private_cli.wrappers.policy import compact_sequence_evidence
 from scripts.acceptance.private_cli.supervisor import pueue_snapshot
-from scripts.acceptance.private_cli.wrapper_policy import require_no_startup_control_calls
+from scripts.acceptance.private_cli.wrappers.policy import require_no_startup_control_calls
 from scripts.acceptance.private_cli.supervisor import shutdown_terminal_private_supervisor
-from scripts.acceptance.private_cli.wrappers import wrapper_call_records
-from scripts.acceptance.private_cli.wrappers import wrapper_command_counts
+from scripts.acceptance.private_cli.wrappers.calls import wrapper_call_records
+from scripts.acceptance.private_cli.wrappers.calls import wrapper_command_counts
 
 
 from scripts.acceptance.private_cli.capacity.workflow import verify_current_installation_upgrade

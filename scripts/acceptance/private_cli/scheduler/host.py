@@ -7,7 +7,7 @@ import time
 
 from scripts.acceptance.evidence.validation import require
 from scripts.acceptance.private_cli.errors import AcceptanceBlocked
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
 from scripts.acceptance.private_cli.scheduler.occurrences import json_object
 from scripts.acceptance.processes.observation import wait_until
 from scripts.acceptance.processes.operations import Process

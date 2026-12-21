@@ -6,12 +6,16 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
+	"github.com/hishamkaram/delegation-layer/internal/execution/outcome"
+	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/runfixture"
+	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/tracefixture"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
 )
 
 type silenceTestTimer struct {
@@ -45,7 +49,7 @@ func newSilenceTestClock() *silenceTestClock {
 	return &silenceTestClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), created: make(chan time.Time, 32), stopped: make(chan time.Time, 32)}
 }
 func (c *silenceTestClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
-func (c *silenceTestClock) NewTimer(d time.Duration) Timer {
+func (c *silenceTestClock) NewTimer(d time.Duration) expiry.Timer {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	t := &silenceTestTimer{deadline: c.now.Add(d), clock: c, ch: make(chan time.Time, 1)}
@@ -78,14 +82,14 @@ func awaitSilenceTimer(t *testing.T, c *silenceTestClock) time.Time {
 }
 
 type silenceTestStopper struct {
-	prepare func(time.Time, string) (BudgetRequest, error)
+	prepare func(time.Time, string) (expiry.BudgetRequest, error)
 }
 
-func (s silenceTestStopper) PrepareBudget(d time.Time) (BudgetRequest, error) {
+func (s silenceTestStopper) PrepareBudget(d time.Time) (expiry.BudgetRequest, error) {
 	return s.prepare(d, "budget")
 }
 
-func (s silenceTestStopper) PrepareStop(d time.Time, c string) (BudgetRequest, error) {
+func (s silenceTestStopper) PrepareStop(d time.Time, c string) (expiry.BudgetRequest, error) {
 	return s.prepare(d, c)
 }
 
@@ -98,24 +102,24 @@ type silenceRunStop struct {
 // read only after done closes; cleanup releases every gate before joining Run.
 type silenceRunFixture struct {
 	clock                             *silenceTestClock
-	events                            eventLog
+	events                            tracefixture.Log
 	started, readOutput, finish, done chan struct{}
 	captured                          chan error
 	stopped                           chan silenceRunStop
 	readOnce, finishOnce              sync.Once
-	result                            Result
+	result                            outcome.Result
 }
 
 func newSilenceRunFixture(t *testing.T, beforeRelease func()) *silenceRunFixture {
 	t.Helper()
-	td, permit, plan, _ := fixtureTaskWithPlan(t, "echo", func(meta *task.MetaRecord, _ *Plan) {
+	td, permit, plan, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) {
 		meta.RequestedConfig.OutputSilenceTimeout = "10s"
 	})
 	f := &silenceRunFixture{
 		clock: newSilenceTestClock(), started: make(chan struct{}), readOutput: make(chan struct{}),
 		finish: make(chan struct{}), done: make(chan struct{}), captured: make(chan error, 1), stopped: make(chan silenceRunStop, 1),
 	}
-	opts := Options{Clock: f.clock, Stopper: silenceTestStopper{prepare: func(deadline time.Time, cause string) (BudgetRequest, error) {
+	opts := Options{Clock: f.clock, Stopper: silenceTestStopper{prepare: func(deadline time.Time, cause string) (expiry.BudgetRequest, error) {
 		return func(context.Context) error {
 			if beforeRelease != nil {
 				beforeRelease()
@@ -128,10 +132,10 @@ func newSilenceRunFixture(t *testing.T, beforeRelease func()) *silenceRunFixture
 		Event: func(event string) {
 			switch event {
 			case "started-receipt":
-				f.events.add(event)
+				f.events.Add(event)
 				close(f.started)
 			case "parent-fds-closed", "wait-completed", "stdout-raw-closed", "stderr-raw-closed", "completion-observed", "output-silence-observed", "sealed", "published":
-				f.events.add(event)
+				f.events.Add(event)
 			}
 		},
 		Wait: func(cmd *exec.Cmd) error {
@@ -164,12 +168,12 @@ func (f *silenceRunFixture) release() {
 	f.finishOnce.Do(func() { close(f.finish) })
 }
 
-func (f *silenceRunFixture) join() (Result, error) {
+func (f *silenceRunFixture) join() (outcome.Result, error) {
 	select {
 	case <-f.done:
 		return f.result, nil
 	case <-time.After(5 * time.Second):
-		return Result{}, fmt.Errorf("Run did not complete within 5s: phases=%v gates(readOutput=%s finish=%s done=%s)", f.events.snapshot(), silenceGateState(f.readOutput), silenceGateState(f.finish), silenceGateState(f.done))
+		return outcome.Result{}, fmt.Errorf("Run did not complete within 5s: phases=%v gates(readOutput=%s finish=%s done=%s)", f.events.Snapshot(), silenceGateState(f.readOutput), silenceGateState(f.finish), silenceGateState(f.done))
 	}
 }
 
@@ -211,7 +215,7 @@ func TestRunCaptureActivityExtendsOutputSilenceDeadline(t *testing.T) {
 	f.releaseRead()
 	select {
 	case err := <-f.captured:
-		require(t, err)
+		runfixture.Require(t, err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run capture did not read the released provider byte")
 	}
@@ -227,14 +231,14 @@ func TestRunCaptureActivityExtendsOutputSilenceDeadline(t *testing.T) {
 	f.clock.advance(5 * time.Second)
 	select {
 	case stop := <-f.stopped:
-		if stop.cause != task.StopCauseOutputSilence || !stop.deadline.Equal(start.Add(15*time.Second)) {
+		if stop.cause != silencepolicy.StopCauseOutputSilence || !stop.deadline.Equal(start.Add(15*time.Second)) {
 			t.Fatalf("Run selected the wrong stop after captured output: %+v", stop)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not stop at the extended silence deadline")
 	}
 	result, err := f.join()
-	require(t, err)
+	runfixture.Require(t, err)
 	if result.Outcome == nil || result.StopError != nil {
 		t.Fatalf("Run did not publish and join its stop request: %+v", result)
 	}
@@ -267,7 +271,7 @@ func TestSilenceRunStopAcknowledgesReleasedFixtureGates(t *testing.T) {
 	release()
 	select {
 	case stop := <-f.stopped:
-		if stop.cause != task.StopCauseOutputSilence || !stop.deadline.Equal(start.Add(10*time.Second)) {
+		if stop.cause != silencepolicy.StopCauseOutputSilence || !stop.deadline.Equal(start.Add(10*time.Second)) {
 			t.Fatalf("Run selected the wrong stop: %+v", stop)
 		}
 		if read, finish := silenceGateState(f.readOutput), silenceGateState(f.finish); read != "closed" || finish != "closed" {
@@ -277,7 +281,7 @@ func TestSilenceRunStopAcknowledgesReleasedFixtureGates(t *testing.T) {
 		t.Fatal("stop callback did not acknowledge released fixture gates")
 	}
 	result, err := f.join()
-	require(t, err)
+	runfixture.Require(t, err)
 	if result.Outcome == nil || result.StopError != nil {
 		t.Fatalf("Run did not publish and join its stop request: %+v", result)
 	}
@@ -286,7 +290,7 @@ func TestSilenceRunStopAcknowledgesReleasedFixtureGates(t *testing.T) {
 func TestOutputSilenceActivityExtendsOnlySilenceDeadline(t *testing.T) {
 	c := newSilenceTestClock()
 	selected := make(chan string, 1)
-	opts := Options{Stopper: silenceTestStopper{prepare: func(_ time.Time, cause string) (BudgetRequest, error) {
+	opts := Options{Stopper: silenceTestStopper{prepare: func(_ time.Time, cause string) (expiry.BudgetRequest, error) {
 		selected <- cause
 		return func(context.Context) error { return nil }, nil
 	}}}
@@ -306,7 +310,7 @@ func TestOutputSilenceActivityExtendsOnlySilenceDeadline(t *testing.T) {
 	c.advance(10 * time.Second)
 	select {
 	case cause := <-selected:
-		if cause != task.StopCauseOutputSilence {
+		if cause != silencepolicy.StopCauseOutputSilence {
 			t.Fatalf("cause=%s", cause)
 		}
 	case <-time.After(5 * time.Second):
@@ -321,7 +325,7 @@ func TestOutputSilenceActivityExtendsOnlySilenceDeadline(t *testing.T) {
 func TestProviderWaitDisarmsSilenceBeforeCaptureCompletion(t *testing.T) {
 	c := newSilenceTestClock()
 	called := make(chan string, 1)
-	opts := Options{Stopper: silenceTestStopper{prepare: func(_ time.Time, cause string) (BudgetRequest, error) { called <- cause; return nil, nil }}}
+	opts := Options{Stopper: silenceTestStopper{prepare: func(_ time.Time, cause string) (expiry.BudgetRequest, error) { called <- cause; return nil, nil }}}
 	b, _ := armBudget(c, time.Minute, opts)
 	t.Cleanup(func() { b.complete(opts); <-b.done })
 	awaitSilenceTimer(t, c)
@@ -350,7 +354,7 @@ func TestSilencePreparationFailureCannotRunReturnedOperation(t *testing.T) {
 	c := newSilenceTestClock()
 	failure := errors.New("stop persistence failed")
 	ran := false
-	opts := Options{Stopper: silenceTestStopper{prepare: func(time.Time, string) (BudgetRequest, error) {
+	opts := Options{Stopper: silenceTestStopper{prepare: func(time.Time, string) (expiry.BudgetRequest, error) {
 		return func(context.Context) error { ran = true; return nil }, failure
 	}}}
 	b, _ := armBudget(c, time.Minute, opts)
@@ -371,36 +375,10 @@ func TestSilencePreparationFailureCannotRunReturnedOperation(t *testing.T) {
 	}
 }
 
-func TestCaptureActivityCountsPartialBytesBeforeWriterFailure(t *testing.T) {
-	activity := 0
-	r := activityReader{Reader: strings.NewReader("partial"), activity: func() { activity++ }}
-	var buffer [3]byte
-	n, err := r.Read(buffer[:])
-	if n != 3 || err != nil || activity != 1 {
-		t.Fatalf("read=%d %v activity=%d", n, err, activity)
-	}
-}
-
-func TestNullOutputCommandDoesNotInstallCapturePipes(t *testing.T) {
-	cmd := &exec.Cmd{Stdout: io.Discard, Stderr: io.Discard}
-	starts, waits, finishes := 0, 0, 0
-	scope := commandTestScope{ctx: commandTestContext(t), finish: func(*exec.Cmd) error { finishes++; return nil }}
-	err := RunScopedCommand(scope, cmd, CommandHooks{NullOutput: true, Start: func(c *exec.Cmd) error {
-		starts++
-		if c.Stdout != nil || c.Stderr != nil {
-			t.Error("capture pipes installed")
-		}
-		return nil
-	}, Wait: func(*exec.Cmd) error { waits++; return nil }})
-	if err != nil || starts != 1 || waits != 1 || finishes != 1 {
-		t.Fatalf("result=%v start/wait/finish=%d/%d/%d", err, starts, waits, finishes)
-	}
-}
-
 func TestOutputSilenceDelayedTimerCannotAuthorizeReplyOrRenewWindow(t *testing.T) {
 	c := newSilenceTestClock()
 	selected := make(chan string, 1)
-	opts := Options{Stopper: silenceTestStopper{prepare: func(_ time.Time, cause string) (BudgetRequest, error) { selected <- cause; return nil, nil }}}
+	opts := Options{Stopper: silenceTestStopper{prepare: func(_ time.Time, cause string) (expiry.BudgetRequest, error) { selected <- cause; return nil, nil }}}
 	b, _ := armBudget(c, time.Minute, opts)
 	t.Cleanup(func() { b.complete(opts); <-b.done })
 	awaitSilenceTimer(t, c)
@@ -415,7 +393,7 @@ func TestOutputSilenceDelayedTimerCannotAuthorizeReplyOrRenewWindow(t *testing.T
 	if err := b.authorize(opts, "interaction-reply"); err == nil {
 		t.Fatal("overdue silence authorized a reply")
 	}
-	if cause := <-selected; cause != task.StopCauseOutputSilence {
+	if cause := <-selected; cause != silencepolicy.StopCauseOutputSilence {
 		t.Fatalf("cause=%q", cause)
 	}
 }

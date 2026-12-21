@@ -1,8 +1,11 @@
 package ccr
 
 import (
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	ccrcontinuation "github.com/hishamkaram/delegation-layer/internal/provider/ccr/continuation"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 // PrepareSuccessorCandidate prepares a new exact-session continuation task.
@@ -16,27 +19,13 @@ import (
 // predecessor, continues under the current v7 predicate of the same launch
 // shape; every other record keeps its recorded
 // predicate. The predecessor record is never modified.
-func PrepareSuccessorCandidate(request task.TaskRecord, predecessor task.MetaRecord, environment []string) (commonprovider.ProfileCandidate, error) {
+func PrepareSuccessorCandidate(request taskspec.TaskRecord, predecessor taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
 	if !predecessor.EnvironmentRecorded {
-		return commonprovider.ProfileCandidate{}, task.ErrIdentityMismatch
+		return providercandidate.ProfileCandidate{}, taskfault.ErrIdentityMismatch
 	}
 	reference := predecessor.Predicate
-	if target, ok := currentOutputReference(request.Mode, reference); ok {
+	if target, ok := ccrcontinuation.CurrentOutputReference(request.Mode, reference); ok {
 		reference = target
 	}
 	return prepare(request, environment, environment, nil, reference)
-}
-
-// currentOutputReference maps an exact v4, v5, v6, or projection v7
-// reference to the current reference that shares its route-preserving or
-// modeled launch shape.
-func currentOutputReference(mode string, source task.PredicateRef) (task.PredicateRef, bool) {
-	switch {
-	case isProjectionReference(mode, source), source.Equal(advisoryReference(mode, true)), source.Equal(preAttributionReference(mode, true)), source.Equal(scopedReference(mode, true)):
-		return Reference(mode), true
-	case source.Equal(advisoryReference(mode, false)), source.Equal(preAttributionReference(mode, false)), source.Equal(scopedReference(mode, false)):
-		return modeledReference(mode), true
-	default:
-		return task.PredicateRef{}, false
-	}
 }

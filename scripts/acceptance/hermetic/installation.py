@@ -4,9 +4,9 @@ from pathlib import Path
 from types import MappingProxyType
 
 from scripts.acceptance.hermetic.files import canonical_executable
-from scripts.acceptance.processes.contracts import BoundedCommandError
-from scripts.acceptance.processes.observation import inherited_environment
-from scripts.acceptance.processes.operations import run_bounded_command
+from scripts.acceptance.processes.control.contracts import BoundedCommandError
+from scripts.acceptance.processes.environment import inherited_environment
+from scripts.acceptance.processes.control.run import run_bounded_command
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 SOURCE_PACKAGES = MappingProxyType({

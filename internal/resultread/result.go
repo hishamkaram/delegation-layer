@@ -10,26 +10,27 @@ import (
 	"io"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskpayload "github.com/hishamkaram/delegation-layer/internal/task/payload"
 )
 
 const MaxRangeBytes int64 = 65536
 
 // Range retains only selected bytes; the descriptor remains the publication owner's value.
 type Range struct {
-	Descriptor task.PayloadDescriptor `json:"descriptor"`
-	Offset     int64                  `json:"offset"`
-	Data       []byte                 `json:"data_base64"`
-	NextOffset int64                  `json:"next_offset"`
-	EOF        bool                   `json:"eof"`
+	Descriptor taskpayload.PayloadDescriptor `json:"descriptor"`
+	Offset     int64                         `json:"offset"`
+	Data       []byte                        `json:"data_base64"`
+	NextOffset int64                         `json:"next_offset"`
+	EOF        bool                          `json:"eof"`
 }
 
 // Read verifies length and digest including all undisplayed bytes. On any
 // failure, including cancellation after the final read, no range bytes escape.
-func Read(ctx context.Context, source io.Reader, descriptor task.PayloadDescriptor, offset, limit int64) (Range, error) {
+func Read(ctx context.Context, source io.Reader, descriptor taskpayload.PayloadDescriptor, offset, limit int64) (Range, error) {
 	if ctx == nil {
 		return Range{}, context.Canceled
 	}
-	if err := task.ValidatePayloadDescriptor(descriptor); err != nil {
+	if err := taskpayload.ValidatePayloadDescriptor(descriptor); err != nil {
 		return Range{}, err
 	}
 	if limit < 1 || limit > MaxRangeBytes || offset < 0 || offset > descriptor.Length {
@@ -45,14 +46,14 @@ func Read(ctx context.Context, source io.Reader, descriptor task.PayloadDescript
 
 // copyVerified verifies the complete payload while copying to a private staging writer.
 // Save publishes staged bytes only after verification and both file closes succeed.
-func copyVerified(ctx context.Context, source io.Reader, descriptor task.PayloadDescriptor, destination io.Writer) error {
+func copyVerified(ctx context.Context, source io.Reader, descriptor taskpayload.PayloadDescriptor, destination io.Writer) error {
 	if destination == nil {
 		return errors.New("result destination writer is required")
 	}
 	if ctx == nil {
 		return context.Canceled
 	}
-	if err := task.ValidatePayloadDescriptor(descriptor); err != nil {
+	if err := taskpayload.ValidatePayloadDescriptor(descriptor); err != nil {
 		return err
 	}
 	verification := payloadVerification{expectedLength: descriptor.Length, expectedSHA256: descriptor.SHA256, digest: sha256.New(), destination: destination}

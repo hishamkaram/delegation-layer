@@ -17,6 +17,7 @@ from scripts.acceptance.native.constants import CANCELLATION_GATE, MAX_RAW_BYTES
 from scripts.acceptance.native.constants import TIMEOUT_SOURCE_RUNNER_RESULTS, cancellation_budget
 from scripts.acceptance.native.permissions import sealed_stdout
 from scripts.acceptance.supervisor.queue_policy import done_result
+from scripts.acceptance.native.question import interactive_request
 from scripts.acceptance.tasks.publication import verify_collected_outcome
 
 
@@ -273,7 +274,7 @@ def _run(owner, attempt: _StopAttempt) -> int:
                           environment=owner.launch_environment("predecessor"))
     if question:
         pending, _, _ = owner.wait_for_interaction(task, pending=True)
-        owner.interactive_request(pending)
+        interactive_request(pending)
     else:
         owner.record_timeout_liveness(task)
     directory, record, meta, _, _, _ = owner._request_binding(

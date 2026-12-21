@@ -17,7 +17,7 @@ from scripts.acceptance.private_cli.fingerprints import REPOSITORY
 from scripts.acceptance.directories.operations import DirectoryOwner
 from scripts.acceptance.directories.operations import OwnedDirectory
 from scripts.acceptance.processes.operations import Processes
-from scripts.acceptance.processes.observation import inherited_environment
+from scripts.acceptance.processes.environment import inherited_environment
 from scripts.acceptance.workspaces.scenarios.context import AcceptanceSetupFailure
 from scripts.acceptance.workspaces.scenarios.context import WorkspaceContext
 from scripts.acceptance.workspaces.scenarios.evidence import ReceiptFinalizer

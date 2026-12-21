@@ -9,7 +9,7 @@ from pathlib import Path
 import shlex
 import shutil
 
-import scripts.acceptance.private_cli.fixtures as private_cli_fixtures
+import scripts.acceptance.private_cli.fixture.pi as private_cli_fixtures
 from scripts.acceptance.processes.operations import Process
 from scripts.acceptance.directories.policy import require
 from scripts.acceptance.workspaces.scenarios.context import WorkspaceContext

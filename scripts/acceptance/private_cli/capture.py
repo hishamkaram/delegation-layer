@@ -1,10 +1,10 @@
-from scripts.acceptance.private_cli.environment import phase_environment
-
 """File-backed capture and exact reaping of directly spawned control commands."""
 
 from scripts.acceptance.directories.operations import OwnedDirectory
 from scripts.acceptance.directories.policy import require
+from scripts.acceptance.private_cli.environment import phase_environment
 from scripts.acceptance.processes.observation import wait_until
+from scripts.acceptance.processes.settlement import exited_before_reap
 from contextlib import contextmanager
 import io
 import os
@@ -13,39 +13,9 @@ import subprocess
 import threading
 import time
 import uuid
-from pathlib import Path
-from scripts.acceptance.directories.operations import _open_parent_directory
 
 
 CAPTURE_START_LOCK = threading.Lock()
-
-
-@contextmanager
-def borrow_capture_root(path, expected_identity):
-    """Borrow the driver's pinned capture child while its managed fixture lives.
-
-    FixtureLifetime remains the directory owner and waits for canonical task
-    closure before deletion. The borrower only writes captures and closes pins.
-    """
-    path = Path(path)
-    parent_fd, parent_identity = _open_parent_directory(path.parent)
-    directory_fd = -1
-    borrowed = None
-    try:
-        directory_fd = os.open(path.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
-        observed = os.fstat(directory_fd)
-        require((observed.st_dev, observed.st_ino) == tuple(expected_identity), "borrowed capture identity changed")
-        borrowed = OwnedDirectory("borrowed nested captures", path, path.parent, tuple(expected_identity),
-                                  parent_identity, parent_fd, directory_fd)
-        borrowed.assert_live()
-        yield borrowed
-    finally:
-        if borrowed is not None:
-            borrowed.consume()
-        else:
-            if directory_fd >= 0:
-                os.close(directory_fd)
-            os.close(parent_fd)
 
 
 def _assert_capture_root(capture_root):
@@ -110,10 +80,19 @@ def _request_stack_dump(process):
         return
 
 
-def _reap_private_control_process(process, primary_error, stdout_path, stderr_path, *, dump_stacks=False):
+def _reap_private_control_process(
+        process, primary_error, stdout_path, stderr_path, *, deadline, timeout, timed_out=False, dump_stacks=False):
     try:
+        # Closing our file writers does not notify the child. A failed close or
+        # interrupted observation must still give it the remaining launch budget.
+        if not timed_out:
+            if process.returncode is not None or exited_before_reap(
+                    lambda remaining: _wait_private_control_process(
+                        process, remaining, "private control command settlement"), primary_error,
+                    deadline=deadline, timeout=timeout):
+                return
         try:
-            if dump_stacks and process.poll() is None:
+            if timed_out and dump_stacks and process.poll() is None:
                 _request_stack_dump(process)
         finally:
             if process.poll() is None:
@@ -184,6 +163,8 @@ def run_captured_command(command, env, timeout, *, capture_root, deadline=None, 
     stdout_path = _capture_path(capture_root, stdout_name)
     stderr_path = _capture_path(capture_root, stderr_name)
     process = None
+    settlement_deadline = deadline
+    timed_out = False
     try:
         with _launch_lock(deadline):
             _assert_capture_root(capture_root)
@@ -196,9 +177,17 @@ def run_captured_command(command, env, timeout, *, capture_root, deadline=None, 
                     _retain_capture_failure(expired, stdout_path, stderr_path)
                     raise expired
                 process = subprocess.Popen(command, env=env, stdout=output, stderr=errors)
+                if deadline is None:
+                    settlement_deadline = time.monotonic() + timeout
         if deadline is not None:
             wait_budget = deadline - time.monotonic()
-        code = _wait_private_control_process(process, wait_budget, "private control command")
+        try:
+            # Successful launch retains the relative caller's full observation
+            # timeout. Failure settlement never restarts that timeout.
+            code = _wait_private_control_process(process, wait_budget, "private control command")
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            raise
         with CAPTURE_START_LOCK:
             captured_stdout = _read_capture(capture_root, stdout_name)
             captured_stderr = _read_capture(capture_root, stderr_name)
@@ -207,7 +196,9 @@ def run_captured_command(command, env, timeout, *, capture_root, deadline=None, 
         if process is not None:
             # Bound first, so a reap failure chained from this timeout still names the direct child.
             _bind_timeout_to_process(primary_error, process, stdout_path, stderr_path)
-            _reap_private_control_process(process, primary_error, stdout_path, stderr_path, dump_stacks=dump_stacks)
+            _reap_private_control_process(
+                process, primary_error, stdout_path, stderr_path,
+                deadline=settlement_deadline, timeout=timeout, timed_out=timed_out, dump_stacks=dump_stacks)
         with CAPTURE_START_LOCK:
             try:
                 captured_stdout = _read_capture(capture_root, stdout_name)
@@ -221,7 +212,8 @@ def run_captured_command(command, env, timeout, *, capture_root, deadline=None, 
         raise timeout_error from None
     except BaseException as primary_error:
         if process is not None:
-            _reap_private_control_process(process, primary_error, stdout_path, stderr_path)
+            _reap_private_control_process(
+                process, primary_error, stdout_path, stderr_path, deadline=settlement_deadline, timeout=timeout)
         raise
 
 

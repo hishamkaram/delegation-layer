@@ -13,99 +13,58 @@ import argparse
 from datetime import datetime, timezone
 from functools import cached_property
 from pathlib import Path
-import select as select
 import secrets
 import shutil
-import sys as sys
 import time
 
 from scripts.acceptance.directories.operations import DirectoryOwner
-from scripts.acceptance.evidence.files import digest as digest
-from scripts.acceptance.evidence.files import read_json as read_json
 from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.evidence.validation import AcceptanceFailure
-from scripts.acceptance.evidence.validation import _task_identity
 from scripts.acceptance.evidence.validation import require
-from scripts.acceptance.inspections.binding import INSPECTION_GROUP_PREFIX as INSPECTION_GROUP_PREFIX
 from scripts.acceptance.native.bindings import ProviderRuntimeBindings
 from scripts.acceptance.native.errors import BlockedFailure
 from scripts.acceptance.native.errors import BlockReason
 from scripts.acceptance.native.interactions import InteractionObserver
 from scripts.acceptance.native.production_acp import ProductionAcpEvidence
-from scripts.acceptance.native.model_discovery import ModelDiscoveryState
+from scripts.acceptance.native.catalog.state import ModelDiscoveryState
 import scripts.acceptance.native.collection as acceptance_collection
 import scripts.acceptance.native.failure_diagnostics as acceptance_diagnostics
 import scripts.acceptance.native.discovery as acceptance_discovery
+from scripts.acceptance.native.catalog import observation as catalog
 import scripts.acceptance.native.dispatch as acceptance_dispatch
 import scripts.acceptance.native.lifecycle as acceptance_lifecycle
 from scripts.acceptance.native.lifecycle import SuccessCandidate
 import scripts.acceptance.native.operations as acceptance_operations
 import scripts.acceptance.native.scenarios as acceptance_scenarios
 import scripts.acceptance.native.continuation_scope as continuation_scope
-from scripts.acceptance.native.continuation_scope import CONTINUATION_COMMANDS
 from scripts.acceptance.native_evidence.contract import EvidenceError
 import scripts.acceptance.native_evidence.supplemental as supplemental
-from scripts.acceptance.native.failure_diagnostics import authentication_unavailable as authentication_unavailable
 from scripts.acceptance.native.discovery import native_environment
 from scripts.acceptance.native.discovery import require_adjacent_runner
 from scripts.acceptance.native.discovery import require_discovery
 from scripts.acceptance.native.discovery import resolve_executable
 from scripts.acceptance.native.task_ops import ModelDiscoveryCleanupOps
 from scripts.acceptance.native.task_ops import NativeAcceptanceTaskOps
-from scripts.acceptance.native.timeouts import TimeoutFifoLease as TimeoutFifoLease
 from scripts.acceptance.native.timeouts import TimeoutLeaseOwner
 from scripts.acceptance.native.timeouts import _TimeoutLeaseSetupError
-from scripts.acceptance.native.constants import PROFILES
 from scripts.acceptance.native.constants import ProviderProfile
 from scripts.acceptance.native.constants import PI_SESSION_MISS_SCENARIO
-from scripts.acceptance.native.constants import TASK_BUDGET as TASK_BUDGET
-from scripts.acceptance.native.constants import CANONICAL_TASK_BUDGET as CANONICAL_TASK_BUDGET
-from scripts.acceptance.native.constants import TASK_BUDGET_NANOS as TASK_BUDGET_NANOS
 from scripts.acceptance.native.constants import WATCH_SECONDS
-from scripts.acceptance.native.constants import TIMEOUT_RESUME_SOURCE_BUDGET as TIMEOUT_RESUME_SOURCE_BUDGET
-from scripts.acceptance.native.constants import CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET as CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET
-from scripts.acceptance.native.constants import TIMEOUT_RESUME_SOURCE_BUDGET_NANOS as TIMEOUT_RESUME_SOURCE_BUDGET_NANOS
-from scripts.acceptance.native.constants import CODEX_TIMEOUT_BASELINE_DIRECTORIES as CODEX_TIMEOUT_BASELINE_DIRECTORIES
 from scripts.acceptance.native.constants import TIMEOUT_LEASE_SETUP_SECONDS
-from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
-from scripts.acceptance.native.constants import cancellation_budget
 from scripts.acceptance.native import extensions
 from scripts.acceptance.native import hooks
-from scripts.acceptance.native.constants import MODEL_DISCOVERY_TASK_BUDGET as MODEL_DISCOVERY_TASK_BUDGET
-from scripts.acceptance.native.constants import MODEL_DISCOVERY_TASK_BUDGET_NANOS as MODEL_DISCOVERY_TASK_BUDGET_NANOS
-from scripts.acceptance.native.constants import MODEL_DISCOVERY_TIMEOUT_SECONDS as MODEL_DISCOVERY_TIMEOUT_SECONDS
-from scripts.acceptance.native.constants import FAILURE_DIAGNOSTICS_BYTES as FAILURE_DIAGNOSTICS_BYTES
-from scripts.acceptance.native.provider_policy import authentication_blocked as authentication_blocked
-from scripts.acceptance.native.provider_policy import model_discovery_exit_code as model_discovery_exit_code
-from scripts.acceptance.native.provider_policy import validate_model_discovery_response as validate_model_discovery_response
-from scripts.acceptance.native.workspace import task_digest_snapshot as task_digest_snapshot
+from scripts.acceptance.native import selection
 from scripts.acceptance.native.workspace import has_git_ancestor
-from scripts.acceptance.native.workspace import workspace_snapshot as workspace_snapshot
 from scripts.acceptance.native.diagnostics import _diagnostic_task
 from scripts.acceptance.native.diagnostics import _fit_failure_diagnostics
 from scripts.acceptance.native.fixtures import bounded_text
-from scripts.acceptance.native.fixtures import marker_answer as marker_answer
 from scripts.acceptance.native.fixtures import random_marker
-from scripts.acceptance.native.fixtures import verify_read_only_answer as verify_read_only_answer
-from scripts.acceptance.native.fixtures import verify_write_artifacts as verify_write_artifacts
-from scripts.acceptance.native.fixtures import verify_write_fixture as verify_write_fixture
-from scripts.acceptance.native.fixtures import shell_digest_command as shell_digest_command
-from scripts.acceptance.native.fixtures import shell_append_continuation_command as shell_append_continuation_command
-from scripts.acceptance.native.fixtures import require_same_session as require_same_session
-from scripts.acceptance.native.fixtures import require_replay_unchanged as require_replay_unchanged
-from scripts.acceptance.native.binding_policy import dispatch_binding as dispatch_binding
 from scripts.acceptance.paths.operations import reject_tmp
 from scripts.acceptance.paths.operations import write_bytes
 from scripts.acceptance.paths.policy import clean_absolute
-from scripts.acceptance.processes.observation import inherited_environment as inherited_environment
 from scripts.acceptance.processes.operations import Processes
 from scripts.acceptance.supervisor.config_policy import config_for
-from scripts.acceptance.tasks.operations import NativeTaskOps as NativeTaskOps
 from scripts.acceptance.tasks.contracts import TaskCommand
-
-
-# Providers selected for the workspace-write timeout-resume scenario.
-TIMEOUT_RESUME_PROVIDERS = frozenset({"codex:exec", "opencode:run"})
 
 
 def _resolve_provider_executable(args: argparse.Namespace, profile: ProviderProfile,
@@ -120,98 +79,9 @@ def _resolve_provider_executable(args: argparse.Namespace, profile: ProviderProf
         raise BlockedFailure(str(error), reason=BlockReason.EXECUTABLE_UNAVAILABLE) from error
 
 
-def _scenario(provider: str, mode: str, requested: str | None) -> str:
-    """Resolve the case scenario and refuse any provider or permission it does not support."""
-    scenario = requested
-    if scenario is None:
-        scenario = "write" if mode == "workspace-write" else "read-only"
-    if scenario not in {"read-only", "write", "permissions", "planning", "cancel-output", "cancel-question",
-                        "mcp", "mcp-interactive", "hooks", "hooks-interactive",
-                        "timeout-resume", "interactive", "non-git",
-                        PI_SESSION_MISS_SCENARIO}:
-        raise AcceptanceFailure(f"unsupported native acceptance scenario: {scenario}")
-    if scenario == "read-only" and mode != "read-only":
-        raise AcceptanceFailure("read-only scenario requires --permission read-only")
-    if scenario == "write" and mode != "workspace-write":
-        raise AcceptanceFailure("write scenario requires --permission workspace-write")
-    if scenario == "non-git" and provider != "codex:exec":
-        raise AcceptanceFailure("non-git scenario requires codex:exec")
-    if scenario == "timeout-resume" and (provider not in TIMEOUT_RESUME_PROVIDERS or
-                                         mode != "workspace-write"):
-        raise AcceptanceFailure("timeout-resume scenario requires codex:exec or opencode:run workspace-write")
-    if scenario == "permissions" and provider not in {"claude:print", "codex:exec"}:
-        raise AcceptanceFailure("permissions scenario requires claude:print or codex:exec")
-    if scenario == "planning" and (provider not in {"claude:print", "codex:exec"} or mode != "read-only"):
-        raise AcceptanceFailure("planning scenario requires claude:print or codex:exec read-only")
-    if scenario in CANCELLATION_SCENARIOS:
-        required_mode = "workspace-write" if scenario == "cancel-output" else "read-only"
-        if provider not in {"claude:print", "codex:exec"} or mode != required_mode:
-            raise AcceptanceFailure(f"{scenario} requires claude:print or codex:exec {required_mode}")
-    if scenario == "mcp" and provider not in {"claude:print", "codex:exec"}:
-        raise AcceptanceFailure("mcp scenario requires claude:print or codex:exec")
-    if scenario == "mcp-interactive" and provider != "codex:exec":
-        raise AcceptanceFailure("mcp-interactive scenario requires codex:exec")
-    if scenario in hooks.SCENARIOS and (provider != "codex:exec" or mode != "workspace-write"):
-        raise AcceptanceFailure("hook scenarios require codex:exec workspace-write")
-    if scenario == "interactive" and not (provider == "codex:exec" or
-                                          (provider == "claude:print" and mode == "read-only")):
-        raise AcceptanceFailure("interactive scenario requires codex:exec or claude:print read-only")
-    if scenario == PI_SESSION_MISS_SCENARIO and (provider != "pi:json" or mode != "read-only"):
-        raise AcceptanceFailure("Pi session-miss scenario requires pi:json read-only")
-    return scenario
-
-
-def _continuation_command(provider: str, scenario: str, requested: str | None) -> str:
-    """Resolve the successor's public command; only plain resumable cases may select one."""
-    if scenario == PI_SESSION_MISS_SCENARIO:
-        if requested not in (None, "continue"):
-            raise AcceptanceFailure("Pi session-miss scenario continues through public continue")
-        return "continue"
-    if requested is None or requested == "dispatch":
-        return "dispatch"
-    if (requested not in CONTINUATION_COMMANDS or scenario not in {"read-only", "write"} or
-            provider == "codex:review"):
-        raise AcceptanceFailure("--continuation-command continue requires a read-only or write resumable case")
-    return requested
-
-
 class NativeAcceptance:
     def __init__(self, args: argparse.Namespace, *, managed_runner: bool = True):
-        if args.provider not in PROFILES:
-            raise AcceptanceFailure(f"unsupported live provider: {args.provider}")
-        profile = PROFILES[args.provider]
-        requested_mode = args.mode or profile["default_mode"]
-        if requested_mode not in profile["modes"]:
-            supported = ", ".join(profile["modes"])
-            raise AcceptanceFailure(f"{args.provider} does not support {requested_mode}; supports {supported}")
-        scenario = _scenario(args.provider, requested_mode, getattr(args, "scenario", None))
-        cancel_budget = getattr(args, "cancel_budget", None)
-        if scenario in CANCELLATION_SCENARIOS:
-            try:
-                cancellation_budget(cancel_budget)
-            except ValueError as error:
-                raise AcceptanceFailure(str(error)) from error
-        elif cancel_budget is not None:
-            raise AcceptanceFailure("--cancel-budget requires a cancellation scenario")
-        if scenario not in extensions.MCP_SCENARIOS and (
-                getattr(args, "mcp_era", None) is not None or getattr(args, "mcp_behavior", None) is not None):
-            raise AcceptanceFailure("--mcp-era and --mcp-behavior require an MCP scenario")
-        if (args.provider == "codex:exec" and scenario == "mcp" and
-                getattr(args, "mcp_behavior", None) == "initialize-failure"):
-            raise BlockedFailure("Codex exec JSONL omits root MCP startup status; use mcp-interactive "
-                                 "for a structured initialization-failure check")
-        if scenario in hooks.SCENARIOS:
-            hooks.selection(args)
-            if scenario == "hooks":
-                raise BlockedFailure("Codex exec JSONL omits hook lifecycle; use hooks-interactive for "
-                                     "structured native hook proof")
-        elif any(getattr(args, name, None) is not None for name in (
-                "hook_kind", "hook_phase", "hook_result", "hook_control")):
-            raise AcceptanceFailure("--hook options require a hook scenario")
-        continuation_command = _continuation_command(args.provider, scenario,
-                                                     getattr(args, "continuation_command", None))
-        discover_models = bool(getattr(args, "discover_models", False))
-        extensions.preparation_wait(args, args.provider, scenario, discovery_only=discover_models)
+        profile, requested_mode, scenario, continuation_command, discover_models = selection.resolve(args)
         self.args = args
         self.provider = args.provider
         self.profile = profile
@@ -489,7 +359,7 @@ class NativeAcceptance:
         return acceptance_operations.write_binding(self, task_id, provider_identity)
 
     def _sync_model_cleanup(self, ops: ModelDiscoveryCleanupOps) -> None:
-        return acceptance_discovery._sync_model_cleanup(self, ops)
+        return catalog._sync_model_cleanup(self, ops)
 
     def _record_provider_runtime_identity(
             self, task_id: str, meta: dict[str, object],
@@ -511,14 +381,14 @@ class NativeAcceptance:
         return acceptance_discovery._prepare_codex_workspace(self)
 
     def discover_models(self) -> None:
-        return acceptance_discovery.discover_models(self)
+        return catalog.discover_models(self)
 
     def model_discovery_argv(self) -> list[object]:
-        return acceptance_discovery.model_discovery_argv(self)
+        return catalog.model_discovery_argv(self)
 
     def _validate_model_discovery_evidence(self, status: dict[str, object],
                                            model_group: str) -> None:
-        return acceptance_discovery._validate_model_discovery_evidence(self, status, model_group)
+        return catalog._validate_model_discovery_evidence(self, status, model_group)
 
     def setup(self) -> None:
         return acceptance_discovery.setup(self)
@@ -527,7 +397,7 @@ class NativeAcceptance:
         return acceptance_discovery.require_authentication_prerequisite(self)
 
     def require_default_model_prerequisite(self) -> None:
-        return acceptance_discovery.require_default_model_prerequisite(self)
+        return catalog.require_default_model_prerequisite(self)
 
     def _adopt_daemon(self, process: object) -> None:
         return acceptance_discovery._adopt_daemon(self, process)
@@ -588,32 +458,6 @@ class NativeAcceptance:
                              pending: bool = False) -> tuple[dict[str, object], int, list[dict[str, object]]]:
         return acceptance_dispatch.wait_for_interaction(self, task_id, after, pending)
 
-    @staticmethod
-    def interactive_request(state: dict[str, object]) -> tuple[str, str]:
-        requests = state.get("pending_requests")
-        if not isinstance(requests, list) or len(requests) != 1:
-            raise AcceptanceFailure("interactive acceptance did not expose one pending question")
-        request = requests[0]
-        if not isinstance(request, dict):
-            raise AcceptanceFailure("interactive pending question is malformed")
-        request_id = request.get("id")
-        turn_id = request.get("turn_id")
-        # A pending native question need not block: Codex Default mode emits
-        # false, while Claude's question request remains true.
-        if not (_task_identity(request_id) and isinstance(turn_id, str) and bool(turn_id) and
-                type(request.get("blocking")) is bool):
-            raise AcceptanceFailure("interactive pending question identity is invalid")
-        questions = request.get("questions")
-        require(isinstance(questions, list) and len(questions) == 1,
-                "interactive acceptance did not expose one question")
-        question = questions[0]
-        require(isinstance(question, dict) and question.get("id") == "1" and
-                question.get("text") == "Choose a color" and
-                question.get("options") == ["Blue", "Green"] and
-                question.get("multiple") is False,
-                "interactive question contract changed")
-        return request_id, turn_id
-
     def reply_interaction(self, task_id: str, request_id: str, turn_id: str) -> tuple[str, dict[str, object]]:
         return acceptance_dispatch.reply_interaction(self, task_id, request_id, turn_id)
 
@@ -635,36 +479,8 @@ class NativeAcceptance:
     def _without_model_discovery_queue(self, status: dict[str, object]) -> dict[str, object]:
         return acceptance_collection._without_model_discovery_queue(self, status)
 
-    @staticmethod
-    def _empty_private_queue(status: dict[str, object]) -> bool:
-        # This provider harness passes an explicit external supervisor config;
-        # external supervisors retain their owner's parallelism policy.
-        rows = status.get("tasks")
-        groups = status.get("groups")
-        if not isinstance(rows, dict) or not isinstance(groups, dict) or rows:
-            return False
-        if not groups:
-            return True
-        if set(groups) != {"default"}:
-            return False
-        default = groups["default"]
-        return (isinstance(default, dict) and default.get("status") == "Running" and
-                type(default.get("parallel_tasks")) is int and
-                default.get("parallel_tasks") == 1)
-
     def _expected_inspection_attempts(self) -> set[str]:
         return acceptance_collection._expected_inspection_attempts(self)
-
-    @staticmethod
-    def _validate_terminal_default_group(status: dict[str, object]) -> None:
-        groups = status.get("groups")
-        if not isinstance(groups, dict):
-            raise AcceptanceFailure("private queue groups object is absent")
-        default = groups.get("default")
-        require(isinstance(default, dict) and default.get("status") == "Running" and
-                type(default.get("parallel_tasks")) is int and
-                default.get("parallel_tasks") == 1,
-                "default supervisor group is not running at parallelism one")
 
     def _validate_inspection_runtime_bindings(
             self, journals: dict[str, dict[str, object]]) -> None:

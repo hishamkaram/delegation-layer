@@ -3,280 +3,18 @@ package infrastructure
 import (
 	"context"
 	"errors"
-	"path/filepath"
-	"strings"
-	"unicode"
-	"unicode/utf8"
+	"net"
+	"os"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/contactio"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/ownerframe"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/peerauth"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/upgradecheck"
+	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
+	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
+	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
+	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
 )
-
-// These values are projections of the upgrade owner's canonical journal. They
-// validate boundary data; they neither select a successor nor advance a phase.
-type UpgradeOperationID string
-
-func ParseUpgradeOperationID(value string) (UpgradeOperationID, error) {
-	const prefix = "upgrade-v1:"
-	if !strings.HasPrefix(value, prefix) || task.ValidateTaskID(strings.TrimPrefix(value, prefix)) != nil {
-		return "", ErrIdentity
-	}
-	return UpgradeOperationID(value), nil
-}
-
-type UpgradeAction string
-
-const (
-	UpgradeStatus       UpgradeAction = "upgrade-status"
-	UpgradeEnsure       UpgradeAction = "upgrade-ensure"
-	UpgradePrepare      UpgradeAction = "upgrade-prepare"
-	UpgradeComplete     UpgradeAction = "upgrade-complete"
-	UpgradeReadyCurrent UpgradeAction = "upgrade-ready-current"
-)
-
-type UpgradeRequest struct {
-	Action      UpgradeAction          `json:"action"`
-	OperationID UpgradeOperationID     `json:"upgrade_operation_id,omitzero"`
-	Context     LaunchContextReference `json:"context"`
-}
-
-func (r UpgradeRequest) Validate() error {
-	if err := r.Context.Validate(); err != nil {
-		return err
-	}
-	switch r.Action {
-	case UpgradeStatus, UpgradeEnsure, UpgradePrepare:
-		if r.OperationID != "" {
-			return ErrIdentity
-		}
-	case UpgradeComplete, UpgradeReadyCurrent:
-		if _, err := ParseUpgradeOperationID(string(r.OperationID)); err != nil {
-			return err
-		}
-	default:
-		return ErrIdentity
-	}
-	return nil
-}
-
-type UpgradePreflightState string
-
-const (
-	UpgradePreflightPending UpgradePreflightState = "pending"
-	UpgradePreflightPassed  UpgradePreflightState = "passed"
-	UpgradePreflightFailed  UpgradePreflightState = "failed"
-)
-
-// Errors remain with the owner. The wire carries only a bounded reason code,
-// never a filesystem/native diagnostic or launch-context contents.
-type UpgradePreflight struct {
-	State      UpgradePreflightState `json:"state"`
-	ReasonCode string                `json:"reason_code,omitempty"`
-}
-
-func (p UpgradePreflight) Validate() error {
-	switch p.State {
-	case UpgradePreflightPending, UpgradePreflightPassed:
-		if p.ReasonCode != "" {
-			return ErrIdentity
-		}
-	case UpgradePreflightFailed:
-		if !validUpgradeReason(p.ReasonCode) {
-			return ErrIdentity
-		}
-	default:
-		return ErrIdentity
-	}
-	return nil
-}
-
-type UpgradeMode string
-
-const (
-	UpgradeReactive          UpgradeMode = "reactive"
-	UpgradeOperationRequired UpgradeMode = "operation_required"
-)
-
-type UpgradePhase string
-
-const (
-	UpgradeDraining             UpgradePhase = "draining"
-	UpgradeAwaitingInstallation UpgradePhase = "awaiting_installation"
-	UpgradeAuthorized           UpgradePhase = "authorized"
-	UpgradeMigrating            UpgradePhase = "migrating"
-)
-
-type UpgradeReport struct {
-	OperationID UpgradeOperationID `json:"operation_id"`
-	Mode        UpgradeMode        `json:"mode"`
-	Phase       UpgradePhase       `json:"phase"`
-	Predecessor task.SupervisorRef `json:"predecessor"`
-	Completed   bool               `json:"completed,omitempty"`
-}
-
-func (r UpgradeReport) Validate() error {
-	if r == (UpgradeReport{}) {
-		return nil
-	}
-	if _, err := ParseUpgradeOperationID(string(r.OperationID)); err != nil {
-		return err
-	}
-	switch r.Mode {
-	case UpgradeReactive, UpgradeOperationRequired:
-	default:
-		return ErrIdentity
-	}
-	switch r.Phase {
-	case UpgradeDraining, UpgradeAuthorized, UpgradeMigrating:
-	case UpgradeAwaitingInstallation:
-		if r.Mode != UpgradeOperationRequired {
-			return ErrIdentity
-		}
-	default:
-		return ErrIdentity
-	}
-	if r.Completed && r.Phase != UpgradeMigrating {
-		return ErrIdentity
-	}
-	if r.Predecessor == (task.SupervisorRef{}) {
-		return ErrIdentity
-	}
-	return task.ValidateSupervisorRef(r.Predecessor)
-}
-
-type UpgradeCondition string
-
-const (
-	UpgradeOK          UpgradeCondition = "ok"
-	UpgradePending     UpgradeCondition = "pending"
-	UpgradeBusy        UpgradeCondition = "busy"
-	UpgradeRefused     UpgradeCondition = "refused"
-	UpgradeUnsupported UpgradeCondition = "unsupported"
-	UpgradeFault       UpgradeCondition = "fault"
-	UpgradeTimeout     UpgradeCondition = "timeout"
-)
-
-// UpgradeOutcome is a verified observation independent of transport cleanup.
-// Zero means no verified reply. Status carries only capability/preflight facts.
-type UpgradeOutcome struct {
-	Condition   UpgradeCondition   `json:"condition"`
-	Preflight   UpgradePreflight   `json:"preflight"`
-	Report      UpgradeReport      `json:"report,omitzero"`
-	Disposition Disposition        `json:"disposition,omitzero"`
-	ReasonCode  string             `json:"reason_code,omitempty"`
-	FailureFact UpgradeFailureFact `json:"failure_fact,omitzero"`
-}
-
-// UpgradeFailureFact is a diagnostic projection of the hook owner's named
-// error. The original error graph remains with that owner. This value grants
-// no mutation, retry, admission or lifecycle authority.
-type UpgradeFailureFact struct {
-	ResourceKind string `json:"resource_kind"`
-	ResourceID   string `json:"resource_id"`
-	FactKind     string `json:"fact_kind"`
-	Name         string `json:"name"`
-	ReasonCode   string `json:"reason_code"`
-	NextAction   string `json:"next_action"`
-}
-
-func (f UpgradeFailureFact) Validate() error {
-	if f == (UpgradeFailureFact{}) {
-		return nil
-	}
-	if !validUpgradeReason(f.ReasonCode) || !validUpgradeReason(f.NextAction) {
-		return ErrIdentity
-	}
-	if err := f.validateResource(); err != nil {
-		return err
-	}
-	return f.validateName()
-}
-
-func (f UpgradeFailureFact) validateResource() error {
-	switch f.ResourceKind {
-	case "root":
-		return task.ValidateRootID(f.ResourceID)
-	case "task", "inspection", "workspace_operation":
-		if task.ValidateTaskID(f.ResourceID) != nil {
-			return ErrIdentity
-		}
-	case "supervisor":
-		switch f.ResourceID {
-		case "recorded_client", "recorded_daemon", "selected_client", "selected_daemon":
-		default:
-			return ErrIdentity
-		}
-	default:
-		return ErrIdentity
-	}
-	return nil
-}
-
-func (f UpgradeFailureFact) validateName() error {
-	if f.Name == "" || len(f.Name) > 4096 || !utf8.ValidString(f.Name) || strings.IndexFunc(f.Name, unicode.IsControl) >= 0 {
-		return ErrIdentity
-	}
-	switch f.FactKind {
-	case "executable":
-		if f.ResourceKind != "supervisor" || !filepath.IsAbs(f.Name) || filepath.Clean(f.Name) != f.Name {
-			return ErrIdentity
-		}
-	case "evidence", "evidence_record", "evidence_file":
-		if len(f.Name) > 256 || !filepath.IsLocal(f.Name) {
-			return ErrIdentity
-		}
-	default:
-		return ErrIdentity
-	}
-	return nil
-}
-
-func (o UpgradeOutcome) Validate() error {
-	if o == (UpgradeOutcome{}) {
-		return nil
-	}
-	switch o.Condition {
-	case UpgradeOK, UpgradePending, UpgradeBusy, UpgradeRefused, UpgradeUnsupported, UpgradeFault, UpgradeTimeout:
-	default:
-		return ErrIdentity
-	}
-	if err := errors.Join(o.Preflight.Validate(), o.Report.Validate()); err != nil {
-		return err
-	}
-	if o.Condition == UpgradeOK && o.Preflight.State != UpgradePreflightPassed {
-		return ErrIdentity
-	}
-	if o.Preflight.State != UpgradePreflightPassed && (o.Report != (UpgradeReport{}) || o.Disposition != (Disposition{})) {
-		return ErrIdentity
-	}
-	if o.Disposition != (Disposition{}) {
-		if err := o.Disposition.Validate(); err != nil {
-			return err
-		}
-	}
-	if o.ReasonCode != "" && !validUpgradeReason(o.ReasonCode) {
-		return ErrIdentity
-	}
-	return o.validateFailureFact()
-}
-
-func (o UpgradeOutcome) validateFailureFact() error {
-	if o.FailureFact != (UpgradeFailureFact{}) && (o.Condition != UpgradeFault || o.Preflight.State != UpgradePreflightPassed) {
-		return ErrIdentity
-	}
-	return o.FailureFact.Validate()
-}
-
-func validUpgradeReason(value string) bool {
-	if value == "" || len(value) > 96 {
-		return false
-	}
-	for _, character := range value {
-		if character != '_' && (character < 'a' || character > 'z') && (character < '0' || character > '9') {
-			return false
-		}
-	}
-	return true
-}
 
 // UpgradeHost is an optional port owned by the infrastructure consumer. Trusted
 // app composition owns eligibility, canonical Drain transitions and filesystem
@@ -286,19 +24,129 @@ func validUpgradeReason(value string) bool {
 // nonnil error is an unhandled or cleanup fault: the server forces UpgradeFault
 // while preserving a valid progress report and the complete private error graph.
 type UpgradeHost interface {
-	UpgradeOwnRoot(context.Context, Operation, LaunchContext, UpgradeRequest, ResidentGuards, DaemonWaitOwner) (UpgradeOutcome, error)
+	UpgradeOwnRoot(context.Context, Operation, infralaunch.LaunchContext, infraupgrade.UpgradeRequest, ResidentGuards, DaemonWaitOwner) (infraupgrade.UpgradeOutcome, error)
 }
 
-func validateUpgradePreflightBirth(intent StartupIntent, environment []string) error {
-	if intent.Inputs.Initial.Kind != InitialUpgradePreflight {
-		return nil
+func (s *ownerServer) prepareUpgradePreflight(ctx context.Context) (resultErr error) {
+	defer func() { s.completeUpgradePreflight(resultErr) }()
+	if ctx == nil {
+		return os.ErrInvalid
 	}
-	if intent.Inputs.RuntimeProducer != producerOutside {
-		return ErrOwnerRequest
+	deadline, err := infraprotocol.CanonicalStartupTime(s.entry.operation.Intent().Deadline)
+	if err != nil {
+		return err
 	}
-	_, found, err := ReadOrigin(environment)
-	if err != nil || found {
-		return ErrOwnerRequest
+	bounded, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	if _, _, _, _, err = s.readResident(bounded); err != nil {
+		return err
 	}
-	return nil
+	_, _, err = resolveSelectedContext(bounded, s.journal, s.entry.operation.defaultContextReference(), infralaunch.LaunchContextReference{})
+	return err
+}
+
+// The initial completion mutex/channel is shared, but its result domains are
+// disjoint. Preflight never creates a legacy outcome or terminal handoff.
+func (s *ownerServer) completeUpgradePreflight(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.upgradePreflight = upgradecheck.Explicit(err)
+	s.preflightError = err
+	s.result.CompletePreflight()
+}
+
+func (s *ownerServer) observeUpgradePreflight() infraupgrade.UpgradePreflight {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.result.Completed() {
+		return infraupgrade.UpgradePreflight{State: infraupgrade.UpgradePreflightPending}
+	}
+	if s.entry.operation.Intent().Inputs.Initial.Kind == infrastartup.InitialUpgradePreflight {
+		return s.upgradePreflight
+	}
+	result := s.result.Read()
+	return upgradecheck.Initial(result.Outcome, result.Cause)
+}
+
+func (s *ownerServer) handleUpgradeConnection(parent context.Context, connection *net.UnixConn, request ownerframe.OwnerUpgradeRequest) {
+	ctx, cancel, err := contactio.Context(parent, request.AuthenticationRequest())
+	if err != nil {
+		s.connectionFault(err)
+		return
+	}
+	defer cancel()
+	deadline, _ := ctx.Deadline() // The shared context constructor requires one.
+	if err = s.setRequestDeadline(connection, deadline); err != nil {
+		s.connectionFault(err)
+		return
+	}
+	intent, assumption, publication, operation, err := s.readResident(ctx)
+	if err == nil {
+		err = peerauth.Request(ctx, connection, intent, assumption, publication, request.AuthenticationRequest())
+	}
+	if err != nil {
+		s.connectionFault(err)
+		return
+	}
+	selected, _, err := resolveSelectedContext(ctx, s.journal, operation.defaultContextReference(), request.Request.Context)
+	if err != nil {
+		s.writeUpgradeReply(connection, request, infraupgrade.UpgradeOutcome{Condition: infraupgrade.UpgradeRefused, Preflight: s.observeUpgradePreflight(), ReasonCode: "upgrade_context_invalid"})
+		return
+	}
+	action := ownerframe.OwnerEnsureOwn
+	if request.Request.Action == infraupgrade.UpgradeStatus {
+		action = ownerframe.OwnerStatus
+	}
+	if err = s.admitConnection(connection, action); err != nil {
+		s.writeUpgradeReply(connection, request, infraupgrade.UpgradeOutcome{Condition: infraupgrade.UpgradeBusy, Preflight: s.observeUpgradePreflight(), ReasonCode: "owner_busy"})
+		return
+	}
+	outcome := s.executeUpgrade(ctx, operation, selected, request.Request)
+	s.writeUpgradeReply(connection, request, outcome)
+}
+
+func (s *ownerServer) writeUpgradeReply(connection *net.UnixConn, request ownerframe.OwnerUpgradeRequest, outcome infraupgrade.UpgradeOutcome) {
+	if err := ownerframe.WriteOwnerFrame(connection, ownerframe.UpgradeReply(request, outcome)); err != nil {
+		s.connectionFault(err)
+	}
+}
+
+func (s *ownerServer) executeUpgrade(ctx context.Context, operation Operation, selected infralaunch.LaunchContext, request infraupgrade.UpgradeRequest) infraupgrade.UpgradeOutcome {
+	preflight := s.observeUpgradePreflight()
+	outcome := upgradecheck.Outcome(preflight)
+	if outcome.Condition != infraupgrade.UpgradeOK {
+		return outcome
+	}
+	host, supported := s.host.(UpgradeHost)
+	if !supported {
+		outcome.Condition, outcome.ReasonCode = infraupgrade.UpgradeUnsupported, "owner_upgrade_unsupported"
+		return outcome
+	}
+	if request.Action == infraupgrade.UpgradeStatus {
+		return outcome
+	}
+	s.mu.Lock()
+	reconciling := s.restarts.Active() || s.result.Terminal()
+	s.mu.Unlock()
+	if reconciling {
+		outcome.Condition, outcome.ReasonCode = infraupgrade.UpgradePending, "owner_reconciliation_pending"
+		return outcome
+	}
+	result, err := host.UpgradeOwnRoot(ctx, operation, selected.Clone(), request, s.entry.grant, s.waits)
+	if result.Preflight == (infraupgrade.UpgradePreflight{}) {
+		result.Preflight = preflight
+	}
+	if err != nil {
+		result.Condition = infraupgrade.UpgradeFault
+		result.FailureFact = infraupgrade.FailureFact(err)
+	}
+	if invalid := infraupgrade.ValidateUpgradeHostOutcome(result, preflight, request); invalid != nil {
+		s.connectionFault(errors.Join(err, invalid))
+		outcome.Condition, outcome.ReasonCode = infraupgrade.UpgradeFault, "upgrade_host_outcome_invalid"
+		return outcome
+	}
+	if err != nil {
+		s.connectionFault(err)
+	}
+	return result
 }

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/hishamkaram/delegation-layer/internal/execution"
+	isolatedcmd "github.com/hishamkaram/delegation-layer/internal/execution/isolated"
 )
 
 func changeTime(stat *syscall.Stat_t) string {
@@ -39,7 +39,7 @@ func nativeTempScopes(ctx context.Context) ([]ObservedScope, error) {
 	output := &boundedOutput{limit: 4096}
 	command.Stdout = output
 	command.Stderr = io.Discard
-	if err = execution.RunIsolatedCommand(ctx, owner, command); err != nil || output.overflow {
+	if err = isolatedcmd.Run(ctx, owner, command); err != nil || output.overflow {
 		return nil, failure(TempUnavailable, "temp_lookup", err)
 	}
 	path := strings.TrimSuffix(string(output.bytes), "\n")

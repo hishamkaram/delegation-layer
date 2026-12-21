@@ -13,10 +13,19 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/remote"
+	"github.com/hishamkaram/delegation-layer/internal/remote/intentrecord"
+	remotecapture "github.com/hishamkaram/delegation-layer/internal/remote/payload/capture"
+	remotecollect "github.com/hishamkaram/delegation-layer/internal/remote/payload/collect"
+	remotedownload "github.com/hishamkaram/delegation-layer/internal/remote/payload/download"
+	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/taskfixture"
+	"github.com/hishamkaram/delegation-layer/internal/remote/payload/retirement"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	remotewire "github.com/hishamkaram/delegation-layer/internal/remote/wire"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
-	"github.com/hishamkaram/delegation-layer/internal/remotefiles"
-	supervisorfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	filereceipt "github.com/hishamkaram/delegation-layer/internal/remotefiles/capture/receipt"
+	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskremote "github.com/hishamkaram/delegation-layer/internal/task/remotebinding"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
 )
@@ -24,15 +33,15 @@ import (
 type retiredCollectFixture struct {
 	origin  *taskdir.Store
 	reader  *taskdir.ReadOnlyStore
-	intent  remote.Intent
-	capture remotefiles.Receipt
+	intent  remoteprotocol.Intent
+	capture filereceipt.Receipt
 }
 
 func newRetiredCollectFixture(t *testing.T) retiredCollectFixture {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	t.Cleanup(cancel)
-	origin := supervisorfixture.NewInspectionStore(t)
+	origin := supervisorfixtureinspection.NewInspectionStore(t)
 	destination, seed, original := lifecyclefixture.NewAppTestTask(t, false)
 	_, meta, err := seed.PreparedRecords()
 	if err != nil {
@@ -40,18 +49,18 @@ func newRetiredCollectFixture(t *testing.T) retiredCollectFixture {
 	}
 	request := *original
 	request.TaskID = strings.Repeat("f", 32)
-	intent := remote.Intent{
-		Version: remote.ProtocolVersion, StorageLayout: task.RemoteDataOrganized,
+	intent := remoteprotocol.Intent{
+		Version: remoteprotocol.ProtocolVersion, StorageLayout: taskremote.RemoteDataOrganized,
 		OriginRootID: origin.RootID, TaskID: request.TaskID, Device: "fixture", Executable: "delegate",
-		Destination: remote.Identity{Host: "fixture", Port: 22, User: "fixture", HostKey: "SHA256:fixture", Root: destination.Root, RootID: destination.RootID},
+		Destination: remoteprotocol.Identity{Host: "fixture", Port: 22, User: "fixture", HostKey: "SHA256:fixture", Root: destination.Root, RootID: destination.RootID},
 		Provider:    request.Provider, Config: request.RequestedConfig, RemoteCwd: request.CanonicalCwd,
-		Brief: remote.Descriptor{Name: "brief", Length: 5, SHA256: task.ComputeSHA256([]byte("brief"))}, OutputPaths: []string{"selected.txt"},
+		Brief: remoteprotocol.Descriptor{Name: "brief", Length: 5, SHA256: taskdigest.ComputeSHA256([]byte("brief"))}, OutputPaths: []string{"selected.txt"},
 	}
-	digest, err := remote.IntentDigest(intent)
+	digest, err := intentrecord.Digest(intent)
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.Remote = &task.RemoteBinding{StorageLayout: intent.StorageLayout, OriginRootID: origin.RootID, IntentSHA256: digest, OutputPaths: intent.OutputPaths}
+	request.Remote = &taskremote.RemoteBinding{StorageLayout: intent.StorageLayout, OriginRootID: origin.RootID, IntentSHA256: digest, OutputPaths: intent.OutputPaths}
 	meta.TaskID, meta.SpecSHA256 = request.TaskID, ""
 	td, err := destination.CreateTask(request.TaskID, &request, []byte("brief"), meta)
 	if err != nil {
@@ -65,12 +74,12 @@ func newRetiredCollectFixture(t *testing.T) retiredCollectFixture {
 	if err = os.WriteFile(filepath.Join(request.CanonicalCwd, "selected.txt"), []byte("selected bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	completeRetirementTask(t, td)
-	capture, err := CaptureOutputs(ctx, destination, td)
+	taskfixture.Complete(t, td)
+	capture, err := remotecapture.CaptureOutputs(ctx, destination, td)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report, retireErr := Retire(ctx, destination, request.TaskID, remotedata.Destination, true); retireErr != nil || !report.Applied {
+	if report, retireErr := retirement.Retire(ctx, destination, request.TaskID, remotedata.Destination, true); retireErr != nil || !report.Applied {
 		t.Fatalf("retirement=%+v %v", report, retireErr)
 	}
 	reference, err := remote.OpenReference(ctx, origin, request.TaskID, true)
@@ -83,7 +92,7 @@ func newRetiredCollectFixture(t *testing.T) retiredCollectFixture {
 	if err = reference.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return retiredCollectFixture{origin: origin, reader: retirementReader(t, destination), intent: intent, capture: capture}
+	return retiredCollectFixture{origin: origin, reader: taskfixture.Reader(t, destination), intent: intent, capture: capture}
 }
 
 // retiredCollectExchange routes framed requests through the real destination
@@ -94,36 +103,36 @@ type retiredCollectExchange struct {
 	retiredFetches int
 }
 
-func (e *retiredCollectExchange) Call(ctx context.Context, request remote.Request) (remote.Response, error) {
+func (e *retiredCollectExchange) Call(ctx context.Context, request remoteprotocol.Request) (remoteprotocol.Response, error) {
 	var requestWire bytes.Buffer
-	if err := (remote.Framer{Writer: &requestWire}).WriteRequest(request); err != nil {
-		return remote.Response{}, err
+	if err := (remotewire.Framer{Writer: &requestWire}).WriteRequest(request); err != nil {
+		return remoteprotocol.Response{}, err
 	}
-	received, err := (remote.Framer{Reader: &requestWire}).ReadRequest()
+	received, err := (remotewire.Framer{Reader: &requestWire}).ReadRequest()
 	if err != nil {
-		return remote.Response{}, err
+		return remoteprotocol.Response{}, err
 	}
 	output := strings.HasPrefix(received.Transfer.Selector, "output:")
 	if output && received.Transfer.Length > 0 {
 		e.retiredFetches++
-		return remote.Response{}, fmt.Errorf("retired output bytes must not be fetched")
+		return remoteprotocol.Response{}, fmt.Errorf("retired output bytes must not be fetched")
 	}
-	response := Download(ctx, e.reader, received, remote.Response{Version: remote.ProtocolVersion, Identity: *received.Expected})
+	response := remotedownload.Download(ctx, e.reader, received, remoteprotocol.Response{Version: remoteprotocol.ProtocolVersion, Identity: *received.Expected})
 	if output && e.forgeName && response.Transfer != nil {
 		response.Transfer.Descriptor.Name = "different.txt"
 	}
 	var responseWire bytes.Buffer
-	if err = (remote.Framer{Writer: &responseWire}).WriteResponse(response); err != nil {
-		return remote.Response{}, err
+	if err = (remotewire.Framer{Writer: &responseWire}).WriteResponse(response); err != nil {
+		return remoteprotocol.Response{}, err
 	}
-	return (remote.Framer{Reader: &responseWire}).ReadResponse()
+	return (remotewire.Framer{Reader: &responseWire}).ReadResponse()
 }
 
 func TestRemoteCollectRetiredOutputKeepsPayloadAndCaptureProvenance(t *testing.T) {
 	fixture := newRetiredCollectFixture(t)
 	exchange := &retiredCollectExchange{reader: fixture.reader}
 	out := filepath.Join(t.TempDir(), "downloads")
-	reports, err := CollectFiles(t.Context(), fixture.origin, remote.Coordinator{Exchange: exchange}, fixture.intent, out)
+	reports, err := remotecollect.CollectFiles(t.Context(), fixture.origin, remote.Coordinator{Exchange: exchange}, fixture.intent, out)
 	if err != nil {
 		t.Fatalf("collect retired output: %v; reports=%+v", err, reports)
 	}
@@ -131,7 +140,7 @@ func TestRemoteCollectRetiredOutputKeepsPayloadAndCaptureProvenance(t *testing.T
 		t.Fatalf("sealed payload unavailable: %+v", reports)
 	}
 	selected := reports[1]
-	want := remote.Descriptor{Name: "selected.txt", Length: int64(len("selected bytes")), SHA256: task.ComputeSHA256([]byte("selected bytes"))}
+	want := remoteprotocol.Descriptor{Name: "selected.txt", Length: int64(len("selected bytes")), SHA256: taskdigest.ComputeSHA256([]byte("selected bytes"))}
 	if selected.Availability != "retired" || selected.Download != "not_requested" || selected.Descriptor != want || selected.LocalPath != "" || selected.Error != "" {
 		t.Fatalf("retired output=%+v", selected)
 	}
@@ -153,8 +162,8 @@ func TestRemoteCollectRetiredOutputKeepsPayloadAndCaptureProvenance(t *testing.T
 func TestRemoteCollectRetiredOutputStillRejectsDifferentDescriptorName(t *testing.T) {
 	fixture := newRetiredCollectFixture(t)
 	exchange := &retiredCollectExchange{reader: fixture.reader, forgeName: true}
-	reports, err := CollectFiles(t.Context(), fixture.origin, remote.Coordinator{Exchange: exchange}, fixture.intent, filepath.Join(t.TempDir(), "downloads"))
-	if !errors.Is(err, remote.ErrIdentity) || len(reports) != 2 || reports[0].Download != "complete" || reports[1].Download != "failed" {
+	reports, err := remotecollect.CollectFiles(t.Context(), fixture.origin, remote.Coordinator{Exchange: exchange}, fixture.intent, filepath.Join(t.TempDir(), "downloads"))
+	if !errors.Is(err, remoteprotocol.ErrIdentity) || len(reports) != 2 || reports[0].Download != "complete" || reports[1].Download != "failed" {
 		t.Fatalf("different retired identity accepted: %+v %v", reports, err)
 	}
 	if exchange.retiredFetches != 0 {

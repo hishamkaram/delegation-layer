@@ -9,9 +9,10 @@ import (
 	"charm.land/bubbles/v2/textarea"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
-	workspacefixture "github.com/hishamkaram/delegation-layer/internal/workspaces/testsupport"
+	resourcefixture "github.com/hishamkaram/delegation-layer/internal/workspaces/testsupport/resource"
 )
 
 type backendProbe struct{ requests []app.Arguments }
@@ -23,7 +24,7 @@ func (p *backendProbe) Workspace(_ context.Context, a app.Arguments) app.Operati
 
 func TestExecPreservesArgvAndNeedsConfirmation(t *testing.T) {
 	probe := &backendProbe{}
-	for _, action := range Actions(probe, app.Arguments{Root: "/state"}) {
+	for _, action := range Actions(probe, app.Arguments{Values: commandinput.Values{Root: "/state"}}) {
 		if action.ID != "workspace-exec" {
 			continue
 		}
@@ -91,7 +92,7 @@ func TestArgvEditorUsesOneFinalNewlineAsDelimiter(t *testing.T) {
 }
 
 func TestReleaseFormPreservesBusyWorkspaceRefusal(t *testing.T) {
-	store, resource := workspacefixture.NewResource(t)
+	store, resource := resourcefixture.NewResource(t)
 	owner, err := resource.AcquireUseOwner(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +103,7 @@ func TestReleaseFormPreservesBusyWorkspaceRefusal(t *testing.T) {
 		}
 	})
 	backend := app.NewWorkbench(app.Dependencies{Environment: []string{}})
-	for _, action := range Actions(backend, app.Arguments{Root: store.Root}) {
+	for _, action := range Actions(backend, app.Arguments{Values: commandinput.Values{Root: store.Root}}) {
 		if action.ID != "workspace-release" {
 			continue
 		}

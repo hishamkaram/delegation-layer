@@ -5,9 +5,15 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hishamkaram/delegation-layer/internal/lifetime"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/bootid"
+	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 )
 
 func DecodeRecord(data []byte) (Record, *ViolationError) {
@@ -15,7 +21,7 @@ func DecodeRecord(data []byte) (Record, *ViolationError) {
 	if len(data) > protocol.MaxControlBytes {
 		return Record{}, violation(ViolationRecordDecode, protocol.ErrControlLimit)
 	}
-	if err := task.DecodeStrict(data, &record); err != nil {
+	if err := controlrecord.DecodeStrict(data, &record); err != nil {
 		return Record{}, violation(ViolationRecordDecode, err)
 	}
 	if record.SchemaVersion != task.SchemaVersion {
@@ -58,7 +64,7 @@ func EncodeRecord(record Record) ([]byte, *ViolationError) {
 	if invalid := validateUpgradeGeneration(record); invalid != nil {
 		return nil, invalid
 	}
-	data, err := task.MarshalCanonical(record)
+	data, err := controlrecord.MarshalCanonical(record)
 	if err != nil {
 		return nil, violation(ViolationRecordEncode, err)
 	}
@@ -67,18 +73,18 @@ func EncodeRecord(record Record) ([]byte, *ViolationError) {
 
 // ValidateUpgradeSubject guards the frozen upgrade-v1 correlation encoding.
 // It does no I/O and grants no lifecycle authority.
-func ValidateUpgradeSubject(root UpgradeRoot, predecessor task.SupervisorRef, op UpgradeOperationID, mode UpgradeMode) error {
+func ValidateUpgradeSubject(root UpgradeRoot, predecessor supervisorref.SupervisorRef, op upgradestate.UpgradeOperationID, mode upgradestate.UpgradeMode) error {
 	const prefix = "upgrade-v1:"
-	if !strings.HasPrefix(string(op), prefix) || task.ValidateTaskID(strings.TrimPrefix(string(op), prefix)) != nil {
+	if !strings.HasPrefix(string(op), prefix) || recordid.ValidateTaskID(strings.TrimPrefix(string(op), prefix)) != nil {
 		return errors.New("invalid upgrade operation identity")
 	}
-	if !filepath.IsAbs(root.Path) || filepath.Clean(root.Path) != root.Path || root.Inode == 0 || task.ValidateTaskID(root.ID) != nil {
+	if !filepath.IsAbs(root.Path) || filepath.Clean(root.Path) != root.Path || root.Inode == 0 || recordid.ValidateTaskID(root.ID) != nil {
 		return errors.New("invalid upgrade root identity")
 	}
-	if mode != UpgradeReactive && mode != UpgradeOperationRequired {
+	if mode != upgradestate.UpgradeReactive && mode != upgradestate.UpgradeOperationRequired {
 		return errors.New("invalid upgrade mode")
 	}
-	if err := task.ValidateFreshSupervisorRef(predecessor); err != nil {
+	if err := supervisorref.ValidateFreshSupervisorRef(predecessor); err != nil {
 		return err
 	}
 	if predecessor.ConfigPath != filepath.Join(root.Path, ".supervisor", "pueue.yml") {
@@ -95,10 +101,10 @@ func validateUpgradeGeneration(record Record) *ViolationError {
 	if err := ValidateUpgradeSubject(u.Root, u.Predecessor, u.OperationID, u.Mode); err != nil {
 		return violation(ViolationProcessState, err)
 	}
-	if err := task.ValidateFreshSupervisorRef(u.Target); err != nil {
+	if err := supervisorref.ValidateFreshSupervisorRef(u.Target); err != nil {
 		return violation(ViolationProcessState, err)
 	}
-	if u.Target.ExecutableIdentity != task.ExecutableIdentityInstalledPathV1 || u.Target.ConfigPath != u.Predecessor.ConfigPath || !upgradeBindingMatches(u.Predecessor, record.Legacy) || !upgradeBindingMatches(u.Target, record.Successor) || lifetime.CompareBootIDs(u.LegacyBootID, u.LegacyBootID) != lifetime.BootSame {
+	if u.Target.ExecutableIdentity != execidentity.ExecutableIdentityInstalledPathV1 || u.Target.ConfigPath != u.Predecessor.ConfigPath || !upgradeBindingMatches(u.Predecessor, record.Legacy) || !upgradeBindingMatches(u.Target, record.Successor) || bootid.Compare(u.LegacyBootID, u.LegacyBootID) != bootid.Same {
 		return violation(ViolationProcessState, errors.New("upgrade migration identities disagree"))
 	}
 	if u.AcceptedStart && !record.LegacyStopped {
@@ -118,25 +124,25 @@ func validateUpgradeBirth(record Record) *ViolationError {
 		}
 		return nil
 	}
-	if !u.AcceptedStart || lifetime.CompareBootIDs(u.SuccessorBootID, u.SuccessorBootID) != lifetime.BootSame {
+	if !u.AcceptedStart || bootid.Compare(u.SuccessorBootID, u.SuccessorBootID) != bootid.Same {
 		return violation(ViolationProcessState, errors.New("upgrade birth lacks accepted Start"))
 	}
-	newProcess, err := lifetime.NewProcessRef(u.SuccessorPID, u.SuccessorProcessStart)
+	newProcess, err := processidentity.NewProcessRef(u.SuccessorPID, u.SuccessorProcessStart)
 	if err != nil {
 		return violation(ViolationProcessState, err)
 	}
-	oldProcess, err := lifetime.NewProcessRef(record.LegacyPID, record.LegacyProcessStart)
+	oldProcess, err := processidentity.NewProcessRef(record.LegacyPID, record.LegacyProcessStart)
 	if err != nil {
 		return violation(ViolationProcessState, err)
 	}
-	same, err := lifetime.SameProcess(newProcess, oldProcess)
-	if err != nil || same && lifetime.CompareBootIDs(u.LegacyBootID, u.SuccessorBootID) != lifetime.BootDifferent {
+	same, err := processidentity.SameProcess(newProcess, oldProcess)
+	if err != nil || same && bootid.Compare(u.LegacyBootID, u.SuccessorBootID) != bootid.Different {
 		return violation(ViolationProcessState, errors.Join(errors.New("upgrade successor is its predecessor"), err))
 	}
 	return nil
 }
 
-func upgradeBindingMatches(binding task.SupervisorRef, identity DaemonIdentity) bool {
+func upgradeBindingMatches(binding supervisorref.SupervisorRef, identity DaemonIdentity) bool {
 	return binding.DaemonExecutable == identity.Executable && binding.DaemonSHA256 == identity.SHA256 && binding.ExecutableIdentity == identity.ExecutableIdentity &&
 		binding.ConfigPath == identity.ConfigPath && binding.ConfigDigest == identity.ConfigDigest && binding.ResolvedConfigSHA256 == identity.ResolvedConfigSHA256 && binding.Endpoint == identity.Endpoint
 }
@@ -146,7 +152,7 @@ func DecodeHistory(data []byte) (History, *ViolationError) {
 	if len(data) > protocol.MaxControlBytes {
 		return History{}, violation(ViolationHistoryDecode, protocol.ErrControlLimit)
 	}
-	if err := task.DecodeStrict(data, &history); err != nil {
+	if err := controlrecord.DecodeStrict(data, &history); err != nil {
 		return History{}, violation(ViolationHistoryDecode, err)
 	}
 	if history.SchemaVersion != task.SchemaVersion {
@@ -187,7 +193,7 @@ func EncodeHistory(history History) ([]byte, *ViolationError) {
 	if invalid := validateUpgradeHistoryWinners(history); invalid != nil {
 		return nil, invalid
 	}
-	data, err := task.MarshalCanonical(history)
+	data, err := controlrecord.MarshalCanonical(history)
 	if err != nil {
 		return nil, violation(ViolationHistoryEncode, err)
 	}
@@ -195,7 +201,7 @@ func EncodeHistory(history History) ([]byte, *ViolationError) {
 }
 
 func validateUpgradeHistoryWinners(history History) *ViolationError {
-	seen := make(map[UpgradeOperationID]struct{})
+	seen := make(map[upgradestate.UpgradeOperationID]struct{})
 	for _, record := range history.Migrations {
 		op := record.UpgradeGeneration.OperationID
 		if op == "" {

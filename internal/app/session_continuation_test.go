@@ -9,17 +9,49 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/fixtureturn"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/preflightcase"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/timeoutproof"
 
-	"github.com/hishamkaram/delegation-layer/internal/admission"
+	admissionrequest "github.com/hishamkaram/delegation-layer/internal/admission/request"
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
+	taskpriorresolution "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/priorresolution"
+	taskpriortermination "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/priortermination"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/priorfixture"
+	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
+
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/runnerargs"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/nativecatalog"
+
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/handoff"
+
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/execution"
+	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	taskoutcome "github.com/hishamkaram/delegation-layer/internal/task/outcome"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
 )
 
 func TestRunProviderReleasesContinuationOnCommittedAndRejected(t *testing.T) {
@@ -34,9 +66,9 @@ func TestRunProviderReleasesContinuationOnCommittedAndRejected(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store, td, req := newAppTestTaskWithPrior(t, false, testPriorSession())
-			defer closeAppTestTask(t, store, td)
-			successor, _ := newAppTaskInStore(t, store, strings.Repeat("d", 32), false, testPriorSession())
+			store, td, req := priorfixture.New(t, false, testPriorSession())
+			defer lifecyclefixture.CloseAppTestTask(t, store, td)
+			successor, _ := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("d", 32), false, testPriorSession())
 			defer func() {
 				closeErr := successor.Close()
 				if closeErr != nil {
@@ -47,8 +79,8 @@ func TestRunProviderReleasesContinuationOnCommittedAndRejected(t *testing.T) {
 				t.Fatal(err)
 			}
 			rewriteAppProviderExecutable(t, td, tc.executable)
-			profile := appTestExecutionProfile(req, tc.executable, tc.arguments)
-			result := runProvider(newResponse("dispatch"), store, td, req, profile, nil, nil, Dependencies{ResourceChecker: fixtureResources, Environment: os.Environ(), PrepareProfile: func(task.TaskRecord) (PreparedProfile, error) {
+			profile := fixtureturn.ExecutionProfile(req, tc.executable, tc.arguments)
+			result := runProvider(controlresponse.New("dispatch"), store, td, req, profile, nil, nil, Dependencies{ResourceChecker: resourcecheck.Clear(), Environment: os.Environ(), PrepareProfile: func(taskspec.TaskRecord) (PreparedProfile, error) {
 				return profile, nil
 			}})
 			if result.code != 0 || result.err != nil {
@@ -71,9 +103,9 @@ func TestRunRunnerReleasesAlreadyTerminalAndSealedContinuations(t *testing.T) {
 
 func assertRunRunnerReleasesContinuation(t *testing.T, alreadyTerminal bool) {
 	t.Helper()
-	store, td, req := newAppTestTaskWithPrior(t, true, testPriorSession())
-	defer closeAppTestTask(t, store, td)
-	successor, _ := newAppTaskInStore(t, store, strings.Repeat("e", 32), false, testPriorSession())
+	store, td, req := priorfixture.New(t, true, testPriorSession())
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
+	successor, _ := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("e", 32), false, testPriorSession())
 	defer func() {
 		closeErr := successor.Close()
 		if closeErr != nil {
@@ -84,11 +116,11 @@ func assertRunRunnerReleasesContinuation(t *testing.T, alreadyTerminal bool) {
 		t.Fatal(err)
 	}
 	if alreadyTerminal {
-		if _, cleanupErr, collectErr := td.Collect(task.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
+		if _, cleanupErr, collectErr := td.Collect(predicateref.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
 			t.Fatalf("preparing terminal winner cleanup=%v collect=%v", cleanupErr, collectErr)
 		}
 	}
-	result := runRunner(runnerArguments{Root: store.Root, TaskID: req.TaskID}, Dependencies{ResourceChecker: fixtureResources})
+	result := runRunner(runnerargs.Values{Root: store.Root, TaskID: req.TaskID}, Dependencies{ResourceChecker: resourcecheck.Clear()})
 	if result.code != 0 || result.err != nil {
 		t.Fatalf("recovery run failed: %+v", result)
 	}
@@ -101,15 +133,15 @@ func assertRunRunnerReleasesContinuation(t *testing.T, alreadyTerminal bool) {
 }
 
 func TestDispatchExistingReleasesAlreadyTerminalContinuation(t *testing.T) {
-	store, td, req := newAppTestTaskWithPrior(t, true, testPriorSession())
-	defer closeAppTestTask(t, store, td)
-	successor, _ := newAppTaskInStore(t, store, strings.Repeat("5", 32), false, testPriorSession())
+	store, td, req := priorfixture.New(t, true, testPriorSession())
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
+	successor, _ := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("5", 32), false, testPriorSession())
 	defer func() {
 		if closeErr := successor.Close(); closeErr != nil {
 			t.Error(closeErr)
 		}
 	}()
-	if _, cleanupErr, collectErr := td.Collect(task.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
+	if _, cleanupErr, collectErr := td.Collect(predicateref.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
 		t.Fatalf("preparing terminal winner cleanup=%v collect=%v", cleanupErr, collectErr)
 	}
 	if err := td.ClaimSession(req.Provider, req.PriorSession.ConversationID); err != nil {
@@ -117,8 +149,8 @@ func TestDispatchExistingReleasesAlreadyTerminalContinuation(t *testing.T) {
 	}
 	prepareTerminalDispatchPredecessor(t, store, td, req)
 	deps := fixtureContinuationDependencies(t, nil, "")
-	deps.PredicateRegistry = NativeCatalog().Registry
-	result := dispatch(Arguments{Root: store.Root, TaskID: req.TaskID, ResumeTask: req.PriorSession.PredecessorTaskID, Provider: req.Provider, Cwd: req.CanonicalCwd, Config: req.RequestedConfig, BriefBytes: []byte("brief"), PueueConfig: "/tmp/app-pueue.yml"}, deps)
+	deps.PredicateRegistry = nativecatalog.New().Registry
+	result := dispatch(Arguments{Values: commandinput.Values{Root: store.Root, TaskID: req.TaskID, ResumeTask: req.PriorSession.PredecessorTaskID, Provider: req.Provider, Cwd: req.CanonicalCwd, Config: req.RequestedConfig, BriefBytes: []byte("brief"), PueueConfig: "/tmp/app-pueue.yml"}}, deps)
 	if result.code != 0 || result.err != nil || result.response.Outcome == nil {
 		t.Fatalf("existing terminal dispatch failed: %+v", result)
 	}
@@ -127,7 +159,7 @@ func TestDispatchExistingReleasesAlreadyTerminalContinuation(t *testing.T) {
 	}
 }
 
-func prepareTerminalDispatchPredecessor(t *testing.T, store *taskdir.Store, td *taskdir.TaskDir, req *task.TaskRecord) {
+func prepareTerminalDispatchPredecessor(t *testing.T, store *taskdir.Store, td *taskdir.TaskDir, req *taskspec.TaskRecord) {
 	t.Helper()
 	_, meta, err := td.PreparedRecords()
 	if err != nil {
@@ -158,7 +190,7 @@ func prepareTerminalDispatchPredecessor(t *testing.T, store *taskdir.Store, td *
 	if err = permit.Consume(); err != nil {
 		t.Fatal(err)
 	}
-	if err = prior.RecordProviderIdentity(task.SessionIdentity{Provider: req.Provider, ConversationID: req.PriorSession.ConversationID}); err != nil {
+	if err = prior.RecordProviderIdentity(tasksession.SessionIdentity{Provider: req.Provider, ConversationID: req.PriorSession.ConversationID}); err != nil {
 		t.Fatal(err)
 	}
 	if err = prior.RecordStarted(0); err != nil {
@@ -167,21 +199,21 @@ func prepareTerminalDispatchPredecessor(t *testing.T, store *taskdir.Store, td *
 	if err = prior.WriteRawFiles("answer\n", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = prior.Seal(task.InvocationStarted, 0, "", task.FixturePredicateRef()); err != nil {
+	if _, err = prior.Seal(exitrecord.InvocationStarted, 0, "", predicateref.FixturePredicateRef()); err != nil {
 		t.Fatal(err)
 	}
 	if err = permit.Release(); err != nil {
 		t.Fatal(err)
 	}
-	if _, cleanupErr, collectErr := prior.Collect(task.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
+	if _, cleanupErr, collectErr := prior.Collect(predicateref.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
 		t.Fatalf("preparing real continuation predecessor cleanup=%v collect=%v", cleanupErr, collectErr)
 	}
 }
 
 func TestCollectReleasesRecoveredContinuation(t *testing.T) {
-	store, td, req := newAppTestTaskWithPrior(t, true, testPriorSession())
-	defer closeAppTestTask(t, store, td)
-	successor, _ := newAppTaskInStore(t, store, strings.Repeat("f", 32), false, testPriorSession())
+	store, td, req := priorfixture.New(t, true, testPriorSession())
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
+	successor, _ := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("f", 32), false, testPriorSession())
 	defer func() {
 		closeErr := successor.Close()
 		if closeErr != nil {
@@ -191,7 +223,7 @@ func TestCollectReleasesRecoveredContinuation(t *testing.T) {
 	if err := td.ClaimSession(req.Provider, req.PriorSession.ConversationID); err != nil {
 		t.Fatal(err)
 	}
-	result := collect(Arguments{Root: store.Root, TaskID: req.TaskID}, storeDependencies{})
+	result := collect(Arguments{Values: commandinput.Values{Root: store.Root, TaskID: req.TaskID}}, storeDependencies{})
 	if result.code != 0 || result.err != nil || result.response.Outcome == nil {
 		t.Fatalf("collect recovery failed: %+v", result)
 	}
@@ -201,21 +233,21 @@ func TestCollectReleasesRecoveredContinuation(t *testing.T) {
 }
 
 func TestPredecessorTerminatedReleasesTerminalContinuation(t *testing.T) {
-	store, td, req := newAppTestTaskWithPrior(t, true, testPriorSession())
-	defer closeAppTestTask(t, store, td)
-	successor, _ := newAppTaskInStore(t, store, strings.Repeat("8", 32), false, testPriorSession())
+	store, td, req := priorfixture.New(t, true, testPriorSession())
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
+	successor, _ := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("8", 32), false, testPriorSession())
 	defer func() {
 		if closeErr := successor.Close(); closeErr != nil {
 			t.Error(closeErr)
 		}
 	}()
-	if _, cleanupErr, collectErr := td.Collect(task.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
+	if _, cleanupErr, collectErr := td.Collect(predicateref.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
 		t.Fatalf("preparing terminal winner cleanup=%v collect=%v", cleanupErr, collectErr)
 	}
 	if err := td.ClaimSession(req.Provider, req.PriorSession.ConversationID); err != nil {
 		t.Fatal(err)
 	}
-	if err := tasklifecycle.PredecessorTerminated(store.Root, td, req, observationSupervisorOptions(pueue.Options{}, installation.ExecutableLookup{}, nil)); err != nil {
+	if err := taskpriortermination.PredecessorTerminated(store.Root, td, req, observationSupervisorOptions(pueue.Options{}, installation.ExecutableLookup{}, nil)); err != nil {
 		t.Fatalf("terminal predecessor was not released: %v", err)
 	}
 	if err := successor.ClaimSession(req.Provider, req.PriorSession.ConversationID); err != nil {
@@ -227,10 +259,10 @@ func TestPredecessorTerminatedReleasesTerminalContinuation(t *testing.T) {
 // validated requested session, bound to the immediate predecessor.
 func TestResolvePredecessorUsesRecordedInputWhenTerminalIdentityIsAbsent(t *testing.T) {
 	store, td, req, successor := newTerminalPredecessorWithoutIdentity(t)
-	defer closeAppTestTask(t, store, td)
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
 	defer closeAppTestSuccessor(t, successor)
 	prior, err := resolveTerminalPredecessor(t, store, req)
-	want := task.PriorSession{Provider: req.Provider, ConversationID: req.PriorSession.ConversationID, PredecessorTaskID: req.TaskID}
+	want := taskspec.PriorSession{Provider: req.Provider, ConversationID: req.PriorSession.ConversationID, PredecessorTaskID: req.TaskID}
 	if err != nil || prior == nil || *prior != want {
 		t.Fatalf("recorded-input predecessor = %+v err=%v, want %+v", prior, err, want)
 	}
@@ -243,7 +275,7 @@ func TestResolvePredecessorUsesRecordedInputWhenTerminalIdentityIsAbsent(t *test
 // refusal precedes any release of the terminal predecessor's session claim.
 func TestResolvePredecessorPreservesTerminalContinuationBeforeInvalidIdentityError(t *testing.T) {
 	store, td, req, successor := newTerminalPredecessorWithoutIdentity(t)
-	defer closeAppTestTask(t, store, td)
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
 	defer closeAppTestSuccessor(t, successor)
 	if err := os.WriteFile(filepath.Join(td.Dir, "provider.ref.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
@@ -256,11 +288,11 @@ func TestResolvePredecessorPreservesTerminalContinuationBeforeInvalidIdentityErr
 	}
 }
 
-func newTerminalPredecessorWithoutIdentity(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *task.TaskRecord, *taskdir.TaskDir) {
+func newTerminalPredecessorWithoutIdentity(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *taskspec.TaskRecord, *taskdir.TaskDir) {
 	t.Helper()
-	store, td, req := newAppTestTaskWithPrior(t, true, testPriorSession())
-	successor, _ := newAppTaskInStore(t, store, strings.Repeat("9", 32), false, testPriorSession())
-	if _, cleanupErr, collectErr := td.Collect(task.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
+	store, td, req := priorfixture.New(t, true, testPriorSession())
+	successor, _ := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("9", 32), false, testPriorSession())
+	if _, cleanupErr, collectErr := td.Collect(predicateref.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
 		t.Fatalf("preparing terminal predecessor cleanup=%v collect=%v", cleanupErr, collectErr)
 	}
 	if err := td.ClaimSession(req.Provider, req.PriorSession.ConversationID); err != nil {
@@ -272,14 +304,14 @@ func newTerminalPredecessorWithoutIdentity(t *testing.T) (*taskdir.Store, *taskd
 	return store, td, req, successor
 }
 
-func resolveTerminalPredecessor(t *testing.T, store *taskdir.Store, req *task.TaskRecord) (*task.PriorSession, error) {
+func resolveTerminalPredecessor(t *testing.T, store *taskdir.Store, req *taskspec.TaskRecord) (*taskspec.PriorSession, error) {
 	t.Helper()
-	request, err := admission.BuildRequest(store.RootID, strings.Repeat("8", 32), req.Provider, req.CanonicalCwd, req.RequestedConfig, []byte("continue"), nil)
+	request, err := admissionrequest.BuildRequest(store.RootID, strings.Repeat("8", 32), req.Provider, req.CanonicalCwd, req.RequestedConfig, []byte("continue"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	deps := fixtureContinuationDependencies(t, nil, "").normalized()
-	return tasklifecycle.ResolvePredecessor(store, tasklifecycle.PredecessorOptions{Admission: staticAdmissionOptions(deps.withCapturedEnvironment()), Supervisor: supervisorAdmissionOptions(deps, deps.SupervisorOptions)}, request, req.TaskID)
+	return taskpriorresolution.ResolvePredecessor(store, taskpriorresolution.PredecessorOptions{Admission: staticAdmissionOptions(deps.withCapturedEnvironment()), Supervisor: supervisorAdmissionOptions(deps, deps.SupervisorOptions)}, request, req.TaskID)
 }
 
 func closeAppTestSuccessor(t *testing.T, successor *taskdir.TaskDir) {
@@ -295,14 +327,14 @@ func TestResolvePredecessorReleasesBudgetHandoffBeforePrivateRecovery(t *testing
 		t.Fatal(err)
 	}
 	priorSession, td, req := newPrivateBudgetStoppedPredecessor(t, store)
-	defer closeAppTestTask(t, store, td)
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
 
-	request, err := admission.BuildRequest(store.RootID, strings.Repeat("7", 32), req.Provider, req.CanonicalCwd, req.RequestedConfig, []byte("continue"), nil)
+	request, err := admissionrequest.BuildRequest(store.RootID, strings.Repeat("7", 32), req.Provider, req.CanonicalCwd, req.RequestedConfig, []byte("continue"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	deps := fixtureContinuationDependencies(t, nil, filepath.Join(t.TempDir(), "missing-pueue")).normalized()
-	resolved, err := tasklifecycle.ResolvePredecessor(store, tasklifecycle.PredecessorOptions{Admission: staticAdmissionOptions(deps.withCapturedEnvironment()), Supervisor: supervisorAdmissionOptions(deps, deps.SupervisorOptions)}, request, req.TaskID)
+	resolved, err := taskpriorresolution.ResolvePredecessor(store, taskpriorresolution.PredecessorOptions{Admission: staticAdmissionOptions(deps.withCapturedEnvironment()), Supervisor: supervisorAdmissionOptions(deps, deps.SupervisorOptions)}, request, req.TaskID)
 	if err != nil {
 		t.Fatalf("durable budget-stop handoff attempted private supervisor recovery: %v", err)
 	}
@@ -310,7 +342,7 @@ func TestResolvePredecessorReleasesBudgetHandoffBeforePrivateRecovery(t *testing
 		t.Fatalf("resolved continuation = %+v", resolved)
 	}
 
-	successor, _ := newAppTaskInStore(t, store, strings.Repeat("d", 32), false, resolved)
+	successor, _ := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("d", 32), false, resolved)
 	defer func() {
 		if closeErr := successor.Close(); closeErr != nil {
 			t.Error(closeErr)
@@ -322,9 +354,9 @@ func TestResolvePredecessorReleasesBudgetHandoffBeforePrivateRecovery(t *testing
 }
 
 func TestResolvePredecessorValidatesProviderBeforeReleasingSession(t *testing.T) {
-	store, td, req := newAppTestTaskWithPrior(t, false, testPriorSession())
-	defer closeAppTestTask(t, store, td)
-	successor, _ := newAppTaskInStore(t, store, strings.Repeat("6", 32), false, testPriorSession())
+	store, td, req := priorfixture.New(t, false, testPriorSession())
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
+	successor, _ := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("6", 32), false, testPriorSession())
 	defer func() {
 		if closeErr := successor.Close(); closeErr != nil {
 			t.Error(closeErr)
@@ -335,18 +367,18 @@ func TestResolvePredecessorValidatesProviderBeforeReleasingSession(t *testing.T)
 		t.Fatal(claimErr)
 	}
 	want := errors.New("provider continuation rejected")
-	validate := func(predecessor task.TaskRecord, predecessorMeta task.MetaRecord, candidate task.TaskRecord) error {
+	validate := func(predecessor taskspec.TaskRecord, predecessorMeta metarecord.MetaRecord, candidate taskspec.TaskRecord) error {
 		if predecessor.TaskID != req.TaskID || predecessorMeta.TaskID != req.TaskID || candidate.Provider != req.Provider {
 			t.Fatalf("validator received predecessor=%+v meta=%+v candidate=%+v", predecessor, predecessorMeta, candidate)
 		}
 		return want
 	}
-	request, err := admission.BuildRequest(store.RootID, strings.Repeat("5", 32), req.Provider, req.CanonicalCwd, req.RequestedConfig, []byte("continue"), nil)
+	request, err := admissionrequest.BuildRequest(store.RootID, strings.Repeat("5", 32), req.Provider, req.CanonicalCwd, req.RequestedConfig, []byte("continue"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	deps := fixtureContinuationDependencies(t, validate, "").normalized()
-	if _, err = tasklifecycle.ResolvePredecessor(store, tasklifecycle.PredecessorOptions{Admission: staticAdmissionOptions(deps.withCapturedEnvironment()), Supervisor: supervisorAdmissionOptions(deps, deps.SupervisorOptions)}, request, req.TaskID); !errors.Is(err, want) {
+	if _, err = taskpriorresolution.ResolvePredecessor(store, taskpriorresolution.PredecessorOptions{Admission: staticAdmissionOptions(deps.withCapturedEnvironment()), Supervisor: supervisorAdmissionOptions(deps, deps.SupervisorOptions)}, request, req.TaskID); !errors.Is(err, want) {
 		t.Fatalf("provider continuation failure = %v, want %v", err, want)
 	}
 	if err = successor.ClaimSession(req.Provider, req.PriorSession.ConversationID); !errors.Is(err, task.ErrSessionBusy) {
@@ -354,7 +386,7 @@ func TestResolvePredecessorValidatesProviderBeforeReleasingSession(t *testing.T)
 	}
 }
 
-func sealContinuationPredecessorForValidation(t *testing.T, td *taskdir.TaskDir, req *task.TaskRecord) {
+func sealContinuationPredecessorForValidation(t *testing.T, td *taskdir.TaskDir, req *taskspec.TaskRecord) {
 	t.Helper()
 	start, err := td.PrepareStart(0)
 	if err != nil {
@@ -363,7 +395,7 @@ func sealContinuationPredecessorForValidation(t *testing.T, td *taskdir.TaskDir,
 	if err = start.Consume(); err != nil {
 		t.Fatal(err)
 	}
-	if err = td.RecordProviderIdentity(task.SessionIdentity{Provider: req.Provider, ConversationID: req.PriorSession.ConversationID}); err != nil {
+	if err = td.RecordProviderIdentity(tasksession.SessionIdentity{Provider: req.Provider, ConversationID: req.PriorSession.ConversationID}); err != nil {
 		t.Fatal(err)
 	}
 	if err = td.RecordStarted(0); err != nil {
@@ -372,52 +404,52 @@ func sealContinuationPredecessorForValidation(t *testing.T, td *taskdir.TaskDir,
 	if err = td.WriteRawFiles("answer\n", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = td.Seal(task.InvocationStarted, 0, "", task.FixturePredicateRef()); err != nil {
+	if _, err = td.Seal(exitrecord.InvocationStarted, 0, "", predicateref.FixturePredicateRef()); err != nil {
 		t.Fatal(err)
 	}
 	if err = start.Release(); err != nil {
 		t.Fatal(err)
 	}
-	if _, cleanupErr, collectErr := td.Collect(task.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
+	if _, cleanupErr, collectErr := td.Collect(predicateref.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
 		t.Fatalf("preparing terminal predecessor cleanup=%v collect=%v", cleanupErr, collectErr)
 	}
 }
 
-func fixtureContinuationDependencies(t *testing.T, validate func(task.TaskRecord, task.MetaRecord, task.TaskRecord) error, initialSupervisorExecutable string) Dependencies {
+func fixtureContinuationDependencies(t *testing.T, validate func(taskspec.TaskRecord, metarecord.MetaRecord, taskspec.TaskRecord) error, initialSupervisorExecutable string) Dependencies {
 	t.Helper()
-	ref := task.PredicateRef{Adapter: "fixture:test", Mode: config.ModeReadOnly, Version: "1", SHA256: task.ComputeSHA256([]byte("fixture:test"))}
+	ref := predicateref.PredicateRef{Adapter: "fixture:test", Mode: config.ModeReadOnly, Version: "1", SHA256: taskdigest.ComputeSHA256([]byte("fixture:test"))}
 	registration := commonprovider.Registration{
-		Description: commonprovider.Description{
+		Description: providercontract.Description{
 			ID:               "fixture:test",
 			SupportedModes:   []string{config.ModeReadOnly},
-			SupportedOptions: []string{commonprovider.OptionContinuation},
-			Continuation:     commonprovider.ContinuationNative,
-			ReadOnly:         commonprovider.ReadOnlyCapability{Supported: true, Mechanism: commonprovider.ReadOnlyNativePlan, Containment: commonprovider.ReadOnlyProviderOwned},
-			Runtime:          commonprovider.RuntimeCapability{RequiredFlags: []string{"--fixture"}},
+			SupportedOptions: []string{providercontract.OptionContinuation},
+			Continuation:     providercontract.ContinuationNative,
+			ReadOnly:         providercontract.ReadOnlyCapability{Supported: true, Mechanism: providercontract.ReadOnlyNativePlan, Containment: providercontract.ReadOnlyProviderOwned},
+			Runtime:          providercontract.RuntimeCapability{RequiredFlags: []string{"--fixture"}},
 			Discoverable:     true,
 		},
-		Prepare: commonprovider.ReadyCandidate(func(request task.TaskRecord) (commonprovider.PreparedProfile, error) {
-			return commonprovider.PreparedProfile{
+		Prepare: providercandidate.ReadyCandidate(func(request taskspec.TaskRecord) (providerprofile.PreparedProfile, error) {
+			return providerprofile.PreparedProfile{
 				Plan:            execution.Plan{Executable: "/usr/bin/true", Directory: request.CanonicalCwd, Predicate: ref},
 				ObservedVersion: "fixture-v1",
-				Effective:       task.EffectiveConfig{Containment: "fixture-only", Approval: "never", Digest: task.ComputeSHA256([]byte("fixture-config"))},
+				Effective:       effectivepolicy.EffectiveConfig{Containment: "fixture-only", Approval: "never", Digest: taskdigest.ComputeSHA256([]byte("fixture-config"))},
 			}, nil
 		}),
 		ValidateContinuation: validate,
-		Interpreters:         []predicate.Interpreter{autoTestInterpreter{reference: ref}},
+		Interpreters:         []predicate.Interpreter{preflightcase.Reject(ref)},
 	}
 	catalog, err := commonprovider.NewCatalog(registration)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Dependencies{ResourceChecker: fixtureResources, Environment: os.Environ(), Catalog: catalog, InitialSupervisorExecutable: initialSupervisorExecutable}
+	return Dependencies{ResourceChecker: resourcecheck.Clear(), Environment: os.Environ(), Catalog: catalog, InitialSupervisorExecutable: initialSupervisorExecutable}
 }
 
-func newPrivateBudgetStoppedPredecessor(t *testing.T, store *taskdir.Store) (*task.PriorSession, *taskdir.TaskDir, *task.TaskRecord) {
+func newPrivateBudgetStoppedPredecessor(t *testing.T, store *taskdir.Store) (*taskspec.PriorSession, *taskdir.TaskDir, *taskspec.TaskRecord) {
 	t.Helper()
 	priorSession := testPriorSession()
 	privateConfig := filepath.Join(store.Root, ".supervisor", "pueue.yml")
-	td, req := newAppTaskInStoreWithSupervisorConfig(t, store, strings.Repeat("c", 32), false, priorSession, privateConfig)
+	td, req := lifecyclefixture.NewAppTaskInStoreWithSupervisorConfig(t, store, strings.Repeat("c", 32), false, priorSession, privateConfig)
 	var err error
 	setupComplete := false
 	var runner *taskdir.StartPermit
@@ -429,7 +461,7 @@ func newPrivateBudgetStoppedPredecessor(t *testing.T, store *taskdir.Store) (*ta
 			}
 		}
 		if !setupComplete {
-			closeAppTestTask(t, store, td)
+			lifecyclefixture.CloseAppTestTask(t, store, td)
 		}
 	}()
 	if err = td.ClaimSession(req.Provider, priorSession.ConversationID); err != nil {
@@ -445,21 +477,21 @@ func newPrivateBudgetStoppedPredecessor(t *testing.T, store *taskdir.Store) (*ta
 	if err = td.RecordStarted(0); err != nil {
 		t.Fatal(err)
 	}
-	if err = td.RecordProviderIdentity(task.SessionIdentity{Provider: req.Provider, ConversationID: priorSession.ConversationID}); err != nil {
+	if err = td.RecordProviderIdentity(tasksession.SessionIdentity{Provider: req.Provider, ConversationID: priorSession.ConversationID}); err != nil {
 		t.Fatal(err)
 	}
 	if err = runner.Release(); err != nil {
 		t.Fatal(err)
 	}
 	runnerReleased = true
-	prepareAppPublishedTimeoutEvidence(t, td)
+	timeoutproof.Seed(t, td)
 	setupComplete = true
 	return priorSession, td, req
 }
 
 func TestPredecessorTerminatedWaitsForFirstRunnerLease(t *testing.T) {
-	store, td, req := newAppTestTask(t, false)
-	defer closeAppTestTask(t, store, td)
+	store, td, req := lifecyclefixture.NewAppTestTask(t, false)
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
 	start, err := td.PrepareStart(0)
 	if err != nil {
 		t.Fatal(err)
@@ -475,16 +507,16 @@ func TestPredecessorTerminatedWaitsForFirstRunnerLease(t *testing.T) {
 			t.Error(releaseErr)
 		}
 	}()
-	prepareAppPublishedTimeoutEvidence(t, td)
-	if err = tasklifecycle.PredecessorTerminated(store.Root, td, req, observationSupervisorOptions(pueue.Options{}, installation.ExecutableLookup{}, nil)); !errors.Is(err, task.ErrSessionBusy) {
+	timeoutproof.Seed(t, td)
+	if err = taskpriortermination.PredecessorTerminated(store.Root, td, req, observationSupervisorOptions(pueue.Options{}, installation.ExecutableLookup{}, nil)); !errors.Is(err, task.ErrSessionBusy) {
 		t.Fatalf("active first-turn runner was eligible for continuation: %v", err)
 	}
 }
 
 func TestContinuationClaimRetainedWithoutTerminalEvidenceOrAfterActiveRun(t *testing.T) {
-	store, td, req := newAppTestTaskWithPrior(t, false, testPriorSession())
-	defer closeAppTestTask(t, store, td)
-	successor, _ := newAppTaskInStore(t, store, strings.Repeat("1", 32), false, testPriorSession())
+	store, td, req := priorfixture.New(t, false, testPriorSession())
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
+	successor, _ := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("1", 32), false, testPriorSession())
 	defer func() {
 		closeErr := successor.Close()
 		if closeErr != nil {
@@ -494,7 +526,7 @@ func TestContinuationClaimRetainedWithoutTerminalEvidenceOrAfterActiveRun(t *tes
 	if err := td.ClaimSession(req.Provider, req.PriorSession.ConversationID); err != nil {
 		t.Fatal(err)
 	}
-	if err := tasklifecycle.ReleaseContinuationSession(td, req, nil); err != nil {
+	if err := handoff.Release(td, req, nil); err != nil {
 		t.Fatalf("unknown continuation outcome changed the claim: %v", err)
 	}
 	if err := successor.ClaimSession(req.Provider, req.PriorSession.ConversationID); !errors.Is(err, task.ErrSessionBusy) {
@@ -512,8 +544,8 @@ func TestContinuationClaimRetainedWithoutTerminalEvidenceOrAfterActiveRun(t *tes
 			t.Error(releaseErr)
 		}
 	}()
-	outcome := &task.OutcomeRecord{EvidenceSHA256: task.ComputeSHA256([]byte("unpublished"))}
-	if err = tasklifecycle.ReleaseContinuationSession(td, req, outcome); !errors.Is(err, task.ErrSessionBusy) {
+	outcome := &taskoutcome.OutcomeRecord{EvidenceSHA256: taskdigest.ComputeSHA256([]byte("unpublished"))}
+	if err = handoff.Release(td, req, outcome); !errors.Is(err, task.ErrSessionBusy) {
 		t.Fatalf("active runner was not retained: %v", err)
 	}
 	if err = successor.ClaimSession(req.Provider, req.PriorSession.ConversationID); !errors.Is(err, task.ErrSessionBusy) {
@@ -522,9 +554,9 @@ func TestContinuationClaimRetainedWithoutTerminalEvidenceOrAfterActiveRun(t *tes
 }
 
 func TestRunProviderUnknownOutcomeRetainsContinuation(t *testing.T) {
-	store, td, req := newAppTestTaskWithPrior(t, false, testPriorSession())
-	defer closeAppTestTask(t, store, td)
-	successor, _ := newAppTaskInStore(t, store, strings.Repeat("7", 32), false, testPriorSession())
+	store, td, req := priorfixture.New(t, false, testPriorSession())
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
+	successor, _ := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("7", 32), false, testPriorSession())
 	defer func() {
 		if closeErr := successor.Close(); closeErr != nil {
 			t.Error(closeErr)
@@ -533,11 +565,11 @@ func TestRunProviderUnknownOutcomeRetainsContinuation(t *testing.T) {
 	if err := td.ClaimSession(req.Provider, req.PriorSession.ConversationID); err != nil {
 		t.Fatal(err)
 	}
-	profile := appTestExecutionProfile(req, "/usr/bin/true", nil)
-	profile.Identity = func(task.SessionExpectation, func(task.SessionIdentity) error) (execution.IdentityObserver, error) {
+	profile := fixtureturn.ExecutionProfile(req, "/usr/bin/true", nil)
+	profile.Identity = func(tasksession.SessionExpectation, func(tasksession.SessionIdentity) error) (exectransport.IdentityObserver, error) {
 		return nil, errInjectedIdentity
 	}
-	result := runProvider(newResponse("dispatch"), store, td, req, profile, nil, nil, Dependencies{ResourceChecker: fixtureResources, Environment: os.Environ(), PrepareProfile: func(task.TaskRecord) (PreparedProfile, error) {
+	result := runProvider(controlresponse.New("dispatch"), store, td, req, profile, nil, nil, Dependencies{ResourceChecker: resourcecheck.Clear(), Environment: os.Environ(), PrepareProfile: func(taskspec.TaskRecord) (PreparedProfile, error) {
 		return profile, nil
 	}})
 	if result.code != 1 || !errors.Is(result.err, errInjectedIdentity) || result.response.Outcome != nil {
@@ -559,13 +591,13 @@ func TestContinuationSessionSerializesOverlappingSuccessors(t *testing.T) {
 		}
 	}()
 	prior := testPriorSession()
-	owner, ownerReq := newAppTaskInStore(t, store, strings.Repeat("6", 32), true, prior)
+	owner, ownerReq := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("6", 32), true, prior)
 	defer func() {
 		if closeErr := owner.Close(); closeErr != nil {
 			t.Error(closeErr)
 		}
 	}()
-	if _, cleanupErr, collectErr := owner.Collect(task.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
+	if _, cleanupErr, collectErr := owner.Collect(predicateref.FixturePredicateRef()); cleanupErr != nil || collectErr != nil {
 		t.Fatalf("preparing session owner winner cleanup=%v collect=%v", cleanupErr, collectErr)
 	}
 	winner, err := owner.Inspect()
@@ -575,11 +607,11 @@ func TestContinuationSessionSerializesOverlappingSuccessors(t *testing.T) {
 	if err = owner.ClaimSession(ownerReq.Provider, ownerReq.PriorSession.ConversationID); err != nil {
 		t.Fatal(err)
 	}
-	if err = tasklifecycle.ReleaseContinuationSession(owner, ownerReq, winner.Outcome); err != nil {
+	if err = handoff.Release(owner, ownerReq, winner.Outcome); err != nil {
 		t.Fatal(err)
 	}
-	first, firstReq := newAppTaskInStore(t, store, strings.Repeat("2", 32), false, prior)
-	second, secondReq := newAppTaskInStore(t, store, strings.Repeat("3", 32), false, prior)
+	first, firstReq := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("2", 32), false, prior)
+	second, secondReq := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("3", 32), false, prior)
 	defer func() {
 		if err := first.Close(); err != nil {
 			t.Error(err)
@@ -608,7 +640,7 @@ func TestContinuationSessionSerializesOverlappingSuccessors(t *testing.T) {
 	}
 }
 
-func claimContinuationAfter(start <-chan struct{}, results chan<- error, wg *sync.WaitGroup, td *taskdir.TaskDir, req *task.TaskRecord) {
+func claimContinuationAfter(start <-chan struct{}, results chan<- error, wg *sync.WaitGroup, td *taskdir.TaskDir, req *taskspec.TaskRecord) {
 	defer wg.Done()
 	<-start
 	results <- td.ClaimSession(req.Provider, req.PriorSession.ConversationID)
@@ -629,9 +661,9 @@ func countSessionAdmissionResults(results <-chan error) (claimed, busy int, unex
 }
 
 func TestContinuationReleaseFailurePreservesWinnerAndRetries(t *testing.T) {
-	store, td, req := newAppTestTaskWithPrior(t, false, testPriorSession())
-	defer closeAppTestTask(t, store, td)
-	successor, _ := newAppTaskInStore(t, store, strings.Repeat("4", 32), false, testPriorSession())
+	store, td, req := priorfixture.New(t, false, testPriorSession())
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
+	successor, _ := lifecyclefixture.NewAppTaskInStore(t, store, strings.Repeat("4", 32), false, testPriorSession())
 	defer func() {
 		closeErr := successor.Close()
 		if closeErr != nil {
@@ -644,8 +676,8 @@ func TestContinuationReleaseFailurePreservesWinnerAndRetries(t *testing.T) {
 	rewriteAppProviderExecutable(t, td, "/usr/bin/printf")
 	releaseErr := errors.New("release durability failed")
 	store.SetFaultInjector(&releaseOnlyFailureInjector{err: releaseErr})
-	profile := appTestExecutionProfile(req, "/usr/bin/printf", []string{"answer\n"})
-	result := runProvider(newResponse("dispatch"), store, td, req, profile, nil, nil, Dependencies{ResourceChecker: fixtureResources, Environment: os.Environ(), PrepareProfile: func(task.TaskRecord) (PreparedProfile, error) {
+	profile := fixtureturn.ExecutionProfile(req, "/usr/bin/printf", []string{"answer\n"})
+	result := runProvider(controlresponse.New("dispatch"), store, td, req, profile, nil, nil, Dependencies{ResourceChecker: resourcecheck.Clear(), Environment: os.Environ(), PrepareProfile: func(taskspec.TaskRecord) (PreparedProfile, error) {
 		return profile, nil
 	}})
 	if result.code != 1 || !errors.Is(result.err, releaseErr) {
@@ -658,7 +690,7 @@ func TestContinuationReleaseFailurePreservesWinnerAndRetries(t *testing.T) {
 		t.Fatalf("failed release freed session: %v", err)
 	}
 	store.SetFaultInjector(nil)
-	retry := runRunner(runnerArguments{Root: store.Root, TaskID: req.TaskID}, Dependencies{ResourceChecker: fixtureResources})
+	retry := runRunner(runnerargs.Values{Root: store.Root, TaskID: req.TaskID}, Dependencies{ResourceChecker: resourcecheck.Clear()})
 	if retry.code != 0 || retry.err != nil || retry.response.Outcome == nil {
 		t.Fatalf("terminal release retry failed: %+v", retry)
 	}
@@ -667,8 +699,8 @@ func TestContinuationReleaseFailurePreservesWinnerAndRetries(t *testing.T) {
 	}
 }
 
-func testPriorSession() *task.PriorSession {
-	return &task.PriorSession{Provider: "fixture:test", ConversationID: "continuation", PredecessorTaskID: strings.Repeat("a", 32)}
+func testPriorSession() *taskspec.PriorSession {
+	return &taskspec.PriorSession{Provider: "fixture:test", ConversationID: "continuation", PredecessorTaskID: strings.Repeat("a", 32)}
 }
 
 func rewriteAppProviderExecutable(t *testing.T, td *taskdir.TaskDir, executable string) {
@@ -682,12 +714,12 @@ func rewriteAppProviderExecutable(t *testing.T, td *taskdir.TaskDir, executable 
 	if err != nil {
 		t.Fatal(err)
 	}
-	var meta task.MetaRecord
+	var meta metarecord.MetaRecord
 	if err = json.Unmarshal(data, &meta); err != nil {
 		t.Fatal(err)
 	}
 	meta.ProviderExecutable = executable
-	data, err = task.MarshalCanonical(&meta)
+	data, err = controlrecord.MarshalCanonical(&meta)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -696,20 +728,8 @@ func rewriteAppProviderExecutable(t *testing.T, td *taskdir.TaskDir, executable 
 	}
 }
 
-func appTestExecutionProfile(req *task.TaskRecord, executable string, arguments []string) PreparedProfile {
-	canonical, err := filepath.EvalSymlinks(executable)
-	if err == nil {
-		executable = canonical
-	}
-	return PreparedProfile{
-		Plan:            execution.Plan{Executable: executable, Arguments: arguments, Directory: req.CanonicalCwd, Predicate: task.FixturePredicateRef()},
-		ObservedVersion: "fixture-v2",
-		Effective:       task.EffectiveConfig{Containment: "fixture-only", Approval: "never", Digest: task.ComputeSHA256([]byte("app-test"))},
-	}
-}
-
 type releaseOnlyFailureInjector struct {
-	taskdir.BaseFaultInjector
+	faultfixture.BaseFaultInjector
 	err error
 }
 

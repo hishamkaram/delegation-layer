@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/pulse/internal/interval"
+
 	"github.com/go-co-op/gocron/v2"
 )
 
@@ -39,7 +41,7 @@ type Source struct {
 // New prepares one one-second DurationJob without starting wake production.
 // The cadence matches runtime.IdleInterval; calendar authority stays in SQLite.
 func New() (*Source, error) {
-	scheduler, err := gocron.NewScheduler(gocron.WithClock(newIntervalClock()), gocron.WithLocation(time.UTC))
+	scheduler, err := gocron.NewScheduler(gocron.WithClock(interval.System()), gocron.WithLocation(time.UTC))
 	if err != nil {
 		return nil, fmt.Errorf("create scheduler pulse producer: %w", err)
 	}

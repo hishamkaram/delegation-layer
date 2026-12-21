@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 )
 
 func endedContexts(t *testing.T) map[string]struct {
@@ -45,7 +47,7 @@ func requireDetach(t *testing.T, err error, pending *Pending, reason DetachReaso
 	}
 	// The unwrap contract is unchanged: unfinished work never exposes a
 	// context leaf to existing classifiers.
-	if !errors.Is(err, ErrInFlight) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if !errors.Is(err, protocol.ErrInFlight) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("in-flight unwrap contract changed: %v", err)
 	}
 }

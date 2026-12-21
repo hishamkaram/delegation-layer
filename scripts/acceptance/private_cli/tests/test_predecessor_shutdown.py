@@ -2,9 +2,9 @@
 
 from dataclasses import replace
 import json
-import shutil
 from pathlib import Path
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -20,21 +20,22 @@ if repository_root not in sys.path:
     sys.path.insert(0, repository_root)
 
 from scripts.acceptance.directories import operations as directories_operations
+from scripts.acceptance.directories.supervisor import socket_parent
 from scripts.acceptance.evidence import validation as evidence_validation
 
 
 from scripts.acceptance.private_cli import finalization as finalization_impl
-from scripts.acceptance.private_cli import leases as leases_impl
+from scripts.acceptance.private_cli.leases import transition as leases_impl
 from scripts.acceptance.private_cli import supervisor as supervisor_impl
-from scripts.acceptance.private_cli import upgrade as upgrade_impl
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
-from scripts.acceptance.private_cli.fixture_lifetime import PredecessorCleanup
-from scripts.acceptance.private_cli.fixture_lifetime import SupervisorCleanup
+from scripts.acceptance.private_cli.upgrade import pending as upgrade_pending
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.lifetime import PredecessorCleanup
+from scripts.acceptance.private_cli.fixture.lifetime import SupervisorCleanup
 from scripts.acceptance.processes.observation import wait_until
-from scripts.acceptance.private_cli.tests.test_shutdown import ManagedLifetimeFixture
-from scripts.acceptance.private_cli.tests.test_shutdown import TASK_ID
-from scripts.acceptance.private_cli.tests.test_shutdown import ROOT_ID
-from scripts.acceptance.private_cli.tests.test_shutdown import write_record
+from scripts.acceptance.private_cli.tests.lifetime import ManagedLifetimeFixture
+from scripts.acceptance.private_cli.tests.lifetime import TASK_ID
+from scripts.acceptance.private_cli.tests.lifetime import ROOT_ID
+from scripts.acceptance.private_cli.tests.lifetime import write_record
 
 
 def is_predecessor(entry: SupervisorCleanup | PredecessorCleanup) -> TypeGuard[PredecessorCleanup]:
@@ -87,15 +88,18 @@ class PredecessorShutdownTests(unittest.TestCase):
     """Stage a real pre-retarget capture and finalize through the canonical owners."""
 
     def setUp(self):
-        self.directory = Path(tempfile.mkdtemp(prefix="dlp-", dir="/tmp")).resolve()
-        self.addCleanup(shutil.rmtree, self.directory)
+        self.capture_owner = directories_operations.DirectoryOwner()
+        self.bound_sockets = {}
+        self.addCleanup(self.release_directory)
+        parent = socket_parent()
+        allocated = Path(tempfile.mkdtemp(prefix="dlp-", dir=parent))
+        self.root_token = self.capture_owner.adopt_created("predecessor fixture", allocated, parent)
+        self.directory = self.root_token.directory
         self.captured = []
         self.addCleanup(self.assert_captured_handles_closed)
-        self.capture_owner = directories_operations.DirectoryOwner()
         self.capture_root = self.capture_owner.create(
             "private control capture root", self.directory / "c", self.directory,
         )
-        self.addCleanup(self.capture_owner.rollback)
         self.base = self.capture_root.directory
         self.backup = self.base / "upgrade-legacy-control.yml"
         self.addCleanup(self.backup.unlink, missing_ok=True)
@@ -111,7 +115,7 @@ class PredecessorShutdownTests(unittest.TestCase):
         self.endpoint = runtime / "pueue.sock"
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.addCleanup(self.listener.close)
-        self.listener.bind(str(self.endpoint))
+        self.bind_socket(self.listener, self.endpoint)
         self.listener.listen()
         self.daemon = subprocess.Popen(
             [sys.executable, "-c", "import sys; sys.stdin.buffer.read(1)"], stdin=subprocess.PIPE)
@@ -138,9 +142,34 @@ class PredecessorShutdownTests(unittest.TestCase):
 
     @staticmethod
     def stop_process(process):
-        if process.poll() is None:
+        try:
             process.stdin.close()
-            process.wait(timeout=5)
+        finally:
+            if process.returncode is None:
+                process.wait(timeout=5)
+
+    def bind_socket(self, listener, endpoint):
+        listener.bind(str(endpoint))
+        self.bound_sockets[endpoint] = endpoint.lstat()
+
+    def release_directory(self):
+        try:
+            for role in ("daemon", "successor"):
+                child = getattr(self, role, None)
+                if child is not None and child.returncode is None:
+                    self.fail(f"{role} exit unproven; retained {self.directory}")
+            # A directory token does not authorize removal of socket entries.
+            # Only the exact endpoints bound by this test can be unlinked here.
+            for endpoint, original in self.bound_sockets.items():
+                self.root_token.assert_live()
+                self.assertEqual(endpoint.parent.resolve(strict=True), endpoint.parent)
+                current = endpoint.lstat()
+                self.assertTrue(stat.S_ISSOCK(current.st_mode) and os.path.samestat(original, current))
+                endpoint.unlink()
+        except BaseException:
+            self.capture_owner.release()
+            raise
+        self.capture_owner.rollback()
 
     def stop_daemon(self):
         self.stop_process(self.daemon)
@@ -159,7 +188,7 @@ class PredecessorShutdownTests(unittest.TestCase):
     def stage(self):
         owner = directories_operations.DirectoryOwner()
         self.addCleanup(owner.rollback)
-        capture_target = upgrade_impl.capture_predecessor_shutdown_target
+        capture_target = upgrade_pending.capture_predecessor_shutdown_target
 
         def capture(*args, **kwargs):
             # The test owns every acquired backup handle from the moment it exists.
@@ -168,10 +197,10 @@ class PredecessorShutdownTests(unittest.TestCase):
             self.addCleanup(target.backup_handle.close)
             return target
 
-        with patch.object(upgrade_impl, "install_supervisor_pair"), \
-                patch.object(upgrade_impl, "install_package_layout", return_value=(self.base / "pending-package/install", self.base / "pending-package/install", self.base / "pending-package/libexec")), \
-                patch.object(upgrade_impl, "capture_predecessor_shutdown_target", side_effect=capture):
-            staged = upgrade_impl.stage_pending_package(
+        with patch.object(upgrade_pending, "install_supervisor_pair"), \
+                patch.object(upgrade_pending, "install_package_layout", return_value=(self.base / "pending-package/install", self.base / "pending-package/install", self.base / "pending-package/libexec")), \
+                patch.object(upgrade_pending, "capture_predecessor_shutdown_target", side_effect=capture):
+            staged = upgrade_pending.stage_pending_package(
                 attempted_task_ids=[TASK_ID], base=self.base, config=self.config, env={}, package_owner=owner,
                 real_client=self.client, source_root=self.directory, state=self.state,
                 supervisor_cleanups=self.lifetime.supervisor_cleanups,
@@ -204,10 +233,11 @@ class PredecessorShutdownTests(unittest.TestCase):
         self.stop_daemon()
         self.listener.close()
         self.endpoint.unlink()
+        del self.bound_sockets[self.endpoint]
         successor_endpoint = self.endpoint.with_name("upgrade.sock")
         self.successor_listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.addCleanup(self.successor_listener.close)
-        self.successor_listener.bind(str(successor_endpoint))
+        self.bind_socket(self.successor_listener, successor_endpoint)
         self.successor_listener.listen()
         self.successor = subprocess.Popen(
             [sys.executable, "-c", "import sys; sys.stdin.buffer.read(1)"], stdin=subprocess.PIPE)
@@ -242,10 +272,10 @@ class PredecessorShutdownTests(unittest.TestCase):
     def test_failed_retarget_finalizer_shuts_down_captured_predecessor_once(self):
         owner, staged = self.stage()
         failure = RuntimeError("supervisor migrate returned unavailable")
-        with patch.object(upgrade_impl, "pueue_command", return_value="7\n"), \
-                patch.object(upgrade_impl, "run_json", side_effect=failure):
+        with patch.object(upgrade_pending, "pueue_command", return_value="7\n"), \
+                patch.object(upgrade_pending, "run_json", side_effect=failure):
             with self.assertRaises(RuntimeError) as raised:
-                upgrade_impl.interrupt_pending_migration(
+                upgrade_pending.interrupt_pending_migration(
                     active=staged[1], capture_root=self.capture_root, client=self.client, config=self.config,
                     delegate=self.directory / "delegate", env={}, legacy_config=staged[2],
                     original_config=staged[3], package_owner=owner, pending_libexec=staged[0],
@@ -283,7 +313,7 @@ class PredecessorShutdownTests(unittest.TestCase):
         pending = self.lifetime.supervisor_cleanups[-1]
         self.stop_daemon()
         self.listener.close()
-        upgrade_impl.await_pending_predecessor(self.capture_root, predecessor_entry(pending)["predecessor"])
+        upgrade_pending.await_pending_predecessor(self.capture_root, predecessor_entry(pending)["predecessor"])
         finalization_impl.release_pending_predecessor(pending, self.lifetime.supervisor_cleanups)
         self.assertEqual(self.lifetime.supervisor_cleanups, [])
         self.assertTrue(predecessor_entry(pending)["predecessor"].backup_handle.closed)
@@ -299,7 +329,7 @@ class PredecessorShutdownTests(unittest.TestCase):
         pending = self.lifetime.supervisor_cleanups[-1]
         self.stop_daemon()
         self.listener.close()
-        upgrade_impl.await_pending_predecessor(self.capture_root, predecessor_entry(pending)["predecessor"])
+        upgrade_pending.await_pending_predecessor(self.capture_root, predecessor_entry(pending)["predecessor"])
         real_handle, fault = self.inject_close_fault(pending)
         with self.assertRaises(OSError) as raised:
             finalization_impl.release_pending_predecessor(pending, self.lifetime.supervisor_cleanups)
@@ -348,9 +378,10 @@ class PredecessorShutdownTests(unittest.TestCase):
         # the freed inode was then reused, which a live daemon cannot cause.
         target = self.captured_target()
         self.endpoint.unlink()
+        del self.bound_sockets[self.endpoint]
         replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.addCleanup(replacement.close)
-        replacement.bind(str(self.endpoint))
+        self.bind_socket(replacement, self.endpoint)
         self.assert_refused_before_shutdown(target)
 
     def test_socket_rename_over_refuses_before_shutdown(self):
@@ -358,8 +389,9 @@ class PredecessorShutdownTests(unittest.TestCase):
         staged = self.endpoint.with_name("replacement.sock")
         replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.addCleanup(replacement.close)
-        replacement.bind(str(staged))
+        self.bind_socket(replacement, staged)
         staged.replace(self.endpoint)
+        self.bound_sockets[self.endpoint] = self.bound_sockets.pop(staged)
         self.assert_refused_before_shutdown(target)
 
     def test_successor_generation_refuses_before_shutdown(self):
@@ -492,7 +524,7 @@ class PredecessorShutdownTests(unittest.TestCase):
                 self.lease.__exit__(*raised)
                 raise OSError("injected lease exit fault")
 
-        with patch.object(upgrade_impl, "private_fixture_transition", FaultingTransition):
+        with patch.object(upgrade_pending, "private_fixture_transition", FaultingTransition):
             with self.assertRaisesRegex(OSError, "injected lease exit fault"):
                 self.stage()
         self.assertEqual(len(self.captured), 1)

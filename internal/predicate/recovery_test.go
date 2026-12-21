@@ -6,37 +6,40 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskinterpretation "github.com/hishamkaram/delegation-layer/internal/task/interpretation"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 )
 
 type recoveryTestInterpreter struct {
-	ref    task.PredicateRef
-	target task.PredicateRef
-	accept func(task.PredicateRef) bool
+	ref    predicateref.PredicateRef
+	target predicateref.PredicateRef
+	accept func(predicateref.PredicateRef) bool
 }
 
-func (i recoveryTestInterpreter) Reference() task.PredicateRef { return i.ref }
-func (i recoveryTestInterpreter) Evaluate(Input, Evidence, io.Writer) (task.Interpretation, error) {
-	return task.Interpretation{Verdict: task.VerdictRejected, Refusal: "test"}, nil
+func (i recoveryTestInterpreter) Reference() predicateref.PredicateRef { return i.ref }
+func (i recoveryTestInterpreter) Evaluate(Input, Evidence, io.Writer) (taskinterpretation.Interpretation, error) {
+	return taskinterpretation.Interpretation{Verdict: task.VerdictRejected, Refusal: "test"}, nil
 }
-func (i recoveryTestInterpreter) Target() task.PredicateRef { return i.target }
-func (i recoveryTestInterpreter) CanRecover(source task.PredicateRef) bool {
+func (i recoveryTestInterpreter) Target() predicateref.PredicateRef { return i.target }
+func (i recoveryTestInterpreter) CanRecover(source predicateref.PredicateRef) bool {
 	return i.accept == nil || i.accept(source)
 }
 
-func (i recoveryTestInterpreter) Recover(Input, Evidence, io.Writer) (task.Interpretation, error) {
-	return task.Interpretation{Verdict: task.VerdictRejected, Refusal: "test"}, nil
+func (i recoveryTestInterpreter) Recover(Input, Evidence, io.Writer) (taskinterpretation.Interpretation, error) {
+	return taskinterpretation.Interpretation{Verdict: task.VerdictRejected, Refusal: "test"}, nil
 }
 
-func recoveryTestRef(adapter, version string) task.PredicateRef {
-	return task.PredicateRef{Adapter: adapter, Mode: "read-only", Version: version, SHA256: task.ComputeSHA256([]byte(adapter + version))}
+func recoveryTestRef(adapter, version string) predicateref.PredicateRef {
+	return predicateref.PredicateRef{Adapter: adapter, Mode: "read-only", Version: version, SHA256: taskdigest.ComputeSHA256([]byte(adapter + version))}
 }
 
 func TestRegistryResolvesOneRecoveryTargetIndependentOfRegistrationOrder(t *testing.T) {
-	source := task.FixturePredicateRef()
+	source := predicateref.FixturePredicateRef()
 	target := recoveryTestRef("codex:exec", "current")
-	candidate := recoveryTestInterpreter{ref: target, target: target, accept: func(ref task.PredicateRef) bool { return ref.Equal(source) }}
+	candidate := recoveryTestInterpreter{ref: target, target: target, accept: func(ref predicateref.PredicateRef) bool { return ref.Equal(source) }}
 	unrelatedRef := recoveryTestRef("claude:print", "unrelated")
-	unrelated := recoveryTestInterpreter{ref: unrelatedRef, target: unrelatedRef, accept: func(task.PredicateRef) bool { return false }}
+	unrelated := recoveryTestInterpreter{ref: unrelatedRef, target: unrelatedRef, accept: func(predicateref.PredicateRef) bool { return false }}
 	first, err := New(candidate, unrelated)
 	if err != nil {
 		t.Fatal(err)
@@ -54,8 +57,8 @@ func TestRegistryResolvesOneRecoveryTargetIndependentOfRegistrationOrder(t *test
 }
 
 func TestRegistryRefusesUnsupportedAmbiguousAndSelfRecovery(t *testing.T) {
-	source := task.FixturePredicateRef()
-	unsupported, err := New(recoveryTestInterpreter{ref: recoveryTestRef("codex:exec", "unsupported"), target: recoveryTestRef("codex:exec", "unsupported"), accept: func(task.PredicateRef) bool { return false }})
+	source := predicateref.FixturePredicateRef()
+	unsupported, err := New(recoveryTestInterpreter{ref: recoveryTestRef("codex:exec", "unsupported"), target: recoveryTestRef("codex:exec", "unsupported"), accept: func(predicateref.PredicateRef) bool { return false }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +80,7 @@ func TestRegistryRefusesUnsupportedAmbiguousAndSelfRecovery(t *testing.T) {
 	}
 
 	selfRef := source
-	self, err := New(recoveryTestInterpreter{ref: selfRef, target: source, accept: func(ref task.PredicateRef) bool { return ref.Equal(source) }})
+	self, err := New(recoveryTestInterpreter{ref: selfRef, target: source, accept: func(ref predicateref.PredicateRef) bool { return ref.Equal(source) }})
 	if err != nil {
 		t.Fatal(err)
 	}

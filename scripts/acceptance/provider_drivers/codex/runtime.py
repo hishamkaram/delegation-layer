@@ -18,14 +18,12 @@ from scripts.acceptance.provider_drivers.codex.constants import RUNTIME_HELP_ARG
 from scripts.acceptance.provider_drivers.codex.constants import RUNTIME_INSPECTION_REVISION
 from scripts.acceptance.provider_drivers.codex.constants import RUNTIME_REQUIRED_FLAGS
 
-import sys
 from scripts.acceptance.provider_drivers.codex.identity import is_task_id as is_task_id
 from scripts.acceptance.provider_drivers.codex.identity import is_thread_id as is_thread_id
 
 
 DEFAULT_STATE_PARENT = Path.home() / "Library" / "Application Support" / "delegation-layer-acceptance"
 DEFAULT_WORKSPACE_PARENT = Path.home() / "Active-Projects" / "delegation-layer-acceptance"
-PUEUE_PARENT = Path("/Users/Shared") if sys.platform == "darwin" else Path.home() / ".dl-acceptance"
 
 
 def expected_codex_inspection_binding(

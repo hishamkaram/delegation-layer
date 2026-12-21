@@ -15,10 +15,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/remote"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
+	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
 )
 
 func require(t testing.TB, err error) {
@@ -51,16 +61,16 @@ func (f sourceFixture) task(t testing.TB, index int, at string) string {
 	t.Helper()
 	id := fmt.Sprintf("%032x", index)
 	brief := []byte("private-brief-marker-do-not-index")
-	configuration := task.TaskConfig{Permission: "read-only", Budget: "1m0s", Model: "requested-model"}
-	request := &task.TaskRecord{
+	configuration := taskrequest.TaskConfig{Permission: "read-only", Budget: "1m0s", Model: "requested-model"}
+	request := &taskspec.TaskRecord{
 		SchemaVersion: task.SchemaVersion, RootID: f.store.RootID, TaskID: id, Provider: "fixture:test", Mode: "read-only", CanonicalCwd: f.cwd,
-		BudgetNanos: int64(time.Minute), BriefSHA256: task.ComputeSHA256(brief), BriefLength: int64(len(brief)), RequestedConfig: configuration,
+		BudgetNanos: int64(time.Minute), BriefSHA256: taskdigest.ComputeSHA256(brief), BriefLength: int64(len(brief)), RequestedConfig: configuration,
 	}
-	meta := &task.MetaRecord{
-		SchemaVersion: task.SchemaVersion, RootID: f.store.RootID, TaskID: id, Predicate: task.FixturePredicateRef(), RequestedConfig: configuration,
-		EffectiveConfig: task.EffectiveConfig{Containment: "fixture-only", Approval: "never", Digest: task.ComputeSHA256([]byte("effective"))}, Containment: "fixture-only", Approval: "never",
+	meta := &taskmeta.MetaRecord{
+		SchemaVersion: task.SchemaVersion, RootID: f.store.RootID, TaskID: id, Predicate: predicateref.FixturePredicateRef(), RequestedConfig: configuration,
+		EffectiveConfig: effectivepolicy.EffectiveConfig{Containment: "fixture-only", Approval: "never", Digest: taskdigest.ComputeSHA256([]byte("effective"))}, Containment: "fixture-only", Approval: "never",
 		ProviderExecutable: filepath.Join(f.cwd, "provider"), ProviderVersion: "fixture-v1", PublisherBuild: "private-build-marker-do-not-index", PublisherVersion: "test",
-		SupervisorConfig: task.SupervisorRef{ConfigPath: filepath.Join(f.cwd, "pueue.yml"), ConfigDigest: task.ComputeSHA256([]byte("pueue")), Endpoint: filepath.Join(f.cwd, "socket"), ObservedVersion: "fixture-v1"}, CreatedAt: at,
+		SupervisorConfig: supervisorref.SupervisorRef{ConfigPath: filepath.Join(f.cwd, "pueue.yml"), ConfigDigest: taskdigest.ComputeSHA256([]byte("pueue")), Endpoint: filepath.Join(f.cwd, "socket"), ObservedVersion: "fixture-v1"}, CreatedAt: at,
 	}
 	td, err := f.store.CreateTask(id, request, brief, meta)
 	require(t, err)
@@ -207,10 +217,10 @@ func TestCatalogChangedMetadataIsFaultAndFailedScanCannotSweep(t *testing.T) {
 	metaPath := filepath.Join(f.store.Root, "tasks", secondID, "meta.json")
 	data, err := os.ReadFile(metaPath)
 	require(t, err)
-	var meta task.MetaRecord
+	var meta taskmeta.MetaRecord
 	require(t, json.Unmarshal(data, &meta))
 	meta.CreatedAt = "2026-04-01T00:00:00Z"
-	changed, err := task.MarshalCanonical(meta)
+	changed, err := controlrecord.MarshalCanonical(meta)
 	require(t, err)
 	require(t, os.WriteFile(metaPath, changed, 0o600))
 	progress, err := c.Scan(t.Context())
@@ -314,11 +324,11 @@ func TestPartialRemoteReferenceCompletesDiscoveryButUnsafeEntriesPreventSweep(t 
 		t.Fatalf("remote partial entry blocked separately confirmed absence: %+v", progress)
 	}
 	brief := []byte("remote partial fixture")
-	intent := remote.Intent{
-		Version: remote.ProtocolVersion, OriginRootID: f.store.RootID, TaskID: id, Device: "fixture-device", Executable: "delegate",
-		Destination: remote.Identity{Host: "fixture", Port: 22, User: "fixture", HostKey: "pinned", Root: f.cwd, RootID: strings.Repeat("b", 32)},
-		Provider:    "fixture:test", Config: task.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: f.cwd,
-		Brief: remote.Descriptor{Name: "brief.md", Length: int64(len(brief)), SHA256: task.ComputeSHA256(brief)},
+	intent := remoteprotocol.Intent{
+		Version: remoteprotocol.ProtocolVersion, OriginRootID: f.store.RootID, TaskID: id, Device: "fixture-device", Executable: "delegate",
+		Destination: remoteprotocol.Identity{Host: "fixture", Port: 22, User: "fixture", HostKey: "pinned", Root: f.cwd, RootID: strings.Repeat("b", 32)},
+		Provider:    "fixture:test", Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: f.cwd,
+		Brief: remoteprotocol.Descriptor{Name: "brief.md", Length: int64(len(brief)), SHA256: taskdigest.ComputeSHA256(brief)},
 	}
 	require(t, reference.SaveIntent(t.Context(), intent, brief))
 	progress, err = c.Scan(t.Context())
@@ -397,7 +407,7 @@ func TestCatalogObservationBatchPreservesEntryFaultsAndRejectsBindingChange(t *t
 	f := newSource(t)
 	id := f.task(t, 1, "2026-01-01T00:00:00Z")
 	c := openCatalog(t, f.options)
-	ids := []Identity{{Kind: taskdir.IndexLocal, TaskID: id}, {Kind: taskdir.IndexLocal, TaskID: fmt.Sprintf("%032x", 2)}}
+	ids := []Identity{{Kind: indexrecord.IndexLocal, TaskID: id}, {Kind: indexrecord.IndexLocal, TaskID: fmt.Sprintf("%032x", 2)}}
 	results, err := c.ObserveBatch(t.Context(), ids)
 	require(t, err)
 	if len(results) != 2 || results[0].Err != nil || results[0].Observation.At.IsZero() || !errors.Is(results[1].Err, os.ErrNotExist) {
@@ -424,18 +434,18 @@ func TestCatalogRemoteDatesAndPassiveCachedObservation(t *testing.T) {
 	f := newSource(t)
 	id := f.task(t, 1, "2026-01-01T00:00:00Z")
 	brief := []byte("brief")
-	identity := remote.Identity{Host: "fixture", Port: 22, User: "fixture", HostKey: "pinned", Root: f.cwd, RootID: strings.Repeat("b", 32)}
-	intent := remote.Intent{
-		Version: remote.ProtocolVersion, OriginRootID: f.store.RootID, TaskID: id, Device: "fixture-device", Executable: "delegate", Destination: identity,
-		Provider: "fixture:test", Config: task.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: f.cwd,
-		Brief: remote.Descriptor{Name: "brief.md", Length: int64(len(brief)), SHA256: task.ComputeSHA256(brief)},
+	identity := remoteprotocol.Identity{Host: "fixture", Port: 22, User: "fixture", HostKey: "pinned", Root: f.cwd, RootID: strings.Repeat("b", 32)}
+	intent := remoteprotocol.Intent{
+		Version: remoteprotocol.ProtocolVersion, OriginRootID: f.store.RootID, TaskID: id, Device: "fixture-device", Executable: "delegate", Destination: identity,
+		Provider: "fixture:test", Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: f.cwd,
+		Brief: remoteprotocol.Descriptor{Name: "brief.md", Length: int64(len(brief)), SHA256: taskdigest.ComputeSHA256(brief)},
 	}
 	reference, err := remote.OpenReference(t.Context(), f.store, id, true)
 	require(t, err)
 	require(t, reference.SaveIntent(t.Context(), intent, brief))
 	envelope, err := json.Marshal(map[string]string{"task_id": id, "root_id": identity.RootID, "admission": "admitted", "liveness": "undetermined", "publication": "committed", "private_payload": "do-not-index-provider-content"})
 	require(t, err)
-	require(t, reference.Observe(t.Context(), remote.Response{Version: remote.ProtocolVersion, Identity: identity, Envelope: envelope}))
+	require(t, reference.Observe(t.Context(), remoteprotocol.Response{Version: remoteprotocol.ProtocolVersion, Identity: identity, Envelope: envelope}))
 	require(t, reference.Close())
 	before := snapshot(t, f.store.Root)
 	c := openCatalog(t, f.options)
@@ -445,7 +455,7 @@ func TestCatalogRemoteDatesAndPassiveCachedObservation(t *testing.T) {
 	require(t, err)
 	page, err := c.Query(t.Context(), Query{})
 	require(t, err)
-	if len(page.Rows) != 2 || page.Rows[0].Kind != taskdir.IndexLocal || page.Rows[1].Kind != taskdir.IndexRemote || page.Rows[1].Metadata.CreatedAtKnown {
+	if len(page.Rows) != 2 || page.Rows[0].Kind != indexrecord.IndexLocal || page.Rows[1].Kind != indexrecord.IndexRemote || page.Rows[1].Metadata.CreatedAtKnown {
 		t.Fatalf("remote date invented or equal IDs merged: %+v", page.Rows)
 	}
 	page, err = c.Query(t.Context(), Query{Publication: "committed"})

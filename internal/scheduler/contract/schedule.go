@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"time"
 
+	scheduleinstant "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/instant"
+
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
 
 // State is a schedule's mutable lifecycle state. Deleted is terminal.
@@ -23,7 +26,7 @@ func ValidateState(state State) error {
 	case StateEnabled, StatePaused, StateDeleted:
 		return nil
 	default:
-		return fmt.Errorf("%w: schedule state %q", task.ErrInvalidEnum, state)
+		return fmt.Errorf("%w: schedule state %q", taskfault.ErrInvalidEnum, state)
 	}
 }
 
@@ -82,7 +85,7 @@ func validateMutable(createdAt time.Time, state State, cursor time.Time) error {
 	if err := ValidateState(state); err != nil {
 		return err
 	}
-	if err := ValidateInstant("schedule cursor", cursor); err != nil {
+	if err := scheduleinstant.ValidateInstant("schedule cursor", cursor); err != nil {
 		return err
 	}
 	if cursor.Before(createdAt) {

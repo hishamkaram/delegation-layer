@@ -10,6 +10,12 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/birth"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/deadline"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/instancefile"
+	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
+	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
+	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
@@ -17,8 +23,8 @@ import (
 // or native placement authority. Deadline belongs only to a newly accepted
 // attempt; joining never replaces the existing attempt's deadline.
 type EstablishmentRequest struct {
-	Context  LaunchContext
-	Initial  InitialOperation
+	Context  infralaunch.LaunchContext
+	Initial  infrastartup.InitialOperation
 	Deadline time.Time
 	// Staged optionally proves this process already staged Context durably in
 	// the target root. Election then skips republishing it; without a covering
@@ -37,7 +43,7 @@ type StartupAttempt struct {
 	reader   *taskdir.ReadOnlyStore
 	journal  *intentJournal
 	lease    *Lease
-	intent   StartupIntent
+	intent   infrastartup.StartupIntent
 	child    *producerChild
 	closed   bool
 	closeErr error
@@ -54,19 +60,19 @@ func establishCaptured(ctx context.Context, target *taskdir.Store, request Estab
 	if err := request.Initial.Validate(request.Context.RootID); err != nil {
 		return nil, err
 	}
-	if err := validateRuntimeRestartProducer(request.Initial, source.starter.kind); err != nil {
+	if err := birth.ValidateProducer(request.Initial, source.starter.kind); err != nil {
 		return nil, err
 	}
-	request.Initial = request.Initial.normalized()
+	request.Initial = request.Initial.Normalized()
 	attempt := &StartupAttempt{target: target}
 	if err := attempt.open(ctx, request); err != nil {
 		return finishProducerFailure(attempt, err)
 	}
 	acquire := TryAcquireLease
-	if request.Initial.Kind == InitialUpgradePreflight {
+	if request.Initial.Kind == infrastartup.InitialUpgradePreflight {
 		acquire = tryAcquireExistingLease
 	}
-	lease, acquired, err := acquire(ctx, filepath.Join(attempt.pin.Root(), instanceLeaseName))
+	lease, acquired, err := acquire(ctx, filepath.Join(attempt.pin.Root(), instancefile.Name))
 	attempt.lease = lease
 	if err != nil {
 		return finishProducerFailure(attempt, err)
@@ -91,7 +97,7 @@ func establishCaptured(ctx context.Context, target *taskdir.Store, request Estab
 }
 
 func (a *StartupAttempt) open(ctx context.Context, request EstablishmentRequest) error {
-	if err := validateProducerDeadline(request.Deadline, time.Now()); err != nil {
+	if err := deadline.ValidateProducer(request.Deadline, time.Now()); err != nil {
 		return err
 	}
 	pin, err := a.target.PinRootContext(ctx)
@@ -106,7 +112,7 @@ func (a *StartupAttempt) open(ctx context.Context, request EstablishmentRequest)
 		return err
 	}
 	if request.Context.Root != pin.Root() || request.Context.RootID != pin.RootID() || request.Context.OS != runtime.GOOS {
-		return ErrIdentity
+		return infraorigin.ErrIdentity
 	}
 	a.reader, err = taskdir.OpenReadOnlyStoreContext(ctx, pin.Root(), predicate.Default())
 	if err != nil {
@@ -121,7 +127,7 @@ func (a *StartupAttempt) checkRoot(ctx context.Context) error {
 		return err
 	}
 	if !a.pin.Equal(current) {
-		return ErrIdentity
+		return infraorigin.ErrIdentity
 	}
 	if a.reader != nil {
 		current, err = a.reader.PinRootContext(ctx)
@@ -129,7 +135,7 @@ func (a *StartupAttempt) checkRoot(ctx context.Context) error {
 			return err
 		}
 		if !a.pin.Equal(current) {
-			return ErrIdentity
+			return infraorigin.ErrIdentity
 		}
 	}
 	return nil
@@ -144,15 +150,15 @@ func finishProducerFailure(attempt *StartupAttempt, cause error) (*StartupAttemp
 
 // Reference identifies accepted/matched target startup data. Zero means no
 // matched durable acceptance; it is never a task-created or daemon-ready claim.
-func (a *StartupAttempt) Reference() StartupReference {
+func (a *StartupAttempt) Reference() infrastartup.StartupReference {
 	if a == nil {
-		return StartupReference{}
+		return infrastartup.StartupReference{}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	reference, err := ReferenceStartup(a.intent)
+	reference, err := infrastartup.ReferenceStartup(a.intent)
 	if err != nil {
-		return StartupReference{}
+		return infrastartup.StartupReference{}
 	}
 	return reference
 }
@@ -206,17 +212,4 @@ func (a *StartupAttempt) Close() error {
 		a.closeErr = errors.Join(a.closeErr, a.reader.Close())
 	}
 	return a.closeErr
-}
-
-// New requests require a future deadline. Accepted records retain their own
-// deadlines; joins never rewrite them. Wall-clock changes are not a hard
-// elapsed-time guarantee.
-func validateProducerDeadline(deadline, now time.Time) error {
-	if _, err := canonicalStartupTime(deadline.UTC().Format(time.RFC3339Nano)); err != nil || deadline.IsZero() {
-		return errors.Join(ErrIdentity, err)
-	}
-	if !deadline.After(now) {
-		return context.DeadlineExceeded
-	}
-	return nil
 }

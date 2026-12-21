@@ -8,7 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
+
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
+	hostproc "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/process"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
@@ -38,8 +43,8 @@ func TestHostEOFReleasesEWithExistingParentOwnedPueue(t *testing.T) {
 	fixture.bind(t, clientPath, daemonPath)
 	process := startHostFixture(t, config)
 	query := queryFor(t, config)
-	ready := eventuallyStatus(t, query, func(status Status) bool { return status.Ready })
-	epoch, present, err := readLatest(t.Context(), query.Store, query.Store.RootID())
+	ready := eventuallyStatus(t, query, func(status protocol.Status) bool { return status.Ready })
+	epoch, present, err := hostjournal.ReadLatest(t.Context(), query.Store, query.Store.RootID())
 	if err != nil || !present {
 		t.Fatalf("host endpoint: %t %v", present, err)
 	}
@@ -57,13 +62,13 @@ func TestHostEOFReleasesEWithExistingParentOwnedPueue(t *testing.T) {
 	if _, err = process.control.Write([]byte{'x'}); err != nil {
 		t.Fatal(err)
 	}
-	receive(t, process.done)
+	hostgate.Receive(t, process.done)
 	if ready.Child == nil {
 		t.Fatal("ready resident identity is absent")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	if err = awaitIdentityAbsent(ctx, *ready.Child); err != nil {
+	if err = hostproc.WaitAbsent(ctx, *ready.Child); err != nil {
 		t.Fatalf("resident remained after host EOF: %v", err)
 	}
 	assertLeasesFree(t, config)
@@ -187,11 +192,11 @@ func (f *nativeQueueFixture) prepare(ctx context.Context, clientPath, daemonPath
 
 func (f *nativeQueueFixture) guard(ctx context.Context, root string, action func() error) error {
 	if ctx == nil || action == nil || f.closed || f.store == nil || root != f.pin.Root() {
-		return ErrIdentity
+		return protocol.ErrIdentity
 	}
 	pin, err := f.store.PinRootContext(ctx)
 	if err != nil || !pin.Equal(f.pin) {
-		return errors.Join(ErrIdentity, err)
+		return errors.Join(protocol.ErrIdentity, err)
 	}
 	return action()
 }
@@ -199,7 +204,7 @@ func (f *nativeQueueFixture) guard(ctx context.Context, root string, action func
 func (f *nativeQueueFixture) GuardDaemonStart(ctx context.Context, root string, start func() error) error {
 	return f.guard(ctx, root, func() error {
 		if f.startAttempted {
-			return ErrIdentity
+			return protocol.ErrIdentity
 		}
 		f.startAttempted = true
 		return start()
@@ -212,11 +217,11 @@ func (f *nativeQueueFixture) GuardPrivateGenerationCommit(ctx context.Context, r
 
 func (f *nativeQueueFixture) RegisterDaemonWait(root string, pid int, done <-chan struct{}) error {
 	if root != f.pin.Root() || pid <= 0 || done == nil {
-		return ErrIdentity
+		return protocol.ErrIdentity
 	}
 	f.waits = append(f.waits, done)
 	if len(f.waits) != 1 {
-		return ErrIdentity
+		return protocol.ErrIdentity
 	}
 	return nil
 }
@@ -265,7 +270,7 @@ func (f *nativeQueueFixture) cleanup(t *testing.T) {
 		if statErr == nil && os.SameFile(current, f.info) {
 			statErr = f.parent.RemoveAll(f.name)
 		} else if statErr == nil {
-			statErr = ErrIdentity
+			statErr = protocol.ErrIdentity
 		}
 		closeErr = statErr
 	}

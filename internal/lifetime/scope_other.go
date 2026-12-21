@@ -2,8 +2,12 @@
 
 package lifetime
 
-import "context"
+import (
+	"context"
+
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
+)
 
 func openPlatformScope(context.Context, Ref) (*Scope, error) {
-	return nil, ErrUnsupported
+	return nil, scopeerr.ErrUnsupported
 }

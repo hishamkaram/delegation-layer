@@ -10,8 +10,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
+	"github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
@@ -26,19 +31,13 @@ type interactionFrame struct {
 	messageID string
 }
 
-// inactiveTimer never fires. A machine protocol has no user inbox to poll.
-type inactiveTimer struct{}
-
-func (inactiveTimer) C() <-chan time.Time { return nil }
-func (inactiveTimer) Stop() bool          { return false }
-
 // interactiveInvocation is the single protocol engine on the core transport.
 // Its user channel is nil for a machine protocol, which never touches the
 // interaction journal.
 type interactiveInvocation struct {
 	td           *taskdir.TaskDir
-	protocol     Protocol
-	user         InteractionProtocol
+	protocol     transport.Protocol
+	user         transport.InteractionProtocol
 	input        *os.File
 	brief        []byte
 	chunks       chan []byte
@@ -50,7 +49,7 @@ type interactiveInvocation struct {
 	closerDone   chan struct{}
 	done         chan struct{}
 	budget       *budgetOwner
-	clock        Clock
+	clock        expiry.Clock
 	pending      []byte
 	finished     bool
 	fault        error
@@ -63,7 +62,7 @@ type interactiveInvocation struct {
 	outboundOnce sync.Once
 }
 
-func (i *invocation) prepareInteraction(protocol Protocol, user InteractionProtocol) (IdentityObserver, error) {
+func (i *invocation) prepareInteraction(protocol transport.Protocol, user transport.InteractionProtocol) (transport.IdentityObserver, error) {
 	if protocol == nil {
 		return nil, nil
 	}
@@ -72,7 +71,7 @@ func (i *invocation) prepareInteraction(protocol Protocol, user InteractionProto
 		return nil, err
 	}
 	if len(brief) > task.MaxBriefSize {
-		return nil, task.ErrControlRecordTooBig
+		return nil, controlrecord.ErrControlRecordTooBig
 	}
 	if user != nil {
 		if err = i.td.BeginInteraction(); err != nil {
@@ -91,7 +90,7 @@ func (i *invocation) prepareInteraction(protocol Protocol, user InteractionProto
 	return i.interaction, nil
 }
 
-func newInteractiveInvocation(td *taskdir.TaskDir, protocol Protocol, user InteractionProtocol, input *os.File, brief []byte) *interactiveInvocation {
+func newInteractiveInvocation(td *taskdir.TaskDir, protocol transport.Protocol, user transport.InteractionProtocol, input *os.File, brief []byte) *interactiveInvocation {
 	return &interactiveInvocation{
 		td: td, protocol: protocol, user: user, input: input, brief: brief,
 		records: make(chan providerjson.Value, 16), chunks: make(chan []byte, 16), outbound: make(chan interactionFrame, outboundFrames), written: make(chan string, 16),
@@ -118,7 +117,7 @@ func (c *interactiveInvocation) ObserveRecord(v providerjson.Value) error {
 	return nil
 }
 
-func (c *interactiveInvocation) start(budget *budgetOwner, clock Clock, startErr error) {
+func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, startErr error) {
 	c.budget, c.clock = budget, clock
 	go c.writeFrames()
 	go c.closeOnCompletion(budget.workContext)
@@ -224,7 +223,7 @@ func (c *interactiveInvocation) run() error {
 	if err != nil {
 		return err
 	}
-	if err = c.apply(InteractionUpdate{Outbound: frames}); err != nil {
+	if err = c.apply(transport.InteractionUpdate{Outbound: frames}); err != nil {
 		return err
 	}
 	timer := c.newInboxTimer()
@@ -262,8 +261,8 @@ func (c *interactiveInvocation) run() error {
 func (c *interactiveInvocation) consume(data []byte) error {
 	for len(data) > 0 {
 		line, rest, complete := bytes.Cut(data, []byte{'\n'})
-		if len(c.pending)+len(line) > task.MaxControlRecordSize {
-			return task.ErrControlRecordTooBig
+		if len(c.pending)+len(line) > controlrecord.MaxControlRecordSize {
+			return controlrecord.ErrControlRecordTooBig
 		}
 		c.pending = append(c.pending, line...)
 		if !complete {
@@ -294,14 +293,14 @@ func (c *interactiveInvocation) endStream() error {
 	return c.apply(update)
 }
 
-func (c *interactiveInvocation) newInboxTimer() Timer {
+func (c *interactiveInvocation) newInboxTimer() expiry.Timer {
 	if c.user == nil {
-		return inactiveTimer{}
+		return expiry.InactiveTimer{}
 	}
 	return c.clock.NewTimer(interactionPollInterval)
 }
 
-func (c *interactiveInvocation) apply(update InteractionUpdate) error {
+func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error {
 	if c.user == nil {
 		return c.applyMachine(update)
 	}
@@ -330,7 +329,7 @@ func (c *interactiveInvocation) apply(update InteractionUpdate) error {
 		if err := c.flushWritten(); err != nil {
 			return err
 		}
-		if err := c.td.RecordInteraction(task.InteractionEvent{Kind: "closed"}); err != nil {
+		if err := c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "closed"}); err != nil {
 			return err
 		}
 		// The native terminal event closes input, never signals a process. The
@@ -343,9 +342,9 @@ func (c *interactiveInvocation) apply(update InteractionUpdate) error {
 
 // applyMachine validates every record, including those after Done. Events are
 // refused before any outbound effect, and Done grants no later outbound.
-func (c *interactiveInvocation) applyMachine(update InteractionUpdate) error {
+func (c *interactiveInvocation) applyMachine(update transport.InteractionUpdate) error {
 	if len(update.Events) != 0 {
-		return errMachineProtocolEvents
+		return transport.ErrMachineProtocolEvents
 	}
 	for _, frame := range update.Outbound {
 		if err := c.queue(interactionFrame{data: frame}); err != nil {
@@ -369,7 +368,7 @@ func (c *interactiveInvocation) closeOutbound() {
 
 func (c *interactiveInvocation) queue(frame interactionFrame) error {
 	if c.finished {
-		return task.ErrInteractionClosed
+		return taskinteraction.ErrInteractionClosed
 	}
 	select {
 	case c.outbound <- frame:
@@ -383,12 +382,12 @@ func (c *interactiveInvocation) queue(frame interactionFrame) error {
 
 func (c *interactiveInvocation) deliver() error {
 	message, err := c.td.NextInteraction()
-	if errors.Is(err, task.ErrInteractionClosed) {
+	if prooferr.DecisionIs(err, taskinteraction.ErrInteractionClosed) {
 		c.finished = true
 		c.closeInput()
 		return c.closeFault
 	}
-	if errors.Is(err, task.ErrInteractionUnavailable) {
+	if errors.Is(err, taskinteraction.ErrInteractionUnavailable) {
 		return nil
 	}
 	if err != nil || message == nil {
@@ -399,7 +398,7 @@ func (c *interactiveInvocation) deliver() error {
 	}
 	frame, err := c.user.Encode(*message)
 	if err != nil {
-		return c.td.RecordInteraction(task.InteractionEvent{Kind: "delivery", Delivery: &task.InteractionDelivery{MessageID: message.ID, State: "rejected", Reason: err.Error()}})
+		return c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: message.ID, State: "rejected", Reason: err.Error()}})
 	}
 	return c.queue(interactionFrame{data: frame, messageID: message.ID})
 }
@@ -414,7 +413,7 @@ func (c *interactiveInvocation) recordSent(id string) error {
 	}
 	for _, delivery := range state.Deliveries {
 		if delivery.MessageID == id && delivery.State == "unknown" {
-			return c.td.RecordInteraction(task.InteractionEvent{Kind: "delivery", Delivery: &task.InteractionDelivery{MessageID: id, State: "sent"}})
+			return c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: id, State: "sent"}})
 		}
 	}
 	return nil
@@ -445,13 +444,13 @@ func (c *interactiveInvocation) flushWritten() error {
 }
 
 func (c *interactiveInvocation) consumeRecord(v providerjson.Value) error {
-	var update InteractionUpdate
+	var update transport.InteractionUpdate
 	var err error
-	if protocol, ok := c.protocol.(CurrentRecordInteractionProtocol); ok && protocol.UseRecordCapture() {
+	if protocol, ok := c.protocol.(transport.CurrentRecordInteractionProtocol); ok && protocol.UseRecordCapture() {
 		update, err = protocol.ReceiveRecord(v)
 	} else {
 		var data []byte
-		data, err = v.Raw(task.MaxControlRecordSize)
+		data, err = v.Raw(controlrecord.MaxControlRecordSize)
 		if err == nil {
 			update, err = c.protocol.Receive(data)
 		}

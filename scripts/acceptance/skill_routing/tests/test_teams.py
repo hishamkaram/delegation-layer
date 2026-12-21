@@ -9,8 +9,16 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.acceptance.processes.contracts import BoundedCommandResult
-from scripts.acceptance.skill_routing import cli, delegate_fixture, teams
+from scripts.acceptance.processes.control.contracts import BoundedCommandResult
+from scripts.acceptance.skill_routing import attempt as routing_attempt
+from scripts.acceptance.skill_routing import cli as routing_cli
+from scripts.acceptance.skill_routing import delegate_fixture, teams
+from scripts.acceptance.skill_routing import discovery as routing_discovery
+from scripts.acceptance.skill_routing import installations as routing_installations
+from scripts.acceptance.skill_routing import records as routing_records
+from scripts.acceptance.skill_routing import source as routing_source
+from scripts.acceptance.skill_routing import summary as routing_summary
+import shutil
 
 
 class TeamRoutingTests(unittest.TestCase):
@@ -50,15 +58,15 @@ class TeamRoutingTests(unittest.TestCase):
         def write(rows):
             path.write_text("".join(json.dumps(row) + "\n" for row in rows))
         write([default, listed])
-        cli.require_composite_discovery(self.root, case)
+        routing_discovery.require_composite_discovery(self.root, case)
         alias = self.root / "owned-parent-alias"
         alias.symlink_to(self.root, target_is_directory=True)
         aliased = {"argv": ["teams", "list", "--cwd", str(alias / "workspace"), "--json"], "error": None}
         write([default, aliased])
-        cli.require_composite_discovery(self.root, case)
+        routing_discovery.require_composite_discovery(self.root, case)
         alias.unlink()
-        with self.assertRaises(cli.TeamDiscoveryFrontdoorMissing):
-            cli.require_composite_discovery(self.root, case)
+        with self.assertRaises(routing_discovery.TeamDiscoveryFrontdoorMissing):
+            routing_discovery.require_composite_discovery(self.root, case)
         for rows in ([], [{"argv": ["--version"], "error": None}], [default],
                      [default, {**listed, "error": "refused"}],
                      [default, {"argv": listed["argv"]}],
@@ -67,15 +75,15 @@ class TeamRoutingTests(unittest.TestCase):
                      [default, {"argv": ["teams", "list", "--cwd", cwd, "--cwd", "/other"], "error": None}]):
             with self.subTest(rows=rows):
                 write(rows)
-                with self.assertRaises(cli.TeamDiscoveryFrontdoorMissing):
-                    cli.require_composite_discovery(self.root, case)
+                with self.assertRaises(routing_discovery.TeamDiscoveryFrontdoorMissing):
+                    routing_discovery.require_composite_discovery(self.root, case)
         path.write_text("not-json\n")
-        with self.assertRaises(cli.TeamDiscoveryFrontdoorMissing):
-            cli.require_composite_discovery(self.root, case)
+        with self.assertRaises(routing_discovery.TeamDiscoveryFrontdoorMissing):
+            routing_discovery.require_composite_discovery(self.root, case)
         path.unlink()
-        with self.assertRaises(cli.TeamDiscoveryFrontdoorMissing):
-            cli.require_composite_discovery(self.root, case)
-        cli.require_composite_discovery(self.root, {"team_scenario": "default", "external": False})
+        with self.assertRaises(routing_discovery.TeamDiscoveryFrontdoorMissing):
+            routing_discovery.require_composite_discovery(self.root, case)
+        routing_discovery.require_composite_discovery(self.root, {"team_scenario": "default", "external": False})
 
     def test_composite_capture_blocks_empty_shim_log_and_summary_rechecks_retained_calls(self):
         selected = self.root / "delegate"
@@ -85,14 +93,14 @@ class TeamRoutingTests(unittest.TestCase):
         metadata.write_text("controlled metadata")
         case = {"name": "composite", "prompt": "Research and plan the correction.", "external": False,
                 "team_scenario": "default", "external_optional": True}
-        with patch.object(cli, "_candidate_shadow_reason", return_value=None), \
-                patch.object(cli.shutil, "which", return_value="/mock/tool"), \
-                patch.object(cli, "_prepare_routing_fixture"), patch.object(cli, "AttemptSupervisor") as supervisor:
+        with patch.object(routing_attempt, "_candidate_shadow_reason", return_value=None), \
+                patch.object(shutil, "which", return_value="/mock/tool"), \
+                patch.object(routing_attempt, "_prepare_routing_fixture"), patch.object(routing_attempt, "AttemptSupervisor") as supervisor:
             owner = supervisor.return_value
             owner.processes.environment = {}
             owner.capture.return_value = metadata
             owner.execute.return_value = {"result": "Success"}
-            receipt = cli.run_case(output=self.root, harness="codex", model=None, case=case, repetition=1,
+            receipt = routing_attempt.run_case(output=self.root, harness="codex", model=None, case=case, repetition=1,
                                    mode="routing", delegate_bin=selected)
             self.assertEqual((receipt["status"], receipt["reason"]), ("blocked", "team_discovery_frontdoor_missing"))
             self.assertEqual(receipt["guidance"], "Both Teams default show and list must use the fixture-controlled Delegate command.")
@@ -103,18 +111,18 @@ class TeamRoutingTests(unittest.TestCase):
         (run / "fixture").mkdir(parents=True)
         log = run / "fixture/agent-calls.jsonl"
         log.write_text("")
-        cli.write_json(run / "receipt.json", {
+        routing_records.write_json(run / "receipt.json", {
             "status": "unreviewed", "case": retained_case, "harness": "codex", "repetition": 1,
             "mode": "routing", "model_requested": None, "budget_seconds": 180,
-            "candidate": cli.candidate_digests(), "team_scenario": "default",
+            "candidate": routing_installations.candidate_digests(), "team_scenario": "default",
         })
-        cli.write_json(run / "judgment.json", {"status": "passed", "receipt_sha256": cli.digest(run / "receipt.json"),
+        routing_records.write_json(run / "judgment.json", {"status": "passed", "receipt_sha256": routing_records.digest(run / "receipt.json"),
                                                 "evidence": "Controlled retained-log policy fixture."})
-        with self.assertRaises(cli.TeamDiscoveryFrontdoorMissing):
-            cli.summarize(output=self.root, cases=[retained_case], repetitions=1, harness="codex", mode="routing")
+        with self.assertRaises(routing_discovery.TeamDiscoveryFrontdoorMissing):
+            routing_summary.summarize(output=self.root, cases=[retained_case], repetitions=1, harness="codex", mode="routing")
         log.write_text("".join(json.dumps({"argv": ["teams", *action, "--cwd", str(run / "workspace")], "error": None})
                                + "\n" for action in (["default", "show"], ["list"])))
-        self.assertEqual(cli.summarize(output=self.root, cases=[retained_case], repetitions=1,
+        self.assertEqual(routing_summary.summarize(output=self.root, cases=[retained_case], repetitions=1,
                                        harness="codex", mode="routing")["status"], "passed")
 
     def run_fixture(self, arguments, response, *, exit_code=0, isolated=True):
@@ -188,7 +196,7 @@ class TeamRoutingTests(unittest.TestCase):
             teams.seed_commands("unknown", self.home, self.root)
 
     def test_team_cases_are_routing_only_and_assignment_prompts_are_destination_unprimed(self):
-        cases = [case for case in cli.read_json(cli.CASES)["cases"] if "team_scenario" in case]
+        cases = [case for case in routing_records.read_json(routing_source.CASES)["cases"] if "team_scenario" in case]
         intents = [case for case in cases if case["name"] in {"teams-" + role for role in
                    ("research", "planning", "implementation", "testing", "review")}]
         self.assertEqual(len(intents), 5)
@@ -197,14 +205,14 @@ class TeamRoutingTests(unittest.TestCase):
             for destination in ("codex", "claude", "delegate"):
                 self.assertNotIn(destination, case["prompt"].lower())
         self.assertEqual({case["team_scenario"] for case in cases}, teams.SCENARIOS)
-        with patch.object(cli, "prepare_workspace") as prepare, \
+        with patch.object(routing_attempt, "prepare_workspace") as prepare, \
                 self.assertRaisesRegex(ValueError, "isolated routing backend"):
-            cli.run_case(output=self.root, harness="codex", model=None, case=intents[0], repetition=1, mode="live")
+            routing_attempt.run_case(output=self.root, harness="codex", model=None, case=intents[0], repetition=1, mode="live")
         prepare.assert_not_called()
         self.assertFalse((self.root / "teams-research-1/workspace").exists())
 
     def test_composite_cases_require_discovery_without_prescribing_worker_allocation(self):
-        cases = [case for case in cli.read_json(cli.CASES)["cases"]
+        cases = [case for case in routing_records.read_json(routing_source.CASES)["cases"]
                  if case["name"].startswith("teams-composite-")]
         self.assertEqual({case["name"] for case in cases},
                          {"teams-composite-code-test-review", "teams-composite-research-plan"})
@@ -220,28 +228,28 @@ class TeamRoutingTests(unittest.TestCase):
         output = self.root / "not-created"
         arguments = ["routing", "--harness", "codex", "--mode", "live", "--output", str(output), "--summarize"]
         with patch("sys.argv", arguments), \
-                patch.object(cli, "summarize", return_value={"status": "passed"}) as summarize, \
+                patch.object(routing_cli, "summarize", return_value={"status": "passed"}) as summarize, \
                 contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(cli.main(), 0)
+            self.assertEqual(routing_cli.main(), 0)
         selected = summarize.call_args.kwargs["cases"]
         self.assertTrue(selected)
         self.assertFalse(any("team_scenario" in case for case in selected))
         with patch("sys.argv", arguments + ["--case", "teams-review"]), \
-                patch.object(cli, "summarize") as summarize, \
+                patch.object(routing_cli, "summarize") as summarize, \
                 contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:
-            cli.main()
+            routing_cli.main()
         self.assertEqual(stopped.exception.code, 2)
         summarize.assert_not_called()
         self.assertFalse(output.exists())
 
     def test_codex_shadow_checks_both_native_skill_locations_without_mutation(self):
-        with patch.object(cli.Path, "home", return_value=self.root), \
+        with patch.object(Path, "home", return_value=self.root), \
                 patch.dict(os.environ, {"CODEX_HOME": str(self.root / "custom-codex")}):
-            self.assertIsNone(cli._candidate_shadow_reason("codex"))
+            self.assertIsNone(routing_installations._candidate_shadow_reason("codex"))
             for location in (self.root / "custom-codex/skills", self.root / ".agents/skills"):
                 skill = location / "agent-integration/SKILL.md"
                 skill.parent.mkdir(parents=True)
                 skill.write_text("older installed guidance")
-                self.assertEqual(cli._candidate_shadow_reason("codex"), "codex_candidate_shadowed_by_personal_skill")
+                self.assertEqual(routing_installations._candidate_shadow_reason("codex"), "codex_candidate_shadowed_by_personal_skill")
                 self.assertEqual(skill.read_text(), "older installed guidance")
                 skill.unlink()

@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/remote"
+	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/testsupport/pinnedstores"
+	connretry "github.com/hishamkaram/delegation-layer/internal/remote/connection"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/sshconfig"
 	"github.com/hishamkaram/delegation-layer/internal/sshtransport"
 	"golang.org/x/crypto/ssh"
@@ -40,12 +42,12 @@ func TestRemoteTrustRetryPolicy(t *testing.T) {
 			failure := errors.Join(&sshtransport.Error{Code: test.code}, io.EOF)
 			calls := 0
 			var delays []time.Duration
-			policy := remote.RetryPolicy{Sleep: func(_ context.Context, d time.Duration) error { delays = append(delays, d); return nil }}
+			policy := connretry.RetryPolicy{Sleep: func(_ context.Context, d time.Duration) error { delays = append(delays, d); return nil }}
 			started := time.Now()
 			err := retryRemoteEnrollment(t.Context(), policy, func(ctx context.Context) error {
 				calls++
 				deadline, finite := ctx.Deadline()
-				if !finite || deadline.After(started.Add(remote.DefaultOperationTimeout+time.Second)) {
+				if !finite || deadline.After(started.Add(remoteprotocol.DefaultOperationTimeout+time.Second)) {
 					t.Fatal("attempt lacks finite operation bound")
 				}
 				return failure
@@ -68,7 +70,7 @@ func TestRemoteTrustRetryStopsAtCallerCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	calls := 0
-	policy := remote.RetryPolicy{Sleep: func(ctx context.Context, _ time.Duration) error { cancel(); return ctx.Err() }}
+	policy := connretry.RetryPolicy{Sleep: func(ctx context.Context, _ time.Duration) error { cancel(); return ctx.Err() }}
 	err := retryRemoteEnrollment(ctx, policy, func(context.Context) error {
 		calls++
 		return errors.Join(&sshtransport.Error{Code: "unreachable"}, io.EOF)
@@ -81,7 +83,7 @@ func TestRemoteTrustRetryStopsAtCallerCancellation(t *testing.T) {
 func TestRemoteTrustRetryDoesNotRetryUntypedOrLocalFailures(t *testing.T) {
 	for _, failure := range []error{io.EOF, errors.New("local trust journal failed"), &sshtransport.Error{Code: "unreachable"}} {
 		calls := 0
-		err := retryRemoteEnrollment(t.Context(), remote.RetryPolicy{}, func(context.Context) error { calls++; return failure })
+		err := retryRemoteEnrollment(t.Context(), connretry.RetryPolicy{}, func(context.Context) error { calls++; return failure })
 		if !errors.Is(err, failure) || calls != 1 {
 			t.Fatalf("unclassified failure retried: %v calls%d", err, calls)
 		}
@@ -112,7 +114,7 @@ func TestRemoteTrustRecoversPreKeyEOFAndCommitsOnce(t *testing.T) {
 	defer cancel()
 	options := sshtransport.Options{KnownHostsFile: trust}
 	fingerprint := ssh.FingerprintSHA256(signer.PublicKey())
-	if err = enrollRemoteDevice(ctx, connection, options, fingerprint, Client{Stores: testStores{}}, root); err != nil {
+	if err = enrollRemoteDevice(ctx, connection, options, fingerprint, Client{Stores: pinnedstores.Access{}}, root); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(trust)
@@ -200,7 +202,7 @@ func TestRemoteTrustRetryStopsBeforeAttemptAtCallerDeadline(t *testing.T) {
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
 	calls := 0
-	err := retryRemoteEnrollment(ctx, remote.RetryPolicy{}, func(context.Context) error { calls++; return nil })
+	err := retryRemoteEnrollment(ctx, connretry.RetryPolicy{}, func(context.Context) error { calls++; return nil })
 	if !errors.Is(err, context.DeadlineExceeded) || calls != 0 {
 		t.Fatalf("expired caller admitted an attempt: %v calls%d", err, calls)
 	}

@@ -1,0 +1,683 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Delegate — Task authority and public reads",
+    "locale": "en",
+    "output": "diagrams/components/index.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "git@github.com:hishamkaram/delegation-layer.git",
+      "revision": "3d49fc2b0fa342c74cb8ce37ed9ed1993c76eb77",
+      "link_mode": "local-only"
+    }
+  },
+  "components": [
+    {
+      "id": "lead",
+      "type": "external",
+      "label": "Agent / user / Gateway",
+      "sublabel": "local, SSH or guarded Gateway",
+      "pos": [
+        40,
+        300
+      ],
+      "size": [
+        210,
+        120
+      ],
+      "sources": [
+        {
+          "path": "cmd/delegate/main.go",
+          "line": 18,
+          "end_line": 35,
+          "label": "CLI entry"
+        },
+        {
+          "path": "internal/app/reads.go",
+          "line": 17,
+          "end_line": 39,
+          "label": "Local read command family"
+        }
+      ]
+    },
+    {
+      "id": "control",
+      "type": "backend",
+      "label": "Native task boundary",
+      "sublabel": "admission / control / read-only",
+      "pos": [
+        440,
+        300
+      ],
+      "size": [
+        260,
+        120
+      ],
+      "sources": [
+        {
+          "path": "internal/tasklifecycle/dispatch.go",
+          "line": 34,
+          "end_line": 137,
+          "label": "Canonical task admission"
+        },
+        {
+          "path": "internal/tasklifecycle/observe/current.go",
+          "line": 33,
+          "end_line": 72,
+          "label": "Current observation without mutation"
+        },
+        {
+          "path": "internal/app/catalogread/read.go",
+          "line": 78,
+          "end_line": 98,
+          "label": "Public catalog read owners"
+        }
+      ]
+    },
+    {
+      "id": "queue",
+      "type": "messagebus",
+      "label": "Task queue",
+      "sublabel": "Pueue starts queued workers",
+      "pos": [
+        860,
+        300
+      ],
+      "size": [
+        260,
+        120
+      ],
+      "sources": [
+        {
+          "path": "internal/pueue/staged.go",
+          "line": 157,
+          "end_line": 248,
+          "label": "Receipt commits before enqueue"
+        },
+        {
+          "path": "internal/admission/preparation/preparation.go",
+          "line": 51,
+          "end_line": 79,
+          "label": "Select and acquire the supervisor"
+        },
+        {
+          "path": "internal/supervisor/installation/selection.go",
+          "line": 54,
+          "end_line": 87,
+          "label": "Installed executable selection"
+        }
+      ],
+      "tag": "receipt before enqueue"
+    },
+    {
+      "id": "execution",
+      "type": "backend",
+      "label": "Task execution",
+      "sublabel": "guardian + delegate-run",
+      "pos": [
+        1300,
+        300
+      ],
+      "size": [
+        240,
+        120
+      ],
+      "sources": [
+        {
+          "path": "internal/execution/run.go",
+          "line": 101,
+          "end_line": 208,
+          "label": "Fresh preflight and provider-scope closure"
+        },
+        {
+          "path": "internal/execution/run.go",
+          "line": 307,
+          "end_line": 376,
+          "label": "Provider Start, Wait and capture joins"
+        },
+        {
+          "path": "internal/guardian/finalization.go",
+          "line": 74,
+          "end_line": 118,
+          "label": "Full closure requires exact worker Wait"
+        }
+      ],
+      "tag": "wall budget · optional silence"
+    },
+    {
+      "id": "provider",
+      "type": "external",
+      "label": "Provider CLI",
+      "sublabel": "native settings + session",
+      "pos": [
+        1300,
+        560
+      ],
+      "size": [
+        240,
+        120
+      ],
+      "sources": [
+        {
+          "path": "internal/app/nativecatalog/registrations.go",
+          "line": 27,
+          "end_line": 52,
+          "label": "Provider registrations"
+        },
+        {
+          "path": "internal/execution/run.go",
+          "line": 259,
+          "end_line": 279,
+          "label": "Installed executable and selected cwd"
+        }
+      ]
+    },
+    {
+      "id": "task-records",
+      "type": "database",
+      "label": "Task records + result",
+      "sublabel": "execution-host outcome.json",
+      "pos": [
+        860,
+        560
+      ],
+      "size": [
+        260,
+        120
+      ],
+      "sources": [
+        {
+          "path": "internal/taskdir/creation.go",
+          "line": 36,
+          "end_line": 90,
+          "label": "Create immutable task records"
+        },
+        {
+          "path": "internal/taskdir/payload.go",
+          "line": 152,
+          "end_line": 204,
+          "label": "TaskDir evaluates and publishes"
+        },
+        {
+          "path": "internal/taskdir/publication.go",
+          "line": 252,
+          "end_line": 281,
+          "label": "Commit the terminal outcome"
+        }
+      ],
+      "tag": "TaskDir owns publication"
+    },
+    {
+      "id": "workspace",
+      "type": "backend",
+      "label": "Selected workspace",
+      "sublabel": "Native canonical cwd or Git checkout",
+      "pos": [
+        1300,
+        40
+      ],
+      "size": [
+        240,
+        110
+      ],
+      "sources": [
+        {
+          "path": "internal/workspaces/admission/admission.go",
+          "line": 44,
+          "end_line": 71,
+          "label": "Optional managed workspace admission"
+        },
+        {
+          "path": "internal/workspaces/capture/reconcile.go",
+          "line": 143,
+          "end_line": 168,
+          "label": "Independent capture after closure"
+        },
+        {
+          "path": "internal/workspaces/worker/action.go",
+          "line": 32,
+          "end_line": 69,
+          "label": "Borrowed-scope workspace operations"
+        }
+      ],
+      "tag": "Git isolation + capture: optional"
+    },
+    {
+      "id": "user-start",
+      "type": "external",
+      "label": "User terminal / tmux",
+      "sublabel": "same OS-default state root",
+      "tag": "foreground: scheduler serve",
+      "pos": [
+        440,
+        840
+      ],
+      "size": [
+        260,
+        110
+      ],
+      "sources": [
+        {
+          "path": "internal/app/schedulerhost/serve.go",
+          "line": 40,
+          "end_line": 92,
+          "label": "Independent foreground host startup"
+        }
+      ]
+    },
+    {
+      "id": "recurring",
+      "type": "backend",
+      "label": "Scheduler host + runtime",
+      "sublabel": "Host supervises resident child",
+      "tag": "calendar · health · hook claims",
+      "pos": [
+        440,
+        560
+      ],
+      "size": [
+        260,
+        160
+      ],
+      "sources": [
+        {
+          "path": "internal/app/schedulerhost/serve.go",
+          "line": 72,
+          "end_line": 92,
+          "label": "Serve initializes before starting the host"
+        },
+        {
+          "path": "internal/scheduler/runtime/admission.go",
+          "line": 18,
+          "end_line": 65,
+          "label": "Only a new committed claim dispatches"
+        },
+        {
+          "path": "internal/app/scheduleresult/result.go",
+          "line": 20,
+          "end_line": 35,
+          "label": "Prove task records before storing a verdict"
+        }
+      ]
+    },
+    {
+      "id": "calendar",
+      "type": "database",
+      "label": "Calendar + reliability",
+      "sublabel": "immutable definitions · derived health",
+      "tag": "one active occurrence per schedule",
+      "pos": [
+        40,
+        560
+      ],
+      "size": [
+        230,
+        120
+      ],
+      "sources": [
+        {
+          "path": "internal/scheduler/initialize.go",
+          "line": 14,
+          "end_line": 34,
+          "label": "Create/serve initialize under owner lease"
+        },
+        {
+          "path": "internal/scheduler/internal/sqlitestore/internal/schema/objects.go",
+          "line": 56,
+          "end_line": 174,
+          "label": "Calendar and reliability schema"
+        },
+        {
+          "path": "internal/scheduler/internal/sqlitestore/occurrences.go",
+          "line": 23,
+          "end_line": 93,
+          "label": "Atomic claim and cursor advancement"
+        }
+      ]
+    },
+    {
+      "id": "teams",
+      "type": "database",
+      "label": "Optional Team catalog",
+      "sublabel": "Members · Roles · execution defaults",
+      "tag": "Team management owns catalog writes",
+      "pos": [
+        710,
+        40
+      ],
+      "size": [
+        260,
+        110
+      ],
+      "sources": [
+        {
+          "path": "internal/teams/mutations.go",
+          "line": 14,
+          "end_line": 60,
+          "label": "Team management writes catalog"
+        },
+        {
+          "path": "internal/teams/reads.go",
+          "line": 73,
+          "end_line": 101,
+          "label": "Resolve Member in one snapshot"
+        },
+        {
+          "path": "internal/teams/contract/selection.go",
+          "line": 28,
+          "end_line": 76,
+          "label": "Caller choices and descriptive context"
+        }
+      ]
+    },
+    {
+      "id": "origin",
+      "type": "backend",
+      "label": "Origin remote coordinator",
+      "sublabel": "verified embedded Go SSH",
+      "pos": [
+        445,
+        40
+      ],
+      "size": [
+        250,
+        110
+      ],
+      "sources": [
+        {
+          "path": "internal/remote/coordinator.go",
+          "line": 33,
+          "end_line": 100,
+          "label": "Admit once; later reconcile existing"
+        },
+        {
+          "path": "internal/app/remotecommands/internal/peer/exchange.go",
+          "line": 25,
+          "end_line": 55,
+          "label": "Verified SSH framed exchange"
+        },
+        {
+          "path": "internal/app/remotecli/run.go",
+          "line": 18,
+          "end_line": 33,
+          "label": "Return destination data and connectivity"
+        }
+      ]
+    },
+    {
+      "id": "origin-records",
+      "type": "database",
+      "label": "Origin references",
+      "sublabel": "immutable intent · dated observations",
+      "pos": [
+        40,
+        40
+      ],
+      "size": [
+        260,
+        110
+      ],
+      "sources": [
+        {
+          "path": "internal/remote/intentrecord/intent.go",
+          "line": 36,
+          "end_line": 81,
+          "label": "Persist immutable intent and brief"
+        },
+        {
+          "path": "internal/remote/reference.go",
+          "line": 79,
+          "end_line": 135,
+          "label": "Send intent and acceptance receipts"
+        },
+        {
+          "path": "internal/remote/observation/cache.go",
+          "line": 26,
+          "end_line": 68,
+          "label": "Bounded dated observation cache"
+        }
+      ]
+    },
+    {
+      "id": "failure-hook",
+      "type": "external",
+      "label": "Isolated failure hook",
+      "sublabel": "optional installed callback",
+      "tag": "claimed once · bounded attempt",
+      "pos": [
+        860,
+        840
+      ],
+      "size": [
+        260,
+        110
+      ],
+      "sources": [
+        {
+          "path": "internal/app/schedulehook/run.go",
+          "line": 28,
+          "end_line": 79,
+          "label": "Bounded callback and owned stdin"
+        },
+        {
+          "path": "internal/execution/isolated/run.go",
+          "line": 30,
+          "end_line": 82,
+          "label": "One-shot native owner with null output"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "request-task",
+      "from": "lead",
+      "to": "control",
+      "label": "requests / reads",
+      "variant": "emphasis"
+    },
+    {
+      "id": "return-to-lead",
+      "from": "control",
+      "to": "lead",
+      "label": "task id / result",
+      "variant": "dashed"
+    },
+    {
+      "id": "submit-task",
+      "from": "control",
+      "to": "queue",
+      "label": "admit + submit",
+      "variant": "emphasis"
+    },
+    {
+      "id": "start-worker",
+      "from": "queue",
+      "to": "execution",
+      "label": "start worker",
+      "variant": "emphasis"
+    },
+    {
+      "id": "run-provider",
+      "from": "execution",
+      "to": "provider",
+      "label": "run one turn",
+      "variant": "emphasis"
+    },
+    {
+      "id": "finalize-result",
+      "from": "execution",
+      "to": "task-records",
+      "label": "seal + finalize",
+      "variant": "emphasis"
+    },
+    {
+      "id": "task-record-access",
+      "from": "control",
+      "to": "task-records",
+      "label": "write / guarded read"
+    },
+    {
+      "id": "optional-worktree",
+      "from": "execution",
+      "to": "workspace",
+      "label": "selected cwd"
+    },
+    {
+      "id": "user-starts-host",
+      "from": "user-start",
+      "to": "recurring",
+      "label": "serve",
+      "variant": "emphasis"
+    },
+    {
+      "id": "scheduled-admission",
+      "from": "recurring",
+      "to": "control",
+      "label": "new claim: in process",
+      "variant": "emphasis"
+    },
+    {
+      "id": "calendar-execution",
+      "from": "recurring",
+      "to": "calendar",
+      "label": "init / claim / skip"
+    },
+    {
+      "id": "save-schedule",
+      "from": "control",
+      "to": "calendar",
+      "label": "save / initialize",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "team-management-resolution",
+      "from": "control",
+      "to": "teams",
+      "label": "local: manage / resolve",
+      "variant": "dashed"
+    },
+    {
+      "id": "remote-request",
+      "to": "origin",
+      "label": "remote request",
+      "variant": "emphasis",
+      "from": "lead"
+    },
+    {
+      "id": "origin-reference-access",
+      "to": "origin-records",
+      "label": "intent / cache",
+      "from": "origin"
+    },
+    {
+      "id": "remote-ssh",
+      "to": "control",
+      "label": "remote: SSH",
+      "variant": "security",
+      "from": "origin"
+    },
+    {
+      "id": "remote-response",
+      "to": "origin",
+      "label": "destination response",
+      "variant": "dashed",
+      "from": "control"
+    },
+    {
+      "id": "remote-result-to-lead",
+      "from": "origin",
+      "to": "lead",
+      "label": "result + connectivity",
+      "variant": "dashed"
+    },
+    {
+      "id": "project-health",
+      "from": "recurring",
+      "to": "task-records",
+      "label": "read evidence",
+      "variant": "dashed"
+    },
+    {
+      "id": "invoke-hook",
+      "from": "recurring",
+      "to": "failure-hook",
+      "label": "claimed callback",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "Origin coordinates; destination owns execution",
+      "items": [
+        "Remote workflows own verified embedded Go SSH; the frontend adapter calls the same canonical task lifecycle shown here (internal/app/remotecommands/internal/peer/exchange.go:25–55; internal/app/remote.go:53–126).",
+        "A persistent destination supervisor must already be ready. The destination owns admission, budgets, cancellation, native closure and outcome.json. SSH connectivity does not own the verdict (internal/app/remotecommands/resident.go:11–26).",
+        "The origin stores immutable intent, acceptance and dated observations. An uncertain send reconciles the existing request. Declared outputs and caches do not replace the destination outcome (internal/remote/coordinator.go:33–100).",
+        "Remote payload owns frozen snapshots and captured bytes; the frontend validates bounded live/sealed stdout/stderr logs. Remote continuation remains unsupported (internal/app/remotecommands/logs.go:48–145; internal/app/commandparser/remote/dispatch/flags.go:26–59)."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Saved is not running",
+      "items": [
+        "Start plain delegate scheduler serve in an independent user terminal or tmux pane, even before the first definition. Agent and manual commands omit --root and share that OS-default store from any project cwd; each schedule retains its workspace. Saving never starts a host.",
+        "The host supervises/restarts its resident child. The child runs the calendar loop; GoCron only offers wake hints, with no definition or claim authority (internal/scheduler/pulse/source.go:43–77).",
+        "Explicit serve and schedule create share the absent-storage initializer. An empty calendar can be ready; passive reads and compatibility scheduler run never initialize storage. Existing custom roots remain available with their exact --root.",
+        "Host readiness is not schedule health. A passive ledger reports due-ordered results and unknown gaps. Opt-in quota holds suppress claims through a bounded reset without retry or catch-up (internal/scheduler/runtime/reliability.go:14–59; internal/scheduler/internal/sqlitestore/quota.go:151–201)."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Recovery and stopping",
+      "items": [
+        "A retryable child exit recovers with backoff while the host lives. Host/pane loss or reboot needs manual start again; permanent host faults stop retries (internal/scheduler/host/lifecycle.go:63–132).",
+        "Downtime becomes compact skipped history, with no catch-up backlog. Active or uncertain occurrences block overlap (internal/scheduler/runtime/tick/decision.go:40–82).",
+        "Stop acceptance is not completed shutdown. Wait for host/child closure; already admitted independent workers continue under their own supervisors and budgets (internal/scheduler/host/lifecycle.go:134–189,204–227; internal/scheduler/runtime/loop.go:54–93).",
+        "Explicit v1→v2 scheduler migration requires a stopped host. Notification claims allow at most one hook attempt; failures never alter task results. The helper does not prove closure of escaped descendants (internal/app/schedulermigration/migrate.go:18–55; internal/app/schedulehook/run.go:28–79)."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Team defaults and recorded context",
+      "items": [
+        "Team commands mutate the separate catalog (internal/app/teamcommand/command.go:108–144). New Team-targeted tasks resolve current Member defaults before admission; caller choices stay authoritative. Roles describe work and grant no permissions.",
+        "Each new scheduled occurrence resolves current defaults. Same-task replay uses recorded selection; continuation inherits recorded Team context and config under explicit caller override rules (internal/app/teamschedule/create.go:26–50; internal/tasklifecycle/successorrequest/request.go:16–63).",
+        "Calendar dispatch calls the existing lifecycle in process only after a definitely new committed claim. Existing claims or uncertain readback do not authorize another invocation."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "One task path and result owner",
+      "items": [
+        "Pueue queues worker starts, not calendar recurrence. The guardian owns the task lifetime; delegate-run performs fresh preflight, starts the selected provider and captures output. Receipt precedes enqueue. Provider output is joined and its scope closes before sealing/publication; full worker closure can follow publication.",
+        "TaskDir evaluates sealed evidence and commits outcome.json. Status, logs and collect observe that task; collection can reconcile saved evidence without launching a provider turn (internal/tasklifecycle/collection/watch.go:28–89).",
+        "Enabled CPU/memory guards are on by default and can be disabled separately for one dispatch/continue. Confirmed enabled pressure refuses fresh work; unavailable metrics only warn. Overrides do not become nested or scheduled task policy (internal/tasklifecycle/resourcegate/gate.go:66–104; internal/resourceadmission/assessment.go:132–160).",
+        "Passive any/all wait reads canonical evidence without publication. Opt-in output silence shares the existing budget/guardian owner; native Wait disarms silence before capture joins (internal/app/wait.go:19–51; internal/execution/run.go:327–376)."
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Optional workspace capture",
+      "items": [
+        "Managed Git isolation adds a checkout and capture receipts. Capture stays independent of the provider task outcome and requires its helper lifetime to close.",
+        "Workspace helpers reuse the supervised task path. The lead reviews the capture and explicitly releases the retained checkout. Provider installations, settings and accounts stay user/provider-owned.",
+        "The workspace worker borrows the task scope for Git, baseline and verification. App keeps guardian custody and publication; installed executable selection and stop completion have separate owners (internal/workspaces/worker/runner.go:21–43; internal/tasklifecycle/stop/operation.go:23–118)."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Guarded public reads; Native execution defaults",
+      "items": [
+        "Current status is an explicit observation-only path. It reads canonical records and may probe the existing queue; it never repairs, enqueues, publishes or signals a process. Queue state, provider activity, accepted outcome and canonical closure remain separate (internal/tasklifecycle/observe/current.go:33–72).",
+        "Local task-read uses a selected root guard without inventing Gateway origin or mutation authority. Typed history/events/log/result pages retain exact cursors and byte ranges. History EOF is complete only when indexing is complete; result ranges verify the committed whole payload (internal/taskread/reader.go:35–94,150–219).",
+        "Native catalog reads wrap existing context, workspace, checkpoint, Team and scheduler owners. Providers, capabilities and models keep their existing public APIs. Checkpoint description does not recover pending work (internal/app/catalogread/read.go:78–98; internal/workspaces/description/checkpoint/projection.go:54–65).",
+        "Filesystem access mode and provider permission are independent. Fresh guarded gateway-v2 requests default omitted permission to unrestricted; Native validates provider support. Explicit modes, local/legacy defaults and saved task intent retain their contracts (internal/task/permission/intent.go:22–36; internal/task/request/config.go:33–52).",
+        "Native resolves the literal cwd before canonicalization, preserves byte paths and holds directory custody. Device path contexts require explicit persisted root activation; advertising compiled support never activates a root (internal/app/connectorbinding/resolve.go:16–43; internal/taskdir/device_context.go:19–46,65–78).",
+        "Native source snapshot; final SDK module linkage, full engineering, provider and platform acceptance remain separate gates. Diagram rendering establishes none of them."
+      ]
+    }
+  ]
+}

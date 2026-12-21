@@ -7,16 +7,22 @@ import (
 	"fmt"
 	"io/fs"
 
+	schedulerelease "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/release"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/occurrencerow"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/storedvalue"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
 // ClaimAndArm atomically inserts the armed occurrence and advances the cursor
 // of an enabled schedule with no active occurrence. Only a commit this call
 // made returns ClaimNewlyCommitted; every error returns the zero ClaimUnknown.
-func (s *Store) ClaimAndArm(ctx context.Context, claim contract.Claim) (contract.ClaimResult, error) {
-	if err := contract.ValidateClaim(claim); err != nil {
-		return contract.ClaimResult{}, err
+func (s *Store) ClaimAndArm(ctx context.Context, claim scheduleoccurrence.Claim) (scheduleoccurrence.ClaimResult, error) {
+	if err := scheduleoccurrence.ValidateClaim(claim); err != nil {
+		return scheduleoccurrence.ClaimResult{}, err
 	}
 	var existing string
 	err := s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
@@ -30,16 +36,16 @@ func (s *Store) ClaimAndArm(ctx context.Context, claim contract.Claim) (contract
 	})
 	switch {
 	case err != nil:
-		return contract.ClaimResult{}, err
+		return scheduleoccurrence.ClaimResult{}, err
 	case existing != "":
-		return contract.ClaimResult{Outcome: contract.ClaimExisting, TaskID: existing}, nil
+		return scheduleoccurrence.ClaimResult{Outcome: scheduleoccurrence.ClaimExisting, TaskID: existing}, nil
 	default:
-		return contract.ClaimResult{Outcome: contract.ClaimNewlyCommitted, TaskID: claim.TaskID}, nil
+		return scheduleoccurrence.ClaimResult{Outcome: scheduleoccurrence.ClaimNewlyCommitted, TaskID: claim.TaskID}, nil
 	}
 }
 
 // claimedTask returns the task that already holds the claimed due time.
-func claimedTask(ctx context.Context, tx *sql.Tx, claim contract.Claim) (string, error) {
+func claimedTask(ctx context.Context, tx *sql.Tx, claim scheduleoccurrence.Claim) (string, error) {
 	var taskID string
 	err := tx.QueryRowContext(ctx, `SELECT task_id FROM occurrences WHERE schedule_id = ? AND due_unix_nanos = ?`,
 		claim.ScheduleID, claim.Due.UnixNano()).Scan(&taskID)
@@ -49,13 +55,13 @@ func claimedTask(ctx context.Context, tx *sql.Tx, claim contract.Claim) (string,
 	if err != nil {
 		return "", classify(err)
 	}
-	if err := task.ValidateTaskID(taskID); err != nil {
-		return "", storedFault("occurrence task id", err)
+	if err := recordid.ValidateTaskID(taskID); err != nil {
+		return "", storedvalue.Fault("occurrence task id", err)
 	}
 	return taskID, nil
 }
 
-func armOccurrence(ctx context.Context, tx *sql.Tx, claim contract.Claim) error {
+func armOccurrence(ctx context.Context, tx *sql.Tx, claim scheduleoccurrence.Claim) error {
 	state, cursor, err := scheduleState(ctx, tx, claim.ScheduleID)
 	if err != nil {
 		return err
@@ -88,8 +94,8 @@ func armOccurrence(ctx context.Context, tx *sql.Tx, claim contract.Claim) error 
 
 // RecordObservation replaces the cached observation only with a strictly
 // newer one; an equal or older observation leaves it unchanged.
-func (s *Store) RecordObservation(ctx context.Context, record contract.OccurrenceObservation) error {
-	if err := contract.ValidateOccurrenceObservation(record); err != nil {
+func (s *Store) RecordObservation(ctx context.Context, record scheduleoccurrence.OccurrenceObservation) error {
+	if err := scheduleoccurrence.ValidateOccurrenceObservation(record); err != nil {
 		return err
 	}
 	observation := record.Observation
@@ -113,9 +119,9 @@ func (s *Store) RecordObservation(ctx context.Context, record contract.Occurrenc
 }
 
 // Release records the occurrence's one immutable release. A repeat is decided
-// by contract.CheckRepeatedRelease against the stored release.
-func (s *Store) Release(ctx context.Context, record contract.OccurrenceRelease) error {
-	if err := contract.ValidateOccurrenceRelease(record); err != nil {
+// by schedulerelease.CheckRepeatedRelease against the stored release.
+func (s *Store) Release(ctx context.Context, record scheduleoccurrence.OccurrenceRelease) error {
+	if err := scheduleoccurrence.ValidateOccurrenceRelease(record); err != nil {
 		return err
 	}
 	release := record.Release
@@ -137,23 +143,23 @@ func (s *Store) Release(ctx context.Context, record contract.OccurrenceRelease) 
 		if stored.Release == nil {
 			return fmt.Errorf("%w: occurrence %s release did not apply", task.ErrInvariantFault, record.TaskID)
 		}
-		return contract.CheckRepeatedRelease(*stored.Release, release)
+		return schedulerelease.CheckRepeatedRelease(*stored.Release, release)
 	})
 }
 
 // GetOccurrence returns the occurrence keyed by its task ID, with its cached
 // result read in the same transaction.
-func (s *Store) GetOccurrence(ctx context.Context, taskID string) (contract.Occurrence, error) {
-	if err := task.ValidateTaskID(taskID); err != nil {
-		return contract.Occurrence{}, fmt.Errorf("occurrence task id: %w", err)
+func (s *Store) GetOccurrence(ctx context.Context, taskID string) (scheduleoccurrence.Occurrence, error) {
+	if err := recordid.ValidateTaskID(taskID); err != nil {
+		return scheduleoccurrence.Occurrence{}, fmt.Errorf("occurrence task id: %w", err)
 	}
-	var occurrence contract.Occurrence
+	var occurrence scheduleoccurrence.Occurrence
 	err := s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
 		read, readErr := readOccurrence(ctx, tx, taskID)
 		if readErr != nil {
 			return readErr
 		}
-		occurrences := []contract.Occurrence{read}
+		occurrences := []scheduleoccurrence.Occurrence{read}
 		if readErr = attachHistoryResults(ctx, tx, occurrences); readErr != nil {
 			return readErr
 		}
@@ -161,7 +167,7 @@ func (s *Store) GetOccurrence(ctx context.Context, taskID string) (contract.Occu
 		return nil
 	})
 	if err != nil {
-		return contract.Occurrence{}, err
+		return scheduleoccurrence.Occurrence{}, err
 	}
 	return occurrence, nil
 }
@@ -174,7 +180,7 @@ func (s *Store) ActiveOccurrences(ctx context.Context, page contract.ActivePage)
 	}
 	var result contract.ActivePageResult
 	err := s.transact(ctx, s.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
-		occurrences, more, err := queryOccurrences(ctx, tx, page.Limit, `SELECT `+occurrenceColumns+` FROM occurrences
+		occurrences, more, err := queryOccurrences(ctx, tx, page.Limit, `SELECT `+occurrencerow.Columns+` FROM occurrences
 	WHERE released_at_unix_nanos IS NULL AND schedule_id > ? ORDER BY schedule_id LIMIT ?`,
 			page.AfterScheduleID, page.Limit+1)
 		result = contract.ActivePageResult{Occurrences: occurrences, More: more}
@@ -186,37 +192,37 @@ func (s *Store) ActiveOccurrences(ctx context.Context, page contract.ActivePage)
 	return result, nil
 }
 
-func readOccurrence(ctx context.Context, tx *sql.Tx, taskID string) (contract.Occurrence, error) {
-	var row occurrenceRow
-	err := tx.QueryRowContext(ctx, `SELECT `+occurrenceColumns+` FROM occurrences WHERE task_id = ?`, taskID).Scan(row.targets()...)
+func readOccurrence(ctx context.Context, tx *sql.Tx, taskID string) (scheduleoccurrence.Occurrence, error) {
+	var row occurrencerow.Row
+	err := row.Scan(tx.QueryRowContext(ctx, `SELECT `+occurrencerow.Columns+` FROM occurrences WHERE task_id = ?`, taskID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return contract.Occurrence{}, fmt.Errorf("occurrence %s: %w", taskID, fs.ErrNotExist)
+		return scheduleoccurrence.Occurrence{}, fmt.Errorf("occurrence %s: %w", taskID, fs.ErrNotExist)
 	}
 	if err != nil {
-		return contract.Occurrence{}, classify(err)
+		return scheduleoccurrence.Occurrence{}, classify(err)
 	}
-	return row.occurrence()
+	return row.Decode()
 }
 
 // queryOccurrences decodes at most limit occurrences and reports whether the
 // query returned one more. args pass through to database/sql.
-func queryOccurrences(ctx context.Context, tx *sql.Tx, limit int, query string, args ...any) ([]contract.Occurrence, bool, error) {
+func queryOccurrences(ctx context.Context, tx *sql.Tx, limit int, query string, args ...any) ([]scheduleoccurrence.Occurrence, bool, error) {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, false, classify(err)
 	}
-	var occurrences []contract.Occurrence
+	var occurrences []scheduleoccurrence.Occurrence
 	more := false
 	err = scanEach(rows, func(rows *sql.Rows) error {
-		var row occurrenceRow
-		if scanErr := rows.Scan(row.targets()...); scanErr != nil {
+		var row occurrencerow.Row
+		if scanErr := row.Scan(rows); scanErr != nil {
 			return scanErr
 		}
 		if len(occurrences) == limit {
 			more = true
 			return nil
 		}
-		occurrence, decodeErr := row.occurrence()
+		occurrence, decodeErr := row.Decode()
 		occurrences = append(occurrences, occurrence)
 		return decodeErr
 	})

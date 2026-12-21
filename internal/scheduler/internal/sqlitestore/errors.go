@@ -7,6 +7,9 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -15,12 +18,12 @@ import (
 // classify the whole error, never the text.
 var (
 	errNotInitialized       = &compatibilityRefusalError{classification: CompatibilityAbsent, cause: fmt.Errorf("%w: scheduler database is not initialized", fs.ErrNotExist)}
-	errForeignDatabase      = &compatibilityRefusalError{classification: CompatibilityIncompatible, cause: fmt.Errorf("%w: database is not a scheduler database", task.ErrUnsupportedSchema)}
-	errNewerSchema          = &compatibilityRefusalError{classification: CompatibilityNewerSchema, cause: fmt.Errorf("%w: scheduler database schema is newer than this build", task.ErrUnsupportedSchema)}
-	errJournalMode          = &compatibilityRefusalError{classification: CompatibilityIncompatible, cause: fmt.Errorf("%w: scheduler database journal mode is unsupported", task.ErrUnsupportedSchema)}
+	errForeignDatabase      = &compatibilityRefusalError{classification: CompatibilityIncompatible, cause: fmt.Errorf("%w: database is not a scheduler database", taskfault.ErrUnsupportedSchema)}
+	errNewerSchema          = &compatibilityRefusalError{classification: CompatibilityNewerSchema, cause: fmt.Errorf("%w: scheduler database schema is newer than this build", taskfault.ErrUnsupportedSchema)}
+	errJournalMode          = &compatibilityRefusalError{classification: CompatibilityIncompatible, cause: fmt.Errorf("%w: scheduler database journal mode is unsupported", taskfault.ErrUnsupportedSchema)}
 	errConnectionConfig     = fmt.Errorf("%w: scheduler connection settings do not match", task.ErrInvariantFault)
 	errSchemaMismatch       = &compatibilityRefusalError{classification: CompatibilityIncompatible, cause: fmt.Errorf("%w: scheduler database schema objects do not match", task.ErrInvariantFault)}
-	errRootMismatch         = &compatibilityRefusalError{classification: CompatibilityIncompatible, cause: fmt.Errorf("%w: scheduler database belongs to another state root", task.ErrIdentityMismatch)}
+	errRootMismatch         = &compatibilityRefusalError{classification: CompatibilityIncompatible, cause: fmt.Errorf("%w: scheduler database belongs to another state root", taskfault.ErrIdentityMismatch)}
 	errUnsafeFile           = &compatibilityRefusalError{classification: CompatibilityIncompatible, cause: fmt.Errorf("%w: scheduler path has an unsafe owner, mode, or type", task.ErrEvidenceFault)}
 	errCommitOutcomeUnknown = errors.New("scheduler commit outcome is unknown")
 )
@@ -39,22 +42,17 @@ func classify(err error) error {
 	case sqlite3.SQLITE_READONLY:
 		return fmt.Errorf("%w: scheduler database is read-only: %w", fs.ErrPermission, err)
 	case sqlite3.SQLITE_CORRUPT:
-		return fmt.Errorf("%w: %w", task.ErrInvariantFault, err)
+		return prooferr.Classify(task.ErrInvariantFault, err)
 	case sqlite3.SQLITE_NOTADB:
 		return fmt.Errorf("%w: %w", errForeignDatabase, err)
 	case sqlite3.SQLITE_CONSTRAINT:
 		if code == sqlite3.SQLITE_CONSTRAINT_UNIQUE || code == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY {
 			return fmt.Errorf("%w: %w", contract.ErrConflict, err)
 		}
-		return fmt.Errorf("%w: %w", task.ErrInvariantFault, err)
+		return prooferr.Classify(task.ErrInvariantFault, err)
 	default:
 		return err
 	}
-}
-
-// storedFault reports a stored value that fails its contract.
-func storedFault(subject string, err error) error {
-	return fmt.Errorf("%w: stored %s: %w", task.ErrInvariantFault, subject, err)
 }
 
 // Compatibility is a passive assessment, not permission to migrate or execute.
@@ -88,7 +86,7 @@ func CompatibilityOf(err error) Compatibility {
 			return CompatibilityOf(cause)
 		}
 	}
-	if errors.Is(err, fs.ErrNotExist) {
+	if task.RecordAbsent(err) {
 		return CompatibilityAbsent
 	}
 	if errors.Is(err, contract.ErrMigrationRequired) {

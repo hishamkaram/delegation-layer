@@ -1,7 +1,7 @@
 package fakeprovider
 
 import (
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 )
 
 const (
@@ -35,4 +35,4 @@ stdout semantic reasons are malformed_output, task_identity_mismatch, session_id
 func Contract() string { return fixturePredicateV2Contract }
 
 // ContractDigest returns the lowercase SHA-256 digest bound into Reference.
-func ContractDigest() string { return task.ComputeSHA256([]byte(fixturePredicateV2Contract)) }
+func ContractDigest() string { return taskdigest.ComputeSHA256([]byte(fixturePredicateV2Contract)) }

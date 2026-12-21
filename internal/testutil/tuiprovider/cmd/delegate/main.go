@@ -4,10 +4,10 @@ import (
 	"os"
 
 	"github.com/hishamkaram/delegation-layer/internal/testutil/tuiprovider"
-	"github.com/hishamkaram/delegation-layer/internal/tui"
+	"github.com/hishamkaram/delegation-layer/internal/tui/hangup"
 )
 
 func main() {
-	tui.HoldHangupUntilExit(os.Args[1:])
+	hangup.HoldHangupUntilExit(os.Args[1:])
 	os.Exit(tuiprovider.Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

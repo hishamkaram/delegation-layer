@@ -4,20 +4,32 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	taskoutcome "github.com/hishamkaram/delegation-layer/internal/task/outcome"
+	taskpayload "github.com/hishamkaram/delegation-layer/internal/task/payload"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/outcomebinding"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/payloadfault"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/persisttime"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/stageoutcome"
+
 	"golang.org/x/sys/unix"
 )
 
-func (td *TaskDir) withCollectionCheck(check func() error, fn func() (*task.OutcomeRecord, error, error)) (out *task.OutcomeRecord, cleanupErr, resultErr error) {
+func (td *TaskDir) withCollectionCheck(check func() error, fn func() (*taskoutcome.OutcomeRecord, error, error)) (out *taskoutcome.OutcomeRecord, cleanupErr, resultErr error) {
 	return td.withCollectionCheckContext(context.Background(), check, fn)
 }
 
-func (td *TaskDir) withCollectionCheckContext(ctx context.Context, check func() error, fn func() (*task.OutcomeRecord, error, error)) (out *task.OutcomeRecord, cleanupErr, resultErr error) {
+func (td *TaskDir) withCollectionCheckContext(ctx context.Context, check func() error, fn func() (*taskoutcome.OutcomeRecord, error, error)) (out *taskoutcome.OutcomeRecord, cleanupErr, resultErr error) {
 	if err := td.store.maintLock.LockSHNonblockingContext(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -34,48 +46,62 @@ func (td *TaskDir) withCollectionCheckContext(ctx context.Context, check func() 
 	return fn()
 }
 
-func (td *TaskDir) withCollection(fn func() (*task.OutcomeRecord, error, error)) (*task.OutcomeRecord, error, error) {
+func (td *TaskDir) withCollection(fn func() (*taskoutcome.OutcomeRecord, error, error)) (*taskoutcome.OutcomeRecord, error, error) {
 	return td.withCollectionCheck(nil, fn)
 }
 
 var errNoOutcome = errors.New("outcome absent")
 
-func (td *TaskDir) readWinner(meta *task.MetaRecord, specHash, metaHash string) (*task.OutcomeRecord, error) {
-	return td.readWinnerContext(context.Background(), meta, specHash, metaHash)
+func (td *TaskDir) readWinner(meta *taskmeta.MetaRecord, specHash, metaHash string) (*taskoutcome.OutcomeRecord, error) {
+	return td.readWinnerContext(context.Background(), meta, specHash, metaHash, ProveControlReads)
 }
 
-func (td *TaskDir) readWinnerContext(ctx context.Context, meta *task.MetaRecord, specHash, metaHash string) (*task.OutcomeRecord, error) {
+// publicationRefusal settles a record-based refusal before a reader can
+// act on it. Callers prove successful reads with the other records they use.
+func (td *TaskDir) publicationRefusal(reading ControlReading, err error) error {
+	if reading == ObserveControlReads {
+		return err
+	}
+	return td.store.visibleRecordRefusal(td.Dir, err)
+}
+
+func (td *TaskDir) readWinnerContext(ctx context.Context, meta *taskmeta.MetaRecord, specHash, metaHash string, onRefusal ControlReading) (*taskoutcome.OutcomeRecord, error) {
 	out, err := td.readWinnerRecordContext(ctx, meta, specHash, metaHash)
-	if observationInterrupted(err) {
-		return nil, err
+	// A no-follow refusal of outcome.json precedes any winner read. Only a
+	// refused dependency of a read winner has an evidence fault below.
+	refusedOpen := errors.Is(err, unix.ELOOP) && !prooferr.DecisionIs(err, task.ErrEvidenceFault)
+	if err == nil || errors.Is(err, errNoOutcome) {
+		return out, err
 	}
-	if err != nil && !errors.Is(err, errNoOutcome) {
-		return nil, fmt.Errorf("%w: %w", task.ErrInvariantFault, err)
+	if !prooferr.ContextInterruptionOnly(err) && !recordfault.IOFailed(err) && !refusedOpen {
+		err = prooferr.Classify(task.ErrInvariantFault, err)
 	}
-	return out, err
+	return nil, td.publicationRefusal(onRefusal, err)
 }
 
-func (td *TaskDir) readWinnerRecordContext(ctx context.Context, meta *task.MetaRecord, specHash, metaHash string) (*task.OutcomeRecord, error) {
-	var outcome task.OutcomeRecord
+func (td *TaskDir) readWinnerRecordContext(ctx context.Context, meta *taskmeta.MetaRecord, specHash, metaHash string) (*taskoutcome.OutcomeRecord, error) {
+	var outcome taskoutcome.OutcomeRecord
 	if err := td.store.readRecordContext(ctx, filepath.Join(td.Dir, "outcome.json"), &outcome); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		// Only an authoritative uninterrupted absence means no outcome. A
+		// missing file joined with cancellation or a closed reader is not.
+		if task.RecordAbsent(err) {
 			return nil, errNoOutcome
 		}
 		return nil, err
 	}
-	if err := td.validateOutcomeBinding(&outcome, meta, specHash, metaHash); err != nil {
-		return nil, err
+	if err := outcomebinding.Validate(&outcome, td.store.RootID, td.TaskID, meta, specHash, metaHash); err != nil {
+		return nil, recordfault.Content(err)
 	}
 	digest, size, err := td.store.fileDigestContext(ctx, filepath.Join(td.Dir, outcome.Payload.Basename))
 	if err != nil {
-		return nil, err
+		return nil, payloadfault.Dependency(err)
 	}
 	if digest != outcome.Payload.SHA256 || size != outcome.Payload.Length {
 		return nil, task.ErrEvidenceFault
 	}
 	_, evidence, err := td.rawManifestContext(ctx)
 	if err != nil {
-		return nil, err
+		return nil, payloadfault.Dependency(err)
 	}
 	if outcome.EvidenceSHA256 != evidence {
 		return nil, task.ErrEvidenceFault
@@ -83,36 +109,36 @@ func (td *TaskDir) readWinnerRecordContext(ctx context.Context, meta *task.MetaR
 	return &outcome, nil
 }
 
-func (td *TaskDir) acknowledgeWinner(outcome *task.OutcomeRecord) (*task.OutcomeRecord, error) {
-	return outcome, td.acknowledgeRecord("outcome.json")
-}
-
-// Visibility alone does not establish durability after a failed publication.
-// Repeat the exact destination's directory barrier before acknowledging it.
-func (td *TaskDir) acknowledgeRecord(name string) error {
-	path := filepath.Join(td.Dir, name)
-	if inj := td.store.faultInjector; inj != nil {
-		if err := inj.OnPostLinkDirBarrier(path); err != nil {
-			return fmt.Errorf("%w: %w", task.ErrUncertainDurability, err)
-		}
+// acknowledgeWinner returns the winner only once its directory barrier
+// succeeds; a failed barrier returns no winner beside the uncertainty.
+func (td *TaskDir) acknowledgeWinner(outcome *taskoutcome.OutcomeRecord) (*taskoutcome.OutcomeRecord, error) {
+	if err := td.acknowledgeRecord("outcome.json"); err != nil {
+		return nil, err
 	}
-	if err := td.store.barrierDir(filepath.Dir(path)); err != nil {
-		return fmt.Errorf("%w: %w", task.ErrUncertainDurability, err)
-	}
-	if inj := td.store.faultInjector; inj != nil {
-		return inj.OnAfterLinkDirBarrier(path)
-	}
-	return nil
+	return outcome, nil
 }
 
 // Collect only publishes the registered pure predicate's decision after validating
 // the complete immutable evidence set. It can never acquire Start authority.
-func (td *TaskDir) Collect(predicate task.PredicateRef) (*task.OutcomeRecord, error, error) {
+func (td *TaskDir) Collect(predicate predicateref.PredicateRef) (*taskoutcome.OutcomeRecord, error, error) {
 	return td.CollectContext(context.Background(), predicate)
 }
 
-func (td *TaskDir) CollectContext(ctx context.Context, predicate task.PredicateRef) (*task.OutcomeRecord, error, error) {
-	if err := lifetimeContextErr(ctx); err != nil {
+func (td *TaskDir) CollectContext(ctx context.Context, predicate predicateref.PredicateRef) (*taskoutcome.OutcomeRecord, error, error) {
+	return td.collectContext(ctx, predicate, ProveControlReads)
+}
+
+// CollectReportContext is CollectContext for a caller that only reports the
+// outcome, such as the collect command. It publishes a sealed outcome exactly
+// as CollectContext does, with that publication's own barrier. An outcome
+// already published is returned as read: no proof is issued, so the report
+// cannot fail on one and its result grants nothing.
+func (td *TaskDir) CollectReportContext(ctx context.Context, predicate predicateref.PredicateRef) (*taskoutcome.OutcomeRecord, error, error) {
+	return td.collectContext(ctx, predicate, ObserveControlReads)
+}
+
+func (td *TaskDir) collectContext(ctx context.Context, predicate predicateref.PredicateRef, reading ControlReading) (*taskoutcome.OutcomeRecord, error, error) {
+	if err := persisttime.Err(ctx); err != nil {
 		return nil, nil, err
 	}
 
@@ -134,12 +160,14 @@ func (td *TaskDir) CollectContext(ctx context.Context, predicate task.PredicateR
 			}
 		}
 		return task.ErrNoSeal
-	}, func() (*task.OutcomeRecord, error, error) { return td.collectOwnedContext(ctx, predicate) })
+	}, func() (*taskoutcome.OutcomeRecord, error, error) {
+		return td.collectOwnedContext(ctx, predicate, reading)
+	})
 }
 
 // Finalize retains the consumed runner's maintenance/run lease through pure
 // publication. It never reacquires or exposes a way to bypass collection locks.
-func (td *TaskDir) Finalize(predicate task.PredicateRef) (*task.OutcomeRecord, error, error) {
+func (td *TaskDir) Finalize(predicate predicateref.PredicateRef) (*taskoutcome.OutcomeRecord, error, error) {
 	state, err := td.ownedRunner()
 	if err != nil {
 		return nil, nil, err
@@ -151,11 +179,11 @@ func (td *TaskDir) Finalize(predicate task.PredicateRef) (*task.OutcomeRecord, e
 	return td.collectOwned(predicate)
 }
 
-func (td *TaskDir) collectOwned(predicate task.PredicateRef) (*task.OutcomeRecord, error, error) {
-	return td.collectOwnedContext(context.Background(), predicate)
+func (td *TaskDir) collectOwned(predicate predicateref.PredicateRef) (*taskoutcome.OutcomeRecord, error, error) {
+	return td.collectOwnedContext(context.Background(), predicate, ProveControlReads)
 }
 
-func (td *TaskDir) collectOwnedContext(ctx context.Context, predicate task.PredicateRef) (*task.OutcomeRecord, error, error) {
+func (td *TaskDir) collectOwnedContext(ctx context.Context, predicate predicateref.PredicateRef, reading ControlReading) (*taskoutcome.OutcomeRecord, error, error) {
 	_, meta, spec, metaHash, err := td.loadAndValidatePreparedSetContext(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -163,8 +191,11 @@ func (td *TaskDir) collectOwnedContext(ctx context.Context, predicate task.Predi
 	if !predicate.Equal(meta.Predicate) {
 		return nil, nil, task.ErrIncompatiblePredicate
 	}
-	winner, err := td.readWinnerContext(ctx, meta, spec, metaHash)
+	winner, err := td.readWinnerContext(ctx, meta, spec, metaHash, reading)
 	if err == nil {
+		if reading == ObserveControlReads {
+			return winner, nil, nil
+		}
 		winner, err = td.acknowledgeWinner(winner)
 		return winner, nil, err
 	}
@@ -180,11 +211,17 @@ func (td *TaskDir) collectOwnedContext(ctx context.Context, predicate task.Predi
 	if exists {
 		return nil, nil, task.ErrEvidenceFault
 	}
-	seal, err := td.readSealContext(ctx, predicate, spec, metaHash)
-	if errors.Is(err, task.ErrNoSeal) {
+	seal, err := td.readSealForDecision(ctx, predicate, spec, metaHash, reading)
+	if prooferr.DecisionIs(err, task.ErrNoSeal) {
 		return nil, nil, task.ErrNoSeal
 	}
 	if err != nil {
+		return nil, nil, err
+	}
+	// A seal left visible by a failed publication barrier is proven before
+	// any payload or outcome is derived from it, so a derived record never
+	// outlives the seal it rests on.
+	if err = td.acknowledgeRecord("provider.exit"); err != nil {
 		return nil, nil, err
 	}
 	interpreter, err := td.store.predicates.Resolve(predicate)
@@ -194,15 +231,15 @@ func (td *TaskDir) collectOwnedContext(ctx context.Context, predicate task.Predi
 	return td.evaluateAndPublishContext(ctx, interpreter, seal, spec, metaHash)
 }
 
-func (td *TaskDir) publishCandidate(candidate *task.OutcomeRecord, reader io.Reader) (*task.OutcomeRecord, error, error) {
+func (td *TaskDir) publishCandidate(candidate *taskoutcome.OutcomeRecord, reader io.Reader) (*taskoutcome.OutcomeRecord, error, error) {
 	return td.publishCandidateContext(context.Background(), candidate, reader)
 }
 
-func (td *TaskDir) publishCandidateContext(ctx context.Context, candidate *task.OutcomeRecord, reader io.Reader) (*task.OutcomeRecord, error, error) {
-	if err := task.ValidateOutcomeRecord(candidate); err != nil {
+func (td *TaskDir) publishCandidateContext(ctx context.Context, candidate *taskoutcome.OutcomeRecord, reader io.Reader) (*taskoutcome.OutcomeRecord, error, error) {
+	if err := taskoutcome.ValidateOutcomeRecord(candidate); err != nil {
 		return nil, nil, err
 	}
-	data, err := marshalControlRecord(candidate)
+	data, err := recordcodec.MarshalControl(candidate)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -212,69 +249,80 @@ func (td *TaskDir) publishCandidateContext(ctx context.Context, candidate *task.
 	return td.commitOutcomeContext(context.WithoutCancel(ctx), candidate, data)
 }
 
-func (td *TaskDir) commitOutcomeContext(ctx context.Context, candidate *task.OutcomeRecord, data []byte) (*task.OutcomeRecord, error, error) {
+func (td *TaskDir) commitOutcomeContext(ctx context.Context, candidate *taskoutcome.OutcomeRecord, data []byte) (*taskoutcome.OutcomeRecord, error, error) {
 	committed, cleanupErr, err := td.store.stageReaderContext(ctx, td.Dir, "outcome.json", bytes.NewReader(data), td.store.faultInjector)
-	if errors.Is(err, os.ErrExist) {
+	if stageoutcome.Winner(err, cleanupErr) {
+		// The losing stage's own cleanup result stays visible on every
+		// classification of the existing winner.
 		_, meta, spec, metaHash, readErr := td.loadAndValidatePreparedSetContext(ctx)
 		if readErr != nil {
-			return nil, nil, readErr
+			return nil, cleanupErr, readErr
 		}
-		winner, readErr := td.readWinnerContext(ctx, meta, spec, metaHash)
+		winner, readErr := td.readWinnerContext(ctx, meta, spec, metaHash, ProveControlReads)
 		if readErr != nil {
-			return nil, nil, readErr
+			return nil, cleanupErr, readErr
 		}
 		winner, readErr = td.acknowledgeWinner(winner)
 		if readErr != nil {
-			return winner, nil, readErr
+			return nil, cleanupErr, readErr
 		}
-		if !task.CompareOutcomes(candidate, winner) {
-			return winner, nil, task.ErrOutcomeConflict
+		if !taskoutcome.CompareOutcomes(candidate, winner) {
+			return winner, cleanupErr, task.ErrOutcomeConflict
 		}
-		return winner, nil, nil
+		return winner, cleanupErr, nil
 	}
 	if err != nil {
 		return nil, cleanupErr, err
 	}
 	if !committed {
-		return nil, cleanupErr, task.ErrUncertainDurability
+		return nil, cleanupErr, prooferr.ErrUncertainDurability
 	}
 	return candidate, cleanupErr, nil
 }
 
-func (td *TaskDir) ensurePayloadContext(ctx context.Context, descriptor task.PayloadDescriptor, reader io.Reader) error {
+func (td *TaskDir) ensurePayloadContext(ctx context.Context, descriptor taskpayload.PayloadDescriptor, reader io.Reader) error {
 	path := filepath.Join(td.Dir, descriptor.Basename)
 	exists, err := td.store.exists(path)
 	if err != nil {
-		return fmt.Errorf("%w: %w", task.ErrInvariantFault, err)
+		return payloadfault.Read(err)
 	}
 	if !exists {
 		_, cleanupErr, stageErr := td.store.stageReaderContext(ctx, td.Dir, descriptor.Basename, reader, td.store.faultInjector)
-		if stageErr != nil && !errors.Is(stageErr, os.ErrExist) {
-			return stageErr
+		if stageErr != nil && !stageoutcome.Winner(stageErr, cleanupErr) {
+			return errors.Join(stageErr, cleanupErr)
 		}
 		if cleanupErr != nil {
 			return cleanupErr
 		}
 	}
+	if err = td.verifyPublishedPayload(ctx, path, descriptor); err != nil {
+		return err
+	}
+	return td.store.acknowledgeDirectory(td.Dir)
+}
+
+// Native read failures do not establish a conflict with the published bytes.
+// A missing, unsafe or mismatched destination after publication does.
+func (td *TaskDir) verifyPublishedPayload(ctx context.Context, path string, descriptor taskpayload.PayloadDescriptor) error {
 	digest, size, err := td.store.fileDigestContext(ctx, path)
 	if err != nil {
-		return fmt.Errorf("%w: %w", task.ErrInvariantFault, err)
+		return payloadfault.Read(err)
 	}
 	if digest != descriptor.SHA256 || size != descriptor.Length {
 		return task.ErrInvariantFault
 	}
-	return td.store.barrierDir(td.Dir)
+	return nil
 }
 
 // PublishCandidateForTest is the explicit adversarial fixture seam. Normal
 // collectors use Collect; callers cannot override its predicate-derived result.
-func (td *TaskDir) PublishCandidateForTest(verdict, basename string, content []byte, predicate task.PredicateRef) (*task.OutcomeRecord, error, error) {
-	return td.withCollection(func() (*task.OutcomeRecord, error, error) {
+func (td *TaskDir) PublishCandidateForTest(verdict, basename string, content []byte, predicate predicateref.PredicateRef) (*taskoutcome.OutcomeRecord, error, error) {
+	return td.withCollection(func() (*taskoutcome.OutcomeRecord, error, error) {
 		return td.candidateForTest(verdict, basename, content, predicate)
 	})
 }
 
-func (td *TaskDir) candidateForTest(verdict, basename string, content []byte, predicate task.PredicateRef) (*task.OutcomeRecord, error, error) {
+func (td *TaskDir) candidateForTest(verdict, basename string, content []byte, predicate predicateref.PredicateRef) (*taskoutcome.OutcomeRecord, error, error) {
 	_, meta, spec, metaHash, e := td.loadAndValidatePreparedSet()
 	if e != nil {
 		return nil, nil, e
@@ -282,10 +330,10 @@ func (td *TaskDir) candidateForTest(verdict, basename string, content []byte, pr
 	if !predicate.Equal(meta.Predicate) {
 		return nil, nil, task.ErrIncompatiblePredicate
 	}
-	candidate := task.OutcomeRecord{SchemaVersion: task.SchemaVersion, RootID: td.store.RootID, TaskID: td.TaskID, SpecSHA256: spec, MetaSHA256: metaHash, Verdict: verdict, Predicate: predicate, Payload: task.PayloadDescriptor{Basename: basename, Length: int64(len(content)), SHA256: task.ComputeSHA256(content)}}
+	candidate := taskoutcome.OutcomeRecord{SchemaVersion: task.SchemaVersion, RootID: td.store.RootID, TaskID: td.TaskID, SpecSHA256: spec, MetaSHA256: metaHash, Verdict: verdict, Predicate: predicate, Payload: taskpayload.PayloadDescriptor{Basename: basename, Length: int64(len(content)), SHA256: taskdigest.ComputeSHA256(content)}}
 	// Validate the proposed descriptor before opening or staging any candidate.
-	candidate.EvidenceSHA256 = task.ComputeSHA256(nil)
-	if e = task.ValidateOutcomeRecord(&candidate); e != nil {
+	candidate.EvidenceSHA256 = taskdigest.ComputeSHA256(nil)
+	if e = taskoutcome.ValidateOutcomeRecord(&candidate); e != nil {
 		return nil, nil, e
 	}
 	winner, e := td.readWinner(meta, spec, metaHash)
@@ -295,7 +343,7 @@ func (td *TaskDir) candidateForTest(verdict, basename string, content []byte, pr
 		if e != nil {
 			return winner, nil, e
 		}
-		if !task.CompareOutcomes(&candidate, winner) {
+		if !taskoutcome.CompareOutcomes(&candidate, winner) {
 			return winner, nil, task.ErrOutcomeConflict
 		}
 		return winner, nil, nil
@@ -318,8 +366,8 @@ func (td *TaskDir) candidateForTest(verdict, basename string, content []byte, pr
 	return td.publishCandidate(&candidate, bytes.NewReader(content))
 }
 
-func (td *TaskDir) OpenPayload(outcome *task.OutcomeRecord) (io.ReadCloser, error) {
-	if err := task.ValidateOutcomeRecord(outcome); err != nil {
+func (td *TaskDir) OpenPayload(outcome *taskoutcome.OutcomeRecord) (io.ReadCloser, error) {
+	if err := taskoutcome.ValidateOutcomeRecord(outcome); err != nil {
 		return nil, err
 	}
 	return td.store.openFile(filepath.Join(td.Dir, outcome.Payload.Basename), unix.O_RDONLY)
@@ -327,9 +375,9 @@ func (td *TaskDir) OpenPayload(outcome *task.OutcomeRecord) (io.ReadCloser, erro
 
 // PublishRecordCandidateForTest injects a complete rival descriptor solely for
 // adversarial fixtures. A foreign candidate cannot authorize a new outcome.
-func (td *TaskDir) PublishRecordCandidateForTest(candidate *task.OutcomeRecord, content []byte) (*task.OutcomeRecord, error, error) {
-	return td.withCollection(func() (*task.OutcomeRecord, error, error) {
-		if err := task.ValidateOutcomeRecord(candidate); err != nil {
+func (td *TaskDir) PublishRecordCandidateForTest(candidate *taskoutcome.OutcomeRecord, content []byte) (*taskoutcome.OutcomeRecord, error, error) {
+	return td.withCollection(func() (*taskoutcome.OutcomeRecord, error, error) {
+		if err := taskoutcome.ValidateOutcomeRecord(candidate); err != nil {
 			return nil, nil, err
 		}
 		_, meta, spec, metaHash, err := td.loadAndValidatePreparedSet()
@@ -342,7 +390,7 @@ func (td *TaskDir) PublishRecordCandidateForTest(candidate *task.OutcomeRecord, 
 			if err != nil {
 				return winner, nil, err
 			}
-			if !task.CompareOutcomes(candidate, winner) {
+			if !taskoutcome.CompareOutcomes(candidate, winner) {
 				return winner, nil, task.ErrOutcomeConflict
 			}
 			return winner, nil, nil
@@ -354,22 +402,16 @@ func (td *TaskDir) PublishRecordCandidateForTest(candidate *task.OutcomeRecord, 
 	})
 }
 
-func (td *TaskDir) validateRecordCandidate(candidate *task.OutcomeRecord, content []byte, meta *task.MetaRecord, spec, metaHash string) (*task.OutcomeRecord, error, error) {
-	if candidate.RootID != td.store.RootID || candidate.TaskID != td.TaskID || candidate.SpecSHA256 != spec || candidate.MetaSHA256 != metaHash {
-		return nil, nil, task.ErrIdentityMismatch
-	}
-	if !candidate.Predicate.Equal(meta.Predicate) {
-		return nil, nil, task.ErrIncompatiblePredicate
-	}
-	if candidate.Payload.Length != int64(len(content)) || candidate.Payload.SHA256 != task.ComputeSHA256(content) {
-		return nil, nil, task.ErrEvidenceFault
+func (td *TaskDir) validateRecordCandidate(candidate *taskoutcome.OutcomeRecord, content []byte, meta *taskmeta.MetaRecord, spec, metaHash string) (*taskoutcome.OutcomeRecord, error, error) {
+	if err := outcomebinding.Candidate(candidate, content, td.store.RootID, td.TaskID, meta, spec, metaHash); err != nil {
+		return nil, nil, err
 	}
 	seal, err := td.readSeal(meta.Predicate, spec, metaHash)
 	if err != nil {
 		return nil, nil, err
 	}
 	if candidate.EvidenceSHA256 != seal.ManifestSHA256 {
-		return nil, nil, task.ErrIdentityMismatch
+		return nil, nil, taskfault.ErrIdentityMismatch
 	}
 	exists, err := td.store.exists(filepath.Join(td.Dir, "outcome.json"))
 	if err != nil {
@@ -379,17 +421,4 @@ func (td *TaskDir) validateRecordCandidate(candidate *task.OutcomeRecord, conten
 		return nil, nil, task.ErrEvidenceFault
 	}
 	return td.publishCandidate(candidate, bytes.NewReader(content))
-}
-
-func (td *TaskDir) validateOutcomeBinding(outcome *task.OutcomeRecord, meta *task.MetaRecord, specHash, metaHash string) error {
-	if err := task.ValidateOutcomeRecord(outcome); err != nil {
-		return err
-	}
-	if outcome.RootID != td.store.RootID || outcome.TaskID != td.TaskID || outcome.SpecSHA256 != specHash || outcome.MetaSHA256 != metaHash {
-		return task.ErrIdentityMismatch
-	}
-	if !outcome.Predicate.Equal(meta.Predicate) {
-		return task.ErrIncompatiblePredicate
-	}
-	return nil
 }

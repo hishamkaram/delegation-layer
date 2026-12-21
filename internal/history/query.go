@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
 )
 
 func (c *Catalog) Query(ctx context.Context, query Query) (page Page, resultErr error) {
@@ -99,7 +101,7 @@ func queryFilters(query Query) ([]string, []any, error) {
 	var where []string
 	var args []any
 	if query.Kind != "" {
-		if query.Kind != taskdir.IndexLocal && query.Kind != taskdir.IndexRemote {
+		if query.Kind != indexrecord.IndexLocal && query.Kind != indexrecord.IndexRemote {
 			return nil, nil, errors.New("invalid history source kind")
 		}
 		where, args = append(where, "kind=?"), append(args, string(query.Kind))
@@ -162,7 +164,7 @@ func filterKey(query Query) string {
 	for i, value := range parts {
 		parts[i] = fmt.Sprintf("%d:%s", len(value), value)
 	}
-	return task.ComputeSHA256([]byte(strings.Join(parts, "")))
+	return taskdigest.ComputeSHA256([]byte(strings.Join(parts, "")))
 }
 
 func encodeCursor(query Query, row Row) (string, error) {
@@ -182,13 +184,13 @@ func decodeCursor(query Query) (pageCursor, error) {
 	if err != nil {
 		return cursor, errors.New("invalid history page cursor")
 	}
-	if err = task.DecodeStrict(data, &cursor); err != nil {
+	if err = controlrecord.DecodeStrict(data, &cursor); err != nil {
 		return cursor, errors.New("invalid history page cursor")
 	}
 	if cursor.Order != query.Order || cursor.Filter != filterKey(query) {
 		return cursor, errors.New("history cursor belongs to a different query")
 	}
-	if err = (Identity{Kind: taskdir.IndexKind(cursor.Kind), TaskID: cursor.ID}).Validate(); err != nil {
+	if err = (Identity{Kind: indexrecord.IndexKind(cursor.Kind), TaskID: cursor.ID}).Validate(); err != nil {
 		return cursor, errors.New("invalid history page cursor")
 	}
 	if cursor.Key != "" {

@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/execution"
-	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
-	supervisorfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/execution/commandenv"
+	execexpiry "github.com/hishamkaram/delegation-layer/internal/execution/expiry"
+	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
+	supervisorfixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
@@ -30,13 +32,13 @@ func (*commandTestLifetime) CloseTask(context.Context) error                { re
 
 type commandTestStopper struct{}
 
-func (commandTestStopper) PrepareBudget(time.Time) (execution.BudgetRequest, error) {
+func (commandTestStopper) PrepareBudget(time.Time) (execexpiry.BudgetRequest, error) {
 	return func(context.Context) error { return nil }, nil
 }
 
 func commandTestStore(t *testing.T) *taskdir.Store {
 	t.Helper()
-	store, err := taskdir.InitStore(supervisorfixture.CanonicalTempDir(t))
+	store, err := taskdir.InitStore(supervisorfixturepaths.CanonicalTempDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,17 +57,17 @@ func commandEnvironmentPreparation(store *taskdir.Store) func(context.Context, [
 		if err != nil {
 			return nil, err
 		}
-		origin, err := infrastructure.NewOrigin(pin.Root(), pin.RootID())
+		origin, err := infraorigin.NewOrigin(pin.Root(), pin.RootID())
 		if err != nil {
 			return nil, err
 		}
-		return infrastructure.WithOrigin(selected, origin)
+		return infraorigin.WithOrigin(selected, origin)
 	}
 }
 
 func assertCommandOrigin(t *testing.T, environment []string, store *taskdir.Store) {
 	t.Helper()
-	origin, found, err := infrastructure.ReadOrigin(environment)
+	origin, found, err := infraorigin.ReadOrigin(environment)
 	if err != nil || !found || origin.Root() != store.Root || origin.RootID() != store.RootID {
 		t.Fatal("launch did not carry its actual owning root locator")
 	}
@@ -75,7 +77,7 @@ func withoutCommandOrigin(environment []string) []string {
 	result := []string{}
 	for _, entry := range environment {
 		key, _, _ := strings.Cut(entry, "=")
-		if key != infrastructure.OriginEnvironment {
+		if key != infraorigin.OriginEnvironment {
 			result = append(result, entry)
 		}
 	}
@@ -107,12 +109,12 @@ func TestFiniteWorkspaceCommandFinalEnvironment(t *testing.T) {
 
 func commandEnvironmentSelection(t *testing.T, a, b *taskdir.Store, selection string) (captured, selected, expected []string) {
 	t.Helper()
-	old, err := infrastructure.NewOrigin(a.Root, a.RootID)
+	old, err := infraorigin.NewOrigin(a.Root, a.RootID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	captured = []string{"SELECTED=inherited", "DELEGATION_LAYER_PROCESS_SCOPE=finite-owner"}
-	captured, err = infrastructure.WithOrigin(captured, old)
+	captured, err = infraorigin.WithOrigin(captured, old)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,11 +124,11 @@ func commandEnvironmentSelection(t *testing.T, a, b *taskdir.Store, selection st
 	}
 	if selection == "inherited" {
 		selected = nil
-		expected = withoutCommandOrigin(execution.InheritedCommandEnvironment(captured, b.Root))
+		expected = withoutCommandOrigin(commandenv.Inherited(captured, b.Root))
 		return captured, selected, expected
 	}
 	expected = slices.Clone(selected)
-	selected, err = infrastructure.WithOrigin(selected, old)
+	selected, err = infraorigin.WithOrigin(selected, old)
 	if err != nil {
 		t.Fatal(err)
 	}

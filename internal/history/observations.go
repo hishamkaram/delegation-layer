@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
 )
 
 // RefreshObservations spends a finite source-read budget on the oldest
@@ -47,7 +49,7 @@ func (c *Catalog) refreshObservationBatch(ctx context.Context, limit int) error 
 			return err
 		}
 		value, readErr := observeSource(ctx, c.reader, id)
-		if errors.Is(readErr, task.ErrTaskPruned) {
+		if prooferr.DecisionIs(readErr, taskretirement.ErrTaskPruned) {
 			// A retired task is absent: drop its entry as the scan sweep would.
 			_, err = c.db.ExecContext(ctx, "DELETE FROM entries WHERE kind=? AND id=?", string(id.Kind), id.TaskID)
 		} else if readErr != nil {

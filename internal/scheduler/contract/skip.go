@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	scheduleinstant "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/instant"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract/internal/scheduleid"
+
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
 
 // SkipReason is the closed reason a span of due times was not claimed.
@@ -31,7 +34,7 @@ func ValidateSkipReason(reason SkipReason) error {
 	case SkipOverlapActive, SkipBlockedUncertain, SkipMissedUnavailable, SkipMissedCapacity, SkipPaused, SkipQuotaExhausted:
 		return nil
 	default:
-		return fmt.Errorf("%w: skip reason %q", task.ErrInvalidEnum, reason)
+		return fmt.Errorf("%w: skip reason %q", taskfault.ErrInvalidEnum, reason)
 	}
 }
 
@@ -59,7 +62,7 @@ type Skip struct {
 
 // ValidateSkip checks a skip before it is recorded.
 func ValidateSkip(skip Skip) error {
-	if err := validateScheduleID(skip.ScheduleID); err != nil {
+	if err := scheduleid.Validate(skip.ScheduleID); err != nil {
 		return err
 	}
 	if skip.Span.Reason == SkipPaused {
@@ -76,10 +79,10 @@ func ValidateSkipSpan(span SkipSpan) error {
 	if err := ValidateSkipReason(span.Reason); err != nil {
 		return err
 	}
-	if err := ValidateInstant("skip from", span.From); err != nil {
+	if err := scheduleinstant.ValidateInstant("skip from", span.From); err != nil {
 		return err
 	}
-	if err := ValidateInstant("skip to", span.To); err != nil {
+	if err := scheduleinstant.ValidateInstant("skip to", span.To); err != nil {
 		return err
 	}
 	if !span.To.After(span.From) {
@@ -91,7 +94,7 @@ func ValidateSkipSpan(span SkipSpan) error {
 // validateCursorAdvance requires a span to start at or after the expected cursor,
 // so recorded spans never overlap.
 func validateCursorAdvance(expectedCursor, from time.Time) error {
-	if err := ValidateInstant("expected cursor", expectedCursor); err != nil {
+	if err := scheduleinstant.ValidateInstant("expected cursor", expectedCursor); err != nil {
 		return err
 	}
 	if from.Before(expectedCursor) {

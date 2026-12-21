@@ -17,7 +17,7 @@ from scripts.acceptance.tasks.operations import NativeTaskOps
 from scripts.acceptance.tasks.contracts import TaskCommand
 from scripts.acceptance.evidence.records import bounded_text
 from scripts.acceptance.paths.policy import clean_absolute
-from scripts.acceptance.paths.operations import ensure_private_directory
+from scripts.acceptance.directories.privacy import restrict_directory, shared_private_directory
 from scripts.acceptance.supervisor.queue_policy import failure_queue_finished
 from scripts.acceptance.paths.operations import path_is_within
 from scripts.acceptance.supervisor.binding import observed_pueue_version
@@ -75,7 +75,7 @@ from scripts.acceptance.provider_drivers.codex.constants import PROVIDER
 from scripts.acceptance.provider_drivers.codex.constants import WATCH_SECONDS
 from scripts.acceptance.provider_drivers.codex.runtime import DEFAULT_STATE_PARENT
 from scripts.acceptance.provider_drivers.codex.runtime import DEFAULT_WORKSPACE_PARENT
-from scripts.acceptance.provider_drivers.codex.runtime import PUEUE_PARENT
+from scripts.acceptance.directories.supervisor import PUEUE_PARENT, prepare_parent
 
 
 class CodexAcceptance:
@@ -127,23 +127,12 @@ class CodexAcceptance:
         reject_runtime_roots(self.output, "evidence output", self.environment)
         require(not self.output.exists(), f"evidence output already exists: {self.output}")
         self.output.mkdir(mode=0o700, parents=True, exist_ok=False)
-        os.chmod(self.output, 0o700)
+        restrict_directory(self.output, "evidence output")
 
     def _initialize_roots(self) -> None:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(6)
-        if not DEFAULT_STATE_PARENT.exists() and not DEFAULT_STATE_PARENT.is_symlink():
-            state_root = self._constructor_ownership.create(
-                "acceptance state root", DEFAULT_STATE_PARENT,
-                DEFAULT_STATE_PARENT.parent, parents=True).directory
-        else:
-            state_root = ensure_private_directory(DEFAULT_STATE_PARENT, "acceptance state root")
-        if not DEFAULT_WORKSPACE_PARENT.exists() and not DEFAULT_WORKSPACE_PARENT.is_symlink():
-            workspace_root = self._constructor_ownership.create(
-                "acceptance workspace root", DEFAULT_WORKSPACE_PARENT,
-                DEFAULT_WORKSPACE_PARENT.parent, parents=True).directory
-        else:
-            workspace_root = ensure_private_directory(DEFAULT_WORKSPACE_PARENT,
-                                                       "acceptance workspace root")
+        state_root = shared_private_directory(DEFAULT_STATE_PARENT, "acceptance state root")
+        workspace_root = shared_private_directory(DEFAULT_WORKSPACE_PARENT, "acceptance workspace root")
         self.state_parent = self._constructor_ownership.create(
             "acceptance state parent", state_root / ("codex-" + stamp), state_root).directory
         self.state = self._constructor_ownership.create(
@@ -254,15 +243,12 @@ class CodexAcceptance:
         self._prepare_workspace_git()
 
     def _prepare_pueue(self) -> None:
-        if PUEUE_PARENT.exists() or PUEUE_PARENT.is_symlink():
-            ensure_private_directory(PUEUE_PARENT, "private supervisor parent")
-        else:
-            ensure_private_directory(PUEUE_PARENT, "private supervisor parent", create=True)
+        parent = prepare_parent(PUEUE_PARENT)
         try:
             pueue_base = Path(tempfile.mkdtemp(
-                prefix="delegation-layer-codex-", dir=str(PUEUE_PARENT)))
+                prefix="delegation-layer-codex-", dir=str(parent)))
             pueue_token = self._pueue_ownership.adopt_created(
-                "private pueue", pueue_base, PUEUE_PARENT)
+                "private pueue", pueue_base, parent)
             self.pueue_base = pueue_token.directory
             self._pueue_ownership.create(
                 "private pueue state", self.pueue_base / "state", self.pueue_base)

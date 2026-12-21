@@ -1,0 +1,189 @@
+// Package commandinput defines untrusted options shared by the CLI and typed callers.
+package commandinput
+
+import (
+	"errors"
+	"path/filepath"
+	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput/native"
+	gatewayinput "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/input"
+	"github.com/hishamkaram/delegation-layer/internal/resourceadmission"
+	schedulehookcontract "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/hook"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	teamcontract "github.com/hishamkaram/delegation-layer/internal/teams/contract"
+)
+
+// Values groups requested command inputs. No stored execution authority is accepted here.
+type Values struct {
+	ResourceGuards  resourceadmission.GuardPolicy
+	TaskRead        TaskReadArguments
+	NativeRead      native.Read
+	NativeAccess    native.Access
+	Filesystem      FilesystemArguments
+	Models          ScopedModelArguments
+	Gateway         gatewayinput.Arguments
+	Connector       ConnectorArguments
+	SuccessorTaskID string
+	HelpPath        []string
+	After           uint64
+	Command         string
+	Root            string
+	PueueConfig     string
+	Runner          string
+	TaskID          string
+	Auto            bool
+	Provider        string
+	Brief           string
+	BriefBytes      []byte
+	Cwd             string
+	Config          taskrequest.TaskConfig
+	ReviewTarget    string
+	ResumeTask      string
+	JSON            bool
+	Watch           time.Duration
+
+	SettlementOptions
+	PruningOptions
+	LogOptions
+	RemoteOptions
+	MessageOptions
+	SupervisorOptions
+	SchedulerOptions
+	WaitOptions
+	WorkspaceOptions
+	CheckpointOptions
+	ScheduleOptions
+	TeamOptions
+}
+
+type SettlementOptions struct {
+	SettlementKind    string
+	SettlementPrepare bool
+	SettlementConfirm string
+}
+
+type PruningOptions struct {
+	TasksAction    string
+	PruneOlderThan string
+	PruneApply     bool
+}
+
+type LogOptions struct {
+	LogStream    string
+	LogCursor    string
+	LogOffset    int64
+	LogLimit     int64
+	LogOffsetSet bool
+}
+
+type RemoteOptions struct {
+	RemoteScope      string
+	RemoteApply      bool
+	RemoteDryRun     bool
+	Device           string
+	RemoteRoot       string
+	RemoteCwd        string
+	InputManifest    string
+	OutputManifest   string
+	OutputDirectory  string
+	RemoteExecutable string
+	SSHConfig        string
+	RemoteAfter      string
+	RemoteAction     string
+	Fingerprint      string
+	Stdio            bool
+}
+
+type MessageOptions struct {
+	MessageID    string
+	RequestID    string
+	Answers      string
+	AnswersBytes []byte
+}
+
+type SupervisorOptions struct {
+	SupervisorAction             string
+	SupervisorFromStartup        string
+	SupervisorRuntimeRestart     bool
+	SupervisorUpgradePredecessor string
+	SupervisorPrepareUpgrade     bool
+	SupervisorCompleteUpgrade    string
+	SupervisorRefreshOwner       bool
+}
+
+type SchedulerOptions struct {
+	SchedulerAction string
+	// SchedulerRetentionOlderThan opts scheduler serve into automatic task
+	// history retention; empty leaves it off.
+	SchedulerRetentionOlderThan string
+}
+
+type WaitOptions struct {
+	WaitTaskIDs []string
+	WaitAll     bool
+}
+
+type WorkspaceOptions struct {
+	Isolation            string
+	WorkspaceID          string
+	Base                 string
+	WorkspaceBudget      string
+	WorkspaceAction      string
+	WorkspaceOperationID string
+	WorkspaceAfter       string
+	WorkspaceLimit       int
+	Discard              bool
+	ExecArguments        []string
+}
+
+type CheckpointOptions struct {
+	// Checkpoint values are requested only; creation targets reuse Cwd and
+	// WorkspaceID, and status reuses Watch.
+	CheckpointAction      string
+	CheckpointID          string
+	CheckpointOperationID string
+	CheckpointAfter       string
+	CheckpointLimit       int
+	CheckpointBudget      string
+}
+
+type ScheduleOptions struct {
+	// Schedule values record the requested definition and query cursors only.
+	ScheduleAction          string
+	ScheduleID              string
+	ScheduleCron            string
+	ScheduleTimezone        string
+	ScheduleTimezoneSet     bool
+	ScheduleAfter           string
+	ScheduleBefore          string
+	ScheduleLimit           int
+	ScheduleHook            *schedulehookcontract.FailureHook
+	SchedulePolicyOperation string
+	ScheduleQuotaHold       string
+	ScheduleQuotaMaxHold    string
+}
+
+type TeamOptions struct {
+	TeamAction            string
+	TeamDefaultAction     string
+	TeamScope             string
+	TeamID                string
+	MemberID              string
+	TeamDefinitionBytes   []byte
+	TeamDefinition        string
+	ExpectedTeamSelection *teamcontract.Selection
+	TeamExpectedRevision  int64
+	TeamAfter             string
+	TeamLimit             int
+	ProjectRoot           string
+}
+
+func (a Values) ValidatePaths() error {
+	for _, p := range []string{a.Root, a.PueueConfig, a.Runner} {
+		if p != "" && !filepath.IsAbs(p) {
+			return errors.New("root, pueue-config and runner must be absolute paths")
+		}
+	}
+	return nil
+}

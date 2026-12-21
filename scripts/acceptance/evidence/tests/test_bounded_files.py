@@ -1,14 +1,17 @@
 """File identity and byte limits are checked independently of receipt policy."""
 
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import hashlib
 import os
 from pathlib import Path
 import tempfile
+from threading import Event
 import tracemalloc
 import unittest
 from unittest.mock import patch
 
+from scripts.acceptance.descriptors import closing_owned
 from scripts.acceptance.testing.resources import open_descriptors
 from scripts.acceptance.evidence import bounded_files as bounded_files
 
@@ -175,6 +178,80 @@ class PinnedReaderTests(unittest.TestCase):
                 with injected_at_lstat(self.path, lambda: replacement.replace(self.path)) as ran:
                     self.assert_failure(operation, bounded_files.ReadFailure.CHANGED)
                 self.assertEqual(ran, [True])
+
+    def test_fifo_replacement_is_rejected_without_a_writer(self):
+        for operation in ENTRYPOINTS:
+            with self.subTest(operation=operation.__name__):
+                self.path.unlink(missing_ok=True)
+                self.path.write_bytes(b"valid")
+                before = open_descriptors()
+                swapped = Event()
+                rescued = False
+
+                def replace():
+                    self.path.unlink()
+                    os.mkfifo(self.path, 0o600)
+                    swapped.set()
+
+                with ThreadPoolExecutor(max_workers=1) as readers, injected_at_lstat(self.path, replace) as ran:
+                    result = readers.submit(operation, self.path, 5)
+                    try:
+                        self.assertTrue(swapped.wait(timeout=5))
+                        result.exception(timeout=2)
+                    except TimeoutError:
+                        rescued = True
+                    finally:
+                        if not result.done() and swapped.is_set():
+                            # Release a regressed blocking open before joining the reader.
+                            rescued = True
+                            with closing_owned(os.open(self.path, os.O_RDWR | os.O_NONBLOCK)):
+                                result.exception(timeout=5)
+                    with self.assertRaises(bounded_files.BoundedReadError) as caught:
+                        result.result(timeout=0)
+                self.assertEqual(ran, [True])
+                self.assertEqual(caught.exception.reason, bounded_files.ReadFailure.CHANGED)
+                self.assertEqual(open_descriptors(), before)
+                self.assert_failure(operation, bounded_files.ReadFailure.INVALID)
+                self.assertFalse(rescued, "FIFO replacement required a rescue writer")
+
+    def test_close_failure_does_not_replace_the_read_verdict_or_original_os_error(self):
+        native_close = os.close
+        for operation in ENTRYPOINTS:
+            for outcome in ("valid", "changed", "unreadable"):
+                with self.subTest(operation=operation.__name__, outcome=outcome):
+                    before = open_descriptors()
+                    fault = OSError("read refused")
+                    close_fault = OSError("close refused")
+                    closed = []
+
+                    def close(fd):
+                        native_close(fd)
+                        closed.append(fd)
+                        raise close_fault
+
+                    def replace():
+                        other = self.path.with_name("other")
+                        other.write_bytes(b"other")
+                        other.replace(self.path)
+
+                    with contextlib.ExitStack() as scope:
+                        if outcome == "changed":
+                            scope.enter_context(injected_at_lstat(self.path, replace))
+                        if outcome == "unreadable":
+                            scope.enter_context(patch.object(os, "read", side_effect=fault))
+                        scope.enter_context(patch.object(os, "close", side_effect=close))
+                        with self.assertRaises(bounded_files.BoundedReadError) as caught:
+                            operation(self.path, 5)
+                    self.assertEqual(len(closed), 1)
+                    self.assertEqual(open_descriptors(), before)
+                    if outcome == "changed":
+                        self.assertEqual(caught.exception.reason, bounded_files.ReadFailure.CHANGED)
+                        self.assertIn("close refused", str(caught.exception.__notes__))
+                    else:
+                        self.assertEqual(caught.exception.reason, bounded_files.ReadFailure.UNREADABLE)
+                        self.assertIs(caught.exception.__cause__, close_fault if outcome == "valid" else fault)
+                        if outcome == "unreadable":
+                            self.assertIn("close refused", str(fault.__notes__))
 
     def test_missing_nofollow_flag_still_reads_regular_files_and_rejects_a_symlink_swap(self):
         target = self.path.with_name("target")

@@ -3,6 +3,8 @@ package recurrence
 import (
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/recurrence/internal/testsupport/testtime"
 )
 
 func TestFirstRealizationUsesNativeIntervals(t *testing.T) {
@@ -20,7 +22,7 @@ func TestFirstRealizationUsesNativeIntervals(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			first, second, wall := instant(t, test.first), instant(t, test.second), instant(t, test.wall)
+			first, second, wall := testtime.Parse(t, test.first), testtime.Parse(t, test.second), testtime.Parse(t, test.wall)
 			if !wallPoint(first, location).Equal(wall) || !wallPoint(second, location).Equal(wall) {
 				t.Fatal("fixture instants do not name the documented repeated local minute")
 			}

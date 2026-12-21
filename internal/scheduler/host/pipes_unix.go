@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 	"golang.org/x/sys/unix"
 )
 
@@ -15,7 +16,7 @@ import (
 // and later subprocesses cannot retain the host channel.
 func inheritedPipe(fd int, name string, access int) (*os.File, error) {
 	if fd < 3 {
-		return nil, fmt.Errorf("%w: invalid inherited pipe", ErrIdentity)
+		return nil, fmt.Errorf("%w: invalid inherited pipe", protocol.ErrIdentity)
 	}
 	var stat unix.Stat_t
 	if err := unix.Fstat(fd, &stat); err != nil {
@@ -26,7 +27,7 @@ func inheritedPipe(fd int, name string, access int) (*os.File, error) {
 		return nil, err
 	}
 	if stat.Mode&unix.S_IFMT != unix.S_IFIFO || flags&unix.O_ACCMODE != access {
-		return nil, fmt.Errorf("%w: inherited descriptor is not the requested pipe", ErrIdentity)
+		return nil, fmt.Errorf("%w: inherited descriptor is not the requested pipe", protocol.ErrIdentity)
 	}
 	if _, err = unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC); err != nil {
 		return nil, err

@@ -5,35 +5,22 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
+
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/privatemode"
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/stagecommit"
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/diskbarrier"
 	"golang.org/x/sys/unix"
 )
-
-func privateDirectory(info os.FileInfo, uid int, strict bool) error {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() || stat.Uid != uint32(uid) || info.Mode().Perm()&0o022 != 0 || strict && info.Mode().Perm() != 0o700 {
-		return ErrConfiguration
-	}
-	return nil
-}
-
-func privateUnit(info os.FileInfo, uid int) error {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || stat.Uid != uint32(uid) || stat.Nlink != 1 {
-		return ErrForeignService
-	}
-	return nil
-}
 
 func (m *Manager) unitPath() string { return filepath.Join(m.config.Directory, m.filename) }
 
 func (m *Manager) checkServiceDirectory() error {
 	canonical, err := config.CanonicalizePath(m.config.Directory)
 	if err != nil || canonical != m.config.Directory {
-		return errors.Join(ErrConfiguration, err)
+		return errors.Join(servicedef.ErrConfiguration, err)
 	}
 	info, err := os.Lstat(m.config.Directory)
 	if errors.Is(err, os.ErrNotExist) {
@@ -42,7 +29,7 @@ func (m *Manager) checkServiceDirectory() error {
 	if err != nil {
 		return err
 	}
-	return privateDirectory(info, m.config.UID, false)
+	return privatemode.Directory(info, m.config.UID, false)
 }
 
 func (m *Manager) readUnit() (bool, error) {
@@ -69,7 +56,7 @@ func (m *Manager) readUnitDefinition() (data []byte, present bool, resultErr err
 	if err != nil {
 		return nil, false, err
 	}
-	if err = privateUnit(before, m.config.UID); err != nil {
+	if err = privatemode.Unit(before, m.config.UID); err != nil {
 		return nil, true, err
 	}
 	file, err := directory.OpenFile(m.filename, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
@@ -79,9 +66,9 @@ func (m *Manager) readUnitDefinition() (data []byte, present bool, resultErr err
 	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
 	after, err := file.Stat()
 	if err != nil || !os.SameFile(before, after) {
-		return nil, true, errors.Join(ErrForeignService, err)
+		return nil, true, errors.Join(servicedef.ErrForeignService, err)
 	}
-	data, err = io.ReadAll(io.LimitReader(file, maxServiceDefinition+1))
+	data, err = io.ReadAll(io.LimitReader(file, servicedef.MaxBytes+1))
 	if err != nil {
 		return nil, true, err
 	}
@@ -89,8 +76,8 @@ func (m *Manager) readUnitDefinition() (data []byte, present bool, resultErr err
 }
 
 func (m *Manager) installUnit() (resultErr error) {
-	if !validPath(m.config.Path) || len(m.rendered) == 0 {
-		return ErrConfiguration
+	if !servicedef.ValidPath(m.config.Path) || len(m.rendered) == 0 {
+		return servicedef.ErrConfiguration
 	}
 	if err := m.checkServiceDirectory(); err != nil {
 		return err
@@ -102,7 +89,7 @@ func (m *Manager) installUnit() (resultErr error) {
 	if err != nil {
 		return err
 	}
-	if err = privateDirectory(info, m.config.UID, false); err != nil {
+	if err = privatemode.Directory(info, m.config.UID, false); err != nil {
 		return err
 	}
 	directory, err := os.OpenRoot(m.config.Directory)
@@ -127,12 +114,12 @@ func (m *Manager) installUnit() (resultErr error) {
 		resultErr = errors.Join(resultErr, removeUnpublishedStage(directory, held, stage, m.config.UID))
 	}()
 	_, writeErr := file.Write(m.rendered)
-	resultErr = errors.Join(writeErr, taskdir.BarrierFile(file), file.Close())
+	resultErr = errors.Join(writeErr, diskbarrier.BarrierFile(file), file.Close())
 	if resultErr != nil {
 		return resultErr
 	}
 	// Atomic no-replace rename never creates a second link to the installed file.
-	if err = renameNoReplace(int(held.Fd()), stage, m.filename); err != nil {
+	if err = stagecommit.NoReplace(int(held.Fd()), stage, m.filename); err != nil {
 		return err
 	}
 	return m.barrierInstalledUnit()
@@ -146,13 +133,13 @@ func removeUnpublishedStage(directory *os.Root, held *os.File, name string, uid 
 	if err != nil {
 		return err
 	}
-	if err = privateUnit(info, uid); err != nil {
+	if err = privatemode.Unit(info, uid); err != nil {
 		return err
 	}
 	if err = directory.Remove(name); err != nil {
 		return err
 	}
-	return taskdir.BarrierFile(held)
+	return diskbarrier.BarrierFile(held)
 }
 
 // removed records only a successful owned unlink, not durable absence. The
@@ -163,7 +150,7 @@ func (m *Manager) removeUnit() (removed bool, resultErr error) {
 		return false, err
 	}
 	if !present {
-		return false, ErrForeignService
+		return false, servicedef.ErrForeignService
 	}
 	if err = os.Remove(m.unitPath()); err != nil {
 		return false, err

@@ -14,7 +14,7 @@ import uuid
 
 from scripts.acceptance.private_cli.capture import run_captured_text_command
 from scripts.acceptance.private_cli.errors import AcceptanceBlocked
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
 from scripts.acceptance.processes.observation import wait_until
 
 

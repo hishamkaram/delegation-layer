@@ -89,6 +89,7 @@ class ClosureProof:
     termination_cause: str = ""
     worker_wait_sha256: str = ""
     unlaunched_sha256: str = ""
+    worker_wait_admits_success: bool = False
 
 
 def checkpoint_removal_record(name: str) -> tuple[str, int] | None:
@@ -432,6 +433,16 @@ def resolved_closure_kind(*, registered: bool, worker_wait: dict[str, object] | 
     return "registered-native"
 
 
+def worker_wait_admits_success(worker_wait: dict[str, object] | None) -> bool:
+    """Mirror task.LifetimeWorkerWaitAdmitsSuccess over a validated Wait record.
+
+    Only the bound Wait of the recorded worker that exited successfully can back
+    a successful result; an unbound, not-started, absent or failed Wait cannot.
+    """
+    return (worker_wait is not None and worker_wait.get("result") == "success" and
+            worker_wait.get("worker_sha256", "") != "")
+
+
 def require_receipt_closure(
         receipt: dict[str, object], proof: ClosureProof, *, success: bool, label: str) -> None:
     """Bind a receipt's closure fields to the actual proof, as the coordinator records them.
@@ -439,8 +450,9 @@ def require_receipt_closure(
     Only unregistered-recovered and legacy-previous-boot kinds are recorded. The
     stored receipt is authoritative, so a legacy receipt also survives a later
     previous-boot absence publication over the same termination. A success
-    additionally requires a registered native worker Wait: recovered absence
-    and legacy previous-boot termination can never qualify one.
+    additionally requires a registered native closure whose bound worker Wait
+    succeeded: recovered absence, legacy previous-boot termination and an
+    unbound, not-started or failed Wait can never qualify one.
     """
     recorded = ClosureEvidence(
         kind=proof.kind if proof.kind in _RECORDED_CLOSURE_KINDS else "",
@@ -450,8 +462,8 @@ def require_receipt_closure(
     stored, _ = _receipt_closure(receipt, label)
     require(stored == recorded or _legacy_receipt_before_absence(stored, proof),
             f"{label} closure does not match the actual lifetime records")
-    require(not success or proof.kind == "registered-native",
-            f"{label} success has no native worker Wait")
+    require(not success or (proof.kind == "registered-native" and proof.worker_wait_admits_success),
+            f"{label} success has no native worker Wait that admits success")
 
 
 def _legacy_receipt_before_absence(stored: ClosureEvidence, proof: ClosureProof) -> bool:

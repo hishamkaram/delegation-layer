@@ -75,7 +75,7 @@ func TestConnectionWithoutRequiredSettingsIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain.base = base
+	plain.Base = base
 	if _, err := openWithConnector(testContext(t), plain, path, testRootID, runtime.GOOS); !errors.Is(err, errConnectionConfig) {
 		t.Fatalf("connection without settings err=%v, want connection config fault", err)
 	}

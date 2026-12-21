@@ -3,12 +3,18 @@ package taskread
 import (
 	"context"
 	"errors"
-	"os"
 
-	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/commandstatus"
+	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/lockcontention"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/logrange"
+	taskcurrentqueue "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/currentqueue"
 )
 
 type Code string
@@ -56,7 +62,7 @@ func Classify(stage string, err error) *Error {
 	if known := typedReadFailure(err); known != nil {
 		return known
 	}
-	if taskPrunedOnly(err) {
+	if taskretirement.PrunedOnly(err) {
 		// Retention consumed the ID and removed its records; nothing retries.
 		result := Failure(TaskPruned, stage, err)
 		result.NextAction = "none"
@@ -64,7 +70,7 @@ func Classify(stage string, err error) *Error {
 	}
 	code := classifyControlFault(stage, err)
 	result := Failure(code, stage, err)
-	if code == ControlBusy || code == ObservationTimeout || (code == ObservationFailed && task.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, pueue.ErrStatusTransient) })) {
+	if code == ControlBusy || code == ObservationTimeout || (code == ObservationFailed && prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, commandstatus.ErrStatusTransient) })) {
 		result.NextAction = "retry_later"
 	}
 	return result
@@ -72,25 +78,25 @@ func Classify(stage string, err error) *Error {
 
 func classifyReadFault(stage string, err error) Code {
 	switch {
-	case errors.Is(err, task.ErrInteractionUnavailable):
+	case errors.Is(err, taskinteraction.ErrInteractionUnavailable):
 		return InteractionUnavailable
-	case errors.Is(err, task.ErrInteractionConflict):
+	case prooferr.DecisionIs(err, taskinteraction.ErrInteractionConflict):
 		return InteractionConflict
-	case errors.Is(err, task.ErrInteractionClosed):
+	case prooferr.DecisionIs(err, taskinteraction.ErrInteractionClosed):
 		return InteractionClosed
-	case errors.Is(err, task.ErrInteractionRequest):
+	case errors.Is(err, taskinteraction.ErrInteractionRequest):
 		return InteractionRequestInvalid
-	case errors.Is(err, taskdir.ErrLogObjectReplaced):
+	case errors.Is(err, logrange.ErrObjectReplaced):
 		return LogObjectReplaced
-	case errors.Is(err, taskdir.ErrLogTruncated):
+	case errors.Is(err, logrange.ErrTruncated):
 		return LogTruncated
-	case errors.Is(err, taskdir.ErrLogCursor):
+	case errors.Is(err, logrange.ErrCursor):
 		return InvalidCursor
-	case errors.Is(err, tasklifecycle.ErrCurrentSupervisorUnavailable):
+	case errors.Is(err, taskcurrentqueue.ErrCurrentSupervisorUnavailable):
 		return SupervisorUnavailable
-	case errors.Is(err, task.ErrIdentityMismatch):
+	case prooferr.DecisionIs(err, taskfault.ErrIdentityMismatch):
 		return EvidenceInvalid
-	case errors.Is(err, os.ErrNotExist) && stage == "task":
+	case task.RecordAbsent(err) && stage == "task":
 		return TaskNotFound
 	case stage == "evidence":
 		return EvidenceInvalid
@@ -104,7 +110,7 @@ func typedReadFailure(err error) *Error {
 		return nil
 	}
 	var known *Error
-	if errors.As(err, &known) && task.AllErrorCauses(err, func(cause error) bool { return errors.Is(known, cause) }) {
+	if errors.As(err, &known) && prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(known, cause) }) {
 		copy := *known
 		copy.cause = err
 		return &copy
@@ -116,17 +122,21 @@ func classifyControlFault(stage string, err error) Code {
 	switch {
 	case taskdir.CleanupFault(err):
 		return ObservationFailed
-	case errors.Is(err, task.ErrEvidenceFault), errors.Is(err, task.ErrInvariantFault):
+	case errors.Is(err, prooferr.ErrUncertainDurability):
+		// A failed proof says nothing about the evidence it read, so no
+		// evidence, identity or absence class is decided beside it.
+		return ObservationFailed
+	case prooferr.DecisionIs(err, task.ErrEvidenceFault), prooferr.DecisionIs(err, task.ErrInvariantFault):
 		return EvidenceInvalid
-	case task.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, context.Canceled) }):
+	case prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, context.Canceled) }):
 		return Cancelled
 	case pureObservationTimeout(err):
 		return ObservationTimeout
-	case errors.Is(err, task.ErrUnsupportedSchema), errors.Is(err, taskdir.ErrConnectorDisabled):
+	case errors.Is(err, taskfault.ErrUnsupportedSchema), errors.Is(err, taskdir.ErrConnectorDisabled):
 		return UnsupportedFeature
-	case stage == "guard" && errors.Is(err, task.ErrIdentityMismatch):
+	case stage == "guard" && prooferr.DecisionIs(err, taskfault.ErrIdentityMismatch):
 		return RootMismatch
-	case task.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, task.ErrLockBusy) }):
+	case lockcontention.Only(err):
 		return ControlBusy
 	default:
 		return classifyReadFault(stage, err)
@@ -134,17 +144,11 @@ func classifyControlFault(stage string, err error) Code {
 	}
 }
 
-// taskPrunedOnly admits only a retired-task error. A pruned marker joined to
-// any other fault keeps that fault's classification.
-func taskPrunedOnly(err error) bool {
-	return task.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, task.ErrTaskPruned) })
-}
-
 func pureObservationTimeout(err error) bool {
 	deadline := errors.Is(err, context.DeadlineExceeded)
-	return task.AllErrorCauses(err, func(cause error) bool {
+	return prooferr.AllErrorCauses(err, func(cause error) bool {
 		// A queue's unknown marker is compatible with a timeout only when the
 		// observation actually reached its deadline. Other faults stay faults.
-		return errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, pueue.ErrInFlight) || (deadline && errors.Is(cause, pueue.ErrUnknown))
+		return errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, queueprotocol.ErrInFlight) || (deadline && errors.Is(cause, queueprotocol.ErrUnknown))
 	})
 }

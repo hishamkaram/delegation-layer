@@ -5,13 +5,18 @@ import (
 	"errors"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
-
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
-	supervisorcore "github.com/hishamkaram/delegation-layer/internal/supervisor"
-	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
+	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	supervisorbinding "github.com/hishamkaram/delegation-layer/internal/supervisor/binding"
+	supervisorclient "github.com/hishamkaram/delegation-layer/internal/supervisor/client"
+	supervisorenv "github.com/hishamkaram/delegation-layer/internal/supervisor/configuration/environment"
+	infrabinding "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/binding"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
+	supervisorprivateadmission "github.com/hishamkaram/delegation-layer/internal/supervisor/privateadmission"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	stopfacts "github.com/hishamkaram/delegation-layer/internal/task/stoprecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/stop/internal/stoprecord"
 )
 
 // Task uses the existing durable stop owner under a bounded operation.
@@ -21,9 +26,9 @@ func Task(ctx context.Context, root string, td *taskdir.TaskDir, requestID, caus
 	}
 	_, meta, err := td.PreparedRecords()
 	if err != nil {
-		return Outcome{}, err
+		return Outcome{}, td.ProvePreparedRefusal(err)
 	}
-	supervisorOptions = supervisorcore.OptionsWithEnvironment(supervisorOptions, meta.Environment)
+	supervisorOptions = supervisorenv.OptionsWithEnvironment(supervisorOptions, meta.Environment)
 	permit, err := td.PrepareStopContext(ctx, requestID, cause, time.Time{})
 	if err != nil {
 		return Outcome{}, err
@@ -44,7 +49,7 @@ func Task(ctx context.Context, root string, td *taskdir.TaskDir, requestID, caus
 			action:        "terminate",
 			numericTaskID: copyTaskID(request.NumericTaskID),
 			inFlight:      consumeErr == nil,
-			observedState: string(pueue.StateUnknown),
+			observedState: string(queueprotocol.StateUnknown),
 			message:       "durable cancellation routed to the task lifetime owner",
 		}, errors.Join(consumeErr, releaseErr)
 	}
@@ -63,19 +68,19 @@ func Task(ctx context.Context, root string, td *taskdir.TaskDir, requestID, caus
 	if request.NumericTaskID == nil {
 		return stopTaskWithoutNumericTargetContext(ctx, td, permit, requestID, cause)
 	}
-	source, err := supervisorcore.NewSavedBindingSource(meta.RootID, infrastructure.SavedBindingTaskStop, td.TaskID, requestID, request.Supervisor)
+	source, err := supervisorbinding.NewSavedBindingSource(meta.RootID, infrabinding.SavedBindingTaskStop, td.TaskID, requestID, request.Supervisor)
 	if err != nil {
 		return Outcome{}, errors.Join(err, permit.Release())
 	}
 	client, err := openControl(ctx, root, request.Supervisor, source, supervisorOptions, lookup)
 	if err != nil {
-		return Outcome{}, errors.Join(supervisorcore.ClosePrivateAdmissionTransition(client, err), permit.Release())
+		return Outcome{}, errors.Join(supervisorprivateadmission.ClosePrivateAdmissionTransition(client, err), permit.Release())
 	}
-	defer func() { supervisorcore.CloseMaintenance(client, resultErr) }()
+	defer func() { supervisorclient.CloseMaintenance(client, resultErr) }()
 	stopResult, stopErr := client.Stop(pueue.WithControlLease(ctx, owner), permit)
 	stopErr = errors.Join(stopErr, permit.Release())
 	if stopResult.Acknowledged != nil && stopResult.NumericTaskID != nil {
-		stopErr = errors.Join(stopErr, td.RecordStopReplyContext(ctx, requestID, task.StopReplyFacts{NumericTaskID: *stopResult.NumericTaskID, Action: stopResult.Action, Acknowledged: *stopResult.Acknowledged, Message: stopResult.Message}))
+		stopErr = errors.Join(stopErr, td.RecordStopReplyContext(ctx, requestID, stopfacts.StopReplyFacts{NumericTaskID: *stopResult.NumericTaskID, Action: stopResult.Action, Acknowledged: *stopResult.Acknowledged, Message: stopResult.Message}))
 	}
 	var pendingStop <-chan struct{}
 	if stopResult.Pending != nil {
@@ -86,7 +91,7 @@ func Task(ctx context.Context, root string, td *taskdir.TaskDir, requestID, caus
 	} else {
 		ownerHeld = false
 	}
-	terminated, terminationErr := recordStoppedTaskTermination(ctx, td, requestID, stopResult)
+	terminated, terminationErr := stoprecord.RecordTermination(ctx, td, requestID, stopResult)
 	stopErr = errors.Join(stopErr, terminationErr)
 	response = stopOutcomeFromResult(requestID, cause, stopResult)
 	response.terminated = terminated
@@ -103,7 +108,7 @@ func stopTaskWithoutNumericTargetContext(ctx context.Context, td *taskdir.TaskDi
 	}
 	response := Outcome{
 		requestID: requestID, cause: cause, requested: true, action: "terminate",
-		observedState: string(pueue.StateUnknown), message: "durable cancellation recorded; native termination is not yet proven",
+		observedState: string(queueprotocol.StateUnknown), message: "durable cancellation recorded; native termination is not yet proven",
 	}
 	if proven {
 		response.action, response.terminated = "not-launched", true

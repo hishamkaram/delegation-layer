@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 
-from scripts.acceptance.processes.operations import run_bounded_command
+from scripts.acceptance.processes.control.run import run_bounded_command
 
 
 def main(prompt: str, nonce: str, arguments: list[str], *, emit_session: bool = True):

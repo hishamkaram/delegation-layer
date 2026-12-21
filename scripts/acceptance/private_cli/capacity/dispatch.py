@@ -17,8 +17,8 @@ from scripts.acceptance.private_cli.capacity.inputs import CapacityRequest
 from scripts.acceptance.private_cli.capacity.inputs import CapacityDispatchResult
 from scripts.acceptance.evidence.cpu_snapshot import CPU_SNAPSHOT_ARGV, CPU_SNAPSHOT_BYTES
 from scripts.acceptance.evidence.cpu_snapshot import CPU_SNAPSHOT_TIMEOUT_SECONDS, cpu_snapshot_rows
-from scripts.acceptance.processes.contracts import BoundedCommandError, command_closure_unproven
-from scripts.acceptance.processes.operations import run_bounded_command
+from scripts.acceptance.processes.control.contracts import BoundedCommandError, command_closure_unproven
+from scripts.acceptance.processes.control.run import run_bounded_command
 
 
 class _DispatchDenied(Enum):

@@ -5,6 +5,10 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/servicefault"
+
+	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -23,7 +27,7 @@ func (m *Manager) barrierInstalledUnit() error {
 	}
 	present, err := m.readUnit()
 	if err != nil || !present {
-		return errors.Join(ErrForeignService, err)
+		return errors.Join(servicedef.ErrForeignService, err)
 	}
 	return nil
 }
@@ -37,7 +41,7 @@ func (m *Manager) barrierUnitAbsence() error {
 		return err
 	}
 	if present {
-		return ErrServiceChanged
+		return servicefault.ErrServiceChanged
 	}
 	return nil
 }
@@ -58,7 +62,7 @@ func (m *Manager) barrierServiceAncestry(allowMissing bool) error {
 	for _, entry := range entries {
 		current, readErr := os.Lstat(entry.path)
 		if readErr != nil || !os.SameFile(entry.info, current) {
-			return errors.Join(ErrConfiguration, readErr)
+			return errors.Join(servicedef.ErrConfiguration, readErr)
 		}
 	}
 	return nil
@@ -69,7 +73,7 @@ func (m *Manager) barrierServiceAncestry(allowMissing bool) error {
 // removal too. Ancestors need not be owned by the user (for example, /).
 func directoryAncestry(path string, allowMissing bool) ([]directoryEntry, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return nil, ErrConfiguration
+		return nil, servicedef.ErrConfiguration
 	}
 	var entries []directoryEntry
 	for {
@@ -79,7 +83,7 @@ func directoryAncestry(path string, allowMissing bool) ([]directoryEntry, error)
 		case err != nil:
 			return nil, err
 		case !info.IsDir():
-			return nil, ErrConfiguration
+			return nil, servicedef.ErrConfiguration
 		default:
 			entries = append(entries, directoryEntry{path: path, info: info})
 		}
@@ -99,7 +103,7 @@ func (m *Manager) barrierDirectory(entry directoryEntry) (resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
 	current, err := file.Stat()
 	if err != nil || !os.SameFile(entry.info, current) {
-		return errors.Join(ErrConfiguration, err)
+		return errors.Join(servicedef.ErrConfiguration, err)
 	}
 	return m.directoryBarrier(file)
 }

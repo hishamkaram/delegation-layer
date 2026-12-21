@@ -2,76 +2,54 @@ package tasklifecycle
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
-	admissioncore "github.com/hishamkaram/delegation-layer/internal/admission"
+	admissionprofile "github.com/hishamkaram/delegation-layer/internal/admission/profile"
 	"github.com/hishamkaram/delegation-layer/internal/execution"
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	supervisorfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport"
-	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
+	supervisorfixtureexecutable "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/executable"
+	supervisorfixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/dispatchinput"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/dispatchrequest"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/dispatchresult"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/dispatchscope"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/internal/probefixture"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/internal/profilefixture"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/internal/successorfixture"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/internal/teamfixture"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/taskcreation"
 )
 
-func teamContinuationReplayRequest(fixture teamDispatchFixture) DispatchRequest {
-	return DispatchRequest{
-		Root: fixture.store.Root, TaskID: strings.Repeat("c", 32), ResumeTask: fixture.request.TaskID,
-		Provider: fixture.request.Provider, Cwd: fixture.request.CanonicalCwd, BriefBytes: bytes.Clone(fixture.brief),
-		Config: task.TaskConfig{Permission: "read-only", Budget: "1m", Model: "successor-model-a", Effort: "successor-effort-a"},
-	}
-}
-
-func teamContinuationReplayRecord(t *testing.T, fixture teamDispatchFixture, request DispatchRequest) task.TaskRecord {
-	t.Helper()
-	record, err := admissioncore.BuildRequest(fixture.store.RootID, request.TaskID, request.Provider, request.Cwd, request.Config, fixture.brief, nil)
+func dispatchTeamContinuationReplay(t *testing.T, fixture teamfixture.Fixture, request dispatchrequest.DispatchRequest, options dispatchscope.DispatchOptions) dispatchresult.DispatchResult {
+	result := dispatchresult.DispatchResult{Root: fixture.Store.Root, RootID: fixture.Store.RootID, TaskID: request.TaskID}
+	_, _, brief, err := dispatchinput.LoadContent(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	record.Team = fixture.request.Team.Clone()
-	record.PriorSession = &task.PriorSession{Provider: fixture.request.Provider, ConversationID: "recorded-conversation", PredecessorTaskID: fixture.request.TaskID}
-	return record
-}
-
-func persistTeamContinuationReplay(t *testing.T, fixture teamDispatchFixture, record task.TaskRecord) *taskdir.TaskDir {
-	t.Helper()
-	meta := *fixture.meta
-	meta.TaskID, meta.RequestedConfig = record.TaskID, record.RequestedConfig
-	td, err := fixture.store.CreateTask(record.TaskID, &record, fixture.brief, &meta)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if closeErr := td.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	})
-	if err = td.ClaimSession(record.Provider, record.PriorSession.ConversationID); err != nil {
-		t.Fatal(err)
-	}
-	sealTeamPredecessor(t, teamDispatchFixture{store: fixture.store, td: td, request: &record, meta: &meta, brief: fixture.brief})
-	return td
-}
-
-func dispatchTeamContinuationReplay(fixture teamDispatchFixture, request DispatchRequest, options DispatchOptions) DispatchResult {
-	result := DispatchResult{Root: fixture.store.Root, RootID: fixture.store.RootID, TaskID: request.TaskID}
-	return dispatchPrepared(request, options, fixture.store, request.Cwd, fixture.brief, nil, result)
+	return dispatchPreparedContext(context.Background(), request, options, fixture.Store, request.Cwd, brief, nil, result)
 }
 
 func TestTeamContinuationReplayExistingRecordKeepsSuccessorOverrides(t *testing.T) {
-	fixture := newTeamDispatchFixture(t)
-	sealTeamPredecessor(t, fixture)
-	request := teamContinuationReplayRequest(fixture)
-	winner := teamContinuationReplayRecord(t, fixture, request)
-	td := persistTeamContinuationReplay(t, fixture, winner)
+	fixture := teamfixture.New(t)
+	teamfixture.Seal(t, fixture)
+	request := successorfixture.Request(fixture)
+	winner := successorfixture.Record(t, fixture, request)
+	td := successorfixture.Persist(t, fixture, winner)
 	before, err := os.ReadFile(filepath.Join(td.Dir, "task.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	options := teamResumeOptions(t, fixture)
+	options := teamfixture.Options(t, fixture)
 	for _, field := range []string{"matching", "model", "effort"} {
 		t.Run(field, func(t *testing.T) {
 			candidate := request
@@ -81,8 +59,8 @@ func TestTeamContinuationReplayExistingRecordKeepsSuccessorOverrides(t *testing.
 			case "effort":
 				candidate.Config.Effort = "successor-effort-b"
 			}
-			result := dispatchTeamContinuationReplay(fixture, candidate, options)
-			requireTeamContinuationReplayResult(t, result, field == "matching")
+			result := dispatchTeamContinuationReplay(t, fixture, candidate, options)
+			successorfixture.RequireResult(t, result, field == "matching")
 		})
 	}
 	after, err := os.ReadFile(filepath.Join(td.Dir, "task.json"))
@@ -95,29 +73,13 @@ func TestTeamContinuationReplayExistingRecordKeepsSuccessorOverrides(t *testing.
 	}
 }
 
-func requireTeamContinuationReplayResult(t *testing.T, result DispatchResult, matching bool) {
-	t.Helper()
-	if matching {
-		if err := result.Err(); err != nil {
-			t.Fatalf("matching successor replay was rejected: %v; existing=%+v", err, result.Existing)
-		}
-		if result.Existing == nil || result.Creation != nil {
-			t.Fatalf("matching replay did not use the existing-record owner: %+v", result)
-		}
-		return
-	}
-	if !errors.Is(result.Err(), task.ErrRequestConflict) {
-		t.Fatalf("changed successor choices were erased by inherited Team.Intent: %v; want ErrRequestConflict", result.Err())
-	}
-}
-
 func TestTeamContinuationReplayCreationConflictKeepsSuccessorOverrides(t *testing.T) {
 	for _, field := range []string{"model", "effort"} {
 		t.Run(field, func(t *testing.T) {
-			fixture := newTeamDispatchFixture(t)
-			sealTeamPredecessor(t, fixture)
-			request := teamContinuationReplayRequest(fixture)
-			winner := teamContinuationReplayRecord(t, fixture, request)
+			fixture := teamfixture.New(t)
+			teamfixture.Seal(t, fixture)
+			request := successorfixture.Request(fixture)
+			winner := successorfixture.Record(t, fixture, request)
 			if field == "model" {
 				request.Config.Model = "successor-model-b"
 			} else {
@@ -125,12 +87,12 @@ func TestTeamContinuationReplayCreationConflictKeepsSuccessorOverrides(t *testin
 			}
 			calls := 0
 			options := teamContinuationCreationRaceOptions(t, fixture, &request, winner, &calls)
-			result := dispatchTeamContinuationReplay(fixture, request, options)
-			if calls != 2 || result.Creation == nil || result.Creation.Stage != CreationRecord {
+			result := dispatchTeamContinuationReplay(t, fixture, request, options)
+			if calls != 2 || result.Creation == nil || result.Creation.Stage != taskcreation.CreationRecord {
 				t.Fatalf("fixture did not reach the real record-creation conflict: calls=%d result=%+v error=%v", calls, result, result.Err())
 			}
-			requireTeamContinuationReplayResult(t, result, false)
-			td, err := fixture.store.OpenTask(winner.TaskID)
+			successorfixture.RequireResult(t, result, false)
+			td, err := fixture.Store.OpenTask(winner.TaskID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -143,37 +105,37 @@ func TestTeamContinuationReplayCreationConflictKeepsSuccessorOverrides(t *testin
 	}
 }
 
-func teamContinuationCreationRaceOptions(t *testing.T, fixture teamDispatchFixture, request *DispatchRequest, winner task.TaskRecord, calls *int) DispatchOptions {
+func teamContinuationCreationRaceOptions(t *testing.T, fixture teamfixture.Fixture, request *dispatchrequest.DispatchRequest, winner taskspec.TaskRecord, calls *int) dispatchscope.DispatchOptions {
 	t.Helper()
-	supervisor, configPath := schedulerDispatchSupervisor(t, supervisorfixture.CanonicalTempDir(t))
-	runner := filepath.Join(fixture.request.CanonicalCwd, "continuation-runner")
-	supervisorfixture.WriteExecutable(t, runner, "#!/bin/sh\nexit 64\n")
+	supervisor, configPath := probefixture.Supervisor(t, supervisorfixturepaths.CanonicalTempDir(t))
+	runner := filepath.Join(fixture.Request.CanonicalCwd, "continuation-runner")
+	supervisorfixtureexecutable.WriteExecutable(t, runner, "#!/bin/sh\nexit 64\n")
 	request.Selection.Runner, request.Selection.ConfigPath = runner, configPath
-	prepare := commonprovider.ReadyCandidate(func(candidate task.TaskRecord) (commonprovider.PreparedProfile, error) {
-		return commonprovider.PreparedProfile{
-			Plan:            execution.Plan{Executable: runner, Directory: candidate.CanonicalCwd, Environment: []string{}, Predicate: task.FixturePredicateRef()},
-			Effective:       fixture.meta.EffectiveConfig,
-			ObservedVersion: fixture.meta.ProviderVersion,
+	prepare := providercandidate.ReadyCandidate(func(candidate taskspec.TaskRecord) (providerprofile.PreparedProfile, error) {
+		return providerprofile.PreparedProfile{
+			Plan:            execution.Plan{Executable: runner, Directory: candidate.CanonicalCwd, Environment: []string{}, Predicate: predicateref.FixturePredicateRef()},
+			Effective:       fixture.Meta.EffectiveConfig,
+			ObservedVersion: fixture.Meta.ProviderVersion,
 		}, nil
 	})
-	source := teamResumeCandidates{prepare: func(candidate task.TaskRecord, environment []string) (commonprovider.ProfileCandidate, error) {
+	source := profilefixture.Candidates{Prepare: func(candidate taskspec.TaskRecord, environment []string) (providercandidate.ProfileCandidate, error) {
 		*calls += 1
 		// The first call validates the predecessor continuation. The second
 		// runs only after dispatchPrepared observed the successor as absent.
 		if *calls == 2 {
-			persistTeamContinuationReplay(t, fixture, winner)
+			successorfixture.Persist(t, fixture, winner)
 		}
 		return prepare(candidate, environment)
 	}}
-	profiles := admissioncore.NewProfiles(source, nil, []string{})
-	options := teamResumeOptions(t, fixture)
+	profiles := admissionprofile.NewProfiles(source, nil, []string{})
+	options := teamfixture.Options(t, fixture)
 	options.Creation.PublisherVersion = "continuation-replay-test"
 	options.Creation.Admission.Profiles = profiles
 	options.Creation.Admission.Supervisor.InitialExecutable = supervisor
-	options.Creation.Admission.DescribeProvider = func(id string) (commonprovider.Description, error) {
+	options.Creation.Admission.DescribeProvider = func(id string) (providercontract.Description, error) {
 		registration, err := options.Catalog.Lookup(id)
 		return registration.Description, err
 	}
-	options.ContinuationProfiles = func(task.MetaRecord, []string) admissioncore.Profiles { return profiles }
+	options.ContinuationProfiles = func(taskmeta.MetaRecord, []string) admissionprofile.Profiles { return profiles }
 	return options
 }

@@ -16,6 +16,7 @@ from scripts.acceptance.native.workspace import has_git_ancestor
 from scripts.acceptance.native.workspace import task_digest_snapshot
 from scripts.acceptance.native.workspace import workspace_snapshot
 from scripts.acceptance.supervisor.queue_policy import done_result
+from scripts.acceptance.native.question import interactive_request
 from scripts.acceptance.native.constants import CANONICAL_TASK_BUDGET
 from scripts.acceptance.native.constants import CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET
 from scripts.acceptance.native.constants import MAX_RAW_BYTES
@@ -42,7 +43,7 @@ def run_interactive(owner) -> int:
     before = workspace_snapshot(acceptance.workspace)
     task_id = acceptance.dispatch("interactive", acceptance.interactive_brief("interactive"))
     pending_state, cursor, pending_events = acceptance.wait_for_interaction(task_id, pending=True)
-    request_id, turn_id = acceptance.interactive_request(pending_state)
+    request_id, turn_id = interactive_request(pending_state)
     message_id, queued_delivery = acceptance.reply_interaction(task_id, request_id, turn_id)
     final_state, final_cursor, final_events = acceptance.wait_for_interaction(task_id, cursor)
     deliveries = final_state.get("deliveries")

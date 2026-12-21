@@ -23,10 +23,13 @@ import uuid
 
 
 from scripts.acceptance.directories.operations import DirectoryOwner
+from scripts.acceptance.directories.supervisor import socket_parent
 from scripts.acceptance.processes.operations import Processes
 from scripts.acceptance.supervisor.config_policy import config_for
+from scripts.acceptance.supervisor.events import validate_execution_event_sequence
+from scripts.acceptance.supervisor.verbs import supervisor_operation, validate_mutations
 from scripts.acceptance.evidence.files import digest
-from scripts.acceptance.processes.observation import inherited_environment
+from scripts.acceptance.processes.environment import inherited_environment
 from scripts.acceptance.evidence.files import read_json
 from scripts.acceptance.directories.policy import require
 from scripts.acceptance.directories.operations import rollback_owned_directories
@@ -41,76 +44,11 @@ from scripts.acceptance.supervisor.yaml_checks import YAMLChecks
 from scripts.acceptance.hermetic.installation import REPOSITORY
 from scripts.acceptance.hermetic.installation import build_source_command
 from scripts.acceptance.hermetic.installation import require_source_root
-from scripts.acceptance.processes.contracts import command_closure_unproven
+from scripts.acceptance.processes.control.contracts import command_closure_unproven
 
 
 COMMAND_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 EVENT_FILE_RE = re.compile(r"^event-(\d{6})\.json$")
-
-
-# These events are emitted by execution.Run for one ordinary finite provider
-# task. The stdout/stderr capture pairs may interleave, so the validator below
-# checks their per-stream order while requiring every event exactly once.
-EXPECTED_EXECUTION_EVENTS = (
-    "start-permit-consumed", "timer-armed", "start-entry",
-    "preflight-authorized", "start-authorized", "started",
-    "parent-fds-closed", "started-receipt", "wait-completed",
-    "stdout-eof", "stderr-eof", "stdout-raw-closed", "stderr-raw-closed",
-    "completion-observed", "timer-disarmed", "sealed", "published",
-)
-
-
-def supervisor_operation(argv):
-    if argv[3:] == ["add", "--help"]:
-        return "add-probe"
-    if argv[3:] == ["enqueue", "--help"]:
-        return "enqueue-probe"
-    return argv[3]
-
-
-def validate_execution_event_sequence(names):
-    """Validate the exact runner ownership events and their causal order.
-
-    The two capture goroutines are independent. Their eof/close events may
-    therefore interleave, while each stream's eof must precede its close and
-    both closes must precede completion. Requiring the closed set and these
-    source-backed edges rejects missing, duplicate, extra, and reordered
-    events without pretending the concurrent pair has a total order.
-    """
-    require(isinstance(names, list), "runner event names are not a list")
-    require(all(isinstance(name, str) for name in names), "runner event name is not a string")
-    expected = list(EXPECTED_EXECUTION_EVENTS)
-    require(len(names) == len(expected), "runner emitted an unexpected event count")
-    require(set(names) == set(expected), "runner emitted an unexpected or incomplete ownership event sequence")
-    for name in expected:
-        require(names.count(name) == 1, "missing or duplicate provider ownership event: " + name)
-    positions = {name: names.index(name) for name in expected}
-
-    def before(left, right):
-        require(positions[left] < positions[right],
-                "runner event order changed: %s must precede %s" % (left, right))
-
-    for left, right in (
-        ("start-permit-consumed", "timer-armed"),
-        ("timer-armed", "start-entry"),
-        ("start-entry", "preflight-authorized"),
-        ("preflight-authorized", "start-authorized"),
-        ("start-authorized", "started"),
-        ("started", "parent-fds-closed"),
-        ("parent-fds-closed", "started-receipt"),
-        ("started", "wait-completed"),
-        ("stdout-eof", "stdout-raw-closed"),
-        ("stderr-eof", "stderr-raw-closed"),
-        ("wait-completed", "completion-observed"),
-        ("stdout-raw-closed", "completion-observed"),
-        ("stderr-raw-closed", "completion-observed"),
-        ("completion-observed", "timer-disarmed"),
-        ("timer-disarmed", "sealed"),
-        ("sealed", "published"),
-    ):
-        before(left, right)
-
-    require("deadline-observed" not in names, "native acceptance budget expired")
 
 
 class NativeSuite:
@@ -120,11 +58,12 @@ class NativeSuite:
         self.output = Path(output).resolve()
         self.output.mkdir(mode=0o700, parents=True)
         ownership = DirectoryOwner()
-        self.base = Path(tempfile.mkdtemp(prefix="dl-", dir="/tmp")).resolve(strict=True)
         try:
+            allocated = Path(tempfile.mkdtemp(prefix="dl-", dir=socket_parent()))
             base_token = ownership.adopt_created(
-                "native supervisor", self.base, self.base.parent)
-            self.base = base_token.directory
+                "native supervisor", allocated, allocated.parent)
+            self.base = base_token.directory.resolve(strict=True)
+            base_token.assert_live()
             self.state = self.base / "state"
             self.run_directory = self.base / "run"
             self.events = self.base / "events"
@@ -507,18 +446,10 @@ class NativeSuite:
         require(verbs, "missing positive supervisor command recorder")
         require(control_owner_ids == command_ids,
                 "control owners do not match the exact supervisor commands")
-        require(
-            verbs.count("add") == 1 and verbs.count("enqueue") == 1 and
-            verbs.count("add-probe") == 1 and verbs.count("enqueue-probe") == 1 and
-            "parallel" not in verbs and "kill" not in verbs and "remove" not in verbs,
-            "native mutation counts violated",
-        )
+        validate_mutations(verbs)
 
         names = [event["name"] for event in runner_events]
         validate_execution_event_sequence(names)
-        positions = {name: names.index(name) for name in names}
-        for name in ("wait-completed", "stdout-eof", "stderr-eof", "stdout-raw-closed", "stderr-raw-closed", "completion-observed", "timer-disarmed"):
-            require(positions[name] < positions["sealed"], "provider sealed before " + name)
         provider_entry, _ = self.provider_receipts()
         provider_entries = [self.base / "provider-records" / "invocations" / provider_entry["invocation_id"] / "provider.entry.json"]
         child_entries = []

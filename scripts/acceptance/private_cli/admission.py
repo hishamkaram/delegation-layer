@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 from scripts.acceptance.private_cli.commands import run_json
 from scripts.acceptance.private_cli.configuration import RESOURCE_PRESSURE_RETRY_SECONDS
-from scripts.acceptance.private_cli.stop_policy import is_documented_silence_stop
-from scripts.acceptance.private_cli.stop_policy import is_documented_user_interruption
+from scripts.acceptance.private_cli.stop.policy import is_documented_silence_stop
+from scripts.acceptance.private_cli.stop.policy import is_documented_user_interruption
 import time
 
 

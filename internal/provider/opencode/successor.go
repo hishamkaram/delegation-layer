@@ -3,8 +3,12 @@ package opencode
 import (
 	"fmt"
 
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	acpprotocol "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp"
+	oclaunch "github.com/hishamkaram/delegation-layer/internal/provider/opencode/launch"
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/nativemode"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 // PrepareSuccessorCandidate prepares a new exact-session continuation task
@@ -26,30 +30,23 @@ import (
 // profile revision is refused exactly like PrepareExistingCandidate. The
 // predecessor record is never modified, and no path falls back to a new
 // session or a run launch.
-func PrepareSuccessorCandidate(request task.TaskRecord, predecessor task.MetaRecord, environment []string) (commonprovider.ProfileCandidate, error) {
-	dialect, err := dialectForRecord(predecessor)
+func PrepareSuccessorCandidate(request taskspec.TaskRecord, predecessor taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
+	dialect, err := oclaunch.ForRecord(predecessor)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
-	if dialect == dialectACP && isKnownACPReference(request.Mode, predecessor.Predicate) {
-		return prepareCandidate(request, environment, dialectACP, nil, acpReferenceForMode(request.Mode), predecessor.RuntimePreflightSHA256 != "")
+	if dialect == oclaunch.ACP && acpprotocol.KnownReference(request.Mode, predecessor.Predicate) {
+		return prepareCandidate(request, environment, oclaunch.ACP, nil, acpprotocol.ReferenceForMode(request.Mode), predecessor.RuntimePreflightSHA256 != "")
 	}
-	if dialect.nativeRun() {
+	if dialect.NativeRun() {
 		if request.PriorSession == nil {
-			return commonprovider.ProfileCandidate{}, fmt.Errorf("%w: an OpenCode successor requires the exact recorded session", ErrUnsupportedProfile)
+			return providercandidate.ProfileCandidate{}, fmt.Errorf("%w: an OpenCode successor requires the exact recorded session", nativemode.ErrUnsupportedProfile)
 		}
-		return prepareCandidate(request, environment, dialectACP, nil, acpReferenceForMode(request.Mode), true)
+		return prepareCandidate(request, environment, oclaunch.ACP, nil, acpprotocol.ReferenceForMode(request.Mode), true)
 	}
-	reference, err := dialect.recordedPredicate(request.Mode, predecessor.Predicate)
+	reference, err := dialect.RecordedPredicate(request.Mode, predecessor.Predicate)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	return prepareCandidate(request, environment, dialect, nil, reference, false)
-}
-
-// isUpgradableOutputReference reports whether reference is one of the exact
-// native run revisions that the newest run interpreter corrects.
-func isUpgradableOutputReference(mode string, reference task.PredicateRef) bool {
-	return reference.Equal(historicalReferenceForMode(mode)) || reference.Equal(historicalCurrentReferenceForMode(mode)) ||
-		reference.Equal(historicalCurrentV4ReferenceForMode(mode))
 }

@@ -12,8 +12,17 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
+	ccrcontinuation "github.com/hishamkaram/delegation-layer/internal/provider/ccr/continuation"
+	ccrcontract "github.com/hishamkaram/delegation-layer/internal/provider/ccr/contract"
+	"github.com/hishamkaram/delegation-layer/internal/provider/ccr/internal/credentialfixture"
+	"github.com/hishamkaram/delegation-layer/internal/provider/ccr/internal/launchfixture"
+	"github.com/hishamkaram/delegation-layer/internal/provider/ccr/internal/requestfixture"
+	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskinterpretation "github.com/hishamkaram/delegation-layer/internal/task/interpretation"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
 )
 
 const ccrAttributionSession = "123e4567-e89b-12d3-a456-426614174000"
@@ -56,10 +65,10 @@ func ccrNestedMessageTrace(mode, nestedParent string) string {
 	}, "\n")
 }
 
-func evaluateCCRTrace(t *testing.T, interpreter predicate.Interpreter, stdout string) (task.Interpretation, string) {
+func evaluateCCRTrace(t *testing.T, interpreter predicate.Interpreter, stdout string) (taskinterpretation.Interpretation, string) {
 	t.Helper()
-	input, raw := credentialInput(t, interpreter.Reference(), 0, stdout, "")
-	input.ExpectedSession = task.SessionExpectation{Required: true, ID: ccrAttributionSession}
+	input, raw := credentialfixture.Input(t, interpreter.Reference(), 0, stdout, "")
+	input.ExpectedSession = tasksession.SessionExpectation{Required: true, ID: ccrAttributionSession}
 	var answer bytes.Buffer
 	result, err := interpreter.Evaluate(input, raw, &answer)
 	if err != nil {
@@ -73,17 +82,17 @@ func TestCurrentCCRReferencesPublishPrincipalAnswerAfterNativeFollowUp(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, reference := range []task.PredicateRef{Reference(config.ModeReadOnly), modeledReference(config.ModeReadOnly)} {
+	for _, reference := range []predicateref.PredicateRef{ccrcontract.Reference(config.ModeReadOnly), ccrcontract.ModeledReference(config.ModeReadOnly)} {
 		interpreter, resolveErr := registry.Resolve(reference)
 		if resolveErr != nil {
 			t.Fatal(resolveErr)
 		}
 		result, answer := evaluateCCRTrace(t, interpreter, ccrFollowUpTrace())
-		if result.Verdict != task.VerdictCommitted || answer != ccrFollowUpPayload || result.Session == nil || result.Session.Provider != Provider {
+		if result.Verdict != task.VerdictCommitted || answer != ccrFollowUpPayload || result.Session == nil || result.Session.Provider != ccrcontract.Provider {
 			t.Fatalf("%s interpretation=%+v answer=%q", reference.Version, result, answer)
 		}
 	}
-	for _, reference := range []task.PredicateRef{preAttributionReference(config.ModeReadOnly, true), preAttributionReference(config.ModeReadOnly, false)} {
+	for _, reference := range []predicateref.PredicateRef{ccrcontract.PreAttributionReference(config.ModeReadOnly, true), ccrcontract.PreAttributionReference(config.ModeReadOnly, false)} {
 		interpreter, resolveErr := registry.Resolve(reference)
 		if resolveErr != nil {
 			t.Fatal(resolveErr)
@@ -100,13 +109,13 @@ func TestPreAttributionCCRSealRecoversToAttributedTargetWithoutRewriting(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := preAttributionReference(config.ModeReadOnly, true)
+	source := ccrcontract.PreAttributionReference(config.ModeReadOnly, true)
 	recovery, err := registry.ResolveRecovery(source)
-	if err != nil || !recovery.Target().Equal(Reference(config.ModeReadOnly)) {
+	if err != nil || !recovery.Target().Equal(ccrcontract.Reference(config.ModeReadOnly)) {
 		t.Fatalf("recovery=%v err=%v", recovery, err)
 	}
-	input, raw := credentialInput(t, source, 0, ccrFollowUpTrace(), "")
-	input.ExpectedSession = task.SessionExpectation{Required: true, ID: ccrAttributionSession}
+	input, raw := credentialfixture.Input(t, source, 0, ccrFollowUpTrace(), "")
+	input.ExpectedSession = tasksession.SessionExpectation{Required: true, ID: ccrAttributionSession}
 	var answer bytes.Buffer
 	result, err := recovery.Recover(input, raw, &answer)
 	if err != nil || result.Verdict != task.VerdictCommitted || answer.String() != ccrFollowUpPayload || !input.Seal.Predicate.Equal(source) {
@@ -124,29 +133,29 @@ func TestExistingPreAttributionCCRProfilesRetainTheirLaunchContract(t *testing.T
 	}
 	t.Setenv("HOME", directory)
 	t.Setenv("PATH", directory)
-	request := testRequest()
+	request := requestfixture.Request()
 	request.CanonicalCwd = directory
 	for _, test := range []struct {
-		reference   task.PredicateRef
+		reference   predicateref.PredicateRef
 		resumeRoute bool
 	}{
-		{preAttributionReference(request.Mode, true), true},
-		{preAttributionReference(request.Mode, false), false},
+		{ccrcontract.PreAttributionReference(request.Mode, true), true},
+		{ccrcontract.PreAttributionReference(request.Mode, false), false},
 	} {
-		existing, prepareErr := PrepareExistingCandidate(request, task.MetaRecord{Predicate: test.reference, Environment: []string{"HOME=" + directory, "PATH=" + directory}, EnvironmentRecorded: true}, os.Environ())
+		existing, prepareErr := PrepareExistingCandidate(request, taskmeta.MetaRecord{Predicate: test.reference, Environment: []string{"HOME=" + directory, "PATH=" + directory}, EnvironmentRecorded: true}, os.Environ())
 		if prepareErr != nil {
 			t.Fatal(prepareErr)
 		}
-		rebuilt, finalErr := existing.Finalize(routeFacts(t, existing, test.resumeRoute), time.Now())
+		rebuilt, finalErr := existing.Finalize(launchfixture.RouteFacts(t, existing, test.resumeRoute), time.Now())
 		if finalErr != nil || !rebuilt.Plan.Predicate.Equal(test.reference) {
 			t.Fatalf("%s reconstruction changed predicate=%+v err=%v", test.reference.Version, rebuilt.Plan.Predicate, finalErr)
 		}
-		requireOppositeRouteCapability(t, test.reference.Version, existing, rebuilt, test.resumeRoute)
+		launchfixture.RequireOppositeRouteCapability(t, test.reference.Version, existing, rebuilt, test.resumeRoute)
 	}
-	predecessor := testRequest()
+	predecessor := requestfixture.Request()
 	successor := predecessor
 	successor.RequestedConfig.Model = "other-model"
-	if err := validateContinuation(predecessor, task.MetaRecord{Predicate: preAttributionReference(predecessor.Mode, true)}, successor); !errors.Is(err, commonprovider.ErrUnsupportedOption) {
+	if err := ccrcontinuation.Validate(predecessor, taskmeta.MetaRecord{Predicate: ccrcontract.PreAttributionReference(predecessor.Mode, true)}, successor); !errors.Is(err, providerpermission.ErrUnsupportedOption) {
 		t.Fatalf("route-preserving v4 continuation accepted a model change: %v", err)
 	}
 }
@@ -157,10 +166,10 @@ func TestCurrentCCRReferencesRouteNestedAgentMessagesByScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mode := range []string{config.ModeReadOnly, config.ModeWorkspaceWrite} {
-		for _, reference := range []task.PredicateRef{Reference(mode), modeledReference(mode)} {
+		for _, reference := range []predicateref.PredicateRef{ccrcontract.Reference(mode), ccrcontract.ModeledReference(mode)} {
 			requireNestedScopeRouting(t, registry, mode, reference, true)
 		}
-		for _, reference := range []task.PredicateRef{preAttributionReference(mode, true), preAttributionReference(mode, false)} {
+		for _, reference := range []predicateref.PredicateRef{ccrcontract.PreAttributionReference(mode, true), ccrcontract.PreAttributionReference(mode, false)} {
 			requireNestedScopeRouting(t, registry, mode, reference, false)
 		}
 	}
@@ -169,7 +178,7 @@ func TestCurrentCCRReferencesRouteNestedAgentMessagesByScope(t *testing.T) {
 // requireNestedScopeRouting evaluates a reference against nested agent
 // messages. Scoped current references publish the principal and reject any
 // invalid scope; frozen single-result references keep rejecting the stream.
-func requireNestedScopeRouting(t *testing.T, registry predicate.Registry, mode string, reference task.PredicateRef, scoped bool) {
+func requireNestedScopeRouting(t *testing.T, registry predicate.Registry, mode string, reference predicateref.PredicateRef, scoped bool) {
 	t.Helper()
 	interpreter, err := registry.Resolve(reference)
 	if err != nil {
@@ -222,10 +231,10 @@ func TestCurrentCCRReferencesAcceptLeadingAcknowledgements(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mode := range []string{config.ModeReadOnly, config.ModeWorkspaceWrite} {
-		for _, reference := range []task.PredicateRef{Reference(mode), modeledReference(mode)} {
+		for _, reference := range []predicateref.PredicateRef{ccrcontract.Reference(mode), ccrcontract.ModeledReference(mode)} {
 			requireLeadingAcknowledgementRouting(t, registry, mode, reference)
 		}
-		for _, reference := range []task.PredicateRef{preAttributionReference(mode, true), preAttributionReference(mode, false)} {
+		for _, reference := range []predicateref.PredicateRef{ccrcontract.PreAttributionReference(mode, true), ccrcontract.PreAttributionReference(mode, false)} {
 			interpreter, resolveErr := registry.Resolve(reference)
 			if resolveErr != nil {
 				t.Fatal(resolveErr)
@@ -240,7 +249,7 @@ func TestCurrentCCRReferencesAcceptLeadingAcknowledgements(t *testing.T) {
 // requireLeadingAcknowledgementRouting evaluates a current reference: a plain
 // acknowledgement publishes the caller's answer, a failed one keeps its
 // canonical refusal, and a nonempty one is malformed.
-func requireLeadingAcknowledgementRouting(t *testing.T, registry predicate.Registry, mode string, reference task.PredicateRef) {
+func requireLeadingAcknowledgementRouting(t *testing.T, registry predicate.Registry, mode string, reference predicateref.PredicateRef) {
 	t.Helper()
 	interpreter, err := registry.Resolve(reference)
 	if err != nil {

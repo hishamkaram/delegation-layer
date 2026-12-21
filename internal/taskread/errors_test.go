@@ -6,8 +6,11 @@ import (
 	"os"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/commandstatus"
+	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskread"
 )
@@ -34,16 +37,16 @@ func TestTaskReadQueueDeadlineRequiresPureObservationCauses(t *testing.T) {
 		code taskread.Code
 		next string
 	}{
-		{"pending", pueue.ErrInFlight, taskread.ObservationTimeout, "retry_later"},
+		{"pending", queueprotocol.ErrInFlight, taskread.ObservationTimeout, "retry_later"},
 		{"deadline", context.DeadlineExceeded, taskread.ObservationTimeout, "retry_later"},
-		{"expired unknown pending", errors.Join(pueue.ErrUnknown, pueue.ErrInFlight, context.DeadlineExceeded), taskread.ObservationTimeout, "retry_later"},
-		{"unknown", pueue.ErrUnknown, taskread.ObservationFailed, "stop_and_report"},
-		{"unknown pending without deadline", errors.Join(pueue.ErrUnknown, pueue.ErrInFlight), taskread.ObservationFailed, "stop_and_report"},
-		{"joined permission", errors.Join(pueue.ErrUnknown, context.DeadlineExceeded, os.ErrPermission), taskread.ObservationFailed, "stop_and_report"},
-		{"joined operational", errors.Join(pueue.ErrUnknown, context.DeadlineExceeded, pueue.ErrStatusOperational), taskread.ObservationFailed, "stop_and_report"},
-		{"typed cleanup", readCleanupError{cause: errors.Join(pueue.ErrUnknown, context.DeadlineExceeded)}, taskread.ObservationFailed, "stop_and_report"},
+		{"expired unknown pending", errors.Join(queueprotocol.ErrUnknown, queueprotocol.ErrInFlight, context.DeadlineExceeded), taskread.ObservationTimeout, "retry_later"},
+		{"unknown", queueprotocol.ErrUnknown, taskread.ObservationFailed, "stop_and_report"},
+		{"unknown pending without deadline", errors.Join(queueprotocol.ErrUnknown, queueprotocol.ErrInFlight), taskread.ObservationFailed, "stop_and_report"},
+		{"joined permission", errors.Join(queueprotocol.ErrUnknown, context.DeadlineExceeded, os.ErrPermission), taskread.ObservationFailed, "stop_and_report"},
+		{"joined operational", errors.Join(queueprotocol.ErrUnknown, context.DeadlineExceeded, commandstatus.ErrStatusOperational), taskread.ObservationFailed, "stop_and_report"},
+		{"typed cleanup", readCleanupError{cause: errors.Join(queueprotocol.ErrUnknown, context.DeadlineExceeded)}, taskread.ObservationFailed, "stop_and_report"},
 		{"typed timeout with cleanup", errors.Join(taskread.Failure(taskread.ObservationTimeout, "queue", context.DeadlineExceeded), readCleanupError{cause: context.DeadlineExceeded}), taskread.ObservationFailed, "stop_and_report"},
-		{"typed mixed", errors.Join(taskread.Failure(taskread.ObservationTimeout, "queue", context.DeadlineExceeded), pueue.ErrUnknown, os.ErrPermission), taskread.ObservationFailed, "stop_and_report"},
+		{"typed mixed", errors.Join(taskread.Failure(taskread.ObservationTimeout, "queue", context.DeadlineExceeded), queueprotocol.ErrUnknown, os.ErrPermission), taskread.ObservationFailed, "stop_and_report"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			failure := taskread.Classify("observe", test.err)
@@ -60,5 +63,31 @@ func TestTaskReadJoinedTypedBusyAndConcreteFaultKeepsWholeCause(t *testing.T) {
 	failure := taskread.Classify("observe", joined)
 	if failure.Code != taskread.EvidenceInvalid || failure.NextAction != "stop_and_report" || !errors.Is(failure, task.ErrEvidenceFault) || !errors.Is(failure, task.ErrLockBusy) {
 		t.Fatalf("joined concrete fault was hidden by a typed pending error: %+v", failure)
+	}
+}
+
+// A failed durability proof decides no evidence, identity or absence class:
+// the record it read was never proven, so the read reports an observation
+// failure. The same causes alone keep their classes.
+func TestTaskReadFailedProofDecidesNoEvidenceClass(t *testing.T) {
+	proofFailure := errors.Join(prooferr.ErrUncertainDurability, errors.New("injected barrier failure"))
+	for _, test := range []struct {
+		stage  string
+		cause  error
+		proven taskread.Code
+	}{
+		{"evidence", task.ErrEvidenceFault, taskread.EvidenceInvalid},
+		{"guard", taskfault.ErrIdentityMismatch, taskread.RootMismatch},
+		{"observe", taskfault.ErrIdentityMismatch, taskread.EvidenceInvalid},
+		{"task", os.ErrNotExist, taskread.TaskNotFound},
+		{"evidence", errors.New("unrecognized read failure"), taskread.EvidenceInvalid},
+	} {
+		if failure := taskread.Classify(test.stage, test.cause); failure.Code != test.proven {
+			t.Fatalf("proven %v at %s = %s, want %s", test.cause, test.stage, failure.Code, test.proven)
+		}
+		unproven := errors.Join(test.cause, proofFailure)
+		if failure := taskread.Classify(test.stage, unproven); failure.Code != taskread.ObservationFailed || !errors.Is(failure, prooferr.ErrUncertainDurability) {
+			t.Fatalf("unproven %v at %s = %+v, want %s", test.cause, test.stage, failure, taskread.ObservationFailed)
+		}
 	}
 }

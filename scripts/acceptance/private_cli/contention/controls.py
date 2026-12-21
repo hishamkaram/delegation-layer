@@ -47,14 +47,14 @@ from scripts.acceptance.private_cli.contention.policy import require_control_res
 from scripts.acceptance.private_cli.contention.policy import require_migration_response
 from scripts.acceptance.private_cli.contention.policy import require_same_lock
 from scripts.acceptance.private_cli.contention.policy import require_boundary_order
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
-from scripts.acceptance.private_cli.fixture_records import FixtureInstallation
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.records import FixtureInstallation
 from scripts.acceptance.private_cli.receipt import AcceptanceReceipt
 from scripts.acceptance.private_cli.supervisor import shutdown_terminal_private_supervisor
 from scripts.acceptance.private_cli.fingerprints import file_fingerprint
 from scripts.acceptance.private_cli.fingerprints import installed_executable_observation
-from scripts.acceptance.private_cli.leases import LiveFIFOLeaseCohort
-from scripts.acceptance.private_cli.leases import LockedReleaseGate
+from scripts.acceptance.private_cli.leases.fifo import LiveFIFOLeaseCohort
+from scripts.acceptance.private_cli.leases.gate import LockedReleaseGate
 from scripts.acceptance.private_cli.pair_evidence import assert_state_supervisor_pair
 from scripts.acceptance.private_cli.supervisor import await_managed_lifetime_closure
 
@@ -120,14 +120,16 @@ class ControlGate:
 
 
 def control_gate(parent: OwnedDirectory, label: str) -> ControlGate:
-    parent.assert_live()
     owner = DirectoryOwner()
     try:
-        token = owner.create("modern control port " + label, parent.directory / label, parent.directory)
+        token = owner.create_child("modern control port " + label, parent.directory / label, parent)
         directory = token.directory
         owner.transfer_child_to(parent)
-    except BaseException:
-        owner.rollback()
+    except BaseException as error:
+        try:
+            owner.rollback()
+        except BaseException as cleanup:
+            error.add_note(f"control directory rollback failed: {cleanup}")
         raise
     return ControlGate(directory, uuid.uuid4().hex)
 

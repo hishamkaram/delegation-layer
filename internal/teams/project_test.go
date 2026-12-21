@@ -8,8 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/workspace"
+	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
+	gitrepocontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/gitrepo"
+	workspacegit "github.com/hishamkaram/delegation-layer/internal/workspace/git"
 )
 
 type nativeGitRunner struct{}
@@ -23,19 +24,19 @@ func (nativeGitRunner) Run(ctx context.Context, command *exec.Cmd) error {
 	return command.Run()
 }
 
-func fixtureGit(t *testing.T) workspace.Git {
+func fixtureGit(t *testing.T) workspacegit.Git {
 	t.Helper()
 	executable, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal("native Git required:", err)
 	}
-	return workspace.Git{
+	return workspacegit.Git{
 		Runner: nativeGitRunner{}, Executable: executable,
 		Environment: []string{"PATH=" + filepath.Dir(executable), "HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"},
 	}
 }
 
-func gitFixtureCommand(t *testing.T, git workspace.Git, cwd string, args ...string) {
+func gitFixtureCommand(t *testing.T, git workspacegit.Git, cwd string, args ...string) {
 	t.Helper()
 	command := exec.Command(git.Executable, append([]string{"-C", cwd}, args...)...)
 	command.Env = git.Environment
@@ -99,7 +100,7 @@ func TestResolveProjectNonGitCanonicalContainment(t *testing.T) {
 	root := canonicalTempDirectory(t)
 	project := mkdir(t, filepath.Join(root, "project"))
 	cwd := mkdir(t, filepath.Join(project, "nested"))
-	want := task.TeamProject{Kind: "directory", Path: project}
+	want := taskteam.TeamProject{Kind: "directory", Path: project}
 	if got, err := ResolveProject(t.Context(), cwd, project, git); err != nil || got != want {
 		t.Fatalf("non-Git root: %+v %v", got, err)
 	}
@@ -133,7 +134,7 @@ func TestResolveProjectNeverTreatsGitFailureAsAbsence(t *testing.T) {
 	git := fixtureGit(t)
 	directory := t.TempDir()
 	git.Executable = filepath.Join(directory, "missing-git")
-	if _, err := ResolveProject(t.Context(), directory, directory, git); !errors.Is(err, ErrProjectContext) || errors.Is(err, workspace.ErrNotGitRepository) {
+	if _, err := ResolveProject(t.Context(), directory, directory, git); !errors.Is(err, ErrProjectContext) || errors.Is(err, gitrepocontract.ErrNotGitRepository) {
 		t.Fatalf("unavailable Git treated as non-Git: %v", err)
 	}
 	for _, cwd := range []string{"", "relative", filepath.Join(directory, "missing")} {
@@ -153,7 +154,7 @@ func TestMovedRepositoryDoesNotReassignStoredTeams(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalog := testCatalog(t)
-	ref := task.TeamReference{Scope: "project", Project: &original, TeamID: "review"}
+	ref := taskteam.TeamReference{Scope: "project", Project: &original, TeamID: "review"}
 	registerTeam(t, catalog, ref)
 	movedPath := filepath.Join(root, "moved")
 	if moveErr := os.Rename(repository, movedPath); moveErr != nil {

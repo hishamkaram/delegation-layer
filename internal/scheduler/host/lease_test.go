@@ -2,31 +2,18 @@ package host
 
 import (
 	"errors"
-	"path/filepath"
 	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/statefixture"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
 	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+
 	"golang.org/x/sys/unix"
 )
 
-func stateStore(t *testing.T) *taskdir.Store {
-	t.Helper()
-	store, err := taskdir.InitStore(filepath.Join(t.TempDir(), "state"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if closeErr := store.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	})
-	return store
-}
-
 func TestHostLeaseExcludesServeAndRunWithoutOwningE(t *testing.T) {
-	store := stateStore(t)
+	store := statefixture.StateStore(t)
 	lease, err := AcquireHostLease(t.Context(), store)
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +56,7 @@ func TestHostLeaseExcludesServeAndRunWithoutOwningE(t *testing.T) {
 
 func TestHostLeaseKeepsRootsIndependent(t *testing.T) {
 	for range 2 {
-		lease, err := AcquireHostLease(t.Context(), stateStore(t))
+		lease, err := AcquireHostLease(t.Context(), statefixture.StateStore(t))
 		if err != nil {
 			t.Fatal(err)
 		}

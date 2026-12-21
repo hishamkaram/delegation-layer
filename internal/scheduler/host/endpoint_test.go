@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 )
 
 func TestHostEndpointClosePreservesReplacedSocket(t *testing.T) {
@@ -13,7 +15,7 @@ func TestHostEndpointClosePreservesReplacedSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if closeErr := endpoint.close(); closeErr != nil && !errors.Is(closeErr, ErrIdentity) {
+		if closeErr := endpoint.close(); closeErr != nil && !errors.Is(closeErr, protocol.ErrIdentity) {
 			t.Error(closeErr)
 		}
 	})
@@ -29,7 +31,7 @@ func TestHostEndpointClosePreservesReplacedSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	ownReplacementCleanup(t, endpoint)
-	if err = endpoint.close(); !errors.Is(err, ErrIdentity) {
+	if err = endpoint.close(); !errors.Is(err, protocol.ErrIdentity) {
 		t.Fatalf("replaced endpoint was accepted: %v", err)
 	}
 	data, err := os.ReadFile(endpoint.path)
@@ -59,7 +61,7 @@ func ownReplacementCleanup(t *testing.T, endpoint *endpoint) {
 		if statErr == nil && os.SameFile(current, replacement) {
 			statErr = directory.Remove("s")
 		} else if statErr == nil {
-			statErr = ErrIdentity
+			statErr = protocol.ErrIdentity
 		}
 		if statErr != nil {
 			t.Error(statErr)
@@ -68,7 +70,7 @@ func ownReplacementCleanup(t *testing.T, endpoint *endpoint) {
 		if dirErr == nil && os.SameFile(dirInfo, endpoint.dirInfo) {
 			dirErr = parent.Remove(endpoint.name)
 		} else if dirErr == nil {
-			dirErr = ErrIdentity
+			dirErr = protocol.ErrIdentity
 		}
 		if closeErr := errors.Join(directory.Close(), dirErr, parent.Close()); closeErr != nil {
 			t.Error(closeErr)

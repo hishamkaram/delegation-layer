@@ -5,7 +5,8 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
 )
 
 const infrastructureDirectory = "infrastructure"
@@ -16,6 +17,12 @@ const infrastructureDirectory = "infrastructure"
 // never native Start, readiness or external waits.
 func (s *Store) OpenInfrastructureContext(ctx context.Context, create bool) (*ControlDir, error) {
 	return s.openControlDirContext(ctx, filepath.Join(s.Root, infrastructureDirectory), create)
+}
+
+// TryOpenInfrastructureContext opens only the existing startup journal
+// without waiting for a conflicting maintenance owner or creating a lock.
+func (s *Store) TryOpenInfrastructureContext(ctx context.Context) (*ControlDir, error) {
+	return s.tryOpenControlDirContext(ctx, filepath.Join(s.Root, infrastructureDirectory))
 }
 
 // InfrastructureRecordNamesContext is a passive, rooted enumeration. It opens no
@@ -43,8 +50,8 @@ func (r *ReadOnlyStore) ReadInfrastructureRecordContext(ctx context.Context, nam
 	if err := r.checkReadContext(ctx); err != nil {
 		return nil, err
 	}
-	if err := validateControlName(name); err != nil {
+	if err := recordcodec.ValidateName(name); err != nil {
 		return nil, err
 	}
-	return r.store.readBytesContext(ctx, filepath.Join(r.store.Root, infrastructureDirectory, name), task.MaxControlRecordSize)
+	return r.store.readBytesContext(ctx, filepath.Join(r.store.Root, infrastructureDirectory, name), controlrecord.MaxControlRecordSize)
 }

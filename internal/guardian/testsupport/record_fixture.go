@@ -11,22 +11,37 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/guardian"
+	guardianlaunchgate "github.com/hishamkaram/delegation-layer/internal/guardian/launchgate"
+	guardianlaunchproject "github.com/hishamkaram/delegation-layer/internal/guardian/launchproject"
+	guardiansetup "github.com/hishamkaram/delegation-layer/internal/guardian/setup"
+	guardianworkerclient "github.com/hishamkaram/delegation-layer/internal/guardian/workerclient"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
+	lifetimebackend "github.com/hishamkaram/delegation-layer/internal/lifetime/backend"
+	launchidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/launch"
+	lifetimeplan "github.com/hishamkaram/delegation-layer/internal/lifetime/plan"
+	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 )
 
 func (f *RecordFixture) CloseTask(t *testing.T) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	if err := f.client.CloseTask(ctx); err != nil {
+	if err := f.CloseTaskResult(t); err != nil {
 		t.Fatalf("close: %v", err)
 	}
 }
 
+// CloseTaskResult returns the guardian's close reply for callers that expect
+// the termination transition to refuse acknowledgement.
+func (f *RecordFixture) CloseTaskResult(t *testing.T) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	return f.client.CloseTask(ctx)
+}
+
 func (f *RecordFixture) Hello(t *testing.T) {
 	t.Helper()
-	client, err := guardian.NewWorkerClient(f.connection, productionRecordGuardianScope{}, f.taskID, f.deadline,
-		func(*exec.Cmd, *guardian.ProjectDirectory) (guardian.LaunchGate, error) {
+	client, err := guardianworkerclient.NewWorkerClient(f.connection, productionRecordGuardianScope{}, f.taskID, f.deadline,
+		func(*exec.Cmd, *guardianlaunchproject.ProjectDirectory) (guardianlaunchgate.LaunchGate, error) {
 			return productionRecordGuardianGate{}, nil
 		})
 	if err != nil {
@@ -72,8 +87,22 @@ func (w *productionRecordGuardianWorker) setWaitError(err error) {
 	w.mu.Unlock()
 }
 
+const recordWorkerPID = 303
+
 func (w *productionRecordGuardianWorker) start(cmd *exec.Cmd) error {
-	cmd.Process = &os.Process{Pid: 303}
+	cmd.Process = &os.Process{Pid: recordWorkerPID}
+	return nil
+}
+
+// abort and killUnwaited end the fake worker. The fixture's PID is fabricated,
+// so the production signal paths must never see it.
+func (w *productionRecordGuardianWorker) abort(context.Context, processidentity.ProcessRef) error {
+	w.release()
+	return nil
+}
+
+func (w *productionRecordGuardianWorker) killUnwaited(*exec.Cmd) error {
+	w.release()
 	return nil
 }
 
@@ -84,15 +113,28 @@ func (w *productionRecordGuardianWorker) wait(*exec.Cmd) error {
 	return w.waitErr
 }
 
+// The worker only exists in this fixture. Its exit is never a host PID lookup.
+func (w *productionRecordGuardianWorker) awaitExit(ctx context.Context, pid int) error {
+	if pid != recordWorkerPID {
+		return guardiansetup.ErrInvalid
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-w.done:
+		return nil
+	}
+}
+
 const TaskID = "0123456789abcdef0123456789abcdef"
 
 func NewRecordFixture(
 	t *testing.T,
 	rootID, taskID, ownerKind string,
 	deadline time.Time,
-	records guardian.Records,
-	acquireOwner func(context.Context) (guardian.Owner, error),
-	configure func(*guardian.Options),
+	records guardiansetup.Records,
+	acquireOwner func(context.Context) (guardiansetup.Owner, error),
+	configure func(*guardiansetup.Options),
 ) *RecordFixture {
 	t.Helper()
 	parent, child := net.Pipe()
@@ -137,7 +179,7 @@ func NewRecordFixture(
 }
 
 type RecordFixture struct {
-	client     *guardian.WorkerClient
+	client     *guardianworkerclient.WorkerClient
 	connection net.Conn
 	worker     *productionRecordGuardianWorker
 	taskID     string
@@ -153,26 +195,32 @@ func (productionRecordGuardianGate) Release() error { return nil }
 
 func (productionRecordGuardianGate) Started(error) error { return nil }
 
-func productionRecordGuardianOptions(t *testing.T, connection net.Conn, worker *productionRecordGuardianWorker) guardian.Options {
+func productionRecordGuardianOptions(t *testing.T, connection net.Conn, worker *productionRecordGuardianWorker) guardiansetup.Options {
 	t.Helper()
-	ref, err := lifetime.NewRef(lifetime.KindProcessGroup, lifetime.AssuranceCooperative, "test-scope")
+	ref, err := lifetime.NewRef(lifetimebackend.KindProcessGroup, lifetimebackend.AssuranceCooperative, "test-scope")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return guardian.Options{
+	return guardiansetup.Options{
 		Connection: connection,
 		Worker:     exec.Command("unused-lifetime-worker"),
-		PlanFactory: func(string, string, string) (lifetime.Plan, error) {
-			return lifetime.NewPlan(lifetime.KindProcessGroup, lifetime.AssuranceCooperative, "pg:00000000000000000000000000000000")
+		PlanFactory: func(string, string, string) (lifetimeplan.Plan, error) {
+			return lifetimeplan.NewPlan(lifetimebackend.KindProcessGroup, lifetimebackend.AssuranceCooperative, "pg:00000000000000000000000000000000")
 		},
-		ScopeFactory: func(lifetime.Plan) (guardian.Scope, error) {
+		ScopeFactory: func(lifetimeplan.Plan) (guardiansetup.Scope, error) {
 			return productionRecordGuardianScope{ref: ref}, nil
 		},
-		BootID:      func() (string, error) { return "test-boot", nil },
-		StartWorker: worker.start,
-		WaitWorker:  worker.wait,
-		ObserveWorker: func(*exec.Cmd) (lifetime.ProcessRef, error) {
-			return lifetime.NewProcessRef(303, "worker-start-token")
+		BootID:               func() (string, error) { return "test-boot", nil },
+		StartWorker:          worker.start,
+		WaitWorker:           worker.wait,
+		AbortWorker:          worker.abort,
+		KillUnwaitedWorker:   worker.killUnwaited,
+		AwaitWorkerPIDVacant: worker.awaitExit,
+		AwaitWorkerAbsent: func(ctx context.Context, ref processidentity.ProcessRef) error {
+			return worker.awaitExit(ctx, ref.PID())
+		},
+		ObserveWorker: func(*exec.Cmd) (processidentity.ProcessRef, error) {
+			return processidentity.NewProcessRef(recordWorkerPID, "worker-start-token")
 		},
 		ReconcileOwned:      func(context.Context) error { return nil },
 		WaitRecordRetry:     func(context.Context) error { return nil },
@@ -189,12 +237,12 @@ func (productionRecordGuardianScope) Configure(*exec.Cmd) error { return nil }
 
 func (productionRecordGuardianScope) DestroyEmpty() error { return nil }
 
-func (productionRecordGuardianScope) EmptyContext(context.Context, []lifetime.LaunchRef) (bool, error) {
+func (productionRecordGuardianScope) EmptyContext(context.Context, []launchidentity.LaunchRef) (bool, error) {
 	return true, nil
 }
 
-func (productionRecordGuardianScope) ObserveStarted(pid int) (lifetime.LaunchRef, error) {
-	return lifetime.NewLaunchRef(pid, "test-start", pid)
+func (productionRecordGuardianScope) ObserveStarted(pid int) (launchidentity.LaunchRef, error) {
+	return launchidentity.NewLaunchRef(pid, "test-start", pid)
 }
 
 func (productionRecordGuardianScope) PendingStartEmptyContext(context.Context) (bool, error) {
@@ -205,11 +253,11 @@ func (s productionRecordGuardianScope) Reference() lifetime.Ref { return s.ref }
 
 func (productionRecordGuardianScope) Release() error { return nil }
 
-func (productionRecordGuardianScope) Terminate(context.Context, []lifetime.LaunchRef) error {
+func (productionRecordGuardianScope) Terminate(context.Context, []launchidentity.LaunchRef) error {
 	return nil
 }
 
-func (productionRecordGuardianScope) TrackOwnerProcess(lifetime.ProcessRef) error { return nil }
+func (productionRecordGuardianScope) TrackOwnerProcess(processidentity.ProcessRef) error { return nil }
 
 type productionRecordGuardianWorker struct {
 	done    chan struct{}

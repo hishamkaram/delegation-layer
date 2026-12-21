@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.acceptance.hermetic import scenarios_publication as scenarios
+from scripts.acceptance.hermetic.scenarios import publication as scenarios
 
 
 class PublicationOracleTests(unittest.TestCase):

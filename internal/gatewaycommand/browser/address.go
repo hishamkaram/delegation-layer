@@ -6,13 +6,13 @@ import (
 	"strings"
 
 	"github.com/godbus/dbus/v5"
-	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
+	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/envsnapshot"
 )
 
 // socketAddress accepts only one selected local bus, never bus autolaunch,
 // transport fallback or environment mutation.
 func socketAddress(environment []string) (string, error) {
-	raw := verifiedexec.EnvironmentValue(environment, "DBUS_SESSION_BUS_ADDRESS")
+	raw := envsnapshot.Value(environment, "DBUS_SESSION_BUS_ADDRESS")
 	if len(raw) > 4096 || !strings.HasPrefix(raw, "unix:") || strings.Contains(raw, ";") {
 		return "", errActivation
 	}

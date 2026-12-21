@@ -24,6 +24,16 @@ func Paths(root, kind string, allowEmpty bool) ([]string, error) {
 	if allowEmpty && kind != "go" {
 		return nil, errors.New("--allow-empty is only supported for Go formatting")
 	}
+	return selected(root, kind, extension, allowEmpty)
+}
+
+// Maintained returns every present file in the working inventory, regardless
+// of extension, build constraints or whether a new file has been staged.
+func Maintained(root string) ([]string, error) {
+	return selected(root, "project", "", false)
+}
+
+func selected(root, kind, extension string, allowEmpty bool) ([]string, error) {
 	canonical, err := canonicalRoot(root)
 	if err != nil {
 		return nil, err
@@ -34,7 +44,7 @@ func Paths(root, kind string, allowEmpty bool) ([]string, error) {
 	}
 	var paths []string
 	for _, name := range names {
-		if filepath.Ext(name) != extension {
+		if extension != "" && filepath.Ext(name) != extension {
 			continue
 		}
 		path := filepath.Join(canonical, filepath.FromSlash(name))

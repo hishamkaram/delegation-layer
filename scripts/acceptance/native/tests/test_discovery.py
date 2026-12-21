@@ -22,10 +22,25 @@ from scripts.acceptance.tasks import operations as tasks_operations
 
 from scripts.acceptance.native import cli as entry
 from scripts.acceptance.testing.resources import track_directory_pins
-from scripts.acceptance.testing.tests.test_foundation_owners import failing_lstat
+from scripts.acceptance.testing.statfault import failing_lstat
 from scripts.acceptance.native.tests.support import acceptance_task_ops
 from scripts.acceptance.native.tests.support import queue_oracle
 from scripts.acceptance.native import workflow as gate
+from scripts.acceptance.evidence.validation import AcceptanceFailure
+from scripts.acceptance.native.errors import BlockedFailure
+from scripts.acceptance.inspections.binding import INSPECTION_GROUP_PREFIX
+from scripts.acceptance.native.constants import MODEL_DISCOVERY_TIMEOUT_SECONDS
+from scripts.acceptance.native.task_ops import ModelDiscoveryCleanupOps
+from scripts.acceptance.processes.operations import Processes
+from scripts.acceptance.processes.environment import inherited_environment
+from scripts.acceptance.native.discovery import native_environment
+from scripts.acceptance.evidence.files import read_json
+from scripts.acceptance.native.fixtures import shell_append_continuation_command
+from scripts.acceptance.native.fixtures import shell_digest_command
+from scripts.acceptance.native.workspace import task_digest_snapshot
+from scripts.acceptance.native.fixtures import verify_write_artifacts
+from scripts.acceptance.native.workspace import workspace_snapshot
+from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.native import lifecycle as lifecycle_impl
 
 
@@ -46,7 +61,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--provider") + 1], operation.provider)
         self.assertEqual(argv[argv.index("--cwd") + 1], operation.workspace)
         self.assertNotIn("pueued", [str(value) for value in argv])
-        self.assertEqual(gate.MODEL_DISCOVERY_TIMEOUT_SECONDS, 330)
+        self.assertEqual(MODEL_DISCOVERY_TIMEOUT_SECONDS, 330)
 
     def test_model_discovery_success_propagates_zero_exit(self):
         with tempfile.TemporaryDirectory(prefix="native-model-run-") as directory:
@@ -67,11 +82,11 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             operation.native_mode_receipt = Mock(return_value=None)
             self.assertEqual(operation.run(), 0)
             self.assertFalse((Path(directory) / "success.json").exists())
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "candidate was not committed"):
+            with self.assertRaisesRegex(AcceptanceFailure, "candidate was not committed"):
                 operation.publish_success()
             self.assertTrue(lifecycle_impl.commit_success_candidate(operation))
             operation.publish_success()
-            self.assertEqual(gate.read_json(Path(directory) / "success.json")["discovery_exit_code"], 0)
+            self.assertEqual(read_json(Path(directory) / "success.json")["discovery_exit_code"], 0)
 
     def test_pi_empty_native_catalog_blocks_before_task_dispatch(self):
         with tempfile.TemporaryDirectory(prefix="native-pi-prerequisite-") as directory:
@@ -89,7 +104,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             operation.model_discovery = {
                 "status": "unavailable", "reason_code": "models_unavailable", "models": [],
             }
-            with self.assertRaisesRegex(gate.BlockedFailure, "no locally available model"):
+            with self.assertRaisesRegex(BlockedFailure, "no locally available model"):
                 operation.run()
             operation.setup.assert_called_once()
             operation.discover_models.assert_called_once()
@@ -122,9 +137,9 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         operation.args = Namespace(model=None)
         operation.discover_models = Mock()
         operation.model_discovery = {"status": "failed", "reason_code": "invalid_native_output"}
-        with self.assertRaisesRegex(gate.AcceptanceFailure, "default-model discovery failed") as raised:
+        with self.assertRaisesRegex(AcceptanceFailure, "default-model discovery failed") as raised:
             operation.require_default_model_prerequisite()
-        self.assertNotIsInstance(raised.exception, gate.BlockedFailure)
+        self.assertNotIsInstance(raised.exception, BlockedFailure)
 
     def test_pi_model_prerequisite_consumes_structured_authentication_block(self):
         operation = object.__new__(gate.NativeAcceptance)
@@ -132,7 +147,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         operation.args = Namespace(model=None)
         operation.discover_models = Mock()
         operation.model_discovery = {"status": "blocked", "reason_code": "authentication_unavailable"}
-        with self.assertRaisesRegex(gate.BlockedFailure, "authentication"):
+        with self.assertRaisesRegex(BlockedFailure, "authentication"):
             operation.require_default_model_prerequisite()
 
     def test_pi_model_prerequisite_rejects_non_authentication_block(self):
@@ -141,15 +156,15 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         operation.args = Namespace(model=None)
         operation.discover_models = Mock()
         operation.model_discovery = {"status": "blocked", "reason_code": "supervisor_upgrade_required"}
-        with self.assertRaisesRegex(gate.AcceptanceFailure, "supervisor_upgrade_required") as raised:
+        with self.assertRaisesRegex(AcceptanceFailure, "supervisor_upgrade_required") as raised:
             operation.require_default_model_prerequisite()
-        self.assertNotIsInstance(raised.exception, gate.BlockedFailure)
+        self.assertNotIsInstance(raised.exception, BlockedFailure)
 
     def test_default_model_failure_receipt_retains_sanitized_discovery_reason(self):
         cases = (
-            (gate.BlockedFailure("Pi model discovery authentication is unavailable"),
+            (BlockedFailure("Pi model discovery authentication is unavailable"),
              "blocked", "authentication_unavailable", 2, "BLOCKED"),
-            (gate.AcceptanceFailure("Pi default-model discovery is blocked: supervisor_upgrade_required"),
+            (AcceptanceFailure("Pi default-model discovery is blocked: supervisor_upgrade_required"),
              "blocked", "supervisor_upgrade_required", 1, "failed"),
         )
         for error, status, reason, expected_code, expected_status in cases:
@@ -182,7 +197,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                     ])
 
                 self.assertEqual(code, expected_code)
-                receipt = gate.read_json(output / "failure.json")
+                receipt = read_json(output / "failure.json")
                 self.assertEqual(receipt["status"], expected_status)
                 self.assertEqual(receipt["model_discovery"], {
                     "status": status, "reason_code": reason, "complete": False,
@@ -207,8 +222,8 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             root = Path(directory)
             with patch.dict(os.environ, {"HOME": str(root), "PATH": "/usr/bin:/bin",
                                          **selectors, **credentials}, clear=True):
-                environment = gate.native_environment()
-                fixture_environment = gate.inherited_environment()
+                environment = native_environment()
+                fixture_environment = inherited_environment()
             self.assertEqual({key: environment[key] for key in selectors}, selectors)
             self.assertTrue(set(credentials).isdisjoint(environment))
             self.assertNotIn("CODEX_HOME", fixture_environment)
@@ -216,14 +231,14 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             self.assertNotIn("PI_CODING_AGENT_DIR", fixture_environment)
             self.assertNotIn("OPENCODE_CONFIG_DIR", fixture_environment)
 
-            processes = gate.Processes(root / "processes", environment)
+            processes = Processes(root / "processes", environment)
             track_directory_pins(self, (processes.capture_root,))
             process = processes.run("environment-probe", [sys.executable, "-c",
                 "import json, os; print(json.dumps(dict(os.environ)))"], root)
-            observed = gate.read_json(process.directory / "stdout")
+            observed = read_json(process.directory / "stdout")
             self.assertEqual({key: observed[key] for key in selectors}, selectors)
             self.assertTrue(set(credentials).isdisjoint(observed))
-            receipt = gate.read_json(process.directory / "invocation.json")
+            receipt = read_json(process.directory / "invocation.json")
             self.assertIn("environment_sha256", receipt)
             self.assertNotIn("environment", receipt)
             encoded = json.dumps(receipt)
@@ -233,46 +248,46 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
     def test_workspace_snapshot_tracks_empty_directories_and_modes(self):
         with tempfile.TemporaryDirectory(prefix="native-snapshot-unit-") as directory:
             workspace = Path(directory)
-            before = gate.workspace_snapshot(workspace)
+            before = workspace_snapshot(workspace)
             empty = workspace / "empty"
             empty.mkdir(mode=0o700)
-            with_directory = gate.workspace_snapshot(workspace)
+            with_directory = workspace_snapshot(workspace)
             self.assertNotEqual(before, with_directory)
             self.assertEqual(with_directory["empty"], {"type": stat.S_IFDIR, "mode": 0o700})
             empty.chmod(0o755)
-            self.assertNotEqual(with_directory, gate.workspace_snapshot(workspace))
+            self.assertNotEqual(with_directory, workspace_snapshot(workspace))
             empty.rmdir()
-            self.assertEqual(before, gate.workspace_snapshot(workspace))
+            self.assertEqual(before, workspace_snapshot(workspace))
             regular = workspace / "file"
             regular.write_bytes(b"same bytes")
             regular.chmod(0o600)
-            before_chmod = gate.workspace_snapshot(workspace)
+            before_chmod = workspace_snapshot(workspace)
             regular.chmod(0o700)
-            self.assertNotEqual(before_chmod, gate.workspace_snapshot(workspace))
+            self.assertNotEqual(before_chmod, workspace_snapshot(workspace))
 
     def test_workspace_snapshot_records_fifo_without_opening_it(self):
         with tempfile.TemporaryDirectory(prefix="native-snapshot-unit-") as directory:
             workspace = Path(directory)
-            before = gate.workspace_snapshot(workspace)
+            before = workspace_snapshot(workspace)
             os.mkfifo(workspace / "pipe", mode=0o600)
             with patch.object(Path, "read_bytes", side_effect=AssertionError("opened FIFO")):
-                after = gate.workspace_snapshot(workspace)
+                after = workspace_snapshot(workspace)
             self.assertNotEqual(before, after)
             self.assertEqual(after["pipe"], {"type": stat.S_IFIFO, "mode": 0o600})
             (workspace / "pipe").unlink()
             (workspace / "pipe").mkdir(mode=0o600)
-            self.assertNotEqual(after, gate.workspace_snapshot(workspace))
+            self.assertNotEqual(after, workspace_snapshot(workspace))
 
     def test_workspace_snapshot_still_refuses_symlinks_and_keeps_task_semantics(self):
         with tempfile.TemporaryDirectory(prefix="native-snapshot-unit-") as directory:
             workspace = Path(directory)
             for name in (".ack-proof", "proof.staging"):
                 (workspace / name).write_bytes(b"evidence")
-            self.assertEqual(set(gate.workspace_snapshot(workspace)), {".ack-proof", "proof.staging"})
-            self.assertEqual(gate.task_digest_snapshot(workspace), {})
+            self.assertEqual(set(workspace_snapshot(workspace)), {".ack-proof", "proof.staging"})
+            self.assertEqual(task_digest_snapshot(workspace), {})
             (workspace / "link").symlink_to(workspace / "missing")
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "symlink"):
-                gate.workspace_snapshot(workspace)
+            with self.assertRaisesRegex(AcceptanceFailure, "symlink"):
+                workspace_snapshot(workspace)
 
 
     def test_write_digest_command_and_optional_final_newline(self):
@@ -282,12 +297,12 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             artifact = root / "shell-digest.txt"
             for newline in ("", "\n"):
                 target.write_text("edited:fixture" + newline)
-                subprocess.run(gate.shell_digest_command(artifact.name), shell=True,
+                subprocess.run(shell_digest_command(artifact.name), shell=True,
                                cwd=root, check=True, timeout=10)
-                gate.verify_write_artifacts("fixture", target, artifact)
+                verify_write_artifacts("fixture", target, artifact)
             target.write_text("edited:fixture\n\n")
-            with self.assertRaises(gate.AcceptanceFailure):
-                gate.verify_write_artifacts("fixture", target, artifact)
+            with self.assertRaises(AcceptanceFailure):
+                verify_write_artifacts("fixture", target, artifact)
 
     def test_terminal_queue_accepts_owned_inspection_rows(self):
         with tempfile.TemporaryDirectory(prefix="native-queue-unit-") as directory:
@@ -350,7 +365,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             operation.mode = "workspace-write"
             operation.briefs = root / "briefs"
             operation.briefs.mkdir()
-            command = gate.shell_append_continuation_command()
+            command = shell_append_continuation_command()
             self.assertIn("`" + command + "`", operation.brief("resume", continuation=True).read_text())
             target = root / "acceptance-write-target.txt"
             artifact = root / "acceptance-write-continue-check.txt"
@@ -360,10 +375,10 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                     target.write_bytes(f"edited:{nonce}".encode() + ending)
                     subprocess.run(["/bin/sh", "-c", command], cwd=root, check=True,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                    subprocess.run(["/bin/sh", "-c", gate.shell_digest_command(artifact.name)],
+                    subprocess.run(["/bin/sh", "-c", shell_digest_command(artifact.name)],
                                    cwd=root, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                     self.assertEqual(target.read_bytes(), f"edited:{nonce}\ncontinued\n".encode())
-                    gate.verify_write_artifacts(nonce, target, artifact, continuation=True)
+                    verify_write_artifacts(nonce, target, artifact, continuation=True)
 
     def test_write_continuation_does_not_repair_invalid_content(self):
         with tempfile.TemporaryDirectory(prefix="native-write-continuation-invalid-") as directory:
@@ -374,24 +389,24 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             for initial in (f"corrupt:{nonce}".encode(), f"edited:{nonce}\n\n".encode()):
                 with self.subTest(initial=initial):
                     target.write_bytes(initial)
-                    subprocess.run(["/bin/sh", "-c", gate.shell_append_continuation_command()],
+                    subprocess.run(["/bin/sh", "-c", shell_append_continuation_command()],
                                    cwd=root, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                     self.assertTrue(target.read_bytes().startswith(initial))
-                    subprocess.run(["/bin/sh", "-c", gate.shell_digest_command(artifact.name)],
+                    subprocess.run(["/bin/sh", "-c", shell_digest_command(artifact.name)],
                                    cwd=root, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                    with self.assertRaisesRegex(gate.AcceptanceFailure, "exact edited target"):
-                        gate.verify_write_artifacts(nonce, target, artifact, continuation=True)
+                    with self.assertRaisesRegex(AcceptanceFailure, "exact edited target"):
+                        verify_write_artifacts(nonce, target, artifact, continuation=True)
             target.write_bytes(f"edited:{nonce}continued\n".encode())
-            subprocess.run(["/bin/sh", "-c", gate.shell_digest_command(artifact.name)],
+            subprocess.run(["/bin/sh", "-c", shell_digest_command(artifact.name)],
                            cwd=root, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "exact edited target"):
-                gate.verify_write_artifacts(nonce, target, artifact, continuation=True)
+            with self.assertRaisesRegex(AcceptanceFailure, "exact edited target"):
+                verify_write_artifacts(nonce, target, artifact, continuation=True)
 
     def test_model_discovery_group_is_filtered_by_its_distinct_root(self):
         with tempfile.TemporaryDirectory(prefix="native-queue-unit-") as directory:
             operation, status = queue_oracle(Path(directory), with_inspection=False, check=self)
             operation.models_root_id = "c" * 32
-            group = gate.INSPECTION_GROUP_PREFIX + operation.models_root_id
+            group = INSPECTION_GROUP_PREFIX + operation.models_root_id
             status["groups"][group] = {"status": "Running", "parallel_tasks": 1}
             status["tasks"]["8"] = {
                 "id": 8, "label": group + "-" + "d" * 32, "group": group,
@@ -412,7 +427,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             operation = object.__new__(gate.NativeAcceptance)
             operation.models_state = Path(directory) / "models-state"
             operation.models_state.mkdir()
-            cleanup = Mock(spec=gate.ModelDiscoveryCleanupOps, root_id=None, dispatch_attempts=set(), inspection_attempts=set())
+            cleanup = Mock(spec=ModelDiscoveryCleanupOps, root_id=None, dispatch_attempts=set(), inspection_attempts=set())
 
             def record():
                 """Return the inspection the cleanup owner was bound to, if any."""
@@ -420,12 +435,12 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 return next(iter(cleanup.inspection_attempts), None)
 
             def refused(message):
-                with self.assertRaisesRegex(gate.AcceptanceFailure, message):
+                with self.assertRaisesRegex(AcceptanceFailure, message):
                     record()
 
             # A command that journaled nothing, such as an unavailable interface, records nothing.
             self.assertIsNone(record())
-            gate.write_json(operation.models_state / "root.json", {"root_id": "c" * 32})
+            write_json(operation.models_state / "root.json", {"root_id": "c" * 32})
             inspections = operation.models_state / "inspections"
             inspections.mkdir()
             self.assertIsNone(record())
@@ -453,9 +468,9 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             refused("model discovery task identity changed")
             self.assertEqual(operation.model_discovery_task_id, "d" * 32)
 
-            gate.write_json(operation.models_state / "root.json", {"root_id": "f" * 32}, replace=True)
+            write_json(operation.models_state / "root.json", {"root_id": "f" * 32}, replace=True)
             refused("model discovery root identity changed")
-            gate.write_json(operation.models_state / "root.json", ["c" * 32], replace=True)
+            write_json(operation.models_state / "root.json", ["c" * 32], replace=True)
             refused("model discovery root identity is invalid")
             self.assertEqual(operation.models_root_id, "c" * 32)
 
@@ -469,7 +484,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                                                   inspection_attempts=set())
 
             def root(models):
-                gate.write_json(models / "root.json", {"root_id": "c" * 32})
+                write_json(models / "root.json", {"root_id": "c" * 32})
 
             for label, prepare in (
                     ("absent", lambda _models: None),
@@ -490,7 +505,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                      "inspection journal is invalid")):
                 with self.subTest(records=label):
                     operation, cleanup = operation_with(prepare)
-                    with self.assertRaisesRegex(gate.AcceptanceFailure, message):
+                    with self.assertRaisesRegex(AcceptanceFailure, message):
                         operation._sync_model_cleanup(cleanup)
                     self.assertEqual((operation.model_discovery_task_id, cleanup.inspection_attempts), (None, set()))
 
@@ -517,13 +532,13 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             operation.models_state = root / "models-state"
             operation.models_state.mkdir()
             operation.models_root_id = "c" * 32
-            group = gate.INSPECTION_GROUP_PREFIX + operation.models_root_id
+            group = INSPECTION_GROUP_PREFIX + operation.models_root_id
             status["groups"][group] = {"status": "Running", "parallel_tasks": 1}
             status["tasks"]["8"] = {
                 "id": 8, "label": group + "-" + "d" * 32, "group": group,
                 "status": {"Done": {"result": "Success"}},
             }
-            with self.assertRaises(gate.AcceptanceFailure):
+            with self.assertRaises(AcceptanceFailure):
                 operation._without_model_discovery_queue(status)
 
     def test_model_prerequisite_shutdown_requires_its_own_journal(self):
@@ -534,13 +549,13 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             operation.models_state = root / "models-state"
             operation.models_state.mkdir()
             operation.models_root_id = "c" * 32
-            group = gate.INSPECTION_GROUP_PREFIX + operation.models_root_id
+            group = INSPECTION_GROUP_PREFIX + operation.models_root_id
             status["groups"][group] = {"status": "Running", "parallel_tasks": 1}
             status["tasks"]["8"] = {
                 "id": 8, "label": group + "-" + "d" * 32, "group": group,
                 "status": {"Done": {"result": "Success"}},
             }
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "inspection journal is absent"):
+            with self.assertRaisesRegex(AcceptanceFailure, "inspection journal is absent"):
                 operation._without_model_discovery_queue(status)
 
     def test_default_model_failure_uses_model_owner_before_ordinary_dispatch(self):
@@ -570,7 +585,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             root = Path(directory)
             operation, status = queue_oracle(root, with_inspection=False, check=self)
             operation.models_root_id = "c" * 32
-            group = gate.INSPECTION_GROUP_PREFIX + operation.models_root_id
+            group = INSPECTION_GROUP_PREFIX + operation.models_root_id
             status["groups"][group] = {"status": "Running", "parallel_tasks": 1}
             status["tasks"]["8"] = {
                 "id": 8, "label": group + "-" + "d" * 32, "group": group,
@@ -598,7 +613,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                        "evidence_sha256": "a" * 64}
             task_directory = ops.state / "tasks" / task
             (task_directory / "result.txt").write_bytes(result)
-            gate.write_json(task_directory / "outcome.json", outcome)
+            write_json(task_directory / "outcome.json", outcome)
             ops.queue_status = Mock(side_effect=(status, status))
             ops._inspection_snapshot = Mock(return_value={})
             ops.collect = Mock(return_value={
@@ -624,7 +639,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             root = Path(directory)
             operation, status = queue_oracle(root, with_inspection=False, check=self)
             operation.models_root_id = "c" * 32
-            group = gate.INSPECTION_GROUP_PREFIX + operation.models_root_id
+            group = INSPECTION_GROUP_PREFIX + operation.models_root_id
             status["groups"][group] = {"status": "Running", "parallel_tasks": 1}
             status["tasks"]["8"] = {
                 "id": 8, "label": group + "-" + "d" * 32, "group": group,
@@ -646,7 +661,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
     def test_terminal_queue_rejects_malformed_inspection_record(self):
         with tempfile.TemporaryDirectory(prefix="native-queue-unit-") as directory:
             operation, status = queue_oracle(Path(directory), check=self)
-            operation.ops._inspection_journals = lambda *_args: {
+            operation.ops.validate_inspection_journals = lambda *_args: {
                 "a" * 32: {"task_id": "a" * 32,
                            "group": "delegation-inspection-" + "b" * 32,
                            "label": "malformed-inspection-label",
@@ -671,7 +686,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
             operation.tasks["resume"] = second
             second_directory = operation.state / "tasks" / second
             second_directory.mkdir(parents=True)
-            gate.write_json(second_directory / "meta.json", {
+            write_json(second_directory / "meta.json", {
                 "root_id": operation.root_id,
                 "task_id": second,
                 "provider_executable": str(operation.provider_executable),
@@ -698,7 +713,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 "effective_config": {"policy": {"runtime_sha256": "b" * 64}},
             }
 
-            with self.assertRaisesRegex(gate.AcceptanceFailure,
+            with self.assertRaisesRegex(AcceptanceFailure,
                                         "no admitted provider runtime identity"):
                 operation._record_provider_runtime_identity(task_id, meta)
 
@@ -734,7 +749,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
                 "sha256": "b" * 64,
             })
             changed_exit = dict(exited, provider_version="fixture-v3")
-            with self.assertRaisesRegex(gate.AcceptanceFailure, "runtime identities differ"):
+            with self.assertRaisesRegex(AcceptanceFailure, "runtime identities differ"):
                 operation._record_provider_runtime_identity(
                     "c" * 32, meta, (started, changed_exit))
 

@@ -7,7 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -165,7 +166,7 @@ func TestParsePreservesCleanPathAndSizeChecks(t *testing.T) {
 	}
 
 	oversized := filepath.Join(base, "oversized.yml")
-	createSparseTestFile(t, oversized, int64(pueue.MaxControlBytes)+1)
+	createSparseTestFile(t, oversized, int64(queueprotocol.MaxControlBytes)+1)
 	if _, err := parse(oversized); err == nil {
 		t.Fatal("oversized config was accepted")
 	}

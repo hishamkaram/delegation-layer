@@ -5,8 +5,8 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/hishamkaram/delegation-layer/internal/pueue"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
 // ErrSupervisorSelectionChanged refuses replacement of an accepted resolved native path.
@@ -34,7 +34,7 @@ func UnavailableBundledPair(err error) bool {
 }
 
 func missingBundledPairCauses(err error) bool {
-	return errors.Is(err, os.ErrNotExist) && task.AllErrorCauses(err, func(cause error) bool {
-		return errors.Is(cause, os.ErrNotExist) || errors.Is(cause, exec.ErrNotFound) || errors.Is(cause, pueue.ErrConfiguration)
+	return prooferr.DecisionIs(err, os.ErrNotExist) && prooferr.AllErrorCauses(err, func(cause error) bool {
+		return prooferr.DecisionIs(cause, os.ErrNotExist) || errors.Is(cause, exec.ErrNotFound) || errors.Is(cause, queueprotocol.ErrConfiguration)
 	})
 }

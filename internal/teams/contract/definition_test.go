@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 )
 
 const (
@@ -358,15 +358,15 @@ func requireExplicitTeamArrays(t *testing.T, value Team) {
 
 func TestTeamCodecControlRecordLimit(t *testing.T) {
 	team := teamDefinitionFixture()
-	team.Purpose = strings.Repeat("x", task.MaxControlRecordSize)
-	if data, err := Encode(team); !errors.Is(err, task.ErrControlRecordTooBig) || data != nil {
+	team.Purpose = strings.Repeat("x", controlrecord.MaxControlRecordSize)
+	if data, err := Encode(team); !errors.Is(err, controlrecord.ErrControlRecordTooBig) || data != nil {
 		t.Fatalf("oversized Encode = %d bytes, %v; want no data and size error", len(data), err)
 	}
 	data, err := json.Marshal(team)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Decode(data); !errors.Is(err, task.ErrControlRecordTooBig) {
+	if _, err := Decode(data); !errors.Is(err, controlrecord.ErrControlRecordTooBig) {
 		t.Fatalf("oversized Decode error = %v, want size error", err)
 	}
 }

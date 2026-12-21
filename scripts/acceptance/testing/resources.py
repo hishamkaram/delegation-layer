@@ -31,7 +31,7 @@ def track_directory_pins(test_case: TestCase, entries: Iterable[OwnedDirectory])
 def _consume_remaining_pins(entry: OwnedDirectory) -> None:
     # Test assertions may consume the token or remove its pathname first.
     # Discard only remaining pins; this never claims filesystem cleanup.
-    if not entry._consumed:
+    if not entry.consumed:
         entry.consume()
 
 
@@ -41,16 +41,12 @@ class DirectoryPinOwner(DirectoryOwner):
     def __init__(self, test_case: TestCase):
         super().__init__()
         self._test_case = test_case
+        test_case.addCleanup(self._track_untransferred_pins)
 
-    def create(self, label, directory, parent, mode=0o700, parents=False) -> OwnedDirectory:
-        entry = super().create(label, directory, parent, mode=mode, parents=parents)
-        track_directory_pins(self._test_case, (entry,))
-        return entry
-
-    def adopt_created(self, label, directory, parent) -> OwnedDirectory:
-        entry = super().adopt_created(label, directory, parent)
-        track_directory_pins(self._test_case, (entry,))
-        return entry
+    def _track_untransferred_pins(self) -> None:
+        # Creation can register parents and a provisional child before raising.
+        # unittest drains each cleanup separately even when another pin fails.
+        track_directory_pins(self._test_case, self._entries)
 
     def transfer(self) -> tuple[OwnedDirectory, ...]:
         entries = super().transfer()

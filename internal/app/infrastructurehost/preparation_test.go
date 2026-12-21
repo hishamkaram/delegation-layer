@@ -6,218 +6,156 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
-	"strings"
+	"sync"
 	"testing"
+	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
+	admissiondeadlinefixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/deadlinefixture"
+	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/preparationworker"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/lifetimelease"
+	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
+	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
+	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
+	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
+	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
-type infrastructurePreparationGuard func(context.Context, string, func() error) error
+type testStores struct{}
 
-func (g infrastructurePreparationGuard) GuardDaemonStart(ctx context.Context, root string, start func() error) error {
-	return g(ctx, root, start)
+func (testStores) OpenNative(context.Context, string) (*taskdir.Store, error) {
+	return nil, os.ErrInvalid
 }
 
-func (g infrastructurePreparationGuard) GuardPrivateGenerationCommit(ctx context.Context, root string, commit func() error) error {
-	return g(ctx, root, commit)
+func (testStores) RetainsStore(cause error, store *taskdir.Store) bool {
+	return taskdir.CleanupRetainsStore(cause, store)
 }
 
-type infrastructurePreparationWait func(string, int, <-chan struct{}) error
-
-func (w infrastructurePreparationWait) RegisterDaemonWait(root string, pid int, done <-chan struct{}) error {
-	return w(root, pid, done)
-}
-
-type infrastructurePreparationFixture struct {
-	origin    infrastructure.Origin
-	artifacts infrastructure.Artifacts
-	defaulted infrastructure.LaunchContext
-	selected  infrastructure.LaunchContext
-}
-
-func newInfrastructurePreparationFixture(t *testing.T) infrastructurePreparationFixture {
-	t.Helper()
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := taskdir.InitStore(filepath.Join(base, "state"))
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestInfrastructurePreparationCleanupRetainsExactOwner(t *testing.T) {
+	store := supervisorfixtureinspection.NewInspectionStore(t)
+	lease := lifetimelease.Acquire(t, store)
 	t.Cleanup(func() {
-		if closeErr := store.Close(); closeErr != nil {
+		store.SetFaultInjector(nil)
+		if closeErr := lease.Release(); closeErr != nil {
 			t.Error(closeErr)
 		}
 	})
-	origin, err := infrastructure.NewOrigin(store.Root, store.RootID)
-	if err != nil {
+	fault := errors.New("resident admission release failed")
+	store.SetFaultInjector(&lifetimelease.UnlockFault{Cause: fault})
+	owner := &infrastructurePreparationOwner{store: store, stores: testStores{}}
+	cleanupErr := owner.close(lease.ReleaseWithError(nil))
+	var retained *infrastructurePreparationCleanupError
+	if !errors.Is(cleanupErr, fault) || !errors.As(cleanupErr, &retained) || retained.owner != owner {
+		t.Fatalf("resident lost its exact cleanup owner: %v", cleanupErr)
+	}
+	// This owner must keep the borrowed store open until its dependent lease settles.
+	if errors.Is(cleanupErr, task.ErrLockBusy) {
+		t.Fatal("finalization attempted Store.Close behind unresolved admission cleanup")
+	}
+	var marker interface{ RetainsResidentCleanup() }
+	if !errors.As(cleanupErr, &marker) {
+		t.Fatal("resident server cannot retain the cleanup-owning error")
+	}
+	if _, err := store.PinRootContext(t.Context()); err != nil {
+		t.Fatalf("resident closed the borrowed Store: %v", err)
+	}
+	store.SetFaultInjector(nil)
+	if err := lease.Release(); err != nil {
 		t.Fatal(err)
 	}
-	defaulted := infrastructure.LaunchContext{
-		Protocol: infrastructure.RecordProtocolVersion, Root: store.Root, RootID: store.RootID, OS: runtime.GOOS,
-		ControlEnvironment: []string{"CONTROL=epoch-default"}, MaintenanceEnvironment: []string{"MAINTENANCE=epoch-default"}, SupervisorExecutable: filepath.Join(store.Root, "pueue"),
-	}
-	selected := defaulted.Clone()
-	selected.SupervisorExecutable = filepath.Join(store.Root, "request-selected", "pueue")
-	selected.ControlEnvironment = []string{"CONTROL=request-selected"}
-	selected.MaintenanceEnvironment = []string{"MAINTENANCE=request-selected"}
-	// These paths test composition only. No executable/native authority is
-	// claimed, and no fixture process is started.
-	return infrastructurePreparationFixture{
-		origin: origin, defaulted: defaulted, selected: selected,
-		artifacts: infrastructure.Artifacts{Runner: filepath.Join(store.Root, "runner")},
-	}
 }
 
-func inertInfrastructurePreparationPorts() (infrastructure.ResidentGuards, infrastructure.DaemonWaitOwner) {
-	return infrastructurePreparationGuard(func(context.Context, string, func() error) error { return nil }),
-		infrastructurePreparationWait(func(string, int, <-chan struct{}) error { return nil })
-}
-
-func TestInfrastructurePreparationOptionsUseOnlySelectedContext(t *testing.T) {
-	fixture := newInfrastructurePreparationFixture(t)
-	guard, wait := inertInfrastructurePreparationPorts()
-	options, observation, err := infrastructurePreparationOptions(fixture.origin, fixture.artifacts, fixture.selected, guard, wait, testCallbacks())
-	if err != nil {
-		t.Fatal(err)
+func TestInfrastructurePreparationDeadlineRetainsCanonicalResources(t *testing.T) {
+	store := supervisorfixtureinspection.NewInspectionStore(t)
+	owner := &infrastructurePreparationOwner{store: store, stores: testStores{}}
+	selected := infralaunch.LaunchContext{
+		Protocol: infraprotocol.RecordProtocolVersion, Root: store.Root, RootID: store.RootID, OS: runtime.GOOS,
+		ControlEnvironment: []string{"CONTROL=accepted"}, MaintenanceEnvironment: []string{"MAINTENANCE=accepted"}, SupervisorExecutable: filepath.Join(store.Root, "pueue"),
 	}
-	if !slices.Equal(options.Environment, fixture.selected.ControlEnvironment) || !slices.Equal(options.PrivateMaintenanceEnvironment, fixture.selected.MaintenanceEnvironment) {
-		t.Fatal("options did not use the request's selected environments")
-	}
-	if slices.Equal(options.Environment, fixture.defaulted.ControlEnvironment) || slices.Equal(options.PrivateMaintenanceEnvironment, fixture.defaulted.MaintenanceEnvironment) {
-		t.Fatal("epoch default replaced selected context")
-	}
-	if options.ControlOwnerExecutable != fixture.artifacts.Runner || !options.WaitForPendingClose || observation == nil || options.DaemonStartGuard != observation || options.DaemonWaitOwner == nil {
-		t.Fatal("resident options lost accepted runner, observation, wait or pending-close policy")
-	}
-	requireDefaultInfrastructureCallbacks(t, options)
-	if observation.Disposition() != (infrastructure.Disposition{}) {
-		t.Fatal("options construction claimed readiness or Start")
-	}
-	fixture.selected.ControlEnvironment[0], fixture.selected.MaintenanceEnvironment[0] = "MUTATED=1", "MUTATED=2"
-	if options.Environment[0] != "CONTROL=request-selected" || options.PrivateMaintenanceEnvironment[0] != "MAINTENANCE=request-selected" {
-		t.Fatal("options retained caller-owned environment slices")
-	}
-}
-
-func TestInfrastructurePreparationOptionsUseOnlySelectedClient(t *testing.T) {
-	fixture := newInfrastructurePreparationFixture(t)
-	guard, wait := inertInfrastructurePreparationPorts()
-	options, _, err := infrastructurePreparationOptions(fixture.origin, fixture.artifacts, fixture.selected, guard, wait, testCallbacks())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if options.RuntimeClientExecutable != fixture.selected.SupervisorExecutable || options.RuntimeClientExecutable == fixture.defaulted.SupervisorExecutable {
-		t.Fatal("options lost the request's accepted installed client")
-	}
-}
-
-func TestInfrastructurePreparationOptionsRejectInvalidSelectedContext(t *testing.T) {
-	fixture := newInfrastructurePreparationFixture(t)
-	guard, wait := inertInfrastructurePreparationPorts()
-	for _, kind := range []string{"root", "root-id", "os", "control-nil", "maintenance-nil", "invalid-environment", "protocol"} {
-		t.Run(kind, func(t *testing.T) {
-			selected := invalidInfrastructureSelectedContext(fixture.selected.Clone(), kind)
-			options, observation, err := infrastructurePreparationOptions(fixture.origin, fixture.artifacts, selected, guard, wait, testCallbacks())
-			if !errors.Is(err, infrastructure.ErrIdentity) || observation != nil || options.ControlOwnerExecutable != "" || options.Environment != nil || options.PrivateMaintenanceEnvironment != nil || options.SuccessfulCleanupAuthorizer != nil {
-				t.Fatalf("invalid selected %s reached options composition: %v", kind, err)
-			}
-			if strings.Contains(err.Error(), "private-value") {
-				t.Fatal("invalid environment leaked context bytes")
-			}
-		})
-	}
-}
-
-func invalidInfrastructureSelectedContext(selected infrastructure.LaunchContext, kind string) infrastructure.LaunchContext {
-	switch kind {
-	case "root":
-		selected.Root = filepath.Dir(selected.Root)
-	case "root-id":
-		selected.RootID = strings.Repeat("e", 32)
-	case "os":
-		selected.OS = "darwin"
-		if runtime.GOOS == "darwin" {
-			selected.OS = "linux"
-		}
-	case "control-nil":
-		selected.ControlEnvironment = nil
-	case "maintenance-nil":
-		selected.MaintenanceEnvironment = nil
-	case "invalid-environment":
-		selected.ControlEnvironment = []string{"private-value"}
-	case "protocol":
-		selected.Protocol = 0
-	}
-	return selected
-}
-
-func TestInfrastructurePreparationOptionsRequireOwnedPortsAndNamespace(t *testing.T) {
-	fixture := newInfrastructurePreparationFixture(t)
-	guard, wait := inertInfrastructurePreparationPorts()
-	for _, test := range []struct {
-		name   string
-		origin infrastructure.Origin
-		guard  infrastructure.ResidentGuards
-		wait   infrastructure.DaemonWaitOwner
-		want   error
-	}{
-		{"missing guard", fixture.origin, nil, wait, os.ErrInvalid},
-		{"missing wait", fixture.origin, guard, nil, os.ErrInvalid},
-		{"invalid namespace", infrastructure.Origin{}, guard, wait, infrastructure.ErrIdentity},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			options, observation, err := infrastructurePreparationOptions(test.origin, fixture.artifacts, fixture.selected, test.guard, test.wait, testCallbacks())
-			if !errors.Is(err, test.want) || observation != nil || options.DaemonStartGuard != nil || options.DaemonWaitOwner != nil || options.SuccessfulCleanupAuthorizer != nil {
-				t.Fatalf("missing port/namespace reached options composition: %v", err)
-			}
-		})
-	}
-}
-
-func TestInfrastructurePreparationOptionsForwardObservedCallbackAndWait(t *testing.T) {
-	fixture := newInfrastructurePreparationFixture(t)
-	postStartFault, registrationFault := errors.New("guard post-callback fault"), errors.New("wait registration fault")
-	guardCalls, callbackCalls, waitCalls := 0, 0, 0
-	guard := infrastructurePreparationGuard(func(ctx context.Context, root string, start func() error) error {
-		guardCalls++
-		if ctx != t.Context() || root != fixture.origin.Root() {
-			t.Fatal("host options replaced guard context or operation root")
-		}
-		if err := start(); err != nil {
-			return err
-		}
-		return postStartFault
+	ctx, cancel := admissiondeadlinefixture.NewControllableDeadlineContext(t.Context(), time.Minute)
+	defer cancel()
+	started, actionDone := make(chan struct{}), make(chan struct{})
+	gate, callbackDone := make(chan struct{}), make(chan struct{})
+	var release sync.Once
+	var result preparationworker.Result
+	lateFault := errors.New("canonical action completed with a late fault")
+	t.Cleanup(func() {
+		release.Do(func() { close(gate) })
+		awaitPreparationFixture(t, actionDone)
+		awaitPreparationFixture(t, callbackDone)
 	})
-	done := make(chan struct{})
-	close(done)
-	wait := infrastructurePreparationWait(func(root string, pid int, completion <-chan struct{}) error {
-		waitCalls++
-		if root != fixture.origin.Root() || pid != 37 || completion != done {
-			t.Fatal("host options replaced wait identity or completion handle")
-		}
-		return registrationFault
-	})
-	options, observation, err := infrastructurePreparationOptions(fixture.origin, fixture.artifacts, fixture.selected, guard, wait, testCallbacks())
-	if err != nil {
-		t.Fatal(err)
+	go func() {
+		defer close(callbackDone)
+		result = preparationworker.Run(ctx, selected, func(accepted infralaunch.LaunchContext) preparationworker.Result {
+			defer close(actionDone)
+			close(started)
+			<-gate
+			if accepted.ControlEnvironment[0] != "CONTROL=accepted" {
+				return preparationworker.Result{Err: owner.close(infraorigin.ErrIdentity)}
+			}
+			return preparationworker.Result{Err: owner.close(lateFault)}
+		})
+	}()
+	awaitPreparationFixture(t, started)
+	ctx.Expire()
+	awaitPreparationFixture(t, callbackDone)
+	var retained *preparationworker.RetainedError
+	if !errors.Is(result.Err, context.DeadlineExceeded) || !errors.As(result.Err, &retained) || !retained.CleanupPending() {
+		t.Fatalf("expired callback did not retain its actual action: %v", result.Err)
 	}
-	// This exercises the installed callback adapter, not an actual native Start.
-	err = options.DaemonStartGuard.GuardDaemonStart(t.Context(), fixture.origin.Root(), func() error { callbackCalls++; return nil })
-	if !errors.Is(err, postStartFault) || callbackCalls != 1 || guardCalls != 1 {
-		t.Fatalf("installed observation lost callback/guard result: %v", err)
+	requirePreparationStoreOpen(t, store)
+	selected.ControlEnvironment[0] = "CONTROL=caller-mutated"
+	release.Do(func() { close(gate) })
+	awaitPreparationFixture(t, retained.CleanupDone())
+	if retained.CleanupPending() || !errors.Is(retained.CleanupErr(), lateFault) || errors.Is(result.Err, lateFault) {
+		t.Fatalf("completion lost custody, late fault or immutable callback policy: %v", retained.CleanupErr())
 	}
-	if waitErr := options.DaemonWaitOwner.RegisterDaemonWait(fixture.origin.Root(), 37, done); !errors.Is(waitErr, registrationFault) || waitCalls != 1 {
-		t.Fatalf("installed wait owner changed registration result: %v", waitErr)
+	if _, err := store.PinRootContext(t.Context()); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("completed action did not close its owned Store: %v", err)
 	}
-	digest, err := fixture.selected.Digest()
-	if err != nil {
-		t.Fatal(err)
+}
+
+func requirePreparationStoreOpen(t *testing.T, store *taskdir.Store) {
+	t.Helper()
+	if _, err := store.PinRootContext(t.Context()); err != nil {
+		t.Fatalf("callback expiry closed the owned Store: %v", err)
 	}
-	if observation.Disposition() != (infrastructure.Disposition{Kind: infrastructure.DispositionStarted, Context: infrastructure.LaunchContextReference{SHA256: digest}}) {
-		t.Fatal("post-callback error erased the selected context's observed Start")
+}
+
+func TestInfrastructurePreparationInvalidBootstrapCompletionRetainsParent(t *testing.T) {
+	store := supervisorfixtureinspection.NewInspectionStore(t)
+	owner := &infrastructurePreparationOwner{store: store, stores: testStores{}}
+	cause := owner.close(&pueue.BootstrapCleanupError{})
+	var retained *infrastructurePreparationCleanupError
+	if !errors.Is(cause, infraorigin.ErrIdentity) || !errors.As(cause, &retained) || !retained.CleanupPending() {
+		t.Fatalf("invalid bootstrap completion released the owned parent: %v", cause)
+	}
+	if _, err := store.PinRootContext(t.Context()); err != nil {
+		t.Fatalf("invalid bootstrap completion closed the Store: %v", err)
+	}
+	if failure := (Host{}).ClassifyPreparation(cause); !failure.IndependentFault {
+		t.Fatal("retained cleanup did not enter resident fail-stop classification")
+	}
+}
+
+func TestInfrastructurePreparationReleaseFaultStopsAdmissionWithoutHandles(t *testing.T) {
+	fault := errors.Join(task.ErrEvidenceFault, errors.New("retired handle release failure"))
+	retained := newInfrastructurePreparationCleanupError(&infrastructurePreparationOwner{}, fault)
+	awaitPreparationFixture(t, retained.CleanupDone())
+	if retained.CleanupPending() || !errors.Is(retained.CleanupErr(), fault) {
+		t.Fatal("release failure became usable-handle custody or lost diagnostics")
+	}
+	if failure := (Host{}).ClassifyPreparation(retained); !failure.IndependentFault {
+		t.Fatal("release fault without handles did not stop resident admission")
+	}
+}
+
+func awaitPreparationFixture(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("owned preparation fixture did not join")
 	}
 }

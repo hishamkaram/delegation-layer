@@ -2,7 +2,7 @@
 
 from enum import Enum
 
-from scripts.acceptance.processes.contracts import CommandFailure
+from scripts.acceptance.processes.control.contracts import CommandFailure
 
 
 class InstallationPhase(Enum):

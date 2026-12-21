@@ -7,7 +7,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	schedulehookcontract "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/hook"
+
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	scheduleinstant "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/instant"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract/internal/scheduleid"
+	schedulerequest "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/request"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 )
 
 // MaxOpaqueTextBytes bounds the stored cron and timezone text. Their syntax
@@ -24,8 +31,8 @@ type DefinitionHeader struct {
 	CreatedAt  time.Time
 	Cron       string
 	Timezone   string
-	Request    Request
-	Hook       *FailureHook
+	Request    schedulerequest.Request
+	Hook       *schedulehookcontract.FailureHook
 }
 
 // Definition is the immutable schedule definition. It never changes after
@@ -44,19 +51,19 @@ type Digests struct {
 }
 
 type definitionDigestRecord struct {
-	DigestVersion      int          `json:"digest_version"`
-	ScheduleID         string       `json:"schedule_id"`
-	CreatedAtUnixNanos int64        `json:"created_at_unix_nanos"`
-	Cron               string       `json:"cron"`
-	Timezone           string       `json:"timezone"`
-	Request            Request      `json:"request"`
-	BriefSHA256        string       `json:"brief_sha256"`
-	Hook               *FailureHook `json:"hook,omitempty"`
+	DigestVersion      int                               `json:"digest_version"`
+	ScheduleID         string                            `json:"schedule_id"`
+	CreatedAtUnixNanos int64                             `json:"created_at_unix_nanos"`
+	Cron               string                            `json:"cron"`
+	Timezone           string                            `json:"timezone"`
+	Request            schedulerequest.Request           `json:"request"`
+	BriefSHA256        string                            `json:"brief_sha256"`
+	Hook               *schedulehookcontract.FailureHook `json:"hook,omitempty"`
 }
 
 // Clone returns a definition that shares no mutable memory with the input.
 func (d Definition) Clone() Definition {
-	d.Request = d.Request.clone()
+	d.Request = d.Request.Clone()
 	if d.Hook != nil {
 		hook := *d.Hook
 		d.Hook = &hook
@@ -78,7 +85,7 @@ func DefinitionDigests(d Definition) (Digests, error) {
 	if err := validateBriefLength(int64(len(d.Brief))); err != nil {
 		return Digests{}, err
 	}
-	briefSHA256 := task.ComputeSHA256(d.Brief)
+	briefSHA256 := taskdigest.ComputeSHA256(d.Brief)
 	definitionSHA256, err := HeaderSHA256(d.DefinitionHeader, briefSHA256)
 	if err != nil {
 		return Digests{}, err
@@ -92,10 +99,10 @@ func HeaderSHA256(header DefinitionHeader, briefSHA256 string) (string, error) {
 	if err := validateHeader(header); err != nil {
 		return "", err
 	}
-	if err := task.ValidateSHA256(briefSHA256); err != nil {
+	if err := taskdigest.ValidateSHA256(briefSHA256); err != nil {
 		return "", fmt.Errorf("schedule brief digest: %w", err)
 	}
-	encoded, err := task.MarshalCanonical(definitionDigestRecord{
+	encoded, err := controlrecord.MarshalCanonical(definitionDigestRecord{
 		DigestVersion:      definitionDigestVersion,
 		ScheduleID:         header.ScheduleID,
 		CreatedAtUnixNanos: header.CreatedAt.UnixNano(),
@@ -108,7 +115,7 @@ func HeaderSHA256(header DefinitionHeader, briefSHA256 string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("schedule definition digest: %w", err)
 	}
-	return task.ComputeSHA256(encoded), nil
+	return taskdigest.ComputeSHA256(encoded), nil
 }
 
 // VerifyDefinitionDigests recomputes both digests of a fully read definition
@@ -125,10 +132,10 @@ func VerifyDefinitionDigests(d Definition, stored Digests) error {
 }
 
 func validateHeader(header DefinitionHeader) error {
-	if err := validateScheduleID(header.ScheduleID); err != nil {
+	if err := scheduleid.Validate(header.ScheduleID); err != nil {
 		return err
 	}
-	if err := ValidateInstant("schedule created_at", header.CreatedAt); err != nil {
+	if err := scheduleinstant.ValidateInstant("schedule created_at", header.CreatedAt); err != nil {
 		return err
 	}
 	if err := validateOpaqueText("schedule cron", header.Cron); err != nil {
@@ -137,23 +144,16 @@ func validateHeader(header DefinitionHeader) error {
 	if err := validateOpaqueText("schedule timezone", header.Timezone); err != nil {
 		return err
 	}
-	if err := ValidateFailureHook(header.Hook); err != nil {
+	if err := schedulehookcontract.ValidateFailureHook(header.Hook); err != nil {
 		return err
 	}
-	_, err := encodeRequest(header.Request)
+	_, err := schedulerequest.MarshalRequest(header.Request)
 	return err
 }
 
 func validateBriefLength(length int64) error {
 	if length < 1 || length > task.MaxBriefSize {
 		return errors.New("schedule brief must be between 1 byte and 8 MiB")
-	}
-	return nil
-}
-
-func validateScheduleID(id string) error {
-	if err := task.ValidateTaskID(id); err != nil {
-		return fmt.Errorf("schedule id: %w", err)
 	}
 	return nil
 }

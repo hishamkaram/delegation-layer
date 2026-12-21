@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"github.com/hishamkaram/delegation-layer/internal/providerjson/internal/stream"
 )
 
 // Framer records newline boundaries only. Bytes have already been captured by
@@ -57,29 +59,12 @@ func Records(r io.Reader, at io.ReaderAt, visit func(Value, uint64) error) (erro
 	f := NewFramer(func(start, end int64, line uint64) error {
 		return visit(Value{Reader: at, Start: start, End: end}, line)
 	})
-	var buffer [BufferSize]byte
-	noProgress := 0
-	for {
-		n, err := r.Read(buffer[:])
-		if n < 0 || n > len(buffer) {
-			return f.Finish(), errors.New("invalid native reader byte count")
-		}
-		if n > 0 {
-			f.Feed(buffer[:n])
-			noProgress = 0
-		} else if err == nil {
-			noProgress++
-			if noProgress >= 100 {
-				return f.Finish(), io.ErrNoProgress
-			}
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return f.Finish(), nil
-			}
-			return f.Finish(), err
-		}
-	}
+	_, err := stream.Drain(r, f.Feed, invalidEvidenceCount)
+	return f.Finish(), err
+}
+
+func invalidEvidenceCount(int) error {
+	return errors.New("invalid native reader byte count")
 }
 
 // ReadRecords uses the core's scoped random-access evidence reader when one is
@@ -113,28 +98,9 @@ func Document(r io.Reader) (Value, error) {
 		}
 		return Value{Reader: bytes.NewReader(data), End: int64(len(data))}, nil
 	}
-	var buffer [BufferSize]byte
-	var size int64
-	noProgress := 0
-	for {
-		n, err := r.Read(buffer[:])
-		if n < 0 || n > len(buffer) {
-			return Value{}, errors.New("invalid native reader byte count")
-		}
-		size += int64(n)
-		if n > 0 {
-			noProgress = 0
-		} else if err == nil {
-			noProgress++
-			if noProgress >= 100 {
-				return Value{}, io.ErrNoProgress
-			}
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return Value{Reader: at, End: size}, nil
-			}
-			return Value{}, err
-		}
+	size, err := stream.Drain(r, nil, invalidEvidenceCount)
+	if err != nil {
+		return Value{}, err
 	}
+	return Value{Reader: at, End: size}, nil
 }

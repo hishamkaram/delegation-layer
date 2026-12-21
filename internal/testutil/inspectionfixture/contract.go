@@ -13,8 +13,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/boundedio"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	providerinspection "github.com/hishamkaram/delegation-layer/internal/provider/inspection"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 )
 
 const (
@@ -79,12 +81,12 @@ type loadedHelperConfig struct {
 }
 
 func loadConfig(path string) (loadedConfig, error) {
-	data, err := readCanonicalRegular(path, task.MaxControlRecordSize)
+	data, err := readCanonicalRegular(path, controlrecord.MaxControlRecordSize)
 	if err != nil {
 		return loadedConfig{}, ErrInvalidConfig
 	}
 	var cfg Config
-	if err = task.DecodeStrict(data, &cfg); err != nil {
+	if err = controlrecord.DecodeStrict(data, &cfg); err != nil {
 		return loadedConfig{}, ErrInvalidConfig
 	}
 	if err = validateConfig(cfg); err != nil {
@@ -97,7 +99,7 @@ func loadConfig(path string) (loadedConfig, error) {
 	if helper.Config.SchemaVersion != SchemaVersion {
 		return loadedConfig{}, ErrInvalidConfig
 	}
-	return loadedConfig{Config: cfg, Raw: data, SHA256: task.ComputeSHA256(data)}, nil
+	return loadedConfig{Config: cfg, Raw: data, SHA256: taskdigest.ComputeSHA256(data)}, nil
 }
 
 // LoadConfig reads and strictly validates one sibling configuration. It is
@@ -111,18 +113,18 @@ func LoadConfig(path string) (Config, error) {
 }
 
 func loadHelperConfig(path string) (loadedHelperConfig, error) {
-	data, err := readCanonicalRegular(path, task.MaxControlRecordSize)
+	data, err := readCanonicalRegular(path, controlrecord.MaxControlRecordSize)
 	if err != nil {
 		return loadedHelperConfig{}, ErrInvalidHelper
 	}
 	var cfg HelperConfig
-	if err = task.DecodeStrict(data, &cfg); err != nil {
+	if err = controlrecord.DecodeStrict(data, &cfg); err != nil {
 		return loadedHelperConfig{}, ErrInvalidHelper
 	}
 	if err = validateHelperConfig(cfg); err != nil {
 		return loadedHelperConfig{}, ErrInvalidHelper
 	}
-	return loadedHelperConfig{Config: cfg, Raw: data, SHA256: task.ComputeSHA256(data)}, nil
+	return loadedHelperConfig{Config: cfg, Raw: data, SHA256: taskdigest.ComputeSHA256(data)}, nil
 }
 
 // LoadHelperConfig reads and strictly validates a case-specific helper
@@ -136,7 +138,7 @@ func LoadHelperConfig(path string) (HelperConfig, error) {
 }
 
 func validateConfig(cfg Config) error {
-	if cfg.SchemaVersion != SchemaVersion || task.ValidateSHA256(cfg.HelperConfigSHA256) != nil {
+	if cfg.SchemaVersion != SchemaVersion || taskdigest.ValidateSHA256(cfg.HelperConfigSHA256) != nil {
 		return ErrInvalidConfig
 	}
 	if err := validateEnvironment(cfg.Environment); err != nil {
@@ -238,7 +240,7 @@ func readCanonicalRegular(path string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := task.ReadBounded(file, limit)
+	data, err := boundedio.ReadBounded(file, limit)
 	closeErr := file.Close()
 	if err != nil {
 		return nil, err
@@ -287,4 +289,4 @@ func ConfigPathForExecutable(executable string) (string, error) {
 
 // inspectionOutputLimit is deliberately below the shared one-megabyte
 // capture ceiling only by schema validation; the core still owns the bound.
-const inspectionOutputLimit = commonprovider.MaxInspectionOutput
+const inspectionOutputLimit = providerinspection.MaxInspectionOutput

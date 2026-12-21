@@ -10,7 +10,7 @@ import hashlib
 import json
 import os
 import stat
-import tempfile
+from scripts.acceptance.evidence import publication
 from scripts.acceptance.evidence.bounded_files import BoundedReadError
 from scripts.acceptance.evidence.bounded_files import ReadFailure
 from scripts.acceptance.evidence.bounded_files import read_bounded_regular_file
@@ -22,17 +22,6 @@ from scripts.acceptance.native_evidence.contract import PRIVATE_INVENTORY_MAX_BY
 from scripts.acceptance.native_evidence.contract import PRIVATE_INVENTORY_MAX_ENTRIES
 from scripts.acceptance.native_evidence.contract import _empty_summary
 from scripts.acceptance.native_evidence.contract import canonical_json
-
-
-def _fsync_directory(path: Path) -> None:
-    try:
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-    except OSError as error:
-        raise EvidenceError("evidence_directory_sync_failed") from error
 
 
 def _write_atomic(path: Path, value: object, max_bytes: int = MAX_RECEIPT_BYTES) -> bytes:
@@ -232,17 +221,8 @@ def _write_bytes_atomic(path: Path, data: bytes, limit: int = MAX_RECEIPT_BYTES)
 def _publish_bytes(path: Path, data: bytes) -> None:
     _reject_path_components(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
-        _fsync_directory(path.parent)
-    finally:
-        try:
-            os.unlink(temporary)
-        except FileNotFoundError:
-            pass
+        publication.publish(path, data, rename=publication.replace, suffix=".tmp",
+                            directory_error=EvidenceError("evidence_directory_sync_failed"))
+    except publication.IdentityChanged as error:
+        raise EvidenceError("evidence_file_changed") from error

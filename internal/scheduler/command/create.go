@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/recurrence/advisory"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/recurrence/timezone"
+
 	"github.com/hishamkaram/delegation-layer/internal/config/policy"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/recurrence"
@@ -14,7 +17,7 @@ func BuildDefinition(input CreateInput) (contract.Definition, []Warning, error) 
 	if _, err := policy.ParseExecutionBudget(input.Request.Config.Budget); err != nil {
 		return contract.Definition{}, nil, InvalidInput(err)
 	}
-	zone, err := recurrence.ResolveTimezone(input.Timezone)
+	zone, err := timezone.Resolve(input.Timezone)
 	if err != nil {
 		return contract.Definition{}, nil, err
 	}
@@ -28,7 +31,7 @@ func BuildDefinition(input CreateInput) (contract.Definition, []Warning, error) 
 		return contract.Definition{}, nil, InvalidInput(err)
 	}
 	var warnings []Warning
-	for _, warning := range recurrence.Warnings(input.Cron, zone) {
+	for _, warning := range advisory.Warnings(input.Cron, zone) {
 		warnings = append(warnings, Warning{Code: warning.Code, Message: warning.Message})
 	}
 	return definition, warnings, nil

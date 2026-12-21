@@ -27,8 +27,8 @@ from scripts.acceptance.inspections.result_policy import _validate_inspection_ve
 from scripts.acceptance.supervisor.binding import observed_pueue_version
 from scripts.acceptance.supervisor.config_policy import resolved_supervisor_config_digest
 from scripts.acceptance.tasks.specification import _validate_task_record
-from scripts.acceptance.workspaces.admission_evidence import _inspection_request_identity
-from scripts.acceptance.workspaces.admission_evidence import _validate_historical_workspace_attempt
+from scripts.acceptance.workspaces.admission.evidence import _inspection_request_identity
+from scripts.acceptance.workspaces.admission.evidence import _validate_historical_workspace_attempt
 import os
 from scripts.acceptance.workspaces.data import InspectionIdentity
 from scripts.acceptance.workspaces.data import WorkspaceAdmissionAttempt

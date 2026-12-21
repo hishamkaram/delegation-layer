@@ -8,15 +8,21 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/controlfixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/prooffixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
 )
 
 func TestSchedulerHostReadDoesNotInitializeJournal(t *testing.T) {
-	store := testStore(t)
+	store := storefixture.Open(t, InitStore)
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, predicate.Default())
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
 	if _, err = reader.SchedulerHostRecordNamesContext(t.Context()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing journal observation: %v", err)
 	}
@@ -29,23 +35,23 @@ func TestSchedulerHostReadDoesNotInitializeJournal(t *testing.T) {
 }
 
 func TestSchedulerHostExplicitRecoveryVerifiesExistingFenceOnly(t *testing.T) {
-	store := testStore(t)
+	store := storefixture.Open(t, InitStore)
 	control, err := store.OpenSchedulerHostContext(t.Context(), true)
-	must(t, err)
-	t.Cleanup(func() { must(t, control.Close()) })
-	record := controlTestRecord{Request: "stopped"}
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, control.Close()) })
+	record := controlfixture.Record{Request: "stopped"}
 	_, err = control.Put("stop.json", record)
-	must(t, err)
-	data, err := task.MarshalCanonical(record)
-	must(t, err)
+	testassert.Must(t, err)
+	data, err := controlrecord.MarshalCanonical(record)
+	testassert.Must(t, err)
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, predicate.Default())
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
-	fault := &controlVerifyFault{}
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
+	fault := &prooffixture.VerificationFault{}
 	reader.store.faultInjector = fault
-	must(t, reader.VerifySchedulerHostRecordContext(t.Context(), "stop.json", data))
+	testassert.Must(t, reader.VerifySchedulerHostRecordContext(t.Context(), "stop.json", data))
 	directory := filepath.Join(store.Root, schedulerHostDirectory)
-	assertControlVerifyEvents(t, fault, []string{"directory:" + directory, "parent:" + store.Root})
+	prooffixture.AssertEvents(t, fault, []string{"directory:" + directory, "parent:" + store.Root})
 	if err = reader.VerifySchedulerHostRecordContext(t.Context(), "missing.json", data); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing fence verification: %v", err)
 	}
@@ -58,45 +64,45 @@ func TestSchedulerHostExplicitRecoveryVerifiesExistingFenceOnly(t *testing.T) {
 }
 
 func TestSchedulerHostRecoveryPreservesBarrierFailure(t *testing.T) {
-	store := testStore(t)
+	store := storefixture.Open(t, InitStore)
 	control, err := store.OpenSchedulerHostContext(t.Context(), true)
-	must(t, err)
-	t.Cleanup(func() { must(t, control.Close()) })
-	record := controlTestRecord{Request: "stopped"}
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, control.Close()) })
+	record := controlfixture.Record{Request: "stopped"}
 	_, err = control.Put("stop.json", record)
-	must(t, err)
-	data, err := task.MarshalCanonical(record)
-	must(t, err)
+	testassert.Must(t, err)
+	data, err := controlrecord.MarshalCanonical(record)
+	testassert.Must(t, err)
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, predicate.Default())
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
 	failure := errors.New("stop recovery directory barrier failed")
-	reader.store.faultInjector = &controlVerifyFault{failAt: "directory", failure: failure}
-	if err = reader.VerifySchedulerHostRecordContext(t.Context(), "stop.json", data); !errors.Is(err, failure) || !errors.Is(err, task.ErrEvidenceFault) {
-		t.Fatalf("recovery lost the durability failure: %v", err)
+	reader.store.faultInjector = &prooffixture.VerificationFault{FailAt: "directory", Failure: failure}
+	if err = reader.VerifySchedulerHostRecordContext(t.Context(), "stop.json", data); !errors.Is(err, failure) || !errors.Is(err, prooferr.ErrUncertainDurability) || errors.Is(err, task.ErrEvidenceFault) {
+		t.Fatalf("recovery lost the durability failure or called it an evidence fault: %v", err)
 	}
 }
 
 func TestSchedulerHostReadsUsePinnedRootAndRejectTraversal(t *testing.T) {
-	store := testStore(t)
+	store := storefixture.Open(t, InitStore)
 	control, err := store.OpenSchedulerHostContext(t.Context(), true)
-	must(t, err)
-	t.Cleanup(func() { must(t, control.Close()) })
-	_, err = control.Put("host.json", controlTestRecord{Request: "original"})
-	must(t, err)
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, control.Close()) })
+	_, err = control.Put("host.json", controlfixture.Record{Request: "original"})
+	testassert.Must(t, err)
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, predicate.Default())
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
-	must(t, os.Rename(store.Root, store.Root+"-retained"))
-	must(t, os.MkdirAll(filepath.Join(store.Root, schedulerHostDirectory), 0o700))
-	must(t, os.WriteFile(filepath.Join(store.Root, schedulerHostDirectory, "replacement.json"), []byte("{}"), 0o600))
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
+	testassert.Must(t, os.Rename(store.Root, store.Root+"-retained"))
+	testassert.Must(t, os.MkdirAll(filepath.Join(store.Root, schedulerHostDirectory), 0o700))
+	testassert.Must(t, os.WriteFile(filepath.Join(store.Root, schedulerHostDirectory, "replacement.json"), []byte("{}"), 0o600))
 	names, err := reader.SchedulerHostRecordNamesContext(t.Context())
-	must(t, err)
+	testassert.Must(t, err)
 	if !slices.Contains(names, "host.json") || slices.Contains(names, "replacement.json") {
 		t.Fatalf("read escaped the pinned root: %v", names)
 	}
 	data, err := reader.ReadSchedulerHostRecordContext(t.Context(), "host.json")
-	must(t, err)
+	testassert.Must(t, err)
 	if string(data) != "{\"request\":\"original\"}\n" {
 		t.Fatalf("record changed after root replacement: %q", data)
 	}

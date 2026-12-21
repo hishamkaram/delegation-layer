@@ -8,8 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
-
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
 )
 
@@ -50,7 +49,7 @@ func RunHelper(args []string, _ io.Reader, stdout, stderr io.Writer) error {
 		clear(sentinel)
 		return ErrInvalidHelper
 	}
-	output, err := task.MarshalCanonical(helperOutput{
+	output, err := controlrecord.MarshalCanonical(helperOutput{
 		SchemaVersion: SchemaVersion,
 		Sentinel:      string(sentinel),
 		Eligible:      loaded.Config.Eligible,
@@ -101,7 +100,7 @@ func newInvocationDirectory(artifactDir string) (string, error) {
 }
 
 func writeMarker(path, phase string) error {
-	data, err := task.MarshalCanonical(helperMarker{SchemaVersion: SchemaVersion, Phase: phase})
+	data, err := controlrecord.MarshalCanonical(helperMarker{SchemaVersion: SchemaVersion, Phase: phase})
 	if err != nil {
 		return err
 	}

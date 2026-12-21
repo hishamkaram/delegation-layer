@@ -6,15 +6,15 @@ import (
 	"fmt"
 	"unicode/utf8"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 )
 
 // validateDefinitionEncoding checks the string representation before Go's JSON
 // decoder can replace malformed input with U+FFFD. It only scans string escapes;
 // JSON grammar, fields, duplicates and structure remain owned by DecodeStrict.
 func validateDefinitionEncoding(data []byte) error {
-	if len(data) > task.MaxControlRecordSize {
-		return task.ErrControlRecordTooBig
+	if len(data) > controlrecord.MaxControlRecordSize {
+		return controlrecord.ErrControlRecordTooBig
 	}
 	if !utf8.Valid(data) {
 		return errors.New("definition is not valid UTF-8")

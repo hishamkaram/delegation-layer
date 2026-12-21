@@ -11,6 +11,9 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
+	uidefaults "github.com/hishamkaram/delegation-layer/internal/tui/ui/defaults"
+	uifield "github.com/hishamkaram/delegation-layer/internal/tui/ui/field"
+	uiresult "github.com/hishamkaram/delegation-layer/internal/tui/ui/result"
 )
 
 type Backend interface {
@@ -24,8 +27,7 @@ func Actions(backend Backend, base app.Arguments) []ui.Action {
 		if strings.HasPrefix(operation, "retire-") {
 			command = "retire"
 		}
-		a := ui.Defaults("remote", command)
-		a.Root = base.Root
+		a := uidefaults.Scoped(base.Root, "remote", command)
 		a.RemoteDryRun = operation == "retire-preview"
 		a.RemoteApply = operation == "retire-apply"
 		kind := session.Effect
@@ -48,17 +50,17 @@ func Actions(backend Backend, base app.Arguments) []ui.Action {
 
 func fields(command string) []ui.Field {
 	if command == "list" {
-		return []ui.Field{ui.TextField("After", "optional origin reference cursor", "", func(a *app.Arguments, s string) { a.RemoteAfter = s })}
+		return []ui.Field{uifield.Text("After", "optional origin reference cursor", "", func(a *app.Arguments, s string) { a.RemoteAfter = s })}
 	}
-	result := []ui.Field{ui.TextField("Remote reference", "exact remote:ID", "", func(a *app.Arguments, s string) { a.TaskID = s })}
+	result := []ui.Field{uifield.Text("Remote reference", "exact remote:ID", "", func(a *app.Arguments, s string) { a.TaskID = s })}
 	if command == "usage" || command == "retire" {
-		result = append(result, ui.TextField("Scope", "origin, destination or both", "both", func(a *app.Arguments, s string) { a.RemoteScope = s }))
+		result = append(result, uifield.Text("Scope", "origin, destination or both", "both", func(a *app.Arguments, s string) { a.RemoteScope = s }))
 	}
 	return result
 }
 
 func present(operation app.OperationResult, action string) ui.Feedback {
-	feedback := ui.Result(operation)
+	feedback := uiresult.Describe(operation)
 	feedback.Title = "Remote " + action
 	if operation.Remote == nil {
 		return feedback

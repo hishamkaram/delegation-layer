@@ -12,8 +12,10 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/privatestat"
+	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/envsnapshot"
 	"golang.org/x/sys/unix"
 	"modernc.org/sqlite"
 )
@@ -22,7 +24,7 @@ func cachePath(environment []string, root string) (string, error) {
 	if environment == nil {
 		return "", errors.New("history cache resolution requires a captured environment")
 	}
-	value := func(key string) string { return verifiedexec.EnvironmentValue(environment, key) }
+	value := func(key string) string { return envsnapshot.Value(environment, key) }
 	directory := value("XDG_CACHE_HOME")
 	if runtime.GOOS == "darwin" {
 		directory = filepath.Join(value("HOME"), "Library", "Caches")
@@ -37,7 +39,7 @@ func cachePath(environment []string, root string) (string, error) {
 		return "", err
 	}
 	// Hash only the canonical root pathname, never executable content.
-	path := filepath.Join(canonical, "delegation-layer", "history", "v1", task.ComputeSHA256([]byte(root))+".sqlite")
+	path := filepath.Join(canonical, "delegation-layer", "history", "v1", taskdigest.ComputeSHA256([]byte(root))+".sqlite")
 	if relative, err := filepath.Rel(root, path); err != nil || filepath.IsLocal(relative) {
 		return "", errors.New("history cache must remain outside the execution root")
 	}
@@ -49,18 +51,18 @@ func (c *Catalog) openCache(ctx context.Context, forceRebuild bool) error {
 		return err
 	}
 	var err error
-	c.useLease, err = taskdir.OpenLockFileContext(ctx, c.path+".use", taskdir.LockLevelNone)
+	c.useLease, err = filelease.OpenLockFileContext(ctx, c.path+".use", filelease.LockLevelNone)
 	if err != nil {
 		return err
 	}
-	c.writer, err = taskdir.OpenLockFileContext(ctx, c.path+".scanner", taskdir.LockLevelNone)
+	c.writer, err = filelease.OpenLockFileContext(ctx, c.path+".scanner", filelease.LockLevelNone)
 	if err != nil {
 		return err
 	}
 	if err = c.useLease.LockSHNonblockingContext(ctx); err != nil {
 		return errors.Join(ErrCacheBusy, err)
 	}
-	if err = privateCacheFiles(c.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err = privateCacheFiles(c.path); err != nil && !task.RecordAbsent(err) {
 		return err
 	}
 	if forceRebuild {
@@ -183,7 +185,7 @@ func (c *Catalog) rebuildLeaseReleasable(exclusive bool) bool {
 func removeCacheFiles(database string) error {
 	for _, suffix := range []string{"-shm", "-wal", "-journal", ""} {
 		path := database + suffix
-		if err := privatePath(path, false); errors.Is(err, os.ErrNotExist) {
+		if err := privatePath(path, false); task.RecordAbsent(err) {
 			continue
 		} else if err != nil {
 			return err
@@ -227,7 +229,7 @@ func privateCacheFiles(path string) error {
 		return err
 	}
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
-		if err := privatePath(path+suffix, false); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := privatePath(path+suffix, false); err != nil && !task.RecordAbsent(err) {
 			return err
 		}
 	}
@@ -239,7 +241,7 @@ func privatePath(path string, directory bool) error {
 	if err := unix.Lstat(path, &stat); err != nil {
 		return err
 	}
-	if taskdir.CheckPrivateStat(&stat, os.Geteuid(), directory) != taskdir.PrivateStatAccepted {
+	if privatestat.Check(&stat, os.Geteuid(), directory) != privatestat.Accepted {
 		return fmt.Errorf("history cache path must be private and owned: %s", path)
 	}
 	return nil

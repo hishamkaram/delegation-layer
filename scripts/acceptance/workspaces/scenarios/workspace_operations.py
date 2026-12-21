@@ -8,7 +8,7 @@ import re
 import time
 from typing import Mapping
 
-import scripts.acceptance.private_cli.leases as private_cli_leases
+from scripts.acceptance.private_cli.leases import fifo as private_cli_leases
 from scripts.acceptance.workspaces.closure import validate_managed_workspace_operation_closure
 from scripts.acceptance.evidence.files import digest
 from scripts.acceptance.evidence.files import read_json

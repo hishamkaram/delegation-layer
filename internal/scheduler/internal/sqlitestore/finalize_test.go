@@ -13,12 +13,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/testsupport/txfixture"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
 // faultStore opens an initialized database through the fault connector.
-func faultStore(t *testing.T) (*Store, *faultConnector, string) {
+func faultStore(t *testing.T) (*Store, *txfixture.Connector, string) {
 	t.Helper()
 	root := newRoot(t)
 	if err := Initialize(testContext(t), root, testRootID); err != nil {
@@ -38,9 +41,9 @@ func faultStore(t *testing.T) (*Store, *faultConnector, string) {
 }
 
 // requireOpens checks how many physical connections the store has opened.
-func requireOpens(t *testing.T, connector *faultConnector, want int64) {
+func requireOpens(t *testing.T, connector *txfixture.Connector, want int64) {
 	t.Helper()
-	if got := connector.opens.Load(); got != want {
+	if got := connector.Opens(); got != want {
 		t.Fatalf("%d physical connections opened, want %d", got, want)
 	}
 }
@@ -116,19 +119,19 @@ func TestCommitBusyFromAnIndependentReaderIsUnknownAndRetires(t *testing.T) {
 
 func TestInjectedCommitFaultsAreUnknownAndRetire(t *testing.T) {
 	cases := map[string]struct {
-		fault   finalizationFault
+		fault   txfixture.Fault
 		applied int64
 	}{
-		"before the real commit": {fault: faultCommitBeforeReal, applied: 0},
-		"after the real commit":  {fault: faultCommitAfterReal, applied: 1},
+		"before the real commit": {fault: txfixture.CommitBeforeReal, applied: 0},
+		"after the real commit":  {fault: txfixture.CommitAfterReal, applied: 1},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			store, connector, root := faultStore(t)
 			createMarker(t, store)
-			connector.inject(tc.fault)
+			connector.Inject(tc.fault)
 			err := store.CreateSchedule(testContext(t), testDefinition(testScheduleID))
-			if !errors.Is(err, errCommitOutcomeUnknown) || !errors.Is(err, errInjected) {
+			if !errors.Is(err, errCommitOutcomeUnknown) || !errors.Is(err, txfixture.ErrInjected) {
 				t.Fatalf("err=%v, want unknown commit outcome", err)
 			}
 			requireWritable(t, root)
@@ -144,12 +147,12 @@ func TestInjectedCommitFaultsAreUnknownAndRetire(t *testing.T) {
 func TestClaimWithUnknownCommitNeverGrants(t *testing.T) {
 	store, connector, _ := faultStore(t)
 	createSchedule(t, store, testScheduleID)
-	connector.inject(faultCommitAfterReal)
+	connector.Inject(txfixture.CommitAfterReal)
 	result, err := store.ClaimAndArm(testContext(t), testClaim(testScheduleID, testTaskID, 1_000, 2_000))
-	if !errors.Is(err, errCommitOutcomeUnknown) || result != (contract.ClaimResult{}) || result.AuthorizesInvocation() {
+	if !errors.Is(err, errCommitOutcomeUnknown) || result != (scheduleoccurrence.ClaimResult{}) || result.AuthorizesInvocation() {
 		t.Fatalf("claim = %+v, %v; want zero ClaimUnknown", result, err)
 	}
-	existing := contract.ClaimResult{Outcome: contract.ClaimExisting, TaskID: testTaskID}
+	existing := scheduleoccurrence.ClaimResult{Outcome: scheduleoccurrence.ClaimExisting, TaskID: testTaskID}
 	if again, err := store.ClaimAndArm(testContext(t), testClaim(testScheduleID, testTaskID, 1_000, 2_000)); err != nil || again != existing {
 		t.Fatalf("re-read claim = %+v, %v; want %+v", again, err, existing)
 	}
@@ -159,9 +162,9 @@ func TestRollbackFailureIsReportedAndRetires(t *testing.T) {
 	store, connector, root := faultStore(t)
 	createSchedule(t, store, testScheduleID)
 	createMarker(t, store)
-	connector.inject(faultRollback)
+	connector.Inject(txfixture.Rollback)
 	err := store.CreateSchedule(testContext(t), testDefinition(testScheduleID))
-	if !errors.Is(err, contract.ErrConflict) || !errors.Is(err, errInjected) {
+	if !errors.Is(err, contract.ErrConflict) || !errors.Is(err, txfixture.ErrInjected) {
 		t.Fatalf("err=%v, want the body conflict joined with the rollback fault", err)
 	}
 	requireWritable(t, root)
@@ -204,7 +207,7 @@ func TestCancellationDuringTheBodyRetiresTheConnection(t *testing.T) {
 
 func TestReconnectedConnectionPassesEveryGuard(t *testing.T) {
 	store, connector, _ := faultStore(t)
-	connector.inject(faultCommitBeforeReal)
+	connector.Inject(txfixture.CommitBeforeReal)
 	if err := store.CreateSchedule(testContext(t), testDefinition(testScheduleID)); !errors.Is(err, errCommitOutcomeUnknown) {
 		t.Fatalf("err=%v", err)
 	}
@@ -324,7 +327,7 @@ func TestHeldTransactionCleanupCancelsAndJoinsAnAbandonedOperation(t *testing.T)
 func TestFaultConnectionKeepsTheDriverInterfaceSet(t *testing.T) {
 	_, root := initializedStore(t)
 	connector := storeConnector(t, DatabasePath(root))
-	real, err := connector.base.Connect(testContext(t))
+	real, err := connector.Base.Connect(testContext(t))
 	if err != nil {
 		t.Fatal(err)
 	}

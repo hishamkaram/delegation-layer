@@ -6,8 +6,8 @@ import time
 import uuid
 
 from scripts.acceptance.evidence.validation import require
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
-from scripts.acceptance.private_cli.fixture_records import FixtureInstallation
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.records import FixtureInstallation
 from scripts.acceptance.private_cli.packaged_defaults import isolated_default_state_path
 from scripts.acceptance.private_cli.scheduler.cases import SchedulerCase
 from scripts.acceptance.private_cli.scheduler.host import SchedulerHost

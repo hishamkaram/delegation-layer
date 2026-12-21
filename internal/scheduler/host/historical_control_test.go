@@ -6,13 +6,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
+
+	hostclient "github.com/hishamkaram/delegation-layer/internal/scheduler/host/client"
+	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
+	hostwire "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/wire"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 )
 
-func serveHistoricalControl(e *endpoint, epoch epochRecord) error {
+func serveHistoricalControl(e *endpoint, epoch hostjournal.Epoch) error {
 	return serveHistoricalStatus(e, epoch, "degraded", "")
 }
 
-func serveHistoricalStatus(e *endpoint, epoch epochRecord, state, code string) (resultErr error) {
+func serveHistoricalStatus(e *endpoint, epoch hostjournal.Epoch, state, code string) (resultErr error) {
 	conn, err := e.listener.AcceptUnix()
 	if err != nil {
 		return err
@@ -21,16 +28,16 @@ func serveHistoricalStatus(e *endpoint, epoch epochRecord, state, code string) (
 	if err = conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
 		return err
 	}
-	var request wireRequest
-	if err = readFrame(bufio.NewReader(conn), &request); err != nil {
+	var request hostwire.Request
+	if err = hostwire.Read(bufio.NewReader(conn), &request); err != nil {
 		return err
 	}
 	if request.BuildID != epoch.BuildID || request.Epoch != epoch.Epoch || request.RootID != epoch.RootID {
-		return ErrIdentity
+		return protocol.ErrIdentity
 	}
 	// Protocol fixture only: no runtime or readiness authority exists here.
-	status := Status{State: state, HostReady: state == "ready", StopAccepted: state == "stopping", Protocol: epoch.Protocol, Epoch: epoch.Epoch, Host: epoch.Host, BuildID: epoch.BuildID}
-	return writeFrame(conn, wireResponse{Status: statusWire(status), Code: code})
+	status := protocol.Status{State: state, HostReady: state == "ready", StopAccepted: state == "stopping", Protocol: epoch.Protocol, Epoch: epoch.Epoch, Host: epoch.Host, BuildID: epoch.BuildID}
+	return hostwire.Write(conn, hostwire.Response{Status: hostwire.EncodeStatus(status), Code: code})
 }
 
 func TestHostLegacyControlEchoDoesNotNeedCurrentExecutableDigest(t *testing.T) {
@@ -47,7 +54,7 @@ func TestHostLegacyControlEchoDoesNotNeedCurrentExecutableDigest(t *testing.T) {
 	epoch := epochFixture(t, config, endpoint)
 	epoch.BuildID = strings.Repeat("a", 64) // Immutable historical record data.
 	journal := journalForStore(t, config.Store)
-	if _, err = publishRecord(t.Context(), journal, epochName(1), epoch); err != nil {
+	if _, err = hostjournal.Publish(t.Context(), journal, hostjournal.EpochName(1), epoch); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
@@ -56,17 +63,17 @@ func TestHostLegacyControlEchoDoesNotNeedCurrentExecutableDigest(t *testing.T) {
 		if closeErr := endpoint.close(); closeErr != nil {
 			t.Error(closeErr)
 		}
-		receive(t, done)
+		hostgate.Receive(t, done)
 		if servedErr != nil {
 			t.Error(servedErr)
 		}
 	})
 	go func() { defer close(done); servedErr = serveHistoricalControl(endpoint, epoch) }()
-	status, err := Observe(t.Context(), queryFor(t, config))
+	status, err := hostclient.Observe(t.Context(), queryFor(t, config))
 	if err != nil || status.BuildID != epoch.BuildID || status.Epoch != epoch.Epoch || status.State != "degraded" || status.LastError != "" {
 		t.Fatalf("historical control required current executable contents: %+v %v", status, err)
 	}
-	if err = CheckCompatible(status); err != nil {
+	if err = protocol.CheckCompatible(status); err != nil {
 		t.Fatalf("compatible historical host was refused: %v", err)
 	}
 }
@@ -84,7 +91,7 @@ func TestObserveMissingHealthRetainsLifecycleWithoutClaimingReady(t *testing.T) 
 		t.Run(tc.state+tc.code, func(t *testing.T) {
 			status, err := observeHistoricalStatus(t, tc.state, tc.code)
 			if tc.wantError {
-				if !errors.Is(err, ErrIdentity) || status.Health != nil {
+				if !errors.Is(err, protocol.ErrIdentity) || status.Health != nil {
 					t.Fatalf("identity failure became unsupported health: %+v %v", status, err)
 				}
 				return
@@ -100,7 +107,7 @@ func TestObserveMissingHealthRetainsLifecycleWithoutClaimingReady(t *testing.T) 
 	}
 }
 
-func observeHistoricalStatus(t *testing.T, state, code string) (Status, error) {
+func observeHistoricalStatus(t *testing.T, state, code string) (protocol.Status, error) {
 	t.Helper()
 	config := testConfig(t, "hold")
 	endpoint, err := newEndpoint()
@@ -109,7 +116,7 @@ func observeHistoricalStatus(t *testing.T, state, code string) (Status, error) {
 	}
 	epoch := epochFixture(t, config, endpoint)
 	journal := journalForStore(t, config.Store)
-	if _, err = publishRecord(t.Context(), journal, epochName(1), epoch); err != nil {
+	if _, err = hostjournal.Publish(t.Context(), journal, hostjournal.EpochName(1), epoch); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -117,10 +124,10 @@ func observeHistoricalStatus(t *testing.T, state, code string) (Status, error) {
 		if closeErr := endpoint.close(); closeErr != nil {
 			t.Error(closeErr)
 		}
-		if serveErr := receive(t, done); serveErr != nil {
+		if serveErr := hostgate.Receive(t, done); serveErr != nil {
 			t.Error(serveErr)
 		}
 	})
 	go func() { done <- serveHistoricalStatus(endpoint, epoch, state, code) }()
-	return Observe(t.Context(), queryFor(t, config))
+	return hostclient.Observe(t.Context(), queryFor(t, config))
 }

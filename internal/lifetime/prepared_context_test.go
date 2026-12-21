@@ -7,10 +7,13 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	lifetimeplan "github.com/hishamkaram/delegation-layer/internal/lifetime/plan"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 )
 
 func TestCreatePreparedContextRejectsMissingOrCanceledAuthority(t *testing.T) {
-	plan := processGroupPlan("context-root", "task", "context-task")
+	plan := lifetimeplan.ProcessGroup("context-root", "task", "context-task")
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	expired, expire := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
@@ -20,7 +23,7 @@ func TestCreatePreparedContextRejectsMissingOrCanceledAuthority(t *testing.T) {
 		ctx  context.Context
 		want error
 	}{
-		{"nil", nil, ErrNilContext},
+		{"nil", nil, scopeerr.ErrNilContext},
 		{"canceled", canceled, context.Canceled},
 		{"expired", expired, context.DeadlineExceeded},
 	} {
@@ -37,7 +40,7 @@ func TestCreatePreparedContextRejectsMissingOrCanceledAuthority(t *testing.T) {
 }
 
 func TestCreatePreparedPlatformPropagatesContextToNativeOpen(t *testing.T) {
-	plan := processGroupPlan("platform-context-root", "task", "platform-context-task")
+	plan := lifetimeplan.ProcessGroup("platform-context-root", "task", "platform-context-task")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	// Bypass the public entry gate: the platform must pass this context to its
@@ -52,9 +55,9 @@ func TestCreatePreparedPlatformPropagatesContextToNativeOpen(t *testing.T) {
 }
 
 func TestCreatePreparedContextRetainsNativePlanAndLegacyWrapper(t *testing.T) {
-	plan := processGroupPlan("native-context-root", "task", "native-context-task")
-	for _, create := range []func(Plan) (*Scope, error){
-		func(plan Plan) (*Scope, error) { return CreatePreparedContext(t.Context(), plan) },
+	plan := lifetimeplan.ProcessGroup("native-context-root", "task", "native-context-task")
+	for _, create := range []func(lifetimeplan.Plan) (*Scope, error){
+		func(plan lifetimeplan.Plan) (*Scope, error) { return CreatePreparedContext(t.Context(), plan) },
 		CreatePrepared,
 	} {
 		scope, err := create(plan)
@@ -70,7 +73,7 @@ func TestCreatePreparedContextRetainsNativePlanAndLegacyWrapper(t *testing.T) {
 }
 
 func TestCreatePreparedContextRejectsInvalidPlan(t *testing.T) {
-	if scope, err := CreatePreparedContext(t.Context(), Plan{}); scope != nil || !errors.Is(err, ErrInvalidRef) {
+	if scope, err := CreatePreparedContext(t.Context(), lifetimeplan.Plan{}); scope != nil || !errors.Is(err, scopeerr.ErrInvalidRef) {
 		t.Fatalf("invalid native plan accepted: %v %v", scope, err)
 	}
 }
@@ -83,7 +86,7 @@ func releasePreparedContextScope(t *testing.T, scope *Scope) {
 }
 
 func TestOpenPreparedContextRejectsMissingOrCanceledAuthority(t *testing.T) {
-	plan := processGroupPlan("open-context-root", "task", "open-context-task")
+	plan := lifetimeplan.ProcessGroup("open-context-root", "task", "open-context-task")
 	var missing context.Context
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -94,7 +97,7 @@ func TestOpenPreparedContextRejectsMissingOrCanceledAuthority(t *testing.T) {
 		ctx  context.Context
 		want error
 	}{
-		{"nil", missing, ErrNilContext},
+		{"nil", missing, scopeerr.ErrNilContext},
 		{"canceled", canceled, context.Canceled},
 		{"expired", expired, context.DeadlineExceeded},
 	} {
@@ -113,12 +116,12 @@ func TestOpenPreparedContextRejectsMissingOrCanceledAuthority(t *testing.T) {
 }
 
 func TestOpenPreparedContextProcessGroupRemainsAbsentWithLegacyWrapper(t *testing.T) {
-	plan := processGroupPlan("open-active-root", "task", "open-active-task")
+	plan := lifetimeplan.ProcessGroup("open-active-root", "task", "open-active-task")
 	for _, test := range []struct {
 		name string
-		open func(Plan) (*Scope, error)
+		open func(lifetimeplan.Plan) (*Scope, error)
 	}{
-		{"active context", func(plan Plan) (*Scope, error) { return OpenPreparedContext(t.Context(), plan) }},
+		{"active context", func(plan lifetimeplan.Plan) (*Scope, error) { return OpenPreparedContext(t.Context(), plan) }},
 		{"legacy wrapper", OpenPrepared},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -128,7 +131,7 @@ func TestOpenPreparedContextProcessGroupRemainsAbsentWithLegacyWrapper(t *testin
 					t.Error(releaseErr)
 				}
 			}
-			if scope != nil || !errors.Is(err, ErrScopeAbsent) {
+			if scope != nil || !errors.Is(err, scopeerr.ErrScopeAbsent) {
 				t.Fatalf("process-group recovery invented a persistent resource: scope=%v err=%v", scope, err)
 			}
 		})
@@ -136,7 +139,7 @@ func TestOpenPreparedContextProcessGroupRemainsAbsentWithLegacyWrapper(t *testin
 }
 
 func TestOpenPreparedContextRejectsInvalidPlan(t *testing.T) {
-	if scope, err := OpenPreparedContext(t.Context(), Plan{}); scope != nil || !errors.Is(err, ErrInvalidRef) {
+	if scope, err := OpenPreparedContext(t.Context(), lifetimeplan.Plan{}); scope != nil || !errors.Is(err, scopeerr.ErrInvalidRef) {
 		t.Fatalf("invalid recovery plan accepted: scope=%v err=%v", scope, err)
 	}
 }

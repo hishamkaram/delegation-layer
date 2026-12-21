@@ -28,7 +28,7 @@ class RemoteSSHWorkflowTests(unittest.TestCase):
         self.assertNotIn("DELEGATE_TOOL_DOWNLOAD_TOKEN", proof)
         install = self.steps["Install pinned SSH supervisor"]
         self.assertIn("DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}", install)
-        self.assertIn("run: ./scripts/install-test-supervisor.sh", install)
+        self.assertIn("run: ./scripts/pueue_assets/install.sh", install)
         self.assertNotIn("continue-on-error", self.job)
         self.assertNotIn("guard=false", self.job)
         self.assertIn("go-version-file: '.go-version'", self.job)

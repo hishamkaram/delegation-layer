@@ -6,24 +6,29 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskdisposition "github.com/hishamkaram/delegation-layer/internal/task/disposition"
+	lifetimeclosure "github.com/hishamkaram/delegation-layer/internal/task/lifetime/closure"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/disposition"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/lifetimepath"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/persisttime"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootbinding"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/settlementnative"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/taskfacts"
 )
 
 const operatorDispositionName = "operator-disposition.json"
-
-// OperatorDispositionNative supplies positive native observations while this
-// storage owner retains all task exclusions. Unknown facts must fail closed.
-type OperatorDispositionNative interface {
-	CurrentBootID() (string, error)
-	SameBoot(recorded, current string) bool
-	ProcessAbsent(pid int, start string) (bool, error)
-}
 
 // PrepareOperatorDispositionContext observes an exact ended task under all
 // existing execution exclusions. Its caller retains the current supervisor
 // generation lease and supplies a canonically matched queue observation.
 // It never creates a lock, probes write support or persists preparation state.
-func (td *TaskDir) PrepareOperatorDispositionContext(ctx context.Context, queue task.OperatorDispositionQueue, native OperatorDispositionNative) (subject task.OperatorDispositionSubject, challenge string, resultErr error) {
+func (td *TaskDir) PrepareOperatorDispositionContext(ctx context.Context, queue taskdisposition.OperatorDispositionQueue, native settlementnative.OperatorDispositionNative) (subject taskdisposition.OperatorDispositionSubject, challenge string, resultErr error) {
 	if err := td.operatorDispositionContext(ctx); err != nil {
 		return subject, "", err
 	}
@@ -33,10 +38,14 @@ func (td *TaskDir) PrepareOperatorDispositionContext(ctx context.Context, queue 
 		if err != nil {
 			return err
 		}
-		if err = td.requireOperatorDispositionEligibleContext(ctx, subject, queue, native); err != nil {
+		inspection, err := td.InspectContext(ctx)
+		if err != nil {
 			return err
 		}
-		challenge, err = task.OperatorDispositionChallenge(subject)
+		if err = td.requireOperatorDispositionEligibleContext(ctx, subject, queue, native, inspection, ObserveControlReads); err != nil {
+			return err
+		}
+		challenge, err = taskdisposition.OperatorDispositionChallenge(subject)
 		return err
 	})
 	return subject, challenge, resultErr
@@ -45,11 +54,11 @@ func (td *TaskDir) PrepareOperatorDispositionContext(ctx context.Context, queue 
 // ConfirmOperatorDispositionContext is the sole sidecar writer. A matching
 // immutable winner is returned before clock construction or another write.
 // No terminal, native-lifetime or resource record is changed.
-func (td *TaskDir) ConfirmOperatorDispositionContext(ctx context.Context, queue task.OperatorDispositionQueue, challenge string, native OperatorDispositionNative) (winner *task.OperatorDispositionRecord, resultErr error) {
+func (td *TaskDir) ConfirmOperatorDispositionContext(ctx context.Context, queue taskdisposition.OperatorDispositionQueue, challenge string, native settlementnative.OperatorDispositionNative) (winner *taskdisposition.OperatorDispositionRecord, resultErr error) {
 	if err := td.operatorDispositionContext(ctx); err != nil {
 		return nil, err
 	}
-	if err := task.ValidateSHA256(challenge); err != nil {
+	if err := taskdigest.ValidateSHA256(challenge); err != nil {
 		return nil, err
 	}
 	resultErr = td.withTaskObservationExclusionContext(ctx, false, false, func() error {
@@ -63,7 +72,7 @@ func (td *TaskDir) ConfirmOperatorDispositionContext(ctx context.Context, queue 
 // ReadOperatorDispositionContext validates immutable identity only. This
 // read grants neither native closure nor permission for maintenance; that
 // consumer must recheck owners, the exact ended queue row and native absence.
-func (td *TaskDir) ReadOperatorDispositionContext(ctx context.Context) (*task.OperatorDispositionRecord, error) {
+func (td *TaskDir) ReadOperatorDispositionContext(ctx context.Context) (*taskdisposition.OperatorDispositionRecord, error) {
 	if err := td.operatorDispositionContext(ctx); err != nil {
 		return nil, err
 	}
@@ -74,23 +83,23 @@ func (td *TaskDir) ReadOperatorDispositionContext(ctx context.Context) (*task.Op
 	return td.readOperatorDispositionWithPinContext(ctx, pin)
 }
 
-func (td *TaskDir) readOperatorDispositionWithPinContext(ctx context.Context, pin RootPin) (*task.OperatorDispositionRecord, error) {
-	var record task.OperatorDispositionRecord
+func (td *TaskDir) readOperatorDispositionWithPinContext(ctx context.Context, pin RootPin) (*taskdisposition.OperatorDispositionRecord, error) {
+	var record taskdisposition.OperatorDispositionRecord
 	if err := td.store.readRecordContext(ctx, filepath.Join(td.Dir, operatorDispositionName), &record); err != nil {
 		return nil, err
 	}
-	if err := task.ValidateOperatorDispositionRecord(&record); err != nil {
-		return nil, errors.Join(task.ErrEvidenceFault, err)
+	if err := taskdisposition.ValidateOperatorDispositionRecord(&record); err != nil {
+		return nil, prooferr.Classify(task.ErrEvidenceFault, err)
 	}
 	subject, err := td.operatorDispositionSubjectWithPinContext(ctx, pin)
-	if observationInterrupted(err) {
+	if prooferr.ContextInterruptionOnly(err) {
 		return nil, err
 	}
 	if err != nil {
-		return nil, errors.Join(task.ErrEvidenceFault, err)
+		return nil, prooferr.Classify(task.ErrEvidenceFault, err)
 	}
-	if record.Subject != subject {
-		return nil, fmt.Errorf("%w: operator disposition no longer matches immutable task evidence", task.ErrIdentityMismatch)
+	if err = disposition.Match(record, subject); err != nil {
+		return nil, err
 	}
 	return &record, nil
 }
@@ -98,12 +107,23 @@ func (td *TaskDir) readOperatorDispositionWithPinContext(ctx context.Context, pi
 // ReadSupervisorMaintenancePermissionContext is maintenance-specific. Its
 // caller validates the current queue mapping under its generation lease; this
 // owner revalidates the sidecar and task exclusions through the observation.
-func (td *TaskDir) ReadSupervisorMaintenancePermissionContext(ctx context.Context, queue task.OperatorDispositionQueue, native OperatorDispositionNative) (allowed bool, resultErr error) {
+func (td *TaskDir) ReadSupervisorMaintenancePermissionContext(ctx context.Context, queue taskdisposition.OperatorDispositionQueue, native settlementnative.OperatorDispositionNative) (allowed bool, resultErr error) {
+	return td.supervisorMaintenancePermissionContext(ctx, queue, native, false)
+}
+
+// ProveSupervisorMaintenancePermissionContext is the same permission for a
+// caller that changes the supervisor on it: the disposition and the lifetime
+// records it was checked against are proven durable before it is granted.
+func (td *TaskDir) ProveSupervisorMaintenancePermissionContext(ctx context.Context, queue taskdisposition.OperatorDispositionQueue, native settlementnative.OperatorDispositionNative) (allowed bool, resultErr error) {
+	return td.supervisorMaintenancePermissionContext(ctx, queue, native, true)
+}
+
+func (td *TaskDir) supervisorMaintenancePermissionContext(ctx context.Context, queue taskdisposition.OperatorDispositionQueue, native settlementnative.OperatorDispositionNative, prove bool) (allowed bool, resultErr error) {
 	if err := td.operatorDispositionContext(ctx); err != nil {
 		return false, err
 	}
 	// A task without a disposition retains its original policy and error paths.
-	_, err := td.store.readBytesContext(ctx, filepath.Join(td.Dir, operatorDispositionName), task.MaxControlRecordSize)
+	_, err := td.store.readBytesContext(ctx, filepath.Join(td.Dir, operatorDispositionName), controlrecord.MaxControlRecordSize)
 	if task.RecordAbsent(err) {
 		return false, nil
 	}
@@ -118,6 +138,11 @@ func (td *TaskDir) ReadSupervisorMaintenancePermissionContext(ctx context.Contex
 		if readErr = td.requireOperatorDispositionNativeContext(ctx, record.Subject, queue, native); readErr != nil {
 			return readErr
 		}
+		if prove {
+			if readErr = errors.Join(td.store.acknowledgeDirectory(td.Dir), td.store.acknowledgeDirectory(filepath.Join(td.Dir, lifetimepath.Directory))); readErr != nil {
+				return readErr
+			}
+		}
 		allowed = true
 		return nil
 	})
@@ -131,16 +156,16 @@ func (td *TaskDir) operatorDispositionContext(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (td *TaskDir) operatorDispositionSubjectContext(ctx context.Context) (task.OperatorDispositionSubject, error) {
+func (td *TaskDir) operatorDispositionSubjectContext(ctx context.Context) (taskdisposition.OperatorDispositionSubject, error) {
 	pin, err := td.store.PinRootContext(ctx)
 	if err != nil {
-		return task.OperatorDispositionSubject{}, err
+		return taskdisposition.OperatorDispositionSubject{}, err
 	}
 	return td.operatorDispositionSubjectWithPinContext(ctx, pin)
 }
 
-func (td *TaskDir) operatorDispositionSubjectWithPinContext(ctx context.Context, pin RootPin) (task.OperatorDispositionSubject, error) {
-	var subject task.OperatorDispositionSubject
+func (td *TaskDir) operatorDispositionSubjectWithPinContext(ctx context.Context, pin RootPin) (taskdisposition.OperatorDispositionSubject, error) {
+	var subject taskdisposition.OperatorDispositionSubject
 	var err error
 	if _, _, _, _, err = td.loadAndValidatePreparedSetContext(ctx); err != nil {
 		return subject, err
@@ -149,101 +174,53 @@ func (td *TaskDir) operatorDispositionSubjectWithPinContext(ctx context.Context,
 	if err != nil {
 		return subject, err
 	}
-	evidence, err := LoadLifetimeEvidenceContext(ctx, td)
+	evidence, err := lifetimeread.LoadEvidence(ctx, td)
 	if err != nil {
 		return subject, err
 	}
-	if evidence.Intent == nil || evidence.Registration == nil || evidence.Worker == nil {
-		return subject, fmt.Errorf("%w: settlement requires complete intent, registration and worker identity", task.ErrEvidenceFault)
-	}
-	subject = task.OperatorDispositionSubject{RootDevice: pin.Device(), RootInode: pin.Inode(), Receipt: *receipt, BootID: evidence.Registration.BootID, Permission: task.OperatorPermissionSupervisorMaintenance}
-	for _, item := range []struct {
-		record any
-		digest *string
-	}{{evidence.Intent, &subject.IntentSHA256}, {evidence.Registration, &subject.RegistrationSHA256}, {evidence.Worker, &subject.WorkerSHA256}} {
-		data, marshalErr := task.MarshalCanonical(item.record)
-		if marshalErr != nil {
-			return subject, marshalErr
-		}
-		*item.digest = task.ComputeSHA256(data)
-	}
-	subject.LaunchSetSHA256, err = task.LifetimeLaunchSetDigest(evidence.Launches)
-	return subject, errors.Join(err, ctx.Err())
+	return disposition.Subject(rootbinding.Coordinates(pin), receipt, evidence, ctx.Err)
 }
 
-func (td *TaskDir) requireOperatorDispositionEligibleContext(ctx context.Context, subject task.OperatorDispositionSubject, queue task.OperatorDispositionQueue, native OperatorDispositionNative) error {
-	inspection, err := td.InspectContext(ctx)
-	if err != nil {
-		return err
-	}
-	if inspection.Publication != task.PublicationUnknown || inspection.SealExists || inspection.OutcomeExists {
+func (td *TaskDir) requireOperatorDispositionEligibleContext(ctx context.Context, subject taskdisposition.OperatorDispositionSubject, queue taskdisposition.OperatorDispositionQueue, native settlementnative.OperatorDispositionNative, inspection *taskfacts.TaskInspection, reading ControlReading) error {
+	if inspection.HasPublication() {
 		return fmt.Errorf("%w: real publication evidence must be collected", task.ErrTerminalTask)
 	}
-	evidence, err := LoadLifetimeEvidenceContext(ctx, td)
+	evidence, err := lifetimeread.LoadEvidence(ctx, td)
 	if err != nil {
 		return err
 	}
-	closure, err := task.ResolveLifetimeClosure(evidence)
+	closure, err := lifetimeclosure.ResolveLifetimeClosure(evidence)
 	if err != nil {
 		return err
 	}
 	if closure.Closed() {
+		// A closure arriving after preparation disqualifies confirmation.
+		// A successful confirmation proves its subject after the native checks.
+		if reading == ProveControlReads {
+			if err = td.store.acknowledgeDirectory(filepath.Join(td.Dir, lifetimepath.Directory)); err != nil {
+				return err
+			}
+		}
 		return fmt.Errorf("%w: canonical lifetime closure already exists", task.ErrTerminalTask)
 	}
 	return td.requireOperatorDispositionNativeContext(ctx, subject, queue, native)
 }
 
-func (td *TaskDir) requireOperatorDispositionNativeContext(ctx context.Context, subject task.OperatorDispositionSubject, queue task.OperatorDispositionQueue, native OperatorDispositionNative) error {
+func (td *TaskDir) requireOperatorDispositionNativeContext(ctx context.Context, subject taskdisposition.OperatorDispositionSubject, queue taskdisposition.OperatorDispositionQueue, native settlementnative.OperatorDispositionNative) error {
 	if native == nil {
 		return task.ErrInvalidPermit
 	}
-	if !queue.Ended || queue.NumericTaskID != subject.Receipt.NumericTaskID || queue.Label != subject.Receipt.Label {
-		return fmt.Errorf("%w: settlement requires the exact matching ended supervisor row", task.ErrIdentityMismatch)
+	if err := disposition.Queue(subject, queue); err != nil {
+		return err
 	}
-	evidence, err := LoadLifetimeEvidenceContext(ctx, td)
+	evidence, err := lifetimeread.LoadEvidence(ctx, td)
 	if err != nil {
 		return err
 	}
-	if err = operatorDispositionCooperativeEvidence(evidence); err != nil {
-		return err
-	}
-	registration, worker := evidence.Registration, evidence.Worker
-	if err = ctx.Err(); err != nil {
-		return err
-	}
-	boot, err := native.CurrentBootID()
-	if err != nil {
-		return err
-	}
-	if !native.SameBoot(registration.BootID, boot) || !native.SameBoot(worker.BootID, boot) {
-		return fmt.Errorf("%w: settlement requires verified current-boot identities; use explicit recovery for a previous boot", task.ErrIdentityMismatch)
-	}
-	if err = requireOperatorProcessAbsent(ctx, native, worker.PID, worker.ProcessStart); err != nil {
-		return err
-	}
-	for _, launch := range evidence.Launches {
-		if err = requireOperatorProcessAbsent(ctx, native, launch.PID, launch.ProcessStart); err != nil {
-			return err
-		}
-	}
-	return ctx.Err()
+	return settlementnative.Require(ctx, evidence, native)
 }
 
-func requireOperatorProcessAbsent(ctx context.Context, native OperatorDispositionNative, pid int, start string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	absent, err := native.ProcessAbsent(pid, start)
-	if err != nil {
-		return err
-	}
-	if !absent {
-		return fmt.Errorf("%w: an exact recorded worker or launch is still live", task.ErrLockBusy)
-	}
-	return ctx.Err()
-}
-
-func (td *TaskDir) commitOperatorDispositionContext(ctx context.Context, candidate *task.OperatorDispositionRecord) (*task.OperatorDispositionRecord, error) {
+func (td *TaskDir) commitOperatorDispositionContext(ctx context.Context, candidate *taskdisposition.OperatorDispositionRecord) (*taskdisposition.OperatorDispositionRecord, error) {
 	readSame := func() (bool, error) {
 		old, err := td.ReadOperatorDispositionContext(ctx)
 		return err == nil && *old == *candidate, err
@@ -253,7 +230,16 @@ func (td *TaskDir) commitOperatorDispositionContext(ctx context.Context, candida
 		winner, readErr := td.ReadOperatorDispositionContext(ctx)
 		if readErr == nil {
 			if *winner != *candidate {
-				return winner, errors.Join(writeErr, task.ErrInvariantFault)
+				// A conflicting winner is reported only once proven durable.
+				if ackErr := td.acknowledgeRecord(operatorDispositionName); ackErr != nil {
+					return nil, errors.Join(writeErr, ackErr)
+				}
+				return winner, prooferr.Classify(task.ErrInvariantFault, writeErr)
+			}
+			if errors.Is(writeErr, prooferr.ErrUncertainDurability) {
+				// The matching winner's publication proof failed; a retry
+				// repeats it before anything is confirmed.
+				return nil, writeErr
 			}
 			return winner, writeErr
 		}
@@ -265,13 +251,10 @@ func (td *TaskDir) commitOperatorDispositionContext(ctx context.Context, candida
 	}
 }
 
-func (td *TaskDir) confirmOperatorDispositionWithExclusionContext(ctx context.Context, queue task.OperatorDispositionQueue, challenge string, native OperatorDispositionNative) (*task.OperatorDispositionRecord, error) {
+func (td *TaskDir) confirmOperatorDispositionWithExclusionContext(ctx context.Context, queue taskdisposition.OperatorDispositionQueue, challenge string, native settlementnative.OperatorDispositionNative) (*taskdisposition.OperatorDispositionRecord, error) {
 	existing, err := td.ReadOperatorDispositionContext(ctx)
 	if err == nil {
-		if existing.Challenge != challenge {
-			return nil, fmt.Errorf("%w: another operator disposition already won", task.ErrInvariantFault)
-		}
-		return existing, nil
+		return td.confirmExistingDisposition(existing, challenge)
 	}
 	if !task.RecordAbsent(err) {
 		return nil, err
@@ -280,14 +263,21 @@ func (td *TaskDir) confirmOperatorDispositionWithExclusionContext(ctx context.Co
 	if err != nil {
 		return nil, err
 	}
-	actual, err := task.OperatorDispositionChallenge(subject)
+	actual, err := taskdisposition.OperatorDispositionChallenge(subject)
 	if err != nil {
 		return nil, err
 	}
 	if actual != challenge {
-		return nil, fmt.Errorf("%w: settlement challenge is stale; prepare and review the exact task again", task.ErrIdentityMismatch)
+		if err = td.proveDispositionSubject(); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: settlement challenge is stale; prepare and review the exact task again", taskfault.ErrIdentityMismatch)
 	}
-	if err = td.requireOperatorDispositionEligibleContext(ctx, subject, queue, native); err != nil {
+	inspection, err := td.InspectPublicationContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err = td.requireOperatorDispositionEligibleContext(ctx, subject, queue, native, inspection, ProveControlReads); err != nil {
 		return nil, err
 	}
 	// The existing exclusions already retain maintenance SH. Use the same
@@ -299,17 +289,38 @@ func (td *TaskDir) confirmOperatorDispositionWithExclusionContext(ctx context.Co
 	if err != nil {
 		return nil, err
 	}
-	if after != subject {
-		return nil, fmt.Errorf("%w: settlement subject changed before commit", task.ErrIdentityMismatch)
+	if err = td.proveDispositionSubject(); err != nil {
+		return nil, err
 	}
-	candidate := &task.OperatorDispositionRecord{SchemaVersion: task.SchemaVersion, Subject: subject, Challenge: challenge, ConfirmedAt: timestamp()}
+	if after != subject {
+		return nil, fmt.Errorf("%w: settlement subject changed before commit", taskfault.ErrIdentityMismatch)
+	}
+	candidate := &taskdisposition.OperatorDispositionRecord{SchemaVersion: task.SchemaVersion, Subject: subject, Challenge: challenge, ConfirmedAt: persisttime.Timestamp()}
 	return td.commitOperatorDispositionContext(ctx, candidate)
 }
 
-func operatorDispositionCooperativeEvidence(evidence task.LifetimeEvidence) error {
-	registration, worker := evidence.Registration, evidence.Worker
-	if registration == nil || worker == nil || registration.Assurance != task.LifetimeAssuranceCooperative || registration.ScopeKind != task.LifetimeScopeProcessGroup || registration.OwnerKind != task.LifetimeOwnerTask {
-		return fmt.Errorf("%w: settlement requires an unresolved cooperative task lifetime", task.ErrEvidenceFault)
+func (td *TaskDir) confirmExistingDisposition(existing *taskdisposition.OperatorDispositionRecord, challenge string) (*taskdisposition.OperatorDispositionRecord, error) {
+	// A retry after a failed publication can observe a winner that is
+	// visible but not yet durable. Repeat its barrier, and that of the
+	// lifetime records it names, before confirming. The record's own
+	// barrier covers the receipt in the task directory.
+	if err := td.store.acknowledgeDirectory(filepath.Join(td.Dir, lifetimepath.Directory)); err != nil {
+		return nil, err
 	}
-	return nil
+	if err := td.acknowledgeRecord(operatorDispositionName); err != nil {
+		return nil, err
+	}
+	if existing.Challenge != challenge {
+		return nil, fmt.Errorf("%w: another operator disposition already won", task.ErrInvariantFault)
+	}
+	return existing, nil
+}
+
+// A confirmation compares the lifetime facts and the task's receipt. Both
+// directories must be proven before committing or rejecting that subject.
+func (td *TaskDir) proveDispositionSubject() error {
+	if err := td.store.acknowledgeDirectory(filepath.Join(td.Dir, lifetimepath.Directory)); err != nil {
+		return err
+	}
+	return td.store.acknowledgeDirectory(td.Dir)
 }

@@ -24,6 +24,7 @@ from scripts.acceptance.lifetime.identity import ordinary_lifetime_owner_digest
 from scripts.acceptance.lifetime.policy import LIFETIME_LAUNCH_FIELDS
 from scripts.acceptance.lifetime.policy import LIFETIME_LAUNCH_OPTIONAL_FIELDS
 from scripts.acceptance.lifetime.policy import _account_lifetime_launch
+from scripts.acceptance.lifetime.policy import _go_int
 from scripts.acceptance.lifetime.policy import _validate_lifetime_intent
 from scripts.acceptance.lifetime.policy import _validate_lifetime_registration
 from scripts.acceptance.lifetime.policy import _validate_lifetime_termination
@@ -81,7 +82,8 @@ def _validate_managed_lifetime(
         root=root, task=task, window_deadline=window_deadline,
     )
     _validate_lifetime_wait(
-        assurance=assurance, evidence=evidence, launches=launches, recovered=recovered,
+        assurance=assurance, evidence=evidence,
+        launches=launches, recovered=recovered,
         registration_digest=registration_digest, root=root, task=task, wait=wait, worker=worker,
         worker_digest=worker_digest, worker_started=worker_started,
     )
@@ -95,7 +97,8 @@ def _validate_managed_lifetime(
     )
     if recovered:
         _validate_lifetime_absence_completion(
-            wait=wait, root=root, task=task, recorded_boot=str(registration["boot_id"]), registration_digest=registration_digest,
+            wait=wait, root=root, task=task, recorded_boot=str(registration["boot_id"]),
+            registration_digest=registration_digest,
             intent_digest="", worker=worker, worker_digest=worker_digest, termination=termination)
     return {"intent": intent, "registration": registration, "worker": worker,
             "worker_wait": wait, "launches": launches, "termination": termination}
@@ -128,7 +131,8 @@ def _validate_intent_only_lifetime_absence(
         ),
                 f"unregistered lifetime has a worker start guard for {task}")
     _validate_lifetime_absence_completion(
-        wait=wait, root=root, task=task, recorded_boot=str(intent["boot_id"]), registration_digest="",
+        wait=wait, root=root, task=task, recorded_boot=str(intent["boot_id"]),
+        registration_digest="",
         intent_digest=digest(intent_path), worker=None, worker_digest="", termination=None)
     return {"intent": intent, "registration": None, "worker": None,
             "worker_wait": wait, "launches": [], "termination": None}
@@ -181,7 +185,7 @@ def _read_lifetime_worker(
         if not (type(worker.get("schema_version")) is int and worker["schema_version"] == 1 and
                 worker.get("root_id") == root and worker.get("task_id") == task and
                 worker.get("registration_sha256") == registration_digest and
-                type(worker_pid) is int and worker_pid > 0 and
+                _go_int(worker_pid) and worker_pid > 0 and
                 _lifetime_token(worker.get("process_start")) and
                 worker.get("boot_id") == registration.get("boot_id")):
             raise AcceptanceFailure(f"{evidence} lifetime worker binding mismatch for {task}")
@@ -225,12 +229,15 @@ def _read_lifetime_launches(
                     label=f"{evidence} lifetime launch {sequence} for {task}")
         pid = launch.get("pid")
         pgid = launch.get("pgid", 0)
+        # Go omits a zero pgid; a written-out zero is evidence Go never wrote.
+        require(pgid != 0 or "pgid" not in launch,
+                f"{evidence} lifetime launch binding mismatch for {task}")
         if not (type(launch.get("schema_version")) is int and launch["schema_version"] == 1 and
                 launch.get("root_id") == root and launch.get("task_id") == task and
                 launch.get("registration_sha256") == registration_digest and
                 type(launch.get("sequence")) is int and launch["sequence"] == sequence and
-                type(pid) is int and pid > 0 and
-                type(pgid) is int and pgid >= 0 and _lifetime_token(launch.get("process_start"))):
+                _go_int(pid) and pid > 0 and
+                _go_int(pgid) and pgid >= 0 and _lifetime_token(launch.get("process_start"))):
             raise AcceptanceFailure(f"{evidence} lifetime launch binding mismatch for {task}")
         launched_at = _canonical_timestamp(
             launch.get("started_at"), f"{evidence} lifetime launch started_at for {task}")

@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 )
 
 func TestRecordCodecPreservesCanonicalBytes(t *testing.T) {
@@ -22,7 +24,7 @@ func TestRecordCodecPreservesCanonicalBytes(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("migration record bytes changed:\n got: %q\nwant: %q", got, want)
 	}
-	if task.ComputeSHA256(got) != "ebc5cc7ed7ab6f0757fbd0845d940287c47710538026426895f41e4f404237d6" {
+	if taskdigest.ComputeSHA256(got) != "ebc5cc7ed7ab6f0757fbd0845d940287c47710538026426895f41e4f404237d6" {
 		t.Fatal("legacy migration record digest changed")
 	}
 	history, invalid := EncodeHistory(History{SchemaVersion: task.SchemaVersion, Migrations: []Record{record}})
@@ -30,7 +32,7 @@ func TestRecordCodecPreservesCanonicalBytes(t *testing.T) {
 		t.Fatal(invalid)
 	}
 	expectedHistory := `{"schema_version":1,"migrations":[` + strings.TrimSuffix(want, "\n") + "]}\n"
-	if string(history) != expectedHistory || task.ComputeSHA256(history) != "1a4bafef1f14aa43b2c2f3f99c0678c466bedc3779b0aa0de09f20fa32ebc2dd" {
+	if string(history) != expectedHistory || taskdigest.ComputeSHA256(history) != "1a4bafef1f14aa43b2c2f3f99c0678c466bedc3779b0aa0de09f20fa32ebc2dd" {
 		t.Fatal("legacy history bytes or digest changed")
 	}
 	decoded, invalid := DecodeRecord(got)
@@ -53,7 +55,7 @@ func TestRecordCodecReturnsTypedViolations(t *testing.T) {
 	}
 	unsupported := record
 	unsupported.SchemaVersion++
-	unsupportedData, err := task.MarshalCanonical(unsupported)
+	unsupportedData, err := controlrecord.MarshalCanonical(unsupported)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +102,7 @@ func TestShutdownAcknowledgmentRequiresRequestDispatchAndPredecessorBirth(t *tes
 			if _, invalid := EncodeRecord(record); invalid == nil || invalid.Code != ViolationProcessState {
 				t.Fatalf("invalid acknowledged shutdown was encoded: %v", invalid)
 			}
-			data, err := task.MarshalCanonical(record)
+			data, err := controlrecord.MarshalCanonical(record)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,7 +120,7 @@ func TestShutdownAcknowledgmentRoundTripsAndOlderStrictReadersRefuse(t *testing.
 		t.Fatal(invalid)
 	}
 	var old legacyShutdownRecord
-	if err := task.DecodeStrict(legacy, &old); err != nil {
+	if err := controlrecord.DecodeStrict(legacy, &old); err != nil {
 		t.Fatalf("frozen older shape did not accept its historical record: %v", err)
 	}
 	record.LegacyShutdownAcknowledged = true
@@ -131,7 +133,7 @@ func TestShutdownAcknowledgmentRoundTripsAndOlderStrictReadersRefuse(t *testing.
 	if invalid != nil || decoded != record {
 		t.Fatalf("acknowledged pending migration did not round trip: record=%+v invalid=%v", decoded, invalid)
 	}
-	if err := task.DecodeStrict(data, &old); err == nil || !strings.Contains(err.Error(), `"legacy_shutdown_acknowledged"`) {
+	if err := controlrecord.DecodeStrict(data, &old); err == nil || !strings.Contains(err.Error(), `"legacy_shutdown_acknowledged"`) {
 		t.Fatalf("older strict record reader did not refuse the populated fact: %v", err)
 	}
 	record.LegacyStopped = true
@@ -148,7 +150,7 @@ func TestShutdownAcknowledgmentRoundTripsAndOlderStrictReadersRefuse(t *testing.
 		SchemaVersion int                    `json:"schema_version"`
 		Migrations    []legacyShutdownRecord `json:"migrations"`
 	}
-	if err := task.DecodeStrict(data, &oldHistory); err == nil || !strings.Contains(err.Error(), `"legacy_shutdown_acknowledged"`) {
+	if err := controlrecord.DecodeStrict(data, &oldHistory); err == nil || !strings.Contains(err.Error(), `"legacy_shutdown_acknowledged"`) {
 		t.Fatalf("older strict history reader did not refuse the populated fact: %v", err)
 	}
 }

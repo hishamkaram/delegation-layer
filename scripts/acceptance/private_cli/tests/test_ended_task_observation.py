@@ -13,7 +13,7 @@ if repository_root not in sys.path:
 
 
 from scripts.acceptance.private_cli import admission as admission_impl
-from scripts.acceptance.private_cli.tests.fixtures import set_up_private_capture_root
+from scripts.acceptance.private_cli.tests.capture.roots import set_up_private_capture_root
 
 
 USER_STOP_REQUEST = "ad2fb080d387694ece599c62defded6e"

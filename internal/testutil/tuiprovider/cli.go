@@ -10,13 +10,15 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
-	"github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/contributorcli"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/tuiprovider/gate"
 	"github.com/hishamkaram/delegation-layer/internal/tui"
-	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
+	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/envsnapshot"
 )
 
 // Run uses the production parser, typed application operations and terminal
@@ -60,10 +62,10 @@ func newDependencies() (app.Dependencies, error) {
 	deps.ResourceChecker = resourcecheck.Clear()
 	deps.PublisherVersion = "tui-contributor-fixture"
 	prepare := deps.Catalog.Candidate
-	deps.PrepareCandidate = func(request task.TaskRecord, environment []string) (provider.ProfileCandidate, error) {
-		runtime := verifiedexec.EnvironmentValue(environment, "DELEGATE_CONTRIBUTOR_RUNTIME")
+	deps.PrepareCandidate = func(request taskspec.TaskRecord, environment []string) (providercandidate.ProfileCandidate, error) {
+		runtime := envsnapshot.Value(environment, "DELEGATE_CONTRIBUTOR_RUNTIME")
 		if err := gate.Wait(runtime, gate.Admission, request.TaskID); err != nil {
-			return provider.ProfileCandidate{}, err
+			return providercandidate.ProfileCandidate{}, err
 		}
 		candidate, err := prepare(request, environment)
 		if err != nil || runtime == "" {
@@ -77,9 +79,9 @@ func newDependencies() (app.Dependencies, error) {
 // The contributor adapter validates this nonsecret directory. Preserve that
 // explicit selection across the canonical saved scope, rather than relying on
 // its installation-adjacent fallback (which is shared across parallel runs).
-func bindFixtureRuntime(candidate provider.ProfileCandidate, runtime string) (provider.ProfileCandidate, error) {
+func bindFixtureRuntime(candidate providercandidate.ProfileCandidate, runtime string) (providercandidate.ProfileCandidate, error) {
 	if candidate.Inspection == nil || candidate.Inspection.Runtime == nil || candidate.Finalize == nil {
-		return provider.ProfileCandidate{}, provider.ErrProfileUnavailable
+		return providercandidate.ProfileCandidate{}, providercontract.ErrProfileUnavailable
 	}
 	value := "DELEGATE_CONTRIBUTOR_RUNTIME=" + runtime
 	definition := *candidate.Inspection
@@ -89,7 +91,7 @@ func bindFixtureRuntime(candidate provider.ProfileCandidate, runtime string) (pr
 	definition.Runtime = &probe
 	candidate.Inspection = &definition
 	finalize := candidate.Finalize
-	candidate.Finalize = func(facts json.RawMessage, observed time.Time) (provider.PreparedProfile, error) {
+	candidate.Finalize = func(facts json.RawMessage, observed time.Time) (providerprofile.PreparedProfile, error) {
 		profile, err := finalize(facts, observed)
 		if err == nil {
 			profile.Plan.Environment = []string{value}

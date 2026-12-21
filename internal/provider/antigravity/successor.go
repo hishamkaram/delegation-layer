@@ -1,8 +1,12 @@
 package antigravity
 
 import (
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/provider/antigravity/printstream"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	providernative "github.com/hishamkaram/delegation-layer/internal/provider/native"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 // PrepareSuccessorCandidate prepares a new exact-session continuation task
@@ -17,13 +21,13 @@ import (
 // revision continues under the current record revision; the unproven base
 // revision, portable records, and every other record keep the recorded
 // predicate. The predecessor record is never modified.
-func PrepareSuccessorCandidate(request task.TaskRecord, predecessor task.MetaRecord, environment []string) (commonprovider.ProfileCandidate, error) {
-	if !commonprovider.HasNativeProfile(predecessor) {
+func PrepareSuccessorCandidate(request taskspec.TaskRecord, predecessor taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
+	if !providernative.HasNativeProfile(predecessor) {
 		return PrepareExistingCandidate(request, predecessor, environment)
 	}
 	predicate := predecessor.Predicate
 	if isUpgradableOutputReference(request.Mode, predicate) {
-		predicate = NewRecordPrintInterpreter(request.Mode).Reference()
+		predicate = printstream.NewRecordPrintInterpreter(request.Mode).Reference()
 	}
 	candidate, err := prepareSuccessorProfile(request, predecessor, environment)
 	if err != nil {
@@ -34,8 +38,8 @@ func PrepareSuccessorCandidate(request task.TaskRecord, predecessor task.MetaRec
 
 // isUpgradableOutputReference reports whether reference is one of the exact
 // envelope or record revisions the current record interpreter corrects.
-func isUpgradableOutputReference(mode string, reference task.PredicateRef) bool {
-	return reference.Equal(newHistoricalCurrentPrintInterpreterForMode(mode).Reference()) ||
-		reference.Equal(NewCurrentPrintInterpreterForMode(mode).Reference()) ||
-		reference.Equal(newHistoricalRecordPrintInterpreter(mode).Reference())
+func isUpgradableOutputReference(mode string, reference predicateref.PredicateRef) bool {
+	return reference.Equal(printstream.NewHistoricalCurrentPrintInterpreterForMode(mode).Reference()) ||
+		reference.Equal(printstream.NewCurrentPrintInterpreterForMode(mode).Reference()) ||
+		reference.Equal(printstream.NewHistoricalRecordPrintInterpreter(mode).Reference())
 }

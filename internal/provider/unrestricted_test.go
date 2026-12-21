@@ -7,7 +7,10 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/provider"
 	"github.com/hishamkaram/delegation-layer/internal/provider/codex"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	cxcontract "github.com/hishamkaram/delegation-layer/internal/provider/codex/contract"
+	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
+	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 func TestUnsupportedPermissionIsTypedBeforePreparation(t *testing.T) {
@@ -15,10 +18,10 @@ func TestUnsupportedPermissionIsTypedBeforePreparation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := task.TaskRecord{Provider: codex.ReviewProvider, Mode: "unrestricted", CanonicalCwd: "/project", RequestedConfig: task.TaskConfig{Permission: "unrestricted", Budget: "1s"}}
+	request := taskspec.TaskRecord{Provider: cxcontract.ReviewProvider, Mode: "unrestricted", CanonicalCwd: "/project", RequestedConfig: taskrequest.TaskConfig{Permission: "unrestricted", Budget: "1s"}}
 	err = catalog.ValidateRequest(request)
-	var refused *provider.UnsupportedPermissionError
-	if !errors.As(err, &refused) || !errors.Is(err, provider.ErrUnsupportedPermission) || !slices.Equal(refused.Supported, []string{"read-only"}) {
+	var refused *providerpermission.UnsupportedPermissionError
+	if !errors.As(err, &refused) || !errors.Is(err, providerpermission.ErrUnsupportedPermission) || !slices.Equal(refused.Supported, []string{"read-only"}) {
 		t.Fatalf("lost actionable refusal: %v", err)
 	}
 }

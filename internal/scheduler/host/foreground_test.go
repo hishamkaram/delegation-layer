@@ -4,19 +4,23 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
+	hostclient "github.com/hishamkaram/delegation-layer/internal/scheduler/host/client"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 )
 
 func TestForegroundRunFencesOlderManagedHostReceipt(t *testing.T) {
 	config := testConfig(t, "hold")
 	process := startHostFixture(t, config)
 	query := queryFor(t, config)
-	old := eventuallyStatus(t, query, func(status Status) bool { return status.Ready })
-	stopped, err := Stop(t.Context(), query)
+	old := eventuallyStatus(t, query, func(status protocol.Status) bool { return status.Ready })
+	stopped, err := hostclient.Stop(t.Context(), query)
 	if err != nil || !stopped.Stopped {
 		t.Fatalf("initial host stop: %+v %v", stopped, err)
 	}
-	receive(t, process.done)
+	hostgate.Receive(t, process.done)
 	lease, err := AcquireHostLease(t.Context(), config.Store)
 	if err != nil {
 		t.Fatal(err)
@@ -51,20 +55,20 @@ func TestForegroundRunFencesOlderManagedHostReceipt(t *testing.T) {
 	if err = foreground.Finish(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	after, err := Observe(t.Context(), query)
+	after, err := hostclient.Observe(t.Context(), query)
 	if err != nil || after.State != "no_host_observed" {
 		t.Fatalf("finished foreground run remained active: %+v %v", after, err)
 	}
 }
 
-func assertForegroundActive(t *testing.T, query Query, oldEpoch string) {
+func assertForegroundActive(t *testing.T, query hostclient.Query, oldEpoch string) {
 	t.Helper()
-	status, err := Observe(t.Context(), query)
+	status, err := hostclient.Observe(t.Context(), query)
 	if err != nil || status.State != "foreground" || status.Epoch == oldEpoch {
 		t.Fatalf("foreground did not replace the old receipt: %+v %v", status, err)
 	}
-	stopped, err := Stop(t.Context(), query)
-	if !errors.Is(err, ErrPending) || stopped.Accepted || stopped.Stopped || stopped.Status.State != "foreground" {
+	stopped, err := hostclient.Stop(t.Context(), query)
+	if !errors.Is(err, protocol.ErrPending) || stopped.Accepted || stopped.Stopped || stopped.Status.State != "foreground" {
 		t.Fatalf("old receipt falsely stopped foreground run: %+v %v", stopped, err)
 	}
 }

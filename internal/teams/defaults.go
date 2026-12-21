@@ -6,18 +6,18 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 )
 
 // Default observes preferences; it never selects a replacement or clears a stale
 // reference. Status is unset, resolved or stale.
-func (c *Catalog) Default(ctx context.Context, project task.TeamProject) (DefaultResult, error) {
+func (c *Catalog) Default(ctx context.Context, project taskteam.TeamProject) (DefaultResult, error) {
 	if err := validateProject(project); err != nil {
 		return DefaultResult{}, err
 	}
 	result := DefaultResult{Status: "unset"}
 	err := c.transact(ctx, catalogRead, func(ctx context.Context, tx *sql.Tx, _ string) error {
-		var ref task.TeamReference
+		var ref taskteam.TeamReference
 		err := tx.QueryRowContext(ctx, `SELECT team_scope, team_id FROM project_defaults
 WHERE project_kind = ? AND project_path = ?`, project.Kind, project.Path).Scan(&ref.Scope, &ref.TeamID)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -29,7 +29,7 @@ WHERE project_kind = ? AND project_path = ?`, project.Kind, project.Path).Scan(&
 		if ref.Scope == "project" {
 			ref.Project = &project
 		}
-		if validationErr := task.ValidateTeamReference(ref); validationErr != nil {
+		if validationErr := taskteam.ValidateTeamReference(ref); validationErr != nil {
 			return fmt.Errorf("%w: project default: %w", ErrSchema, validationErr)
 		}
 		result.Reference = &ref
@@ -53,11 +53,11 @@ WHERE project_kind = ? AND project_path = ?`, project.Kind, project.Path).Scan(&
 	return result, nil
 }
 
-func (c *Catalog) SetDefault(ctx context.Context, project task.TeamProject, ref task.TeamReference) error {
+func (c *Catalog) SetDefault(ctx context.Context, project taskteam.TeamProject, ref taskteam.TeamReference) error {
 	if err := validateProject(project); err != nil {
 		return err
 	}
-	if err := task.ValidateTeamReference(ref); err != nil {
+	if err := taskteam.ValidateTeamReference(ref); err != nil {
 		return err
 	}
 	if ref.Project != nil && *ref.Project != project {
@@ -79,7 +79,7 @@ DO UPDATE SET team_scope = excluded.team_scope, team_id = excluded.team_id`,
 	return err
 }
 
-func (c *Catalog) ClearDefault(ctx context.Context, project task.TeamProject) error {
+func (c *Catalog) ClearDefault(ctx context.Context, project taskteam.TeamProject) error {
 	if err := validateProject(project); err != nil {
 		return err
 	}

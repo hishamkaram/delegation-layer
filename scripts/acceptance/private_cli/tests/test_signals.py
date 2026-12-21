@@ -2,9 +2,7 @@
 
 import json
 from pathlib import Path
-import select
 import signal
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,10 +12,12 @@ from unittest.mock import patch
 from scripts.acceptance.private_cli import application
 from scripts.acceptance.private_cli import finalization
 from scripts.acceptance.private_cli.contention.policy import MODERN_CONTENTION_SCENARIO
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
 from scripts.acceptance.private_cli.nested import refusal
 from scripts.acceptance.private_cli.receipt import AcceptanceReceipt
 from scripts.acceptance.directories.operations import DirectoryOwner
+
+
 class DriverSignalTests(unittest.TestCase):
     def test_signal_with_valid_receipts_does_not_form_a_circular_cause(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -34,54 +34,6 @@ class DriverSignalTests(unittest.TestCase):
             self.assertIsNone(caught.exception.__cause__, "the control error already points back to this signal")
             self.assertEqual(json.loads(output.read_text())["failure"]["exception_type"], "SystemExit")
             self.assertEqual(json.loads(output.with_suffix(".inner.json").read_text())["result"], "FAIL")
-
-    def test_first_signal_during_cleanup_finishes_once_and_preserves_primary(self):
-        for number in (signal.SIGTERM, signal.SIGINT):
-            for scenario in ("ordinary", "refused"):
-                phases = ("success-cleanup", "error-cleanup", "outer-cleanup") if scenario == "refused" else (
-                    "success-cleanup", "error-cleanup")
-                for phase in phases:
-                    with self.subTest(signal=number, scenario=scenario, phase=phase), \
-                            tempfile.TemporaryDirectory() as temporary:
-                        output = Path(temporary) / "receipt.json"
-                        child = subprocess.Popen([sys.executable, "-u", "-m",
-                            "scripts.acceptance.private_cli.tests.signal_fixture", str(output), scenario, phase],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                        try:
-                            if child.stdout is None:
-                                self.fail("owned driver stdout unavailable")
-                            self.assertTrue(select.select([child.stdout], [], [], 15)[0], "cleanup readiness timed out")
-                            self.assertEqual(child.stdout.readline().strip(), "ready")
-                            child.send_signal(number)
-                            stdout, stderr = child.communicate(input="release\n", timeout=30)
-                            expected = (1 if phase == "error-cleanup" else
-                                        -signal.SIGINT if number == signal.SIGINT else 128 + number)
-                            self.assertEqual(child.returncode, expected, stdout + stderr)
-                            inner = output.with_suffix(".inner.json") if scenario == "refused" and phase != "outer-cleanup" else output
-                            self.assertTrue(inner.is_file(), "first cleanup signal prevented the finalizer's receipt")
-                            observed = json.loads(inner.read_text())
-                            self.assertEqual(observed["cleanup_count"], 1)
-                            self.assertEqual(observed["cleanup_child_exit"], -signal.SIGTERM)
-                            self.assertEqual(output.with_suffix(".count").read_text(), "1")
-                            self.assertEqual(json.loads(output.read_text())["result"], "FAIL")
-                            if phase == "error-cleanup":
-                                self.assertEqual(observed["failure"]["exception_type"], "RuntimeError")
-                                self.assertIn("fixture-primary-error", stderr)
-                            elif scenario == "refused":
-                                self.assertEqual(output.with_suffix(".disposed").read_text(), "closed")
-                            else:
-                                self.assertEqual(observed["failure"]["exception_type"],
-                                    "KeyboardInterrupt" if number == signal.SIGINT else "SystemExit")
-                        finally:
-                            if child.poll() is None:
-                                child.kill()
-                            child.wait(timeout=15)
-                            if child.stdin is not None:
-                                child.stdin.close()
-                            if child.stdout is not None:
-                                child.stdout.close()
-                            if child.stderr is not None:
-                                child.stderr.close()
 
     def test_signal_after_receipt_decision_preserves_the_written_receipt(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -123,44 +75,6 @@ class DriverSignalTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 143)
         self.assertIs(caught.exception.__cause__, cleanup_error)
         self.assertEqual({number: signal.getsignal(number) for number in before}, before)
-
-    def test_native_signals_finalize_and_preserve_initiating_exit(self):
-        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            for scenario in ("ordinary", "refused"):
-                with self.subTest(signal=number, scenario=scenario), tempfile.TemporaryDirectory() as temporary:
-                    output = Path(temporary) / "receipt.json"
-                    child = subprocess.Popen([sys.executable, "-u", "-m",
-                                              "scripts.acceptance.private_cli.tests.signal_fixture",
-                                              str(output), scenario],
-                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                    try:
-                        self.assertIsNotNone(child.stdout)
-                        if child.stdout is None:
-                            self.fail("owned driver stdout unavailable")
-                        self.assertTrue(select.select([child.stdout], [], [], 15)[0], "driver readiness timed out")
-                        self.assertEqual(child.stdout.readline().strip(), "ready")
-                        child.send_signal(number)
-                        stdout, stderr = child.communicate(timeout=30)
-                        expected = -signal.SIGINT if number == signal.SIGINT else 128 + number
-                        self.assertEqual(child.returncode, expected, stdout + stderr)
-                        observed = output.with_suffix(".inner.json") if scenario == "refused" else output
-                        receipt = json.loads(observed.read_text())
-                        self.assertEqual(receipt["result"], "FAIL")
-                        self.assertEqual(receipt["initiating_type"],
-                                         "KeyboardInterrupt" if number == signal.SIGINT else "SystemExit")
-                        self.assertEqual(receipt["cleanup_count"], 1)
-                        self.assertEqual(receipt["cleanup_child_exit"], -signal.SIGTERM)
-                        self.assertEqual(output.with_suffix(".count").read_text(), "1")
-                        self.assertFalse(receipt["success"])
-                        self.assertEqual(json.loads(output.read_text())["result"], "FAIL")
-                    finally:
-                        if child.poll() is None:
-                            child.kill()
-                        child.wait(timeout=15)
-                        if child.stdout is not None:
-                            child.stdout.close()
-                        if child.stderr is not None:
-                            child.stderr.close()
 
     def test_handlers_restore_after_the_original_interruption(self):
         numbers = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)

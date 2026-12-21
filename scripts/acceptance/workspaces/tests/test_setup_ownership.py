@@ -11,15 +11,16 @@ from unittest import mock
 
 import scripts.acceptance.workspaces.scenarios.application as application
 import scripts.acceptance.directories.operations as directories_operations
-import scripts.acceptance.private_cli.leases as private_cli_leases
+from scripts.acceptance.private_cli.leases import fifo as private_cli_leases
+from scripts.acceptance.private_cli.leases import gate as fixture_gate
 import scripts.acceptance.private_cli.supervisor as private_cli_supervisor
 import scripts.acceptance.private_cli.root_cleanup as private_cli_root_cleanup
 import scripts.acceptance.processes.operations as processes_operations
 from scripts.acceptance.directories.operations import DirectoryOwner
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.processes.operations import Processes
-from scripts.acceptance.processes.contracts import BoundedCommandError
-from scripts.acceptance.processes.contracts import CommandFailure
+from scripts.acceptance.processes.control.contracts import BoundedCommandError
+from scripts.acceptance.processes.control.contracts import CommandFailure
 from scripts.acceptance.workspaces.scenarios.context import MANAGED_LIFETIME_CLOSURE_TIMEOUT
 from scripts.acceptance.workspaces.scenarios.context import AcceptanceSetupFailure
 from scripts.acceptance.workspaces.scenarios.evidence import ReceiptFinalizer
@@ -415,7 +416,7 @@ class SetupProcessOwnershipTests(unittest.TestCase):
             if lifecycle_locks:
                 for name in ("transition.lock", "bootstrap.lock"):
                     (context.private_config.parent / name).touch(mode=0o600)
-        gate = mock.create_autospec(private_cli_leases.LockedReleaseGate, instance=True)
+        gate = mock.create_autospec(fixture_gate.LockedReleaseGate, instance=True)
         gate.release.side_effect = lambda: events.append("gate-released")
         cohort = mock.create_autospec(private_cli_leases.LiveFIFOLeaseCohort, instance=True)
         cohort.close.side_effect = lambda: events.append("cohort-closed")

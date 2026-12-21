@@ -13,42 +13,16 @@ import re
 import stat
 
 from scripts.acceptance.evidence.json_decoder import unique_object
+from scripts.acceptance.evidence.limits import MAX_CONTROL_BYTES
+from scripts.acceptance.private_cli.nested import causes
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.lifetime.identity import MAX_LIFETIME_LAUNCHES
 from scripts.acceptance.lifetime.identity import _lifetime_launch_sequences
 
-# Control records share task.MaxControlRecordSize; only allowlisted fields of
-# them are exported. The supervisor log is read as a bounded tail.
-CONTROL_RECORD_LIMIT = 1024 * 1024
 LOG_TAIL_LIMIT = 8 * 1024
 IDENTITY = re.compile(r"[0-9a-f]{32}")
 INT64_MAX = 2 ** 63 - 1
 PROJECTION_LIMIT = 16 * 1024
-CAUSE_LINE_LIMIT = 8
-# Lines the guardian and its worker write through the shared lifetime cause
-# diagnostic (log.LstdFlags prefix). Only identities in the producer's closed
-# list are exported; errno and omission counts keep their numbers, and every
-# other token is reported as a fixed marker so free text never leaves the root.
-CAUSE_LINE = re.compile(rb"^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} "
-                        rb"delegate: lifetime (guardian|worker) failed: causes=([^ ]{1,1024})$")
-COUNTED_IDENTITY = re.compile(r"(?:errno|omitted):[0-9]{1,5}")
-# Mirrors lifetimeGuardianSentinels in internal/app/lifetime_guardian_failure.go;
-# a parity test keeps the two lists equal.
-CAUSE_SENTINELS = frozenset((
-    "task.ErrEvidenceFault", "task.ErrIdentityMismatch", "task.ErrInvariantFault",
-    "task.ErrUncertainDurability", "task.ErrLockBusy", "task.ErrTerminalTask", "task.ErrInvalidTaskID",
-    "task.ErrInvalidRootID", "task.ErrUnsupportedSchema", "task.ErrDuplicateKey", "task.ErrTrailingJSON",
-    "task.ErrControlRecordTooBig", "task.ErrInvalidEnum", "task.ErrLifetimeUnlaunched",
-    "lifetime.ErrInvalidRef", "lifetime.ErrInvalidLaunchRef", "lifetime.ErrUnsupported", "lifetime.ErrClosed",
-    "lifetime.ErrScopeAbsent", "lifetime.ErrScopeExists", "lifetime.ErrNilContext", "lifetime.ErrNotEmpty",
-    "lifetime.ErrConflictingSysProc", "lifetime.ErrUnverifiableLaunch", "guardian.ErrProofPending",
-    "guardian.ErrRecoveryPending", "taskdir.ErrUnsupportedFilesystem", "taskdir.ErrLockOrderViolation",
-    "taskdir.ErrLockNotHeld", "verifiedexec.ErrAdmittedExecutableChanged", "context.Canceled",
-    "context.DeadlineExceeded", "os.ErrClosed", "io.EOF", "io.ErrUnexpectedEOF",
-))
-UNKNOWN_IDENTITY = "unknown"
-UNRECOGNIZED_IDENTITY = "unrecognized"
-
 TASK_ENTRIES = ("submit.json", "supervisor.ref.json", "provider.start", "provider.started.json",
                 "provider.exit", "outcome.json", "result.txt", "publish.reject", "raw/stdout", "raw/stderr")
 SCOPE_FIELDS = {"scope_kind": {"cgroup-v2", "process-group"}, "assurance": {"exact", "cooperative"}}
@@ -137,12 +111,12 @@ def _matches_identity(record, identity):
 
 
 def _read_bounded(directory, name):
-    """Read a regular control record of at most CONTROL_RECORD_LIMIT bytes from a pinned directory."""
+    """Read a regular control record of at most MAX_CONTROL_BYTES bytes from a pinned directory."""
     with os.fdopen(os.open(name, READ_FLAGS, dir_fd=directory.fd), "rb") as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             raise ValueError("not a regular file")
-        data = handle.read(CONTROL_RECORD_LIMIT + 1)
-    if len(data) > CONTROL_RECORD_LIMIT:
+        data = handle.read(MAX_CONTROL_BYTES + 1)
+    if len(data) > MAX_CONTROL_BYTES:
         raise ValueError("record exceeds read limit")
     return data
 
@@ -198,14 +172,6 @@ def _launch_inventory(lifetime):
     return {"status": "observed", "count": len(sequences)}
 
 
-def _cause_identity(token):
-    if token in CAUSE_SENTINELS or COUNTED_IDENTITY.fullmatch(token):
-        return token
-    if token.startswith("unknown:"):
-        return UNKNOWN_IDENTITY
-    return UNRECOGNIZED_IDENTITY
-
-
 def _supervisor_causes(root, task, identity):
     try:
         receipt = _read_record(task, "supervisor.ref.json")
@@ -230,10 +196,4 @@ def _supervisor_causes(root, task, identity):
             return {"status": "unavailable", "reason": "not-regular", "numeric_task_id": numeric}
         handle.seek(max(0, info.st_size - LOG_TAIL_LIMIT))
         tail = handle.read(LOG_TAIL_LIMIT)
-    causes = []
-    for line in tail.splitlines():
-        match = CAUSE_LINE.match(line)
-        if match is not None and len(causes) < CAUSE_LINE_LIMIT:
-            identities = match.group(2).decode("ascii", "replace").split(",")
-            causes.append({"role": match.group(1).decode(), "causes": [_cause_identity(token) for token in identities]})
-    return {"status": "observed", "numeric_task_id": numeric, "log_bytes": info.st_size, "lines": causes}
+    return {"status": "observed", "numeric_task_id": numeric, "log_bytes": info.st_size, "lines": causes.parse(tail)}

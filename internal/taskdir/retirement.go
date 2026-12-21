@@ -5,37 +5,47 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/remotedata"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/retention"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	lifetimeclosure "github.com/hishamkaram/delegation-layer/internal/task/lifetime/closure"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	taskoutcome "github.com/hishamkaram/delegation-layer/internal/task/outcome"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
+	"github.com/hishamkaram/delegation-layer/internal/task/rootfeature"
+	"github.com/hishamkaram/delegation-layer/internal/task/rootrecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/sessionclaim"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/executionclosure"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/disappearance"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/persisttime"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/retentionpath"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/retirementmove"
+
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/retirementbinding"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/retirementobservation"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/stopinventory"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
+
 	"golang.org/x/sys/unix"
 )
 
-// Task retention owns three root-level names. Retirement records live outside
-// tasks/ so an absent task directory is classified only through a record, and
-// trash lives outside tasks/ so no task scan ever enumerates a removed tree.
-const (
-	retentionDirectoryName = ".retention"
-	retentionIDsName       = "ids"
-	retentionTrashName     = "trash"
-)
-
-var (
-	// ErrTaskRetentionInactive means retirement was requested before the root
-	// activated TaskRetentionFeature.
-	ErrTaskRetentionInactive = errors.New("task retention is not active for this state root")
-	// ErrTaskRetirementConflict means retirement evidence contradicts the
-	// observed directories. Everything is preserved for inspection; nothing is
-	// renamed or removed.
-	ErrTaskRetirementConflict = errors.New("task retirement evidence conflicts with the state root; preserved for inspection")
-)
+// ErrTaskRetentionInactive means retirement was requested before the root
+// activated TaskRetentionFeature.
+var ErrTaskRetentionInactive = errors.New("task retention is not active for this state root")
 
 // RetirementGuard supplies the eligibility facts owned outside task storage.
 // RetireTaskContext calls it while the task exclusions are held, so it must
@@ -54,6 +64,7 @@ type RetirementInjector interface {
 
 // RetirementResult reports one retirement attempt. Retired means a valid
 // retirement record exists for the task (now or from an earlier attempt).
+// On uncertain durability only TaskID is returned, even on a resumed move.
 type RetirementResult struct {
 	TaskID   string
 	Decision retention.Decision
@@ -64,44 +75,12 @@ type RetirementResult struct {
 	CleanupPending bool
 }
 
-// ReclaimPending names a trash entry that was preserved, with a stable reason.
-type ReclaimPending struct {
-	Name   string
-	Reason string
-}
-
-const (
-	ReclaimPendingBusy             = "busy"
-	ReclaimPendingRecordMissing    = "retirement_record_missing"
-	ReclaimPendingRecordUnreadable = "retirement_record_unreadable"
-	ReclaimPendingIdentityMismatch = "identity_mismatch"
-	ReclaimPendingUnrecognized     = "unrecognized_entry"
-)
-
-// ReclaimResult lists reclaimed task IDs and preserved entries of one bounded
-// pass. Last is the greatest entry name the pass visited; More reports that
-// entries sorting after Last remain unvisited.
-type ReclaimResult struct {
-	Reclaimed []string
-	Pending   []ReclaimPending
-	Last      string
-	More      bool
-}
-
-func (s *Store) retentionPath(parts ...string) string {
-	return filepath.Join(append([]string{s.Root, retentionDirectoryName}, parts...)...)
-}
-
-func (s *Store) retirementRecordPath(id string) string {
-	return s.retentionPath(retentionIDsName, id+".json")
-}
-
 func (s *Store) taskRetentionActiveContext(ctx context.Context) (bool, error) {
 	record, err := readStoreRootRecord(ctx, s)
 	if err != nil {
 		return false, err
 	}
-	return slices.Contains(record.RequiredFeatures, task.TaskRetentionFeature), nil
+	return slices.Contains(record.RequiredFeatures, rootfeature.TaskRetentionFeature), nil
 }
 
 // EnableTaskRetentionContext activates TaskRetentionFeature once. Activation is
@@ -119,10 +98,10 @@ func (s *Store) EnableTaskRetentionContext(ctx context.Context) (resultErr error
 	if err != nil {
 		return err
 	}
-	if slices.Contains(record.RequiredFeatures, task.TaskRetentionFeature) {
-		return s.barrierDir(s.Root)
+	if slices.Contains(record.RequiredFeatures, rootfeature.TaskRetentionFeature) {
+		return s.acknowledgeDirectory(s.Root)
 	}
-	record.RequiredFeatures = append(record.RequiredFeatures, task.TaskRetentionFeature)
+	record.RequiredFeatures = append(record.RequiredFeatures, rootfeature.TaskRetentionFeature)
 	if err = s.replaceRootRecordOwnedContext(ctx, record); err != nil {
 		return err
 	}
@@ -138,8 +117,8 @@ func (s *Store) EnableTaskRetentionContext(ctx context.Context) (resultErr error
 
 // replaceRootRecordOwnedContext publishes record over root.json. The caller
 // holds the exclusive maintenance lease.
-func (s *Store) replaceRootRecordOwnedContext(ctx context.Context, record *task.RootRecord) (resultErr error) {
-	data, err := marshalControlRecord(record)
+func (s *Store) replaceRootRecordOwnedContext(ctx context.Context, record *rootrecord.RootRecord) (resultErr error) {
+	data, err := recordcodec.MarshalControl(record)
 	if err != nil {
 		return err
 	}
@@ -160,52 +139,33 @@ func (s *Store) replaceRootRecordOwnedContext(ctx context.Context, record *task.
 	if err = unix.Renameat(int(parent.Fd()), name, int(parent.Fd()), "root.json"); err != nil {
 		return err
 	}
-	if err = s.barrierDir(s.Root); err != nil {
-		return fmt.Errorf("%w: root upgrade: %w", task.ErrUncertainDurability, err)
+	if err = s.retirementBarrier(s.Root); err != nil {
+		return recordfault.Barrier("root upgrade", err)
 	}
 	return nil
 }
 
 // ReadTaskRetirementContext returns the task's validated retirement record, or
 // nil without error when none exists. It creates nothing.
-func (s *Store) ReadTaskRetirementContext(ctx context.Context, id string) (*task.TaskRetirementRecord, error) {
-	if err := task.ValidateTaskID(id); err != nil {
+func (s *Store) ReadTaskRetirementContext(ctx context.Context, id string) (*taskretirement.TaskRetirementRecord, error) {
+	if err := recordid.ValidateTaskID(id); err != nil {
 		return nil, err
 	}
-	data, err := s.readBytesContext(ctx, s.retirementRecordPath(id), task.MaxTaskRetirementRecordSize)
+	data, err := s.readBytesContext(ctx, retentionpath.Record(s.Root, id), taskretirement.MaxTaskRetirementRecordSize)
 	if task.RecordAbsent(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var record task.TaskRetirementRecord
-	if err = task.DecodeStrict(data, &record); err != nil {
+	var record taskretirement.TaskRetirementRecord
+	if err = controlrecord.DecodeStrict(data, &record); err != nil {
 		return nil, err
 	}
-	if err = s.validateTaskRetirement(&record, id); err != nil {
+	if err = retirementbinding.Validate(&record, s.RootID, id); err != nil {
 		return nil, err
 	}
 	return &record, nil
-}
-
-func (s *Store) validateTaskRetirement(record *task.TaskRetirementRecord, id string) error {
-	if err := task.ValidateTaskRetirementRecord(record); err != nil {
-		return err
-	}
-	if record.RootID != s.RootID || record.TaskID != id {
-		return task.ErrIdentityMismatch
-	}
-	kind := ConnectorClosureKind(record.ClosureKind)
-	switch kind {
-	case ConnectorClosureRegisteredNative, ConnectorClosureRegisteredRecovered, ConnectorClosureLegacyPreviousBoot, ConnectorClosureUnregisteredRecovered, ConnectorClosureNeverStarted:
-	default:
-		return fmt.Errorf("%w: task retirement closure kind %q", task.ErrInvalidEnum, record.ClosureKind)
-	}
-	if (kind == ConnectorClosureNeverStarted) != (record.Publication == task.TaskRetirementNeverStarted) {
-		return fmt.Errorf("%w: task retirement publication contradicts closure", task.ErrEvidenceFault)
-	}
-	return nil
 }
 
 // ClassifyTaskAbsence returns an ErrTaskPruned error only when err is the
@@ -215,38 +175,53 @@ func (s *Store) validateTaskRetirement(record *task.TaskRetirementRecord, id str
 // the original absence as an evidence fault (an interruption stays an
 // interruption). Without a record, err is returned unchanged.
 func (s *Store) ClassifyTaskAbsence(ctx context.Context, id string, err error) error {
-	if err == nil || !taskDisappearance(err) || task.ValidateTaskID(id) != nil {
+	if err == nil || !disappearance.Only(err) || recordid.ValidateTaskID(id) != nil {
 		return err
 	}
 	retired, retiredErr := s.TaskRetiredContext(ctx, id)
 	if retiredErr != nil {
-		if observationInterrupted(retiredErr) {
+		if prooferr.ContextInterruptionOnly(retiredErr) {
 			return errors.Join(err, retiredErr)
 		}
-		return errors.Join(err, fmt.Errorf("%w: task %s retirement record: %w", task.ErrEvidenceFault, id, retiredErr))
+		return prooferr.JoinOutcome(err, prooferr.Classify(task.ErrEvidenceFault, fmt.Errorf("task %s retirement record: %w", id, retiredErr)))
 	}
 	if !retired {
 		return err
 	}
-	return fmt.Errorf("%w: task %s", task.ErrTaskPruned, id)
+	return fmt.Errorf("%w: task %s", taskretirement.ErrTaskPruned, id)
 }
 
-// requireTaskNotRetiredContext is the permanent ID fence. Creation and launch
-// permission apply it while holding their own admission exclusion.
+// requireTaskNotRetiredContext reports the permanent ID fence as it reads
+// now. It proves nothing, so only assessments and reports use it.
 func (s *Store) requireTaskNotRetiredContext(ctx context.Context, id string) error {
 	record, err := s.ReadTaskRetirementContext(ctx, id)
 	if err != nil {
 		return err
 	}
 	if record != nil {
-		return fmt.Errorf("%w: task %s", task.ErrTaskPruned, id)
+		return fmt.Errorf("%w: task %s", taskretirement.ErrTaskPruned, id)
 	}
 	return nil
 }
 
+// proveTaskNotRetiredContext is the permanent ID fence for creation and
+// launch permission, applied under their own admission exclusion. A record
+// it refuses on is proven first: an interrupted retirement can leave it
+// visible without its directory barrier. No record costs no barrier.
+func (s *Store) proveTaskNotRetiredContext(ctx context.Context, id string) error {
+	err := s.requireTaskNotRetiredContext(ctx, id)
+	if !prooferr.DecisionIs(err, taskretirement.ErrTaskPruned) {
+		return err
+	}
+	if ackErr := s.acknowledgeDirectory(retentionpath.Records(s.Root)); ackErr != nil {
+		return ackErr
+	}
+	return err
+}
+
 // retiredSessionReleaseContext accepts a release whose claimant directory is
 // gone only when the retirement record attests this exact release digest.
-func (s *Store) retiredSessionReleaseContext(ctx context.Context, release *task.SessionReleaseRecord) (bool, error) {
+func (s *Store) retiredSessionReleaseContext(ctx context.Context, release *sessionclaim.SessionReleaseRecord) (bool, error) {
 	present, err := s.entryExists(filepath.Join(s.Root, "tasks", release.TaskID))
 	if err != nil && !task.RecordAbsent(err) {
 		return false, err
@@ -258,18 +233,23 @@ func (s *Store) retiredSessionReleaseContext(ctx context.Context, release *task.
 	if err != nil || record == nil || record.SessionReleaseSHA256 == "" || record.RootID != release.RootID {
 		return false, err
 	}
-	binding, err := task.TaskRetirementSessionReleaseSHA256(task.TaskRetirementSessionBinding{Provider: release.Provider, ConversationID: release.ConversationID, EvidenceSHA256: release.PredecessorEvidenceSHA256})
-	if err != nil {
+	binding, err := taskretirement.TaskRetirementSessionReleaseSHA256(taskretirement.TaskRetirementSessionBinding{Provider: release.Provider, ConversationID: release.ConversationID, EvidenceSHA256: release.PredecessorEvidenceSHA256})
+	if err != nil || binding != record.SessionReleaseSHA256 {
 		return false, err
 	}
-	return binding == record.SessionReleaseSHA256, nil
+	// Every caller claims or releases the session on this attestation, so
+	// the retirement record is proven before it stands in for the claimant.
+	if err = s.acknowledgeDirectory(retentionpath.Records(s.Root)); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // AssessTaskRetirementContext decides eligibility passively: it creates no
 // lock, memo, record or directory, and takes only existing task exclusions.
 // The guard supplies external facts while those exclusions are held.
 func (s *Store) AssessTaskRetirementContext(ctx context.Context, id string, cutoff time.Time, guard RetirementGuard) (_ retention.Decision, resultErr error) {
-	if err := task.ValidateTaskID(id); err != nil {
+	if err := recordid.ValidateTaskID(id); err != nil {
 		return retention.Decision{}, err
 	}
 	if guard == nil || ctx == nil {
@@ -278,7 +258,7 @@ func (s *Store) AssessTaskRetirementContext(ctx context.Context, id string, cuto
 	if err := s.maintLock.LockSHNonblockingContext(ctx); err != nil {
 		return retention.Decision{}, err
 	}
-	defer func() { resultErr = errors.Join(resultErr, s.maintLock.Unlock()) }()
+	defer s.finishConnectorMaintenance(&resultErr)
 	if err := s.requireTaskNotRetiredContext(ctx, id); err != nil {
 		return retention.Decision{}, err
 	}
@@ -293,30 +273,10 @@ func (s *Store) AssessTaskRetirementContext(ctx context.Context, id string, cuto
 		decision = retention.Decide(facts, cutoff)
 		return gatherErr
 	})
-	if closure, pending := retirementPendingClosure(err); pending {
+	if closure, pending := retirementobservation.PendingClosure(err, err != nil && CleanupFault(err)); pending {
 		return retention.Decide(retention.Facts{Closure: closure}, cutoff), nil
 	}
 	return decision, err
-}
-
-// retirementPendingClosure maps a busy or absent task exclusion to a refusal.
-// Cleanup faults and every other error stay errors.
-func retirementPendingClosure(err error) (retention.Closure, bool) {
-	if err == nil || CleanupFault(err) {
-		return retention.ClosureUnknown, false
-	}
-	busy := func(cause error) bool { return errors.Is(cause, task.ErrLockBusy) }
-	var pending *connectorClosurePendingError
-	if errors.As(err, &pending) && task.AllErrorCauses(err, func(cause error) bool { return busy(cause) || errors.Is(cause, os.ErrNotExist) }) {
-		if pending.reason == ConnectorClosureOwnerBusy {
-			return retention.ClosureOwnerBusy, true
-		}
-		return retention.ClosureUnproven, true
-	}
-	if task.AllErrorCauses(err, busy) {
-		return retention.ClosureOwnerBusy, true
-	}
-	return retention.ClosureUnknown, false
 }
 
 // retirementCandidate is every proven value the retirement record binds.
@@ -324,13 +284,17 @@ type retirementCandidate struct {
 	requestSHA256   string
 	metaSHA256      string
 	closure         retirementClosure
-	publication     task.TaskRetirementPublication
+	publication     taskretirement.TaskRetirementPublication
 	outcomeEvidence string
 	sessionRelease  string
+	// sessionWitness is the terminal proof the release digest matched. The
+	// released claim outlives the task, so retirement proves the witness
+	// directory too before committing.
+	sessionWitness sessionProofWitness
 }
 
 type retirementClosure struct {
-	kind            ConnectorClosureKind
+	kind            executionclosure.ConnectorClosureKind
 	reference       string
 	referenceSHA256 string
 	closedAt        time.Time
@@ -347,16 +311,20 @@ func (td *TaskDir) retirementFactsOwnedContext(ctx context.Context, retiring boo
 	if err != nil {
 		return facts, nil, err
 	}
-	facts.NamespaceRefusal = observed(refusal != nil)
+	facts.NamespaceRefusal = retirementobservation.Presence(refusal != nil)
 	if refusal != nil {
 		return facts, nil, nil
 	}
-	closure, err := td.retirementClosureOwnedContext(ctx)
+	reading := ObserveControlReads
+	if retiring {
+		reading = ProveControlReads
+	}
+	closure, err := td.retirementClosureOwnedContext(ctx, reading)
 	if err != nil || closure == nil {
 		return facts, nil, err
 	}
 	facts.Closure, facts.ClosedAt = retention.ClosureExecuted, closure.closedAt
-	if closure.kind == ConnectorClosureNeverStarted {
+	if closure.kind == executionclosure.ConnectorClosureNeverStarted {
 		facts.Closure = retention.ClosureNeverStarted
 	}
 	request, meta, specHash, metaHash, err := td.loadAndValidatePreparedSetContext(ctx)
@@ -364,7 +332,7 @@ func (td *TaskDir) retirementFactsOwnedContext(ctx context.Context, retiring boo
 		return facts, nil, err
 	}
 	candidate := &retirementCandidate{requestSHA256: specHash, metaSHA256: metaHash, closure: *closure}
-	publication, sealClosedAt, err := td.retirementPublicationOwnedContext(ctx, meta, specHash, metaHash, closure.kind == ConnectorClosureNeverStarted, candidate)
+	publication, sealClosedAt, err := td.retirementPublicationOwnedContext(ctx, meta, specHash, metaHash, closure.kind == executionclosure.ConnectorClosureNeverStarted, candidate)
 	if err != nil {
 		return facts, nil, err
 	}
@@ -373,7 +341,7 @@ func (td *TaskDir) retirementFactsOwnedContext(ctx context.Context, retiring boo
 		facts.ClosedAt = sealClosedAt
 	}
 	candidate.closure.closedAt = facts.ClosedAt
-	if err = td.retirementBindingFactsContext(ctx, request, &facts); err != nil {
+	if err = retirementobservation.Bindings(request, &facts); err != nil {
 		return facts, nil, err
 	}
 	facts.Session, err = td.retirementSessionOwnedContext(ctx, request, retiring, session, candidate)
@@ -387,130 +355,83 @@ func (td *TaskDir) retirementFactsOwnedContext(ctx context.Context, retiring boo
 	return facts, candidate, ctx.Err()
 }
 
-func observed(present bool) retention.Observation {
-	if present {
-		return retention.ObservationPresent
-	}
-	return retention.ObservationAbsent
-}
-
-func (td *TaskDir) retirementBindingFactsContext(ctx context.Context, request *task.TaskRecord, facts *retention.Facts) error {
-	_, managedBytes, err := remotedata.Classify(request.CanonicalCwd)
-	if err != nil {
-		return err
-	}
-	facts.GatewayOrigin = observed(request.Origin != nil)
-	facts.RemoteDependency = observed(request.Remote != nil || managedBytes)
-	facts.WorkspaceBinding = observed(request.Workspace != nil)
-	return nil
-}
-
-// retirementClosureOwnedContext reuses the owned closure proof, then reads the
-// referenced canonical record for the closure time. It never records a memo.
-func (td *TaskDir) retirementClosureOwnedContext(ctx context.Context) (*retirementClosure, error) {
-	proof, err := td.proveConnectorClosureOwnedContext(ctx, nil)
+// retirementClosureOwnedContext reuses the owned closure decision, then reads
+// the referenced canonical record for the closure time. A retirement proves
+// the closure's evidence durable; an assessment only observes it and issues
+// no barrier. It never records a memo.
+func (td *TaskDir) retirementClosureOwnedContext(ctx context.Context, reading ControlReading) (*retirementClosure, error) {
+	proof, err := td.connectorClosureOwnedContext(ctx, reading, nil)
 	if err != nil || proof == nil {
 		return nil, err
 	}
-	if proof.Kind == ConnectorClosureNeverStarted {
+	if proof.Kind == executionclosure.ConnectorClosureNeverStarted {
 		return td.neverStartedRetirementClosureContext(ctx, proof)
 	}
-	evidence, err := LoadLifetimeEvidenceContext(ctx, td)
+	evidence, err := lifetimeread.LoadEvidence(ctx, td)
 	if err != nil {
 		return nil, err
 	}
-	lifetime, err := task.ResolveLifetimeClosure(evidence)
+	lifetime, err := lifetimeclosure.ResolveLifetimeClosure(evidence)
 	if err != nil {
 		return nil, err
 	}
-	candidate, err := nativeConnectorClosureCandidate(lifetime, evidence)
+	candidate, err := executionclosure.Native(lifetime, evidence)
 	if err != nil {
 		return nil, err
 	}
-	data, err := td.store.readBytesContext(ctx, filepath.Join(td.Dir, candidate.reference), task.MaxControlRecordSize)
+	data, err := td.store.readBytesContext(ctx, filepath.Join(td.Dir, candidate.Reference), controlrecord.MaxControlRecordSize)
 	if err != nil {
 		return nil, err
 	}
-	if candidate.kind != proof.Kind || task.ComputeSHA256(data) != proof.ReferenceSHA256 {
+	if candidate.Kind != proof.Kind || taskdigest.ComputeSHA256(data) != proof.ReferenceSHA256 {
 		return nil, fmt.Errorf("%w: closure reference changed under task exclusions", task.ErrEvidenceFault)
 	}
-	closedAt, err := latestTimestamp(lifetimeClosureTimes(evidence)...)
+	closedAt, err := retirementbinding.LifetimeClosedAt(evidence)
 	if err != nil {
 		return nil, err
 	}
-	return &retirementClosure{kind: proof.Kind, reference: candidate.reference, referenceSHA256: proof.ReferenceSHA256, closedAt: closedAt}, nil
+	return &retirementClosure{kind: proof.Kind, reference: candidate.Reference, referenceSHA256: proof.ReferenceSHA256, closedAt: closedAt}, nil
 }
 
-func lifetimeClosureTimes(evidence task.LifetimeEvidence) []string {
-	var times []string
-	if evidence.WorkerWait != nil {
-		times = append(times, evidence.WorkerWait.ObservedAt)
-	}
-	if evidence.Termination != nil {
-		times = append(times, evidence.Termination.ObservedAt)
-	}
-	return times
-}
-
-func (td *TaskDir) neverStartedRetirementClosureContext(ctx context.Context, proof *ConnectorExecutionClosure) (*retirementClosure, error) {
-	name, digest, err := td.permanentLaunchRefusalContext(ctx)
+func (td *TaskDir) neverStartedRetirementClosureContext(ctx context.Context, proof *executionclosure.ConnectorExecutionClosure) (*retirementClosure, error) {
+	// The refusal is compared with the reference of the closure decision. A
+	// retirement's closure proof already made it durable; neither path issues
+	// a barrier here.
+	name, digest, err := td.findPermanentLaunchRefusalContext(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if name == "outcome.json" || digest != proof.ReferenceSHA256 {
 		return nil, fmt.Errorf("%w: launch refusal changed under task exclusions", task.ErrEvidenceFault)
 	}
-	refusal, err := td.ReadStopRequest(strings.TrimSuffix(filepath.Base(name), stopRequestSuffix))
+	refusal, err := td.ReadStopRequest(strings.TrimSuffix(filepath.Base(name), stopinventory.RequestSuffix))
 	if err != nil {
 		return nil, err
 	}
-	requestedAt, err := latestTimestamp(refusal.RequestedAt)
+	requestedAt, err := retirementbinding.LatestTimestamp(refusal.RequestedAt)
 	if err != nil {
 		return nil, err
 	}
 	return &retirementClosure{kind: proof.Kind, reference: name, referenceSHA256: digest, closedAt: requestedAt}, ctx.Err()
 }
 
-func latestTimestamp(values ...string) (time.Time, error) {
-	var latest time.Time
-	for _, value := range values {
-		parsed, err := time.Parse(time.RFC3339Nano, value)
-		if err != nil {
-			return time.Time{}, fmt.Errorf("%w: closure timestamp: %w", task.ErrEvidenceFault, err)
-		}
-		if parsed.After(latest) {
-			latest = parsed
-		}
-	}
-	if latest.IsZero() {
-		return time.Time{}, fmt.Errorf("%w: closure has no timestamp", task.ErrEvidenceFault)
-	}
-	return latest, nil
-}
-
 // retirementPublicationOwnedContext classifies publication with the canonical
-// outcome and seal readers. Malformed or contradictory evidence is Invalid;
-// only an interruption remains an error.
-func (td *TaskDir) retirementPublicationOwnedContext(ctx context.Context, meta *task.MetaRecord, specHash, metaHash string, neverStarted bool, candidate *retirementCandidate) (retention.Publication, time.Time, error) {
-	outcome, err := td.readWinnerContext(ctx, meta, specHash, metaHash)
-	if observationInterrupted(err) {
-		return retention.PublicationUnknown, time.Time{}, err
-	}
+// outcome and seal readers. Malformed or contradictory evidence is Invalid.
+// A failed read leaves the publication unknown.
+func (td *TaskDir) retirementPublicationOwnedContext(ctx context.Context, meta *taskmeta.MetaRecord, specHash, metaHash string, neverStarted bool, candidate *retirementCandidate) (retention.Publication, time.Time, error) {
+	outcome, err := td.readWinnerContext(ctx, meta, specHash, metaHash, ObserveControlReads)
 	if err == nil {
 		return td.publishedRetirementContext(ctx, meta, specHash, metaHash, outcome, candidate)
 	}
 	if !errors.Is(err, errNoOutcome) {
-		return retention.PublicationInvalid, time.Time{}, nil
+		return retirementobservation.InvalidPublication(err)
 	}
 	_, err = td.readSealContext(ctx, meta.Predicate, specHash, metaHash)
-	if observationInterrupted(err) {
-		return retention.PublicationUnknown, time.Time{}, err
-	}
 	if err == nil {
 		return retention.PublicationSealedUnpublished, time.Time{}, nil
 	}
-	if !errors.Is(err, task.ErrNoSeal) {
-		return retention.PublicationInvalid, time.Time{}, nil
+	if !prooferr.DecisionIs(err, task.ErrNoSeal) {
+		return retirementobservation.InvalidPublication(err)
 	}
 	unselected, err := td.taskRecordsAbsentContext(ctx, "result.txt", "publish.reject")
 	if err != nil {
@@ -520,64 +441,47 @@ func (td *TaskDir) retirementPublicationOwnedContext(ctx context.Context, meta *
 		return retention.PublicationInvalid, time.Time{}, nil
 	}
 	if neverStarted {
-		candidate.publication = task.TaskRetirementNeverStarted
+		candidate.publication = taskretirement.TaskRetirementNeverStarted
 		return retention.PublicationNeverStarted, time.Time{}, nil
 	}
-	candidate.publication = task.TaskRetirementUnpublished
+	candidate.publication = taskretirement.TaskRetirementUnpublished
 	return retention.PublicationClosedUnsealed, time.Time{}, nil
 }
 
-func (td *TaskDir) publishedRetirementContext(ctx context.Context, meta *task.MetaRecord, specHash, metaHash string, outcome *task.OutcomeRecord, candidate *retirementCandidate) (retention.Publication, time.Time, error) {
-	publication, verdict := retention.PublicationCommitted, task.TaskRetirementCommitted
-	switch outcome.Verdict {
-	case task.VerdictCommitted:
-	case task.VerdictRejected:
-		publication, verdict = retention.PublicationRejected, task.TaskRetirementRejected
-	default:
+func (td *TaskDir) publishedRetirementContext(ctx context.Context, meta *taskmeta.MetaRecord, specHash, metaHash string, outcome *taskoutcome.OutcomeRecord, candidate *retirementCandidate) (retention.Publication, time.Time, error) {
+	publication, verdict, valid := retirementobservation.Published(outcome.Verdict)
+	if !valid {
 		return retention.PublicationInvalid, time.Time{}, nil
 	}
 	// The winner reader already validated the sealed manifest; the seal is
 	// read again only for its closure time.
-	seal, err := td.readSealMetadata(meta.Predicate, specHash, metaHash, func(path string, dst any) error { return td.store.readRecordContext(ctx, path, dst) })
+	seal, err := td.readSealMetadata(ctx, meta.Predicate, specHash, metaHash)
 	if err != nil {
-		return invalidRetirementPublication(err)
+		return retirementobservation.InvalidPublication(err)
 	}
-	closedAt, err := latestTimestamp(seal.ClosedAt)
+	closedAt, err := retirementbinding.LatestTimestamp(seal.ClosedAt)
 	if err != nil {
-		return invalidRetirementPublication(err)
+		return retirementobservation.InvalidPublication(err)
 	}
 	candidate.publication, candidate.outcomeEvidence = verdict, outcome.EvidenceSHA256
 	return publication, closedAt, nil
 }
 
-// invalidRetirementPublication refuses retirement for unusable publication
-// evidence; only an interrupted observation is returned as an error.
-func invalidRetirementPublication(err error) (retention.Publication, time.Time, error) {
-	if observationInterrupted(err) {
-		return retention.PublicationUnknown, time.Time{}, err
-	}
-	return retention.PublicationInvalid, time.Time{}, nil
-}
-
 // retirementSession is the held session lease of a retiring claimant.
 type retirementSession struct {
 	dir  string
-	lock *LockFile
-}
-
-func taskSessionDirectory(td *TaskDir, request *task.TaskRecord) string {
-	return td.sessionDirectory(request.Provider, request.PriorSession.ConversationID)
+	lock *filelease.LockFile
 }
 
 // retirementSessionOwnedContext classifies the task's own continuation claim.
 // A release counts only when its recorded digest is a valid terminal proof
 // under the existing accepted-proof families; the run lease is already held.
-func (td *TaskDir) retirementSessionOwnedContext(ctx context.Context, request *task.TaskRecord, retiring bool, held *retirementSession, candidate *retirementCandidate) (retention.Session, error) {
+func (td *TaskDir) retirementSessionOwnedContext(ctx context.Context, request *taskspec.TaskRecord, retiring bool, held *retirementSession, candidate *retirementCandidate) (retention.Session, error) {
 	if request.PriorSession == nil {
 		return retention.SessionNone, nil
 	}
 	provider, conversation := request.Provider, request.PriorSession.ConversationID
-	dir := taskSessionDirectory(td, request)
+	dir := td.sessionDirectory(provider, conversation)
 	claim, err := td.readClaim(dir, td.TaskID, provider, conversation)
 	if task.RecordAbsent(err) {
 		return retention.SessionNone, nil
@@ -585,7 +489,7 @@ func (td *TaskDir) retirementSessionOwnedContext(ctx context.Context, request *t
 	if err != nil {
 		return retention.SessionUnknown, err
 	}
-	session, release, err := td.retirementReleaseContext(ctx, dir, claim)
+	session, release, witness, err := td.retirementReleaseContext(ctx, dir, claim)
 	if err != nil || session != retention.SessionReleased {
 		return session, err
 	}
@@ -593,51 +497,39 @@ func (td *TaskDir) retirementSessionOwnedContext(ctx context.Context, request *t
 		// Retirement validates a release only under that session's lease.
 		return retention.SessionUnknown, nil
 	}
-	binding, err := task.TaskRetirementSessionReleaseSHA256(task.TaskRetirementSessionBinding{Provider: provider, ConversationID: conversation, EvidenceSHA256: release.PredecessorEvidenceSHA256})
+	binding, err := taskretirement.TaskRetirementSessionReleaseSHA256(taskretirement.TaskRetirementSessionBinding{Provider: provider, ConversationID: conversation, EvidenceSHA256: release.PredecessorEvidenceSHA256})
 	if err != nil {
-		mismatch, _, mismatchErr := mismatchedRetirementRelease(err)
-		return mismatch, mismatchErr
+		return retirementobservation.MismatchedRelease(err)
 	}
-	candidate.sessionRelease = binding
+	candidate.sessionRelease, candidate.sessionWitness = binding, witness
 	return retention.SessionReleased, nil
 }
 
 // retirementReleaseContext classifies the recorded release of claim. A release
 // that is invalid, foreign to the claim or not backed by an accepted terminal
-// proof is a mismatch; only an interrupted observation is an error.
-func (td *TaskDir) retirementReleaseContext(ctx context.Context, dir string, claim *task.SessionClaimRecord) (retention.Session, *task.SessionReleaseRecord, error) {
-	var release task.SessionReleaseRecord
+// proof is a mismatch. An unreadable witness leaves the release unknown.
+func (td *TaskDir) retirementReleaseContext(ctx context.Context, dir string, claim *sessionclaim.SessionClaimRecord) (retention.Session, *sessionclaim.SessionReleaseRecord, sessionProofWitness, error) {
+	var release sessionclaim.SessionReleaseRecord
 	err := td.store.readRecordContext(ctx, filepath.Join(dir, claim.TaskID+".release.json"), &release)
 	if task.RecordAbsent(err) {
-		return retention.SessionReleasePending, nil, nil
+		return retention.SessionReleasePending, nil, sessionProofWitness{}, nil
 	}
 	if err != nil {
-		return retention.SessionUnknown, nil, err
+		return retention.SessionUnknown, nil, sessionProofWitness{}, err
 	}
 	matches := release.TaskID == claim.TaskID && release.RootID == claim.RootID && release.Provider == claim.Provider && release.ConversationID == claim.ConversationID
-	if err = task.ValidateSessionReleaseRecord(&release); err == nil && !matches {
-		err = task.ErrIdentityMismatch
+	if err = sessionclaim.ValidateSessionReleaseRecord(&release); err == nil && !matches {
+		err = taskfault.ErrIdentityMismatch
 	}
+	var witness sessionProofWitness
 	if err == nil {
-		_, err = td.sessionProofRecordContext(ctx, release.PredecessorEvidenceSHA256)
+		witness, err = td.sessionProofWitnessContext(ctx, release.PredecessorEvidenceSHA256, ObserveControlReads)
 	}
 	if err != nil {
-		return mismatchedRetirementRelease(err)
+		session, mismatchErr := retirementobservation.MismatchedRelease(err)
+		return session, nil, sessionProofWitness{}, mismatchErr
 	}
-	return retention.SessionReleased, &release, nil
-}
-
-// mismatchedRetirementRelease refuses retirement for an unusable release;
-// only an interrupted observation is returned as an error.
-func mismatchedRetirementRelease(err error) (retention.Session, *task.SessionReleaseRecord, error) {
-	if observationInterrupted(err) {
-		return retention.SessionUnknown, nil, err
-	}
-	return retention.SessionReleaseMismatch, nil, nil
-}
-
-func lockBusyOnly(err error) bool {
-	return err != nil && !CleanupFault(err) && task.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, task.ErrLockBusy) })
+	return retention.SessionReleased, &release, witness, nil
 }
 
 // RetireTaskContext retires one task whose eligibility is proven again under
@@ -649,7 +541,7 @@ func lockBusyOnly(err error) bool {
 // The caller activates TaskRetentionFeature first.
 func (s *Store) RetireTaskContext(ctx context.Context, id string, cutoff time.Time, guard RetirementGuard) (result RetirementResult, resultErr error) {
 	result.TaskID = id
-	if err := task.ValidateTaskID(id); err != nil {
+	if err := recordid.ValidateTaskID(id); err != nil {
 		return result, err
 	}
 	if guard == nil || ctx == nil {
@@ -662,15 +554,52 @@ func (s *Store) RetireTaskContext(ctx context.Context, id string, cutoff time.Ti
 	if !active {
 		return result, ErrTaskRetentionInactive
 	}
-	if err = s.maintLock.LockSHNonblockingContext(ctx); err != nil {
+	return s.retireTaskContext(ctx, id, cutoff, guard, true)
+}
+
+// ProveTaskRetirementContext decides eligibility exactly as RetireTaskContext
+// does, under the same exclusions and with the same proofs of the closure,
+// the task records and a released claim's session directory, and commits
+// nothing. The first apply calls it before the one-way activation of
+// TaskRetentionFeature, so the root is never activated for a retirement its
+// evidence cannot carry. It does not require the feature. A task that already
+// has a retirement record is ErrTaskPruned.
+func (s *Store) ProveTaskRetirementContext(ctx context.Context, id string, cutoff time.Time, guard RetirementGuard) (retention.Decision, error) {
+	if err := recordid.ValidateTaskID(id); err != nil {
+		return retention.Decision{}, err
+	}
+	if guard == nil || ctx == nil {
+		return retention.Decision{}, task.ErrInvalidPermit
+	}
+	result, err := s.retireTaskContext(ctx, id, cutoff, guard, false)
+	if err != nil {
+		return retention.Decision{}, err
+	}
+	return result.Decision, nil
+}
+
+// retireTaskContext takes the retirement exclusions and decides. With commit
+// it retires an eligible task or resumes a recorded retirement; without, it
+// stops after the proofs.
+func (s *Store) retireTaskContext(ctx context.Context, id string, cutoff time.Time, guard RetirementGuard, commit bool) (result RetirementResult, resultErr error) {
+	result.TaskID = id
+	if err := s.maintLock.LockSHNonblockingContext(ctx); err != nil {
 		return retirementBusy(result, cutoff, err)
 	}
-	defer func() { resultErr = errors.Join(resultErr, s.maintLock.Unlock()) }()
+	defer func() {
+		resultErr = prooferr.JoinOutcome(resultErr, s.maintLock.Unlock())
+		if errors.Is(resultErr, prooferr.ErrUncertainDurability) {
+			result = RetirementResult{TaskID: id}
+		}
+	}()
 	record, err := s.ReadTaskRetirementContext(ctx, id)
 	if err != nil {
 		return result, err
 	}
 	if record != nil {
+		if !commit {
+			return result, fmt.Errorf("%w: task %s", taskretirement.ErrTaskPruned, id)
+		}
 		return s.resumeRetirementContext(ctx, record, cutoff)
 	}
 	td, request, err := s.openRetirementCandidateContext(ctx, id)
@@ -685,11 +614,11 @@ func (s *Store) RetireTaskContext(ctx context.Context, id string, cutoff time.Ti
 	if session != nil {
 		defer func() { resultErr = errors.Join(resultErr, session.lock.Close()) }()
 	}
-	return s.retireUnderNamespaceContext(ctx, td, session, cutoff, guard)
+	return s.retireUnderNamespaceContext(ctx, td, session, cutoff, guard, commit)
 }
 
 func retirementBusy(result RetirementResult, cutoff time.Time, err error) (RetirementResult, error) {
-	if lockBusyOnly(err) {
+	if retirementobservation.Busy(err, err != nil && CleanupFault(err)) {
 		result.Decision = retention.Decide(retention.Facts{Closure: retention.ClosureOwnerBusy}, cutoff)
 		return result, nil
 	}
@@ -698,13 +627,16 @@ func retirementBusy(result RetirementResult, cutoff time.Time, err error) (Retir
 
 // openRetirementCandidateContext opens an existing task and reads its request
 // only to locate a session claim; eligibility is proven later under locks.
-func (s *Store) openRetirementCandidateContext(ctx context.Context, id string) (*TaskDir, *task.TaskRecord, error) {
+func (s *Store) openRetirementCandidateContext(ctx context.Context, id string) (*TaskDir, *taskspec.TaskRecord, error) {
 	td, err := s.newTaskHandle(id, false)
 	if err != nil {
 		if task.RecordAbsent(err) {
-			trashed, trashErr := s.entryExists(s.retentionPath(retentionTrashName, id))
-			if trashErr == nil && trashed {
-				return nil, nil, fmt.Errorf("%w: retired directory without retirement record", ErrTaskRetirementConflict)
+			trashed, trashErr := s.entryExists(retentionpath.Entry(s.Root, id))
+			if trashErr != nil && !task.RecordAbsent(trashErr) {
+				return nil, nil, prooferr.JoinOutcome(err, fmt.Errorf("check retirement trash: %w", trashErr))
+			}
+			if trashed {
+				return nil, nil, fmt.Errorf("%w: retired directory without retirement record", taskretirement.ErrTaskRetirementConflict)
 			}
 		}
 		return nil, nil, err
@@ -724,11 +656,11 @@ func (s *Store) openRetirementCandidateContext(ctx context.Context, id string) (
 // acquireRetirementSessionContext takes the existing session lease of a task
 // that holds a continuation claim. It never creates a session directory or
 // lock; a busy lease is reported as busy, never waited for.
-func (s *Store) acquireRetirementSessionContext(ctx context.Context, td *TaskDir, request *task.TaskRecord) (*retirementSession, error) {
+func (s *Store) acquireRetirementSessionContext(ctx context.Context, td *TaskDir, request *taskspec.TaskRecord) (*retirementSession, error) {
 	if request == nil || request.PriorSession == nil {
 		return nil, nil
 	}
-	dir := taskSessionDirectory(td, request)
+	dir := td.sessionDirectory(request.Provider, request.PriorSession.ConversationID)
 	present, err := s.entryExists(filepath.Join(dir, td.TaskID+".claim.json"))
 	if task.RecordAbsent(err) || (err == nil && !present) {
 		return nil, nil
@@ -736,7 +668,7 @@ func (s *Store) acquireRetirementSessionContext(ctx context.Context, td *TaskDir
 	if err != nil {
 		return nil, err
 	}
-	lock, err := s.openExistingLock(filepath.Join(dir, ".session.lock"), LockLevelSession)
+	lock, err := s.openExistingLock(filepath.Join(dir, ".session.lock"), filelease.LockLevelSession)
 	if err != nil {
 		return nil, err
 	}
@@ -747,9 +679,10 @@ func (s *Store) acquireRetirementSessionContext(ctx context.Context, td *TaskDir
 }
 
 // retireUnderNamespaceContext takes the namespace leases, rechecks the
-// retirement record under the per-ID lease, and retires under the task
-// exclusions.
-func (s *Store) retireUnderNamespaceContext(ctx context.Context, td *TaskDir, session *retirementSession, cutoff time.Time, guard RetirementGuard) (result RetirementResult, resultErr error) {
+// retirement record under the per-ID lease, and decides under the task
+// exclusions. It retires only with commit. A failed proof returns no
+// decision beside its error.
+func (s *Store) retireUnderNamespaceContext(ctx context.Context, td *TaskDir, session *retirementSession, cutoff time.Time, guard RetirementGuard, commit bool) (result RetirementResult, resultErr error) {
 	result.TaskID = td.TaskID
 	ancestors, err := s.beginConnectorMutationContext(ctx, false)
 	if err != nil {
@@ -767,51 +700,76 @@ func (s *Store) retireUnderNamespaceContext(ctx context.Context, td *TaskDir, se
 	}
 	if record != nil {
 		// Another retirement committed before this one held the ID.
+		if !commit {
+			return result, fmt.Errorf("%w: task %s", taskretirement.ErrTaskPruned, td.TaskID)
+		}
 		return s.resumeRetirementOwnedContext(ctx, record, cutoff)
 	}
+	var decision retention.Decision
 	err = td.withTaskObservationExclusionContext(ctx, false, false, func() error {
 		facts, candidate, gatherErr := td.retirementFactsOwnedContext(ctx, true, session, guard)
 		if gatherErr != nil {
 			return gatherErr
 		}
-		result.Decision = retention.Decide(facts, cutoff)
-		if !result.Decision.Eligible {
+		decision = retention.Decide(facts, cutoff)
+		if !decision.Eligible {
 			return nil
 		}
-		return s.commitRetirementOwnedContext(ctx, td, candidate, session)
+		if proofErr := s.proveRetirementCandidateOwned(td, candidate, session); proofErr != nil || !commit {
+			return proofErr
+		}
+		return s.commitRetirementOwnedContext(ctx, td, candidate)
 	})
-	if closure, pending := retirementPendingClosure(err); pending {
+	if closure, pending := retirementobservation.PendingClosure(err, err != nil && CleanupFault(err)); pending {
 		result.Decision = retention.Decide(retention.Facts{Closure: closure}, cutoff)
 		return result, nil
 	}
 	if err != nil {
 		return result, err
 	}
-	result.Retired, result.CleanupPending = result.Decision.Eligible, result.Decision.Eligible
+	result.Decision = decision
+	result.Retired = commit && decision.Eligible
+	result.CleanupPending = result.Retired
 	return result, nil
 }
 
-// commitRetirementOwnedContext runs under every retirement exclusion. A
-// released claim's session directory is made durable first, because the
-// retained proof is deleted with the task; then the record is committed and
-// the directory leaves the task namespace.
-func (s *Store) commitRetirementOwnedContext(ctx context.Context, td *TaskDir, candidate *retirementCandidate, session *retirementSession) error {
+// proveRetirementCandidateOwned makes durable what an eligible decision read
+// outside the closure proof. Retirement is irreversible and decided on the
+// publication records, which a late collection may have linked without its
+// barrier, and on a released claim, whose retained proof is deleted with the
+// task while its session directory lives on.
+func (s *Store) proveRetirementCandidateOwned(td *TaskDir, candidate *retirementCandidate, session *retirementSession) error {
 	if candidate == nil || candidate.publication == "" {
 		return fmt.Errorf("%w: eligible retirement without a complete candidate", task.ErrInvariantFault)
 	}
-	if candidate.sessionRelease != "" {
-		if session == nil {
-			return fmt.Errorf("%w: released claim without its session lease", task.ErrInvariantFault)
-		}
-		if err := s.retirementBarrier(session.dir); err != nil {
+	if err := s.acknowledgeDirectory(td.Dir); err != nil {
+		return err
+	}
+	if candidate.sessionRelease == "" {
+		return nil
+	}
+	if session == nil {
+		return fmt.Errorf("%w: released claim without its session lease", task.ErrInvariantFault)
+	}
+	// A witness record lives in the task directory, proven above; a handoff
+	// witness family has its own directory.
+	if candidate.sessionWitness.directory != "" {
+		if err := s.acknowledgeDirectory(filepath.Join(td.Dir, candidate.sessionWitness.directory)); err != nil {
 			return err
 		}
 	}
+	return s.acknowledgeDirectory(session.dir)
+}
+
+// commitRetirementOwnedContext runs under every retirement exclusion, after
+// proveRetirementCandidateOwned accepted the candidate. The record is
+// committed and the directory leaves the task namespace.
+func (s *Store) commitRetirementOwnedContext(ctx context.Context, td *TaskDir, candidate *retirementCandidate) error {
 	source, err := s.retirementSourceContext(ctx, td.TaskID)
 	if err != nil {
 		return err
 	}
-	record := task.TaskRetirementRecord{
+	record := taskretirement.TaskRetirementRecord{
 		SchemaVersion:          task.SchemaVersion,
 		RootID:                 s.RootID,
 		TaskID:                 td.TaskID,
@@ -825,60 +783,47 @@ func (s *Store) commitRetirementOwnedContext(ctx context.Context, td *TaskDir, c
 		SessionReleaseSHA256:   candidate.sessionRelease,
 		Source:                 source,
 		ClosedAt:               candidate.closure.closedAt.UTC().Format(time.RFC3339Nano),
-		RetiredAt:              timestamp(),
+		RetiredAt:              persisttime.Timestamp(),
 	}
-	if err = s.validateTaskRetirement(&record, td.TaskID); err != nil {
+	if err = retirementbinding.Validate(&record, s.RootID, td.TaskID); err != nil {
 		return err
 	}
-	data, err := marshalControlRecord(record)
+	data, err := recordcodec.MarshalControl(record)
 	if err != nil {
 		return err
 	}
-	if len(data) > task.MaxTaskRetirementRecordSize {
-		return task.ErrControlRecordTooBig
+	if len(data) > taskretirement.MaxTaskRetirementRecordSize {
+		return controlrecord.ErrControlRecordTooBig
 	}
-	directory := s.retentionPath(retentionIDsName)
+	directory := retentionpath.Records(s.Root)
 	if err = s.mkdirContext(ctx, directory, s.faultInjector); err != nil {
 		return err
 	}
-	if err = s.commitConnectorRecordContext(ctx, directory, td.TaskID+".json", data); err != nil {
+	if err = s.commitConnectorRecordContext(ctx, directory, retentionpath.Filename(td.TaskID), data); err != nil {
 		return err
 	}
 	return s.moveRetiredTaskOwnedContext(ctx, td.TaskID, record.Source)
 }
 
-func (s *Store) retirementSourceContext(ctx context.Context, id string) (task.TaskRetirementSource, error) {
+func (s *Store) retirementSourceContext(ctx context.Context, id string) (source taskretirement.TaskRetirementSource, resultErr error) {
 	tasks, err := s.openDir(filepath.Join(s.Root, "tasks"))
 	if err != nil {
-		return task.TaskRetirementSource{}, err
+		return taskretirement.TaskRetirementSource{}, err
 	}
-	defer closeFileQuietly(tasks)
-	var parent, child unix.Stat_t
-	if err = unix.Fstat(int(tasks.Fd()), &parent); err != nil {
-		return task.TaskRetirementSource{}, err
-	}
-	if err = unix.Fstatat(int(tasks.Fd()), id, &child, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return task.TaskRetirementSource{}, err
-	}
-	if CheckPrivateStat(&child, os.Geteuid(), true) != PrivateStatAccepted || child.Dev != parent.Dev {
-		return task.TaskRetirementSource{}, fmt.Errorf("%w: task directory is not a private directory on the state root filesystem", task.ErrEvidenceFault)
-	}
-	return task.TaskRetirementSource{Inode: uint64(child.Ino), ParentInode: uint64(parent.Ino)}, ctx.Err()
-}
-
-// directoryIdentityMatches compares the recorded inode with a directory
-// observed below parent. Device numbers are compared only with the parent
-// observed now, never with a recorded device: a rename keeps the filesystem,
-// and an unchanged volume may get a new device number after a restart.
-func directoryIdentityMatches(stat, parent *unix.Stat_t, inode uint64) bool {
-	return stat.Mode&unix.S_IFMT == unix.S_IFDIR && stat.Dev == parent.Dev && uint64(stat.Ino) == inode
+	defer func() {
+		resultErr = prooferr.JoinOutcome(resultErr, tasks.Close())
+		if resultErr != nil {
+			source = taskretirement.TaskRetirementSource{}
+		}
+	}()
+	return retirementmove.Capture(ctx, tasks, id)
 }
 
 // moveRetiredTaskOwnedContext renames the exact recorded task directory into
 // trash. The caller holds the per-ID namespace lease, so only this owner
 // creates or removes the trash entry. Both parents are barriered afterward.
-func (s *Store) moveRetiredTaskOwnedContext(ctx context.Context, id string, source task.TaskRetirementSource) (resultErr error) {
-	trashPath := s.retentionPath(retentionTrashName)
+func (s *Store) moveRetiredTaskOwnedContext(ctx context.Context, id string, source taskretirement.TaskRetirementSource) (resultErr error) {
+	trashPath := retentionpath.Removed(s.Root)
 	if err := s.mkdirContext(ctx, trashPath, s.faultInjector); err != nil {
 		return err
 	}
@@ -893,45 +838,40 @@ func (s *Store) moveRetiredTaskOwnedContext(ctx context.Context, id string, sour
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, trash.Close()) }()
-	var parent, child, target, trashStat unix.Stat_t
-	if err = unix.Fstat(int(tasks.Fd()), &parent); err != nil {
-		return err
-	}
-	if err = unix.Fstat(int(trash.Fd()), &trashStat); err != nil {
-		return err
-	}
-	if err = unix.Fstatat(int(tasks.Fd()), id, &child, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return err
-	}
-	if uint64(parent.Ino) != source.ParentInode || trashStat.Dev != parent.Dev || !directoryIdentityMatches(&child, &parent, source.Inode) {
-		return fmt.Errorf("%w: task directory identity changed", ErrTaskRetirementConflict)
-	}
-	err = unix.Fstatat(int(trash.Fd()), id, &target, unix.AT_SYMLINK_NOFOLLOW)
-	if err == nil {
-		return fmt.Errorf("%w: retention trash entry already exists", ErrTaskRetirementConflict)
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err = ctx.Err(); err != nil {
-		return err
-	}
-	if err = s.retirementHook(func(injector RetirementInjector) error {
-		return injector.OnRetirementRename(filepath.Join(tasksPath, id), filepath.Join(trashPath, id))
+	if err = retirementmove.Rename(ctx, tasks, trash, id, source, func() error {
+		return s.retirementHook(func(injector RetirementInjector) error {
+			return injector.OnRetirementRename(filepath.Join(tasksPath, id), filepath.Join(trashPath, id))
+		})
 	}); err != nil {
-		return err
-	}
-	if err = unix.Renameat(int(tasks.Fd()), id, int(trash.Fd()), id); err != nil {
 		return err
 	}
 	return s.barrierRetirementParents()
 }
 
 func (s *Store) barrierRetirementParents() error {
-	for _, directory := range []string{filepath.Join(s.Root, "tasks"), s.retentionPath(retentionTrashName)} {
-		if err := s.retirementBarrier(directory); err != nil {
-			return fmt.Errorf("%w: task retirement: %w", task.ErrUncertainDurability, err)
+	for _, directory := range []string{filepath.Join(s.Root, "tasks"), retentionpath.Removed(s.Root)} {
+		if err := s.acknowledgeRetirementDirectory(directory); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// proveRetirementCommitted barriers the retirement record's directory and
+// both rename parents. Reclamation requires it before deleting anything: the
+// retirement that moved the entry may have returned before either was proven.
+func (s *Store) proveRetirementCommitted() error {
+	if err := s.acknowledgeRetirementDirectory(retentionpath.Records(s.Root)); err != nil {
+		return err
+	}
+	return s.barrierRetirementParents()
+}
+
+// acknowledgeRetirementDirectory barriers one retention-owned directory and
+// classifies a failed barrier as uncertain durability.
+func (s *Store) acknowledgeRetirementDirectory(directory string) error {
+	if err := s.retirementBarrier(directory); err != nil {
+		return recordfault.Barrier("task retirement", err)
 	}
 	return nil
 }
@@ -952,7 +892,7 @@ func (s *Store) retirementBarrier(directory string) error {
 
 // resumeRetirementContext takes the namespace leases for an ID that already
 // has a retirement record and completes or reports that retirement.
-func (s *Store) resumeRetirementContext(ctx context.Context, record *task.TaskRetirementRecord, cutoff time.Time) (result RetirementResult, resultErr error) {
+func (s *Store) resumeRetirementContext(ctx context.Context, record *taskretirement.TaskRetirementRecord, cutoff time.Time) (result RetirementResult, resultErr error) {
 	result.TaskID = record.TaskID
 	ancestors, err := s.beginConnectorMutationContext(ctx, false)
 	if err != nil {
@@ -970,22 +910,22 @@ func (s *Store) resumeRetirementContext(ctx context.Context, record *task.TaskRe
 // resumeRetirementOwnedContext requires the per-ID namespace lease. The record
 // is barriered again before any further step because its earlier commit may
 // have returned before durability was proven.
-func (s *Store) resumeRetirementOwnedContext(ctx context.Context, record *task.TaskRetirementRecord, cutoff time.Time) (RetirementResult, error) {
-	result := RetirementResult{TaskID: record.TaskID, Decision: retention.Eligible(), Retired: true}
-	if err := s.retirementBarrier(s.retentionPath(retentionIDsName)); err != nil {
-		return result, fmt.Errorf("%w: task retirement record: %w", task.ErrUncertainDurability, err)
+func (s *Store) resumeRetirementOwnedContext(ctx context.Context, record *taskretirement.TaskRetirementRecord, cutoff time.Time) (RetirementResult, error) {
+	if err := s.retirementBarrier(retentionpath.Records(s.Root)); err != nil {
+		return RetirementResult{TaskID: record.TaskID}, recordfault.Barrier("task retirement record", err)
 	}
+	result := RetirementResult{TaskID: record.TaskID, Decision: retention.Eligible(), Retired: true}
 	source, err := s.entryExists(filepath.Join(s.Root, "tasks", record.TaskID))
 	if err != nil && !task.RecordAbsent(err) {
 		return result, err
 	}
-	trashed, err := s.entryExists(s.retentionPath(retentionTrashName, record.TaskID))
+	trashed, err := s.entryExists(retentionpath.Entry(s.Root, record.TaskID))
 	if err != nil && !task.RecordAbsent(err) {
 		return result, err
 	}
 	switch {
 	case source && trashed:
-		return result, fmt.Errorf("%w: task directory and retired directory both exist", ErrTaskRetirementConflict)
+		return result, fmt.Errorf("%w: task directory and retired directory both exist", taskretirement.ErrTaskRetirementConflict)
 	case !source:
 		result.CleanupPending = trashed
 		if trashed {
@@ -993,12 +933,18 @@ func (s *Store) resumeRetirementOwnedContext(ctx context.Context, record *task.T
 		}
 		return result, nil
 	}
+	return s.resumeRetirementMove(ctx, record, result, cutoff)
+}
+
+// The caller still holds the namespace lease and has proven that only the
+// source exists. Recheck its identity before taking the task exclusions.
+func (s *Store) resumeRetirementMove(ctx context.Context, record *taskretirement.TaskRetirementRecord, result RetirementResult, cutoff time.Time) (RetirementResult, error) {
 	observed, err := s.retirementSourceContext(ctx, record.TaskID)
 	if err != nil {
 		return result, err
 	}
 	if observed != record.Source {
-		return result, fmt.Errorf("%w: task directory identity changed", ErrTaskRetirementConflict)
+		return result, fmt.Errorf("%w: task directory identity changed", taskretirement.ErrTaskRetirementConflict)
 	}
 	td, err := s.newTaskHandle(record.TaskID, false)
 	if err != nil {
@@ -1008,7 +954,7 @@ func (s *Store) resumeRetirementOwnedContext(ctx context.Context, record *task.T
 		return s.moveRetiredTaskOwnedContext(ctx, record.TaskID, record.Source)
 	})
 	err = errors.Join(err, td.Close())
-	if closure, pending := retirementPendingClosure(err); pending {
+	if closure, pending := retirementobservation.PendingClosure(err, err != nil && CleanupFault(err)); pending {
 		result.Decision = retention.Decide(retention.Facts{Closure: closure}, cutoff)
 		return result, nil
 	}
@@ -1017,150 +963,4 @@ func (s *Store) resumeRetirementOwnedContext(ctx context.Context, record *task.T
 	}
 	result.Resumed, result.CleanupPending = true, true
 	return result, nil
-}
-
-// ReclaimRetiredTasksContext removes retired directories from retention
-// trash, visiting at most limit entries whose names sort after after, in name
-// order, and stopping early once budget has elapsed after the first entry. Each entry is removed only under its per-ID namespace lease, with a
-// valid retirement record whose recorded identity matches the entry. Anything
-// else is preserved and reported. Passing the result's Last as after continues
-// the scan; it is resumable after any interruption.
-func (s *Store) ReclaimRetiredTasksContext(ctx context.Context, after string, limit int, budget time.Duration) (result ReclaimResult, resultErr error) {
-	if ctx == nil {
-		return result, task.ErrInvalidPermit
-	}
-	if limit < 1 || budget <= 0 {
-		return result, fmt.Errorf("%w: reclaim limit and budget must be positive", task.ErrInvariantFault)
-	}
-	ancestors, err := s.beginConnectorMutationContext(ctx, false)
-	if err != nil {
-		return result, err
-	}
-	defer s.finishConnectorAncestors(&resultErr, ancestors)
-	names, err := s.retentionTrashNames()
-	if err != nil {
-		return result, err
-	}
-	start, visited := slices.BinarySearch(names, after)
-	if visited {
-		start++
-	}
-	names = names[start:]
-	if len(names) > limit {
-		names, result.More = names[:limit], true
-	}
-	started := time.Now()
-	for i, name := range names {
-		if err = ctx.Err(); err != nil {
-			return result, err
-		}
-		// The budget is a target: the pass always visits one entry, then
-		// stops at the first boundary past it and resumes after Last.
-		if i > 0 && time.Since(started) >= budget {
-			result.More = true
-			break
-		}
-		result.Last = name
-		reason, reclaimErr := s.reclaimRetiredTaskContext(ctx, name)
-		if reclaimErr != nil {
-			return result, reclaimErr
-		}
-		if reason != "" {
-			result.Pending = append(result.Pending, ReclaimPending{Name: name, Reason: reason})
-			continue
-		}
-		result.Reclaimed = append(result.Reclaimed, name)
-	}
-	return result, nil
-}
-
-func (s *Store) retentionTrashNames() ([]string, error) {
-	trash, err := s.openDir(s.retentionPath(retentionTrashName))
-	if task.RecordAbsent(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	names, err := trash.Readdirnames(-1)
-	if err = errors.Join(err, trash.Close()); err != nil {
-		return nil, err
-	}
-	slices.Sort(names)
-	return names, nil
-}
-
-func (s *Store) reclaimRetiredTaskContext(ctx context.Context, name string) (reason string, resultErr error) {
-	if task.ValidateTaskID(name) != nil {
-		return ReclaimPendingUnrecognized, nil
-	}
-	namespace, err := s.taskNamespaceContext(ctx, name)
-	if lockBusyOnly(err) {
-		return ReclaimPendingBusy, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	defer func() { resultErr = errors.Join(resultErr, s.closeNamespace(namespace)) }()
-	record, err := s.ReadTaskRetirementContext(ctx, name)
-	if observationInterrupted(err) {
-		return "", err
-	}
-	if err != nil {
-		return ReclaimPendingRecordUnreadable, nil
-	}
-	if record == nil {
-		return ReclaimPendingRecordMissing, nil
-	}
-	trashPath := s.retentionPath(retentionTrashName)
-	trash, err := s.openDir(trashPath)
-	if err != nil {
-		return "", err
-	}
-	defer func() { resultErr = errors.Join(resultErr, trash.Close()) }()
-	var entry, parent unix.Stat_t
-	if err = unix.Fstat(int(trash.Fd()), &parent); err != nil {
-		return "", err
-	}
-	err = unix.Fstatat(int(trash.Fd()), name, &entry, unix.AT_SYMLINK_NOFOLLOW)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", s.retirementBarrier(trashPath)
-	}
-	if err != nil {
-		return "", err
-	}
-	if !directoryIdentityMatches(&entry, &parent, record.Source.Inode) || CheckPrivateStat(&entry, os.Geteuid(), true) != PrivateStatAccepted {
-		return ReclaimPendingIdentityMismatch, nil
-	}
-	if err = s.retirementHook(func(injector RetirementInjector) error {
-		return injector.OnRetirementReclaim(filepath.Join(trashPath, name))
-	}); err != nil {
-		return "", err
-	}
-	if err = s.removeTrashEntry(trash, name); err != nil {
-		return "", err
-	}
-	return "", s.retirementBarrier(trashPath)
-}
-
-// removeTrashEntry removes name below the validated trash directory through an
-// os.Root that must identify that same directory.
-func (s *Store) removeTrashEntry(trash *os.File, name string) (resultErr error) {
-	root, err := s.rootHandle.OpenRoot(filepath.Join(retentionDirectoryName, retentionTrashName))
-	if err != nil {
-		return err
-	}
-	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
-	opened, err := root.Stat(".")
-	if err != nil {
-		return err
-	}
-	held, err := trash.Stat()
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(opened, held) {
-		return fmt.Errorf("%w: retention trash was replaced", ErrTaskRetirementConflict)
-	}
-	return root.RemoveAll(name)
 }

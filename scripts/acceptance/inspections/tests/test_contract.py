@@ -13,6 +13,8 @@ import sys
 
 
 from scripts.acceptance.inspections import cli as inspection_acceptance
+from scripts.acceptance.inspections import blocker as inspection_blocker
+from scripts.acceptance.inspections import response as inspection_response
 
 repository_root = str(Path(__file__).resolve().parents[4])
 if repository_root not in sys.path:
@@ -69,7 +71,7 @@ class InspectionHarnessTests(unittest.TestCase):
             "error": "Delegate could not complete provider preflight.",
         }
 
-        inspection_acceptance.validate_expired_inspection_response(response, 1, ROOT, TASK)
+        inspection_response.validate_expired_inspection_response(response, 1, ROOT, TASK)
 
         for field, value in (
                 ("class", "inspection_worker_failed"),
@@ -84,7 +86,7 @@ class InspectionHarnessTests(unittest.TestCase):
                 inspection[field] = value
                 with self.assertRaisesRegex(
                         AcceptanceFailure, "stable provider-preflight failure envelope"):
-                    inspection_acceptance.validate_expired_inspection_response(
+                    inspection_response.validate_expired_inspection_response(
                         changed, 1, ROOT, TASK)
 
     def test_blocker_failure_cleanup_stops_at_finite_observation_deadline(self):
@@ -103,15 +105,15 @@ class InspectionHarnessTests(unittest.TestCase):
             self.assertFalse(acceptance.cleanup_blocker_after_failure())
 
     def test_expiry_fixtures_outlast_the_fresh_inspection_deadline(self):
-        timeout = inspection_acceptance.FRESH_INSPECTION_TIMEOUT_SECONDS
-        self.assertGreater(inspection_acceptance.RUNNING_EXPIRY_DELAY_MS, timeout * 1000)
+        timeout = inspection_blocker.FRESH_INSPECTION_TIMEOUT_SECONDS
+        self.assertGreater(inspection_blocker.RUNNING_EXPIRY_DELAY_MS, timeout * 1000)
         self.assertGreater(
-            inspection_acceptance.ACCEPTANCE_WATCH_SECONDS,
-            inspection_acceptance.RUNNING_EXPIRY_DELAY_MS / 1000,
+            inspection_blocker.ACCEPTANCE_WATCH_SECONDS,
+            inspection_blocker.RUNNING_EXPIRY_DELAY_MS / 1000,
         )
         self.assertEqual(
-            inspection_acceptance.BLOCKER_ARGV,
-            ["/bin/sleep", str(timeout + inspection_acceptance.EXPIRY_MARGIN_SECONDS)],
+            inspection_blocker.BLOCKER_ARGV,
+            ["/bin/sleep", str(timeout + inspection_blocker.EXPIRY_MARGIN_SECONDS)],
         )
 
     def test_failed_inspection_retains_unexpected_positive_admission(self):
@@ -225,7 +227,7 @@ class InspectionHarnessTests(unittest.TestCase):
         for response in (creation_race, submission_race):
             with self.subTest(response=response):
                 self.assertEqual(
-                    inspection_acceptance.validate_concurrent_response(response, 1, TASK), ROOT)
+                    inspection_response.validate_concurrent_response(response, 1, TASK), ROOT)
 
     def test_concurrent_response_rejects_unbounded_failure(self):
         response: dict[str, object] = {
@@ -236,7 +238,7 @@ class InspectionHarnessTests(unittest.TestCase):
             "error": "Delegate could not complete provider preflight.",
         }
         with self.assertRaisesRegex(AcceptanceFailure, "known task admission race envelope"):
-            inspection_acceptance.validate_concurrent_response(response, 1, TASK)
+            inspection_response.validate_concurrent_response(response, 1, TASK)
 
     def test_observed_pueue_version_accepts_any_bounded_nonempty_text(self):
         for output in ("5.0.0\n", "pueue 5.0.0\n", "future-release-preview\n"):

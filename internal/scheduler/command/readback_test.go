@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	schedulerequest "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/request"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
 )
 
@@ -21,7 +23,7 @@ func (s definitionReader) GetSchedule(context.Context, string) (contract.Schedul
 func TestScheduleCreateReadbackUsesCapturedDefinition(t *testing.T) {
 	definition := contract.Definition{DefinitionHeader: contract.DefinitionHeader{
 		ScheduleID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-		Cron: "0 9 * * *", Timezone: "UTC", Request: contract.Request{Auto: true, CanonicalCwd: t.TempDir()},
+		Cron: "0 9 * * *", Timezone: "UTC", Request: schedulerequest.Request{Auto: true, CanonicalCwd: t.TempDir()},
 	}, Brief: []byte("private brief content")}
 	store := definitionReader{definition: definition}
 	match, err := readBackDefinition(t.Context(), store, definition)

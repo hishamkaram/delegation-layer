@@ -2,7 +2,7 @@
 
 https://github.com/user-attachments/assets/dc40dd7a-3bbf-4961-aae9-171eb1cf3d2c
 
-[Download video](assets/delegation-layer-demo.mp4).
+[Download video](assets/demo/video.mp4).
 
 A configured, authorized MCP-compatible client can request work through
 [Delegation Gateway](https://github.com/hishamkaram/delegation-layer-gateway).

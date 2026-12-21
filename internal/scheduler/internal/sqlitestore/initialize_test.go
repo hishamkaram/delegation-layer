@@ -8,8 +8,12 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/schema"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
 
 func TestInitializeCreatesPrivateCurrentDeleteJournalDatabase(t *testing.T) {
@@ -23,7 +27,7 @@ func TestInitializeCreatesPrivateCurrentDeleteJournalDatabase(t *testing.T) {
 	if mode := rawText(t, conn, "PRAGMA journal_mode"); mode != "delete" {
 		t.Fatalf("journal mode %q, want delete without any setter", mode)
 	}
-	if version := rawInt(t, conn, "PRAGMA user_version"); version != schemaVersion {
+	if version := rawInt(t, conn, "PRAGMA user_version"); version != schema.Version {
 		t.Fatalf("user_version %d", version)
 	}
 	if strict := rawInt(t, conn, "SELECT count(*) FROM pragma_table_list WHERE schema = 'main' AND strict = 1"); strict != 10 {
@@ -51,7 +55,7 @@ func TestInitializeIsRepeatableAndPreservesData(t *testing.T) {
 	if after := readState(t, store); !reflect.DeepEqual(after, before) {
 		t.Fatalf("repeated initialization changed the data:\nbefore %+v\nafter  %+v", before, after)
 	}
-	if err := Initialize(testContext(t), root, otherRootID); !errors.Is(err, task.ErrIdentityMismatch) {
+	if err := Initialize(testContext(t), root, otherRootID); !errors.Is(err, taskfault.ErrIdentityMismatch) {
 		t.Fatalf("initialize for another root err=%v, want ErrIdentityMismatch", err)
 	}
 }
@@ -59,8 +63,8 @@ func TestInitializeIsRepeatableAndPreservesData(t *testing.T) {
 // storedState is every read the store offers for the mixed-history fixture.
 type storedState struct {
 	schedule     contract.Schedule
-	released     contract.Occurrence
-	active       contract.Occurrence
+	released     scheduleoccurrence.Occurrence
+	active       scheduleoccurrence.Occurrence
 	history      contract.HistoryPageResult
 	activePage   contract.ActivePageResult
 	schedulePage contract.SchedulePageResult
@@ -92,7 +96,7 @@ func TestFailedInitializationRollsBackAndStaysEligible(t *testing.T) {
 	if err := createEmptyDatabase(path); err != nil {
 		t.Fatal(err)
 	}
-	failing := append(schemaObjects(), schemaObject{kind: "table", name: "schedules", sql: "CREATE TABLE schedules (x INTEGER) STRICT"})
+	failing := append(schema.Current(), schema.Object{Kind: "table", Name: "schedules", SQL: "CREATE TABLE schedules (x INTEGER) STRICT"})
 	err := initializeWithConnector(testContext(t), storeConnector(t, path), path, testRootID, runtime.GOOS, failing)
 	if err == nil {
 		t.Fatal("duplicate DDL accepted")
@@ -134,7 +138,7 @@ func TestOpenNeverCreatesOrInitializes(t *testing.T) {
 
 func TestOpenRefusesUnsafeFilesAndWrongRoot(t *testing.T) {
 	_, root := initializedStore(t)
-	if _, err := Open(testContext(t), root, otherRootID); !errors.Is(err, task.ErrIdentityMismatch) {
+	if _, err := Open(testContext(t), root, otherRootID); !errors.Is(err, taskfault.ErrIdentityMismatch) {
 		t.Fatalf("other root err=%v, want ErrIdentityMismatch", err)
 	}
 	path := DatabasePath(root)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	"github.com/hishamkaram/delegation-layer/internal/tui"
+	"github.com/hishamkaram/delegation-layer/internal/tui/hangup"
 )
 
 // version is set at build time via -ldflags "-X main.version=...".
@@ -29,6 +30,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func main() {
-	tui.HoldHangupUntilExit(os.Args[1:])
+	hangup.HoldHangupUntilExit(os.Args[1:])
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }

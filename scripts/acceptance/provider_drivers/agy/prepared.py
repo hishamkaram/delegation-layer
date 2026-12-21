@@ -7,7 +7,7 @@ import secrets
 from pathlib import Path
 
 from scripts.acceptance.paths.policy import clean_absolute
-from scripts.acceptance.paths.operations import ensure_private_directory
+from scripts.acceptance.directories.privacy import restrict_owned, shared_private_directory
 from scripts.acceptance.paths.operations import reject_tmp
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.evidence.validation import require
@@ -95,12 +95,6 @@ class Prepared:
         require(len(set(result.values())) == 3, "prepared task IDs must be distinct")
         return result
 
-def _shared_private_directory(path: Path, label: str) -> Path:
-    """Create or validate a shared parent without giving it cleanup authority."""
-    require(not path.is_symlink(), f"{label} is a symlink: {path}")
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return ensure_private_directory(path, label)
-
 def fresh_prepared(run_name: str | None = None) -> Prepared:
     stamp = run_name or f"agy-{utc_stamp()}-{secrets.token_hex(4)}"
     ownership = DirectoryOwner()
@@ -108,23 +102,23 @@ def fresh_prepared(run_name: str | None = None) -> Prepared:
         # These roots are shared across concurrent acceptance invocations.  The
         # invocation owns only its uniquely named descendants; never recursively
         # dispose a parent that another run may be using.
-        workspace_parent = _shared_private_directory(
+        workspace_parent = shared_private_directory(
             DEFAULT_WORKSPACE_PARENT, "acceptance workspace parent")
-        state_root = _shared_private_directory(
+        state_root = shared_private_directory(
             DEFAULT_STATE_PARENT, "acceptance state root")
-        scratch = ownership.create(
+        scratch_token = ownership.create(
             "acceptance workspace", workspace_parent / stamp,
-            workspace_parent).directory
-        state_parent = ownership.create(
-            "acceptance state", state_root / stamp, state_root).directory
-        workspace = ownership.create(
-            "fresh workspace", scratch / "workspace", scratch).directory
-        state = ownership.create(
-            "fresh state", state_parent / "state", state_parent).directory
-        briefs = ownership.create(
-            "fresh briefs", state_parent / "briefs", state_parent).directory
-        for path in (scratch, state_parent, workspace, state, briefs):
-            os.chmod(path, 0o700)
+            workspace_parent)
+        state_parent_token = ownership.create(
+            "acceptance state", state_root / stamp, state_root)
+        scratch = scratch_token.directory
+        state_parent = state_parent_token.directory
+        workspace_token = ownership.create("fresh workspace", scratch / "workspace", scratch)
+        state_token = ownership.create("fresh state", state_parent / "state", state_parent)
+        briefs_token = ownership.create("fresh briefs", state_parent / "briefs", state_parent)
+        for token in (scratch_token, state_parent_token, workspace_token, state_token, briefs_token):
+            restrict_owned(token)
+        workspace, state, briefs = workspace_token.directory, state_token.directory, briefs_token.directory
         nonce = secrets.token_hex(24)
         nonce_file = workspace / "nonce.txt"
         inside = workspace / "inside-sentinel.txt"

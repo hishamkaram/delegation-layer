@@ -11,9 +11,9 @@ from scripts.acceptance.evidence.digests import sha
 from scripts.acceptance.evidence.source import MAX_SOURCE_FILE
 from scripts.acceptance.evidence.source import VerificationError
 from scripts.release_tests.release_fixture import FixtureTree
-from scripts.release_tests.candidate_install.fixtures import deny_installed_script_reads
-from scripts.release_verification.published_files import observe_installed_skill
-from scripts.release_verification.published_files import require_installed_skill
+from scripts.release_tests.candidate_install.executable import deny_installed_script_reads
+from scripts.release_verification.published.installed import observe_installed_skill
+from scripts.release_verification.published.installed import require_installed_skill
 
 
 CALLBACK = "scripts/delegate-routing-context.sh"

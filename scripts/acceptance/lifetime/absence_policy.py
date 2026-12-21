@@ -6,6 +6,7 @@ import re
 from scripts.acceptance.evidence.timestamps import _canonical_timestamp
 from scripts.acceptance.evidence.validation import _exact_keys
 from scripts.acceptance.evidence.validation import require
+from scripts.acceptance.lifetime.policy import _go_int
 
 
 def _stable_lifetime_boot_identity(value: object) -> tuple[str, str] | None:
@@ -31,8 +32,9 @@ def _validate_lifetime_absence_completion(
             wait.get("root_id") == root and wait.get("task_id") == task and
             wait.get("result") == "absent" and
             wait.get("registration_sha256") == registration_digest and
-            wait.get("intent_sha256", "") == intent_digest and
-            type(wait.get("child_pid")) is int,
+            (wait.get("intent_sha256") == intent_digest if intent_digest else
+             "intent_sha256" not in wait) and
+            _go_int(wait.get("child_pid")),
             f"lifetime absence binding mismatch for {task}")
     _canonical_timestamp(wait.get("observed_at"), f"lifetime absence observed_at for {task}")
     recorded = _stable_lifetime_boot_identity(recorded_boot)
@@ -42,7 +44,8 @@ def _validate_lifetime_absence_completion(
     same_boot = recorded == observed
     exact_same_boot = same_boot and wait.get("observed_boot_id") == recorded_boot
     if worker is None:
-        require(wait.get("worker_sha256", "") == "" and wait["child_pid"] == 0,
+        require("worker_sha256" not in wait and
+                wait["child_pid"] == 0,
                 f"lifetime absence invents worker identity for {task}")
     else:
         require(wait.get("worker_sha256") == worker_digest and

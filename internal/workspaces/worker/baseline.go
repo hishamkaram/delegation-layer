@@ -9,10 +9,18 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/execution"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
-	"github.com/hishamkaram/delegation-layer/internal/workspace"
-	workspacescore "github.com/hishamkaram/delegation-layer/internal/workspaces"
+	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/envsnapshot"
+	workspace "github.com/hishamkaram/delegation-layer/internal/workspace/contract"
+	capturecontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/capture"
+	gitrepocontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/gitrepo"
+	usecontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/use"
+	workspacegit "github.com/hishamkaram/delegation-layer/internal/workspace/git"
+	workspaceresource "github.com/hishamkaram/delegation-layer/internal/workspace/resource"
+	wscheckout "github.com/hishamkaram/delegation-layer/internal/workspaces/checkout"
+	wstaskuse "github.com/hishamkaram/delegation-layer/internal/workspaces/taskuse"
 )
 
 // ObserveTurnBaseline records the turn's actual start content, HEAD and
@@ -21,40 +29,40 @@ import (
 // and command owner; any failure refuses this launch. The baseline ref keeps
 // the observed tree reachable for the later capture comparison. Git runs in
 // the task's selected launch scope, the same scope its provider turn uses.
-func ObserveTurnBaseline(scope execution.PreflightScope, store *taskdir.Store, request task.TaskRecord, environment []string) error {
+func ObserveTurnBaseline(scope execution.PreflightScope, store *taskdir.Store, request taskspec.TaskRecord, environment []string) error {
 	if request.Workspace == nil {
 		return nil
 	}
 	if environment == nil {
 		return fmt.Errorf("%w: turn baseline launch environment was not captured", task.ErrEvidenceFault)
 	}
-	return recordManagedTurnBaseline(scope.Context(), store, request, workspace.Git{Runner: workspaceCommandRunner{scope: scope, environment: slices.Clone(environment)}, Environment: slices.Clone(environment)})
+	return recordManagedTurnBaseline(scope.Context(), store, request, workspacegit.Git{Runner: workspaceCommandRunner{scope: scope, environment: slices.Clone(environment)}, Environment: slices.Clone(environment)})
 }
 
-func recordManagedTurnBaseline(ctx context.Context, store *taskdir.Store, request task.TaskRecord, git workspace.Git) (resultErr error) {
+func recordManagedTurnBaseline(ctx context.Context, store *taskdir.Store, request taskspec.TaskRecord, git workspacegit.Git) (resultErr error) {
 	if request.Workspace == nil {
-		return task.ErrIdentityMismatch
+		return taskfault.ErrIdentityMismatch
 	}
-	resource, err := workspace.LoadResource(ctx, store, request.Workspace.ID)
+	resource, err := workspaceresource.LoadResource(ctx, store, request.Workspace.ID)
 	if err != nil {
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, resource.Close()) }()
-	reservation, subject, err := workspacescore.TurnUse(ctx, resource, request)
+	reservation, subject, err := wstaskuse.TurnUse(ctx, resource, request)
 	if err != nil {
 		return err
 	}
 	if _, err = resource.TurnBaseline(ctx, reservation.Sequence); err == nil {
 		return fmt.Errorf("%w: turn baseline already recorded", task.ErrAlreadyStarted)
-	} else if !workspace.OperationAbsent(err) {
+	} else if !task.RecordAbsent(err) {
 		return err
 	}
-	checkout, err := workspacescore.RegisteredExecutionCheckout(ctx, resource)
+	checkout, err := wscheckout.RegisteredExecutionCheckout(ctx, resource)
 	if err != nil {
 		return err
 	}
 	if checkout.Workdir != request.CanonicalCwd {
-		return task.ErrIdentityMismatch
+		return taskfault.ErrIdentityMismatch
 	}
 	baseline, err := recordTurnBaseline(ctx, resource, git, checkout, reservation.Sequence, subject)
 	if err != nil {
@@ -65,7 +73,7 @@ func recordManagedTurnBaseline(ctx context.Context, store *taskdir.Store, reques
 
 // The private index lives in an invocation-owned scratch directory outside
 // the checkout and state; BuildCapture removes its files before returning.
-func recordTurnBaseline(ctx context.Context, resource *workspace.Resource, git workspace.Git, checkout workspace.Checkout, sequence uint64, subject workspace.Subject) (baseline workspace.TurnBaseline, resultErr error) {
+func recordTurnBaseline(ctx context.Context, resource *workspaceresource.Resource, git workspacegit.Git, checkout gitrepocontract.Checkout, sequence uint64, subject usecontract.Subject) (baseline capturecontract.TurnBaseline, resultErr error) {
 	scratch, err := os.MkdirTemp(baselineScratchParent(git), "delegate-turn-baseline-")
 	if err != nil {
 		return baseline, err
@@ -76,11 +84,11 @@ func recordTurnBaseline(ctx context.Context, resource *workspace.Resource, git w
 		return baseline, err
 	}
 	request := resource.Request()
-	baseline = workspace.TurnBaseline{
+	baseline = capturecontract.TurnBaseline{
 		SchemaVersion: task.SchemaVersion, WorkspaceID: request.WorkspaceID, Sequence: sequence, Subject: subject,
 		BaseOID: observed.BaseOID, ObservedHEAD: observed.ObservedHEAD, TreeOID: observed.TreeOID,
 		IndexSHA256: observed.IndexSHA256, ObjectFormat: observed.ObjectFormat,
-		Ref: workspacescore.ManagedBaselineRef(request.RootID, request.WorkspaceID, sequence),
+		Ref: wstaskuse.ManagedBaselineRef(request.RootID, request.WorkspaceID, sequence),
 	}
 	return baseline, resource.RecordTurnBaseline(ctx, baseline)
 }
@@ -89,17 +97,17 @@ func recordTurnBaseline(ctx context.Context, resource *workspace.Resource, git w
 // TMPDIR, never the process's. A nil Environment is the standalone Git
 // convention of inheriting the process environment, which os.MkdirTemp's
 // empty parent already selects.
-func baselineScratchParent(git workspace.Git) string {
+func baselineScratchParent(git workspacegit.Git) string {
 	if git.Environment == nil {
 		return ""
 	}
-	return verifiedexec.TemporaryRoot(git.Environment)
+	return envsnapshot.TemporaryRoot(git.Environment)
 }
 
 // observeCaptureTurn compares a task capture with its own turn's baseline.
 // A missing baseline is reported unavailable, never as an unchanged turn.
-func observeCaptureTurn(ctx context.Context, resource *workspace.Resource, git workspace.Git, checkout workspace.Checkout, request workspace.OperationRequest, candidate *workspace.CaptureCandidate) error {
-	applies, baseline, err := workspacescore.CaptureTurnBaseline(ctx, resource, request)
+func observeCaptureTurn(ctx context.Context, resource *workspaceresource.Resource, git workspacegit.Git, checkout gitrepocontract.Checkout, request workspace.OperationRequest, candidate *capturecontract.CaptureCandidate) error {
+	applies, baseline, err := wstaskuse.CaptureTurnBaseline(ctx, resource, request)
 	if err != nil || !applies {
 		return err
 	}
@@ -111,6 +119,6 @@ func observeCaptureTurn(ctx context.Context, resource *workspace.Resource, git w
 			return err
 		}
 	}
-	candidate.Turn = workspace.ObserveTurn(baseline, *candidate)
+	candidate.Turn = capturecontract.ObserveTurn(baseline, *candidate)
 	return nil
 }

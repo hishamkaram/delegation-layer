@@ -16,7 +16,7 @@ from pathlib import Path
 import time
 from typing import Mapping, Sequence
 
-import scripts.acceptance.private_cli.leases as private_cli_leases
+from scripts.acceptance.private_cli.leases import fifo as private_cli_leases
 from scripts.acceptance.directories.policy import require
 from scripts.acceptance.evidence.files import read_json
 from scripts.acceptance.workspaces.checkpoint_records import CHECKPOINT_CANDIDATE_RECORD

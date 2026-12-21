@@ -13,14 +13,14 @@ from typing import Callable
 import unittest
 from unittest.mock import patch
 
-from scripts.acceptance.private_cli.tests.fixtures import RecordingReleaseGate
+from scripts.acceptance.private_cli.leases.tests.gate import RecordingReleaseGate
 from scripts.acceptance.directories.operations import DirectoryOwner
 from scripts.acceptance.directories.operations import OwnedDirectory
 from scripts.acceptance.private_cli import admission as admission_impl
 from scripts.acceptance.private_cli.capacity import dispatch as dispatch_impl
 from scripts.acceptance.private_cli import receipt as receipt_impl
 from scripts.acceptance.private_cli.capacity.inputs import CapacityRequest
-from scripts.acceptance.processes.contracts import BoundedCommandError, BoundedCommandResult, CommandFailure
+from scripts.acceptance.processes.control.contracts import BoundedCommandError, BoundedCommandResult, CommandFailure
 
 
 class RetryClock:

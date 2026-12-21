@@ -10,35 +10,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
+	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/clockfixture"
+	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/runfixture"
+	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/userfixture"
+	"github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 )
-
-type interactionFixtureProtocol struct{ done bool }
-
-func (p *interactionFixtureProtocol) Start([]byte) ([][]byte, error) { return nil, nil }
-func (p *interactionFixtureProtocol) Receive(line []byte) (InteractionUpdate, error) {
-	switch string(line) {
-	case "ready":
-		return InteractionUpdate{Events: []task.InteractionEvent{{Kind: "ready", TurnID: "turn-1", Capabilities: &task.InteractionCapabilities{Steering: true}}}}, nil
-	case "done":
-		p.done = true
-		return InteractionUpdate{Done: true}, nil
-	default:
-		return InteractionUpdate{}, task.ErrEvidenceFault
-	}
-}
-
-func (p *interactionFixtureProtocol) Encode(message task.InteractionMessage) ([]byte, error) {
-	return []byte(message.Text), nil
-}
-
-func (p *interactionFixtureProtocol) Complete() error {
-	if !p.done {
-		return task.ErrEvidenceFault
-	}
-	return nil
-}
 
 type recordCaptureFixtureProtocol struct {
 	useRecord    bool
@@ -47,17 +29,17 @@ type recordCaptureFixtureProtocol struct {
 }
 
 func (p *recordCaptureFixtureProtocol) Start([]byte) ([][]byte, error) { return nil, nil }
-func (p *recordCaptureFixtureProtocol) Receive([]byte) (InteractionUpdate, error) {
+func (p *recordCaptureFixtureProtocol) Receive([]byte) (transport.InteractionUpdate, error) {
 	p.receiveCalls++
-	return InteractionUpdate{}, nil
+	return transport.InteractionUpdate{}, nil
 }
 
-func (p *recordCaptureFixtureProtocol) ReceiveRecord(providerjson.Value) (InteractionUpdate, error) {
+func (p *recordCaptureFixtureProtocol) ReceiveRecord(providerjson.Value) (transport.InteractionUpdate, error) {
 	p.recordCalls++
-	return InteractionUpdate{}, nil
+	return transport.InteractionUpdate{}, nil
 }
 func (p *recordCaptureFixtureProtocol) UseRecordCapture() bool { return p.useRecord }
-func (p *recordCaptureFixtureProtocol) Encode(task.InteractionMessage) ([]byte, error) {
+func (p *recordCaptureFixtureProtocol) Encode(taskinteraction.InteractionMessage) ([]byte, error) {
 	return nil, nil
 }
 func (p *recordCaptureFixtureProtocol) Complete() error { return nil }
@@ -88,66 +70,66 @@ func TestConsumeRecordUsesCurrentCaptureOnlyWhenProtocolOptsIn(t *testing.T) {
 
 func preparedInteraction(t *testing.T) (*invocation, *interactiveInvocation) {
 	t.Helper()
-	td, permit, _, _ := fixtureTaskWithPlan(t, "echo", func(meta *task.MetaRecord, _ *Plan) { meta.RequestedConfig.Interactive = true })
-	require(t, permit.Consume())
-	t.Cleanup(func() { require(t, permit.Release()) })
-	require(t, td.RecordStarted(0))
+	td, permit, _, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) { meta.RequestedConfig.Interactive = true })
+	runfixture.Require(t, permit.Consume())
+	t.Cleanup(func() { runfixture.Require(t, permit.Release()) })
+	runfixture.Require(t, td.RecordStarted(0))
 	invocation, err := prepareInvocation(td)
-	require(t, err)
-	t.Cleanup(func() { require(t, invocation.discard()) })
-	protocol := &interactionFixtureProtocol{}
+	runfixture.Require(t, err)
+	t.Cleanup(func() { runfixture.Require(t, invocation.discard()) })
+	protocol := &userfixture.Protocol{}
 	_, err = invocation.prepareInteraction(protocol, protocol)
-	require(t, err)
+	runfixture.Require(t, err)
 	return invocation, invocation.interaction
 }
 
 func TestInteractionDeliveryAndNaturalInputClosure(t *testing.T) {
 	invocation, c := preparedInteraction(t)
-	require(t, c.consume([]byte("ready\n")))
-	message := task.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", Text: "literal $HOME guidance"}
+	runfixture.Require(t, c.consume([]byte("ready\n")))
+	message := taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", Text: "literal $HOME guidance"}
 	_, err := c.td.SubmitInteraction(message)
-	require(t, err)
-	budget, _ := armBudget(realClock{}, time.Minute, Options{})
-	clock := newManualClock()
+	runfixture.Require(t, err)
+	budget, _ := armBudget(expiry.RealClock{}, time.Minute, Options{})
+	clock := clockfixture.NewManual()
 	c.start(budget, clock, nil)
-	clock.timer.ch <- clock.now
+	clock.Tick(0)
 	line, err := bufio.NewReader(invocation.stdin).ReadString('\n')
-	require(t, err)
+	runfixture.Require(t, err)
 	if line != message.Text+"\n" {
 		t.Fatalf("native message changed: %q", line)
 	}
 	c.Observe([]byte("done\n"))
-	require(t, c.Complete())
+	runfixture.Require(t, c.Complete())
 	budget.complete(Options{})
-	require(t, budget.await())
+	runfixture.Require(t, budget.await())
 	extra, err := io.ReadAll(invocation.stdin)
-	require(t, err)
+	runfixture.Require(t, err)
 	if len(extra) != 0 {
 		t.Fatalf("unexpected extra native input: %q", extra)
 	}
 	next, err := c.td.NextInteraction()
-	require(t, err)
+	runfixture.Require(t, err)
 	if next != nil {
 		t.Fatal("delivered message became eligible for replay")
 	}
-	require(t, c.td.SealInteraction())
+	runfixture.Require(t, c.td.SealInteraction())
 }
 
 func TestInteractionProtocolFailureClosesInputAndDrainsFurtherCapture(t *testing.T) {
 	invocation, c := preparedInteraction(t)
-	budget, _ := armBudget(realClock{}, time.Minute, Options{})
-	c.start(budget, realClock{}, nil)
+	budget, _ := armBudget(expiry.RealClock{}, time.Minute, Options{})
+	c.start(budget, expiry.RealClock{}, nil)
 	c.Observe([]byte("malformed\n"))
 	<-c.protocolDone
 	// Observe after failure must not retain data or strand the stdout capturer.
-	c.Observe([]byte(strings.Repeat("x", task.MaxControlRecordSize)))
+	c.Observe([]byte(strings.Repeat("x", controlrecord.MaxControlRecordSize)))
 	if err := c.Complete(); !errors.Is(err, task.ErrEvidenceFault) {
 		t.Fatalf("protocol fault hidden: %v", err)
 	}
 	budget.complete(Options{})
-	require(t, budget.await())
+	runfixture.Require(t, budget.await())
 	data, err := io.ReadAll(invocation.stdin)
-	require(t, err)
+	runfixture.Require(t, err)
 	if len(data) != 0 {
 		t.Fatal("protocol failure sent unexpected bytes")
 	}
@@ -155,10 +137,10 @@ func TestInteractionProtocolFailureClosesInputAndDrainsFurtherCapture(t *testing
 
 func TestInteractionBudgetClosesInputWithoutAnotherLaunch(t *testing.T) {
 	invocation, c := preparedInteraction(t)
-	clock := newManualClock()
+	clock := clockfixture.NewManual()
 	budget, _ := armBudget(clock, time.Minute, Options{})
-	c.start(budget, realClock{}, nil)
-	clock.timer.ch <- clock.now.Add(time.Minute)
+	c.start(budget, expiry.RealClock{}, nil)
+	clock.Tick(time.Minute)
 	<-budget.workContext.Done()
 	if err := c.Complete(); !errors.Is(err, task.ErrEvidenceFault) {
 		t.Fatalf("unfinished turn became successful: %v", err)
@@ -168,7 +150,7 @@ func TestInteractionBudgetClosesInputWithoutAnotherLaunch(t *testing.T) {
 		t.Fatal("missing supervisor stop capability hidden")
 	}
 	data, err := io.ReadAll(invocation.stdin)
-	require(t, err)
+	runfixture.Require(t, err)
 	if len(data) != 0 {
 		t.Fatal("budget expiry wrote native input")
 	}
@@ -176,27 +158,27 @@ func TestInteractionBudgetClosesInputWithoutAnotherLaunch(t *testing.T) {
 
 func TestInteractionCompletionPreservesUncertainConcurrentDelivery(t *testing.T) {
 	_, c := preparedInteraction(t)
-	require(t, c.consume([]byte("ready\n")))
+	runfixture.Require(t, c.consume([]byte("ready\n")))
 	id := strings.Repeat("b", 32)
-	_, err := c.td.SubmitInteraction(task.InteractionMessage{ID: id, Kind: "steer", Text: "late guidance"})
-	require(t, err)
-	budget, _ := armBudget(realClock{}, time.Minute, Options{})
+	_, err := c.td.SubmitInteraction(taskinteraction.InteractionMessage{ID: id, Kind: "steer", Text: "late guidance"})
+	runfixture.Require(t, err)
+	budget, _ := armBudget(expiry.RealClock{}, time.Minute, Options{})
 	c.budget = budget
 	// Hold the writer until after native completion closes input. This ordering
 	// also covers a write already blocked when completion arrives.
-	require(t, c.deliver())
-	require(t, c.consume([]byte("done\n")))
-	c.start(budget, realClock{}, nil)
-	require(t, c.Complete())
+	runfixture.Require(t, c.deliver())
+	runfixture.Require(t, c.consume([]byte("done\n")))
+	c.start(budget, expiry.RealClock{}, nil)
+	runfixture.Require(t, c.Complete())
 	budget.complete(Options{})
-	require(t, budget.await())
+	runfixture.Require(t, budget.await())
 	state, err := c.td.InteractionState()
-	require(t, err)
+	runfixture.Require(t, err)
 	if !state.Closed || len(state.Deliveries) != 1 || state.Deliveries[0].State != "unknown" {
 		t.Fatalf("concurrent delivery gained false certainty: %+v", state)
 	}
 	message, err := c.td.NextInteraction()
-	require(t, err)
+	runfixture.Require(t, err)
 	if message != nil {
 		t.Fatal("uncertain delivery became eligible for replay")
 	}
@@ -211,7 +193,7 @@ func TestInteractionCompletionPreservesUncertainConcurrentDelivery(t *testing.T)
 // unknown. The same state on a machine transport is a lost protocol reply.
 func TestCompletionForgivesClosedInputOnlyForUserDelivery(t *testing.T) {
 	for _, closed := range []error{os.ErrClosed, io.ErrClosedPipe, brokenPipe(t)} {
-		protocol := &interactionFixtureProtocol{done: true}
+		protocol := &userfixture.Protocol{Done: true}
 		user := &interactiveInvocation{protocol: protocol, user: protocol, finished: true, writeFault: closed}
 		if err := user.completionError(); err != nil {
 			t.Fatalf("historical user closure %v became a fault: %v", closed, err)

@@ -7,7 +7,12 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/execution/commandenv"
+	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
+	"github.com/hishamkaram/delegation-layer/internal/execution/internal/budgetctx"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskconnector "github.com/hishamkaram/delegation-layer/internal/task/connector"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
 
 // PreflightScope borrows an already-supervised lifetime. Its context cancels
@@ -32,14 +37,14 @@ func (s PreflightScope) Context() context.Context { return s.ctx }
 // command environment. The scope supplies its actual current lifetime context;
 // the effect description and its digest remain unchanged.
 func (s PreflightScope) PrepareEnvironment(selected []string) ([]string, error) {
-	return prepareLaunchEnvironment(s.ctx, selected, s.prepareEnvironment)
+	return commandenv.Prepare(s.ctx, selected, s.prepareEnvironment)
 }
 
 // Authorize checks the same deadline/start arbitration as the eventual provider
 // start. It is only a timing gate, not a submission or process-start permit.
 func (s PreflightScope) Authorize() error {
 	if s.ctx == nil || s.authorize == nil || s.ctx.Err() != nil {
-		return errBudgetExpiredBeforeStart
+		return budgetctx.ErrExpiredBeforeStart
 	}
 	return s.authorize()
 }
@@ -50,7 +55,7 @@ func (s PreflightScope) Authorize() error {
 // stopping.
 func (s PreflightScope) Start(start func() error) error {
 	if s.ctx == nil || s.start == nil || start == nil || s.ctx.Err() != nil {
-		return errBudgetExpiredBeforeStart
+		return budgetctx.ErrExpiredBeforeStart
 	}
 	return s.start(start)
 }
@@ -60,7 +65,7 @@ func (s PreflightScope) Start(start func() error) error {
 // using Start; every real native command uses this method.
 func (s PreflightScope) StartCommand(cmd *exec.Cmd, start func() error) error {
 	if cmd == nil || start == nil {
-		return errBudgetExpiredBeforeStart
+		return budgetctx.ErrExpiredBeforeStart
 	}
 	if s.strictProject {
 		if _, supported := s.lifetime.(ProjectLifetime); !supported {
@@ -72,10 +77,10 @@ func (s PreflightScope) StartCommand(cmd *exec.Cmd, start func() error) error {
 	}
 	if s.project != nil {
 		return s.Start(func() error {
-			return s.project.WithProjectDirectory(s.ctx, func(directory *os.File, launch task.ProjectLaunchContext) error {
+			return s.project.WithProjectDirectory(s.ctx, func(directory *os.File, launch taskconnector.ProjectLaunchContext) error {
 				if cmd.Dir != launch.Binding.Project.Path {
 					if s.strictProject {
-						return task.ErrIdentityMismatch
+						return taskfault.ErrIdentityMismatch
 					}
 					// Historical task inspection may run a credential helper in
 					// the provider home. Scoped discovery requires the project cwd.
@@ -97,7 +102,7 @@ func (s PreflightScope) StartCommand(cmd *exec.Cmd, start func() error) error {
 // scope was already stopped by the deadline owner.
 func (s PreflightScope) FinishCommand(cmd *exec.Cmd) error {
 	if cmd == nil {
-		return task.ErrIdentityMismatch
+		return taskfault.ErrIdentityMismatch
 	}
 	if s.lifetime == nil {
 		return nil
@@ -109,31 +114,6 @@ func (s PreflightScope) FinishCommand(cmd *exec.Cmd) error {
 	}
 	return err
 }
-
-// unlimitedExecutionKey marks contexts issued by the execution owner. A plain
-// unbounded context cannot authorize commands outside a supervised lifetime.
-type unlimitedExecutionKey struct{}
-
-func unlimitedExecution(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	unlimited, ok := ctx.Value(unlimitedExecutionKey{}).(bool)
-	return ok && unlimited
-}
-
-// IsUnlimitedExecutionContext recognizes an unbounded scope issued by this
-// execution owner. It never turns a plain background context into a capability.
-func IsUnlimitedExecutionContext(ctx context.Context) bool { return unlimitedExecution(ctx) }
-
-// deadlineContext exposes the timer owner's deadline. Done comes from a derived
-// cancel context driven by that owner's single expiry observer.
-type deadlineContext struct {
-	context.Context
-	deadline time.Time
-}
-
-func (c deadlineContext) Deadline() (time.Time, bool) { return c.deadline, !c.deadline.IsZero() }
 
 func (b *budgetOwner) runScoped(opts Options, work func(PreflightScope) error) error {
 	_, err := b.runScopedPlan(opts, Plan{}, func(scope PreflightScope, _ Plan) (Plan, error) {
@@ -165,8 +145,8 @@ func (b *budgetOwner) runScopedPlan(opts Options, plan Plan, work func(Preflight
 type SupervisedOptions struct {
 	Unlimited          bool
 	PrepareEnvironment func(context.Context, []string) ([]string, error)
-	Clock              Clock
-	Stopper            Stopper
+	Clock              expiry.Clock
+	Stopper            expiry.Stopper
 	Lifetime           Lifetime
 	Project            ProjectDirectory
 }
@@ -201,7 +181,7 @@ func RunSupervisedContext(ctx context.Context, deadline time.Time, opts Supervis
 	expired := budget.expired
 	budget.mu.Unlock()
 	if expired {
-		workErr = errors.Join(workErr, errBudgetExpiredBeforeStart)
+		workErr = errors.Join(workErr, budgetctx.ErrExpiredBeforeStart)
 	}
 	stopErr = budget.await()
 	workErr = errors.Join(workErr, ctx.Err())

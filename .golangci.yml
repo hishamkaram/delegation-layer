@@ -59,9 +59,16 @@ linters:
           msg: "exec.CommandContext defaults to Process.Kill; the guardian owns stopping and timeout."
         - pattern: '^exec\.Cmd\.WaitDelay$'
           msg: "Nonzero Cmd.WaitDelay can implicitly kill processes; the guardian owns stopping."
+        - pattern: '^taskdir\.(ObserveControlReads|ControlDir\.TryObserve)$'
+          pkg: '^github\.com/hishamkaram/delegation-layer/internal/taskdir$'
+          msg: "An observing control read proves nothing durable; only a report of current state may use it, through its owning observer."
   exclusions:
     rules:
       - path: '^internal/lifetime/'
         linters:
           - forbidigo
         source: 'unix\.Kill'
+      - path: '^internal/(taskdir/|app/testsupport/acceptancereceipt/report\.go$|supervisor/scanread/mode\.go$|workspace/(resource|operation|internal/(inventory|record|testsupport))/report\.go$|inspection/operation/report\.go$|inspection/group/report\.go$|remote/reference\.go$)|_test\.go$'
+        linters:
+          - forbidigo
+        source: 'ObserveControlReads|TryObserve'

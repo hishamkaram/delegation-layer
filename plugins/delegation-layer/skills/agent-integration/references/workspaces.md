@@ -165,8 +165,12 @@ provider task outcome.
 
 A failed helper may retain an `error.txt` diagnostic with a bounded, validated
 descriptor. It is operation evidence, not captured Git content or a provider
-answer. Diagnostic write failure does not turn a known helper failure into
-success. Temporary result-read errors keep capture retryable.
+answer. `workspace status ID --operation OP` lists it in `workspace.artifacts`
+with `evidence_state: retained` and a `path` only while its bytes verify by
+length and SHA-256 and no forget inventory lists it. Otherwise the descriptor
+stays under `operation.artifacts` without a path. Diagnostic write failure
+does not turn a known helper failure into success. Temporary result-read
+errors keep capture retryable.
 
 The normal timeout path is ordered: the provider's native scope closes, the
 managed worker's exact `Wait` is recorded, then a new finite auxiliary capture
@@ -286,10 +290,41 @@ retains capture receipts, tombstones, all provider outcomes, raw evidence, and
 payload descriptors. Readers should label an intentionally forgotten item as
 `forgotten`, not as corruption.
 
+A capture retry first proves any existing receipt and checks its binding to
+the reservation and closing operation. Only a clean absence permits accepting
+an operation result. A failed directory sync can leave a record visible or an
+artifact already removed. Forget proves the existing artifact directory again
+before continuing cleanup. Until that succeeds there is no proven completion.
+Follow the [workspace acknowledgement decisions](result-handling.md#managed-workspace-results)
+if the command reports uncertainty.
+
 Release and forget keep a compact container anchor, ownership marker, and durable
 journal metadata. They remove the checkout and the exact evidence authorized by
 the forget inventory. A failed forget attempt can retain a diagnostic written
 after its inventory was committed; do not delete these internal paths manually.
+
+Forget deletes an owned ref only after proving that every listed ref missing
+from Git's ref listing is absent. When the proof fails, forget fails before
+deleting any ref or artifact and writes no tombstone.
+`workspace status ID --operation OP` exits `1` with the failed forget operation:
+
+- `reason_code: workspace_ref_hidden`, `next_action: inspect_owned_ref`: an
+  owned ref name the listing omitted still exists, as a symbolic ref or
+  another entry in the ref store. When `error.txt` names a symbolic ref,
+  inspect it with `git symbolic-ref --no-recurse <ref>` before changing
+  anything.
+- `reason_code: git_ref_absence_unprovable`, `next_action: upgrade_git`: for
+  more than 23 missing refs in a reftable repository, Delegate checked in a
+  temporary control repository (removed afterward) whether the selected Git
+  refuses a dangling symbolic ref, and observed it accepting one. Upgrade to a
+  Git whose `update-ref` refuses it (2.52.0 and later did in our checks), then
+  retry.
+- `reason_code: workspace_forget_failed` with no next action: any other
+  failure, including a control-repository fault, cancellation, or a record
+  from an older Delegate. Read any retained `error.txt` and report.
+
+Rerunning `workspace forget` starts another attempt and does not change the
+outcome until the cause is resolved.
 
 Unknown or busy workspace state is retained and receives no cleanup. There is
 no TTL cleanup, workspace renaming, global Git prune, or unowned goroutine

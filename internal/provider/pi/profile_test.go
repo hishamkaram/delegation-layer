@@ -8,12 +8,26 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	providerfacts "github.com/hishamkaram/delegation-layer/internal/provider/facts"
+	providerinspection "github.com/hishamkaram/delegation-layer/internal/provider/inspection"
+	providernative "github.com/hishamkaram/delegation-layer/internal/provider/native"
+	piargs "github.com/hishamkaram/delegation-layer/internal/provider/pi/arguments"
+	picontract "github.com/hishamkaram/delegation-layer/internal/provider/pi/contract"
+	pienv "github.com/hishamkaram/delegation-layer/internal/provider/pi/environment"
+	pifixture "github.com/hishamkaram/delegation-layer/internal/provider/pi/internal/testsupport"
+	piruntime "github.com/hishamkaram/delegation-layer/internal/provider/pi/runtime"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	"github.com/hishamkaram/delegation-layer/internal/task/launchstamp"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 func TestProfileReconstructionRetainsNativeAndLegacyBindings(t *testing.T) {
-	for _, mode := range []string{ModeReadOnly, ModeWorkspaceWrite} {
+	for _, mode := range []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite} {
 		t.Run("native/"+mode, func(t *testing.T) {
 			testNativeProfileReconstruction(t, mode)
 		})
@@ -37,7 +51,7 @@ func TestNativeReadOnlyProfilePinsSettingsSessionDirectory(t *testing.T) {
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", cliDir)
-	request := planRequest(ModeReadOnly)
+	request := pifixture.Request(picontract.ModeReadOnly)
 	request.CanonicalCwd = workspace
 	firstSession, err := config.CanonicalizePath(filepath.Join(home, ".pi", "agent", "sessions", "first"))
 	if err != nil {
@@ -47,7 +61,7 @@ func TestNativeReadOnlyProfilePinsSettingsSessionDirectory(t *testing.T) {
 		t.Fatal(writeErr)
 	}
 	first := finalizeProfile(t, mustPrepareCandidate(t, request), time.Now())
-	if !slices.Contains(first.Plan.Environment, piSessionDirEnv+"="+firstSession) {
+	if !slices.Contains(first.Plan.Environment, pienv.SessionDirEnv+"="+firstSession) {
 		t.Fatalf("resolved session directory was not pinned: %q", first.Plan.Environment)
 	}
 
@@ -55,7 +69,7 @@ func TestNativeReadOnlyProfilePinsSettingsSessionDirectory(t *testing.T) {
 	if writeErr := os.WriteFile(filepath.Join(workspace, ".pi", "settings.json"), []byte(`{"sessionDir":"`+secondSession+`"}`), 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	replayCandidate, err := PrepareExistingCandidate(request, task.MetaRecord{
+	replayCandidate, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{
 		EffectiveConfig:     first.Effective,
 		Environment:         first.Plan.Environment,
 		EnvironmentRecorded: true,
@@ -65,10 +79,10 @@ func TestNativeReadOnlyProfilePinsSettingsSessionDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	replay := finalizeProfile(t, replayCandidate, time.Now())
-	if !slices.Contains(replay.Plan.Environment, piSessionDirEnv+"="+firstSession) || slices.Contains(replay.Plan.Environment, piSessionDirEnv+"="+secondSession) {
+	if !slices.Contains(replay.Plan.Environment, pienv.SessionDirEnv+"="+firstSession) || slices.Contains(replay.Plan.Environment, pienv.SessionDirEnv+"="+secondSession) {
 		t.Fatalf("replay did not retain admitted session directory: %q", replay.Plan.Environment)
 	}
-	if !slices.Equal(replay.Plan.Environment, first.Plan.Environment) || !slices.Equal(replay.Plan.Arguments, first.Plan.Arguments) || !task.CompareEffectiveConfigs(replay.Effective, first.Effective) {
+	if !slices.Equal(replay.Plan.Environment, first.Plan.Environment) || !slices.Equal(replay.Plan.Arguments, first.Plan.Arguments) || !effectivepolicy.CompareEffectiveConfigs(replay.Effective, first.Effective) {
 		t.Fatalf("replay changed the admitted launch contract: environment=%q/%q arguments=%q/%q policy=%+v/%+v", replay.Plan.Environment, first.Plan.Environment, replay.Plan.Arguments, first.Plan.Arguments, *replay.Effective.Policy, *first.Effective.Policy)
 	}
 }
@@ -79,35 +93,35 @@ func testNativeProfileReconstruction(t *testing.T, mode string) {
 	nativeProfile := finalizeProfile(t, mustPrepareCandidate(t, request), now)
 	requireNativeProfile(t, nativeProfile, mode)
 
-	nativeReplayCandidate, err := PrepareExistingCandidate(request, task.MetaRecord{EffectiveConfig: nativeProfile.Effective}, os.Environ())
+	nativeReplayCandidate, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{EffectiveConfig: nativeProfile.Effective}, os.Environ())
 	if err != nil {
 		t.Fatal(err)
 	}
 	nativeReplay := finalizeProfile(t, nativeReplayCandidate, now)
-	if !task.CompareEffectiveConfigs(nativeProfile.Effective, nativeReplay.Effective) {
+	if !effectivepolicy.CompareEffectiveConfigs(nativeProfile.Effective, nativeReplay.Effective) {
 		t.Fatalf("native reconstruction changed effective config: replay=%+v", nativeReplay.Effective)
 	}
 	if !slices.Equal(nativeProfile.Plan.Arguments, nativeReplay.Plan.Arguments) || !nativeProfile.Plan.Predicate.Equal(nativeReplay.Plan.Predicate) {
 		t.Fatalf("native reconstruction changed launch binding: args=%q/%q predicate=%+v/%+v", nativeProfile.Plan.Arguments, nativeReplay.Plan.Arguments, nativeProfile.Plan.Predicate, nativeReplay.Plan.Predicate)
 	}
-	if mode == ModeReadOnly {
-		historicalCandidate, historicalErr := PrepareExistingCandidate(request, task.MetaRecord{
+	if mode == picontract.ModeReadOnly {
+		historicalCandidate, historicalErr := PrepareExistingCandidate(request, taskmeta.MetaRecord{
 			EffectiveConfig: nativeProfile.Effective,
-			Predicate:       readOnlyV2Reference(),
+			Predicate:       picontract.ReadOnlyV2Reference(),
 		}, os.Environ())
 		if historicalErr != nil {
 			t.Fatal(historicalErr)
 		}
 		historicalProfile := finalizeProfile(t, historicalCandidate, now)
-		if !historicalProfile.Plan.Predicate.Equal(readOnlyV2Reference()) {
+		if !historicalProfile.Plan.Predicate.Equal(picontract.ReadOnlyV2Reference()) {
 			t.Fatalf("native read-only v2 reconstruction changed predicate=%+v", historicalProfile.Plan.Predicate)
 		}
 	}
-	historical := readOnlyV3Reference()
-	if mode == ModeWorkspaceWrite {
-		historical = workspaceWriteV3Reference()
+	historical := picontract.ReadOnlyV3Reference()
+	if mode == picontract.ModeWorkspaceWrite {
+		historical = picontract.WorkspaceWriteV3Reference()
 	}
-	historicalCandidate, err := PrepareExistingCandidate(request, task.MetaRecord{
+	historicalCandidate, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{
 		EffectiveConfig: nativeProfile.Effective,
 		Predicate:       historical,
 	}, os.Environ())
@@ -115,7 +129,7 @@ func testNativeProfileReconstruction(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	historicalProfile := finalizeProfile(t, historicalCandidate, now)
-	historicalArguments, err := jsonArgumentsForProfile(request, true, false)
+	historicalArguments, err := piargs.JsonArgumentsForProfile(request, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,9 +140,9 @@ func testNativeProfileReconstruction(t *testing.T, mode string) {
 
 func testLegacyProfileReconstruction(t *testing.T) {
 	t.Helper()
-	request, now := profileReconstructionFixture(t, ModeReadOnly)
-	legacyCandidate, err := PrepareExistingCandidate(request, task.MetaRecord{EffectiveConfig: task.EffectiveConfig{
-		Policy: &task.PolicyDetails{ProfileRevision: ProfileRevision},
+	request, now := profileReconstructionFixture(t, picontract.ModeReadOnly)
+	legacyCandidate, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{EffectiveConfig: effectivepolicy.EffectiveConfig{
+		Policy: &effectivepolicy.PolicyDetails{ProfileRevision: picontract.ProfileRevision},
 	}}, os.Environ())
 	if err != nil {
 		t.Fatal(err)
@@ -136,35 +150,35 @@ func testLegacyProfileReconstruction(t *testing.T) {
 	requireLegacyInspection(t, legacyCandidate)
 
 	legacyProfile := finalizeProfile(t, legacyCandidate, now)
-	legacyArguments, err := legacyJSONArguments(request)
+	legacyArguments, err := piargs.LegacyJSONArguments(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyEnvironment, err := prepareProfileEnvironment(os.Environ(), false)
+	legacyEnvironment, err := pienv.Prepare(os.Environ(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	legacyArguments = append(legacyArguments, "--session-dir", legacyEnvironment.SessionDir)
-	if !slices.Equal(legacyProfile.Plan.Arguments, legacyArguments) || !legacyProfile.Plan.Predicate.Equal(LegacyReference()) {
+	if !slices.Equal(legacyProfile.Plan.Arguments, legacyArguments) || !legacyProfile.Plan.Predicate.Equal(picontract.LegacyReference()) {
 		t.Fatalf("legacy launch reconstruction args=%q predicate=%+v", legacyProfile.Plan.Arguments, legacyProfile.Plan.Predicate)
 	}
 }
 
 func TestProfileReconstructionPreservesPreUpgradePredicate(t *testing.T) {
-	for _, reference := range []task.PredicateRef{readOnlyV5Reference(), readOnlyV4Reference(), workspaceWriteV7Reference(), workspaceWriteV5Reference(), workspaceWriteV4Reference()} {
+	for _, reference := range []predicateref.PredicateRef{picontract.ReadOnlyV5Reference(), picontract.ReadOnlyV4Reference(), picontract.WorkspaceWriteV7Reference(), picontract.WorkspaceWriteV5Reference(), picontract.WorkspaceWriteV4Reference()} {
 		t.Run(reference.Mode, func(t *testing.T) {
 			request, now := profileReconstructionFixture(t, reference.Mode)
 			current := finalizeProfile(t, mustPrepareCandidate(t, request), now)
-			candidate, err := PrepareExistingCandidate(request, task.MetaRecord{Predicate: reference, EffectiveConfig: current.Effective}, os.Environ())
+			candidate, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{Predicate: reference, EffectiveConfig: current.Effective}, os.Environ())
 			if err != nil {
 				t.Fatal(err)
 			}
 			rebuilt := finalizeProfile(t, candidate, now)
-			historicalArguments, err := jsonArgumentsForProfile(request, true, false)
+			historicalArguments, err := piargs.JsonArgumentsForProfile(request, true, false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !rebuilt.Plan.Predicate.Equal(reference) || !slices.Equal(rebuilt.Plan.Arguments, historicalArguments) || !task.CompareEffectiveConfigs(rebuilt.Effective, current.Effective) {
+			if !rebuilt.Plan.Predicate.Equal(reference) || !slices.Equal(rebuilt.Plan.Arguments, historicalArguments) || !effectivepolicy.CompareEffectiveConfigs(rebuilt.Effective, current.Effective) {
 				t.Fatalf("existing task contract changed: %+v", rebuilt)
 			}
 		})
@@ -172,10 +186,10 @@ func TestProfileReconstructionPreservesPreUpgradePredicate(t *testing.T) {
 }
 
 func TestWorkspaceWriteV7ReconstructionRetainsRuntimeCapability(t *testing.T) {
-	request, now := profileReconstructionFixture(t, ModeWorkspaceWrite)
+	request, now := profileReconstructionFixture(t, picontract.ModeWorkspaceWrite)
 	current := finalizeProfile(t, mustPrepareCandidate(t, request), now)
-	candidate, err := PrepareExistingCandidate(request, task.MetaRecord{
-		Predicate:       workspaceWriteV7Reference(),
+	candidate, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{
+		Predicate:       picontract.WorkspaceWriteV7Reference(),
 		EffectiveConfig: current.Effective,
 	}, os.Environ())
 	if err != nil {
@@ -189,13 +203,13 @@ func TestWorkspaceWriteV7ReconstructionRetainsRuntimeCapability(t *testing.T) {
 		t.Fatalf("workspace-write v7 requirements=%q", candidate.Inspection.Runtime.RequiredFlags)
 	}
 	rebuilt := finalizeProfile(t, candidate, now)
-	if !rebuilt.Plan.Predicate.Equal(workspaceWriteV7Reference()) || slices.Contains(rebuilt.Plan.Arguments, "--tools") {
+	if !rebuilt.Plan.Predicate.Equal(picontract.WorkspaceWriteV7Reference()) || slices.Contains(rebuilt.Plan.Arguments, "--tools") {
 		t.Fatalf("workspace-write v7 reconstruction changed launch contract: %+v", rebuilt.Plan)
 	}
 }
 
 func TestCurrentNativeProfileAdmitsWithoutRuntimeFacts(t *testing.T) {
-	request, now := profileReconstructionFixture(t, ModeReadOnly)
+	request, now := profileReconstructionFixture(t, picontract.ModeReadOnly)
 	candidate := mustPrepareCandidate(t, request)
 	if candidate.Admit == nil {
 		t.Fatal("current native candidate does not expose static admission")
@@ -204,14 +218,14 @@ func TestCurrentNativeProfileAdmitsWithoutRuntimeFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if static.ObservedVersion != "" || static.Plan.ProviderRuntime != (task.ProviderRuntimeIdentity{}) {
+	if static.ObservedVersion != "" || static.Plan.ProviderRuntime != (launchstamp.ProviderRuntimeIdentity{}) {
 		t.Fatalf("static admission claimed runtime facts: version=%q runtime=%+v", static.ObservedVersion, static.Plan.ProviderRuntime)
 	}
-	err = task.ValidateSHA256(static.RuntimePreflightSHA256)
+	err = taskdigest.ValidateSHA256(static.RuntimePreflightSHA256)
 	if err != nil {
 		t.Fatalf("static capability digest=%q: %v", static.RuntimePreflightSHA256, err)
 	}
-	capability, err := commonprovider.RuntimeCapabilityDigest(*candidate.Inspection)
+	capability, err := providerinspection.RuntimeCapabilityDigest(*candidate.Inspection)
 	if err != nil || static.RuntimePreflightSHA256 != capability {
 		t.Fatalf("static capability digest=%q want=%q err=%v", static.RuntimePreflightSHA256, capability, err)
 	}
@@ -229,19 +243,19 @@ func TestCurrentNativeProfileAdmitsWithoutRuntimeFacts(t *testing.T) {
 	}
 	if !slices.Equal(static.Plan.Arguments, finalized.Plan.Arguments) ||
 		!slices.Equal(static.Plan.Environment, finalized.Plan.Environment) ||
-		!task.CompareEffectiveConfigs(static.Effective, finalized.Effective) {
+		!effectivepolicy.CompareEffectiveConfigs(static.Effective, finalized.Effective) {
 		t.Fatalf("static and finalized launch contracts differ: static=%+v finalized=%+v", static, finalized)
 	}
 }
 
 func TestPendingCurrentNativeProfileReconstructsStaticAdmission(t *testing.T) {
-	request, _ := profileReconstructionFixture(t, ModeReadOnly)
+	request, _ := profileReconstructionFixture(t, picontract.ModeReadOnly)
 	candidate := mustPrepareCandidate(t, request)
 	admitted, err := candidate.Admit()
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending, err := PrepareExistingCandidate(request, task.MetaRecord{
+	pending, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{
 		EffectiveConfig:        admitted.Effective,
 		RuntimePreflightSHA256: admitted.RuntimePreflightSHA256,
 		Environment:            slices.Clone(admitted.Plan.Environment),
@@ -263,17 +277,17 @@ func TestPendingCurrentNativeProfileReconstructsStaticAdmission(t *testing.T) {
 	}
 	if !slices.Equal(rebuilt.Plan.Arguments, admitted.Plan.Arguments) ||
 		!slices.Equal(rebuilt.Plan.Environment, admitted.Plan.Environment) ||
-		!task.CompareEffectiveConfigs(rebuilt.Effective, admitted.Effective) {
+		!effectivepolicy.CompareEffectiveConfigs(rebuilt.Effective, admitted.Effective) {
 		t.Fatalf("pending reconstruction changed static launch contract: rebuilt=%+v admitted=%+v", rebuilt, admitted)
 	}
 }
 
 func TestHistoricalProfilesRemainFinalizerOnly(t *testing.T) {
-	request, now := profileReconstructionFixture(t, ModeReadOnly)
+	request, now := profileReconstructionFixture(t, picontract.ModeReadOnly)
 	current := finalizeProfile(t, mustPrepareCandidate(t, request), now)
-	candidate, err := PrepareExistingCandidate(request, task.MetaRecord{
+	candidate, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{
 		EffectiveConfig: current.Effective,
-		Predicate:       readOnlyV5Reference(),
+		Predicate:       picontract.ReadOnlyV5Reference(),
 	}, os.Environ())
 	if err != nil {
 		t.Fatal(err)
@@ -287,48 +301,48 @@ func TestHistoricalProfilesRemainFinalizerOnly(t *testing.T) {
 }
 
 func TestWorkspaceHistoricalRuntimeRequirementsMatchReconstructedArguments(t *testing.T) {
-	request, now := profileReconstructionFixture(t, ModeWorkspaceWrite)
+	request, now := profileReconstructionFixture(t, picontract.ModeWorkspaceWrite)
 	currentCandidate := mustPrepareCandidate(t, request)
 	current := finalizeProfile(t, currentCandidate, now)
 	currentFlags := []string{"--mode", "--tools", "--model", "--thinking", "--session"}
 	currentDigest := requireRuntimeProbeDefinition(t, currentCandidate.Inspection, currentFlags)
 	cases := []struct {
 		name                   string
-		reference              task.PredicateRef
+		reference              predicateref.PredicateRef
 		wantFlags              []string
 		wantToolsFlag          bool
 		wantCurrentProbeDigest bool
 	}{
 		{
 			name:                   "v3",
-			reference:              workspaceWriteV3Reference(),
+			reference:              picontract.WorkspaceWriteV3Reference(),
 			wantFlags:              currentFlags,
 			wantToolsFlag:          false,
 			wantCurrentProbeDigest: true,
 		},
 		{
 			name:                   "v4",
-			reference:              workspaceWriteV4Reference(),
+			reference:              picontract.WorkspaceWriteV4Reference(),
 			wantFlags:              currentFlags,
 			wantToolsFlag:          false,
 			wantCurrentProbeDigest: true,
 		},
 		{
 			name:                   "v5",
-			reference:              workspaceWriteV5Reference(),
+			reference:              picontract.WorkspaceWriteV5Reference(),
 			wantFlags:              currentFlags,
 			wantToolsFlag:          false,
 			wantCurrentProbeDigest: true,
 		},
 		{
 			name:          "v7",
-			reference:     workspaceWriteV7Reference(),
+			reference:     picontract.WorkspaceWriteV7Reference(),
 			wantFlags:     []string{"--mode", "--model", "--thinking", "--session"},
 			wantToolsFlag: false,
 		},
 		{
 			name:                   "current",
-			reference:              ReferenceForMode(ModeWorkspaceWrite),
+			reference:              picontract.ReferenceForMode(picontract.ModeWorkspaceWrite),
 			wantFlags:              currentFlags,
 			wantToolsFlag:          true,
 			wantCurrentProbeDigest: true,
@@ -336,7 +350,7 @@ func TestWorkspaceHistoricalRuntimeRequirementsMatchReconstructedArguments(t *te
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			candidate, err := PrepareExistingCandidate(request, task.MetaRecord{
+			candidate, err := PrepareExistingCandidate(request, taskmeta.MetaRecord{
 				EffectiveConfig: current.Effective,
 				Predicate:       testCase.reference,
 			}, os.Environ())
@@ -359,7 +373,7 @@ func TestWorkspaceHistoricalRuntimeRequirementsMatchReconstructedArguments(t *te
 	}
 }
 
-func profileReconstructionFixture(t *testing.T, mode string) (task.TaskRecord, time.Time) {
+func profileReconstructionFixture(t *testing.T, mode string) (taskspec.TaskRecord, time.Time) {
 	t.Helper()
 	home := t.TempDir()
 	workspace := filepath.Join(t.TempDir(), "workspace")
@@ -377,12 +391,12 @@ func profileReconstructionFixture(t *testing.T, mode string) (task.TaskRecord, t
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", cliDir)
-	request := planRequest(mode)
+	request := pifixture.Request(mode)
 	request.CanonicalCwd = workspace
 	return request, time.Now()
 }
 
-func mustPrepareCandidate(t *testing.T, request task.TaskRecord) commonprovider.ProfileCandidate {
+func mustPrepareCandidate(t *testing.T, request taskspec.TaskRecord) providercandidate.ProfileCandidate {
 	t.Helper()
 	candidate, err := PrepareCandidate(request, os.Environ())
 	if err != nil {
@@ -391,12 +405,12 @@ func mustPrepareCandidate(t *testing.T, request task.TaskRecord) commonprovider.
 	return candidate
 }
 
-func finalizeProfile(t *testing.T, candidate commonprovider.ProfileCandidate, now time.Time) commonprovider.PreparedProfile {
+func finalizeProfile(t *testing.T, candidate providercandidate.ProfileCandidate, now time.Time) providerprofile.PreparedProfile {
 	t.Helper()
 	if candidate.Inspection == nil {
 		t.Fatal("profile candidate has no runtime inspection")
 	}
-	facts, err := commonprovider.EncodeInspectionFacts(commonprovider.RuntimeFacts{
+	facts, err := providerfacts.EncodeInspectionFacts(providerfacts.RuntimeFacts{
 		Executable: candidate.Inspection.Executable,
 		SHA256:     candidate.Inspection.ExecutableSHA256,
 	}, nil)
@@ -410,33 +424,33 @@ func finalizeProfile(t *testing.T, candidate commonprovider.ProfileCandidate, no
 	return profile
 }
 
-func requireNativeProfile(t *testing.T, profile commonprovider.PreparedProfile, mode string) {
+func requireNativeProfile(t *testing.T, profile providerprofile.PreparedProfile, mode string) {
 	t.Helper()
 	policy := profile.Effective.Policy
-	if policy == nil || policy.ProfileRevision != commonprovider.NativeProfileRevision || len(policy.Sources) != 0 {
+	if policy == nil || policy.ProfileRevision != providernative.NativeProfileRevision || len(policy.Sources) != 0 {
 		t.Fatalf("native effective policy=%+v", policy)
 	}
 	if profile.Effective.Containment != mode {
 		t.Fatalf("native containment=%q want=%q", profile.Effective.Containment, mode)
 	}
 	wantApproval := "read-only"
-	if mode == ModeWorkspaceWrite {
+	if mode == picontract.ModeWorkspaceWrite {
 		wantApproval = "provider-native"
 	}
 	if profile.Effective.Approval != wantApproval {
 		t.Fatalf("native approval=%q want=%q", profile.Effective.Approval, wantApproval)
 	}
-	if !profile.Plan.Predicate.Equal(ReferenceForMode(mode)) {
+	if !profile.Plan.Predicate.Equal(picontract.ReferenceForMode(mode)) {
 		t.Fatalf("native predicate=%+v", profile.Plan.Predicate)
 	}
 }
 
-func requireLegacyInspection(t *testing.T, candidate commonprovider.ProfileCandidate) {
+func requireLegacyInspection(t *testing.T, candidate providercandidate.ProfileCandidate) {
 	t.Helper()
 	if candidate.Inspection == nil || candidate.Inspection.Runtime == nil {
 		t.Fatalf("legacy inspection=%+v", candidate.Inspection)
 	}
-	legacyRequirements := legacyRuntimeRequirements()
+	legacyRequirements := piruntime.LegacyRuntimeRequirements()
 	if !slices.Equal(candidate.Inspection.Runtime.RequiredFlags, legacyRequirements.RequiredFlags) {
 		t.Fatalf("legacy inspection requirements=%+v", candidate.Inspection)
 	}

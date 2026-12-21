@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 )
 
 func TestConcurrentCatalogInitializationAndSeparateTeams(t *testing.T) {
@@ -150,7 +150,7 @@ func TestBlockedCommitIsExplicitAndLeavesOriginalData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, err := catalog.Lookup(t.Context(), task.TeamReference{Scope: "user", TeamID: "review"})
+	got, _, err := catalog.Lookup(t.Context(), taskteam.TeamReference{Scope: "user", TeamID: "review"})
 	if err != nil || got.Revision != 1 || got.Definition.Name != "Review team" {
 		t.Fatalf("failed commit changed data: %+v %v", got, err)
 	}

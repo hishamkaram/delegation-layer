@@ -7,7 +7,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/boundedio"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"golang.org/x/sys/unix"
 )
 
@@ -57,7 +58,7 @@ func WriteConfig(path string, cfg Config) error {
 	if err = validateConfig(cfg, path); err != nil {
 		return err
 	}
-	data, err := task.MarshalCanonical(cfg)
+	data, err := controlrecord.MarshalCanonical(cfg)
 	if err != nil {
 		return fmt.Errorf("marshal fake supervisor config: %w", err)
 	}
@@ -75,16 +76,16 @@ func LoadConfig(path string) (Config, error) {
 	}
 	data, err := readBounded(path, MaxConfigBytes)
 	if err != nil {
-		if errors.Is(err, task.ErrControlRecordTooBig) {
+		if errors.Is(err, controlrecord.ErrControlRecordTooBig) {
 			return Config{}, ErrConfigTooBig
 		}
 		return Config{}, fmt.Errorf("read fake supervisor config: %w", err)
 	}
-	if err = task.ValidateJSONStructure(data); err != nil {
+	if err = controlrecord.ValidateJSONStructure(data); err != nil {
 		return Config{}, fmt.Errorf("%w: malformed JSON: %w", ErrInvalidConfig, err)
 	}
 	var cfg Config
-	if err = task.DecodeStrict(data, &cfg); err != nil {
+	if err = controlrecord.DecodeStrict(data, &cfg); err != nil {
 		return Config{}, fmt.Errorf("%w: decode JSON: %w", ErrInvalidConfig, err)
 	}
 	if err = validateConfig(cfg, path); err != nil {
@@ -193,7 +194,7 @@ func readBounded(path string, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, readErr := task.ReadBounded(f, max)
+	data, readErr := boundedio.ReadBounded(f, max)
 	return data, errors.Join(readErr, f.Close())
 }
 
@@ -221,7 +222,7 @@ func readOutput(path string) ([]byte, error) {
 		return nil, nil
 	}
 	data, err := readBounded(path, MaxOutputBytes)
-	if errors.Is(err, task.ErrControlRecordTooBig) {
+	if errors.Is(err, controlrecord.ErrControlRecordTooBig) {
 		return nil, ErrOutputTooBig
 	}
 	return data, err

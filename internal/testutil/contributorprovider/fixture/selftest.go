@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/contributorprovider/protocol"
 )
 
@@ -50,7 +50,7 @@ func selfTest(stdout io.Writer) (resultErr error) {
 }
 
 func checkExecution(opts options, brief protocol.Brief, answer string) error {
-	data, err := task.MarshalCanonical(brief)
+	data, err := controlrecord.MarshalCanonical(brief)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func checkExecution(opts options, brief protocol.Brief, answer string) error {
 		return fmt.Errorf("self-test execution code %d", code)
 	}
 	var envelope protocol.Envelope
-	if err = task.DecodeStrict(output.Bytes(), &envelope); err != nil {
+	if err = controlrecord.DecodeStrict(output.Bytes(), &envelope); err != nil {
 		return err
 	}
 	if envelope.Answer != answer || envelope.SessionID != opts.sessionID || envelope.TaskID != opts.taskID || envelope.Status != "complete" {

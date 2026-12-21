@@ -56,7 +56,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: python3 scripts/publish_development_candidate.py --output-dir "${RUNNER_TEMP}/distribution-publication"
+        run: python3 scripts/release_verification/publication/cli.py --output-dir "${RUNNER_TEMP}/distribution-publication"
 
       - name: Retain publication result
         if: always()

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract/internal/scheduleid"
 )
 
 // StateChange is a compare-and-set of a schedule's state from From to To. It
@@ -32,7 +34,7 @@ func (r Resume) Span() SkipSpan {
 
 // ValidateStateChange accepts only permitted transitions. Deleted is terminal.
 func ValidateStateChange(change StateChange) error {
-	if err := validateScheduleID(change.ScheduleID); err != nil {
+	if err := scheduleid.Validate(change.ScheduleID); err != nil {
 		return err
 	}
 	if err := ValidateState(change.From); err != nil {

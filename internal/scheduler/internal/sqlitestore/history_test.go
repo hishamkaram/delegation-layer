@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
@@ -98,34 +99,6 @@ func collectHistory(t *testing.T, store *Store, page contract.HistoryPage) ([]in
 	return endpoints, kinds
 }
 
-func TestRecordSkipIsACompareAndSet(t *testing.T) {
-	store, _ := initializedStore(t)
-	createSchedule(t, store, testScheduleID)
-	stale := contract.Skip{
-		ScheduleID: testScheduleID, ExpectedCursor: at(900),
-		Span: contract.SkipSpan{From: at(1_000), To: at(2_000), Reason: contract.SkipOverlapActive},
-	}
-	if err := store.RecordSkip(testContext(t), stale); !errors.Is(err, contract.ErrConflict) {
-		t.Fatalf("stale skip err=%v, want ErrConflict", err)
-	}
-	requireSchedule(t, store, contract.StateEnabled, 1_000)
-	requireHistoryLength(t, store, 0)
-	paused := contract.Skip{
-		ScheduleID: testScheduleID, ExpectedCursor: at(1_000),
-		Span: contract.SkipSpan{From: at(1_000), To: at(2_000), Reason: contract.SkipPaused},
-	}
-	if err := store.RecordSkip(testContext(t), paused); err == nil {
-		t.Fatal("paused skip recorded outside resume")
-	}
-	missing := contract.Skip{
-		ScheduleID: otherSchedule, ExpectedCursor: at(1_000),
-		Span: contract.SkipSpan{From: at(1_000), To: at(2_000), Reason: contract.SkipBlockedUncertain},
-	}
-	if err := store.RecordSkip(testContext(t), missing); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing schedule skip err=%v, want fs.ErrNotExist", err)
-	}
-}
-
 func TestHistoryRefusesTwoEntriesAtOneEndpoint(t *testing.T) {
 	store, root := mixedHistory(t)
 	conn := enforcingConn(t, root)
@@ -138,7 +111,7 @@ func TestHistoryRefusesTwoEntriesAtOneEndpoint(t *testing.T) {
 
 func TestHistoryReadsExistingResultCacheAndClonesIt(t *testing.T) {
 	store, _ := mixedHistory(t)
-	fact := contract.ResultFact{TaskID: testTaskID, ObservedAt: at(6000), Verdict: "rejected", Code: "provider_authentication_failed", OutcomeSHA256: strings.Repeat("a", 64)}
+	fact := scheduleoccurrence.ResultFact{TaskID: testTaskID, ObservedAt: at(6000), Verdict: "rejected", Code: "provider_authentication_failed", OutcomeSHA256: strings.Repeat("a", 64)}
 	if err := store.RecordResult(testContext(t), fact); err != nil {
 		t.Fatal(err)
 	}

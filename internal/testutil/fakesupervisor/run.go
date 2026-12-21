@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
 // Main runs the finite fake client with the process's literal arguments.
@@ -261,7 +261,7 @@ func validRunnerArguments(argv []string, inspection bool) bool {
 	if len(argv)-index != 3 || argv[index] != "--root" || !cleanAbsoluteArgument(argv[index+1]) {
 		return false
 	}
-	return task.ValidateTaskID(argv[index+2]) == nil
+	return recordid.ValidateTaskID(argv[index+2]) == nil
 }
 
 func cleanAbsoluteArgument(path string) bool {

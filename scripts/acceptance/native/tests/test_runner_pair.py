@@ -19,6 +19,9 @@ from scripts.acceptance.native import cli as entry
 from scripts.acceptance.native.tests.support import adjacent_runner_bundle
 from scripts.acceptance.inspections.tests.fixtures import forbid_installed_content
 from scripts.acceptance.native import workflow as gate
+from scripts.acceptance.native.errors import BlockedFailure
+import scripts.acceptance.native.lifecycle as acceptance_lifecycle
+from scripts.acceptance.native.discovery import require_adjacent_runner
 
 
 class ManagedRunnerPairTests(unittest.TestCase):
@@ -37,10 +40,10 @@ class ManagedRunnerPairTests(unittest.TestCase):
         self.foreign.chmod(0o700)
 
     def test_canonical_delegate_sibling_is_the_selected_runner(self):
-        gate.require_adjacent_runner(self.delegate, self.runner)
+        require_adjacent_runner(self.delegate, self.runner)
         linked = self.elsewhere / "delegate"
         linked.symlink_to(self.delegate)
-        gate.require_adjacent_runner(linked, self.runner)
+        require_adjacent_runner(linked, self.runner)
 
     def test_mismatched_symlinked_missing_or_unexecutable_sibling_blocks(self):
         cases = {"mismatch": lambda: (self.delegate, self.foreign)}
@@ -63,18 +66,18 @@ class ManagedRunnerPairTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.setUp()
                 delegate, runner = arrange()
-                with self.assertRaises(gate.BlockedFailure):
-                    gate.require_adjacent_runner(delegate, runner)
+                with self.assertRaises(BlockedFailure):
+                    require_adjacent_runner(delegate, runner)
 
     def test_mismatched_pair_blocks_before_any_process_or_owned_root(self):
         home = self.root / "home"
         output = self.root / "evidence"
         output.mkdir()
-        with patch.object(gate.Path, "home", return_value=home), \
+        with patch.object(Path, "home", return_value=home), \
                 patch.object(entry, "choose_output", return_value=output), \
                 patch.object(gate, "reject_tmp"), \
                 patch.object(gate, "require_discovery"), \
-                patch.object(gate.acceptance_lifecycle, "require_native_cleanup_observers", return_value=self.root), \
+                patch.object(acceptance_lifecycle, "require_native_cleanup_observers", return_value=self.root), \
                 patch.object(gate, "Processes") as processes:
             code = entry.main(["--provider", "codex:exec", "--permission", "read-only",
                                "--output", str(output), "--delegate", str(self.delegate),
@@ -96,7 +99,7 @@ class ManagedRunnerPairTests(unittest.TestCase):
             "--provider", "codex:exec", "--permission", "read-only", "--output", str(output),
             "--delegate", str(self.delegate), "--runner", str(self.foreign), "--pueue", "/bin/sh",
             "--pueued", "/bin/sh", "--provider-executable", "/bin/sh"])
-        with patch.object(gate.Path, "home", return_value=home), \
+        with patch.object(Path, "home", return_value=home), \
                 patch.object(gate, "reject_tmp"), \
                 patch.object(gate, "require_discovery"):
             operation = gate.NativeAcceptance(args, managed_runner=False)

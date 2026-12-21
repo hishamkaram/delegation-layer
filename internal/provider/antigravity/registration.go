@@ -3,18 +3,22 @@ package antigravity
 import (
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
+	agycontract "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/contract"
+	"github.com/hishamkaram/delegation-layer/internal/provider/antigravity/printstream"
+	agyruntime "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/runtime"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 )
 
 // Description returns the static capabilities of the agy adapter. Runtime
 // availability and flag compatibility are checked when a task is prepared.
-func Description() commonprovider.Description {
-	return commonprovider.Description{
-		ID:               Provider,
-		SupportedModes:   []string{ModeReadOnly, ModeWorkspaceWrite},
-		SupportedOptions: []string{commonprovider.OptionContinuation, commonprovider.OptionEffort, commonprovider.OptionModel, commonprovider.OptionNativeTimeout},
-		Continuation:     commonprovider.ContinuationNative,
-		ReadOnly:         commonprovider.ReadOnlyCapability{Supported: true, Mechanism: commonprovider.ReadOnlyNativePlan, Containment: commonprovider.ReadOnlyProviderOwned},
-		Runtime:          RuntimeRequirements(),
+func Description() providercontract.Description {
+	return providercontract.Description{
+		ID:               agycontract.Provider,
+		SupportedModes:   []string{agycontract.ModeReadOnly, agycontract.ModeWorkspaceWrite},
+		SupportedOptions: []string{providercontract.OptionContinuation, providercontract.OptionEffort, providercontract.OptionModel, providercontract.OptionNativeTimeout},
+		Continuation:     providercontract.ContinuationNative,
+		ReadOnly:         providercontract.ReadOnlyCapability{Supported: true, Mechanism: providercontract.ReadOnlyNativePlan, Containment: providercontract.ReadOnlyProviderOwned},
+		Runtime:          agyruntime.RuntimeRequirements(),
 		Discoverable:     true,
 	}
 }
@@ -29,15 +33,15 @@ func Registration() commonprovider.Registration {
 		PrepareExisting:  PrepareExistingCandidate,
 		PrepareSuccessor: PrepareSuccessorCandidate,
 		Interpreters: []predicate.Interpreter{
-			NewPrintInterpreter(),
-			newHistoricalCurrentPrintInterpreter(),
-			newHistoricalCurrentPrintInterpreterForMode(ModeReadOnly),
-			NewCurrentPrintInterpreter(),
-			NewCurrentPrintInterpreterForMode(ModeReadOnly),
-			newHistoricalRecordPrintInterpreter(ModeWorkspaceWrite),
-			newHistoricalRecordPrintInterpreter(ModeReadOnly),
-			NewRecordPrintInterpreter(ModeWorkspaceWrite),
-			NewRecordPrintInterpreter(ModeReadOnly),
+			printstream.NewPrintInterpreter(),
+			printstream.NewHistoricalCurrentPrintInterpreter(),
+			printstream.NewHistoricalCurrentPrintInterpreterForMode(agycontract.ModeReadOnly),
+			printstream.NewCurrentPrintInterpreter(),
+			printstream.NewCurrentPrintInterpreterForMode(agycontract.ModeReadOnly),
+			printstream.NewHistoricalRecordPrintInterpreter(agycontract.ModeWorkspaceWrite),
+			printstream.NewHistoricalRecordPrintInterpreter(agycontract.ModeReadOnly),
+			printstream.NewRecordPrintInterpreter(agycontract.ModeWorkspaceWrite),
+			printstream.NewRecordPrintInterpreter(agycontract.ModeReadOnly),
 		},
 	}
 }

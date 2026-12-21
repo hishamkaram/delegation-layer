@@ -9,16 +9,35 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/execution"
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	providercli "github.com/hishamkaram/delegation-layer/internal/provider/cli"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	providerfacts "github.com/hishamkaram/delegation-layer/internal/provider/facts"
+	providerinspection "github.com/hishamkaram/delegation-layer/internal/provider/inspection"
+	providernative "github.com/hishamkaram/delegation-layer/internal/provider/native"
+	piargs "github.com/hishamkaram/delegation-layer/internal/provider/pi/arguments"
+	picontract "github.com/hishamkaram/delegation-layer/internal/provider/pi/contract"
+	pienv "github.com/hishamkaram/delegation-layer/internal/provider/pi/environment"
+	piidentity "github.com/hishamkaram/delegation-layer/internal/provider/pi/identity"
+	pipolicy "github.com/hishamkaram/delegation-layer/internal/provider/pi/policy"
+	piruntime "github.com/hishamkaram/delegation-layer/internal/provider/pi/runtime"
+	pisession "github.com/hishamkaram/delegation-layer/internal/provider/pi/session"
+	pistartup "github.com/hishamkaram/delegation-layer/internal/provider/pi/startup"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
+	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 // PrepareCandidate performs static command construction and describes the
 // shared supervised runtime capability probe. The finalizer consumes only the
 // nonsecret facts produced by that probe. environment is the caller's selected
 // launch environment.
-func PrepareCandidate(request task.TaskRecord, environment []string) (commonprovider.ProfileCandidate, error) {
-	return prepareCandidate(request, nativeCurrentProfile, task.PredicateRef{}, environment, environment, true)
+func PrepareCandidate(request taskspec.TaskRecord, environment []string) (providercandidate.ProfileCandidate, error) {
+	return prepareCandidate(request, nativeCurrentProfile, predicateref.PredicateRef{}, environment, environment, true)
 }
 
 // PrepareExistingCandidate retains the launch and policy contract recorded by
@@ -26,7 +45,7 @@ func PrepareCandidate(request task.TaskRecord, environment []string) (commonprov
 // records continue through the legacy isolated preparation path. The caller's
 // environment resolves the executable, and it is the launch environment only
 // for a record that saved none.
-func PrepareExistingCandidate(request task.TaskRecord, meta task.MetaRecord, callerEnvironment []string) (commonprovider.ProfileCandidate, error) {
+func PrepareExistingCandidate(request taskspec.TaskRecord, meta taskmeta.MetaRecord, callerEnvironment []string) (providercandidate.ProfileCandidate, error) {
 	profile := recordedProfile(meta)
 	environment := callerEnvironment
 	if meta.EnvironmentRecorded {
@@ -37,8 +56,8 @@ func PrepareExistingCandidate(request task.TaskRecord, meta task.MetaRecord, cal
 
 // recordedProfile selects the launch profile a record's predicate admitted
 // under. It reads only compatibility, never launch values.
-func recordedProfile(meta task.MetaRecord) profileKind {
-	if !commonprovider.HasNativeProfile(meta) {
+func recordedProfile(meta taskmeta.MetaRecord) profileKind {
+	if !providernative.HasNativeProfile(meta) {
 		return legacyProfile
 	}
 	if historicalNativePredicate(meta.Predicate) {
@@ -49,7 +68,7 @@ func recordedProfile(meta task.MetaRecord) profileKind {
 
 // retainsStaticAdmission reports whether the record is a current native task
 // that was admitted by capability digest, so its static admission is kept.
-func retainsStaticAdmission(meta task.MetaRecord, profile profileKind) bool {
+func retainsStaticAdmission(meta taskmeta.MetaRecord, profile profileKind) bool {
 	return meta.RuntimePreflightSHA256 != "" && profile == nativeCurrentProfile
 }
 
@@ -63,79 +82,79 @@ const (
 
 // prepareCandidate launches with environmentValues and resolves the executable
 // through scope, the environment the caller prepares under.
-func prepareCandidate(request task.TaskRecord, profile profileKind, storedPredicate task.PredicateRef, environmentValues, scope []string, allowStaticAdmit bool) (commonprovider.ProfileCandidate, error) {
+func prepareCandidate(request taskspec.TaskRecord, profile profileKind, storedPredicate predicateref.PredicateRef, environmentValues, scope []string, allowStaticAdmit bool) (providercandidate.ProfileCandidate, error) {
 	native := profile != legacyProfile
 	environment, err := prepareCandidateEnvironment(request, profile, environmentValues)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	arguments, err := profileArguments(request, profile, environment)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	arguments, err = historicalArguments(arguments, request, environment, profile)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
-	cli, err := resolveExecutable(scope)
+	cli, err := piruntime.ResolveExecutable(scope)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	legacyEffective, err := historicalEffectiveConfig(request, environment, cli.SHA256, native)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, err
+		return providercandidate.ProfileCandidate{}, err
 	}
 	requirements := profileRuntimeRequirements(profile, request.Mode, storedPredicate)
-	definition, err := commonprovider.NewRuntimeInspectionDefinition(cli, request.CanonicalCwd, environment.Values, requirements)
+	definition, err := providerinspection.NewRuntimeInspectionDefinition(cli, request.CanonicalCwd, environment.Values, requirements)
 	if err != nil {
-		return commonprovider.ProfileCandidate{}, fmt.Errorf("%w: runtime inspection: %w", ErrUnsupportedProfile, err)
+		return providercandidate.ProfileCandidate{}, fmt.Errorf("%w: runtime inspection: %w", picontract.ErrUnsupportedProfile, err)
 	}
 	var capability string
 	if profile == nativeCurrentProfile && allowStaticAdmit {
-		capability, err = commonprovider.RuntimeCapabilityDigest(definition)
+		capability, err = providerinspection.RuntimeCapabilityDigest(definition)
 		if err != nil {
-			return commonprovider.ProfileCandidate{}, err
+			return providercandidate.ProfileCandidate{}, err
 		}
 	}
 	predicateReference := profilePredicateReference(native, request.Mode, storedPredicate)
-	candidate := commonprovider.ProfileCandidate{
+	candidate := providercandidate.ProfileCandidate{
 		Directory:     request.CanonicalCwd,
 		WritableRoots: slices.Clone(environment.WritableRoots),
 		Inspection:    &definition,
-		Finalize: func(data json.RawMessage, _ time.Time) (commonprovider.PreparedProfile, error) {
+		Finalize: func(data json.RawMessage, _ time.Time) (providerprofile.PreparedProfile, error) {
 			return finalizePreparedCandidate(request, native, arguments, environment, cli, legacyEffective, predicateReference, data)
 		},
 	}
 	if capability != "" {
-		candidate.Admit = func() (commonprovider.PreparedProfile, error) {
+		candidate.Admit = func() (providerprofile.PreparedProfile, error) {
 			return buildPreparedCandidate(request, true, arguments, environment, cli, legacyEffective, predicateReference, "", cli.SHA256, capability)
 		}
 	}
 	return candidate, nil
 }
 
-func prepareCandidateEnvironment(request task.TaskRecord, profile profileKind, environmentValues []string) (profileEnvironment, error) {
+func prepareCandidateEnvironment(request taskspec.TaskRecord, profile profileKind, environmentValues []string) (pienv.Profile, error) {
 	native := profile != legacyProfile
-	environment, err := prepareProfileEnvironment(environmentValues, native)
+	environment, err := pienv.Prepare(environmentValues, native)
 	if err != nil {
-		return profileEnvironment{}, err
+		return pienv.Profile{}, err
 	}
-	if profile != nativeCurrentProfile || request.Mode != ModeReadOnly {
+	if profile != nativeCurrentProfile || request.Mode != picontract.ModeReadOnly {
 		return environment, nil
 	}
 	initialSessionDir := environment.SessionDir
 	baseSessionDir, err := config.CanonicalizePath(filepath.Join(environment.AgentDir, "sessions"))
 	if err != nil {
-		return profileEnvironment{}, fmt.Errorf("%w: resolve Pi default session directory: %w", ErrUnsupportedProfile, err)
+		return pienv.Profile{}, fmt.Errorf("%w: resolve Pi default session directory: %w", picontract.ErrUnsupportedProfile, err)
 	}
-	environment.SessionDir, err = resolveNativeSessionDirectory(environment, request.CanonicalCwd)
+	environment.SessionDir, err = pisession.Resolve(environment, request.CanonicalCwd)
 	if err != nil {
-		return profileEnvironment{}, err
+		return pienv.Profile{}, err
 	}
 	if initialSessionDir != baseSessionDir {
 		environment.WritableRoots = slices.DeleteFunc(environment.WritableRoots, func(root string) bool { return root == initialSessionDir })
 	}
-	if !pathContains(baseSessionDir, environment.SessionDir) {
+	if !pistartup.PathContains(baseSessionDir, environment.SessionDir) {
 		environment.WritableRoots = append(environment.WritableRoots, environment.SessionDir)
 	}
 	environment.WritableRoots = append(environment.WritableRoots, baseSessionDir)
@@ -143,143 +162,143 @@ func prepareCandidateEnvironment(request task.TaskRecord, profile profileKind, e
 	environment.WritableRoots = slices.Compact(environment.WritableRoots)
 	// Pin the settings-derived directory in the admitted launch environment
 	// so retries and continuations reuse the exact session location.
-	environment.Values = pinSessionDirectory(environment.Values, environment.SessionDir)
+	environment.Values = pienv.PinSessionDirectory(environment.Values, environment.SessionDir)
 	return environment, nil
 }
 
-func finalizePreparedCandidate(request task.TaskRecord, native bool, arguments []string, environment profileEnvironment, cli commonprovider.CLIInfo, legacyEffective task.EffectiveConfig, predicateReference task.PredicateRef, data json.RawMessage) (commonprovider.PreparedProfile, error) {
-	facts, decodeErr := commonprovider.DecodeInspectionFacts(data)
+func finalizePreparedCandidate(request taskspec.TaskRecord, native bool, arguments []string, environment pienv.Profile, cli providercli.CLIInfo, legacyEffective effectivepolicy.EffectiveConfig, predicateReference predicateref.PredicateRef, data json.RawMessage) (providerprofile.PreparedProfile, error) {
+	facts, decodeErr := providerfacts.DecodeInspectionFacts(data)
 	if decodeErr != nil || facts.Runtime == nil || facts.Native != nil {
-		return commonprovider.PreparedProfile{}, fmt.Errorf("%w: invalid runtime inspection facts", ErrUnsupportedProfile)
+		return providerprofile.PreparedProfile{}, fmt.Errorf("%w: invalid runtime inspection facts", picontract.ErrUnsupportedProfile)
 	}
 	runtime := *facts.Runtime
 	if runtime.Executable != cli.Path || runtime.SHA256 != cli.SHA256 {
-		return commonprovider.PreparedProfile{}, fmt.Errorf("%w: runtime executable changed during inspection", ErrUnsupportedProfile)
+		return providerprofile.PreparedProfile{}, fmt.Errorf("%w: runtime executable changed during inspection", picontract.ErrUnsupportedProfile)
 	}
 	return buildPreparedCandidate(request, native, arguments, environment, cli, legacyEffective, predicateReference, runtime.Version, runtime.SHA256, "")
 }
 
-func profileArguments(request task.TaskRecord, profile profileKind, environment profileEnvironment) ([]string, error) {
+func profileArguments(request taskspec.TaskRecord, profile profileKind, environment pienv.Profile) ([]string, error) {
 	switch profile {
 	case nativeCurrentProfile:
-		return jsonArgumentsForProfileWithSessionDir(request, true, true, environment.SessionDir)
+		return piargs.JsonArgumentsForProfileWithSessionDir(request, true, true, environment.SessionDir)
 	case nativeHistoricalProfile:
-		return jsonArgumentsForProfile(request, true, false)
+		return piargs.JsonArgumentsForProfile(request, true, false)
 	case legacyProfile:
-		return legacyJSONArguments(request)
+		return piargs.LegacyJSONArguments(request)
 	default:
-		return nil, fmt.Errorf("%w: unknown Pi profile kind", ErrUnsupportedProfile)
+		return nil, fmt.Errorf("%w: unknown Pi profile kind", picontract.ErrUnsupportedProfile)
 	}
 }
 
-func historicalArguments(arguments []string, request task.TaskRecord, environment profileEnvironment, profile profileKind) ([]string, error) {
-	if profile == nativeCurrentProfile && request.Mode == ModeReadOnly {
-		if err := validateStartupMigrations(request.CanonicalCwd, environment.AgentDir, environment.SessionDir); err != nil {
+func historicalArguments(arguments []string, request taskspec.TaskRecord, environment pienv.Profile, profile profileKind) ([]string, error) {
+	if profile == nativeCurrentProfile && request.Mode == picontract.ModeReadOnly {
+		if err := pistartup.ValidateStartupMigrations(request.CanonicalCwd, environment.AgentDir, environment.SessionDir); err != nil {
 			return nil, err
 		}
 	}
 	if profile != legacyProfile {
 		return arguments, nil
 	}
-	if err := validateStartupMigrations(request.CanonicalCwd, environment.AgentDir, environment.SessionDir); err != nil {
+	if err := pistartup.ValidateStartupMigrations(request.CanonicalCwd, environment.AgentDir, environment.SessionDir); err != nil {
 		return nil, err
 	}
 	return append(arguments, "--session-dir", environment.SessionDir), nil
 }
 
-func historicalEffectiveConfig(request task.TaskRecord, environment profileEnvironment, runtimeSHA256 string, native bool) (task.EffectiveConfig, error) {
+func historicalEffectiveConfig(request taskspec.TaskRecord, environment pienv.Profile, runtimeSHA256 string, native bool) (effectivepolicy.EffectiveConfig, error) {
 	if native {
-		return task.EffectiveConfig{}, nil
+		return effectivepolicy.EffectiveConfig{}, nil
 	}
-	sources, err := inspectPolicySources(environment.AgentDir, request.CanonicalCwd)
+	sources, err := pipolicy.InspectPolicySources(environment.AgentDir, request.CanonicalCwd)
 	if err != nil {
-		return task.EffectiveConfig{}, err
+		return effectivepolicy.EffectiveConfig{}, err
 	}
-	return effectivePolicy(request, environment, runtimeSHA256, sources)
+	return pipolicy.EffectivePolicy(request, environment, runtimeSHA256, sources)
 }
 
-func profileRuntimeRequirements(profile profileKind, mode string, storedPredicate task.PredicateRef) commonprovider.RuntimeCapability {
+func profileRuntimeRequirements(profile profileKind, mode string, storedPredicate predicateref.PredicateRef) providercontract.RuntimeCapability {
 	switch profile {
 	case nativeCurrentProfile:
-		return RuntimeRequirements(mode)
+		return piruntime.RuntimeRequirements(mode)
 	case nativeHistoricalProfile:
-		if storedPredicate.Equal(workspaceWriteV7Reference()) {
-			return workspaceWriteV7RuntimeRequirements()
+		if storedPredicate.Equal(picontract.WorkspaceWriteV7Reference()) {
+			return piruntime.WorkspaceWriteV7RuntimeRequirements()
 		}
-		return historicalNativeRuntimeRequirements()
+		return piruntime.HistoricalNativeRuntimeRequirements()
 	case legacyProfile:
-		return legacyRuntimeRequirements()
+		return piruntime.LegacyRuntimeRequirements()
 	default:
-		return commonprovider.RuntimeCapability{}
+		return providercontract.RuntimeCapability{}
 	}
 }
 
-func buildPreparedCandidate(request task.TaskRecord, native bool, arguments []string, environment profileEnvironment, cli commonprovider.CLIInfo, legacyEffective task.EffectiveConfig, predicateReference task.PredicateRef, observedVersion, runtimeSHA256, preflightSHA256 string) (commonprovider.PreparedProfile, error) {
+func buildPreparedCandidate(request taskspec.TaskRecord, native bool, arguments []string, environment pienv.Profile, cli providercli.CLIInfo, legacyEffective effectivepolicy.EffectiveConfig, predicateReference predicateref.PredicateRef, observedVersion, runtimeSHA256, preflightSHA256 string) (providerprofile.PreparedProfile, error) {
 	effective, err := finalizedEffectiveConfig(request, native, environment, legacyEffective, runtimeSHA256)
 	if err != nil {
-		return commonprovider.PreparedProfile{}, err
+		return providerprofile.PreparedProfile{}, err
 	}
-	prepared := commonprovider.PreparedProfile{
+	prepared := providerprofile.PreparedProfile{
 		Plan: execution.Plan{
 			Executable: cli.Path, ExecutableSHA256: cli.SHA256, Arguments: slices.Clone(arguments), Directory: request.CanonicalCwd,
 			Environment: slices.Clone(environment.Values), Predicate: predicateReference,
 		},
 		ObservedVersion:        observedVersion,
 		RuntimePreflightSHA256: preflightSHA256,
-		Effective:              task.CloneEffectiveConfig(effective),
+		Effective:              effectivepolicy.CloneEffectiveConfig(effective),
 		WritableRoots:          slices.Clone(environment.WritableRoots),
-		Identity: func(expected task.SessionExpectation, record func(task.SessionIdentity) error) (execution.IdentityObserver, error) {
-			return NewIdentityObserver(expected, record)
+		Identity: func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.IdentityObserver, error) {
+			return piidentity.NewIdentityObserver(expected, record)
 		},
 	}
 	if err := prepared.ValidateAdmission(request); err != nil {
-		return commonprovider.PreparedProfile{}, err
+		return providerprofile.PreparedProfile{}, err
 	}
 	return prepared, nil
 }
 
-func finalizedEffectiveConfig(request task.TaskRecord, native bool, environment profileEnvironment, legacyEffective task.EffectiveConfig, runtimeSHA256 string) (task.EffectiveConfig, error) {
+func finalizedEffectiveConfig(request taskspec.TaskRecord, native bool, environment pienv.Profile, legacyEffective effectivepolicy.EffectiveConfig, runtimeSHA256 string) (effectivepolicy.EffectiveConfig, error) {
 	if native {
 		approval, err := nativeApproval(request.Mode)
 		if err != nil {
-			return task.EffectiveConfig{}, err
+			return effectivepolicy.EffectiveConfig{}, err
 		}
-		return commonprovider.NativeEffectiveConfig(request, environment.WritableRoots, runtimeSHA256, approval)
+		return providernative.NativeEffectiveConfig(request, environment.WritableRoots, runtimeSHA256, approval)
 	}
 	return legacyEffective, nil
 }
 
 func nativeApproval(mode string) (string, error) {
 	switch mode {
-	case ModeReadOnly:
+	case picontract.ModeReadOnly:
 		return "read-only", nil
-	case ModeWorkspaceWrite:
+	case picontract.ModeWorkspaceWrite:
 		return "provider-native", nil
 	default:
-		return "", fmt.Errorf("%w: unsupported Pi native permission mode", ErrUnsupportedProfile)
+		return "", fmt.Errorf("%w: unsupported Pi native permission mode", picontract.ErrUnsupportedProfile)
 	}
 }
 
-func profilePredicateReference(native bool, mode string, stored task.PredicateRef) task.PredicateRef {
+func profilePredicateReference(native bool, mode string, stored predicateref.PredicateRef) predicateref.PredicateRef {
 	if !native {
-		return LegacyReference()
+		return picontract.LegacyReference()
 	}
 	switch {
-	case mode == ModeReadOnly && (stored.Equal(readOnlyV2Reference()) || stored.Equal(readOnlyV3Reference()) || stored.Equal(readOnlyV4Reference()) || stored.Equal(readOnlyV5Reference()) || stored.Equal(readOnlyV6Reference())):
+	case mode == picontract.ModeReadOnly && (stored.Equal(picontract.ReadOnlyV2Reference()) || stored.Equal(picontract.ReadOnlyV3Reference()) || stored.Equal(picontract.ReadOnlyV4Reference()) || stored.Equal(picontract.ReadOnlyV5Reference()) || stored.Equal(picontract.ReadOnlyV6Reference())):
 		return stored
-	case mode == ModeWorkspaceWrite && (stored.Equal(workspaceWriteV3Reference()) || stored.Equal(workspaceWriteV4Reference()) || stored.Equal(workspaceWriteV5Reference()) || stored.Equal(workspaceWriteV7Reference()) || stored.Equal(workspaceWriteV8Reference())):
+	case mode == picontract.ModeWorkspaceWrite && (stored.Equal(picontract.WorkspaceWriteV3Reference()) || stored.Equal(picontract.WorkspaceWriteV4Reference()) || stored.Equal(picontract.WorkspaceWriteV5Reference()) || stored.Equal(picontract.WorkspaceWriteV7Reference()) || stored.Equal(picontract.WorkspaceWriteV8Reference())):
 		return stored
 	}
-	return ReferenceForMode(mode)
+	return picontract.ReferenceForMode(mode)
 }
 
-func historicalNativePredicate(reference task.PredicateRef) bool {
-	return reference.Equal(readOnlyV2Reference()) ||
-		reference.Equal(readOnlyV3Reference()) ||
-		reference.Equal(readOnlyV4Reference()) ||
-		reference.Equal(readOnlyV5Reference()) ||
-		reference.Equal(workspaceWriteV3Reference()) ||
-		reference.Equal(workspaceWriteV4Reference()) ||
-		reference.Equal(workspaceWriteV5Reference()) ||
-		reference.Equal(workspaceWriteV7Reference())
+func historicalNativePredicate(reference predicateref.PredicateRef) bool {
+	return reference.Equal(picontract.ReadOnlyV2Reference()) ||
+		reference.Equal(picontract.ReadOnlyV3Reference()) ||
+		reference.Equal(picontract.ReadOnlyV4Reference()) ||
+		reference.Equal(picontract.ReadOnlyV5Reference()) ||
+		reference.Equal(picontract.WorkspaceWriteV3Reference()) ||
+		reference.Equal(picontract.WorkspaceWriteV4Reference()) ||
+		reference.Equal(picontract.WorkspaceWriteV5Reference()) ||
+		reference.Equal(picontract.WorkspaceWriteV7Reference())
 }

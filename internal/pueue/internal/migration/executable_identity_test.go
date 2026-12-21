@@ -5,12 +5,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
 )
 
 func installedDaemonFixture() DaemonIdentity {
 	ref := migrationTestRecord().Successor
-	ref.ExecutableIdentity = task.ExecutableIdentityInstalledPathV1
+	ref.ExecutableIdentity = execidentity.ExecutableIdentityInstalledPathV1
 	ref.SHA256 = ""
 	return ref
 }
@@ -67,7 +69,7 @@ func TestMigrationCodecPreservesBothExecutableIdentityForms(t *testing.T) {
 		record := migrationTestRecord()
 		record.Successor = installedDaemonFixture()
 		if installedPredecessor {
-			record.Legacy.ExecutableIdentity = task.ExecutableIdentityInstalledPathV1
+			record.Legacy.ExecutableIdentity = execidentity.ExecutableIdentityInstalledPathV1
 			record.Legacy.SHA256 = ""
 		}
 		data, invalid := EncodeRecord(record)
@@ -88,7 +90,7 @@ func TestMigrationCodecPreservesBothExecutableIdentityForms(t *testing.T) {
 			t.Fatalf("history lost representation: %+v %v", recovered, invalid)
 		}
 	}
-	data, err := task.MarshalCanonical(installedDaemonFixture())
+	data, err := controlrecord.MarshalCanonical(installedDaemonFixture())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +100,7 @@ func TestMigrationCodecPreservesBothExecutableIdentityForms(t *testing.T) {
 }
 
 func TestDaemonExecutableIdentityViolationsStayTyped(t *testing.T) {
-	for _, marker := range []task.ExecutableIdentity{"unknown", task.ExecutableIdentityInstalledPathV1} {
+	for _, marker := range []execidentity.ExecutableIdentity{"unknown", execidentity.ExecutableIdentityInstalledPathV1} {
 		identity := migrationTestRecord().Successor
 		identity.ExecutableIdentity = marker
 		if invalid := ValidateDaemonIdentity(identity); invalid == nil || invalid.Code != ViolationExecutableIdentity {

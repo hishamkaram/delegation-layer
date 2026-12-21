@@ -3,11 +3,14 @@ package runtime
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/reconciliation"
+
+	scheduleinstant "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/instant"
+	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
+	runfailure "github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/failure"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
 )
 
@@ -33,11 +36,11 @@ type loop struct {
 	reliabilityAfter   string
 	notificationAfter  string
 	reliabilityAt      time.Time
-	reliabilityResults chan reliabilityResult
+	reliabilityResults chan reconciliation.Result
 }
 
 type taskResult struct {
-	occurrence contract.Occurrence
+	occurrence scheduleoccurrence.Occurrence
 	state      TaskState
 	err        error
 	dispatch   bool
@@ -68,7 +71,7 @@ func Run(ctx context.Context, config Config) (runErr error) {
 	l := &loop{
 		config: config, startup: config.Clock.Now().UTC(), live: make(map[string]bool),
 		held: make(map[string]time.Time), observedRound: make(map[string]uint64),
-		observedDue: make(map[string]time.Time), results: make(chan taskResult, AdmissionLimit+1), reliabilityResults: make(chan reliabilityResult, 1),
+		observedDue: make(map[string]time.Time), results: make(chan taskResult, AdmissionLimit+1), reliabilityResults: make(chan reconciliation.Result, 1),
 	}
 	defer func() {
 		cancel()
@@ -78,12 +81,12 @@ func Run(ctx context.Context, config Config) (runErr error) {
 			runErr = errors.Join(runErr, l.finishReliability(<-l.reliabilityResults))
 		}
 	}()
-	if err := contract.ValidateInstant("scheduler startup", l.startup); err != nil {
+	if err := scheduleinstant.ValidateInstant("scheduler startup", l.startup); err != nil {
 		return err
 	}
-	l.event(contract.Occurrence{}, "runtime", "ready")
+	l.event(scheduleoccurrence.Occurrence{}, "runtime", "ready")
 	err := l.run(ctx)
-	if ctx.Err() != nil && cancellationOnly(err) {
+	if ctx.Err() != nil && runfailure.CancellationOnly(err) {
 		return nil
 	}
 	return err
@@ -150,14 +153,14 @@ func (l *loop) wait(ctx context.Context) error {
 		cancel()
 		waitErr := <-waited
 		resultErr := l.finishReliability(result)
-		if !cancellationOnly(waitErr) {
+		if !runfailure.CancellationOnly(waitErr) {
 			return errors.Join(waitErr, resultErr)
 		}
 		return resultErr
 	case result := <-l.results:
 		cancel()
 		waitErr := <-waited
-		if !cancellationOnly(waitErr) {
+		if !runfailure.CancellationOnly(waitErr) {
 			return errors.Join(waitErr, l.reportTaskError(result))
 		}
 		return l.finish(ctx, result)
@@ -167,41 +170,8 @@ func (l *loop) wait(ctx context.Context) error {
 	}
 }
 
-func (l *loop) event(occurrence contract.Occurrence, phase, code string) {
+func (l *loop) event(occurrence scheduleoccurrence.Occurrence, phase, code string) {
 	if l.config.Report != nil {
 		l.config.Report(Event{ScheduleID: occurrence.ScheduleID, TaskID: occurrence.TaskID, Phase: phase, Code: code})
 	}
-}
-
-func cancellationOnly(err error) bool {
-	return onlyCauses(err, context.Canceled, context.DeadlineExceeded)
-}
-
-// Domain conflicts and cancellation can be wrapped or joined. A joined disk
-// or invariant fault must never be mistaken for an expected race or shutdown.
-func onlyCauses(err error, allowed ...error) bool {
-	if err == nil {
-		return true
-	}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		for _, cause := range joined.Unwrap() {
-			if !onlyCauses(cause, allowed...) {
-				return false
-			}
-		}
-		return len(joined.Unwrap()) > 0
-	}
-	if wrapped := errors.Unwrap(err); wrapped != nil {
-		return onlyCauses(wrapped, allowed...)
-	}
-	for _, cause := range allowed {
-		if errors.Is(err, cause) {
-			return true
-		}
-	}
-	return false
-}
-
-func storeError(operation string, occurrence contract.Occurrence, err error) error {
-	return fmt.Errorf("scheduler %s schedule %s task %s: %w", operation, occurrence.ScheduleID, occurrence.TaskID, err)
 }

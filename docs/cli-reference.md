@@ -379,7 +379,8 @@ records: an unfinished supervisor migration, bootstrap, prepared or
 interrupted upgrade, runtime restart or identity publication. When one is
 pending, the batch changes nothing and the command stops with
 `reason_code: runtime_transition_pending`, `next_action: rerun_prune` and exit
-`3`; rerun after the transition finishes. Work completed by earlier batches
+`3` (exit `1` with `stop_and_report` instead when the run already recorded a
+fault); rerun after the transition finishes. Work completed by earlier batches
 remains. When those records cannot be read, the command stops with
 `control_fact.reason_code: runtime_transition_unobserved` and
 `next_action: stop_and_report`, exit `1`. A root without a bootstrap lock file
@@ -402,6 +403,11 @@ examined task is refused with exactly one reason:
 | `queue_row_present`, `custody_pending`, `schedule_unresolved` | A queue row, custody work or an unfinished schedule occurrence still names the task. |
 | `queue_unobserved`, `custody_unobserved`, `schedule_unobserved` | That owner could not be read passively; absence is not assumed. |
 | `facts_incomplete` | A required fact is unknown. |
+
+If a publication or session witness cannot be read, the command reports
+an evidence fault and preserves the task. Inspect the named evidence and
+restore read access before retrying. A malformed publication or a verified
+release mismatch instead counts as a refusal.
 
 The command probes the root's existing private supervisor without starting,
 recovering or repairing it. When it is not running or not observable,
@@ -453,7 +459,7 @@ The JSON response has `command: "tasks"` and a `prune` object:
 | `refusals` | Count by refusal reason. |
 | `bytes` | `logical_candidates` (preview) and `logical_retired` (apply). |
 | `queue_observation`, `schedule_observation` | `observed`, `absent` (schedule only) or `unavailable`. |
-| `complete`, `interrupted`, `next_action` | Whether every task was examined, and what to do next. |
+| `complete`, `interrupted`, `next_action` | Whether the run finished, including any required reclamation batches, and what to do next. |
 | `reason_code` | Why mutation stopped before completion without an interruption or fault: `runtime_transition_pending`, or `bootstrap_lock_unavailable` (automatic retention only). Omitted otherwise. |
 | `faults`, `faults_truncated` | Up to 20 `task_id`/`reason_code` entries. |
 | `cleanup_pending_reasons` | Count of retired entries still awaiting removal, by reason. |
@@ -474,9 +480,9 @@ entries are preserved for inspection and also reported as faults.
 | Exit | Meaning |
 | --- | --- |
 | `0` | Every task was examined. Refusals are data, not errors. |
-| `1` | A task's evidence could not be assessed (`evidence_fault`, `durability_uncertain`, `size_unreadable`), a retirement conflicts (`retirement_conflict` or a preserved cleanup entry), or the command failed. `control_fact` names the first fault; follow `next_action`. Nothing else changed for a faulted task. |
+| `1` | A task's evidence could not be assessed (`evidence_fault`, `durability_uncertain`, `size_unreadable`), a retirement conflicts (`retirement_conflict` or a preserved cleanup entry), or the command failed. `control_fact` names the first fault; follow `next_action`. With `--apply`, a `durability_uncertain` retirement means that run deletes nothing: the task may already be in the trash even if its move could not be confirmed, and a later `--apply` proves its retirement before deleting it. A `size_unreadable` fault does not hold back deletion: `--apply` can report it for a task it already retired and then deleted in the same run. Preview continues with later tasks after a size fault. Each affected task counts once in `examined`. A preview changes nothing. An interrupted or stopped run that already recorded a fault also exits 1, with `interrupted: true` when interrupted and `next_action: stop_and_report`. |
 | `2` | Invalid request. |
-| `3` | Stopped before every task was examined, with `next_action: rerun_prune`: interrupted (Ctrl-C, `SIGTERM` or `SIGHUP`, `interrupted: true`), or a supervisor transition is pending (`reason_code: runtime_transition_pending`). Completed retirements remain; rerun the same command to resume. |
+| `3` | The run stopped without a recorded fault (`next_action: rerun_prune`). An interrupt sets `interrupted: true` (Ctrl-C, `SIGTERM` or `SIGHUP`). A supervisor transition (`reason_code: runtime_transition_pending`) can stop a reclamation batch even after all tasks were examined. Completed retirements remain. Rerun the same command to resume. |
 
 ### Automatic retention
 
@@ -1157,10 +1163,10 @@ delegate settle OP --kind inspection --confirm CHALLENGE --json
 ```
 
 A complete legacy inspection can qualify for maintenance from its validated
-request, receipt, completion and independent worker observation, even when its
-old queue row and executables are gone. Historical numeric IDs are matched only
-against their own receipts. Expired unstarted GuardianWait inspections use
-canonical recovery; no human permission is needed for these cases.
+request, receipt, start, completed result and independent worker observation,
+even when its old queue row and executables are gone. Historical numeric IDs
+are matched only against their own receipts. Expired unstarted GuardianWait
+inspections use canonical recovery. These cases need no human permission.
 Valid tracked exact scopes, partial launches and positively previous-boot
 lifetimes also use normal recovery. Explicit settlement preparation directs
 these cases to `supervisor ensure-owner` rather than offering a challenge.

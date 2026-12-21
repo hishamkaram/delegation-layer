@@ -11,6 +11,7 @@ from scripts.acceptance.directories.operations import _check_cleanup_deadline
 from scripts.acceptance.directories.operations import _is_ancestor_entry
 from scripts.acceptance.directories.operations import release_owned_directory
 from scripts.acceptance.directories.operations import remove_owned_directory
+from scripts.acceptance.directories.operations import require_transfer_order
 from scripts.acceptance.directories.policy import require
 from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.processes.observation import failure_cleanup_deadline
@@ -164,8 +165,7 @@ def _finalization_authorities(
     require(stat.S_ISDIR(output_mode) and not stat.S_ISLNK(output_mode),
             "acceptance evidence directory is unsafe: " + str(output))
     entries = tuple(owned_directories)
-    require(all(isinstance(entry, OwnedDirectory) for entry in entries),
-            "acceptance cleanup requires identity tokens")
+    require_transfer_order(entries)
     retained_entry_ids = _validate_retained_owned_directories(entries, retained_entries)
     entry_identities = {
         id(entry): directory_identity_record(entry) for entry in entries
@@ -174,7 +174,6 @@ def _finalization_authorities(
         require(any(entry is raw_process_captures_token for entry in entries),
                 "raw process capture token is not in the ownership sequence")
     paths = [entry.directory for entry in entries]
-    require(len(paths) == len(set(paths)), "acceptance cleanup has duplicate owned directories")
     require(all(directory != output and directory not in output.parents for directory in paths),
             "acceptance cleanup cannot remove its evidence directory")
     raw_path = output / "processes"
@@ -222,7 +221,7 @@ def _finalize_owned_entries(
                 record_retained(retained_entry)
                 try:
                     retained_entry.consume()
-                except RuntimeError as consume_error:
+                except (OSError, RuntimeError) as consume_error:
                     failures.append(_cleanup_failure(retained_entry, "consume", consume_error))
             break
         if any(_is_ancestor_entry(entry, failed) for failed in failed_entries):

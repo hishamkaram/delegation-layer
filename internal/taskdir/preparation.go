@@ -3,43 +3,90 @@ package taskdir
 import (
 	"context"
 	"errors"
-	"reflect"
+	"path/filepath"
 
-	"github.com/hishamkaram/delegation-layer/internal/config"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/prepared"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordfault"
 )
 
-// NormalizeTaskRecord validates the current execution directories and applies
-// request defaults before immutable hashing. Failure leaves the caller unchanged.
-func NormalizeTaskRecord(root string, record *task.TaskRecord) error {
-	if record == nil {
-		return errors.New("nil task record")
+func (td *TaskDir) prepareSetContext(ctx context.Context, brief, reqData, metaData []byte) error {
+	guarded := false
+	for _, name := range []string{"submit.json", "provider.start"} {
+		found, err := td.store.exists(filepath.Join(td.Dir, name))
+		if err != nil {
+			return err
+		}
+		guarded = guarded || found
 	}
-	normalized := *record
-	if err := task.NormalizeRequestedConfig(&normalized); err != nil {
+	records := []struct {
+		name   string
+		data   []byte
+		exists bool
+	}{{"brief.md", brief, false}, {"task.json", reqData, false}, {"meta.json", metaData, false}}
+	// Validate all available fragments before adding any missing immutable record.
+	for index, record := range records {
+		exists, err := td.validatePreparedRecord(record.name, record.data, guarded)
+		if err != nil {
+			return td.store.visibleRecordRefusal(td.Dir, err)
+		}
+		records[index].exists = exists
+	}
+	missing := make([]independentRecord, 0, len(records))
+	for _, record := range records {
+		if !record.exists {
+			missing = append(missing, independentRecord{name: record.name, data: record.data})
+		}
+	}
+	if len(missing) > 0 {
+		// The prepared records are independent immutable fragments: validation
+		// above accepts any durable subset, so they share one batch barrier.
+		cleanupErr, err := td.store.publishIndependentRecordsContext(ctx, td.Dir, missing)
+		if err = errors.Join(err, cleanupErr); err != nil {
+			return err
+		}
+	} else if err := td.store.acknowledgeDirectory(td.Dir); err != nil {
+		// Nothing was published, so no barrier of this creation covers the
+		// records it found: the task it reports as created is proven first.
 		return err
 	}
-	_, cwd, err := config.ValidateDirectories(root, normalized.CanonicalCwd)
-	if err != nil {
-		return err
-	}
-	normalized.CanonicalCwd = cwd
-	*record = normalized
-	return nil
+	_, _, _, _, err := td.loadAndValidatePreparedSetContext(ctx)
+	return err
 }
 
-// Saved evidence can outlive its workspace. Probe live directories only before
-// issuing fresh execution authority, after checking immutable admission guards.
-func (td *TaskDir) validateExecutionDirectories(ctx context.Context, record *task.TaskRecord) error {
-	normalized := *record
-	if err := NormalizeTaskRecord(td.store.Root, &normalized); err != nil {
-		return err
+func (td *TaskDir) validatePreparedRecord(name string, data []byte, guarded bool) (bool, error) {
+	limit := int64(controlrecord.MaxControlRecordSize)
+	if name == "brief.md" {
+		limit = task.MaxBriefSize
 	}
-	if err := td.store.validateConnectorRecordContext(ctx, record); err != nil {
-		return err
+	existing, err := td.store.readBytes(filepath.Join(td.Dir, name), limit)
+	return prepared.MatchFragment(name, existing, data, guarded, err)
+}
+
+// Matching preparation retries retain the stored incidental timestamp and bytes.
+// Reusing an existing bounded record must not depend on the new timestamp's size.
+// The admission-locked preparation still validates every fragment and guard.
+func (s *Store) marshalPreparedMeta(id string, proposed *taskmeta.MetaRecord) ([]byte, error) {
+	dir := filepath.Join(s.Root, "tasks", id)
+	existing, err := s.readBytes(filepath.Join(dir, "meta.json"), controlrecord.MaxControlRecordSize)
+	if task.RecordAbsent(err) {
+		return recordcodec.MarshalControl(proposed)
 	}
-	if !reflect.DeepEqual(*record, normalized) {
-		return task.ErrIdentityMismatch
+	if err != nil {
+		return nil, s.visibleRecordRefusal(dir, err)
 	}
-	return nil
+	var saved taskmeta.MetaRecord
+	if err = controlrecord.DecodeStrict(existing, &saved); err != nil {
+		return nil, s.visibleRecordRefusal(dir, recordfault.Content(err))
+	}
+	if err = taskmeta.ValidateMetaRecord(&saved); err != nil {
+		return nil, s.visibleRecordRefusal(dir, recordfault.Content(err))
+	}
+	if prepared.SameMetadata(saved, *proposed) {
+		return existing, nil
+	}
+	return recordcodec.MarshalControl(proposed)
 }

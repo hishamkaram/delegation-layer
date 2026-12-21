@@ -5,160 +5,160 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/recordpath"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/startupfixture"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/startupread"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/rootcontext"
+	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	taskrootbinding "github.com/hishamkaram/delegation-layer/internal/task/rootbinding"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
-const originTestRootID = "0123456789abcdef0123456789abcdef"
-
-func testOrigin(t *testing.T) Origin {
+func historicalRootContextFixture(t *testing.T) (*intentJournal, *taskdir.ReadOnlyStore, taskrootbinding.RootContextCoordinates, string, string) {
 	t.Helper()
-	root, err := filepath.EvalSymlinks(t.TempDir())
+	journal, _ := journalFixture(t)
+	intent := journalIntent(t, journal, 1)
+	intent.Inputs.RootDevice++
+	startupfixture.RefreshIntentDigest(t, &intent)
+	path := putHistoricalFixture(t, journal, intent)
+	reader, err := taskdir.OpenReadOnlyStoreContext(t.Context(), journal.pin.Root(), predicate.Registry{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Chmod(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	origin, err := NewOrigin(root, originTestRootID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return origin
-}
-
-func TestOriginRebaseOwnsSnapshotAndDropsPreviousEpoch(t *testing.T) {
-	origin := testOrigin(t)
-	previous := OriginEnvironment + `={"root":"/old","root_id":"` + originTestRootID + `","epoch":"stale"}`
-	environment := []string{"HOME=selected", previous, "LANG=selected", previous}
-	before := slices.Clone(environment)
-	rebased, err := WithOrigin(environment, origin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(environment, before) || len(rebased) != 3 || rebased[0] != before[0] || rebased[1] != before[2] {
-		t.Fatal("rebasing changed selected values or retained duplicate origin entries")
-	}
-	if strings.Contains(rebased[2], "epoch") {
-		t.Fatal("origin retained a launch-time epoch")
-	}
-	received, found, err := ReadOrigin(rebased)
-	if err != nil || !found || received != origin || received.Root() != origin.Root() || received.RootID() != origin.RootID() {
-		t.Fatalf("origin round trip: found=%v err=%v", found, err)
-	}
-	rebased[0] = "HOME=changed"
-	if environment[0] != "HOME=selected" {
-		t.Fatal("launch snapshot aliases its caller")
-	}
-	if _, err := WithOrigin(nil, Origin{}); !errors.Is(err, ErrIdentity) {
-		t.Fatalf("zero origin accepted: %v", err)
-	}
-}
-
-func TestReadOriginRefusesMalformedRouting(t *testing.T) {
-	valid := `{"root":"/selected","root_id":"` + originTestRootID + `"}`
-	for _, raw := range []string{
-		"", "null", valid + " {}", strings.Replace(valid, "}", `,"epoch":"stale"}`, 1),
-		strings.Replace(valid, `"root":`, `"root":"/other","root":`, 1),
-		strings.Replace(valid, `"/selected"`, `"relative"`, 1),
-		strings.Replace(valid, originTestRootID, "invalid", 1),
-		strings.Replace(valid, "/selected", "/selected/../other", 1),
-		strings.Replace(valid, "/selected", "/selected\\u0000", 1),
-		strings.Replace(valid, "/selected", "/"+string([]byte{0xff}), 1),
-	} {
-		if _, found, err := ReadOrigin([]string{OriginEnvironment + "=" + raw}); !found || !errors.Is(err, ErrIdentity) {
-			t.Fatalf("malformed origin not refused: found=%v err=%v", found, err)
-		}
-	}
-	for _, entries := range [][]string{
-		{OriginEnvironment},
-		{OriginEnvironment + "=" + valid, OriginEnvironment + "=" + valid},
-	} {
-		if _, found, err := ReadOrigin(entries); !found || !errors.Is(err, ErrIdentity) {
-			t.Fatalf("ambiguous origin accepted: found=%v err=%v", found, err)
-		}
-	}
-	if _, found, err := ReadOrigin([]string{"HOME=selected"}); found || err != nil {
-		t.Fatalf("absent origin synthesized: found=%v err=%v", found, err)
-	}
-}
-
-func TestOriginValidateRootIsObservationalAndIdentityBound(t *testing.T) {
-	parent, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := filepath.Join(parent, "root")
-	store, err := taskdir.InitStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if closeErr := store.Close(); closeErr != nil {
+	t.Cleanup(func() {
+		if closeErr := reader.Close(); closeErr != nil {
 			t.Error(closeErr)
 		}
-	}()
-	origin, err := NewOrigin(store.Root, store.RootID)
+	})
+	want := taskrootbinding.RootContextCoordinates{Device: intent.Inputs.RootDevice, Inode: intent.Inputs.RootInode}
+	token, err := taskrootbinding.ConnectorRootToken(journal.pin.RootID(), want)
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadDir(root)
+	return journal, reader, want, token, path
+}
+
+func TestFindHistoricalRootContext(t *testing.T) {
+	journal, reader, want, token, path := historicalRootContextFixture(t)
+	got, found, err := rootcontext.FindHistoricalRootContext(t.Context(), reader, token)
+	if err != nil || !found || got != want {
+		t.Fatalf("historical coordinates: got=%v found=%v err=%v", got, found, err)
+	}
+	unchanged, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = origin.ValidateRoot(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	after, err := os.ReadDir(root)
-	if err != nil || len(before) != len(after) {
-		t.Fatalf("origin observation created state: %v", err)
-	}
-	wrong, err := NewOrigin(root, originTestRootID)
+	currentToken, err := taskrootbinding.ConnectorRootToken(journal.pin.RootID(), taskrootbinding.RootContextCoordinates{Device: journal.pin.Device(), Inode: journal.pin.Inode()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = wrong.ValidateRoot(t.Context()); !errors.Is(err, ErrIdentity) {
-		t.Fatalf("replaced root identity accepted: %v", err)
+	if _, found, err = rootcontext.FindHistoricalRootContext(t.Context(), reader, currentToken); err != nil || found {
+		t.Fatalf("unrecorded current coordinates: found=%v err=%v", found, err)
 	}
-	alias := filepath.Join(parent, "alias")
-	if err = os.Symlink(root, alias); err != nil {
+	after, err := os.ReadFile(path)
+	if err != nil || string(unchanged) != string(after) {
+		t.Fatalf("passive lookup changed intent: %v", err)
+	}
+	if err = os.WriteFile(filepath.Join(journal.pin.Root(), "infrastructure", recordpath.IntentName(2)), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	aliased, err := NewOrigin(alias, store.RootID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := aliased.ValidateRoot(t.Context()); !errors.Is(err, ErrIdentity) {
-		t.Fatalf("noncanonical origin accepted: %v", err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := origin.ValidateRoot(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancellation lost: %v", err)
+	if _, found, err = rootcontext.FindHistoricalRootContext(t.Context(), reader, token); found || !errors.Is(err, task.ErrEvidenceFault) {
+		t.Fatalf("matched history concealed malformed record: found=%v err=%v", found, err)
 	}
 }
 
-func TestOriginValidateRootNeverInitializesMissingStore(t *testing.T) {
-	origin := testOrigin(t)
-	if err := origin.ValidateRoot(t.Context()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("missing metadata: %v", err)
-	}
-	entries, err := os.ReadDir(origin.Root())
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("observation initialized missing store: %v", err)
+func TestProveHistoricalRootContextWithholdsUnprovenOrigin(t *testing.T) {
+	journal, reader, origin, token, _ := historicalRootContextFixture(t)
+	reader.SetFaultInjector(&journalBarrierFault{directory: filepath.Join(journal.pin.Root(), "infrastructure")})
+	withUnprovenJournal(journal, func() {
+		got, found, err := rootcontext.FindHistoricalRootContext(t.Context(), reader, token)
+		if err != nil || !found || got != origin {
+			t.Fatalf("passive origin = %v found=%v err=%v", got, found, err)
+		}
+		proven, err := rootcontext.ProveHistoricalRootContext(t.Context(), journal.store, journal.pin, origin)
+		requireUnproven(t, "startup origin", err)
+		if proven {
+			t.Fatal("failed proof returned a matching startup origin")
+		}
+	})
+	if proven, err := rootcontext.ProveHistoricalRootContext(t.Context(), journal.store, journal.pin, origin); err != nil || !proven {
+		t.Fatalf("startup origin after recovery: proven=%v err=%v", proven, err)
 	}
 }
 
-func TestOriginEncodingRetainsControlRecordBound(t *testing.T) {
-	origin, err := NewOrigin(string(filepath.Separator)+strings.Repeat("x", task.MaxControlRecordSize), originTestRootID)
-	if err != nil {
-		t.Fatal(err)
+// historicalReadCancel ends the observation at its first context check inside
+// readHistoricalRootContext, after the intent names were already enumerated.
+type historicalReadCancel struct {
+	context.Context
+	fired atomic.Bool
+}
+
+func (c *historicalReadCancel) Err() error {
+	if c.fired.Load() {
+		return context.Canceled
 	}
-	if _, err = WithOrigin(nil, origin); !errors.Is(err, ErrIdentity) || !errors.Is(err, task.ErrControlRecordTooBig) {
-		t.Fatalf("origin encoder emitted an unreadable record: %v", err)
+	pcs := make([]uintptr, 64)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for {
+		frame, more := frames.Next()
+		if strings.HasSuffix(frame.Function, ".readHistoricalRootContext") {
+			c.fired.Store(true)
+			return context.Canceled
+		}
+		if !more {
+			return c.Context.Err()
+		}
+	}
+}
+
+// Regression (#212): an observation that ended while reading a historical
+// startup intent was joined with ErrEvidenceFault and blamed on the history.
+func TestFindHistoricalRootContextKeepsInterruption(t *testing.T) {
+	_, reader, _, token, _ := historicalRootContextFixture(t)
+	ctx := &historicalReadCancel{Context: t.Context()}
+	_, found, err := rootcontext.FindHistoricalRootContext(ctx, reader, token)
+	if !ctx.fired.Load() {
+		t.Fatal("observation never reached the historical intent read")
+	}
+	if found || !prooferr.ContextInterruptionOnly(err) {
+		t.Fatalf("ended historical read: found=%v err=%v, want pure interruption", found, err)
+	}
+}
+
+type failingIntentReader struct {
+	startupread.OwnerReader
+	err error
+}
+
+func (failingIntentReader) Names(context.Context) ([]string, error) {
+	return []string{recordpath.IntentName(1)}, nil
+}
+
+func (r failingIntentReader) ReadIntent(context.Context, string) (infrastartup.StartupIntent, error) {
+	return infrastartup.StartupIntent{}, r.err
+}
+
+// Pure interruptions pass through; any concrete cause keeps the evidence fault.
+func TestHistoricalRootContextReadFaultPrecedence(t *testing.T) {
+	journal, _, _, token, _ := historicalRootContextFixture(t)
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, errors.Join(context.Canceled, context.DeadlineExceeded)} {
+		_, found, err := startupread.FindOrigin(t.Context(), failingIntentReader{err: cause}, journal.pin, token)
+		if found || !prooferr.ContextInterruptionOnly(err) {
+			t.Fatalf("interruption %v became %v", cause, err)
+		}
+	}
+	for _, cause := range []error{os.ErrPermission, errors.Join(context.Canceled, os.ErrPermission)} {
+		_, found, err := startupread.FindOrigin(t.Context(), failingIntentReader{err: cause}, journal.pin, token)
+		if found || !errors.Is(err, task.ErrEvidenceFault) || !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("concrete fault %v lost its evidence fault: %v", cause, err)
+		}
 	}
 }

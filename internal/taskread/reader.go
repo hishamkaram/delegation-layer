@@ -11,21 +11,28 @@ import (
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
 	"github.com/hishamkaram/delegation-layer/internal/resultread"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/pathwire"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/logrange"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/taskfacts"
+	taskobserve "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe"
+	taskcurrentqueue "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/currentqueue"
+	taskcurrentview "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/currentview"
 )
 
 // Reader borrows a validated store. Its caller owns Close and final root-guard
 // validation before releasing any response bytes.
 type Reader struct {
 	Store       *taskdir.ReadOnlyStore
-	Queue       tasklifecycle.CurrentQueueReader
+	Queue       taskcurrentqueue.CurrentQueueReader
 	Catalog     commonprovider.Catalog
 	Registry    predicate.Registry
 	Environment []string
 }
 
-func (r Reader) Read(ctx context.Context, request Request) (response Response, observation *tasklifecycle.CurrentTaskObservation, resultErr error) {
+func (r Reader) Read(ctx context.Context, request Request) (response Response, observation *taskcurrentview.CurrentTaskObservation, resultErr error) {
 	response = Response{Version: 1, Operation: request.Operation, RootToken: request.ExpectedRoot, TaskID: request.TaskID}
 	if ctx == nil {
 		return response, nil, Classify("request", context.Canceled)
@@ -53,7 +60,7 @@ func (r Reader) Read(ctx context.Context, request Request) (response Response, o
 	return r.readTask(ctx, request, response)
 }
 
-func (r Reader) readTask(ctx context.Context, request Request, response Response) (_ Response, observation *tasklifecycle.CurrentTaskObservation, resultErr error) {
+func (r Reader) readTask(ctx context.Context, request Request, response Response) (_ Response, observation *taskcurrentview.CurrentTaskObservation, resultErr error) {
 	facts, err := r.Store.ReadTaskEvidence(ctx, request.TaskID)
 	if err != nil {
 		return response, nil, Classify("evidence", err)
@@ -71,7 +78,7 @@ func (r Reader) readTask(ctx context.Context, request Request, response Response
 		}
 		err = readErr
 	case Status:
-		current, readErr := tasklifecycle.ObserveCurrentTaskContext(ctx, r.Store, r.Queue, r.Catalog, request.TaskID)
+		current, readErr := taskobserve.ObserveCurrentTaskContext(ctx, r.Store, r.Queue, r.Catalog, request.TaskID)
 		if current.Version != 0 {
 			observation = &current
 		}
@@ -99,14 +106,14 @@ func (r Reader) events(ctx context.Context, request Request, response *Response)
 		return err
 	}
 	if state == nil {
-		return task.ErrInteractionUnavailable
+		return taskinteraction.ErrInteractionUnavailable
 	}
 	_, events, cursor, err := r.Store.ReadTaskInteraction(ctx, request.TaskID, request.After)
 	if err != nil {
 		return err
 	}
 	if events == nil {
-		events = []task.InteractionEvent{}
+		events = []taskinteraction.InteractionEvent{}
 	}
 	response.Interaction, response.Events, response.EventCursor = state, &events, &cursor
 	return nil
@@ -122,15 +129,15 @@ func (r Reader) logs(ctx context.Context, request Request, response *Response) e
 	}
 	offset := request.Offset
 	if request.Cursor != "" {
-		value, err := taskdir.LogCursorOffset(request.Cursor)
+		value, err := logrange.Offset(request.Cursor)
 		if err != nil || (request.OffsetSet && value != offset) {
-			return errors.Join(taskdir.ErrLogCursor, err)
+			return errors.Join(logrange.ErrCursor, err)
 		}
 		offset = value
 	}
 	limit := request.Limit
 	if limit == 0 {
-		limit = int(taskdir.MaxLogRangeBytes)
+		limit = int(logrange.MaxBytes)
 	}
 	value, err := r.Store.ReadTaskLogRange(ctx, request.TaskID, request.Stream, offset, int64(limit), request.Cursor)
 	if err != nil {
@@ -140,7 +147,7 @@ func (r Reader) logs(ctx context.Context, request Request, response *Response) e
 	return nil
 }
 
-func (r Reader) result(ctx context.Context, request Request, facts taskdir.TaskEvidence, response *Response) (resultErr error) {
+func (r Reader) result(ctx context.Context, request Request, facts taskfacts.TaskEvidence, response *Response) (resultErr error) {
 	if facts.Inspection == nil || facts.Inspection.Outcome == nil || facts.Inspection.Publication != task.PublicationCommitted {
 		return Failure(ResultUnavailable, "result", task.ErrNoSeal)
 	}
@@ -179,7 +186,7 @@ func (r Reader) list(ctx context.Context, request Request) (_ *HistoryPage, resu
 	if _, err = catalog.ScanAndObserve(ctx); err != nil && !errors.Is(err, history.ErrNotWriter) {
 		return nil, err
 	}
-	page, err := catalog.Query(ctx, history.Query{Kind: taskdir.IndexLocal, Search: request.Search, Admission: request.Admission, Liveness: request.Liveness, Publication: request.Publication, Status: request.Status, After: request.Cursor, Limit: request.Limit})
+	page, err := catalog.Query(ctx, history.Query{Kind: indexrecord.IndexLocal, Search: request.Search, Admission: request.Admission, Liveness: request.Liveness, Publication: request.Publication, Status: request.Status, After: request.Cursor, Limit: request.Limit})
 	if err != nil {
 		return nil, Failure(InvalidCursor, "history-query", err)
 	}
@@ -192,7 +199,7 @@ func (r Reader) list(ctx context.Context, request Request) (_ *HistoryPage, resu
 	}
 	for _, row := range page.Rows {
 		entry := HistoryEntry{TaskID: row.TaskID, Provider: row.Metadata.Provider, Model: row.Metadata.Model, Effort: row.Metadata.Effort, Cwd: row.Metadata.Cwd, Fault: row.Fault}
-		entry.Cwd, entry.CwdBase64, err = task.EncodePathJSON(row.Metadata.Cwd)
+		entry.Cwd, entry.CwdBase64, err = pathwire.EncodePathJSON(row.Metadata.Cwd)
 		if err != nil {
 			return nil, err
 		}

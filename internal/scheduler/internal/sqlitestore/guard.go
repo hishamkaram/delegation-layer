@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/schema"
+
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
 )
 
@@ -64,7 +66,7 @@ func (s *Store) currentGuard(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	switch {
-	case version == schemaVersion:
+	case version == schema.Version:
 		return s.verifySchemaAndRoot(ctx, tx)
 	case version == 1:
 		return contract.ErrMigrationRequired
@@ -77,7 +79,7 @@ func (s *Store) currentGuard(ctx context.Context, tx *sql.Tx) error {
 			return errNotInitialized
 		}
 		return errForeignDatabase
-	case version > schemaVersion:
+	case version > schema.Version:
 		return fmt.Errorf("%w: user_version %d", errNewerSchema, version)
 	default:
 		return fmt.Errorf("%w: user_version %d", errForeignDatabase, version)
@@ -143,13 +145,13 @@ func (s *Store) verifySchemaAndRoot(ctx context.Context, tx *sql.Tx) error {
 }
 
 func verifySchemaObjects(ctx context.Context, tx *sql.Tx) error {
-	return verifyObjectSet(ctx, tx, schemaObjects())
+	return verifyObjectSet(ctx, tx, schema.Current())
 }
 
-func verifyObjectSet(ctx context.Context, tx *sql.Tx, objects []schemaObject) error {
-	expected := make(map[string]schemaObject)
+func verifyObjectSet(ctx context.Context, tx *sql.Tx, objects []schema.Object) error {
+	expected := make(map[string]schema.Object)
 	for _, object := range objects {
-		expected[object.name] = object
+		expected[object.Name] = object
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT type, name, sql FROM sqlite_schema")
 	if err != nil {
@@ -166,7 +168,7 @@ func verifyObjectSet(ctx context.Context, tx *sql.Tx, objects []schemaObject) er
 			return nil
 		}
 		object, known := expected[name]
-		if !known || !text.Valid || object.kind != kind || object.sql != text.String {
+		if !known || !text.Valid || object.Kind != kind || object.SQL != text.String {
 			return fmt.Errorf("%w: unexpected %s %q", errSchemaMismatch, kind, name)
 		}
 		seen++

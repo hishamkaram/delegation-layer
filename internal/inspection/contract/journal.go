@@ -3,15 +3,16 @@ package contract
 import (
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 )
 
 func RequestDigest(record RequestRecord) string {
-	data, err := task.MarshalCanonical(record)
+	data, err := controlrecord.MarshalCanonical(record)
 	if err != nil {
 		return ""
 	}
-	return task.ComputeSHA256(data)
+	return taskdigest.ComputeSHA256(data)
 }
 
 func CanonicalNow(now time.Time) string {

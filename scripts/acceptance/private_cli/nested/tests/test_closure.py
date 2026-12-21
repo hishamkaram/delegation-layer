@@ -20,10 +20,10 @@ from scripts.acceptance.private_cli.nested.observation import fixture_launch
 from scripts.acceptance.private_cli.nested.observation import observe_native
 from scripts.acceptance.private_cli.nested.observation import compare_native_tokens
 from scripts.acceptance.private_cli.nested.observation import await_actor_closure
-from scripts.acceptance.private_cli.leases import DisposalLeases
-from scripts.acceptance.private_cli.leases import DISPOSAL_LOCK_ORDER
-from scripts.acceptance.private_cli.fixture_lifetime import FixtureLifetime
-from scripts.acceptance.private_cli.fixture_lifetime import SupervisorCleanup
+from scripts.acceptance.private_cli.leases.disposal import DisposalLeases
+from scripts.acceptance.private_cli.leases.disposal import DISPOSAL_LOCK_ORDER
+from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
+from scripts.acceptance.private_cli.fixture.lifetime import SupervisorCleanup
 from scripts.acceptance.private_cli.nested.case import NestedCase
 from scripts.acceptance.private_cli import supervisor as supervisor
 from scripts.acceptance.private_cli.nested import cleanup as nested_cleanup

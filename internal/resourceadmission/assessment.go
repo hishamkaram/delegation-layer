@@ -1,5 +1,5 @@
-// Package resourceadmission observes host and execution-target resource
-// pressure for one admission check and classifies it.
+// Package resourceadmission defines the scope, guard policy and immutable
+// findings of a host and execution-target resource check.
 //
 // Every Check is invocation-local: it keeps no history, writes no global
 // state, starts no process and sends no signal. Pressure is reported only
@@ -198,3 +198,14 @@ func (a Assessment) Reusable(now time.Time, current Scope) bool {
 	age := now.Sub(a.observedAt)
 	return a.built && age >= 0 && age <= freshnessWindow && a.scope == current
 }
+
+// Assess records the guard selection alongside this check's immutable findings.
+func (p GuardPolicy) Assess(observedAt time.Time, scope Scope, findings Findings) Assessment {
+	assessment := NewAssessment(observedAt, scope, findings)
+	assessment.policy = p
+	return assessment
+}
+
+// ReasonNotApplicable marks a metric the platform does not have at all. It is
+// never reported.
+const ReasonNotApplicable Reason = "not_applicable"

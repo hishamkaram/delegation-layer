@@ -18,7 +18,7 @@ echo "Binary: ${FIXTURE_BIN}"
 
 # 1. Run full 49-case acceptance suite under -race -count=1
 echo "Running 49-case fault matrix acceptance suite under race detector..."
-go test -race -count=1 -v ./internal/testutil/protocolfixture
+go test -race -count=1 -v ./internal/testutil/protocolfixture/...
 
 # 2. Live CLI verification through standalone subprocess invocations
 echo "Running live CLI workflow verification..."

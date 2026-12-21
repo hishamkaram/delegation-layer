@@ -9,7 +9,8 @@ import os
 from pathlib import Path
 import shlex
 
-import scripts.acceptance.private_cli.leases as private_cli_leases
+from scripts.acceptance.private_cli.leases import fifo as private_cli_leases
+from scripts.acceptance.private_cli.leases import gate as fixture_gate
 from scripts.acceptance.directories.policy import require
 from scripts.acceptance.evidence.files import read_json
 from scripts.acceptance.workspaces.scenarios.context import WorkspaceContext
@@ -259,7 +260,7 @@ def _start_held_turn(
     brief = context.base / "brief-lineage-gated-reuse.md"
     brief.write_text(GATED_REUSE_BRIEF, encoding="utf-8")
     brief.chmod(0o600)
-    context.gates.append(private_cli_leases.LockedReleaseGate.acquire(context.gate_path))
+    context.gates.append(fixture_gate.LockedReleaseGate.acquire(context.gate_path))
     task = _dispatch(
         context, brief, task_budget=CAPACITY_TASK_BUDGET, fresh=False,
         workspace_id=child.workspace_id,

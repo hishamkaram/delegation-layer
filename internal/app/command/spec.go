@@ -19,6 +19,10 @@ type Spec[T any] struct {
 	Register                                  func(*flag.FlagSet, *T) error
 }
 
+func Leaf[T any](name, summary, operands string) Spec[T] {
+	return Spec[T]{Name: name, Summary: summary, Operands: operands}
+}
+
 func (s Spec[T]) Child(name string) (Spec[T], bool) {
 	for _, child := range s.Children {
 		if child.Name == name {

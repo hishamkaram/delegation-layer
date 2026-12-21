@@ -15,17 +15,17 @@ from scripts.acceptance.private_cli.configuration import EXTERNAL_INSPECTION_HAN
 from scripts.acceptance.private_cli.configuration import EXTERNAL_NOEXEC_STATE_SCENARIO
 from scripts.acceptance.private_cli.configuration import EXTERNAL_NOEXEC_STATE_TASK_COUNT
 from scripts.acceptance.private_cli.configuration import EXTERNAL_OBSERVATION_PHASE
-from scripts.acceptance.private_cli.noexec_state import require_unplaced_registrations
-from scripts.acceptance.private_cli.leases import LiveFIFOLeaseCohort
-from scripts.acceptance.private_cli.leases import LockedReleaseGate
-from scripts.acceptance.private_cli.leases import DisposalLeases
+from scripts.acceptance.private_cli.noexec.registration import require_unplaced_registrations
+from scripts.acceptance.private_cli.leases.fifo import LiveFIFOLeaseCohort
+from scripts.acceptance.private_cli.leases.gate import LockedReleaseGate
+from scripts.acceptance.private_cli.leases.disposal import DisposalLeases
 from scripts.acceptance.processes.operations import Processes
 from scripts.acceptance.private_cli.fingerprints import REPOSITORY
 from scripts.acceptance.private_cli.pair_evidence import assert_state_supervisor_pair
 from scripts.acceptance.private_cli.supervisor import await_managed_lifetime_closure
 from scripts.acceptance.private_cli.handoff.cleanup import cleanup_external_handoff_cohorts
 from scripts.acceptance.supervisor.config_policy import config_for
-from scripts.acceptance.private_cli.stop_policy import default_stop_dispatch_evidence
+from scripts.acceptance.private_cli.stop.policy import default_stop_dispatch_evidence
 from scripts.acceptance.private_cli.handoff.policy import external_handoff_closure_evidence
 from scripts.acceptance.private_cli.fingerprints import file_fingerprint
 from scripts.acceptance.private_cli.fingerprints import installed_executable_observation
@@ -35,7 +35,7 @@ from scripts.acceptance.private_cli.queue_policy import pueue_state
 from scripts.acceptance.private_cli.handoff.journal import read_external_inspection_handoff_journal
 from scripts.acceptance.private_cli.handoff.supervisor import registered_process_handle
 from scripts.acceptance.directories.policy import require
-from scripts.acceptance.private_cli.leases import require_empty_fixture_waiters
+from scripts.acceptance.private_cli.leases.fifo import require_empty_fixture_waiters
 from scripts.acceptance.private_cli.handoff.policy import require_handoff_task_binding
 from scripts.acceptance.private_cli.commands import run_json
 from scripts.acceptance.private_cli.supervisor import shutdown_terminal_private_supervisor
@@ -46,9 +46,9 @@ from scripts.acceptance.private_cli.handoff.supervisor import ExternalSupervisor
 from scripts.acceptance.directories.operations import OwnedDirectory
 from scripts.acceptance.processes.operations import Process
 from scripts.acceptance.private_cli.receipt import AcceptanceReceipt
-from scripts.acceptance.private_cli.fixture_lifetime import ClosedRoot
-from scripts.acceptance.private_cli.fixture_lifetime import SupervisorCleanup
-from scripts.acceptance.private_cli.fixture_lifetime import PredecessorCleanup
+from scripts.acceptance.private_cli.fixture.lifetime import ClosedRoot
+from scripts.acceptance.private_cli.fixture.lifetime import SupervisorCleanup
+from scripts.acceptance.private_cli.fixture.lifetime import PredecessorCleanup
 
 
 @dataclass(frozen=True)
@@ -386,6 +386,9 @@ def _initial_handoff_evidence(case, external_config, external_endpoint, external
             "acceptance/private_cli/cli.py": file_fingerprint(REPOSITORY / "scripts" / "acceptance/private_cli/cli.py"),
             "acceptance/directories/operations.py": file_fingerprint(
                 REPOSITORY / "scripts" / "acceptance" / "directories" / "operations.py"
+            ),
+            "acceptance/directories/ancestry.py": file_fingerprint(
+                REPOSITORY / "scripts" / "acceptance" / "directories" / "ancestry.py"
             ),
             "acceptance/private_cli/handoff/workflow.py": file_fingerprint(Path(__file__)),
         },

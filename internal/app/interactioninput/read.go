@@ -1,0 +1,39 @@
+package interactioninput
+
+import (
+	"errors"
+	"os"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/briefinput"
+
+	"github.com/hishamkaram/delegation-layer/internal/boundedio"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+)
+
+func Read(a commandinput.Values) (taskinteraction.InteractionMessage, error) {
+	message := taskinteraction.InteractionMessage{ID: a.MessageID, Kind: a.Command, RequestID: a.RequestID}
+	if a.Command == "steer" {
+		data, err := briefinput.ReadBriefInput(a.Brief, a.BriefBytes)
+		message.Text = string(data)
+		return message, err
+	}
+	if a.AnswersBytes != nil {
+		if a.Answers != "" || len(a.AnswersBytes) > controlrecord.MaxControlRecordSize {
+			return message, controlrecord.ErrControlRecordTooBig
+		}
+		return message, controlrecord.DecodeStrict(a.AnswersBytes, &message.Answers)
+	}
+	file, err := os.Open(a.Answers)
+	if err != nil {
+		return message, err
+	}
+	data, readErr := boundedio.ReadBounded(file, controlrecord.MaxControlRecordSize)
+	if err = errors.Join(readErr, file.Close()); err != nil {
+		return message, err
+	}
+	err = controlrecord.DecodeStrict(data, &message.Answers)
+	return message, err
+}

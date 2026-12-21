@@ -1,67 +1,85 @@
 package app
 
 import (
+	"context"
 	"errors"
 
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
-
-	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
-
-	"github.com/hishamkaram/delegation-layer/internal/task"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
+	connectorargs "github.com/hishamkaram/delegation-layer/internal/app/commandparser/connector"
+	"github.com/hishamkaram/delegation-layer/internal/app/connectorfailure"
+	"github.com/hishamkaram/delegation-layer/internal/app/connectorview"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 )
 
-// continuationDependencies attaches the predecessor's recorded provider
-// preparation contract to every candidate compiled for this successor. The
-// production catalog owns the interpretation: a normal turn is a new task
-// admitted through Catalog.SuccessorCandidate, while an interactive turn builds
-// the current profile. Immutable reconstruction of an existing task stays on
-// Catalog.ExistingCandidate. Injected profile hooks retain their test and
-// acceptance behavior.
-func continuationDependencies(deps Dependencies, predecessorMeta task.MetaRecord) Dependencies {
-	normalized := deps.normalized()
-	if !normalized.useCatalogExisting {
-		return normalized
-	}
-	normalized.PrepareCandidate = func(request task.TaskRecord, environment []string) (commonprovider.ProfileCandidate, error) {
-		if request.RequestedConfig.Interactive && request.PriorSession != nil {
-			return normalized.Catalog.Candidate(request, environment)
+func failed(response controlresponse.Envelope, err error, code int) commandResult {
+	return commandOutcome(commandfailure.Result(response, err, code))
+}
+
+const defaultPublisher = "delegate"
+
+type commandResult struct {
+	response        controlresponse.Envelope
+	code            int
+	err             error
+	connectorOutput connectorview.Policy
+}
+
+// commandOutcome binds a feature's public observation and exit status to
+// the invocation. Connector output policy remains private to its own caller.
+func commandOutcome(envelope controlresponse.Envelope, code int, err error) commandResult {
+	return commandResult{response: envelope, code: code, err: err}
+}
+
+// Remote commands share the ordinary command implementations while retaining
+// this dedicated control process's finite operation lifetime.
+
+func runCommandContext(ctx context.Context, a Arguments, deps Dependencies) (result commandResult) {
+	defer func() { classifyGuardedTaskFailure(a, &result) }()
+	if connectorargs.UsesControl(a.Values) {
+		if a.Command != "result" || a.Connector.HasGuards() {
+			defer func() { connectorfailure.Scrub(&result.response, result.code, result.err) }()
 		}
-		return normalized.Catalog.SuccessorCandidate(request, predecessorMeta, environment)
+		timeout := a.Connector.ControlTimeout
+		if timeout <= 0 {
+			return failed(controlresponse.New(a.Command), errors.New("connector control timeout must be finite and positive"), 2)
+		}
+		operationContext, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		ctx = operationContext
 	}
-	return normalized
+	if err := loadConnectorOrigin(ctx, &a, deps); err != nil {
+		return failed(controlresponse.New(a.Command), err, 2)
+	}
+	switch a.Command {
+	case "context", "resolve", "result", "origin":
+		return connectorCommandContext(ctx, a, deps)
+	case "dispatch":
+		return dispatchContext(ctx, a, deps)
+	case "status":
+		if a.Connector.ExpectedRoot != "" {
+			return connectorCommandContext(ctx, a, deps)
+		}
+		return statusContext(ctx, a, deps)
+	case "collect":
+		return collectContext(ctx, a, deps.storeDependencies())
+	case "cancel":
+		return cancelContext(ctx, a, deps)
+	case "events", "logs":
+		if a.Connector.ExpectedRoot != "" {
+			return connectorCommandContext(ctx, a, deps)
+		}
+		return runUnguardedInteractionRead(ctx, a, deps.storeDependencies())
+	case "reply", "steer":
+		return interactionCommandContext(ctx, a, deps.storeDependencies())
+	default:
+		return failed(controlresponse.New(a.Command), remoteprotocol.ErrProtocol, 2)
+	}
 }
 
-func decorateContinuationResult(result commandResult, root, predecessorID string, mode commonprovider.ContinuationMode, runner string, supervisor *task.SupervisorRef) commandResult {
-	result.response.Command = "continue"
-	result.response.ParentTaskID = predecessorID
-	result.response.Continuation = &ContinuationResponse{Resumable: result.err == nil, Mode: string(mode), PredecessorID: predecessorID}
-	if result.err == nil {
-		result.response.Continuation.ContinueCommand = continuationCommand(root, result.response.TaskID, runner, supervisor)
+func runUnguardedInteractionRead(ctx context.Context, a Arguments, deps storeDependencies) commandResult {
+	if a.Command == "logs" {
+		return logsContext(ctx, a, deps)
 	}
-	return result
-}
-
-func markDispatchSubmissionFailure(result commandResult) commandResult {
-	if result.err != nil {
-		result.err = tasklifecycle.SubmissionFailure(result.err, result.response.Admission == task.AdmissionAdmitted.String())
-		result.response.setError(result.err)
-	}
-	return result
-}
-
-func stopResponses(records []taskdir.StopRecord) []StopResponse {
-	responses := make([]StopResponse, 0, len(records))
-	for _, record := range records {
-		responses = append(responses, describeStopRecord(record))
-	}
-	return responses
-}
-
-func failed(response Response, err error, code int) commandResult {
-	if errors.Is(err, commonprovider.ErrAuthenticationBlocked) {
-		response.Status = preflightStatusBlocked
-	}
-	response.setError(err)
-	return commandResult{response: response, code: code, err: err}
+	return interactionCommandContext(ctx, a, deps)
 }

@@ -24,7 +24,7 @@ This document specifies the non-negotiable engineering floor for the repository.
   `make tools-go tools-node` installs the core Go tools and locked JavaScript
   lint dependencies needed by the platform gate, including its ESLint
   compatibility runtime tests. Shared static analysis still runs only on Linux.
-- **Static tools**: `scripts/static_tools.py` owns installation and version checks for
+- **Static tools**: `scripts/maintainability/static/tools.py` owns installation and version checks for
   ShellCheck 0.11.0 and jactionlint 2.4.0. Ruff's exact pin and wheel hashes live in
   `tools/lint/requirements.txt`; ESLint and its dependencies use the separate
   locked `tools/lint/package.json`, never the published package's dependencies.
@@ -89,7 +89,7 @@ This document specifies the non-negotiable engineering floor for the repository.
   [production-store and real-consumer tests](maintainability-contract.md#lifecycle-tests).
   Fake-only coverage establishes isolated protocol ordering, not durable
   recovery or a real consumer verdict.
-- **Gate Rejection Fixtures**: `scripts/verify-gates.sh` proves linter enforcement against isolated temporary modules for each forbidden pattern and verifies that corrected counterparts pass.
+- **Gate Rejection Fixtures**: `scripts/tooling/lint.sh` proves linter enforcement against isolated temporary modules for each forbidden pattern and verifies that corrected counterparts pass.
 - **Cross-language fixtures**: `make verify-static-gates` proves Ruff, ESLint,
   ShellCheck, jactionlint and zizmor rejection and acceptance using finite
   temporary inputs. The same mandatory target proves ty resolves both import

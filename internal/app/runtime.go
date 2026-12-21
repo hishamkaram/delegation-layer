@@ -8,28 +8,52 @@ import (
 	"os"
 	"slices"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/commandclose"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/nativecallbacks"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/commandhelp"
+	"github.com/hishamkaram/delegation-layer/internal/app/presentation"
+	"github.com/hishamkaram/delegation-layer/internal/app/storeaccess"
+
+	connectorguards "github.com/hishamkaram/delegation-layer/internal/app/commandparser/connector"
+	commandroute "github.com/hishamkaram/delegation-layer/internal/app/commandparser/route"
+	"github.com/hishamkaram/delegation-layer/internal/app/contextfeatures"
+	"github.com/hishamkaram/delegation-layer/internal/app/filesystemcommand"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/app/teamcommand"
+	gatewayoptions "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/options"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	supervisorconfiguration "github.com/hishamkaram/delegation-layer/internal/supervisor/configuration"
+	supervisorlaunchscope "github.com/hishamkaram/delegation-layer/internal/supervisor/configuration/launchscope"
+	installedcontrolowner "github.com/hishamkaram/delegation-layer/internal/supervisor/installation/controlowner"
+	taskresourcegate "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/resourcegate"
+
+	capabilityview "github.com/hishamkaram/delegation-layer/internal/app/capability"
+	"github.com/hishamkaram/delegation-layer/internal/app/providerview"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/nativecatalog"
+	commandoutput "github.com/hishamkaram/delegation-layer/internal/app/output"
+
+	isolatedcmd "github.com/hishamkaram/delegation-layer/internal/execution/isolated"
+
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost"
-	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand"
 
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
-
-	supervisorcore "github.com/hishamkaram/delegation-layer/internal/supervisor"
 
 	"github.com/hishamkaram/delegation-layer/internal/execution"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
-	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle"
 )
 
 // Dependencies is the explicit composition boundary for production and the
 // hermetic acceptance harness. Production leaves hooks and profile selection at
 // their safe defaults; acceptance supplies a compiled finite profile directly.
 type Dependencies struct {
-	Gateway *gatewaycommand.Dependencies
+	Gateway *gatewayoptions.Dependencies
 	// ReportDiagnostic is invocation-scoped; nil preserves CLI logging.
 	ReportDiagnostic func(error)
 	remoteRootPin    *taskdir.RootPin
@@ -41,7 +65,7 @@ type Dependencies struct {
 	// is empty, normalized constructs the production catalog once.
 	Catalog                     commonprovider.Catalog
 	PrepareProfile              PrepareProfile
-	PrepareCandidate            commonprovider.PrepareCandidate
+	PrepareCandidate            providercandidate.PrepareCandidate
 	PredicateRegistry           func() predicate.Registry
 	SupervisorOptions           pueue.Options
 	InitialSupervisorExecutable string
@@ -50,7 +74,7 @@ type Dependencies struct {
 	ExecutionHooks              execution.Hooks
 	// ResourceChecker checks fresh dispatch and continue admissions. Nil
 	// selects the native checker; fixtures inject a deterministic one.
-	ResourceChecker tasklifecycle.ResourceChecker
+	ResourceChecker taskresourcegate.ResourceChecker
 	// Environment is the caller's launch-context snapshot. Nil means it was
 	// not captured yet: the first command entrypoint captures os.Environ once
 	// and every later consumer reads that snapshot. A nonnil empty slice is an
@@ -59,7 +83,7 @@ type Dependencies struct {
 	invocationSource *infrastructurehost.Invocation
 	// ownerRouting is an immutable command composition choice. Nil selects
 	// native routing; component tests can lend their existing lifecycle owner.
-	ownerRouting       supervisorcore.OwnerRouting
+	ownerRouting       supervisorconfiguration.OwnerRouting
 	useCatalogExisting bool
 }
 
@@ -94,7 +118,7 @@ type storeDependencies struct {
 	runnerExecutable  string
 	environment       []string
 	invocationSource  *infrastructurehost.Invocation
-	ownerRouting      supervisorcore.OwnerRouting
+	ownerRouting      supervisorconfiguration.OwnerRouting
 	observeSupervisor bool
 }
 
@@ -128,7 +152,7 @@ func (d Dependencies) supervisorControlScope() pueue.Options {
 	if d.Environment == nil {
 		return d.SupervisorOptions
 	}
-	return supervisorcore.OptionsForEnvironment(d.SupervisorOptions, d.Environment)
+	return supervisorlaunchscope.OptionsForEnvironment(d.SupervisorOptions, d.Environment)
 }
 
 // supervisorLookup locates an unbound supervisor pair in this composition's
@@ -139,11 +163,11 @@ func (d Dependencies) supervisorLookup() installation.ExecutableLookup {
 
 func (d Dependencies) normalized() Dependencies {
 	if d.Catalog.IsZero() {
-		d.Catalog = NativeCatalog()
+		d.Catalog = nativecatalog.New()
 	}
 	if d.PrepareCandidate == nil {
 		if d.PrepareProfile != nil {
-			d.PrepareCandidate = commonprovider.ReadyCandidate(d.PrepareProfile)
+			d.PrepareCandidate = providercandidate.ReadyCandidate(d.PrepareProfile)
 		} else {
 			d.PrepareCandidate = d.Catalog.Candidate
 			d.useCatalogExisting = true
@@ -156,42 +180,42 @@ func (d Dependencies) normalized() Dependencies {
 		d.PublisherVersion = defaultPublisher
 	}
 	if d.SupervisorOptions.ControlOwnerExecutable == "" {
-		d.SupervisorOptions.ControlOwnerExecutable = installation.DiscoverControlOwnerExecutable(d.RunnerExecutable)
+		d.SupervisorOptions.ControlOwnerExecutable = installedcontrolowner.DiscoverControlOwnerExecutable(d.RunnerExecutable)
 	}
 	if d.ReportDiagnostic != nil {
 		d.SupervisorOptions.ReportDiagnostic = d.ReportDiagnostic
 	}
-	d.SupervisorOptions = nativeInfrastructureCallbacksForReporter(d.ReportDiagnostic).ApplyTo(d.SupervisorOptions)
+	d.SupervisorOptions = nativecallbacks.WithReporter(d.ReportDiagnostic).ApplyTo(d.SupervisorOptions)
 	return d
 }
 
 // Run parses and executes one public delegate command.
 func Run(args []string, stdout, stderr io.Writer, deps Dependencies) int {
-	if code, handled := execution.RunCommandOwnerMode(args); handled {
+	if code, handled := isolatedcmd.RunOwnerMode(args); handled {
 		return code
 	}
 	deps = deps.withCapturedEnvironment()
 	parsed, err := ParseArguments(args)
 	if err != nil {
-		return argumentUsageErrorFor(args, stderr, err)
+		return commandhelp.UsageError(args, stderr, err)
 	}
 	if parsed.Command == "help" {
-		return presentHelp(parsed, stdout, stderr)
+		return commandhelp.Present(parsed.HelpPath, stdout, stderr)
 	}
 	if code, handled := runInspectionCommand(parsed, deps, stdout, stderr); handled {
 		return code
 	}
 	if parsed.Command == "filesystem" {
-		return runFilesystem(context.Background(), parsed, deps, stdout, stderr)
+		return filesystemcommand.Run(context.Background(), parsed.Values, deps.Input, stdout)
 	}
 	if parsed.Command == "gateway" {
 		return runGatewayCLI(context.Background(), parsed, deps, stdout, stderr)
 	}
-	if isRemoteCommand(parsed) {
+	if commandroute.IsRemoteCommand(parsed.Values) {
 		return runRemoteCLI(parsed, deps, stdout, stderr)
 	}
 	if parsed.Command == "teams" {
-		return runTeams(parsed, deps, stdout, stderr)
+		return teamcommand.Run(parsed.Values, deps.teamSource(context.Background()), deps.Input, stdout, stderr)
 	}
 	if parsed.Command == "tasks" {
 		return presentCommandResult(parsed, tasksCommandContext(context.Background(), parsed, deps.normalized()), stdout, stderr)
@@ -208,7 +232,7 @@ func Run(args []string, stdout, stderr io.Writer, deps Dependencies) int {
 		result = runCommand(parsed, normalized)
 	}
 	if parsed.Command == "context" && parsed.Connector.Action == "inspect" && result.code == 0 {
-		projectExecutableContextFeatures(&result.response, parsed.Connector.IncludeNativeFeatures)
+		contextfeatures.Project(&result.response, parsed.Connector.IncludeNativeFeatures)
 	}
 	return presentCommandResult(parsed, result, stdout, stderr)
 }
@@ -223,9 +247,9 @@ func runInspectionCommand(a Arguments, deps Dependencies, stdout, stderr io.Writ
 	case "doctor":
 		return runDoctor(a, deps.normalized(), stdout, stderr), true
 	case "providers":
-		return runProviders(a.JSON, stdout, stderr, deps.normalized().Catalog), true
+		return providerview.Run(a.JSON, stdout, stderr, deps.normalized().Catalog), true
 	case "capabilities":
-		return runCapabilities(a.JSON, stdout, stderr, deps.normalized().Catalog, a.Provider), true
+		return capabilityview.Run(a.JSON, stdout, stderr, deps.normalized().Catalog, a.Provider), true
 	case "models":
 		return runModels(a, stdout, deps.normalized()), true
 	default:
@@ -239,13 +263,13 @@ func runInspectionCommand(a Arguments, deps Dependencies, stdout, stderr io.Writ
 func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer, deps Dependencies) int {
 	parsed, err := ParseArguments(args)
 	if err != nil {
-		return argumentUsageErrorFor(args, stderr, err)
+		return commandhelp.UsageError(args, stderr, err)
 	}
 	if parsed.Command == "help" {
-		return presentHelp(parsed, stdout, stderr)
+		return commandhelp.Present(parsed.HelpPath, stdout, stderr)
 	}
 	if parsed.Command == "filesystem" {
-		return runFilesystem(ctx, parsed, deps, stdout, stderr)
+		return filesystemcommand.Run(ctx, parsed.Values, deps.Input, stdout)
 	}
 	if parsed.Command == "task-read" || parsed.Command == "native-read" {
 		normalized := deps.withCapturedEnvironmentContext(ctx).normalized()
@@ -264,59 +288,18 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer, de
 		return presentCommandResult(parsed, tasksCommandContext(ctx, parsed, deps.withCapturedEnvironmentContext(ctx).normalized()), stdout, stderr)
 	}
 	if parsed.Command != "scheduler" {
-		return writeCLIError(stderr, errors.New("context execution requires a scheduler command"), 2)
+		return commandoutput.CLIError(stderr, errors.New("context execution requires a scheduler command"), 2)
 	}
 	result := runSchedulerCommand(ctx, parsed, deps.withCapturedEnvironmentContext(ctx).normalized(), stderr)
 	return presentCommandResult(parsed, result, stdout, stderr)
 }
 
-func presentHelp(parsed Arguments, stdout, stderr io.Writer) int {
-	text, err := HelpText(parsed.HelpPath)
-	if err != nil {
-		return writeCLIError(stderr, err, 2)
-	}
-	if _, err = io.WriteString(stdout, text); err != nil {
-		return 1
-	}
-	return 0
-}
-
-func argumentUsageErrorFor(args []string, stderr io.Writer, err error) int {
-	if _, writeErr := fmt.Fprintf(stderr, "error: %v\n\n%s", err, CommandUsage(args)); writeErr != nil {
-		return 1
-	}
-	return 2
-}
-
 func presentCommandResult(parsed Arguments, result commandResult, stdout, stderr io.Writer) int {
-	result.response = projectConnectorWorkspace(result.response, parsed.Connector.IncludeWorkspaceConstraint || connectorWorkspace(parsed.Connector) != nil)
-	if parsed.JSON {
-		if err := writeJSONResponseWithPolicy(stdout, parsed.Command, &result.response, result.err, commandJSONOutputPolicy(parsed, result)); err != nil {
-			return commandOutputFailure(stderr, result.response, err)
-		}
-	} else {
-		if err := writeHumanResponse(stdout, result.response); err != nil {
-			return commandOutputFailure(stderr, result.response, err)
-		}
-		if result.err != nil {
-			return writeCLIError(stderr, commandPresentationError(parsed.Command, result), result.code)
-		}
-	}
-	return result.code
-}
-
-func commandOutputFailure(stderr io.Writer, response Response, err error) int {
-	if response.Command == "schedule" && response.Schedule != nil && response.Schedule.ID != "" {
-		return writeCLIError(stderr, fmt.Errorf("writing schedule output for %s: %w; inspect with schedule show %s", response.Schedule.ID, err, response.Schedule.ID), 1)
-	}
-	if errors.Is(err, ErrJSONResponseTooLarge) {
-		return writeCLIError(stderr, ErrJSONResponseTooLarge, 1)
-	}
-	return 1
+	return presentation.Write(parsed.Values, presentation.Outcome{Response: result.response, Code: result.code, Err: result.err, ConnectorOutput: result.connectorOutput}, stdout, stderr)
 }
 
 func runCommand(a Arguments, deps Dependencies) commandResult {
-	if usesConnectorControl(a) {
+	if connectorguards.UsesControl(a.Values) {
 		return runCommandContext(context.Background(), a, deps)
 	}
 	return runLegacyCommand(a, deps)
@@ -360,31 +343,20 @@ func runLocalCommand(a Arguments, deps Dependencies) commandResult {
 	case "schedule":
 		return scheduleCommandWithTeams(a, deps)
 	default:
-		return commandResult{response: newResponse(a.Command), code: 2, err: fmt.Errorf("unknown command %q", a.Command)}
+		return commandResult{response: controlresponse.New(a.Command), code: 2, err: fmt.Errorf("unknown command %q", a.Command)}
 	}
-}
-
-func writeCLIError(w io.Writer, err error, code int) int {
-	if err == nil {
-		return code
-	}
-	_, writeErr := fmt.Fprintf(w, "error: %v\n", err)
-	if writeErr != nil {
-		return 1
-	}
-	return code
 }
 
 func (d storeDependencies) registry() predicate.Registry {
 	if d.predicateRegistry != nil {
 		return d.predicateRegistry()
 	}
-	return NativePredicates()
+	return nativecatalog.Predicates()
 }
 
 func (d storeDependencies) providerCatalog() commonprovider.Catalog {
 	if d.catalog.IsZero() {
-		return NativeCatalog()
+		return nativecatalog.New()
 	}
 	return d.catalog
 }
@@ -394,70 +366,9 @@ func openStore(root string, deps storeDependencies, create bool) (*taskdir.Store
 }
 
 func openStoreContext(ctx context.Context, root string, deps storeDependencies, create bool) (*taskdir.Store, error) {
-	if deps.remoteRootPin != nil {
-		create = false
-	}
-	var store *taskdir.Store
-	var err error
-	if create {
-		store, err = taskdir.InitStoreWithPredicatesContext(ctx, root, deps.registry())
-	} else {
-		store, err = taskdir.OpenStoreWithPredicatesContext(ctx, root, deps.registry())
-	}
-	if err != nil {
-		return nil, err
-	}
-	if deps.remoteRootPin != nil {
-		pin, pinErr := store.PinRootContext(ctx)
-		if pinErr == nil && !pin.Equal(*deps.remoteRootPin) {
-			pinErr = task.ErrIdentityMismatch
-		}
-		if pinErr != nil {
-			return nil, errors.Join(pinErr, store.Close())
-		}
-	}
-	return store, nil
-}
-
-func bindInitialForAdmission(a Arguments, deps Dependencies, root string, supervisorOptions pueue.Options, deferPrivateStart bool) (*pueue.Client, error) {
-	return bindInitialWithStart(a, deps, root, supervisorOptions, !deferPrivateStart)
-}
-
-func bindInitialWithStart(a Arguments, deps Dependencies, root string, supervisorOptions pueue.Options, startPrivate bool) (*pueue.Client, error) {
-	return supervisorcore.BindInitialWithStart(supervisorAdmissionSelection(a, deps), supervisorAdmissionOptions(deps, supervisorOptions), root, startPrivate)
-}
-
-func continuationExpectation(req *task.TaskRecord) task.SessionExpectation {
-	if req == nil || req.PriorSession == nil {
-		return task.SessionExpectation{}
-	}
-	return task.SessionExpectation{Required: true, ID: req.PriorSession.ConversationID}
-}
-
-func copyTaskID(id *int64) *int64 {
-	if id == nil {
-		return nil
-	}
-	copied := *id
-	return &copied
+	return storeaccess.Open(ctx, root, deps.registry, deps.remoteRootPin, create)
 }
 
 func mergeCommandClose(result *commandResult, closeFn func() error) {
-	defer func() {
-		if result.response.Connector != nil {
-			scrubConnectorFailure(result)
-		}
-	}()
-	if err := closeFn(); err != nil {
-		result.err = errors.Join(result.err, err)
-		result.code = 1
-		// The command error owns failure authority. A new close fault
-		// invalidates recovery selected before closing; the wire projection
-		// must classify the complete error rather than an earlier pending one.
-		result.response.Failure = nil
-		result.response.setError(result.err)
-		if control := result.response.SupervisorControl; control != nil {
-			control.NextAction = "stop_and_report"
-		}
-	}
+	result.response, result.code, result.err = commandclose.Merge(result.response, result.code, result.err, closeFn)
 }

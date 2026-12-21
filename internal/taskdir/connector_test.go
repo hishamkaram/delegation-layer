@@ -12,106 +12,46 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/config/policy"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskconnector "github.com/hishamkaram/delegation-layer/internal/task/connector"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	lifetimeclosure "github.com/hishamkaram/delegation-layer/internal/task/lifetime/closure"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	taskorigin "github.com/hishamkaram/delegation-layer/internal/task/origin"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/executionclosure"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/connectorfixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/leasefixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/lifetimepath"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/prooffixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/taskfixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/creationgate"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/scenario"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testfiles"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/namespacerefusal"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/origininventory"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/projectdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
+
 	"golang.org/x/sys/unix"
 )
 
-func enableConnectorFixture(t *testing.T, store *Store) string {
-	t.Helper()
-	must(t, store.EnableConnectorContext(t.Context(), true))
-	root, err := store.RootTokenContext(t.Context())
-	must(t, err)
-	return root
-}
-
-type connectorInventoryCreationGate struct {
-	BaseFaultInjector
-	directory        string
-	beforeTaskRecord bool
-	failure          error
-	entered          chan struct{}
-	release          chan struct{}
-	enteredOnce      sync.Once
-	releaseOnce      sync.Once
-}
-
-func (g *connectorInventoryCreationGate) pause() error {
-	g.enteredOnce.Do(func() { close(g.entered) })
-	<-g.release
-	return g.failure
-}
-
-func (g *connectorInventoryCreationGate) OnDirBarrier(path string) error {
-	if !g.beforeTaskRecord && path == g.directory {
-		return g.pause()
-	}
-	return nil
-}
-
-func (g *connectorInventoryCreationGate) OnBeforeStageCreate(_, destination string) error {
-	if g.beforeTaskRecord && destination == filepath.Join(g.directory, "task.json") {
-		return g.pause()
-	}
-	return nil
-}
-
-func (g *connectorInventoryCreationGate) requireBoundary(t *testing.T) {
-	t.Helper()
-	if _, err := os.Stat(g.directory); err != nil {
-		t.Fatal("creator has not published its task directory:", err)
-	}
-	if _, err := os.Stat(filepath.Join(g.directory, "task.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("creator already published its task record: %v", err)
-	}
-	_, admissionErr := os.Stat(filepath.Join(g.directory, ".admission.lock"))
-	if g.beforeTaskRecord {
-		if admissionErr != nil {
-			t.Fatal("prepared-record fixture has no admission lock:", admissionErr)
-		}
-		return
-	}
-	if !errors.Is(admissionErr, os.ErrNotExist) {
-		t.Fatalf("directory fixture already has an admission lock: %v", admissionErr)
-	}
-}
-
-func startConnectorInventoryCreation(t *testing.T, store *Store, req *task.TaskRecord, meta *task.MetaRecord, brief []byte, gate *connectorInventoryCreationGate) func() error {
+func startConnectorInventoryCreation(t *testing.T, store *Store, req *taskspec.TaskRecord, meta *taskmeta.MetaRecord, brief []byte, gate *creationgate.Gate) func() error {
 	t.Helper()
 	store.SetFaultInjector(gate)
-	done := make(chan initializationCreateResult, 1)
-	go func() {
+	return gate.Start(t, func() (func() error, error) {
 		directory, err := store.CreateTaskContext(t.Context(), req.TaskID, req, brief, meta)
-		done <- initializationCreateResult{taskDir: directory, err: err}
-	}()
-	var once sync.Once
-	var creationErr error
-	join := func() error {
-		once.Do(func() {
-			gate.releaseOnce.Do(func() { close(gate.release) })
-			created := <-done
-			creationErr = created.err
-			if created.taskDir != nil {
-				if err := created.taskDir.Close(); err != nil {
-					t.Errorf("close inventory fixture task: %v", err)
-				}
-			}
-		})
-		return creationErr
-	}
-	t.Cleanup(func() {
-		if err := join(); err != nil && !errors.Is(err, gate.failure) {
-			t.Errorf("inventory fixture creator: %v", err)
+		if directory == nil {
+			return nil, err
 		}
+		return directory.Close, err
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), taskInitializationTestTimeout)
-	defer cancel()
-	select {
-	case <-gate.entered:
-	case <-ctx.Done():
-		t.Fatal("creator did not reach the inventory fixture boundary:", ctx.Err())
-	}
-	return join
 }
 
 func TestConnectorInventoryRetriesActiveTaskCreation(t *testing.T) {
@@ -120,17 +60,17 @@ func TestConnectorInventoryRetriesActiveTaskCreation(t *testing.T) {
 		beforeTaskRecord bool
 	}{{"before_admission_lock", false}, {"before_task_record", true}} {
 		t.Run(phase.name, func(t *testing.T) {
-			store := testStore(t)
-			root := enableConnectorFixture(t, store)
+			store := storefixture.Open(t, InitStore)
+			root := connectorfixture.Enable(t, store)
 			_, err := store.OriginBarrierContext(t.Context(), "gateway", "recovery", "", "generation", root)
-			must(t, err)
+			testassert.Must(t, err)
 			reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-			must(t, err)
-			t.Cleanup(func() { must(t, reader.Close()) })
-			req, meta, brief := preparedInput(t, store)
-			gate := &connectorInventoryCreationGate{directory: filepath.Join(store.Root, "tasks", req.TaskID), beforeTaskRecord: phase.beforeTaskRecord, entered: make(chan struct{}), release: make(chan struct{})}
+			testassert.Must(t, err)
+			t.Cleanup(func() { testassert.Must(t, reader.Close()) })
+			req, meta, brief := taskfixture.Input(t, store.RootID)
+			gate := creationgate.New(filepath.Join(store.Root, "tasks", req.TaskID), phase.beforeTaskRecord, nil)
 			join := startConnectorInventoryCreation(t, store, req, meta, brief, gate)
-			gate.requireBoundary(t)
+			gate.RequireBoundary(t)
 			requireConnectorOriginBusy(t, store, root)
 			inventory, err := reader.OriginInventoryContext(t.Context(), "gateway", "generation", "", 10, root)
 			if !errors.Is(err, task.ErrLockBusy) {
@@ -139,9 +79,9 @@ func TestConnectorInventoryRetriesActiveTaskCreation(t *testing.T) {
 			if inventory.Complete || inventory.CompletenessReceipt != "" || len(inventory.Entries) != 0 {
 				t.Errorf("active creator yielded inventory completeness: %+v", inventory)
 			}
-			must(t, join())
+			testassert.Must(t, join())
 			inventory, err = reader.OriginInventoryContext(t.Context(), "gateway", "generation", "", 10, root)
-			must(t, err)
+			testassert.Must(t, err)
 			if !inventory.Complete || inventory.CompletenessReceipt == "" || len(inventory.Entries) != 0 {
 				t.Fatalf("completed ordinary creation did not permit inventory: %+v", inventory)
 			}
@@ -150,16 +90,16 @@ func TestConnectorInventoryRetriesActiveTaskCreation(t *testing.T) {
 }
 
 func TestConnectorInventoryRejectsOwnerlessFailedTaskCreation(t *testing.T) {
-	store := testStore(t)
-	root := enableConnectorFixture(t, store)
+	store := storefixture.Open(t, InitStore)
+	root := connectorfixture.Enable(t, store)
 	_, err := store.OriginBarrierContext(t.Context(), "gateway", "recovery", "", "generation", root)
-	must(t, err)
+	testassert.Must(t, err)
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
-	req, meta, brief := preparedInput(t, store)
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
+	req, meta, brief := taskfixture.Input(t, store.RootID)
 	failure := errors.New("fixture task creation interrupted before its immutable request")
-	gate := &connectorInventoryCreationGate{directory: filepath.Join(store.Root, "tasks", req.TaskID), beforeTaskRecord: true, failure: failure, entered: make(chan struct{}), release: make(chan struct{})}
+	gate := creationgate.New(filepath.Join(store.Root, "tasks", req.TaskID), true, failure)
 	join := startConnectorInventoryCreation(t, store, req, meta, brief, gate)
 	if err = join(); !errors.Is(err, failure) {
 		t.Fatalf("creator did not retain the injected interruption: %v", err)
@@ -173,22 +113,35 @@ func TestConnectorInventoryRejectsOwnerlessFailedTaskCreation(t *testing.T) {
 	}
 }
 
-func connectorInventoryAfterCreation(t *testing.T, transition func(*Store, string, context.CancelFunc)) (OriginInventory, error) {
+// existingLockGate holds a reader at its first acquisition of an existing
+// lock: reopening one issues no barrier to wait in.
+type existingLockGate struct{ *initializationLockBarrier }
+
+func (existingLockGate) OnLockFileBarrier(string) error { return nil }
+
+func (g existingLockGate) OnFlock(path string, operation int) error {
+	if operation == unix.LOCK_UN {
+		return nil
+	}
+	return g.initializationLockBarrier.OnLockFileBarrier(path)
+}
+
+func connectorInventoryAfterCreation(t *testing.T, transition func(*Store, string, context.CancelFunc)) (origininventory.Page, error) {
 	t.Helper()
-	store := testStore(t)
-	root := enableConnectorFixture(t, store)
+	store := storefixture.Open(t, InitStore)
+	root := connectorfixture.Enable(t, store)
 	_, err := store.OriginBarrierContext(t.Context(), "gateway", "recovery", "", "generation", root)
-	must(t, err)
+	testassert.Must(t, err)
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
-	req, meta, brief := preparedInput(t, store)
-	creatorGate := &connectorInventoryCreationGate{directory: filepath.Join(store.Root, "tasks", req.TaskID), beforeTaskRecord: true, entered: make(chan struct{}), release: make(chan struct{})}
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
+	req, meta, brief := taskfixture.Input(t, store.RootID)
+	creatorGate := creationgate.New(filepath.Join(store.Root, "tasks", req.TaskID), true, nil)
 	joinCreator := startConnectorInventoryCreation(t, store, req, meta, brief, creatorGate)
-	readerGate := newInitializationLockBarrier(req.TaskID + ".lock")
+	readerGate := existingLockGate{newInitializationLockBarrier(req.TaskID + ".lock")}
 	reader.store.SetFaultInjector(readerGate)
 	type inventoryResult struct {
-		inventory OriginInventory
+		inventory origininventory.Page
 		err       error
 	}
 	done := make(chan inventoryResult, 1)
@@ -209,18 +162,18 @@ func connectorInventoryAfterCreation(t *testing.T, transition func(*Store, strin
 		inventory, inventoryErr := reader.OriginInventoryContext(inventoryContext, "gateway", "generation", "", 10, root)
 		done <- inventoryResult{inventory: inventory, err: inventoryErr}
 	}()
-	ctx, cancel := context.WithTimeout(t.Context(), taskInitializationTestTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), scenario.InitializationTimeout)
 	defer cancel()
 	select {
 	case <-readerGate.entered:
 	case early := <-done:
 		joined = true
-		must(t, joinCreator())
+		testassert.Must(t, joinCreator())
 		t.Fatalf("inventory returned before reconciling the creation owner: %+v %v", early.inventory, early.err)
 	case <-ctx.Done():
 		t.Fatal("inventory did not borrow the existing namespace:", ctx.Err())
 	}
-	must(t, joinCreator())
+	testassert.Must(t, joinCreator())
 	if transition != nil {
 		transition(store, req.TaskID, cancelInventory)
 	}
@@ -232,7 +185,7 @@ func connectorInventoryAfterCreation(t *testing.T, transition func(*Store, strin
 
 func TestConnectorInventoryRereadsTaskAfterCreatorReleasesNamespace(t *testing.T) {
 	inventory, err := connectorInventoryAfterCreation(t, nil)
-	must(t, err)
+	testassert.Must(t, err)
 	if !inventory.Complete || inventory.CompletenessReceipt == "" || len(inventory.Entries) != 0 {
 		t.Fatalf("completed ordinary creator did not permit a fresh inventory: %+v", inventory)
 	}
@@ -241,15 +194,15 @@ func TestConnectorInventoryRereadsTaskAfterCreatorReleasesNamespace(t *testing.T
 func TestConnectorInventoryRereadsRefusalBeforeBorrow(t *testing.T) {
 	inventory, err := connectorInventoryAfterCreation(t, func(store *Store, id string, _ context.CancelFunc) {
 		directory := filepath.Join(store.Root, "tasks", id)
-		must(t, os.Remove(filepath.Join(directory, "task.json")))
-		must(t, os.Remove(filepath.Join(directory, "meta.json")))
+		testassert.Must(t, os.Remove(filepath.Join(directory, "task.json")))
+		testassert.Must(t, os.Remove(filepath.Join(directory, "meta.json")))
 		refused, fenceErr := store.FencePartialTaskContext(t.Context(), id, PartialFenceSelection{OperatorUnattributed: true})
-		must(t, fenceErr)
+		testassert.Must(t, fenceErr)
 		if refused.Resolution != "permanently_refused" {
 			t.Fatalf("fixture failed to publish refusal winner: %+v", refused)
 		}
 	})
-	must(t, err)
+	testassert.Must(t, err)
 	if !inventory.Complete || inventory.CompletenessReceipt == "" || len(inventory.Entries) != 1 || inventory.Entries[0].Resolution != "permanently_refused" || inventory.Entries[0].Receipt != nil {
 		t.Fatalf("refusal winner was lost or self-contended: %+v", inventory)
 	}
@@ -263,23 +216,23 @@ func TestConnectorInventoryCancellationBeforeBorrowHasNoCompleteness(t *testing.
 }
 
 func TestConnectorInventoryAcceptsCompleteLegacyTaskWithoutNamespace(t *testing.T) {
-	store := testStore(t)
-	req, meta, brief := preparedInput(t, store)
+	store := storefixture.Open(t, InitStore)
+	req, meta, brief := taskfixture.Input(t, store.RootID)
 	directory, err := store.CreateTaskContext(t.Context(), req.TaskID, req, brief, meta)
-	must(t, err)
-	must(t, directory.Close())
-	root := enableConnectorFixture(t, store)
+	testassert.Must(t, err)
+	testassert.Must(t, directory.Close())
+	root := connectorfixture.Enable(t, store)
 	_, err = store.OriginBarrierContext(t.Context(), "gateway", "recovery", "", "generation", root)
-	must(t, err)
+	testassert.Must(t, err)
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
 	namespace := filepath.Join(store.Root, "task-namespace", req.TaskID+".lock")
 	if _, err = os.Stat(namespace); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("legacy task unexpectedly has a namespace owner: %v", err)
 	}
 	inventory, err := reader.OriginInventoryContext(t.Context(), "gateway", "generation", "", 10, root)
-	must(t, err)
+	testassert.Must(t, err)
 	if !inventory.Complete || inventory.CompletenessReceipt == "" || len(inventory.Entries) != 0 {
 		t.Fatalf("complete legacy ordinary task blocked inventory: %+v", inventory)
 	}
@@ -289,170 +242,166 @@ func TestConnectorInventoryAcceptsCompleteLegacyTaskWithoutNamespace(t *testing.
 }
 
 func TestConnectorNamespaceRefusalExcludesOrdinaryCreation(t *testing.T) {
-	store := testStore(t)
-	req, meta, brief := preparedInput(t, store)
-	root := enableConnectorFixture(t, store)
+	store := storefixture.Open(t, InitStore)
+	req, meta, brief := taskfixture.Input(t, store.RootID)
+	root := connectorfixture.Enable(t, store)
 	before, err := store.RootTokenContext(t.Context())
-	must(t, err)
+	testassert.Must(t, err)
 	if root != before {
 		t.Fatal("upgrade changed physical root identity")
 	}
 	result, err := store.FenceTaskNamespaceContext(t.Context(), req.TaskID, nil)
-	must(t, err)
+	testassert.Must(t, err)
 	if result.Resolution != "permanently_refused" {
 		t.Fatalf("fence = %+v", result)
 	}
+	// The refusal stops creation only once proven durable.
+	requireUnprovenFenceIsUncertain(t, store, filepath.Join(store.Root, "task-refusals"), ErrNamespaceRefused, req, brief, meta)
 	td, err := store.CreateTaskContext(t.Context(), req.TaskID, req, brief, meta)
 	if td != nil {
-		must(t, td.Close())
+		testassert.Must(t, td.Close())
 	}
 	if !errors.Is(err, ErrNamespaceRefused) {
 		t.Fatalf("ordinary producer bypassed refusal: %v", err)
 	}
 	exists, err := store.TaskEntryExists(req.TaskID)
-	must(t, err)
+	testassert.Must(t, err)
 	if exists {
 		t.Fatal("refused creation wrote task fragments")
 	}
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
 	refusal, err := reader.ReadNamespaceRefusalContext(t.Context(), req.TaskID)
-	must(t, err)
+	testassert.Must(t, err)
 	if refusal == nil {
 		t.Fatal("passive reader lost permanent refusal")
 	}
 }
 
 func TestConnectorOriginBarrierRejectsPreparedOldGenerationBeforeMkdir(t *testing.T) {
-	store := testStore(t)
-	root := enableConnectorFixture(t, store)
+	store := storefixture.Open(t, InitStore)
+	root := connectorfixture.Enable(t, store)
 	first, err := store.OriginBarrierContext(t.Context(), "gateway", "restore-1", "", "generation-1", root)
-	must(t, err)
+	testassert.Must(t, err)
 	if first.AdmissionOpen {
 		t.Fatal("barrier opened admissions")
 	}
 	inventory, err := store.OriginInventoryContext(t.Context(), "gateway", "generation-1", "", 10, root)
-	must(t, err)
+	testassert.Must(t, err)
 	if !inventory.Complete || len(inventory.Entries) != 0 || inventory.CompletenessReceipt == "" {
 		t.Fatalf("empty inventory = %+v", inventory)
 	}
 	_, err = store.OriginReopenContext(t.Context(), "gateway", "restore-1", "generation-1", inventory.CompletenessReceipt, root)
-	must(t, err)
-	req, meta, brief := preparedInput(t, store)
-	project, err := ObserveProjectContext(t.Context(), req.CanonicalCwd)
-	must(t, err)
-	req.ConnectorContext = &task.ConnectorContext{RootToken: root, Project: project}
-	req.Origin = &task.GatewayOrigin{GatewayID: "gateway", AdmissionGeneration: "generation-1", OperationID: "operation", PrincipalRef: "principal", GatewayRequestSHA256: strings.Repeat("a", 64)}
+	testassert.Must(t, err)
+	req, meta, brief := taskfixture.Input(t, store.RootID)
+	project, err := projectdir.Observe(t.Context(), req.CanonicalCwd)
+	testassert.Must(t, err)
+	req.ConnectorContext = &taskconnector.ConnectorContext{RootToken: root, Project: project}
+	req.Origin = &taskorigin.GatewayOrigin{GatewayID: "gateway", AdmissionGeneration: "generation-1", OperationID: "operation", PrincipalRef: "principal", GatewayRequestSHA256: strings.Repeat("a", 64)}
 	_, err = store.OriginBarrierContext(t.Context(), "gateway", "restore-2", "generation-1", "generation-2", root)
-	must(t, err)
+	testassert.Must(t, err)
+	// The closed state stops creation only once proven durable.
+	requireUnprovenFenceIsUncertain(t, store, store.originDirectory("gateway"), ErrOriginClosed, req, brief, meta)
 	td, err := store.CreateTaskContext(t.Context(), req.TaskID, req, brief, meta)
 	if td != nil {
-		must(t, td.Close())
+		testassert.Must(t, td.Close())
 	}
 	if !errors.Is(err, ErrOriginClosed) {
 		t.Fatalf("late preparation bypassed barrier: %v", err)
 	}
 	exists, err := store.TaskEntryExists(req.TaskID)
-	must(t, err)
+	testassert.Must(t, err)
 	if exists {
 		t.Fatal("stale generation created ordinary fragments")
 	}
 }
 
-func TestConnectorReopenRejectsStaleMembership(t *testing.T) {
-	store := testStore(t)
-	root := enableConnectorFixture(t, store)
-	_, err := store.OriginBarrierContext(t.Context(), "gateway", "recovery", "", "generation", root)
-	must(t, err)
-	inventory, err := store.OriginInventoryContext(t.Context(), "gateway", "generation", "", 10, root)
-	must(t, err)
-	origin := &task.GatewayOrigin{GatewayID: "gateway", AdmissionGeneration: "generation", OperationID: "operation", PrincipalRef: "principal", GatewayRequestSHA256: strings.Repeat("b", 64)}
-	_, err = store.FenceTaskNamespaceContext(t.Context(), strings.Repeat("e", 32), origin)
-	must(t, err)
-	_, err = store.OriginReopenContext(t.Context(), "gateway", "recovery", "generation", inventory.CompletenessReceipt, root)
-	if !errors.Is(err, task.ErrRequestConflict) {
-		t.Fatalf("stale inventory reopened admission: %v", err)
+// Admission rests on the visible open state, whose writer may have stopped
+// before its barrier: creation proves that record first, creates nothing on a
+// failed proof, and a retry repeats the proof. A task without a gateway origin
+// reads no origin state and pays no origin barrier.
+func TestConnectorOriginAdmissionProvesTheOpenState(t *testing.T) {
+	store := storefixture.Open(t, InitStore)
+	root := connectorfixture.Enable(t, store)
+	_, err := store.OriginBarrierContext(t.Context(), "gateway", "restore-1", "", "generation-1", root)
+	testassert.Must(t, err)
+	inventory, err := store.OriginInventoryContext(t.Context(), "gateway", "generation-1", "", 10, root)
+	testassert.Must(t, err)
+	_, err = store.OriginReopenContext(t.Context(), "gateway", "restore-1", "generation-1", inventory.CompletenessReceipt, root)
+	testassert.Must(t, err)
+	req, meta, brief := taskfixture.Input(t, store.RootID)
+	project, err := projectdir.Observe(t.Context(), req.CanonicalCwd)
+	testassert.Must(t, err)
+	req.ConnectorContext = &taskconnector.ConnectorContext{RootToken: root, Project: project}
+	req.Origin = &taskorigin.GatewayOrigin{GatewayID: "gateway", AdmissionGeneration: "generation-1", OperationID: "operation", PrincipalRef: "principal", GatewayRequestSHA256: strings.Repeat("a", 64)}
+
+	requireUnprovenFenceIsUncertain(t, store, store.originDirectory("gateway"), ErrOriginClosed, req, brief, meta)
+	proofs := &originProofCount{directory: store.originDirectory("gateway")}
+	store.SetFaultInjector(proofs)
+	t.Cleanup(func() { store.SetFaultInjector(nil) })
+	td, err := store.CreateTaskContext(t.Context(), req.TaskID, req, brief, meta)
+	testassert.Must(t, err)
+	testassert.Must(t, td.Close())
+	if proofs.count != 1 {
+		t.Fatalf("gateway creation proved the origin state %d times, want once", proofs.count)
 	}
-	refreshed, err := store.OriginInventoryContext(t.Context(), "gateway", "generation", "", 10, root)
-	must(t, err)
-	if len(refreshed.Entries) != 1 || refreshed.Entries[0].Resolution != "permanently_refused" || refreshed.Entries[0].Receipt != nil {
-		t.Fatalf("refusal absent from canonical inventory: %+v", refreshed)
+
+	plain, plainMeta, plainBrief := taskfixture.Input(t, store.RootID)
+	proofs.count = 0
+	td, err = store.CreateTaskContext(t.Context(), plain.TaskID, plain, plainBrief, plainMeta)
+	testassert.Must(t, err)
+	testassert.Must(t, td.Close())
+	if proofs.count != 0 {
+		t.Fatalf("creation without a gateway origin proved the origin state %d times, want none", proofs.count)
 	}
-	_, err = store.OriginReopenContext(t.Context(), "gateway", "recovery", "generation", refreshed.CompletenessReceipt, root)
-	must(t, err)
+}
+
+// originProofCount counts the proof barriers of one origin directory.
+type originProofCount struct {
+	faultfixture.BaseFaultInjector
+	directory string
+	count     int
+}
+
+func (c *originProofCount) OnDirBarrier(directory string) error {
+	if directory == c.directory {
+		c.count++
+	}
+	return nil
 }
 
 func TestConnectorUnattributedPartialRequiresExplicitProofAndRetainsEvidence(t *testing.T) {
-	store := testStore(t)
-	enableConnectorFixture(t, store)
-	req, meta, brief := preparedInput(t, store)
+	store := storefixture.Open(t, InitStore)
+	connectorfixture.Enable(t, store)
+	req, meta, brief := taskfixture.Input(t, store.RootID)
 	directory := filepath.Join(store.Root, "tasks", req.TaskID)
-	must(t, store.mkdirTaskDirectoryContext(t.Context(), directory, nil))
-	must(t, os.WriteFile(filepath.Join(directory, "brief.md"), brief, 0o600))
+	testassert.Must(t, store.mkdirTaskDirectoryContext(t.Context(), directory, nil))
+	testassert.Must(t, os.WriteFile(filepath.Join(directory, "brief.md"), brief, 0o600))
 	if _, err := store.FencePartialTaskContext(t.Context(), req.TaskID, PartialFenceSelection{}); err == nil {
 		t.Fatal("automatic unattributed fence accepted")
 	}
 	result, err := store.FencePartialTaskContext(t.Context(), req.TaskID, PartialFenceSelection{OperatorUnattributed: true})
-	must(t, err)
+	testassert.Must(t, err)
 	if result.Resolution != "permanently_refused" || !result.Refusal.Unattributed {
 		t.Fatalf("partial fence = %+v", result)
 	}
 	kept, err := os.ReadFile(filepath.Join(directory, "brief.md"))
-	must(t, err)
+	testassert.Must(t, err)
 	if string(kept) != string(brief) {
 		t.Fatal("proof deleted or changed preparation fragment")
 	}
 	td, err := store.CreateTaskContext(t.Context(), req.TaskID, req, brief, meta)
 	if td != nil {
-		must(t, td.Close())
+		testassert.Must(t, td.Close())
 	}
 	if !errors.Is(err, ErrNamespaceRefused) {
 		t.Fatalf("partial refusal allowed late creator: %v", err)
 	}
 }
 
-func TestConnectorPartialFenceRechecksCompletedPreparation(t *testing.T) {
-	store := testStore(t)
-	enableConnectorFixture(t, store)
-	req, meta, brief := preparedInput(t, store)
-	directory := filepath.Join(store.Root, "tasks", req.TaskID)
-	initial, err := store.CreateTaskContext(t.Context(), req.TaskID, req, brief, meta)
-	must(t, err)
-	must(t, initial.Close())
-	must(t, os.Remove(filepath.Join(directory, "meta.json")))
-	// The caller's selection predates completion. The owner must not treat that
-	// earlier partial observation as permission to refuse a now-complete task.
-	frozen, err := store.RecordedTaskIdentityContext(t.Context(), req.TaskID)
-	must(t, err)
-	if _, err = os.Stat(filepath.Join(directory, "meta.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("fixture was not partial: %v", err)
-	}
-	created, err := store.CreateTaskContext(t.Context(), req.TaskID, req, brief, meta)
-	must(t, err)
-	t.Cleanup(func() { must(t, created.Close()) })
-	for _, selection := range []struct {
-		name     string
-		request  *RecordedTaskIdentity
-		operator bool
-	}{{"frozen", frozen, false}, {"operator", nil, true}} {
-		t.Run(selection.name, func(t *testing.T) {
-			result, fenceErr := store.FencePartialTaskContext(t.Context(), req.TaskID, PartialFenceSelection{Frozen: selection.request, OperatorUnattributed: selection.operator})
-			must(t, fenceErr)
-			if result.Resolution != "existing" {
-				t.Fatalf("complete preparation was refused: %+v", result)
-			}
-			refusal, readErr := store.ReadNamespaceRefusalContext(t.Context(), req.TaskID)
-			must(t, readErr)
-			if refusal != nil {
-				t.Fatalf("complete preparation acquired refusal: %+v", refusal)
-			}
-		})
-	}
-}
-
 type connectorCreationLinkGate struct {
-	BaseFaultInjector
+	faultfixture.BaseFaultInjector
 	taskID  string
 	started chan struct{}
 	release <-chan struct{}
@@ -468,9 +417,9 @@ func (g *connectorCreationLinkGate) OnLink(_, destination string) error {
 }
 
 func TestConnectorCreationCommitExcludesNamespaceMutations(t *testing.T) {
-	store := testStore(t)
-	root := enableConnectorFixture(t, store)
-	req, meta, brief := preparedInput(t, store)
+	store := storefixture.Open(t, InitStore)
+	root := connectorfixture.Enable(t, store)
+	req, meta, brief := taskfixture.Input(t, store.RootID)
 	release := make(chan struct{})
 	gate := &connectorCreationLinkGate{taskID: req.TaskID, started: make(chan struct{}), release: release}
 	store.SetFaultInjector(gate)
@@ -490,7 +439,7 @@ func TestConnectorCreationCommitExcludesNamespaceMutations(t *testing.T) {
 		if !joined {
 			created := <-done
 			if created.directory != nil {
-				must(t, created.directory.Close())
+				testassert.Must(t, created.directory.Close())
 			}
 		}
 	}()
@@ -499,7 +448,7 @@ func TestConnectorCreationCommitExcludesNamespaceMutations(t *testing.T) {
 	case created := <-done:
 		joined = true
 		if created.directory != nil {
-			must(t, created.directory.Close())
+			testassert.Must(t, created.directory.Close())
 		}
 		t.Fatalf("creation ended before the commit gate: %v", created.err)
 	}
@@ -522,39 +471,59 @@ func TestConnectorCreationCommitExcludesNamespaceMutations(t *testing.T) {
 	created := <-done
 	joined = true
 	if created.directory != nil {
-		t.Cleanup(func() { must(t, created.directory.Close()) })
+		t.Cleanup(func() { testassert.Must(t, created.directory.Close()) })
 	}
-	must(t, created.err)
+	testassert.Must(t, created.err)
 	if created.directory == nil {
 		t.Fatal("successful creation returned no task owner")
 	}
 	_, _, err = created.directory.PreparedRecords()
-	must(t, err)
+	testassert.Must(t, err)
 	refusal, err := store.ReadNamespaceRefusalContext(t.Context(), req.TaskID)
-	must(t, err)
+	testassert.Must(t, err)
 	if refusal != nil {
 		t.Fatal("creation and namespace refusal both committed")
 	}
 }
 
-func TestConnectorCancelledFenceCreatesNothing(t *testing.T) {
-	store := testStore(t)
-	enableConnectorFixture(t, store)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err := store.FenceTaskNamespaceContext(ctx, strings.Repeat("f", 32), nil)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled fence = %v", err)
+// fenceProofFailure fails the proof barrier of one directory.
+type fenceProofFailure struct {
+	faultfixture.BaseFaultInjector
+	directory string
+	failure   error
+}
+
+func (f *fenceProofFailure) OnDirBarrier(directory string) error {
+	if directory == f.directory {
+		return f.failure
 	}
-	refusal, err := store.ReadNamespaceRefusalContext(t.Context(), strings.Repeat("f", 32))
-	must(t, err)
-	if refusal != nil {
-		t.Fatal("cancelled control committed refusal")
+	return nil
+}
+
+// requireUnprovenFenceIsUncertain creates over a visible fence whose proof
+// barrier fails: the result is uncertain durability rather than the refusal,
+// and no task entry appears.
+func requireUnprovenFenceIsUncertain(t *testing.T, store *Store, directory string, refusal error, req *taskspec.TaskRecord, brief []byte, meta *taskmeta.MetaRecord) {
+	t.Helper()
+	failure := errors.New("fixture fence proof failure")
+	store.SetFaultInjector(&fenceProofFailure{directory: directory, failure: failure})
+	td, err := store.CreateTaskContext(t.Context(), req.TaskID, req, brief, meta)
+	store.SetFaultInjector(nil)
+	if td != nil {
+		testassert.Must(t, td.Close())
+	}
+	if td != nil || errors.Is(err, refusal) || !errors.Is(err, prooferr.ErrUncertainDurability) || !errors.Is(err, failure) {
+		t.Fatalf("creation over an unproven fence = %v, %v; want uncertain durability without the refusal", td, err)
+	}
+	exists, err := store.TaskEntryExists(req.TaskID)
+	testassert.Must(t, err)
+	if exists {
+		t.Fatal("creation over an unproven fence wrote task fragments")
 	}
 }
 
 type connectorVerificationFailure struct {
-	BaseFaultInjector
+	faultfixture.BaseFaultInjector
 	failure error
 	path    string
 }
@@ -567,201 +536,190 @@ func (f *connectorVerificationFailure) OnConnectorVerificationBarrier(path strin
 }
 
 func TestConnectorPassiveRefusalRequiresPersistenceVerification(t *testing.T) {
-	store := testStore(t)
-	enableConnectorFixture(t, store)
+	store := storefixture.Open(t, InitStore)
+	connectorfixture.Enable(t, store)
 	id := strings.Repeat("a", 32)
 	_, err := store.FenceTaskNamespaceContext(t.Context(), id, nil)
-	must(t, err)
+	testassert.Must(t, err)
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
-	before := snapshotTree(t, store.Root)
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
+	before := testfiles.Snapshot(t, store.Root)
 	failure := errors.New("fixture existing-evidence barrier failure")
 	reader.store.SetFaultInjector(&connectorVerificationFailure{failure: failure})
 	refusal, err := reader.ReadDurableNamespaceRefusalContext(t.Context(), id)
-	if refusal != nil || !errors.Is(err, failure) {
-		t.Fatalf("unverified refusal escaped: %+v %v", refusal, err)
+	if refusal != nil || !errors.Is(err, failure) || !errors.Is(err, prooferr.ErrUncertainDurability) {
+		t.Fatalf("unverified refusal escaped or lost its uncertainty class: %+v %v", refusal, err)
+	}
+	// Each directory that names the refusal is a barrier of its own.
+	for _, directory := range []string{filepath.Join(store.Root, "task-refusals"), filepath.Join(store.Root, "task-namespace"), store.Root} {
+		reader.store.SetFaultInjector(&connectorVerificationFailure{failure: failure, path: directory})
+		refusal, err = reader.ReadDurableNamespaceRefusalContext(t.Context(), id)
+		if refusal != nil || !errors.Is(err, failure) || !errors.Is(err, prooferr.ErrUncertainDurability) {
+			t.Fatalf("refusal with a failed barrier of %s = %+v %v; want uncertain durability", directory, refusal, err)
+		}
 	}
 	reader.store.SetFaultInjector(nil)
 	refusal, err = reader.ReadDurableNamespaceRefusalContext(t.Context(), id)
-	must(t, err)
+	testassert.Must(t, err)
 	if refusal == nil || refusal.TaskID != id {
 		t.Fatalf("verified refusal missing: %+v", refusal)
 	}
-	after := snapshotTree(t, store.Root)
+	after := testfiles.Snapshot(t, store.Root)
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("passive verification changed logical state or created files")
 	}
 }
 
 func TestConnectorBusyNamespaceCannotPublishDurableRefusal(t *testing.T) {
-	store := testStore(t)
-	enableConnectorFixture(t, store)
+	store := storefixture.Open(t, InitStore)
+	connectorfixture.Enable(t, store)
 	id := strings.Repeat("b", 32)
 	_, err := store.FenceTaskNamespaceContext(t.Context(), id, nil)
-	must(t, err)
-	held, err := store.openExistingLock(filepath.Join(store.Root, "task-namespace", id+".lock"), LockLevelNone)
-	must(t, err)
-	t.Cleanup(func() { must(t, held.Close()) })
-	must(t, held.LockEXNonblocking())
+	testassert.Must(t, err)
+	held, err := store.openExistingLock(filepath.Join(store.Root, "task-namespace", id+".lock"), filelease.LockLevelNone)
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, held.Close()) })
+	testassert.Must(t, held.LockEXNonblocking())
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
 	refusal, err := reader.ReadDurableNamespaceRefusalContext(t.Context(), id)
 	if refusal != nil || !errors.Is(err, task.ErrLockBusy) {
 		t.Fatalf("busy namespace published refusal: %+v %v", refusal, err)
 	}
-	must(t, held.Unlock())
+	testassert.Must(t, held.Unlock())
 	refusal, err = reader.ReadDurableNamespaceRefusalContext(t.Context(), id)
-	must(t, err)
+	testassert.Must(t, err)
 	if refusal == nil {
 		t.Fatal("released namespace did not permit verification")
 	}
 }
 
-type connectorAbsentWriteFailure struct {
-	BaseFaultInjector
-	target string
-	links  int
-}
-
-func (f *connectorAbsentWriteFailure) OnLink(_, destination string) error {
-	if destination != f.target {
-		return nil
-	}
-	f.links++
-	if f.links == 1 {
-		return errors.New("fixture first publication absent")
-	}
-	return nil
-}
-
-func TestConnectorAbsentRefusalWriteReplaysExactCandidate(t *testing.T) {
-	store := testStore(t)
-	enableConnectorFixture(t, store)
-	id := strings.Repeat("c", 32)
-	injector := &connectorAbsentWriteFailure{target: filepath.Join(store.Root, "task-refusals", id+".json")}
-	store.SetFaultInjector(injector)
-	result, err := store.FenceTaskNamespaceContext(t.Context(), id, nil)
-	store.SetFaultInjector(nil)
-	must(t, err)
-	if result.Resolution != "permanently_refused" || result.Refusal.TaskID != id || injector.links != 2 {
-		t.Fatalf("absent replay=%+v links=%d", result, injector.links)
-	}
-	exists, err := store.TaskEntryExists(id)
-	must(t, err)
-	if exists {
-		t.Fatal("refusal recovery fabricated ordinary task records")
-	}
-}
-
 func TestConnectorExecutionClosureNeedsCompleteIdleLifetimeEvidence(t *testing.T) {
-	store := testStore(t)
-	td := preparedTask(t, store)
+	store := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
-	before := snapshotTree(t, store.Root)
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
+	before := testfiles.Snapshot(t, store.Root)
 	proof, err := reader.ReadConnectorExecutionClosureContext(t.Context(), td.TaskID)
-	must(t, err)
+	testassert.Must(t, err)
 	if proof.Proof != nil {
 		t.Fatal("prepared task without permanent stop claimed closure")
 	}
-	if !reflect.DeepEqual(before, snapshotTree(t, store.Root)) {
+	if !reflect.DeepEqual(before, testfiles.Snapshot(t, store.Root)) {
 		t.Fatal("closure observation created missing lifetime authority")
 	}
-	recordHandoffLifetime(t, td, task.LifetimeClosureRegisteredNative)
-	owner, err := td.AcquireLifetimeOwner(t.Context())
-	must(t, err)
-	t.Cleanup(func() { must(t, owner.Release()) })
+	recordHandoffLifetime(t, td, lifetimeclosure.LifetimeClosureRegisteredNative)
+	owner, err := ownerlease.Acquire(t.Context(), t, td.AcquireLifetimeOwner)
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, owner.Release()) })
 	proof, err = reader.ReadConnectorExecutionClosureContext(t.Context(), td.TaskID)
-	must(t, err)
-	if proof.Proof != nil || proof.PendingReason != ConnectorClosureOwnerBusy {
+	testassert.Must(t, err)
+	if proof.Proof != nil || proof.PendingReason != executionclosure.ConnectorClosureOwnerBusy {
 		t.Fatal("busy lifetime owner yielded complete closure or lost its pending reason")
 	}
-	must(t, owner.Release())
+	testassert.Must(t, owner.Release())
 	proof, err = reader.ReadConnectorExecutionClosureContext(t.Context(), td.TaskID)
-	must(t, err)
+	testassert.Must(t, err)
 	wait, err := td.ReadLifetimeWorkerWaitContext(t.Context())
-	must(t, err)
-	data, err := task.MarshalCanonical(wait)
-	must(t, err)
-	if proof.Proof == nil || proof.Proof.Kind != ConnectorClosureRegisteredNative || proof.Proof.ReferenceSHA256 != task.ComputeSHA256(data) {
+	testassert.Must(t, err)
+	data, err := controlrecord.MarshalCanonical(wait)
+	testassert.Must(t, err)
+	if proof.Proof == nil || proof.Proof.Kind != executionclosure.ConnectorClosureRegisteredNative || proof.Proof.ReferenceSHA256 != taskdigest.ComputeSHA256(data) {
 		t.Fatalf("closure did not reference canonical worker Wait: %+v", proof)
 	}
+	// The observation syncs nothing, so a failing barrier cannot reach it;
+	// the proving entry is the one that refuses an unproven closure.
 	failure := errors.New("fixture closure fsync failure")
 	reader.store.SetFaultInjector(&connectorVerificationFailure{failure: failure})
-	proof, err = reader.ReadConnectorExecutionClosureContext(t.Context(), td.TaskID)
-	if proof.Proof != nil || !errors.Is(err, failure) {
-		t.Fatalf("failed closure barrier yielded proof: %+v %v", proof, err)
+	observed, err := reader.ReadConnectorExecutionClosureContext(t.Context(), td.TaskID)
+	if err != nil || !reflect.DeepEqual(observed.Proof, proof.Proof) {
+		t.Fatalf("closure observation with a failing barrier = %+v, %v; want %+v", observed, err, proof)
+	}
+	store.SetFaultInjector(&connectorVerificationFailure{failure: failure})
+	t.Cleanup(func() { store.SetFaultInjector(nil) })
+	proven, err := store.ProveTaskExecutionClosureContext(t.Context(), td.TaskID)
+	if proven.Proof != nil || !errors.Is(err, failure) {
+		t.Fatalf("failed closure barrier yielded proof: %+v %v", proven, err)
 	}
 }
 
 func TestConnectorOpenLifetimeDoesNotProveClosure(t *testing.T) {
-	store := testStore(t)
-	td := preparedTask(t, store)
-	recordHandoffLifetime(t, td, task.LifetimeClosureOpen)
+	store := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+	recordHandoffLifetime(t, td, lifetimeclosure.LifetimeClosureOpen)
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
 	proof, err := reader.ReadConnectorExecutionClosureContext(t.Context(), td.TaskID)
-	must(t, err)
+	testassert.Must(t, err)
 	if proof.Proof != nil {
 		t.Fatalf("registration/worker without canonical completion yielded closure: %+v", proof)
 	}
 }
 
 func TestConnectorClosureReferencesActualOwnerBytes(t *testing.T) {
-	store := testStore(t)
-	td := preparedTask(t, store)
-	recordHandoffLifetime(t, td, task.LifetimeClosureRegisteredNative)
-	path := filepath.Join(td.Dir, lifetimeDirectory, lifetimeWorkerWaitName)
+	store := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+	recordHandoffLifetime(t, td, lifetimeclosure.LifetimeClosureRegisteredNative)
+	path := filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.WorkerWaitName)
 	original, err := os.ReadFile(path)
-	must(t, err)
+	testassert.Must(t, err)
 	var formatted bytes.Buffer
-	must(t, json.Indent(&formatted, original, " ", "  "))
+	testassert.Must(t, json.Indent(&formatted, original, " ", "  "))
 	raw := append(formatted.Bytes(), '\n')
-	must(t, os.WriteFile(path, raw, 0o600))
+	testassert.Must(t, os.WriteFile(path, raw, 0o600))
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
 	observed, err := reader.ReadConnectorExecutionClosureContext(t.Context(), td.TaskID)
-	must(t, err)
-	if observed.Proof == nil || observed.Proof.ReferenceSHA256 != task.ComputeSHA256(raw) || observed.Proof.ReferenceSHA256 == task.ComputeSHA256(original) {
+	testassert.Must(t, err)
+	if observed.Proof == nil || observed.Proof.ReferenceSHA256 != taskdigest.ComputeSHA256(raw) || observed.Proof.ReferenceSHA256 == taskdigest.ComputeSHA256(original) {
 		t.Fatalf("reference is not actual owner bytes: %+v", observed)
 	}
 }
 
+// The proving entry makes the closure durable before it returns one: a failed
+// barrier of any closure file or directory is uncertain durability, no memo
+// follows, and a retry proves.
 func TestConnectorClosureRejectsEveryVerificationBarrierFailure(t *testing.T) {
-	store := testStore(t)
-	td := preparedTask(t, store)
-	recordHandoffLifetime(t, td, task.LifetimeClosureRegisteredNative)
-	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
-	targets := []string{filepath.Join(td.Dir, lifetimeDirectory, lifetimeIntentName), filepath.Join(td.Dir, lifetimeDirectory, lifetimeRegistrationName), filepath.Join(td.Dir, lifetimeDirectory, lifetimeWorkerName), filepath.Join(td.Dir, lifetimeDirectory, lifetimeWorkerWaitName), filepath.Join(td.Dir, lifetimeDirectory, lifetimeTerminationName), filepath.Join(td.Dir, lifetimeDirectory), td.Dir, filepath.Dir(td.Dir), store.Root}
+	store := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+	recordHandoffLifetime(t, td, lifetimeclosure.LifetimeClosureRegisteredNative)
+	targets := []string{filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.IntentName), filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.RegistrationName), filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.WorkerName), filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.WorkerWaitName), filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.TerminationName), filepath.Join(td.Dir, lifetimepath.Directory), td.Dir, filepath.Dir(td.Dir), store.Root}
 	failure := errors.New("fixture verification barrier failure")
 	for _, target := range targets {
-		reader.store.SetFaultInjector(&connectorVerificationFailure{failure: failure, path: target})
-		observed, readErr := reader.ReadConnectorExecutionClosureContext(t.Context(), td.TaskID)
-		if observed.Proof != nil || !errors.Is(readErr, failure) {
-			t.Fatalf("barrier %s produced proof: %+v %v", target, observed, readErr)
+		store.SetFaultInjector(&connectorVerificationFailure{failure: failure, path: target})
+		observed, proveErr := store.ProveTaskExecutionClosureContext(t.Context(), td.TaskID)
+		store.SetFaultInjector(nil)
+		if observed.Proof != nil || !errors.Is(proveErr, failure) || !errors.Is(proveErr, prooferr.ErrUncertainDurability) {
+			t.Fatalf("barrier %s produced proof: %+v %v", target, observed, proveErr)
 		}
+		requireMemoAbsent(t, td)
 	}
-	reader.store.SetFaultInjector(nil)
+	proven, err := store.ProveTaskExecutionClosureContext(t.Context(), td.TaskID)
+	testassert.Must(t, err)
+	if proven.Proof == nil || proven.Proof.Kind != executionclosure.ConnectorClosureRegisteredNative {
+		t.Fatalf("retry after the barriers recovered = %+v; want the closure", proven)
+	}
+	if _, err = os.Lstat(memoPath(td)); err != nil {
+		t.Fatalf("a proven closure recorded no memo: %v", err)
+	}
 }
 
 func TestConnectorMissingNamespaceLockNeverRepairsOrProvesRefusal(t *testing.T) {
-	store := testStore(t)
-	enableConnectorFixture(t, store)
+	store := storefixture.Open(t, InitStore)
+	connectorfixture.Enable(t, store)
 	id := strings.Repeat("d", 32)
 	_, err := store.FenceTaskNamespaceContext(t.Context(), id, nil)
-	must(t, err)
+	testassert.Must(t, err)
 	path := filepath.Join(store.Root, "task-namespace", id+".lock")
-	must(t, os.Remove(path))
+	testassert.Must(t, os.Remove(path))
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
 	refusal, err := reader.ReadDurableNamespaceRefusalContext(t.Context(), id)
 	if refusal != nil || err == nil {
 		t.Fatalf("missing namespace owner produced proof: %+v %v", refusal, err)
@@ -771,80 +729,26 @@ func TestConnectorMissingNamespaceLockNeverRepairsOrProvesRefusal(t *testing.T) 
 	}
 }
 
-func TestConnectorExecutionOptionsProjectOnlyCanonicalRequestedValues(t *testing.T) {
-	request := task.TaskRecord{Provider: "codex:exec", Mode: "workspace-write", BudgetNanos: 1500000001, CanonicalCwd: "/private/canary-project", RequestedConfig: task.TaskConfig{Model: "chosen-model", Effort: "high", NativeTimeout: "private-canary-timeout"}}
-	projected := connectorExecutionOptions(request)
-	if projected.Provider != request.Provider || projected.Permission != request.Mode || projected.BudgetNanoseconds != 1500000001 {
-		t.Fatalf("execution values changed: %+v", projected)
-	}
-	if projected.Model.Kind != ConnectorSelectionExplicit || projected.Model.Value != "chosen-model" || projected.Effort.Value != "high" {
-		t.Fatalf("requested selections changed: %+v", projected)
-	}
-	data, err := json.Marshal(projected)
-	must(t, err)
-	if bytes.Contains(data, []byte("canary")) {
-		t.Fatalf("private request fields leaked: %s", data)
-	}
-	var fields map[string]json.RawMessage
-	must(t, json.Unmarshal(data, &fields))
-	legacy := `{"provider":"codex:exec","permission":"workspace-write","budget_nanoseconds":1500000001,"model":{"kind":"explicit","value":"chosen-model"},"effort":{"kind":"explicit","value":"high"}}`
-	if string(data) != legacy {
-		t.Fatalf("legacy false execution JSON changed: %s", data)
-	}
-	if len(fields) != 5 {
-		t.Fatalf("unexpected execution metadata fields: %s", data)
-	}
-	request.RequestedConfig.Model, request.RequestedConfig.Effort = "", ""
-	projected = connectorExecutionOptions(request)
-	if projected.Model.Kind != ConnectorSelectionNativeDefault || projected.Model.Value != "" || projected.Effort.Kind != ConnectorSelectionNativeDefault {
-		t.Fatalf("omitted request claimed a resolved default: %+v", projected)
-	}
-	request.RequestedConfig.Interactive = true
-	data, err = json.Marshal(connectorExecutionOptions(request))
-	must(t, err)
-	if !bytes.Contains(data, []byte(`"interactive":true`)) {
-		t.Fatalf("canonical interactive request was omitted: %s", data)
-	}
-}
-
-type connectorUnlockFailure struct {
-	BaseFaultInjector
-	name    string
-	failure error
-}
-
-var _ LockFaultInjector = (*connectorUnlockFailure)(nil)
-
-func (*connectorUnlockFailure) OnLockFileBarrier(string) error      { return nil }
-func (*connectorUnlockFailure) OnLockParentDirBarrier(string) error { return nil }
-
-func (f *connectorUnlockFailure) OnFlock(path string, operation int) error {
-	if operation == unix.LOCK_UN && filepath.Base(path) == f.name {
-		return f.failure
-	}
-	return nil
-}
-
 func TestConnectorClosureCleanupRetainsExactTaskExclusions(t *testing.T) {
-	for _, name := range []string{".run.lock", ".admission.lock", lifetimeOwnerLockName} {
+	for _, name := range []string{".run.lock", ".admission.lock", lifetimepath.OwnerLockName} {
 		t.Run(name, func(t *testing.T) {
-			store := testStore(t)
-			td := preparedTask(t, store)
-			recordHandoffLifetime(t, td, task.LifetimeClosureRegisteredNative)
+			store := storefixture.Open(t, InitStore)
+			td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+			recordHandoffLifetime(t, td, lifetimeclosure.LifetimeClosureRegisteredNative)
 			reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-			must(t, err)
-			fault := &connectorUnlockFailure{name: name, failure: errors.New("fixture task exclusion unlock failure")}
+			testassert.Must(t, err)
+			fault := &leasefixture.Unlock{Name: name, Failure: errors.New("fixture task exclusion unlock failure")}
 			reader.store.SetFaultInjector(fault)
 			var cleanup *ConnectorTaskCleanupError
 			t.Cleanup(func() {
-				fault.failure = nil
+				fault.Failure = nil
 				if cleanup != nil {
-					must(t, cleanup.Release())
+					testassert.Must(t, cleanup.Release())
 				}
-				must(t, reader.Close())
+				testassert.Must(t, reader.Close())
 			})
 			observed, err := reader.ReadConnectorExecutionClosureContext(t.Context(), td.TaskID)
-			if observed.Proof != nil || !errors.Is(err, fault.failure) || !errors.As(err, &cleanup) || !CleanupHasRetainedStore(err) {
+			if observed.Proof != nil || !errors.Is(err, fault.Failure) || !errors.As(err, &cleanup) || !CleanupHasRetainedStore(err) {
 				t.Fatalf("cleanup lost exact owner or yielded proof: %+v %v", observed, err)
 			}
 			if cleanup.RetainedStore() == reader.store || cleanup.RetainedStore() == store {
@@ -853,63 +757,63 @@ func TestConnectorClosureCleanupRetainsExactTaskExclusions(t *testing.T) {
 			if closeErr := reader.Close(); closeErr == nil {
 				t.Fatal("reader closed an ancestor behind pending task cleanup")
 			}
-			fault.failure = nil
-			must(t, cleanup.Release())
+			fault.Failure = nil
+			testassert.Must(t, cleanup.Release())
 			if CleanupHasRetainedStore(err) {
 				t.Fatal("settled cleanup retained historical authority")
 			}
-			must(t, reader.Close())
+			testassert.Must(t, reader.Close())
 			_, err = store.PinRootContext(t.Context())
-			must(t, err)
+			testassert.Must(t, err)
 		})
 	}
 }
 
 func TestConnectorPartialFenceCleanupRetainsTaskUntilNamespaceSettles(t *testing.T) {
-	store := testStore(t)
-	enableConnectorFixture(t, store)
-	req, _, brief := preparedInput(t, store)
+	store := storefixture.Open(t, InitStore)
+	connectorfixture.Enable(t, store)
+	req, _, brief := taskfixture.Input(t, store.RootID)
 	directory := filepath.Join(store.Root, "tasks", req.TaskID)
-	must(t, store.mkdirTaskDirectoryContext(t.Context(), directory, nil))
-	must(t, os.WriteFile(filepath.Join(directory, "brief.md"), brief, 0o600))
-	fault := &connectorUnlockFailure{name: req.TaskID + ".lock", failure: errors.New("fixture nested namespace unlock failure")}
+	testassert.Must(t, store.mkdirTaskDirectoryContext(t.Context(), directory, nil))
+	testassert.Must(t, os.WriteFile(filepath.Join(directory, "brief.md"), brief, 0o600))
+	fault := &leasefixture.Unlock{Name: req.TaskID + ".lock", Failure: errors.New("fixture nested namespace unlock failure")}
 	store.SetFaultInjector(fault)
 	var namespace *NamespaceCleanupError
 	var cleanup *ConnectorTaskCleanupError
 	t.Cleanup(func() {
-		fault.failure = nil
+		fault.Failure = nil
 		if namespace != nil {
-			must(t, namespace.Release())
+			testassert.Must(t, namespace.Release())
 		}
 		if cleanup != nil {
-			must(t, cleanup.Release())
+			testassert.Must(t, cleanup.Release())
 		}
 	})
 	resolution, err := store.FencePartialTaskContext(t.Context(), req.TaskID, PartialFenceSelection{OperatorUnattributed: true})
 	if resolution.Resolution == "permanently_refused" || !errors.As(err, &namespace) || !errors.As(err, &cleanup) {
 		t.Fatalf("nested cleanup owners lost: %+v %v", resolution, err)
 	}
-	fault.failure = nil
-	must(t, namespace.Release())
+	fault.Failure = nil
+	testassert.Must(t, namespace.Release())
 	if !CleanupRetainsStore(err, store) {
 		t.Fatal("namespace settlement dropped task's ancestor lease")
 	}
 	other, openErr := OpenStore(store.Root)
-	must(t, openErr)
-	t.Cleanup(func() { must(t, other.Close()) })
+	testassert.Must(t, openErr)
+	t.Cleanup(func() { testassert.Must(t, other.Close()) })
 	if lockErr := other.maintLock.LockEXNonblocking(); !errors.Is(lockErr, task.ErrLockBusy) {
 		t.Fatalf("maintenance released before task cleanup: %v", lockErr)
 	}
-	must(t, cleanup.Release())
+	testassert.Must(t, cleanup.Release())
 	if CleanupRetainsStore(err, store) {
 		t.Fatal("settled task cleanup retained ancestor")
 	}
-	must(t, other.maintLock.LockEXNonblocking())
-	must(t, other.maintLock.Unlock())
+	testassert.Must(t, other.maintLock.LockEXNonblocking())
+	testassert.Must(t, other.maintLock.Unlock())
 }
 
 type connectorOwnerBytesChange struct {
-	BaseFaultInjector
+	faultfixture.BaseFaultInjector
 	path    string
 	changed bool
 }
@@ -927,24 +831,24 @@ func (f *connectorOwnerBytesChange) OnConnectorVerificationBarrier(path string) 
 }
 
 func TestConnectorChangedOwnerBytesDuringVerificationNeverProvesClosure(t *testing.T) {
-	store := testStore(t)
-	td := preparedTask(t, store)
-	recordHandoffLifetime(t, td, task.LifetimeClosureRegisteredNative)
-	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
-	fault := &connectorOwnerBytesChange{path: filepath.Join(td.Dir, lifetimeDirectory, lifetimeWorkerWaitName)}
-	reader.store.SetFaultInjector(fault)
-	observed, err := reader.ReadConnectorExecutionClosureContext(t.Context(), td.TaskID)
+	store := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+	recordHandoffLifetime(t, td, lifetimeclosure.LifetimeClosureRegisteredNative)
+	// The verification barrier is the only point between the two reads a
+	// fixture can reach, and only the proving entry issues it.
+	fault := &connectorOwnerBytesChange{path: filepath.Join(td.Dir, lifetimepath.Directory, lifetimepath.WorkerWaitName)}
+	store.SetFaultInjector(fault)
+	t.Cleanup(func() { store.SetFaultInjector(nil) })
+	observed, err := store.ProveTaskExecutionClosureContext(t.Context(), td.TaskID)
 	if !fault.changed || observed.Proof != nil || !errors.Is(err, task.ErrEvidenceFault) {
 		t.Fatalf("changed owner bytes yielded closure: %+v %v", observed, err)
 	}
 }
 
 func TestConnectorCanonicalDigestCancelsDuringStreaming(t *testing.T) {
-	store := testStore(t)
+	store := storefixture.Open(t, InitStore)
 	path := filepath.Join(store.Root, "large-read-fixture")
-	must(t, os.WriteFile(path, bytes.Repeat([]byte("x"), 1<<20), 0o600))
+	testassert.Must(t, os.WriteFile(path, bytes.Repeat([]byte("x"), 1<<20), 0o600))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	reachedRead := false
@@ -961,17 +865,17 @@ func TestConnectorCanonicalDigestCancelsDuringStreaming(t *testing.T) {
 }
 
 func TestConnectorMissingTaskOwnerStaysPendingWithoutRepair(t *testing.T) {
-	store := testStore(t)
-	td := preparedTask(t, store)
-	recordHandoffLifetime(t, td, task.LifetimeClosureRegisteredNative)
+	store := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+	recordHandoffLifetime(t, td, lifetimeclosure.LifetimeClosureRegisteredNative)
 	path := filepath.Join(td.Dir, ".run.lock")
-	must(t, os.Remove(path))
+	testassert.Must(t, os.Remove(path))
 	reader, err := OpenReadOnlyStoreContext(t.Context(), store.Root, store.predicates)
-	must(t, err)
-	t.Cleanup(func() { must(t, reader.Close()) })
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, reader.Close()) })
 	observed, err := reader.ReadConnectorExecutionClosureContext(t.Context(), td.TaskID)
-	must(t, err)
-	if observed.Proof != nil || observed.PendingReason != ConnectorClosureMissingOwner {
+	testassert.Must(t, err)
+	if observed.Proof != nil || observed.PendingReason != executionclosure.ConnectorClosureMissingOwner {
 		t.Fatalf("missing task owner yielded closure: %+v", observed)
 	}
 	if _, err = os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
@@ -979,186 +883,145 @@ func TestConnectorMissingTaskOwnerStaysPendingWithoutRepair(t *testing.T) {
 	}
 }
 
-func TestConnectorInventoryReceiptsPreserveFrozenProjectIdentity(t *testing.T) {
-	store := testStore(t)
-	root := enableConnectorFixture(t, store)
-	_, err := store.OriginBarrierContext(t.Context(), "gateway", "recovery", "", "generation", root)
-	must(t, err)
-	inventory, err := store.OriginInventoryContext(t.Context(), "gateway", "generation", "", 10, root)
-	must(t, err)
-	_, err = store.OriginReopenContext(t.Context(), "gateway", "recovery", "generation", inventory.CompletenessReceipt, root)
-	must(t, err)
-	want := make(map[string]ConnectorReceipt)
-	for _, budget := range []string{"1m", "unlimited"} {
-		request, meta, brief := preparedInput(t, store)
-		request.RequestedConfig.Budget, request.BudgetNanos = budget, 0
-		must(t, task.NormalizeRequestedConfig(request))
-		meta.RequestedConfig = request.RequestedConfig
-		project, observeErr := ObserveProjectContext(t.Context(), request.CanonicalCwd)
-		must(t, observeErr)
-		request.Origin = &task.GatewayOrigin{GatewayID: "gateway", AdmissionGeneration: "generation", OperationID: request.TaskID, PrincipalRef: "principal", GatewayRequestSHA256: strings.Repeat("a", 64)}
-		request.ConnectorContext = &task.ConnectorContext{RootToken: root, Project: project}
-		if budget == "unlimited" {
-			rejected, createErr := store.CreateTaskContext(t.Context(), request.TaskID, request, brief, meta)
-			if rejected != nil || !errors.Is(createErr, policy.ErrInvalidBudget) {
-				t.Fatalf("legacy unlimited task was not rejected: %v", createErr)
+// Ignore setup barriers before the task exclusions. Only a barrier after
+// the fenced read proves the identity used to refuse or commit.
+type fencedTaskProofFault struct {
+	faultfixture.BaseFaultInjector
+	directory string
+	proofDir  string
+	proofs    int
+	pass      bool
+	armed     bool
+}
+
+func (*fencedTaskProofFault) OnLockFileBarrier(string) error      { return nil }
+func (*fencedTaskProofFault) OnLockParentDirBarrier(string) error { return nil }
+func (f *fencedTaskProofFault) OnFlock(path string, op int) error {
+	if path == filepath.Join(f.directory, ".run.lock") && op&unix.LOCK_EX != 0 {
+		f.armed = true
+	}
+	return nil
+}
+
+func (f *fencedTaskProofFault) OnDirBarrier(path string) error {
+	if !f.armed || path != f.proofDir {
+		return nil
+	}
+	f.proofs++
+	if f.pass {
+		return nil
+	}
+	return unix.EIO
+}
+
+func TestConnectorPartialFenceProvesFrozenRequest(t *testing.T) {
+	for _, state := range []string{"matching", "conflicting"} {
+		t.Run(state, func(t *testing.T) {
+			store, td, _, _ := workspacePreparedTask(t)
+			testassert.Must(t, os.Remove(filepath.Join(td.Dir, "meta.json")))
+			frozen, err := store.RecordedTaskIdentityContext(t.Context(), td.TaskID)
+			testassert.Must(t, err)
+			selection := PartialFenceSelection{Frozen: frozen, ExpectedSpecSHA256: taskdigest.ComputeSHA256(frozen.data)}
+			if state == "conflicting" {
+				selection.ExpectedSpecSHA256 = strings.Repeat("f", 64)
 			}
-			if _, statErr := os.Stat(filepath.Join(store.Root, "tasks", request.TaskID)); !errors.Is(statErr, os.ErrNotExist) {
-				t.Fatalf("legacy unlimited request created task authority: %v", statErr)
+			fault := &fencedTaskProofFault{directory: td.Dir, proofDir: td.Dir}
+			store.SetFaultInjector(fault)
+			t.Cleanup(func() { store.SetFaultInjector(nil) })
+			result, err := store.FencePartialTaskContext(t.Context(), td.TaskID, selection)
+			store.SetFaultInjector(nil)
+			if !fault.armed {
+				t.Fatalf("fence did not reach task exclusions: %v", err)
 			}
-			// Native carries the compact commitment opaquely; Gateway owns its format.
-			request.Origin.Binding = "opaque-compact-unlimited-fixture"
-		}
-		td, createErr := store.CreateTaskContext(t.Context(), request.TaskID, request, brief, meta)
-		must(t, createErr)
-		must(t, td.Close())
-		data, readErr := os.ReadFile(filepath.Join(store.Root, "tasks", request.TaskID, "task.json"))
-		must(t, readErr)
-		projectToken, tokenErr := ProjectToken(project)
-		must(t, tokenErr)
-		want[request.TaskID] = ConnectorReceipt{RootToken: root, ProjectToken: projectToken, TaskID: request.TaskID, Origin: *request.Origin, SpecSHA256: task.ComputeSHA256(data), BriefSHA256: task.ComputeSHA256(brief), ExecutionOptions: ConnectorExecutionOptions{Provider: "fixture:test", Permission: "read-only", BudgetNanoseconds: request.BudgetNanos, BudgetUnlimited: budget == "unlimited", Model: ConnectorRequestedSelection{Kind: ConnectorSelectionNativeDefault}, Effort: ConnectorRequestedSelection{Kind: ConnectorSelectionNativeDefault}}}
-		// Neither absent nor replaced paths may change recorded attribution.
-		must(t, os.Remove(request.CanonicalCwd))
-		if len(want) == 2 {
-			must(t, os.Mkdir(request.CanonicalCwd, 0o700))
-		}
-	}
-	_, err = store.OriginBarrierContext(t.Context(), "gateway", "recovery-2", "generation", "generation-2", root)
-	must(t, err)
-	inventory, err = store.OriginInventoryContext(t.Context(), "gateway", "generation-2", "", 10, root)
-	must(t, err)
-	if len(inventory.Entries) != len(want) {
-		t.Fatalf("inventory has %d entries, want %d", len(inventory.Entries), len(want))
-	}
-	for _, entry := range inventory.Entries {
-		expected, ok := want[entry.TaskID]
-		if !ok || entry.Receipt == nil || !reflect.DeepEqual(*entry.Receipt, expected) {
-			t.Fatalf("inventory lost immutable receipt for %s: %+v", entry.TaskID, entry.Receipt)
-		}
-		if entry.SpecSHA256 != expected.SpecSHA256 || entry.BriefSHA256 != expected.BriefSHA256 || !reflect.DeepEqual(*entry.Origin, expected.Origin) {
-			t.Fatal("inventory correlation differs from receipt")
-		}
-	}
-}
-
-func TestConnectorOriginBarrierAllowsUnrelatedLifetimeOwner(t *testing.T) {
-	store := testStore(t)
-	root := enableConnectorFixture(t, store)
-	td := preparedTask(t, store)
-	control, err := OpenStore(store.Root)
-	must(t, err)
-	t.Cleanup(func() { must(t, control.Close()) })
-	owner, err := td.AcquireLifetimeOwner(t.Context())
-	must(t, err)
-	t.Cleanup(func() { must(t, owner.Release()) })
-	state, err := control.OriginBarrierContext(t.Context(), "gateway", "recovery", "", "generation", root)
-	must(t, err)
-	if state == nil || state.AdmissionOpen || state.Generation != "generation" {
-		t.Fatalf("unrelated lifetime owner blocked barrier: %+v", state)
-	}
-}
-
-func TestConnectorOriginReopenAllowsUnrelatedLifetimeOwner(t *testing.T) {
-	store := testStore(t)
-	root := enableConnectorFixture(t, store)
-	td := preparedTask(t, store)
-	control, err := OpenStore(store.Root)
-	must(t, err)
-	t.Cleanup(func() { must(t, control.Close()) })
-	_, err = control.OriginBarrierContext(t.Context(), "gateway", "recovery", "", "generation", root)
-	must(t, err)
-	inventory, err := control.OriginInventoryContext(t.Context(), "gateway", "generation", "", 10, root)
-	must(t, err)
-	owner, err := td.AcquireLifetimeOwner(t.Context())
-	must(t, err)
-	t.Cleanup(func() { must(t, owner.Release()) })
-	state, err := control.OriginReopenContext(t.Context(), "gateway", "recovery", "generation", inventory.CompletenessReceipt, root)
-	must(t, err)
-	if state == nil || !state.AdmissionOpen || state.Generation != "generation" {
-		t.Fatalf("unrelated lifetime owner blocked reopen: %+v", state)
-	}
-}
-
-func TestConnectorPartialFenceAppliesSpecToFrozenSelection(t *testing.T) {
-	store := testStore(t)
-	enableConnectorFixture(t, store)
-	td := preparedTask(t, store)
-	must(t, os.Remove(filepath.Join(td.Dir, "meta.json")))
-	frozen, err := store.RecordedTaskIdentityContext(t.Context(), td.TaskID)
-	must(t, err)
-	result, err := store.FencePartialTaskContext(t.Context(), td.TaskID, PartialFenceSelection{Frozen: frozen, ExpectedSpecSHA256: strings.Repeat("f", 64)})
-	if !errors.Is(err, task.ErrRequestConflict) || result.Resolution != "unresolved" {
-		t.Fatalf("frozen selection ignored supplied spec: %+v %v", result, err)
-	}
-	refusal, err := store.ReadNamespaceRefusalContext(t.Context(), td.TaskID)
-	must(t, err)
-	if refusal != nil {
-		t.Fatal("mismatching frozen selection committed refusal")
-	}
-}
-
-func TestConnectorPartialFenceRequiresAbsentEntrySpecEvidence(t *testing.T) {
-	store := testStore(t)
-	enableConnectorFixture(t, store)
-	before := snapshotTree(t, store.Root)
-	result, err := store.FencePartialTaskContext(t.Context(), strings.Repeat("a", 32), PartialFenceSelection{OperatorUnattributed: true, ExpectedSpecSHA256: strings.Repeat("f", 64)})
-	if !errors.Is(err, task.ErrEvidenceFault) || result.Resolution != "unresolved" {
-		t.Fatalf("absent task entry yielded spec proof: %+v %v", result, err)
-	}
-	if !reflect.DeepEqual(before, snapshotTree(t, store.Root)) {
-		t.Fatal("absent guarded entry caused filesystem mutation")
-	}
-}
-
-func TestConnectorPartialFenceHashesActualRequestBytes(t *testing.T) {
-	store := testStore(t)
-	enableConnectorFixture(t, store)
-	td := preparedTask(t, store)
-	must(t, os.Remove(filepath.Join(td.Dir, "meta.json")))
-	path := filepath.Join(td.Dir, "task.json")
-	original, err := os.ReadFile(path)
-	must(t, err)
-	var formatted bytes.Buffer
-	must(t, json.Indent(&formatted, original, "", "  "))
-	actual := append(formatted.Bytes(), '\n')
-	if bytes.Equal(original, actual) {
-		t.Fatal("fixture did not change request representation")
-	}
-	must(t, os.WriteFile(path, actual, 0o600))
-	result, err := store.FencePartialTaskContext(t.Context(), td.TaskID, PartialFenceSelection{OperatorUnattributed: true, ExpectedSpecSHA256: task.ComputeSHA256(actual)})
-	must(t, err)
-	if result.Resolution != "permanently_refused" || result.Refusal == nil || !result.Refusal.Unattributed {
-		t.Fatalf("exact request bytes failed operator spec proof: %+v", result)
-	}
-}
-
-func TestConnectorInventoryDoesNotRepairMissingOrUnsafeNamespace(t *testing.T) {
-	for _, unsafe := range []bool{false, true} {
-		name := "missing"
-		if unsafe {
-			name = "symlink"
-		}
-		t.Run(name, func(t *testing.T) {
-			store := testStore(t)
-			root := enableConnectorFixture(t, store)
-			_, err := store.OriginBarrierContext(t.Context(), "gateway", "recovery", "", "generation", root)
-			must(t, err)
-			td := preparedTask(t, store)
-			must(t, td.Close())
-			must(t, os.Remove(filepath.Join(td.Dir, "task.json")))
-			namespace := filepath.Join(store.Root, "task-namespace", td.TaskID+".lock")
-			must(t, os.Remove(namespace))
-			if unsafe {
-				must(t, os.Symlink(filepath.Join(td.Dir, "brief.md"), namespace))
+			if !errors.Is(err, prooferr.ErrUncertainDurability) || !errors.Is(err, unix.EIO) || errors.Is(err, task.ErrRequestConflict) || result.Resolution != "unresolved" {
+				t.Errorf("unproven fence: %+v, %v", result, err)
 			}
-			before := snapshotTree(t, store.Root)
-			inventory, err := store.OriginInventoryContext(t.Context(), "gateway", "generation", "", 10, root)
-			if !errors.Is(err, task.ErrEvidenceFault) || inventory.Complete || inventory.CompletenessReceipt != "" || len(inventory.Entries) != 0 {
-				t.Fatalf("unsafe owner yielded completeness: %+v %v", inventory, err)
+			refusal, readErr := store.ReadNamespaceRefusalContext(t.Context(), td.TaskID)
+			testassert.Must(t, readErr)
+			if refusal != nil {
+				t.Fatal("unproven request authorized a namespace refusal")
 			}
-			if !reflect.DeepEqual(before, snapshotTree(t, store.Root)) {
-				t.Fatal("inventory repaired or changed unsafe namespace")
+			requireFrozenFenceRetry(t, store, selection, state == "conflicting")
+		})
+	}
+}
+
+func TestConnectorPartialFenceProvesExistingSelection(t *testing.T) {
+	for _, state := range []string{"complete", "attributed-partial"} {
+		t.Run(state, func(t *testing.T) {
+			store, td, _, _ := workspacePreparedTask(t)
+			if state == "attributed-partial" {
+				testassert.Must(t, os.Remove(filepath.Join(td.Dir, "meta.json")))
+			}
+			frozen, err := store.RecordedTaskIdentityContext(t.Context(), td.TaskID)
+			testassert.Must(t, err)
+			selection := PartialFenceSelection{OperatorUnattributed: true, ExpectedSpecSHA256: taskdigest.ComputeSHA256(frozen.data)}
+			result, err := retryPartialFenceAfterFailedProof(t, td, selection, td.Dir)
+			if err != nil || result.Resolution != "existing" || result.Refusal != nil {
+				t.Errorf("proven selection = %+v, %v", result, err)
 			}
 		})
+	}
+}
+
+func TestConnectorPartialFenceProvesUnexpectedLifetimeEntry(t *testing.T) {
+	store, td, _, _ := workspacePreparedTask(t)
+	testassert.Must(t, os.Remove(filepath.Join(td.Dir, "meta.json")))
+	frozen, err := store.RecordedTaskIdentityContext(t.Context(), td.TaskID)
+	testassert.Must(t, err)
+	owner, err := ownerlease.Acquire(t.Context(), t, td.AcquireLifetimeOwner)
+	testassert.Must(t, err)
+	testassert.Must(t, owner.Release())
+	dir := filepath.Join(td.Dir, lifetimepath.Directory)
+	testassert.Must(t, os.WriteFile(filepath.Join(dir, "unexpected.json"), []byte("{}"), 0o600))
+
+	probe := &prooffixture.DirectoryTrace{Fail: unix.EIO}
+	store.SetFaultInjector(probe)
+	only, err := store.ReadTaskPreparationOnlyContext(t.Context(), td.TaskID)
+	store.SetFaultInjector(nil)
+	if only || !errors.Is(err, task.ErrEvidenceFault) || len(probe.Dirs) != 0 {
+		t.Errorf("preparation observation = %v, %v with proofs %v", only, err, probe.Dirs)
+	}
+	result, err := retryPartialFenceAfterFailedProof(t, td, PartialFenceSelection{Frozen: frozen}, dir)
+	if result.Resolution != "unresolved" || result.Refusal != nil || !errors.Is(err, task.ErrEvidenceFault) || errors.Is(err, prooferr.ErrUncertainDurability) {
+		t.Errorf("proven unexpected entry = %+v, %v", result, err)
+	}
+}
+
+func retryPartialFenceAfterFailedProof(t *testing.T, td *TaskDir, selection PartialFenceSelection, dir string) (namespacerefusal.NamespaceResolution, error) {
+	t.Helper()
+	fault := &fencedTaskProofFault{directory: td.Dir, proofDir: dir}
+	td.store.SetFaultInjector(fault)
+	defer td.store.SetFaultInjector(nil)
+	result, err := td.store.FencePartialTaskContext(t.Context(), td.TaskID, selection)
+	if fault.proofs != 1 || !errors.Is(err, prooferr.ErrUncertainDurability) || !errors.Is(err, unix.EIO) ||
+		errors.Is(err, task.ErrEvidenceFault) || result.Resolution != "unresolved" || result.Refusal != nil {
+		t.Errorf("failed proof of %s = %+v, %v, proofs %d", dir, result, err, fault.proofs)
+	}
+	fault.pass, fault.armed, fault.proofs = true, false, 0
+	result, err = td.store.FencePartialTaskContext(t.Context(), td.TaskID, selection)
+	if fault.proofs != 1 {
+		t.Errorf("retry proved %s %d times", dir, fault.proofs)
+	}
+	refusal, readErr := td.store.ReadNamespaceRefusalContext(t.Context(), td.TaskID)
+	testassert.Must(t, readErr)
+	if refusal != nil {
+		t.Fatal("fence published a namespace refusal")
+	}
+	return result, err
+}
+
+func requireFrozenFenceRetry(t *testing.T, store *Store, selection PartialFenceSelection, conflict bool) {
+	t.Helper()
+	request := selection.Frozen.request
+	result, err := store.FencePartialTaskContext(t.Context(), request.TaskID, selection)
+	if conflict {
+		if !errors.Is(err, task.ErrRequestConflict) || result.Resolution != "unresolved" {
+			t.Fatalf("proven conflict: %+v, %v", result, err)
+		}
+		return
+	}
+	if err != nil || result.Resolution != "permanently_refused" || result.Refusal == nil || !reflect.DeepEqual(result.Refusal.Origin, request.Origin) {
+		t.Fatalf("proven request: %+v, %v", result, err)
 	}
 }
