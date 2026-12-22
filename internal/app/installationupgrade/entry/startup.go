@@ -10,6 +10,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/notification/probe"
 	"github.com/hishamkaram/delegation-layer/internal/installation/selector"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
@@ -42,17 +43,17 @@ func (s Selection) Startup(ctx context.Context, state activation.State, root str
 	}
 	c := state.ForRoot(root)
 	if c.Paused() {
-		return "", activation.ErrConflict
+		return "", diagnostic.Pending.Wrap(activation.ErrConflict)
 	}
 	exe := filepath.Join(i.Bin, "delegate")
 	_, err := os.Lstat(exe)
 	fresh := s.Formula && errors.Is(err, os.ErrNotExist)
 	if !fresh {
 		if err != nil {
-			return "", err
+			return "", diagnostic.Launch.Wrap(err)
 		}
 		if err = s.Register(ctx, state, root); err != nil {
-			return "", err
+			return "", diagnostic.Register.Wrap(err)
 		}
 	}
 	if state.Change == nil {
@@ -62,7 +63,7 @@ func (s Selection) Startup(ctx context.Context, state activation.State, root str
 	}
 	actual, err := verifiedexec.LocatePath(exe)
 	if err != nil || actual == s.Self {
-		return "", err
+		return "", diagnostic.Launch.Wrap(err)
 	}
 	return actual, nil
 }
@@ -72,7 +73,7 @@ func (s Selection) tryUpdate(ctx context.Context, root string, fresh bool) error
 	if err == nil || fresh || !s.canContinue(root) {
 		return err
 	}
-	if _, writeErr := fmt.Fprintln(os.Stderr, "Delegate could not apply the package update. Continuing with the selected release. Run delegate upgrade --status to inspect it."); writeErr != nil {
+	if _, writeErr := fmt.Fprintln(os.Stderr, diagnostic.Summary(err, diagnostic.PackageExit), "Continuing with the selected release. Run delegate upgrade --status to inspect it."); writeErr != nil {
 		return errors.Join(err, writeErr)
 	}
 	return nil
@@ -115,5 +116,9 @@ func (s Selection) apply(ctx context.Context, root string, fresh bool) error {
 	cmd.Dir = "/"
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	err := cmd.Run()
+	if exit, exited := errors.AsType[*exec.ExitError](err); exited && exit != nil {
+		return diagnostic.PackageExit.Wrap(err)
+	}
+	return diagnostic.PackageLaunch.Wrap(err)
 }

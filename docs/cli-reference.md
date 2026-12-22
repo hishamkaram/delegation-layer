@@ -548,6 +548,14 @@ the stored default. Saving a default does not start an update. Use
 change. Use the original package manager to fetch a newer global npm package
 or Homebrew formula.
 
+Keep the first failure report. `reason_code` identifies the failure and
+optional `detail_code` narrows a broader reason. For example, an archive
+with the wrong digest can return `release_verification_failed` with
+`release_archive_checksum_mismatch`. Human output labels these fields
+`Reason` and `Detail`. Additional failures can appear in the message.
+A diagnostic does not authorize a retry. Follow `next_action` and the
+[recovery guidance](troubleshooting.md#interrupted-installation-update).
+
 | Task policy | Effect on an actual replacement |
 | --- | --- |
 | `cancel` (default) | Request cancellation of running and queued tasks after fencing new work. Require closure before activation. |
@@ -682,8 +690,12 @@ and any validated upgrade report alongside the redacted client error.
 The failed command still reports `stop_and_report`; retained progress does not
 authorize another mutation or prove current readiness.
 
-Local upgrade failures can also include
-`supervisor_control.client_failures`. Each entry records the local `phase`
+Local supervisor upgrade failures can also include
+`supervisor_control.client_failures`. The installation upgrade command
+reports the same local observations under `supervisor_client_failures`.
+Human output labels each observation `supervisor client`, inline for an
+installation update and on separate lines for supervisor commands.
+Each entry records the local `phase`
 (`prepare`, `handshake` or `mutation`), the executed `step`, a bounded `cause`
 and `outcome_unknown`. Steps identify preparation, routing validation,
 installation selection, launch-context capture/staging, records, local client

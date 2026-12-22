@@ -82,8 +82,8 @@ func serve(ctx context.Context, config Config, clock clockwork.Clock, stat func(
 	s.installation = hostprobe.New(config.Executable, config.RunnerExecutable, stat)
 	s.installation.Start()
 	if s.config.Upgrade != nil {
-		if pending, checkErr := s.config.Upgrade.Pending(s.config.Store.Root); checkErr != nil || pending {
-			return errors.Join(protocol.ErrPending, checkErr)
+		if err := installationStatus(s.config.Upgrade.Pending(s.config.Store.Root)); err != nil {
+			return err
 		}
 	}
 	return s.run(ctx)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/notification/probe"
 	"github.com/hishamkaram/delegation-layer/internal/installation/sessionjob"
 )
@@ -28,17 +29,21 @@ func watch(ctx context.Context, root string) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	w := watcher{root: root, start: sessionjob.Start}
-	var reported bool
+	var reported string
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			err := w.inspect(ctx)
-			if err != nil && !reported && ctx.Err() == nil {
-				log.Print("Delegate package check unavailable. Inspect delegate upgrade --status.")
+			message := ""
+			if err != nil {
+				message = diagnostic.Summary(err, diagnostic.Selection)
 			}
-			reported = err != nil
+			if message != "" && message != reported && ctx.Err() == nil {
+				log.Print(message)
+			}
+			reported = message
 		}
 	}
 }
@@ -78,5 +83,5 @@ func (w *watcher) inspect(ctx context.Context) error {
 	}
 	w.submitted[key] = true
 	runner := filepath.Join(i.Bin, "delegate-run")
-	return w.start(ctx, runner, append(update.Args, "--root", w.root))
+	return diagnostic.Submission.Wrap(w.start(ctx, runner, append(update.Args, "--root", w.root)))
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/installationupgrade/services"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/integrations"
 	"github.com/hishamkaram/delegation-layer/internal/installation/selector"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
@@ -29,7 +30,7 @@ func (r Runtime) Run(ctx context.Context, q Request) (Report, error) {
 			}
 			items, refreshErr := integrations.RefreshSelected(ctx, path, o.report.Active)
 			if refreshErr != nil {
-				items = append(items, integrations.Result{Item: "Delegate skills", Status: "pending", Action: "Inspect the original integration installer."})
+				items = append(items, integrations.Result{Item: "Delegate skills", Status: "pending", Action: diagnostic.Summary(refreshErr, diagnostic.SkillBundle)})
 			}
 			o.report.Integrations = items
 		}
@@ -44,8 +45,11 @@ func (o *operation) loadOrPrepare(ctx context.Context) error {
 	state := o.lease.Snapshot()
 	c := state.Change
 	if c == nil {
-		if o.request.Login != "" || o.request.Continue {
-			return activation.ErrConflict
+		if o.request.Continue {
+			return diagnostic.Continue.Wrap(activation.ErrConflict)
+		}
+		if o.request.Login != "" {
+			return diagnostic.LoginTarget.Wrap(activation.ErrConflict)
 		}
 		return o.prepare(ctx)
 	}
@@ -56,7 +60,7 @@ func (o *operation) loadOrPrepare(ctx context.Context) error {
 		return o.reopenOffer(ctx)
 	}
 	if o.request.Once != "" && o.plan.Policy != o.request.Once {
-		return activation.ErrConflict
+		return diagnostic.Policy.Wrap(activation.ErrConflict)
 	}
 	return o.checkParticipants(ctx, state)
 }
@@ -72,7 +76,7 @@ func (o *operation) run(ctx context.Context) error {
 			return o.runtime.Login.Disarm(ctx, q.Login, q.LoginTarget)
 		}
 		if c.Target != q.LoginTarget {
-			return activation.ErrConflict
+			return diagnostic.LoginTarget.Wrap(activation.ErrConflict)
 		}
 	}
 
@@ -111,7 +115,7 @@ func (o *operation) start(ctx context.Context) error {
 	}
 	if err := o.preserveOrigins(ctx); err != nil {
 		o.report.Reason = "root_preflight_failed"
-		return err
+		return diagnostic.Origin.Wrap(err)
 	}
 	if err := o.arm(ctx); err != nil {
 		o.report.Reason = "login_recovery_unavailable"
@@ -206,7 +210,7 @@ func (o *operation) release(ctx context.Context) error {
 	var result error
 	for _, p := range o.plan.Participants {
 		_, abandonErr := o.owner(ctx, p, infraupgrade.UpgradeAbandon)
-		result = errors.Join(result, abandonErr)
+		result = errors.Join(result, diagnostic.Abandon.Wrap(abandonErr))
 	}
 	if result != nil {
 		return result
@@ -221,7 +225,7 @@ func (o *operation) activate(ctx context.Context) error {
 		return err
 	}
 	if err := selector.Switch(o.lease, o.plan.Before); err != nil {
-		return err
+		return diagnostic.Switch.Wrap(err)
 	}
 	o.report.Active = o.plan.Version
 	for n := range o.plan.Participants {

@@ -15,6 +15,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/iotest"
+
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 )
 
 type testTransport func(*http.Request) (*http.Response, error)
@@ -158,6 +161,10 @@ func TestLatestRefusesUnverifiedAssetsWithoutLeavingFiles(t *testing.T) {
 			if err == nil || got.Path != "" || cleanup() != nil || strings.Contains(err.Error(), "signature=") {
 				t.Fatalf("expected a redacted download failure, got %+v %v", got, err)
 			}
+			want := map[string]string{"duplicate": "release_manifest_invalid", "oversize-manifest": "release_manifest_invalid", "wrong-digest": "release_archive_checksum_mismatch", "oversize-archive": "release_archive_too_large", "foreign-redirect": "release_redirect_rejected", "unavailable": "release_request_failed"}
+			if codes := diagnostic.Codes(err); len(codes) != 1 || string(codes[0]) != want[scenario] {
+				t.Errorf("wrong download diagnosis %v", codes)
+			}
 			checkEmpty(t, temp)
 		})
 	}
@@ -298,5 +305,46 @@ func replaceDownload(t *testing.T, path, item string) {
 	}
 	if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTransportErrorsKeepTheirCauseBeforeArchiveInspection(t *testing.T) {
+	name, data := archiveFixture(t)
+	line := fmt.Sprintf("%x  %s\n", sha256.Sum256(data), name)
+	for _, tc := range []struct {
+		reason diagnostic.Code
+		fault  error
+	}{
+		{"release_http_error", nil},
+		{"upgrade_deadline_exceeded", context.DeadlineExceeded},
+		{"release_transfer_incomplete", io.ErrUnexpectedEOF},
+	} {
+		t.Run(string(tc.reason), func(t *testing.T) {
+			transport := testTransport(func(req *http.Request) (*http.Response, error) {
+				switch req.URL.String() {
+				case root + "latest":
+					if tc.fault == nil {
+						return response(403, "", nil), nil
+					}
+					return response(302, root+"tag/v0.14.10", nil), nil
+				case baseURL + "checksums.txt":
+					return response(200, "", []byte(line)), nil
+				case baseURL + name:
+					asset := response(200, "", data)
+					asset.Body = io.NopCloser(iotest.ErrReader(tc.fault))
+					return asset, nil
+				default:
+					return nil, os.ErrInvalid
+				}
+			})
+			got, cleanup, err := latest(t.Context(), "0.14.9", transport)
+			if cleanupErr := cleanup(); got.Path != "" || cleanupErr != nil {
+				t.Fatalf("unexpected archive or cleanup failure %v %v", got, cleanupErr)
+			}
+			codes := diagnostic.Codes(err)
+			if len(codes) != 1 || codes[0] != tc.reason || (tc.fault != nil && !errors.Is(err, tc.fault)) {
+				t.Fatalf("wanted %s with %v, got %v %v", tc.reason, tc.fault, codes, err)
+			}
+		})
 	}
 }

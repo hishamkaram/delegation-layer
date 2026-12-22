@@ -8,6 +8,7 @@ import (
 	gatewayreply "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/reply"
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/selectedprofile"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 
 	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
@@ -16,6 +17,11 @@ import (
 )
 
 func PublicError(err error) (failure, next string, exitCode int, matched bool) {
+	for _, code := range diagnostic.Codes(err) {
+		if code.IsStateFailure() {
+			return string(code), "stop_and_report", 1, true
+		}
+	}
 	switch {
 	case prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, activation.ErrConflict) }):
 		return "installation_upgrade_pending", "inspect_upgrade_status", 3, true

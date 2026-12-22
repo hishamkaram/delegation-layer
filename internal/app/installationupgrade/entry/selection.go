@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/notification/probe"
 	"github.com/hishamkaram/delegation-layer/internal/installation/release"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
@@ -40,11 +41,11 @@ func Current(state activation.State) (Selection, error) {
 	}
 	source, err := probe.HomebrewSource(libexec)
 	if err != nil {
-		return Selection{}, err
+		return Selection{}, diagnostic.Formula.Wrap(err)
 	}
 	installed, err := verifiedexec.LocatePath(source)
 	if err != nil || installed != self {
-		return Selection{}, errors.Join(activation.ErrConflict, err)
+		return Selection{}, diagnostic.Formula.Wrap(errors.Join(activation.ErrConflict, err))
 	}
 	base, err := activation.Directory()
 	if err != nil {
@@ -73,18 +74,18 @@ func (s Selection) Register(ctx context.Context, state activation.State, root st
 	}
 	if b, ok := state.Binding(root); ok {
 		if b != s.Installation {
-			return activation.ErrConflict
+			return diagnostic.Binding.Wrap(activation.ErrConflict)
 		}
 		return nil
 	}
 	return activation.WithLease(ctx, func(l *activation.Lease) error {
 		current := l.Snapshot()
 		if current.Change != nil && current.Change.Installation == s.Installation {
-			return activation.ErrConflict
+			return diagnostic.Pending.Wrap(activation.ErrConflict)
 		}
 		if b, ok := current.Binding(root); ok {
 			if b != s.Installation {
-				return activation.ErrConflict
+				return diagnostic.Binding.Wrap(activation.ErrConflict)
 			}
 			return nil
 		}

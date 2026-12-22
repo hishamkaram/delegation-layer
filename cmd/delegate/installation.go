@@ -14,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost"
 	"github.com/hishamkaram/delegation-layer/internal/app/installationupgrade/entry"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/interrupt"
 	"github.com/hishamkaram/delegation-layer/internal/installation/login"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
@@ -34,7 +35,7 @@ func routeInstallation(a app.Arguments, args []string) error {
 	}
 	root, err := statepath.ResolveRoot(a.Root)
 	if err != nil {
-		return err
+		return diagnostic.Root.Wrap(err)
 	}
 	if state.ForRoot(root).Paused() && (a.Command == "scheduler" || a.Command == "gateway") {
 		return nil
@@ -43,7 +44,7 @@ func routeInstallation(a app.Arguments, args []string) error {
 	if err != nil || target == "" {
 		return err
 	}
-	return syscall.Exec(target, append([]string{target}, args...), os.Environ())
+	return diagnostic.Launch.Wrap(syscall.Exec(target, append([]string{target}, args...), os.Environ()))
 }
 
 func containedInvocation() bool {
@@ -98,11 +99,11 @@ func boundHost(args []string, stdout, stderr io.Writer) int {
 	}
 	self, err := os.Executable()
 	if err != nil {
-		return 1
+		return sessionError(stderr, diagnostic.Selection)
 	}
 	exe, err := verifiedexec.LocatePath(self)
 	if err != nil {
-		return 1
+		return sessionError(stderr, diagnostic.Launch)
 	}
 	runner := filepath.Join(filepath.Dir(exe), "delegate-run")
 	ctx, stop := interrupt.Notify(context.Background())
@@ -113,12 +114,16 @@ func boundHost(args []string, stdout, stderr io.Writer) int {
 		return nil
 	})
 	if err != nil && !errors.Is(err, context.Canceled) {
-		if _, writeErr := fmt.Fprintln(stderr, "Delegate login session ended or could not be verified."); writeErr != nil {
-			return 1
-		}
-		return 1
+		return sessionError(stderr, diagnostic.LoginCheck)
 	}
 	return code
+}
+
+func sessionError(stderr io.Writer, code diagnostic.Code) int {
+	if _, err := fmt.Fprintln(stderr, "Delegate login host stopped.", code, code.Message()); err != nil {
+		return 1
+	}
+	return 1
 }
 
 func sessionService(a app.Arguments) bool {

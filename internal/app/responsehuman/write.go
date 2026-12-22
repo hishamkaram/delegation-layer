@@ -18,6 +18,7 @@ import (
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/scheduleview"
 	"github.com/hishamkaram/delegation-layer/internal/app/settlementview"
+	"github.com/hishamkaram/delegation-layer/internal/app/supervisorguidance"
 	"github.com/hishamkaram/delegation-layer/internal/app/taskview"
 	waithuman "github.com/hishamkaram/delegation-layer/internal/app/taskwait/human"
 	"github.com/hishamkaram/delegation-layer/internal/app/workspaceview"
@@ -109,6 +110,9 @@ func writeHumanSupervisor(output *strings.Builder, control *controlresponse.Supe
 		fmt.Fprintf(output, " migration_phase=%s", control.MigrationPhase)
 	}
 	output.WriteByte('\n')
+	for _, failure := range control.ClientFailures {
+		fmt.Fprintln(output, supervisorguidance.ClientFact(failure))
+	}
 	if control.Guidance != "" {
 		fmt.Fprintln(output, control.Guidance)
 	}

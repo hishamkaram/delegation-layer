@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/installationupgrade/work"
 	"github.com/hishamkaram/delegation-layer/internal/app/upgradecommand/startreview"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/policy"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
@@ -27,7 +28,8 @@ func (o *operation) queue() work.Runtime {
 func (o *operation) inspect(parent context.Context, root string) (work.Inventory, error) {
 	ctx, cancel := context.WithTimeout(parent, time.Minute)
 	defer cancel()
-	return o.queue().Inspect(ctx, root)
+	inventory, err := o.queue().Inspect(ctx, root)
+	return inventory, diagnostic.Inventory.Wrap(err)
 }
 
 func (o *operation) owner(ctx context.Context, p participant, action infraupgrade.UpgradeAction) (infraupgrade.UpgradeOutcome, error) {
@@ -53,13 +55,16 @@ func (o *operation) owner(ctx context.Context, p participant, action infraupgrad
 	return out, err
 }
 
-func (o *operation) quiesce(ctx context.Context) error {
+func (o *operation) beginOwners(ctx context.Context) error {
 	for i := range o.plan.Participants {
 		p := &o.plan.Participants[i]
 		if p.Begun {
 			continue
 		}
-		if _, err := o.owner(ctx, *p, infraupgrade.UpgradeBegin); err != nil {
+		if outcome, err := o.owner(ctx, *p, infraupgrade.UpgradeBegin); err != nil {
+			if outcome.Validate() == nil && o.report.Reason == "" {
+				o.report.Detail = outcome.ReasonCode
+			}
 			o.report.Reason = cmp.Or(o.report.Reason, "supervisor_preparation_failed")
 			return err
 		}
@@ -67,6 +72,13 @@ func (o *operation) quiesce(ctx context.Context) error {
 		if err := o.save(activation.Preparing); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (o *operation) quiesce(ctx context.Context) error {
+	if err := o.beginOwners(ctx); err != nil {
+		return err
 	}
 	for _, p := range o.plan.Participants {
 		if err := o.runtime.Services.Pause(ctx, p.Subject.Path, p.Services); err != nil {
@@ -89,7 +101,7 @@ func (o *operation) quiesce(ctx context.Context) error {
 	// lock is held while waiting or asking a lifetime owner to stop a task.
 	for _, p := range o.plan.Participants {
 		if _, err := o.owner(ctx, p, infraupgrade.UpgradeCheck); err != nil {
-			return err
+			return diagnostic.Drain.Wrap(err)
 		}
 	}
 	return o.revalidate(ctx)
@@ -149,7 +161,7 @@ func (o *operation) drain(ctx context.Context, p *participant) error {
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return diagnostic.Drain.Wrap(ctx.Err())
 		case <-time.After(time.Second):
 		}
 	}
@@ -186,5 +198,5 @@ func (o *operation) stopTasks(ctx context.Context, p *participant) error {
 func (o *operation) stop(parent context.Context, root, id string) error {
 	ctx, cancel := context.WithTimeout(parent, time.Minute)
 	defer cancel()
-	return o.queue().Cancel(ctx, root, id)
+	return diagnostic.Cancel.Wrap(o.queue().Cancel(ctx, root, id))
 }

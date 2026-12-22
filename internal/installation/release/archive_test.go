@@ -133,7 +133,7 @@ func TestRejectInvalidReleaseWithoutPublication(t *testing.T) {
 	parent := privateDirectory(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := complete.Prepare(ctx, parent); !errors.Is(err, context.Canceled) {
+	if _, err := complete.Prepare(ctx, parent); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "upgrade_canceled") {
 		t.Fatalf("canceled preparation: %v", err)
 	}
 	alias := filepath.Join(t.TempDir(), "alias")

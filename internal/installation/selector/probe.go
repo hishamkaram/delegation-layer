@@ -9,10 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/mod/semver"
-
 	"github.com/hishamkaram/delegation-layer/internal/execution/isolated"
 	"github.com/hishamkaram/delegation-layer/internal/execution/isolated/receipt"
+	"github.com/hishamkaram/delegation-layer/internal/installation/release"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
@@ -48,10 +47,8 @@ func (l Layout) Probe(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !strings.HasPrefix(version, "v") {
-		version = "v" + version
-	}
-	if semver.Canonical(version) != version {
+	version = strings.TrimPrefix(version, "v")
+	if !release.Canonical(version) {
 		return "", failedCheck("delegate", ReplyInvalid, ErrProbe)
 	}
 	client, err := l.identify(bounded, "pueue", "--version")
@@ -65,7 +62,7 @@ func (l Layout) Probe(ctx context.Context) (string, error) {
 	if daemon != client {
 		return "", failedCheck("pueue and pueued", VersionMismatch, ErrProbe)
 	}
-	return strings.TrimPrefix(version, "v"), nil
+	return version, nil
 }
 
 func (l Layout) identify(ctx context.Context, role, arg string) (string, error) {

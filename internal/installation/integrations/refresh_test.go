@@ -1,16 +1,20 @@
 package integrations
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/integrations/documents"
 	"github.com/hishamkaram/delegation-layer/skills"
 )
@@ -63,12 +67,13 @@ func enroll(t *testing.T, dir, scope string) string {
 	return target
 }
 
-func expectRefresh(t *testing.T, status string) {
+func expectRefresh(t *testing.T, status string) string {
 	t.Helper()
 	got, err := refresh(t.Context(), func() (documents.Bundle, error) { return documents.Embedded("0.15.0") })
 	if err != nil || len(got) != 1 || got[0].Status != status || (status == "pending" && got[0].Action == "") {
 		t.Fatalf("expected %s, got %+v %v", status, got, err)
 	}
+	return got[0].Action
 }
 
 func TestRefreshOnlyChangesEnrolledSkillDataAndPreservesMode(t *testing.T) {
@@ -91,6 +96,16 @@ func TestRefreshOnlyChangesEnrolledSkillDataAndPreservesMode(t *testing.T) {
 		}
 	}
 	expectRefresh(t, "current")
+}
+
+func TestInterruptedRefreshKeepsActivationSeparate(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := RefreshSelected(ctx, filepath.Join(t.TempDir(), "delegate"), "0.15.0")
+	codes := diagnostic.Codes(err)
+	if !errors.Is(err, context.Canceled) || len(codes) != 1 || codes[0] != "integration_refresh_interrupted" {
+		t.Fatalf("missing post-activation diagnostic: %v %v", codes, err)
+	}
 }
 
 func TestRefreshUsesOnlySelectedVersionDocuments(t *testing.T) {
@@ -159,7 +174,8 @@ func TestChangedOrRevokedIntegrationStaysPending(t *testing.T) {
 			if err := alterSkill(scenario, target); err != nil {
 				t.Fatal(err)
 			}
-			expectRefresh(t, "pending")
+			action := expectRefresh(t, "pending")
+			checkAction(t, scenario, action)
 			got, readErr := os.ReadFile(filepath.Join(target, "SKILL.md"))
 			if readErr != nil || string(got) != "previous release SKILL.md" {
 				t.Fatal("changed a partially eligible skill")
@@ -186,5 +202,12 @@ func TestNativePluginCacheIsNeverAuthorityToInstallOrGrantTrust(t *testing.T) {
 	}
 	if _, err = os.Stat(filepath.Join(dir, ".codex/config.toml")); !os.IsNotExist(err) {
 		t.Fatal("provider configuration created")
+	}
+}
+
+func checkAction(t *testing.T, scenario, action string) {
+	t.Helper()
+	if word := map[string]string{"project": "receipt", "modified": "content", "permissions": "permissions", "extra": "layout"}[scenario]; word != "" && !strings.Contains(action, word) {
+		t.Errorf("%s not explained by %s", scenario, action)
 	}
 }

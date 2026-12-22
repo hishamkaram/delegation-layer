@@ -34,7 +34,7 @@ func Legacy(i activation.Installation, client, daemon string) (Layout, error) {
 	for _, role := range roles() {
 		id, err := identity(layout.rolePath(role))
 		if err != nil {
-			return Layout{}, err
+			return Layout{}, failedCheck(role, RoleInvalid, err)
 		}
 		layout.Loose = append(layout.Loose, id)
 	}

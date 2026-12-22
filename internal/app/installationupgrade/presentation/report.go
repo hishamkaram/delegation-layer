@@ -12,6 +12,8 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/installationupgrade"
 	"github.com/hishamkaram/delegation-layer/internal/app/installationupgrade/rootcontrol"
+	"github.com/hishamkaram/delegation-layer/internal/app/supervisorfailure"
+	"github.com/hishamkaram/delegation-layer/internal/app/supervisorguidance"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/selector"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
@@ -19,11 +21,19 @@ import (
 
 type result struct {
 	installationupgrade.Report
-	Message string `json:"message"`
+	Message        string                            `json:"message"`
+	ClientFailures []supervisorfailure.ClientFailure `json:"supervisor_client_failures,omitempty"`
 }
 
 func Write(w io.Writer, machine bool, report installationupgrade.Report, cause error) int {
 	message, code := explain(&report, cause)
+	clients := supervisorfailure.UpgradeClientFailures(cause)
+	for _, failure := range clients {
+		if failure.OutcomeUnknown {
+			message += " Supervisor request outcome unknown. Do not repeat the request. Keep the operation records."
+			break
+		}
+	}
 	if report.RefusalSaveUnconfirmed {
 		message += " Delegate could not confirm saving this refusal. Keep this output and stop even if a later status suggests retrying."
 	}
@@ -33,13 +43,24 @@ func Write(w io.Writer, machine bool, report installationupgrade.Report, cause e
 	if report.Cleanup == "download_cleanup_failed" {
 		message += " The temporary download also could not be removed (download_cleanup_failed). Check temporary directory permissions."
 	}
+	reply := result{Report: report, Message: message, ClientFailures: clients}
 	if machine {
-		if err := json.NewEncoder(w).Encode(result{Report: report, Message: message}); err != nil {
+		if err := json.NewEncoder(w).Encode(reply); err != nil {
 			return 1
 		}
 		return code
 	}
-	parts := []string{message}
+	if _, err := fmt.Fprintln(w, reply.human()); err != nil {
+		return 1
+	}
+	return code
+}
+
+func (report result) human() string {
+	parts := []string{report.Message}
+	for _, failure := range report.ClientFailures {
+		parts = append(parts, supervisorguidance.ClientFact(failure))
+	}
 	if report.Active != "" {
 		parts = append(parts, "Active version "+report.Active+".")
 	}
@@ -55,13 +76,13 @@ func Write(w io.Writer, machine bool, report installationupgrade.Report, cause e
 	if report.Reason != "" {
 		parts = append(parts, "Reason "+report.Reason+".")
 	}
+	if report.Detail != "" {
+		parts = append(parts, "Detail "+report.Detail+".")
+	}
 	if report.Next != "" {
 		parts = append(parts, report.Next)
 	}
-	if _, err := fmt.Fprintln(w, strings.Join(parts, " ")); err != nil {
-		return 1
-	}
-	return code
+	return strings.Join(parts, " ")
 }
 
 func identityProblem(r *installationupgrade.Report) (string, int) {
@@ -121,20 +142,38 @@ func explain(r *installationupgrade.Report, err error) (string, int) {
 		return message + " " + blocker(r, err), 1
 	}
 	if r.Reason == "login_cleanup_pending" {
-		return "Service restoration finished. The temporary login job still needs cleanup.", 1
+		message := "Service restoration finished."
+		if errors.Is(err, installationupgrade.ErrRestored) {
+			message = restored(r, err)
+		}
+		return message + " The temporary login job still needs cleanup.", 1
 	}
+	return interrupted(r, err)
+}
+
+func restored(r *installationupgrade.Report, err error) string {
+	return describe(r, err) + " Upgrade stopped before activation. Previous service was restored. Canceled tasks stay canceled."
+}
+
+func interrupted(r *installationupgrade.Report, err error) (string, int) {
 	if errors.Is(err, installationupgrade.ErrRestored) {
-		return "Upgrade stopped before activation. Previous service was restored. Canceled tasks stay canceled.", 1
+		return restored(r, err), 1
 	}
+	detail := describe(r, err)
 	if r.Phase == activation.Offered && prooferr.AllErrorCauses(err, func(cause error) bool { return prooferr.ExactCause(cause, installationupgrade.ErrWaiting) }) {
 		return "Upgrade is waiting for your choice. No task was canceled by this request.", 3
 	}
 	if r.Phase != "" && r.Phase != activation.Offered {
 		r.State = "incomplete"
-		r.Next = "Run delegate upgrade --status to inspect the same operation."
-		return "Upgrade is incomplete. Keep this operation and its records.", 3
+		if r.Next == "" {
+			r.Next = "Run delegate upgrade --status to inspect the same operation."
+		}
+		return detail + " Upgrade is incomplete. Keep this operation and its records.", 3
 	}
 	r.State = "blocked"
+	if detail != "" {
+		return detail, 1
+	}
 	if errors.Is(err, activation.ErrInvalid) {
 		return "Cannot verify the saved upgrade. Keep its records and use the Delegate version that started it.", 1
 	}
@@ -148,7 +187,7 @@ func blocker(r *installationupgrade.Report, err error) string {
 	case r.Reason == "offer_release_missing":
 		return "The staged release is missing. Supply the same verified package or withdraw this unstarted offer."
 	case r.Reason == "release_download_failed":
-		return "Could not verify the latest Delegate release. Check network access to GitHub and try again. No tasks were canceled."
+		return "Could not confirm the latest release download. Inspect the release source and download location. No tasks were canceled."
 	case r.Reason == "outside_invocation_required":
 		return "Run delegate upgrade from a terminal outside the managed task."
 	case r.Reason == "unmanaged_installation":
@@ -168,31 +207,23 @@ func blocker(r *installationupgrade.Report, err error) string {
 	case r.Reason == "root_preflight_failed":
 		return "Cannot read this task root. Check the root path and permissions. Keep existing records intact."
 	case errors.Is(err, selector.ErrProbe), errors.Is(err, selector.ErrIncomplete):
-		return verificationMessage(r, err)
+		return "Cannot verify the selected release layout. Check the release directory and its four required executables."
 	case errors.Is(err, selector.ErrConflict):
 		return "The destination contains conflicting files. Check the existing Delegate installation."
 	default:
-		return "Upgrade preflight failed. Check the release archive, installation path and available disk space."
+		return "Upgrade preflight failed before the operation could be confirmed. Keep the records and inspect delegate upgrade --status."
 	}
 }
 
-func verificationMessage(r *installationupgrade.Report, err error) string {
+func primary(r *installationupgrade.Report, err error) error {
 	if failure, ok := errors.AsType[*installationupgrade.DownloadError](err); ok && prooferr.ExactCause(err, failure) && r.Cleanup == "download_cleanup_failed" {
 		// Write reports download cleanup independently of the primary check.
-		err = failure.Primary
+		return failure.Primary
 	}
-	role, code, additional := selector.FailedCheck(err)
-	if code == "" || r.Reason != "" {
-		return "A required executable failed verification. Check the selected Delegate release."
-	}
-	r.Reason = code
-	if additional {
-		r.Next = "stop_and_report"
-		return "Verification of " + role + " failed. Another check also failed. Keep the installation records."
-	}
-	if r.Next == "" {
-		r.Next = "check_installation"
-	}
+	return err
+}
+
+func verificationMessage(role, code string) string {
 	switch code {
 	case selector.RoleInvalid:
 		return "Cannot verify the " + role + " file. Check its presence, ownership and executable permissions."
@@ -226,6 +257,6 @@ func archiveFailure(err error) string {
 	case errors.Is(err, os.ErrPermission):
 		return "Check access to the archive and installation directory. No tasks were canceled."
 	default:
-		return "Could not verify or unpack the release. Download the package again. No tasks were canceled."
+		return "Could not verify or unpack the release. Check the package and the release directory. No tasks were canceled."
 	}
 }

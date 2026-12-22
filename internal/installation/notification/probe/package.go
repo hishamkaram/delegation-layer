@@ -16,6 +16,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/release"
 )
 
@@ -43,22 +44,19 @@ func Detect(ctx context.Context, i activation.Installation) (Update, error) {
 	}
 	if !filepath.IsAbs(i.Source) || filepath.Clean(i.Source) != i.Source ||
 		!filepath.IsAbs(i.Bin) || filepath.Clean(i.Bin) != i.Bin {
-		return Update{}, activation.ErrInvalid
+		return Update{}, diagnostic.Selection.Wrap(activation.ErrInvalid)
 	}
 	selected, err := filepath.EvalSymlinks(i.Bin)
 	if err != nil {
-		return Update{}, err
+		return Update{}, diagnostic.Selection.Wrap(err)
 	}
 	version, suffix, _ := strings.Cut(filepath.Base(selected), "-")
 	if suffix == "" || !release.Stable(version) {
-		return Update{}, errors.New("unrecognized managed Delegate installation")
+		return Update{}, diagnostic.Selection.Wrap(errors.New("unrecognized managed Delegate installation"))
 	}
 	next, argv, err := candidate(i)
 	if err != nil {
-		return Update{}, fmt.Errorf("inspect %s distribution: %w", i.Channel, err)
-	}
-	if !release.Stable(next) {
-		return Update{}, errors.New("expected a stable Delegate package version")
+		return Update{}, diagnostic.Selection.Wrap(fmt.Errorf("inspect %s distribution: %w", i.Channel, err))
 	}
 	if semver.Compare("v"+next, "v"+version) <= 0 {
 		return Update{}, nil
@@ -77,7 +75,7 @@ func candidate(i activation.Installation) (string, []string, error) {
 			}
 			argv = append([]string{i.Node}, argv...)
 		}
-		return version, argv, err
+		return version, argv, diagnostic.NPM.Wrap(err)
 	case "homebrew":
 		opt := filepath.Dir(filepath.Dir(i.Source))
 		if filepath.Base(opt) != "delegation-layer" || filepath.Base(filepath.Dir(opt)) != "opt" ||
@@ -123,6 +121,9 @@ func npmVersion(source string) (version string, resultErr error) {
 	if err = json.Unmarshal(data, &manifest); err != nil {
 		return "", err
 	}
+	if !release.Stable(manifest.Version) {
+		return "", errors.New("expected a stable Delegate package version")
+	}
 	if manifest.Name != "delegation-layer" || manifest.Bin["delegate"] != "scripts/installer/cli/launch.mjs" {
 		return "", errors.New("unexpected npm package identity or launcher")
 	}
@@ -149,7 +150,7 @@ func HomebrewSource(libexec string) (string, error) {
 		return "", err
 	}
 	if active != resolved {
-		return "", errors.New("the selected Homebrew Delegate keg has changed")
+		return "", diagnostic.Formula.Wrap(errors.New("the selected Homebrew Delegate keg has changed"))
 	}
 	return filepath.Join(opt, "bin", "delegate"), nil
 }

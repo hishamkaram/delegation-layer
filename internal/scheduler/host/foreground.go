@@ -8,6 +8,7 @@ import (
 	hostproc "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/process"
 
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
 	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
@@ -31,8 +32,8 @@ func (l *Lease) AnnounceForeground(ctx context.Context, store *taskdir.Store) (r
 	if l.lock == nil || store == nil || l.rootID != store.RootID || l.root != store.Root {
 		return nil, protocol.ErrIdentity
 	}
-	if pending, checkErr := activation.Pending(store.Root); pending || checkErr != nil {
-		return nil, errors.Join(protocol.ErrPending, checkErr)
+	if err := installationStatus(activation.Pending(store.Root)); err != nil {
+		return nil, err
 	}
 	journal, err := store.OpenSchedulerHostContext(ctx, true)
 	if err != nil {
@@ -59,10 +60,20 @@ func (l *Lease) AnnounceForeground(ctx context.Context, store *taskdir.Store) (r
 	if _, err = hostjournal.Publish(ctx, journal, hostjournal.EpochName(sequence), record); err != nil {
 		return nil, err
 	}
-	if pending, checkErr := activation.Pending(store.Root); pending || checkErr != nil {
-		return nil, errors.Join(protocol.ErrPending, checkErr)
+	if err := installationStatus(activation.Pending(store.Root)); err != nil {
+		return nil, err
 	}
 	return &Foreground{owner: l, store: store, journal: journal, epoch: record}, nil
+}
+
+func installationStatus(pending bool, err error) error {
+	if err != nil {
+		return diagnostic.StateRead.Wrap(errors.Join(protocol.ErrPending, err))
+	}
+	if pending {
+		return diagnostic.Pending.Wrap(protocol.ErrPending)
+	}
+	return nil
 }
 
 func (f *Foreground) Finish(ctx context.Context) (resultErr error) {

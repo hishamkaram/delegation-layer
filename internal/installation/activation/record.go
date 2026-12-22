@@ -10,6 +10,7 @@ import (
 	"slices"
 	"syscall"
 
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/internal/staged"
 	"github.com/hishamkaram/delegation-layer/internal/pathstate"
 
@@ -38,7 +39,7 @@ func private(path string, dir bool) error {
 	}
 	stat, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok || int(stat.Uid) != os.Geteuid() || fi.Mode().Perm()&0o077 != 0 || fi.IsDir() != dir || (!dir && (!fi.Mode().IsRegular() || stat.Nlink != 1)) {
-		return ErrInvalid
+		return diagnostic.StateUnsafe.Wrap(ErrInvalid)
 	}
 	return nil
 }
@@ -48,9 +49,10 @@ func private(path string, dir bool) error {
 func Read() (State, error) {
 	d, err := Directory()
 	if err != nil {
-		return State{}, err
+		return State{}, diagnostic.StateRead.Wrap(err)
 	}
-	return read(d)
+	s, err := read(d)
+	return s, diagnostic.StateRead.Wrap(err)
 }
 
 func read(d string) (State, error) {
@@ -74,10 +76,10 @@ func read(d string) (State, error) {
 	}
 	var state State
 	if err = controlrecord.DecodeStrict(data, &state); err != nil {
-		return State{}, ErrInvalid
+		return State{}, diagnostic.StateInvalid.Wrap(ErrInvalid)
 	}
 	if err = state.validate(); err != nil {
-		return State{}, err
+		return State{}, diagnostic.StateInvalid.Wrap(err)
 	}
 	return state, nil
 }
@@ -132,26 +134,26 @@ func clone(s State) State {
 func WithLease(ctx context.Context, run func(*Lease) error) (result error) {
 	dir, err := Directory()
 	if err != nil {
-		return err
+		return diagnostic.StateRead.Wrap(err)
 	}
 	lock, err := filelease.OpenLockFileContext(ctx, filepath.Join(dir, "upgrade.lock"), filelease.LockLevelNone)
 	if err != nil {
-		return err
+		return diagnostic.Lock.Wrap(err)
 	}
-	defer func() { result = errors.Join(result, lock.Close()) }()
+	defer func() { result = errors.Join(result, diagnostic.LockClose.Wrap(lock.Close())) }()
 	if err = private(dir, true); err != nil {
-		return err
+		return diagnostic.StateRead.Wrap(err)
 	}
 	if err = lock.LockEXNonblockingContext(ctx); err != nil {
-		return errors.Join(ErrConflict, err)
+		return diagnostic.Lock.Wrap(errors.Join(ErrConflict, err))
 	}
 	s, err := read(dir)
 	if err != nil {
-		return err
+		return diagnostic.StateRead.Wrap(err)
 	}
 	// Repair a rename whose writer did not finish its directory barrier.
 	if err = diskbarrier.Directory(dir); err != nil {
-		return err
+		return diagnostic.StateSave.Wrap(err)
 	}
 	l := &Lease{dir: dir, state: s}
 	defer func() { l.dir = "" }()
@@ -160,7 +162,8 @@ func WithLease(ctx context.Context, run func(*Lease) error) (result error) {
 
 // Save publishes the whole decision, including immutable request identity
 // and producer snapshots. On error only a fresh observation can authorize work.
-func (l *Lease) Save(s State) error {
+func (l *Lease) Save(s State) (result error) {
+	defer func() { result = diagnostic.StateSave.Wrap(result) }()
 	if !l.Active() || s.validate() != nil {
 		return ErrInvalid
 	}

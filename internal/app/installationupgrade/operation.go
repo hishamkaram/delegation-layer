@@ -18,11 +18,14 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	gateway "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/installation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/integrations"
 	"github.com/hishamkaram/delegation-layer/internal/installation/policy"
 	"github.com/hishamkaram/delegation-layer/internal/installation/release"
 	"github.com/hishamkaram/delegation-layer/internal/installation/selector"
+	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
 type Request struct {
@@ -58,6 +61,7 @@ type Report struct {
 	Active                 string                `json:"active_version,omitempty"`
 	Version                string                `json:"package_version,omitempty"`
 	Reason                 string                `json:"reason_code,omitempty"`
+	Detail                 string                `json:"detail_code,omitempty"`
 	Next                   string                `json:"next_action,omitempty"`
 	Requested              []string              `json:"stop_requested,omitempty"`
 	Scheduler              string                `json:"scheduler,omitempty"`
@@ -128,30 +132,23 @@ var (
 
 func (o *operation) load(c *activation.Change) error {
 	if o.request.Login != "" && o.request.Login != c.Operation {
-		return activation.ErrConflict
+		return diagnostic.LoginTarget.Wrap(activation.ErrConflict)
 	}
 	if o.request.Installation.Bin != "" && o.request.Installation != c.Installation {
-		return activation.ErrConflict
+		return diagnostic.Binding.Wrap(activation.ErrConflict)
 	}
-	if err := controlrecord.DecodeStrict(c.Plan, &o.plan); err != nil {
-		return activation.ErrInvalid
+	// summary reads o.plan even on failure. Publish only a checked plan.
+	var saved plan
+	if err := controlrecord.DecodeStrict(c.Plan, &saved); err != nil {
+		return diagnostic.PlanInvalid.Wrap(activation.ErrInvalid)
 	}
-	if !o.plan.matches(o.request.Archive) {
-		return activation.ErrConflict
+	if !saved.matches(o.request.Archive) {
+		return diagnostic.Package.Wrap(activation.ErrConflict)
 	}
-	if !o.plan.Policy.Valid() || len(o.plan.Participants) != len(c.Roots) || !o.plan.consistent(c.Target) {
-		return activation.ErrInvalid
+	if err := saved.validate(c); err != nil {
+		return err
 	}
-	for index, p := range o.plan.Participants {
-		if p.Subject.Path != c.Roots[index] {
-			return activation.ErrInvalid
-		}
-	}
-	parent, err := selector.Parent(c.Installation)
-	if err != nil || filepath.Dir(c.Target) != parent {
-		return activation.ErrInvalid
-	}
-	o.change = *c
+	o.plan, o.change = saved, *c
 	return nil
 }
 
@@ -177,12 +174,47 @@ func SchedulerHandoff(root, id, executable string) (schedulerhost.Snapshot, erro
 	return snapshot, nil
 }
 
-func (p plan) consistent(target string) bool {
-	if !release.MatchesTarget(p.Version, filepath.Base(target)) || len(p.ArchiveSHA256) != 64 {
-		return false
+func (p plan) validate(c *activation.Change) error {
+	if !p.Policy.Valid() || !release.Stable(p.Version) || len(p.ArchiveSHA256) != 64 {
+		return diagnostic.PlanInvalid.Wrap(activation.ErrInvalid)
 	}
-	_, err := hex.DecodeString(p.ArchiveSHA256)
-	return err == nil
+	if _, err := hex.DecodeString(p.ArchiveSHA256); err != nil {
+		return diagnostic.PlanInvalid.Wrap(activation.ErrInvalid)
+	}
+	if p.OldVersion != "" && !release.Canonical(p.OldVersion) {
+		return diagnostic.PlanInvalid.Wrap(activation.ErrInvalid)
+	}
+	if p.Failure != "" && !infraupgrade.ValidReason(p.Failure) {
+		return diagnostic.PlanInvalid.Wrap(activation.ErrInvalid)
+	}
+	if err := p.validateParticipants(c.Roots); err != nil {
+		return err
+	}
+	parent, err := selector.Parent(c.Installation)
+	if err != nil {
+		return diagnostic.StateRead.Wrap(errors.Join(activation.ErrInvalid, err))
+	}
+	if filepath.Dir(c.Target) != parent || !release.MatchesTarget(p.Version, filepath.Base(c.Target)) {
+		return diagnostic.PlanTarget.Wrap(activation.ErrInvalid)
+	}
+	return nil
+}
+
+func (p plan) validateParticipants(roots []string) error {
+	if len(p.Participants) != len(roots) {
+		return diagnostic.PlanRoots.Wrap(activation.ErrInvalid)
+	}
+	for index, participant := range p.Participants {
+		if participant.Subject.Path != roots[index] {
+			return diagnostic.PlanRoots.Wrap(activation.ErrInvalid)
+		}
+		for _, id := range participant.Requested {
+			if recordid.ValidateTaskID(id) != nil {
+				return diagnostic.PlanInvalid.Wrap(activation.ErrInvalid)
+			}
+		}
+	}
+	return nil
 }
 
 func (p plan) matches(a release.Archive) bool {
@@ -276,7 +308,7 @@ func (o *operation) relevant(s activation.State) ([]activation.Binding, error) {
 			continue
 		}
 		if b.Root == o.request.Root || b.Installation.Bin == o.request.Installation.Bin {
-			return nil, activation.ErrConflict
+			return nil, diagnostic.Binding.Wrap(activation.ErrConflict)
 		}
 	}
 	if !slices.ContainsFunc(roots, func(b activation.Binding) bool { return b.Root == o.request.Root }) {

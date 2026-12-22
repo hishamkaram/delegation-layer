@@ -39,6 +39,9 @@ func TestNpmDetectsOnlyANewerStablePackage(t *testing.T) {
 		if (version == "0.11.0-beta") != (err != nil) {
 			t.Fatalf("version %s, error %v", version, err)
 		}
+		if err != nil && !strings.Contains(err.Error(), "npm_metadata_invalid") {
+			t.Fatalf("local package failure misdiagnosed: %v", err)
+		}
 		var want []string
 		if version == "0.10.0" {
 			want = []string{i.Node, source, "--activate-package"}

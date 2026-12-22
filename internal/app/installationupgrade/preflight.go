@@ -11,6 +11,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/installationupgrade/work"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/policy"
 	"github.com/hishamkaram/delegation-layer/internal/installation/selector"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
@@ -45,7 +46,7 @@ func (o *operation) prepare(ctx context.Context) error {
 			return nil
 		}
 		if semver.Compare("v"+current, "v"+version) > 0 {
-			return activation.ErrConflict
+			return diagnostic.Downgrade.Wrap(activation.ErrConflict)
 		}
 	}
 	bindings, err := o.relevant(state)
@@ -54,7 +55,7 @@ func (o *operation) prepare(ctx context.Context) error {
 	}
 	tasks, err := policy.Choose(state.Preference(request.Installation.Bin), request.Once)
 	if err != nil {
-		return err
+		return diagnostic.Policy.Wrap(err)
 	}
 	o.plan.Policy = tasks
 	o.plan.Confirm = tasks == policy.Ask
@@ -74,7 +75,7 @@ func (o *operation) installCandidate(ctx context.Context) error {
 	}
 	parent, err := selector.Prepare(o.request.Installation)
 	if err != nil {
-		return err
+		return diagnostic.Prepare.Wrap(err)
 	}
 	target, err := o.request.Archive.Prepare(ctx, parent)
 	if err != nil {
@@ -104,7 +105,7 @@ func (o *operation) capture(ctx context.Context, bindings []activation.Binding) 
 		roots = append(roots, b.Root)
 	}
 	if len(o.change.Roots) > 0 && !slices.Equal(o.change.Roots, roots) {
-		return activation.ErrConflict
+		return diagnostic.Roots.Wrap(activation.ErrConflict)
 	}
 	o.change.Roots = roots
 	o.plan.Participants = participants
@@ -117,12 +118,12 @@ func (o *operation) capture(ctx context.Context, bindings []activation.Binding) 
 func (o *operation) captureServices(ctx context.Context) error {
 	bindings, err := o.relevant(o.lease.Snapshot())
 	if err != nil || len(bindings) != len(o.plan.Participants) {
-		return errors.Join(activation.ErrConflict, err)
+		return diagnostic.Roots.Wrap(errors.Join(activation.ErrConflict, err))
 	}
 	for i, b := range bindings {
 		p := &o.plan.Participants[i]
 		if p.Subject.Path != b.Root {
-			return activation.ErrConflict
+			return diagnostic.Roots.Wrap(activation.ErrConflict)
 		}
 		snapshot, err := o.runtime.Services.Inspect(ctx, b, o.plan.Before.Previous)
 		if err != nil {
@@ -144,21 +145,24 @@ func (o *operation) revalidate(ctx context.Context) error {
 func (o *operation) checkPrevious(ctx context.Context) error {
 	current, err := o.runtime.Owners.Previous(ctx, o.change.Installation, o.change.Roots[0])
 	if err != nil || current.Previous != o.plan.Before.Previous || current.External != o.plan.Before.External || current.Supervisor != o.plan.Before.Supervisor || !slices.Equal(current.Loose, o.plan.Before.Loose) {
-		return errors.Join(selector.ErrConflict, err)
+		if err != nil {
+			return errors.Join(selector.ErrConflict, err)
+		}
+		return diagnostic.Previous.Wrap(selector.ErrConflict)
 	}
 	return nil
 }
 
 func (o *operation) reopenOffer(ctx context.Context) error {
 	if o.request.Login != "" {
-		return activation.ErrConflict
+		return diagnostic.LoginTarget.Wrap(activation.ErrConflict)
 	}
 	if o.request.Once != "" {
 		o.plan.Policy = o.request.Once
 		o.plan.Confirm = o.request.Once == policy.Ask
 	}
 	if o.request.Continue && o.plan.Policy != policy.Manual {
-		return activation.ErrConflict
+		return diagnostic.Manual.Wrap(activation.ErrConflict)
 	}
 	if err := o.checkPrevious(ctx); err != nil {
 		return err
@@ -200,19 +204,24 @@ func DiscardOffer(ctx context.Context, id string) (Report, error) {
 	err := activation.WithLease(ctx, func(l *activation.Lease) error {
 		s := l.Snapshot()
 		c := s.Change
-		if c == nil || c.Phase != activation.Offered || c.Operation != id {
-			return activation.ErrConflict
+		switch {
+		case c == nil:
+			return diagnostic.NoOffer.Wrap(activation.ErrConflict)
+		case c.Operation != id:
+			return diagnostic.WrongOffer.Wrap(activation.ErrConflict)
+		case c.Phase != activation.Offered:
+			return diagnostic.Started.Wrap(activation.ErrConflict)
 		}
 		o := operation{lease: l}
 		if err := o.load(c); err != nil {
 			return err
 		}
 		if o.plan.Armed {
-			return activation.ErrConflict
+			return diagnostic.Started.Wrap(activation.ErrConflict)
 		}
 		for _, p := range o.plan.Participants {
 			if p.Begun || p.Ready || p.Restored || len(p.Requested) != 0 {
-				return activation.ErrConflict
+				return diagnostic.Started.Wrap(activation.ErrConflict)
 			}
 		}
 		s.Change = nil
@@ -255,7 +264,7 @@ func (o *operation) choose(ctx context.Context) error {
 func (o *operation) ask(inventory work.Inventory) error {
 	choice, err := o.runtime.Prompt.Ask(inventory)
 	if err != nil {
-		return err
+		return diagnostic.Prompt.Wrap(err)
 	}
 	if choice == "" {
 		o.report.Next = "delegate upgrade --ask"
@@ -291,13 +300,13 @@ func (o *operation) arm(ctx context.Context) error {
 	for _, p := range o.plan.Participants {
 		if manualService(p) {
 			if err := o.runtime.Login.Check(ctx, o.change.Target); err != nil {
-				return err
+				return diagnostic.LoginCheck.Wrap(err)
 			}
 			break
 		}
 	}
 	if err := o.runtime.Login.Arm(ctx, o.change.Operation, o.change.Target); err != nil {
-		return err
+		return diagnostic.LoginArm.Wrap(err)
 	}
 	o.plan.Armed = true
 	return nil

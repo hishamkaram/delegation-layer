@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/integrations/documents"
 	"github.com/hishamkaram/delegation-layer/internal/installation/integrations/internal/replacement"
 	"github.com/hishamkaram/delegation-layer/internal/installation/release"
@@ -59,14 +60,14 @@ func plan(home string, record *registration, assets documents.Bundle) ([]replace
 	root := filepath.Join(home, record.Target)
 	owner, err := directory(root)
 	if err != nil {
-		return nil, err
+		return nil, diagnostic.SkillTarget.Wrap(err)
 	}
 	if fmt.Sprint(owner.Dev) != record.Device || fmt.Sprint(owner.Ino) != record.Inode {
-		return nil, os.ErrInvalid
+		return nil, diagnostic.SkillTarget.Wrap(os.ErrInvalid)
 	}
 	source := assets.Items[filepath.Base(root)]
 	if len(source["SKILL.md"]) == 0 {
-		return nil, os.ErrInvalid
+		return nil, diagnostic.SkillBundle.Wrap(os.ErrInvalid)
 	}
 	for name := range source {
 		if _, exists := record.Files[name]; !exists {
@@ -96,7 +97,7 @@ func compare(root string, record *registration, source documents.Files) ([]repla
 		}
 		count++
 		if name == callback {
-			return checkCallback(path, expected)
+			return diagnostic.SkillCallback.Wrap(checkCallback(path, expected))
 		}
 		next, checkErr := change(path, name, expected, source)
 		if checkErr != nil {
@@ -152,10 +153,16 @@ func change(path, name string, expected stamp, source documents.Files) (*replace
 	}
 	existing, err := document(path)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, os.ErrPermission) {
+			return nil, diagnostic.SkillMode.Wrap(err)
+		}
+		return nil, diagnostic.SkillTarget.Wrap(err)
 	}
-	if uint32(existing.Before.Mode&0o7777) != expected.Mode || digest(existing.Data) != expected.SHA256 {
-		return nil, os.ErrInvalid
+	if uint32(existing.Before.Mode&0o7777) != expected.Mode {
+		return nil, diagnostic.SkillMode.Wrap(os.ErrInvalid)
+	}
+	if digest(existing.Data) != expected.SHA256 {
+		return nil, diagnostic.SkillChanged.Wrap(os.ErrInvalid)
 	}
 	if digest(data) == expected.SHA256 {
 		return nil, nil
@@ -163,7 +170,7 @@ func change(path, name string, expected stamp, source documents.Files) (*replace
 	// An interpreted callback consumes the routing rule. Do not change
 	// either input to a previously trusted hook during a documentation refresh.
 	if name == "references/routing-rule.json" {
-		return nil, os.ErrPermission
+		return nil, diagnostic.SkillRouting.Wrap(os.ErrPermission)
 	}
 	existing.Data = data
 	return &existing, nil

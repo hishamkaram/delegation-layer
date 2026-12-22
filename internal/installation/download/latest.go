@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/mod/semver"
 
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/download/internal/staging"
 	"github.com/hishamkaram/delegation-layer/internal/installation/release"
 )
@@ -26,7 +27,8 @@ const releases = "https://github.com/hishamkaram/delegation-layer/releases/"
 // files after use. On failure it reports the result of immediate cleanup.
 // The activation owner must still verify the exact bytes it extracts.
 func Latest(ctx context.Context, current string) (release.Archive, func() error, error) {
-	return latest(ctx, current, http.DefaultTransport)
+	archive, cleanup, err := latest(ctx, current, http.DefaultTransport)
+	return archive, cleanup, diagnostic.Interrupted(err)
 }
 
 func noop() error { return nil }
@@ -36,12 +38,12 @@ func latest(ctx context.Context, current string, transport http.RoundTripper) (r
 		return release.Archive{}, noop, err
 	}
 	if !release.Stable(current) {
-		return release.Archive{}, noop, errors.New("cannot compare an unrecognized current Delegate version")
+		return release.Archive{}, noop, diagnostic.CurrentVersion.Wrap(errors.New("cannot compare an unrecognized current Delegate version"))
 	}
 	client := &http.Client{Transport: transport, Timeout: 2 * time.Minute, CheckRedirect: redirect}
 	next, err := latestVersion(ctx, client)
 	if err != nil {
-		return release.Archive{}, noop, fmt.Errorf("check latest Delegate release: %w", err)
+		return release.Archive{}, noop, diagnostic.Metadata.Wrap(diagnostic.Interrupted(fmt.Errorf("check latest Delegate release: %w", err)))
 	}
 	if semver.Compare("v"+next, "v"+current) <= 0 {
 		return release.Archive{}, noop, nil
@@ -53,14 +55,15 @@ func latest(ctx context.Context, current string, transport http.RoundTripper) (r
 	base := releases + "download/v" + next + "/"
 	digest, err := checksum(ctx, client, base, name)
 	if err != nil {
-		return release.Archive{}, noop, fmt.Errorf("check Delegate release manifest: %w", err)
+		return release.Archive{}, noop, diagnostic.ManifestRead.Wrap(diagnostic.Interrupted(fmt.Errorf("check Delegate release manifest: %w", err)))
 	}
 	file, cleanup, err := staging.Create(name)
 	if err != nil {
-		return failedDownload(err, cleanup())
+		return failedDownload(diagnostic.Staging.Wrap(err), cleanup())
 	}
 	archive := release.Archive{Path: file.Name(), SHA256: digest}
-	if err = errors.Join(fetchArchive(ctx, client, base+name, file, digest), file.Close(), ctx.Err()); err != nil {
+	transfer := fetchArchive(ctx, client, base+name, file, digest)
+	if err = errors.Join(diagnostic.Transfer.Wrap(diagnostic.Interrupted(transfer)), diagnostic.Staging.Wrap(file.Close()), diagnostic.Interrupted(ctx.Err())); err != nil {
 		return failedDownload(fmt.Errorf("download Delegate release archive: %w", err), cleanup())
 	}
 	return archive, cleanup, nil
@@ -99,14 +102,17 @@ func checksum(ctx context.Context, client *http.Client, base, name string) (dige
 	defer func() { resultErr = errors.Join(resultErr, response.Body.Close()) }()
 	const limit = 64 << 10
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if err != nil || len(data) > limit {
-		return "", errors.Join(errors.New("invalid Delegate checksum file size or read failure"), err)
+	if err != nil {
+		return "", err
+	}
+	if len(data) > limit {
+		return "", diagnostic.Manifest.Wrap(errors.New("invalid Delegate checksum file size"))
 	}
 	seen := map[string]bool{}
 	for line := range bytes.Lines(data) {
 		match := checksumLine.FindSubmatch(bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r")))
 		if match == nil || bytes.ContainsAny(match[2], "/\\") || seen[string(match[2])] {
-			return "", errors.New("invalid or duplicate Delegate checksum entry")
+			return "", diagnostic.Manifest.Wrap(errors.New("invalid or duplicate Delegate checksum entry"))
 		}
 		seen[string(match[2])] = true
 		if string(match[2]) == name {
@@ -114,7 +120,7 @@ func checksum(ctx context.Context, client *http.Client, base, name string) (dige
 		}
 	}
 	if digest == "" {
-		return "", errors.New("missing checksum for native Delegate release")
+		return "", diagnostic.ManifestMissing.Wrap(errors.New("missing checksum for native Delegate release"))
 	}
 	return digest, nil
 }

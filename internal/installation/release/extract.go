@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/diskbarrier"
 )
 
@@ -37,7 +38,7 @@ func install(ctx context.Context, parent, name string, data []byte) (dir string,
 	if err != nil {
 		return "", err
 	}
-	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
+	defer func() { resultErr = errors.Join(resultErr, diagnostic.ArchiveCleanup.Wrap(root.Close())) }()
 	if err = checkDirectory(root, ".", info); err != nil {
 		return "", err
 	}
@@ -50,29 +51,29 @@ func install(ctx context.Context, parent, name string, data []byte) (dir string,
 	}
 	defer func() {
 		if resultErr != nil {
-			resultErr = errors.Join(resultErr, removeCreated(root, name, created))
+			resultErr = errors.Join(resultErr, diagnostic.ArchiveCleanup.Wrap(removeCreated(root, name, created)))
 		}
 	}()
 	target, err := root.OpenRoot(name)
 	if err != nil {
-		return "", err
+		return "", diagnostic.Storage(diagnostic.ArchiveTarget, err)
 	}
-	defer func() { resultErr = errors.Join(resultErr, target.Close()) }()
+	defer func() { resultErr = errors.Join(resultErr, diagnostic.ArchiveCleanup.Wrap(target.Close())) }()
 	if err = checkDirectory(target, ".", created); err != nil {
-		return "", err
+		return "", diagnostic.Storage(diagnostic.ArchiveTarget, err)
 	}
 	if err = unpack(ctx, target, data); err != nil {
-		return "", fmt.Errorf("extract Delegate release: %w", err)
+		return "", diagnostic.Storage(diagnostic.ArchiveExtract, fmt.Errorf("extract Delegate release: %w", err))
 	}
-	if err = errors.Join(syncDirectory(target), syncDirectory(root), ctx.Err()); err != nil {
+	if err = syncRelease(ctx, target, root); err != nil {
 		return "", err
 	}
 	current, err := os.Lstat(parent)
 	if err != nil || !os.SameFile(info, current) {
-		return "", errors.Join(errors.New("release parent changed during preparation"), err)
+		return "", diagnostic.ArchiveTarget.Wrap(errors.Join(errors.New("release parent changed during preparation"), err))
 	}
 	if err := checkDirectory(root, name, created); err != nil {
-		return "", err
+		return "", diagnostic.ArchiveTarget.Wrap(err)
 	}
 	return filepath.Join(parent, name), nil
 }
@@ -95,6 +96,11 @@ func checkDirectory(root *os.Root, name string, expected os.FileInfo) error {
 	return nil
 }
 
+func syncRelease(ctx context.Context, target, root *os.Root) error {
+	syncErr := errors.Join(syncDirectory(target), syncDirectory(root))
+	return errors.Join(diagnostic.Storage(diagnostic.ArchiveSync, syncErr), diagnostic.Interrupted(ctx.Err()))
+}
+
 func syncDirectory(root *os.Root) error {
 	dir, err := root.Open(".")
 	if err != nil {
@@ -107,7 +113,7 @@ func unpack(ctx context.Context, target *os.Root, data []byte) (resultErr error)
 	compressed := bytes.NewReader(data)
 	stream, openErr := gzip.NewReader(compressed)
 	if openErr != nil {
-		return openErr
+		return diagnostic.ArchiveGzip.Wrap(openErr)
 	}
 	defer func() { resultErr = errors.Join(resultErr, stream.Close()) }()
 	stream.Multistream(false)
@@ -117,18 +123,18 @@ func unpack(ctx context.Context, target *os.Root, data []byte) (resultErr error)
 	reader := tar.NewReader(limited)
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return diagnostic.Interrupted(err)
 		}
 		header, err := reader.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return err
+			return diagnostic.ArchiveTar.Wrap(err)
 		}
 		if !remaining[header.Name] || header.Typeflag != tar.TypeReg ||
 			header.Mode&0o100 == 0 || header.Size < 1 || header.Size > maxBinary {
-			return errors.New("unexpected, duplicate or invalid executable in release archive")
+			return diagnostic.ArchiveEntry.Wrap(errors.New("unexpected, duplicate or invalid executable in release archive"))
 		}
 		if err := writeRole(target, header.Name, reader); err != nil {
 			return fmt.Errorf("install %s: %w", header.Name, err)
@@ -136,11 +142,11 @@ func unpack(ctx context.Context, target *os.Root, data []byte) (resultErr error)
 		delete(remaining, header.Name)
 	}
 	if len(remaining) != 0 {
-		return errors.New("incomplete release archive, expected delegate, delegate-run, pueue and pueued")
+		return diagnostic.ArchiveIncomplete.Wrap(errors.New("incomplete release archive, expected delegate, delegate-run, pueue and pueued"))
 	}
 	// tar can stop before gzip's integrity trailer. Consume padding, checking
 	// the trailer and rejecting appended archives and non-padding content.
-	return checkTrailer(limited, compressed)
+	return diagnostic.ArchiveTrailer.Wrap(checkTrailer(limited, compressed))
 }
 
 func checkTrailer(limited *io.LimitedReader, compressed *bytes.Reader) error {

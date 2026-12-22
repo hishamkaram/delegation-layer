@@ -35,6 +35,12 @@ The matching CLI release must exist; setup never falls back to latest. Current
 main support does not prove that the published npm package includes setup or
 that its matching CLI release is available.
 
+If setup cannot install the CLI, `installer_setup_failed` means shell launch
+was not confirmed. Check the package and destination. `installer_launch_failed`
+means the shell could not start. Check `sh` and its permissions. For
+`installer_exit`, read the preceding installer output and check for files
+already installed before retrying. Keep existing files intact.
+
 CLI selection uses `--install-dir ABS`, then `DELEGATION_LAYER_INSTALL_DIR`, then
 `delegate` on PATH, then `$HOME/.local/bin/delegate`. An explicit directory wins
 even when PATH selects another installation. Follow the printed PATH correction

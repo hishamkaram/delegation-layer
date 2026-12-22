@@ -60,12 +60,25 @@ general phase guidance. Exit 3 alone does not authorize retry.
 | `login_recovery_unavailable` | Check the graphical login and permission to create the temporary job. On Linux with a manual host, use one active X11 or Wayland session for this user. Retry the same update when the session and user manager are available. |
 | `inspect_installation_upgrade` | Use the installation status above. A single supervisor cannot release this change. |
 
-For these six release checks, keep the original message and
-`reason_code`. The message names the check without exposing command output
-or local paths. An initial check may fail before an operation is saved, so
-later status can be idle. `check_installation` asks you to inspect the
-installation before trying again. If another check also failed and the
-action is `stop_and_report`, preserve the records and report both failures.
+Keep the first message, `reason_code` and any `detail_code`. Later status
+can be idle if the check ran before an operation was saved. A restored
+service does not restore canceled tasks. Follow `check_installation` before
+trying again. For `stop_and_report`, keep the records and report every
+failure shown. Never delete a lock or a saved operation to clear an error.
+
+| Where the update stopped | What to check |
+| --- | --- |
+| Previous installation | `release_layout_partial` names missing commands. Check the original directory for `delegate`, `delegate-run`, `pueue` and `pueued`. For a role detail such as `release_role_missing`, check the named executable, owner, type, execute bit and write access. A link or identity mismatch needs inspection of the original installation and active links. |
+| Package selection | For an invalid Homebrew descriptor, keg or npm handoff, check the version and launcher selected by the original installer. A package, policy or root mismatch requires the original operation and its settings. A downgrade refusal requires a newer release. |
+| Release download | For a request, redirect or HTTP error, check access to the published release. For invalid metadata, a missing platform or a manifest error, check the stable tag and matching asset and checksum. For staging or transfer errors check temporary storage and the connection. For `upgrade_canceled` or `upgrade_deadline_exceeded`, inspect status to see how far the update progressed. |
+| Release archive | For a missing or unreadable archive, check the package name, platform and file access. For `release_archive_checksum_mismatch`, verify the source and matching digest. For invalid gzip, tar, entries, trailing data or an incomplete archive, obtain an intact matching distribution. Never bypass verification. |
+| Local storage | Check available disk space, permissions and ownership for the reported stage. An unsafe record failed its privacy checks. An invalid record failed validation. Preserve both and check the original installation. If a lock, write, switch or cleanup is unconfirmed, inspect status before taking further action. A Gateway profile registration can also fail on this installation lock. Keep the profile intact. |
+| Saved operation | `upgrade_plan_invalid` means the plan could not be decoded or validated. Check which version created it. Invalid version labels, reason codes or stop-request IDs can block recovery. For `installation_destination_invalid` check that the installer and destination match. For `upgrade_participants_mismatch` preserve the original task roots. For `upgrade_target_mismatch` preserve the original installation and release directory. Keep all records for diagnosis. |
+| Offer | `upgrade_not_pending` and `upgrade_offer_absent` mean there is nothing to continue or discard respectively. For `upgrade_offer_mismatch`, compare the exact ID with status. For `upgrade_discard_unavailable`, preparation has started. Follow the saved operation. |
+| Task or supervisor preparation | If the prompt, inventory, cancellation or drain cannot be confirmed, inspect current tasks and supervisor status for the same root. A stop request alone does not prove closure. For `outcome_unknown: true` keep the operation ID and inspect status. Do not resend the supervisor request. |
+| Scheduler, Gateway or login recovery | Check the named service and original profile. A pause or resume marked `unconfirmed` needs a status check, even if another service recovered. For login registration or cleanup check the login session, job target and permissions. Keep the original job and operation ID. |
+| Automatic package update | A launch error means the updater could not start. For an unsuccessful exit, inspect its output. For `package_submission_unconfirmed`, inspect upgrade status and do not submit another job. |
+| Skill refresh | A pending item can follow successful activation. Check the receipt, target, bundle or hook named by its action. Keep local changes and review permissions. For `integration_refresh_interrupted`, inspect installed skills separately. |
 
 An armed recovery job targets the same pending operation at graphical login
 (macOS LaunchAgent or Linux systemd user graphical session). Previously

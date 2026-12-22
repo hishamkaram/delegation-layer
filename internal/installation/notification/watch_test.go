@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 )
 
 func watchFixture(t *testing.T, channel string) (activation.Binding, string) {
@@ -120,6 +121,11 @@ func TestUncertainNpmSubmissionSuppressesOnlyThatRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := w.inspect(t.Context())
+		if expected != nil {
+			if got := diagnostic.Codes(err); len(got) != 1 || got[0] != "package_submission_unconfirmed" {
+				t.Errorf("submission uncertainty lost: %v", got)
+			}
+		}
 		if !errors.Is(err, expected) || calls != wantCalls {
 			t.Fatalf("version %s: submissions %d, error %v; want %d and %v", version, calls, err, wantCalls, expected)
 		}

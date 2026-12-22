@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/installationupgrade/services"
 	gateway "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/installation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/policy"
 	"github.com/hishamkaram/delegation-layer/internal/installation/selector"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
@@ -157,7 +159,7 @@ func TestMismatchedSavedTargetCannotAuthorizeLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	state.Change.Target = filepath.Join(filepath.Dir(c.Target), "0.14.3-other")
-	if _, err = (Runtime{}).Status(t.Context(), state); !errors.Is(err, activation.ErrInvalid) {
+	if _, err = (Runtime{}).Status(t.Context(), state); !errors.Is(err, activation.ErrInvalid) || !slices.Contains(diagnostic.Codes(err), "upgrade_target_mismatch") {
 		t.Fatalf("reported inconsistent release: %v", err)
 	}
 }
@@ -296,12 +298,18 @@ func TestOnlyUnstartedExactOfferMayBeWithdrawn(t *testing.T) {
 	}
 }
 
+func requireDiscardConflict(t *testing.T, err error, code diagnostic.Code) {
+	t.Helper()
+	if !errors.Is(err, activation.ErrConflict) || !slices.Contains(diagnostic.Codes(err), code) {
+		t.Fatalf("expected discard conflict %s, got %v", code, err)
+	}
+}
+
 func checkDiscard(t *testing.T, phase activation.Phase) {
 	t.Helper()
 	c := interrupted(t, phase)
-	if _, err := DiscardOffer(t.Context(), "upgrade-v1:"+strings.Repeat("b", 32)); !errors.Is(err, activation.ErrConflict) {
-		t.Fatal("wrong ID accepted")
-	}
+	_, mismatch := DiscardOffer(t.Context(), "upgrade-v1:"+strings.Repeat("b", 32))
+	requireDiscardConflict(t, mismatch, "upgrade_offer_mismatch")
 	if phase == activation.Offered {
 		status, err := (Runtime{}).Run(t.Context(), Request{Installation: c.Installation})
 		if err == nil || status.Reason != "offer_release_missing" || status.Next != "delegate upgrade --discard-offer "+c.Operation {
@@ -316,9 +324,7 @@ func checkDiscard(t *testing.T, phase activation.Phase) {
 		assertCleared(t)
 		return
 	}
-	if !errors.Is(err, activation.ErrConflict) {
-		t.Fatalf("unexpected discard result: %+v %v", report, err)
-	}
+	requireDiscardConflict(t, err, "upgrade_discard_unavailable")
 	s, err := activation.Read()
 	if err != nil || s.Change == nil || s.Change.Operation != c.Operation || s.Change.Phase != phase {
 		t.Fatalf("wrong operation affected: %+v %v", s, err)
@@ -630,4 +636,104 @@ func abortWithoutWritableDirectory(t *testing.T) Report {
 		t.Fatalf("wanted refusal and publication failure: %v", err)
 	}
 	return report
+}
+
+func TestInvalidSavedPlanDoesNotProjectUncheckedFields(t *testing.T) {
+	c := interrupted(t, activation.Offered)
+	err := activation.WithLease(t.Context(), func(l *activation.Lease) error {
+		state := l.Snapshot()
+		var invalid plan
+		if err := json.Unmarshal(state.Change.Plan, &invalid); err != nil {
+			return err
+		}
+		invalid.Version = "PRIVATE"
+		data, err := json.Marshal(invalid)
+		if err != nil {
+			return err
+		}
+		state.Change.Plan = data
+		return l.Save(state)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := activation.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(report Report, err error) {
+		t.Helper()
+		if !errors.Is(err, activation.ErrInvalid) || !slices.Contains(diagnostic.Codes(err), "upgrade_plan_invalid") || report.Reason != "" || report.Version != "" {
+			t.Errorf("invalid plan leaked into report or lost diagnosis: %+v, %v", report, err)
+		}
+	}
+	runtime := Runtime{}
+	check(runtime.Status(t.Context(), state))
+	check(runtime.Run(t.Context(), Request{Installation: c.Installation}))
+}
+
+func changedOffer(t *testing.T, change func(*plan)) (activation.State, plan) {
+	t.Helper()
+	interrupted(t, activation.Offered)
+	state, err := activation.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved plan
+	if err = json.Unmarshal(state.Change.Plan, &saved); err != nil {
+		t.Fatal(err)
+	}
+	change(&saved)
+	state.Change.Plan, err = json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state, saved
+}
+
+func TestSavedPlanDiagnosticsTrustOnlyValidatedFields(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		code   diagnostic.Code
+		change func(*plan)
+	}{
+		{"old version", "upgrade_plan_invalid", func(p *plan) { p.OldVersion = "PRIVATE" }},
+		{"failure", "upgrade_plan_invalid", func(p *plan) { p.Failure = "PRIVATE" }},
+		{"requested", "upgrade_plan_invalid", func(p *plan) { p.Participants[0].Requested = []string{"PRIVATE"} }},
+		{"participant", "upgrade_participants_mismatch", func(p *plan) { p.Participants = p.Participants[1:] }},
+		{"reordered roots", "upgrade_participants_mismatch", func(p *plan) { slices.Reverse(p.Participants) }},
+		{"valid prior diagnostics", "", func(p *plan) {
+			p.Failure = "future_reason_2"
+			p.Participants[0].Requested = []string{strings.Repeat("c", 32)}
+		}},
+		{"prior prerelease", "", func(p *plan) { p.OldVersion = "0.14.1-rc.1" }},
+		{"first install", "", func(p *plan) { p.OldVersion = "" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, saved := changedOffer(t, tc.change)
+			got, err := (Runtime{}).Status(t.Context(), state)
+			if tc.code == "" {
+				if err != nil || got.Active != saved.OldVersion || got.Reason != saved.Failure || !slices.Equal(got.Requested, saved.Participants[0].Requested) {
+					t.Fatalf("valid prior version rejected: %+v %v", got, err)
+				}
+				return
+			}
+			if !errors.Is(err, activation.ErrInvalid) || !slices.Contains(diagnostic.Codes(err), tc.code) || got.Active != "" || got.Reason != "" || len(got.Requested) != 0 {
+				t.Errorf("unvalidated plan fields or missing %s: %+v, %v", tc.code, got, err)
+			}
+		})
+	}
+}
+
+func TestInvalidDestinationIsNotTargetMismatch(t *testing.T) {
+	c := interrupted(t, activation.Offered)
+	state, err := activation.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Change.Installation.Source = filepath.Join(c.Installation.Bin, "other")
+	_, err = (Runtime{}).Status(t.Context(), state)
+	if !errors.Is(err, activation.ErrInvalid) || !slices.Contains(diagnostic.Codes(err), "installation_destination_invalid") {
+		t.Errorf("wrong destination diagnosis: %v", err)
+	}
 }

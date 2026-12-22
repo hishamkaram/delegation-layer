@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/integrations/documents"
 	"github.com/hishamkaram/delegation-layer/internal/installation/integrations/internal/replacement"
 	"github.com/hishamkaram/delegation-layer/internal/installation/release"
@@ -25,15 +26,17 @@ type Result struct {
 	Action string `json:"action,omitempty"`
 }
 
-const review = "Review the existing global skill and its local changes before updating it with the original installer."
-
 // RefreshSelected runs after activation. Pending integration work never requests
 // another native activation, updates trust, or re-enables a removed item.
 func RefreshSelected(ctx context.Context, executable, version string) ([]Result, error) {
 	if !filepath.IsAbs(executable) || filepath.Base(executable) != "delegate" || !release.Stable(version) {
 		return nil, errors.New("missing selected Delegate release identity")
 	}
-	return refresh(ctx, func() (documents.Bundle, error) { return documents.Load(ctx, executable, version) })
+	results, err := refresh(ctx, func() (documents.Bundle, error) { return documents.Load(ctx, executable, version) })
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return results, diagnostic.SkillInterrupted.At(err)
+	}
+	return results, err
 }
 
 func refresh(ctx context.Context, load func() (documents.Bundle, error)) ([]Result, error) {
@@ -42,11 +45,11 @@ func refresh(ctx context.Context, load func() (documents.Bundle, error)) ([]Resu
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, err
+		return nil, diagnostic.SkillHome.Wrap(err)
 	}
 	home, err = filepath.EvalSymlinks(home)
 	if err != nil || !filepath.IsAbs(home) {
-		return nil, errors.Join(os.ErrInvalid, err)
+		return nil, diagnostic.SkillHome.Wrap(errors.Join(os.ErrInvalid, err))
 	}
 	results := pluginNotices(home)
 	registry := filepath.Join(home, ".local/share/delegation-layer/integrations")
@@ -55,21 +58,21 @@ func refresh(ctx context.Context, load func() (documents.Bundle, error)) ([]Resu
 		return results, nil
 	}
 	if err != nil {
-		return results, err
+		return results, diagnostic.ReceiptRead.Wrap(err)
 	}
 	if owner.Mode&0o077 != 0 {
 		return append(results, Result{Item: "global skills", Status: "pending", Action: "Check ownership and permissions of your Delegate integration receipts."}), nil
 	}
 	entries, err := os.ReadDir(registry)
 	if err != nil {
-		return results, err
+		return results, diagnostic.ReceiptRead.Wrap(err)
 	}
 	if len(entries) == 0 {
 		return results, nil
 	}
 	bundle, err := load()
 	if err != nil {
-		return results, err
+		return results, diagnostic.SkillBundle.Wrap(err)
 	}
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".json") {
@@ -84,7 +87,7 @@ func refresh(ctx context.Context, load func() (documents.Bundle, error)) ([]Resu
 }
 
 func refreshRecord(ctx context.Context, home, path string, bundle documents.Bundle) Result {
-	pending := Result{Item: "global skill", Status: "pending", Action: review}
+	pending := Result{Item: "global skill", Status: "pending", Action: diagnostic.ReceiptRead.Message()}
 	receipt, err := document(path)
 	if err != nil || receipt.Before.Mode&0o077 != 0 {
 		return pending
@@ -96,21 +99,25 @@ func refreshRecord(ctx context.Context, home, path string, bundle documents.Bund
 	pending.Item = record.Target
 	version := bundle.Version
 	if semver.Compare("v"+version, "v"+record.Version) < 0 {
+		pending.Action = "The skill is newer than the selected release. Keep the newer skill or review it with the original installer."
 		return pending
 	}
 	changes, err := plan(home, &record, bundle)
 	if err != nil {
+		pending.Action = diagnostic.Summary(err, diagnostic.SkillLayout)
 		return pending
 	}
 	if len(changes) == 0 {
 		return Result{Item: record.Target, Status: "current"}
 	}
 	if version == record.Version {
+		pending.Action = "The same release contains different skill files. Review the bundle with the original installer."
 		return pending
 	}
 	record.Version = version
 	receipt.Data, err = controlrecord.MarshalCanonical(record)
 	if err != nil {
+		pending.Action = "Cannot prepare the new skill receipt. Keep the existing skill and receipt."
 		return pending
 	}
 	if err = replacement.Apply(ctx, append(changes, receipt)); err != nil {

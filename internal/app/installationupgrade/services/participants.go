@@ -13,6 +13,7 @@ import (
 	gateway "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/installation"
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/options"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 )
 
@@ -35,20 +36,20 @@ func (r Runtime) Inspect(parent context.Context, b activation.Binding, previous 
 	defer cancel()
 	host, err := schedulerhost.InspectUpgrade(ctx, b.Root, r.Registry)
 	if err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, diagnostic.SchedulerInspect.At(err)
 	}
 	s := Snapshot{Scheduler: host}
 	executable := filepath.Join(previous, "delegate")
 	if host.Active {
 		resolved, resolveErr := filepath.EvalSymlinks(executable)
 		if resolveErr != nil || host.Executable != resolved {
-			return Snapshot{}, errors.Join(activation.ErrConflict, resolveErr)
+			return Snapshot{}, diagnostic.SchedulerInspect.At(errors.Join(activation.ErrConflict, resolveErr))
 		}
 	}
 	for _, profile := range append([]string{""}, b.Profiles...) {
 		g, err := gateway.Inspect(ctx, b.Root, profile, executable, r.dependencies(executable))
 		if err != nil {
-			return Snapshot{}, err
+			return Snapshot{}, diagnostic.GatewayInspect.At(err)
 		}
 		if g.Profile != "" {
 			s.Gateways = append(s.Gateways, g)
@@ -93,11 +94,11 @@ func (r Runtime) Pause(parent context.Context, root string, s Snapshot) error {
 	ctx, cancel := context.WithTimeout(parent, time.Minute)
 	defer cancel()
 	if err := schedulerhost.PauseUpgrade(ctx, root, s.Scheduler, r.Registry); err != nil {
-		return err
+		return diagnostic.SchedulerPause.At(err)
 	}
 	for _, g := range s.Gateways {
 		if err := gateway.Pause(ctx, g, r.dependencies(g.Previous)); err != nil {
-			return err
+			return diagnostic.GatewayPause.At(err)
 		}
 	}
 	return nil
@@ -112,9 +113,10 @@ func (r Runtime) Resume(parent context.Context, root string, s Snapshot, executa
 	defer cancel()
 	var result error
 	s.Scheduler, result = r.scheduler(ctx, root, s.Scheduler, executable, start)
+	result = diagnostic.SchedulerResume.At(result)
 	for _, g := range s.Gateways {
 		profileCtx, stop := context.WithTimeout(parent, time.Minute)
-		result = errors.Join(result, r.connector(profileCtx, root, g, executable, operation, start))
+		result = errors.Join(result, diagnostic.GatewayResume.At(r.connector(profileCtx, root, g, executable, operation, start)))
 		stop()
 	}
 	return s, result

@@ -6,6 +6,18 @@ import { parseInstallCliArguments } from "./arguments.mjs";
 import { existingPath } from "../filesystem.mjs";
 import { packageVersion } from "./version.mjs";
 
+// Only this module constructs public shell diagnostics. Native errors remain private.
+class InstallerFailure extends Error {}
+
+export function installerFailure(cause) {
+  if (cause instanceof InstallerFailure) return cause.message;
+  return "installer_setup_failed. Check the installer package and destination before proceeding.";
+}
+
+function launchFailure(cause) {
+  return new InstallerFailure("installer_launch_failed. Could not start sh. Check shell availability and permissions.", { cause });
+}
+
 const usageText = "Usage: delegation-layer install-cli [--version VERSION] [--install-dir ABSOLUTE_DIR]";
 
 export async function main(argumentsList, {
@@ -44,17 +56,24 @@ export async function main(argumentsList, {
   }
 
   await new Promise((resolvePromise, reject) => {
-    const child = spawnProcess("sh", installerArguments, {
-      env: childEnvironment,
-      stdio: "inherit",
-    });
-    child.on("error", reject);
+    let child;
+    try {
+      child = spawnProcess("sh", installerArguments, {
+        env: childEnvironment,
+        stdio: "inherit",
+      });
+    } catch (cause) {
+      reject(launchFailure(cause));
+      return;
+    }
+    child.on("error", (cause) => reject(launchFailure(cause)));
     child.on("exit", (code, signal) => {
       if (code === 0) {
         resolvePromise();
         return;
       }
-      reject(new Error(`CLI installer exited with ${signal ?? `status ${code}`}`));
+      const outcome = signal ? "terminated by a signal" : `exited with status ${code}`;
+      reject(new InstallerFailure(`installer_exit. CLI installer ${outcome}. Review the installer output above.`));
     });
   });
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/download"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
@@ -48,7 +49,7 @@ func (d Dependencies) releaseControl(dir, supervisor string) supervisorcontrol.C
 func NPMUpgrade(ctx context.Context, a Arguments, handoff []string, d Dependencies, stdout, stderr io.Writer) int {
 	pkg, err := ParseArguments(handoff)
 	if err != nil || pkg.Command != "upgrade" || pkg.Upgrade.Channel != "npm" || a.Command != "upgrade" || a.Upgrade.Archive != "" || a.Upgrade.Login != "" {
-		return presentation.Write(stdout, a.JSON, installationupgrade.Report{}, activation.ErrConflict)
+		return presentation.Write(stdout, a.JSON, installationupgrade.Report{}, diagnostic.Handoff.Wrap(activation.ErrConflict))
 	}
 	u := pkg.Upgrade
 	u.Status, u.Continue, u.Ask = a.Upgrade.Status, a.Upgrade.Continue, a.Upgrade.Ask
@@ -61,12 +62,12 @@ func preferenceBin(state activation.State, u commandinput.UpgradeOptions) (strin
 	if u.Channel == "npm" && u.InstallDir != "" {
 		base, err := activation.Directory()
 		if err != nil || u.InstallDir != filepath.Join(base, "npm", "bin") {
-			return "", activation.ErrInvalid
+			return "", diagnostic.Preference.Wrap(activation.ErrInvalid)
 		}
 		return u.InstallDir, nil
 	}
 	current, err := entry.Current(state)
-	return current.PreferenceBin(), err
+	return current.PreferenceBin(), diagnostic.Selection.Wrap(err)
 }
 
 func installCommand(ctx context.Context, a Arguments, d Dependencies, stdout, stderr io.Writer) int {
@@ -90,7 +91,7 @@ func install(ctx context.Context, a commandinput.Values, d Dependencies, stderr 
 	}
 	root, err := statepath.ResolveRoot(a.Root)
 	if err != nil {
-		return installationupgrade.Report{}, err
+		return installationupgrade.Report{}, diagnostic.Root.Wrap(err)
 	}
 	if u.DiscardOffer != "" {
 		return installationupgrade.DiscardOffer(ctx, u.DiscardOffer)
@@ -158,27 +159,27 @@ func installationRequest(ctx context.Context, root string, state activation.Stat
 	}
 	current, err := entry.Current(state)
 	if err != nil {
-		return q, err
+		return q, diagnostic.Selection.Wrap(err)
 	}
 	q.Installation = current.Installation
 	if u.Login != "" {
 		if filepath.Base(current.Self) != "delegate" {
-			return q, activation.ErrConflict
+			return q, diagnostic.LoginTarget.Wrap(activation.ErrConflict)
 		}
 		q.LoginTarget = filepath.Dir(current.Self)
 		if state.Change != nil && state.Change.Operation == u.Login && q.LoginTarget != state.Change.Target {
-			return q, activation.ErrConflict
+			return q, diagnostic.LoginTarget.Wrap(activation.ErrConflict)
 		}
 		return q, nil
 	}
 	if state.Change != nil {
 		if current.Installation.Bin == "" && current.Self != filepath.Join(state.Change.Installation.Bin, "delegate") {
-			return q, activation.ErrConflict
+			return q, diagnostic.Binding.Wrap(activation.ErrConflict)
 		}
 		return q, nil
 	}
 	if u.Continue {
-		return q, activation.ErrConflict
+		return q, diagnostic.Continue.Wrap(activation.ErrConflict)
 	}
 	if current.Installation.Channel == "homebrew" {
 		q.Archive, err = current.FormulaArchive()
@@ -202,7 +203,7 @@ func activateNPM(ctx context.Context, i activation.Installation, q installationu
 	if machine {
 		argv = append(argv, "--json")
 	}
-	return syscall.Exec(argv[0], argv, os.Environ())
+	return diagnostic.PackageLaunch.Wrap(syscall.Exec(argv[0], argv, os.Environ()))
 }
 
 func (d Dependencies) installationStatus(ctx context.Context, state activation.State, u commandinput.UpgradeOptions, stderr io.Writer) (installationupgrade.Report, error) {

@@ -97,7 +97,7 @@ func (p UpgradePreflight) Validate() error {
 			return infraorigin.ErrIdentity
 		}
 	case UpgradePreflightFailed:
-		if !validUpgradeReason(p.ReasonCode) {
+		if !ValidReason(p.ReasonCode) {
 			return infraorigin.ErrIdentity
 		}
 	default:
@@ -203,7 +203,7 @@ func (f UpgradeFailureFact) Validate() error {
 	if f == (UpgradeFailureFact{}) {
 		return nil
 	}
-	if !validUpgradeReason(f.ReasonCode) || !validUpgradeReason(f.NextAction) {
+	if !ValidReason(f.ReasonCode) || !ValidReason(f.NextAction) {
 		return infraorigin.ErrIdentity
 	}
 	if err := f.validateResource(); err != nil {
@@ -274,7 +274,7 @@ func (o UpgradeOutcome) Validate() error {
 			return err
 		}
 	}
-	if o.ReasonCode != "" && !validUpgradeReason(o.ReasonCode) {
+	if o.ReasonCode != "" && !ValidReason(o.ReasonCode) {
 		return infraorigin.ErrIdentity
 	}
 	return o.validateFailureFact()
@@ -287,7 +287,8 @@ func (o UpgradeOutcome) validateFailureFact() error {
 	return o.FailureFact.Validate()
 }
 
-func validUpgradeReason(value string) bool {
+// ValidReason checks the wire format without restricting future reason codes.
+func ValidReason(value string) bool {
 	if value == "" || len(value) > 96 {
 		return false
 	}

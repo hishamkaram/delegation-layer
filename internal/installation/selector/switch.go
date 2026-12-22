@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/internal/staged"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/diskbarrier"
 )
@@ -70,22 +71,22 @@ func publishRoles(i activation.Installation, before Layout) error {
 		target := filepath.Join(Link(i), role)
 		if current, err := os.Readlink(path); err == nil {
 			if current != target {
-				return ErrConflict
+				return failedCheck(role, string(diagnostic.RoleLink), diagnostic.RoleLink.Wrap(ErrConflict))
 			}
 			continue
 		}
 		if before.Previous == "" {
 			if err := os.Symlink(target, path); err != nil {
-				return err
+				return failedCheck(role, string(diagnostic.RolePublish), diagnostic.RolePublish.Wrap(err))
 			}
 			continue
 		}
 		id, err := identity(path)
 		if err != nil || n >= len(before.Loose) || id != before.Loose[n] {
-			return errors.Join(ErrConflict, err)
+			return failedCheck(role, string(diagnostic.RoleChanged), diagnostic.RoleChanged.Wrap(errors.Join(ErrConflict, err)))
 		}
 		if err = replace(path, target); err != nil {
-			return err
+			return failedCheck(role, string(diagnostic.RolePublish), diagnostic.RolePublish.Wrap(err))
 		}
 	}
 	return diskbarrier.Directory(i.Bin)

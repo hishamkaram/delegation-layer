@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/interrupt"
 	"github.com/hishamkaram/delegation-layer/internal/tui"
 	"github.com/hishamkaram/delegation-layer/internal/tui/hangup"
@@ -27,7 +28,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if parsed, err := app.ParseArguments(args); err == nil {
 		if routeErr := routeInstallation(parsed, args); routeErr != nil {
-			if _, err := fmt.Fprintln(stderr, "Delegate startup paused. Check delegate upgrade --status before starting work."); err != nil {
+			if _, err := fmt.Fprintln(stderr, "Delegate startup paused.", diagnostic.Summary(routeErr, diagnostic.Selection)); err != nil {
 				return 1
 			}
 			return 3
