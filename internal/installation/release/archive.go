@@ -21,6 +21,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
+	"github.com/hishamkaram/delegation-layer/internal/pathstate"
 )
 
 // Archive binds a platform tarball to the checksum supplied by its package.
@@ -163,7 +164,7 @@ func (a Archive) prepare(ctx context.Context, parent, name string) (string, erro
 	}
 	data, err := readRegular(a.Path, MaxArchiveSize)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if pathstate.OnlyMissing(err) {
 			return "", diagnostic.ArchiveMissing.Wrap(err)
 		}
 		return "", diagnostic.Storage(diagnostic.ArchiveRead, fmt.Errorf("read release archive: %w", err))
