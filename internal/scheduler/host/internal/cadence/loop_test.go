@@ -1,6 +1,7 @@
 package cadence
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -11,6 +12,29 @@ import (
 
 	"github.com/jonboulle/clockwork"
 )
+
+func TestRetentionLoopWorkerCancellationNeverEntersPrune(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	config := hostretention.Config{OlderThan: "30d", Run: func(context.Context, func(context.Context) error) hostretention.Run {
+		t.Fatal("canceled worker entered prune")
+		return hostretention.Run{}
+	}}
+	result := runCycle(ctx, clockwork.NewFakeClock(), config, nil)
+	if result.failure != "" || result.run == nil || result.run.Outcome != hostretention.Interrupted {
+		t.Fatalf("lost interruption: %+v", result)
+	}
+}
+
+func TestRetentionLoopRefusesSuccessWithoutAStart(t *testing.T) {
+	config := hostretention.Config{OlderThan: "30d", Run: func(context.Context, func(context.Context) error) hostretention.Run {
+		return hostretention.Run{Outcome: hostretention.Completed}
+	}}
+	result := runCycle(t.Context(), clockwork.NewFakeClock(), config, nil)
+	if result.failure != "retention_observation_unconfirmed" || result.run != nil {
+		t.Fatalf("accepted completion without activation: %+v", result)
+	}
+}
 
 func requireNoRun(t *testing.T, r *retentionfixture.ScriptedRetention) {
 	t.Helper()
@@ -41,7 +65,7 @@ func TestRetentionLoopRunsAgainOnlyAfterTheIntervalSinceCompletion(t *testing.T)
 		t.Fatalf("in-flight status = %+v", loop.Status())
 	}
 	clock.Advance(time.Hour) // The run's duration does not count toward the interval.
-	script.Results <- hostretention.Run{Outcome: hostretention.Completed, Counts: hostretention.Counts{Retired: 2}}
+	script.Results <- hostretention.Run{Outcome: hostretention.Completed, Counts: hostretention.Counts{Examined: 2, Eligible: 2, Retired: 2}}
 	loop.Finish(hostgate.Receive(t, loop.done))
 	finished := clock.Now().UTC()
 	status := loop.Status()

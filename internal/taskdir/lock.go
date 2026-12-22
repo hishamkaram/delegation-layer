@@ -1,6 +1,8 @@
 package taskdir
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -8,6 +10,29 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordfault"
 )
+
+// TryAcquireRetentionContext excludes other prune runs on this root, without
+// taking maintenance or bootstrap. Call release once after the last batch and
+// its stores have closed. The lock inode remains in place across invocations.
+func (s *Store) TryAcquireRetentionContext(ctx context.Context) (release func() error, err error) {
+	if ctx == nil {
+		return nil, task.ErrInvalidPermit
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	opening, err := s.openRootedLock(filepath.Join(s.Root, ".retention.lock"), filelease.LockLevelNone, true, s.lockHooks)
+	if err != nil {
+		return nil, err
+	}
+	// The descriptor stays private so even a failed explicit unlock can
+	// discard the last reference, while reporting both failures.
+	lock := opening.Borrow()
+	if err = lock.LockEXNonblockingContext(ctx); err != nil {
+		return nil, errors.Join(err, opening.Discard())
+	}
+	return func() error { return errors.Join(lock.Unlock(), opening.Discard()) }, nil
+}
 
 func (s *Store) openLock(path string, level filelease.LockLevel) (*filelease.LockFile, error) {
 	opening, err := s.openRootedLock(path, level, true, s.lockHooks)

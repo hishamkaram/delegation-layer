@@ -62,9 +62,11 @@ func serveConnection(ctx context.Context, conn *net.UnixConn, epoch hostjournal.
 		case "health":
 			return hostwire.Write(conn, hostwire.HealthResponse{Status: response.Status, Accepted: response.Accepted, Code: response.Code, Health: response.health})
 		case "retention":
-			retention := hostwire.RetentionResponse{Status: response.Status, Accepted: response.Accepted, Code: response.Code}
+			return hostwire.Write(conn, response.legacyRetention())
+		case hostwire.RetentionV2Action:
+			retention := hostwire.RetentionV2Response{Status: response.Status, Accepted: response.Accepted, Code: response.Code}
 			if response.retention != nil {
-				retention.Retention = hostwire.EncodeRetention(*response.retention)
+				retention.Report = hostwire.EncodeObservation(*response.retention)
 			}
 			return hostwire.Write(conn, retention)
 		}
@@ -72,4 +74,15 @@ func serveConnection(ctx context.Context, conn *net.UnixConn, epoch hostjournal.
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (response controlResponse) legacyRetention() hostwire.RetentionResponse {
+	reply := hostwire.RetentionResponse{Status: response.Status, Accepted: response.Accepted, Code: response.Code}
+	if response.retention != nil && response.retention.State == hostretention.Unknown {
+		// A v1 reader cannot represent a policy with no trusted age.
+		reply.Code = "retention_unavailable"
+	} else if response.retention != nil {
+		reply.Retention = hostwire.EncodeRetention(*response.retention)
+	}
+	return reply
 }

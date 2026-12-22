@@ -56,7 +56,7 @@ type HealthResponse struct {
 
 // Reply is the exact set of control replies accepted by a client.
 type Reply interface {
-	Response | HealthResponse | RetentionResponse
+	Response | HealthResponse | RetentionResponse | RetentionV2Response
 }
 
 type frame interface{ Child | Request | Reply }

@@ -6,7 +6,9 @@ import (
 	"maps"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/maintenance"
 	hostretention "github.com/hishamkaram/delegation-layer/internal/scheduler/host/retention"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/jonboulle/clockwork"
 )
 
@@ -17,25 +19,51 @@ const retentionRecheck = time.Hour
 // Loop is owned by the service loop, which alone calls its methods.
 // At most one run is in flight; done is non-nil exactly while it runs.
 type Loop struct {
-	config hostretention.Config
-	clock  clockwork.Clock
-	timer  clockwork.Timer
-	due    time.Time
-	done   chan hostretention.Run
-	cancel context.CancelFunc
-	paused bool
+	config  hostretention.Config
+	source  hostretention.Source
+	clock   clockwork.Clock
+	timer   clockwork.Timer
+	due     time.Time
+	done    chan completion
+	cancel  context.CancelFunc
+	hold    func() (bool, error)
+	session *maintenance.Session
+	reason  string
+	action  string
 	// stopped is set once the host stops; no run starts afterward.
 	stopped bool
 	last    *hostretention.Run
 }
 
-// New prepares an idle loop. The service determines when to start it.
-func New(config hostretention.Config, clock clockwork.Clock) Loop {
-	return Loop{config: config, clock: clock}
+type completion struct {
+	run     *hostretention.Run
+	failure string
+}
+
+// New restores only the timer selected by the session owner. A temporary
+// override never advances a saved timer, even if the two ages are equal.
+func New(session *maintenance.Session, clock clockwork.Clock, hold func() (bool, error)) Loop {
+	r := Loop{config: session.Config, source: session.Source, clock: clock, hold: hold}
+	if session.Config.Enabled() {
+		r.session = session
+		r.last = session.Last
+		if session.Unfinished {
+			r.pause(hostretention.FinishUnconfirmed)
+		} else if r.last != nil {
+			r.afterRun()
+		}
+	}
+	return r
+}
+
+// Unavailable reports a damaged or unreadable policy without inventing an
+// age, and keeps maintenance off while the scheduler continues serving.
+func Unavailable(reason string) Loop {
+	return Loop{reason: reason, action: "stop_and_report"}
 }
 
 // Results is enabled only while a run is in flight.
-func (r *Loop) Results() <-chan hostretention.Run { return r.done }
+func (r *Loop) Results() <-chan completion { return r.done }
 
 // Ticks supplies only the pending wakeup, never the timer itself.
 func (r *Loop) Ticks() <-chan time.Time {
@@ -46,36 +74,145 @@ func (r *Loop) Ticks() <-chan time.Time {
 }
 
 func (r *Loop) Start(ctx context.Context) {
-	if !r.config.Enabled() || r.done != nil || r.paused || r.stopped {
+	if !r.config.Enabled() || r.done != nil || r.reason != "" || r.stopped || r.timer != nil || ctx.Err() != nil {
 		return
 	}
+	if r.clock.Now().UTC().Before(r.due) {
+		r.arm()
+		return
+	}
+	if r.hold != nil {
+		wait, err := r.hold()
+		if err != nil {
+			r.pause(hostretention.UpgradeUnverified)
+			return
+		}
+		if wait {
+			// The replacement must be able to answer readiness probes while
+			// the installation owner finishes all participants.
+			r.timer = r.clock.NewTimer(time.Second)
+			return
+		}
+	}
 	runCtx, cancel := context.WithCancel(ctx)
-	done := make(chan hostretention.Run, 1)
+	done := make(chan completion, 1)
 	r.done, r.cancel = done, cancel
-	run, clock := r.config.Run, r.clock
-	go func() {
-		started := clock.Now().UTC()
-		result := run(runCtx)
-		result.StartedAt, result.FinishedAt = started, clock.Now().UTC()
-		done <- result
-	}()
+	run, clock, session := r.config, r.clock, r.session
+	go func() { done <- runCycle(runCtx, clock, run, session) }()
+}
+
+func runCycle(runCtx context.Context, clock clockwork.Clock, config hostretention.Config, session *maintenance.Session) completion {
+	started := clock.Now().UTC()
+	attempt := activation{session: session, started: started}
+	result := hostretention.Run{Outcome: hostretention.Interrupted}
+	if runCtx.Err() == nil {
+		result = config.Run(runCtx, func(ctx context.Context) error {
+			if err := runCtx.Err(); err != nil {
+				return err
+			}
+			return attempt.beforeApply(ctx)
+		})
+	}
+	result.StartedAt, result.FinishedAt = started, clock.Now().UTC()
+	// Wall time may move backwards. Never schedule an earlier retry because
+	// of rollback and never relax validation for externally supplied times.
+	if result.FinishedAt.Before(started) {
+		result.FinishedAt = started
+	}
+	result.Refusals = maps.Clone(result.Refusals)
+	// H remains held through this bounded final transaction, even during
+	// cancellation at logout or during an upgrade pause.
+	return attempt.finish(context.WithoutCancel(runCtx), result)
+}
+
+// The single cycle worker owns this synchronous callback until Run returns.
+type activation struct {
+	session                   *maintenance.Session
+	started                   time.Time
+	called, active, uncertain bool
+}
+
+func (a *activation) beforeApply(ctx context.Context) error {
+	if a.called || ctx == nil {
+		a.uncertain = true
+		return hostretention.ErrInvalid
+	}
+	a.called = true
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if a.session != nil {
+		if err := a.session.Begin(ctx, a.started); err != nil {
+			a.uncertain = ctx.Err() == nil || !prooferr.ContextInterruptionOnly(err)
+			return err
+		}
+	}
+	a.active = true
+	return nil
+}
+
+func (a *activation) finish(ctx context.Context, result hostretention.Run) completion {
+	if a.uncertain {
+		return completion{failure: hostretention.StartUnconfirmed}
+	}
+	if !a.active && !hostretention.ValidPreflight(result) {
+		return completion{failure: hostretention.ObservationUnconfirmed}
+	}
+	if a.active && !hostretention.ValidRun(result) {
+		return completion{failure: hostretention.FinishUnconfirmed}
+	}
+	if a.session != nil {
+		if a.active {
+			if err := a.session.End(ctx, result); err != nil {
+				return completion{run: &result, failure: hostretention.FinishUnconfirmed}
+			}
+		} else if err := a.session.Observe(ctx, result); err != nil {
+			return completion{run: &result, failure: hostretention.ObservationUnconfirmed}
+		}
+	}
+	return completion{run: &result}
 }
 
 // Finish records a joined run and arms the next one unless it faulted.
-func (r *Loop) Finish(result hostretention.Run) {
+func (r *Loop) Finish(result completion) {
 	r.cancel()
 	r.done, r.cancel = nil, nil
-	result.Refusals = maps.Clone(result.Refusals)
-	r.last = &result
-	if result.Outcome == hostretention.Fault {
-		r.paused, r.due = true, time.Time{}
+	if result.run != nil {
+		r.last = result.run
+	}
+	if result.failure != "" {
+		r.pause(result.failure)
 		return
 	}
-	if r.stopped {
+	r.afterRun()
+	if !r.due.IsZero() {
+		r.arm()
+	}
+}
+
+func (r *Loop) afterRun() {
+	if r.last.Outcome == hostretention.Fault {
+		r.pause(r.last.ReasonCode)
 		return
 	}
-	r.due = r.clock.Now().UTC().Add(hostretention.Interval)
-	r.arm()
+	r.due = time.Time{}
+	if !r.stopped {
+		r.due = r.last.FinishedAt.Add(hostretention.Interval)
+	}
+}
+
+func (r *Loop) pause(reason string) {
+	r.due = time.Time{}
+	r.reason = reason
+	if r.reason == "" {
+		r.reason = "retention_run_failed"
+	}
+	r.action = "stop_and_report"
+	if reason == hostretention.FinishUnconfirmed || reason == hostretention.StartUnconfirmed {
+		r.action = hostretention.ReviewEvidence
+	} else if r.source == hostretention.Saved && reason != hostretention.UpgradeUnverified && reason != hostretention.ObservationUnconfirmed {
+		r.action = "review_and_reenable_retention"
+	}
 }
 
 func (r *Loop) arm() {
@@ -108,14 +245,18 @@ func (r *Loop) StopScheduling() {
 
 func (r *Loop) Status() hostretention.Status {
 	if !r.config.Enabled() {
-		return hostretention.Status{State: hostretention.Disabled}
+		if r.reason != "" {
+			return hostretention.Status{State: hostretention.Unknown, Reason: r.reason, NextAction: r.action}
+		}
+		return hostretention.Status{State: hostretention.Disabled, Source: r.source}
 	}
-	status := hostretention.Status{State: hostretention.Idle, OlderThan: r.config.OlderThan}
+	status := hostretention.Status{State: hostretention.Idle, OlderThan: r.config.OlderThan, Source: r.source}
 	switch {
 	case r.done != nil:
 		status.State = hostretention.Running
-	case r.paused:
+	case r.reason != "":
 		status.State = hostretention.Paused
+		status.Reason, status.NextAction = r.reason, r.action
 	case !r.due.IsZero():
 		due := r.due
 		status.NextDueAt = &due

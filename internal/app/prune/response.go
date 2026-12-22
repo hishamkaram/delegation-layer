@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+const RetentionBusy = "retention_busy"
+
 // Response reports one prune invocation. Counts are this
 // invocation's observations; byte totals are logical sizes, never freed space.
 type Response struct {
@@ -68,6 +70,9 @@ func WriteHuman(output *strings.Builder, report *Response) {
 		fmt.Fprintf(output, " next_action=%s", report.NextAction)
 	}
 	output.WriteByte('\n')
+	if report.ReasonCode == RetentionBusy {
+		output.WriteString("Another cleanup is running for this task history. Retry after it finishes.\n")
+	}
 	for _, reason := range pruneRefusalReasons(report.Refusals) {
 		fmt.Fprintf(output, "refused reason=%s count=%d\n", reason, report.Refusals[reason])
 	}

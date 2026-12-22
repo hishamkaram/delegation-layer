@@ -263,13 +263,17 @@ command as separate, explicit maintenance: preview with
 `delegate tasks prune --older-than AGE --json`, then add `--apply` deliberately.
 It is not a recovery step for a deadline or a blocked upgrade, it refuses every
 task it cannot prove closed and unreferenced, and it is one-way for the root.
-Never remove task directories by hand. A user who wants this to happen without
-remembering can start the host with
-[`scheduler serve --retention-older-than AGE`](cli-reference.md#automatic-retention);
-it runs only while that host runs. `prune` stopping with
-`reason_code: runtime_transition_pending` means an upgrade, migration or
-supervisor restart is unfinished: finish that first, then rerun the same
-command. Automatic retention skips and retries on its own.
+Never remove task directories by hand. For `retention_busy`, wait for the
+other cleanup to finish before retrying. For `runtime_transition_pending`,
+finish the upgrade, migration or restart first. Keep any separate storage or
+cleanup failure and follow its action.
+
+For [automatic retention](cli-reference.md#automatic-retention), inspect
+`delegate scheduler status --json`. Check the policy source, next due time and
+last refusals. A temporary age lasts one session. To keep an age, explicitly
+start the host with `--retention-older-than AGE --save-retention`. A saved
+fault survives ordinary restarts. Follow the reported action and review
+retirement evidence before re-enabling. A paused host has no scheduled retry.
 
 After retention, a retired ID's `status` exits `1` with `history: "pruned"`, a
 `retirement` synopsis and `control_fact.reason_code: task_pruned`; other task

@@ -10,10 +10,41 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/lockcontention"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
 
 	"golang.org/x/sys/unix"
 )
+
+func TestInterruptedWaitPreservesBothCausesAndRejectsIndependentFaults(t *testing.T) {
+	lock, err := OpenLockFile(filepath.Join(t.TempDir(), "maintenance.lock"), LockLevelMaintenance)
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, lock.Close()) })
+	testassert.Must(t, lock.LockEX(t.Context()))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer stop()
+	busy := lock.LockSHNonblocking()
+	wait := lock.LockSH(ctx)
+	if !lockcontention.Only(busy) || lockcontention.Only(wait) || !errors.Is(wait, task.ErrLockBusy) || !errors.Is(wait, context.Canceled) ||
+		wait.Error() != fmt.Sprintf("%v: %v", task.ErrLockBusy, context.Canceled) {
+		t.Fatalf("changed waiting or nonblocking errors: wait=%v busy=%v", wait, busy)
+	}
+	if !InterruptedWait(ctx, wait) || !InterruptedWait(expired, lock.LockSH(expired)) || InterruptedWait(t.Context(), wait) || InterruptedWait(expired, wait) {
+		t.Fatalf("caller cancellation vs independent timeout: %v", wait)
+	}
+	for _, other := range []error{
+		busy, errors.Join(task.ErrLockBusy, ctx.Err()), errors.Join(wait, os.ErrPermission),
+		errors.Join(wait, ctx.Err()), errors.Join(wait, prooferr.ErrUncertainDurability), errors.Join(wait, task.ErrStageCleanup),
+	} {
+		if InterruptedWait(ctx, other) {
+			t.Errorf("misclassified a distinct cause: %v", other)
+		}
+	}
+}
 
 // cancelOnceExists reports cancellation only after path exists, so it is live
 // while the lock's parent is prepared and done once that preparation finishes.

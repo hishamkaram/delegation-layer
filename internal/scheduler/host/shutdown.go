@@ -55,7 +55,7 @@ func (s *service) replyStopping(request controlRequest) {
 	case "health":
 		health := installation.Stopping()
 		response.health = &health
-	case "retention":
+	case "retention", hostwire.RetentionV2Action:
 		retention := s.retention.Status()
 		response.retention = &retention
 	}

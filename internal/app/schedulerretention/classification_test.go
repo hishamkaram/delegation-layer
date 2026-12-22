@@ -76,6 +76,18 @@ func TestAutomaticRetentionClassifiesEachPruneResult(t *testing.T) {
 			result:  failedWith(busy, taskprune.Response{NextAction: prunepolicy.NextReport, Counts: taskprune.Counts{Faulted: 1}}),
 			outcome: hostretention.Fault, reason: "maintenance_busy", nextAction: prunepolicy.NextReport,
 		},
+		"checkpoint refusal joined with a close failure": {
+			result: func() classifiedInput {
+				fact := &controlfact.ControlFactError{
+					ResourceKind: "scheduler", FactKind: "policy", Name: "retention",
+					ReasonCode: "retention_start_unconfirmed", NextAction: "review_retirement_evidence", Cause: errors.New("checkpoint"),
+				}
+				result := prune(1, taskprune.Response{}, &controlresponse.ControlFact{ReasonCode: fact.ReasonCode, NextAction: fact.NextAction})
+				result.err = errors.Join(fact, errors.New("close"))
+				return result
+			}(),
+			outcome: hostretention.Fault, reason: "retention_start_unconfirmed", nextAction: prunepolicy.NextReport,
+		},
 		"evidence fault": {
 			result:  prune(1, taskprune.Response{NextAction: prunepolicy.NextReport}, &controlresponse.ControlFact{ReasonCode: "evidence_fault", NextAction: prunepolicy.NextReport}),
 			outcome: hostretention.Fault, reason: "evidence_fault", nextAction: prunepolicy.NextReport,

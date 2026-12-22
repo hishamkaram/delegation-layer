@@ -38,7 +38,7 @@ func TestTasksPruneArgumentValidation(t *testing.T) {
 }
 
 func TestSchedulerRetentionIsOffWithoutTheFlag(t *testing.T) {
-	if config := schedulerRetention("/root", Arguments{}, Dependencies{}, &strings.Builder{}); config.Run != nil || config.OlderThan != "" {
+	if config := schedulerRetention("/root", nil, "", 0, Dependencies{}, &strings.Builder{}); config.Run != nil || config.OlderThan != "" {
 		t.Fatalf("retention enabled without opt-in: %+v", config)
 	}
 }

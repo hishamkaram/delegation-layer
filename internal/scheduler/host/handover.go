@@ -18,7 +18,7 @@ func (s *service) handover(request controlRequest) (bool, error) {
 		case "upgrade-check":
 			response.Executable = s.config.Executable
 			response.PueueConfig = update.PueueConfig
-			response.RetentionOlderThan = s.config.Retention.OlderThan
+			response.RetentionOlderThan = s.retention.Status().OlderThan
 		case "upgrade-pause":
 			response.Code = s.pause()
 		case "upgrade-resume":
@@ -38,7 +38,7 @@ func (s *service) handover(request controlRequest) (bool, error) {
 	}
 	// The CLI may re-enter only after a clean Serve return, including the H
 	// and E barriers, control endpoint shutdown and all store closes.
-	update.Restart()
+	update.Restart(s.retention.Status().OlderThan)
 	return true, nil
 }
 

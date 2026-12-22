@@ -1347,8 +1347,8 @@ Status timestamps are approximate capture metadata, not another timeout owner.
 ## Task history retention
 
 `delegate tasks prune` is the only transaction that removes task history; no
-maintenance, upgrade or observation path retires tasks. Opt-in automatic
-retention (`scheduler serve --retention-older-than AGE`) runs that same
+upgrade or observation path initiates retirement. Opt-in automatic
+retention runs that same
 transaction in-process, as described below. `internal/retention`
 decides eligibility as a pure function over facts gathered by their owners:
 taskdir supplies closure, publication, session-release, namespace and binding
@@ -1356,6 +1356,13 @@ facts; the application supplies the private queue snapshot, legacy custody,
 scheduler occurrence and workspace-registration facts through a consumer-owned
 `RetirementGuard`. Every unknown or unobservable fact refuses. Preview takes
 only existing exclusions and writes nothing.
+
+Before inventory, `prunecommand` opens existing metadata, checks the host's
+physical root for automatic runs and requests `taskdir`'s nonblocking exclusive
+`.retention.lock` for either apply mode. Only the winner probes the filesystem
+and can start automatic retirement. The lease outlives every batch, reclamation
+and store cleanup. A loser cannot queue a second pass. This exclusion requires
+cooperating writers. Preview stays passive.
 
 `internal/taskdir` owns the transaction. Under each batch's root bootstrap EX,
 when the root has one, it takes maintenance SH, the conversation's session EX
@@ -1385,17 +1392,23 @@ and `rerun_prune`; an unreadable record is `runtime_transition_unobserved`,
 never clear. A root without a bootstrap lock keeps the lease-free manual path,
 where no queue snapshot exists and nothing is eligible.
 
-The scheduler host owns automatic retention when started with an age. Its
-event loop is the only owner of the timer, the running flag, the fault latch
-and the latest report; one worker runs the application's prune callback with
-`--apply` semantics and a required bootstrap lease. The first run starts after
-launch and each next one is due 24 hours after the previous run finishes,
-checked against the wall clock at least hourly. A `stop_and_report` result
-pauses automatic retention until the host restarts; other results run again
-when due. Close cancels and joins the worker before the host releases its
-lease. The host answers an authenticated `retention` query; the report is
-volatile, and `scheduler status` projects it, treating an older host's
-`invalid_control` as `unsupported`.
+The scheduler host owns automatic retention. Under its exclusive host lease,
+`internal/scheduler/host/internal/maintenance` binds a versioned, root-checked
+`scheduler-host/retention.json` checkpoint to the host epoch. It resolves the
+explicit saved policy and separate temporary progress. Only a validated handoff
+can restore the same session. A legacy age does not create a saved policy.
+The host publishes via the task store's control transaction. It records an
+automatic start before mutation, then records the result after the run.
+An unconfirmed finish prevents automatic replay of that saved start.
+A preflight skip uses a nonblocking observation write. An unconfirmed
+observation pauses the host without assigning a new deadline.
+
+The host event loop derives the next due time from the confirmed finish,
+coalesces missed runs and joins active cleanup before releasing its lease.
+An authenticated versioned status query supplies source and action. Only
+explicit rejection of the new request allows fallback to the older report.
+The query cannot change policy. See [automatic retention](cli-reference.md#automatic-retention)
+for timing, faults and recovery.
 
 Only another `tasks prune --apply`, manual or automatic, resumes: a record with an intact matching
 source directory finishes the rename, and a record with a trash entry finishes

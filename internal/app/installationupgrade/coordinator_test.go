@@ -14,12 +14,15 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/installationupgrade/rootcontrol"
 	"github.com/hishamkaram/delegation-layer/internal/app/installationupgrade/services"
+	"github.com/hishamkaram/delegation-layer/internal/app/schedulerhost"
 	gateway "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/installation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/policy"
 	"github.com/hishamkaram/delegation-layer/internal/installation/selector"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
+	hostretention "github.com/hishamkaram/delegation-layer/internal/scheduler/host/retention"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
@@ -238,13 +241,14 @@ func TestSchedulerHandoffRequiresExactParticipantAndTarget(t *testing.T) {
 		}
 		s := &o.plan.Participants[0].Services.Scheduler
 		s.Active, s.Epoch = true, epoch
+		s.RetentionSource, s.RetentionOlderThan = hostretention.Saved, "30d"
 		return o.save(activation.Resuming)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s, err := SchedulerHandoff(root, c.Operation, exe)
-	if err != nil || s.Epoch != epoch {
+	if err != nil || s.Epoch != epoch || s.RetentionSource != hostretention.Saved || s.RetentionOlderThan != "30d" {
 		t.Fatalf("missing authorized scheduler %+v %v", s, err)
 	}
 	for _, candidate := range [][3]string{
@@ -255,6 +259,71 @@ func TestSchedulerHandoffRequiresExactParticipantAndTarget(t *testing.T) {
 		if _, err = SchedulerHandoff(candidate[0], candidate[1], candidate[2]); !errors.Is(err, activation.ErrConflict) {
 			t.Fatal("accepted a mismatched scheduler handoff")
 		}
+	}
+}
+
+func TestLoginAfterAbortPreservesSchedulerRetentionForPreviousExecutable(t *testing.T) {
+	c := interrupted(t, activation.Preparing)
+	previous := filepath.Join(c.Installation.Bin, "delegate")
+	target := filepath.Join(c.Target, "delegate")
+	// Both hosts requested the same age. Only the first reported a saved
+	// policy. The other supplied the legacy age-only snapshot.
+	hosts := []schedulerhost.Snapshot{
+		{Active: true, Epoch: strings.Repeat("c", 32), Executable: previous, RetentionSource: hostretention.Saved, RetentionOlderThan: "30d"},
+		{Active: true, Epoch: strings.Repeat("d", 32), Executable: previous, RetentionOlderThan: "30d"},
+	}
+	interruptSchedulerRestore(t, c, hosts)
+	for _, exe := range []string{previous, target} {
+		if _, err := SchedulerHandoff(c.Roots[0], c.Operation, exe); !errors.Is(err, activation.ErrConflict) {
+			t.Fatalf("early handoff to %q: %v", exe, err)
+		}
+	}
+	// Login must release the owners first. No host journal exists, so it
+	// cannot prove recovery and must retain the actual returning plan.
+	rt := Runtime{Services: services.Runtime{Registry: predicate.Default()}, Login: Recovery{Hosts: unexpectedLaunch(t)}}
+	rt.Login.Disarm = func(context.Context, string, string) error {
+		t.Fatal("disarmed before scheduler recovery")
+		return nil
+	}
+	report, err := rt.Run(t.Context(), Request{Login: c.Operation, LoginTarget: c.Target})
+	if !errors.Is(err, protocol.ErrIdentity) || !slices.Contains(diagnostic.Codes(err), diagnostic.SchedulerResume) || report.Phase != activation.Returning {
+		t.Fatalf("lost pending scheduler recovery: %+v %v", report, err)
+	}
+	for i, want := range hosts {
+		got, err := SchedulerHandoff(c.Roots[i], c.Operation, previous)
+		if err != nil || got != want {
+			t.Fatalf("changed scheduler %d on return: got %+v, want %+v, err %v", i, got, want, err)
+		}
+		if _, err = SchedulerHandoff(c.Roots[i], c.Operation, target); !errors.Is(err, activation.ErrConflict) {
+			t.Fatalf("authorized unactivated candidate for scheduler %d: %v", i, err)
+		}
+	}
+}
+
+func interruptSchedulerRestore(t *testing.T, c activation.Change, hosts []schedulerhost.Snapshot) {
+	t.Helper()
+	for _, root := range c.Roots {
+		newRootToken(t, root)
+	}
+	failure := errors.New("preparation interrupted")
+	err := activation.WithLease(t.Context(), func(l *activation.Lease) error {
+		o := operation{lease: l}
+		if err := o.load(l.Snapshot().Change); err != nil {
+			return err
+		}
+		for i, h := range hosts {
+			o.plan.Participants[i].Services.Scheduler = h
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		return o.abort(ctx, failure)
+	})
+	if !errors.Is(err, failure) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("abort did not stop before releasing owners: %v", err)
+	}
+	state, err := activation.Read()
+	if err != nil || state.Change == nil || state.Change.Operation != c.Operation || state.Change.Phase != activation.Restoring {
+		t.Fatalf("missing interrupted restoration: %+v %v", state.Change, err)
 	}
 }
 

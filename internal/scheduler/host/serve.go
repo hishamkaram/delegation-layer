@@ -15,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/cadence"
 	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/maintenance"
 	hostprobe "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/probe"
 	hostwire "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/wire"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
@@ -56,9 +57,6 @@ func serve(ctx context.Context, config Config, clock clockwork.Clock, stat func(
 	if ctx == nil || config.Store == nil || !filepath.IsAbs(config.Executable) || !filepath.IsAbs(config.RunnerExecutable) || !filepath.IsAbs(config.Directory) || config.Environment == nil {
 		return fmt.Errorf("scheduler host requires an existing root and explicit executable, selected runner, context, cwd and environment")
 	}
-	if config.Retention.Enabled() && config.Retention.OlderThan == "" {
-		return fmt.Errorf("scheduler host retention requires its configured age")
-	}
 	config.Args, config.Environment = slices.Clone(config.Args), slices.Clone(config.Environment)
 	lease, err := acquireServeLease(ctx, config.Store)
 	if err != nil {
@@ -71,7 +69,7 @@ func serve(ctx context.Context, config Config, clock clockwork.Clock, stat func(
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, journal.Close()) }()
-	s := &service{config: config, clock: clock, journal: journal, requests: make(chan controlRequest, 1), serverDone: make(chan error, 1), retention: cadence.New(config.Retention, clock)}
+	s := &service{config: config, clock: clock, journal: journal, requests: make(chan controlRequest, 1), serverDone: make(chan error, 1)}
 	if err = s.prepare(ctx); err != nil {
 		return err
 	}
@@ -108,19 +106,68 @@ func (s *service) prepare(ctx context.Context) (resultErr error) {
 	}
 	s.endpoint = endpoint
 	s.epoch = hostjournal.Epoch{Protocol: protocol.ProtocolVersion, RootID: s.config.Store.RootID, Sequence: sequence, Epoch: epoch, Host: hostproc.Identity(host), UID: os.Geteuid(), Endpoint: endpoint.path}
-	if u := s.config.Upgrade; u != nil && u.Handoff != nil {
-		operation, prior, checkErr := u.Handoff()
-		if checkErr != nil {
-			return errors.Join(checkErr, endpoint.close())
-		}
-		if err = hostjournal.PublishReplacement(ctx, s.journal, s.epoch, operation, prior); err != nil {
-			return errors.Join(err, endpoint.close())
-		}
+	if err = s.prepareRetention(ctx); err != nil {
+		return errors.Join(err, endpoint.close())
 	}
 	if _, err = hostjournal.Publish(ctx, s.journal, hostjournal.EpochName(sequence), s.epoch); err != nil {
 		return errors.Join(err, endpoint.close())
 	}
 	s.status = protocol.Status{State: "starting", Epoch: epoch, Protocol: protocol.ProtocolVersion, Host: s.epoch.Host}
+	return nil
+}
+
+func (s *service) retentionOwner() (maintenance.Owner, func() (bool, error), error) {
+	owner := maintenance.Owner{RootID: s.epoch.RootID, Epoch: s.epoch.Epoch}
+	var hold func() (bool, error)
+	if u := s.config.Upgrade; u != nil {
+		if u.Pending == nil {
+			return owner, nil, protocol.ErrIdentity
+		}
+		pending := u.MaintenancePending
+		if pending == nil {
+			pending = u.Pending
+		}
+		hold = func() (bool, error) { return pending(s.config.Store.Root) }
+		if u.Handoff != nil {
+			var err error
+			owner.Operation, owner.Prior, owner.Source, err = u.Handoff()
+			if err != nil {
+				return owner, nil, err
+			}
+			if owner.Operation == "" || owner.Prior == "" {
+				return owner, nil, protocol.ErrIdentity
+			}
+		} else if err := installationStatus(hold()); err != nil {
+			return owner, nil, err
+		}
+	}
+	return owner, hold, nil
+}
+
+func (s *service) prepareRetention(ctx context.Context) error {
+	owner, hold, err := s.retentionOwner()
+	if err != nil {
+		return err
+	}
+	request := s.config.Retention
+	session, err := maintenance.Prepare(ctx, s.journal, owner, request)
+	if err != nil {
+		problem := maintenance.Problem(err)
+		if owner.Prior != "" || request.Disable || request.Save || request.OlderThan != "" || ctx.Err() != nil {
+			return problem
+		}
+		s.retention = cadence.Unavailable(problem.ReasonCode)
+		return nil
+	}
+	if owner.Prior != "" {
+		if err = hostjournal.PublishReplacement(ctx, s.journal, s.epoch, owner.Operation, owner.Prior); err != nil {
+			return err
+		}
+	}
+	if err = session.Publish(ctx); err != nil {
+		return maintenance.WriteFailure(err)
+	}
+	s.retention = cadence.New(session, s.clock, hold)
 	return nil
 }
 

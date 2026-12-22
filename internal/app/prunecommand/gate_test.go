@@ -174,8 +174,8 @@ func TestTasksPruneRequiredBootstrapLeaseBlocksOnlyWhenRequested(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.Root, ".supervisor", "bootstrap.lock")); err != nil {
 		t.Fatal(err)
 	}
-	automatic := f.environment(nil).Automatic(f.Root, time.Hour, fixtureRegistry)
-	required := requirePruneReport(t, observedPrune(automatic(t.Context())), 3)
+	automatic := f.environment(nil).Automatic(f.Root, f.Store.PinRootContext, time.Hour, fixtureRegistry)
+	required := requirePruneReport(t, observedPrune(automatic(t.Context(), allowApply)), 3)
 	requireBlockedPrune(t, required, pruneBlockedNoBootstrap)
 	if required.Counts != (taskprune.Counts{}) {
 		t.Fatalf("lease-less automatic apply examined tasks: %+v", required.Counts)

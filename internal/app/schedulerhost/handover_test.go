@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	"github.com/hishamkaram/delegation-layer/internal/app/commandparser"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/interrupt"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
+	hostretention "github.com/hishamkaram/delegation-layer/internal/scheduler/host/retention"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
@@ -161,8 +163,41 @@ func TestRecoveryShutdownDoesNotRecordManualStop(t *testing.T) {
 	}
 }
 
+func TestLoginArgsRestoreExactAuthenticatedRetentionWithoutPolicyFlags(t *testing.T) {
+	root := t.TempDir()
+	const operation = "upgrade-v1:0123456789abcdef0123456789abcdef"
+	for _, tc := range []struct {
+		source hostretention.Source
+		age    string
+	}{{hostretention.Off, ""}, {hostretention.Temporary, "30d"}, {hostretention.Saved, "30d"}, {"", "30d"}, {"", ""}} {
+		s := Snapshot{Active: true, Epoch: "0123456789abcdef0123456789abcdef", RetentionSource: tc.source, RetentionOlderThan: tc.age, PueueConfig: filepath.Join(root, "service.yaml")}
+		parsed, err := commandparser.ParseArguments(s.LoginArgs(root, operation))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parsed.SchedulerSaveRetention || parsed.SchedulerDisableRetention || parsed.SchedulerRetentionOlderThan != tc.age || parsed.SchedulerHandoff != operation {
+			t.Fatalf("login changed the policy for %q: %+v", tc.source, parsed.SchedulerOptions)
+		}
+		startup := Startup{Handoff: func(string, string, string) (Snapshot, error) { return s, nil }}
+		id, epoch, source, err := startup.verifyReplacement(parsed.Values, root, "delegate")
+		if err != nil || source != tc.source || id != operation || epoch != s.Epoch {
+			t.Fatalf("login lost %q: %q %q %q %v", tc.source, id, epoch, source, err)
+		}
+		parsed.SchedulerRetentionOlderThan = "1m"
+		if _, _, _, err = startup.verifyReplacement(parsed.Values, root, "delegate"); !errors.Is(err, activation.ErrConflict) {
+			t.Fatalf("accepted changed age: %v", err)
+		}
+	}
+	if args := (Snapshot{}).LoginArgs(root, operation); args != nil {
+		t.Fatalf("stopped service received login args: %v", args)
+	}
+}
+
 func checkSessionExit(t *testing.T, root string, phase activation.Phase) {
 	t.Helper()
+	if paused, readErr := maintenancePending(root); readErr != nil || !paused {
+		t.Fatalf("maintenance released during %s: paused=%t err=%v", phase, paused, readErr)
+	}
 	for _, tc := range []struct {
 		root  string
 		cause error

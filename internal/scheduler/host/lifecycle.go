@@ -169,7 +169,7 @@ func (s *service) control(ctx context.Context, request controlRequest) (bool, er
 	case "status":
 		request.reply <- controlResponse{Response: hostwire.Response{Status: hostwire.EncodeStatus(s.snapshot())}}
 		return false, nil
-	case "retention":
+	case "retention", hostwire.RetentionV2Action:
 		retention := s.retention.Status()
 		request.reply <- controlResponse{Response: hostwire.Response{Status: hostwire.EncodeStatus(s.snapshot())}, retention: &retention}
 		return false, nil

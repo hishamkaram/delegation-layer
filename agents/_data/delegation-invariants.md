@@ -319,8 +319,13 @@ A write error, cache miss, missing queue row, process exit, or failed secondary
 observation must never be interpreted as absence.
 
 - **Task History Retention**: Only the `tasks prune --apply` transaction removes
-  task history: run explicitly, or by a scheduler host the user started with
-  `--retention-older-than` (off by default). Each batch holds the root bootstrap
+  task history. Users request a single apply or opt in to automatic cleanup
+  through a session age or an explicitly saved root policy. Manual runs
+  never update that policy. The scheduler host owns its policy and progress
+  under its host lease. Every apply holds the same nonblocking retention
+  lease on the pinned root from before inventory through reclamation and
+  cleanup. Never run older independent writers that ignore this lease
+  concurrently. Each batch holds the root bootstrap
   EX when the root has one (automatic runs require it) and stops without
   mutation while a private supervisor transition is pending or unreadable. It
   removes history only for a task whose closure and every dependency fact are

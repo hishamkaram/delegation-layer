@@ -10,6 +10,7 @@ import (
 	prunetest "github.com/hishamkaram/delegation-layer/internal/app/prunecommand/testsupport"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/pueue"
 
 	taskprune "github.com/hishamkaram/delegation-layer/internal/app/prune"
 
@@ -26,7 +27,8 @@ func newPruneFixture(t *testing.T) *pruneFixture {
 
 func (f *pruneFixture) environment(observed *atomic.Int32) Environment {
 	return Environment{
-		now: func() time.Time { return f.Clock },
+		now:       func() time.Time { return f.Clock },
+		bootstrap: pueue.WithExistingBootstrapLockContext,
 		observeQueue: func(context.Context, *taskdir.Store) (prunefacts.Queue, error) {
 			if observed != nil {
 				observed.Add(1)
@@ -51,6 +53,16 @@ func observedPrune(response controlresponse.Envelope, code int, err error) prune
 }
 
 func fixtureRegistry() predicate.Registry { return nativecatalog.New().Registry() }
+
+func allowApply(ctx context.Context) error { return ctx.Err() }
+
+func unexpectedCheckpoint(t *testing.T) func(context.Context) error {
+	t.Helper()
+	return func(context.Context) error {
+		t.Fatal("preflight refusal invoked the scheduler checkpoint")
+		return nil
+	}
+}
 
 func (f *pruneFixture) prune(t *testing.T, ctx context.Context, apply bool, env Environment) pruneObservation {
 	t.Helper()

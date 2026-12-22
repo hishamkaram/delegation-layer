@@ -36,6 +36,7 @@ func Grants() []Grant {
 			"internal/remote/payload/snapshot",
 		}},
 		{transaction + "RemoveCacheRecord", []string{"internal/remote/observation"}},
+		{transaction + "ReplaceSchedulerRetention", []string{"internal/scheduler/host/internal/maintenance"}},
 		{directory + "PutContext", []string{
 			"internal/taskdir",
 			"internal/inspection/operation",

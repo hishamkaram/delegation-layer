@@ -9,16 +9,18 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
 	hostproc "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/process"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
+	hostretention "github.com/hishamkaram/delegation-layer/internal/scheduler/host/retention"
 )
 
 // Snapshot is captured from an authenticated live host. It grants no authority
 // to address a later generation or to choose a replacement executable.
 type Snapshot struct {
-	Active             bool   `json:"active"`
-	Epoch              string `json:"epoch,omitempty"`
-	Executable         string `json:"executable,omitempty"`
-	RetentionOlderThan string `json:"retention_older_than,omitempty"`
-	PueueConfig        string `json:"pueue_config,omitempty"`
+	Active             bool                 `json:"active"`
+	Epoch              string               `json:"epoch,omitempty"`
+	Executable         string               `json:"executable,omitempty"`
+	RetentionOlderThan string               `json:"retention_older_than,omitempty"`
+	RetentionSource    hostretention.Source `json:"retention_source,omitempty"`
+	PueueConfig        string               `json:"pueue_config,omitempty"`
 }
 
 func (q Query) InspectUpgrade(ctx context.Context) (Snapshot, error) {
@@ -44,7 +46,37 @@ func (q Query) InspectUpgrade(ctx context.Context) (Snapshot, error) {
 	if err != nil || !info.Accepted {
 		return Snapshot{}, errors.Join(errors.New("scheduler cannot pause safely; check scheduler status or stop it before upgrading"), err)
 	}
-	return Snapshot{Active: true, Epoch: epoch.Epoch, Executable: info.Executable, RetentionOlderThan: info.RetentionOlderThan, PueueConfig: info.PueueConfig}, nil
+	source, err := retentionSource(ctx, epoch, info.RetentionOlderThan)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return Snapshot{Active: true, Epoch: epoch.Epoch, Executable: info.Executable, RetentionOlderThan: info.RetentionOlderThan, RetentionSource: source, PueueConfig: info.PueueConfig}, nil
+}
+
+// The age comes from the stable upgrade-check contract. Only a separate
+// authenticated observation of this exact host may supply its source.
+func retentionSource(ctx context.Context, epoch journal.Epoch, age string) (hostretention.Source, error) {
+	status, err := control.RetentionStatus(ctx, epoch)
+	if err != nil {
+		return "", err
+	}
+	if status.State == hostretention.Unknown || status.OlderThan != age {
+		return "", errors.Join(protocol.ErrIdentity, hostretention.ErrInvalid)
+	}
+	return status.Source, nil
+}
+
+// A matching age alone does not identify the same retention behavior.
+// Validate the live participant again before requesting a state change.
+func (s Snapshot) verifyRetention(ctx context.Context, epoch journal.Epoch) error {
+	source, err := retentionSource(ctx, epoch, s.RetentionOlderThan)
+	if err != nil {
+		return err
+	}
+	if source != s.RetentionSource {
+		return protocol.ErrIdentity
+	}
+	return nil
 }
 
 // Lost checks only exact process absence. The caller must also acquire both
@@ -74,6 +106,9 @@ func (q Query) PauseUpgrade(ctx context.Context, snapshot Snapshot) error {
 	epoch, present, err := journal.ReadLatestForStop(ctx, q.Store, q.Store.RootID())
 	if err != nil || !present || epoch.Epoch != snapshot.Epoch || epoch.Kind != journal.Managed {
 		return errors.Join(protocol.ErrIdentity, err)
+	}
+	if err = snapshot.verifyRetention(ctx, epoch); err != nil {
+		return err
 	}
 	response, err := control.Contact(ctx, epoch, "upgrade-pause")
 	if err != nil || !response.Accepted {
@@ -146,17 +181,27 @@ func (q Query) ResumeUpgrade(ctx context.Context, snapshot Snapshot, executable 
 			return snapshot, observeErr
 		}
 		if status.Status.State == "pausing" || status.Status.State == "paused" {
-			if waitErr := waitPaused(ctx, epoch); waitErr != nil {
-				return snapshot, waitErr
-			}
-			response, restartErr := control.Contact(ctx, epoch, "upgrade-resume")
-			if restartErr != nil || !response.Accepted {
-				return snapshot, errors.Join(protocol.ErrPending, restartErr)
+			if err = snapshot.resumePaused(ctx, epoch); err != nil {
+				return snapshot, err
 			}
 			replacing = true
 		}
 	}
 	return q.AwaitReady(ctx, snapshot, executable, replacing)
+}
+
+func (s Snapshot) resumePaused(ctx context.Context, epoch journal.Epoch) error {
+	if err := waitPaused(ctx, epoch); err != nil {
+		return err
+	}
+	if err := s.verifyRetention(ctx, epoch); err != nil {
+		return err
+	}
+	response, err := control.Contact(ctx, epoch, "upgrade-resume")
+	if err != nil || !response.Accepted {
+		return errors.Join(protocol.ErrPending, err)
+	}
+	return nil
 }
 
 // AwaitReady checks the replacement's authenticated status. After a resume
@@ -218,6 +263,13 @@ func (q Query) replacementReady(ctx context.Context, epoch journal.Epoch, execut
 	info, err := control.Contact(ctx, epoch, "upgrade-check")
 	if err != nil || !info.Accepted || info.Executable != executable || info.PueueConfig != expected.PueueConfig || info.RetentionOlderThan != expected.RetentionOlderThan {
 		return false, errors.Join(protocol.ErrIdentity, err)
+	}
+	source, err := retentionSource(ctx, epoch, info.RetentionOlderThan)
+	if err != nil {
+		return false, err
+	}
+	if expected.RetentionSource != "" && expected.RetentionSource != source || expected.RetentionSource == "" && source == hostretention.Saved {
+		return false, protocol.ErrIdentity
 	}
 	return true, nil
 }

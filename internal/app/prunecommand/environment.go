@@ -18,6 +18,8 @@ import (
 // Environment is the command's clock and supervisor queue edge.
 type Environment struct {
 	now func() time.Time
+	// bootstrap owns exactly one snapshot or mutation batch.
+	bootstrap func(context.Context, string, func(context.Context) error) error
 	// observeQueue runs under the root bootstrap lease and returns one
 	// complete queue snapshot, or an unobserved queue.
 	observeQueue func(context.Context, *taskdir.Store) (prunefacts.Queue, error)
@@ -30,7 +32,7 @@ type Environment struct {
 }
 
 func New(options func() pueue.Options, lookup func() installation.ExecutableLookup) Environment {
-	return Environment{now: time.Now, observeQueue: func(locked context.Context, store *taskdir.Store) (prunefacts.Queue, error) {
+	return Environment{now: time.Now, bootstrap: pueue.WithExistingBootstrapLockContext, observeQueue: func(locked context.Context, store *taskdir.Store) (prunefacts.Queue, error) {
 		return observePrivatePruneQueue(locked, store, options, lookup)
 	}, transitionPending: privatePruneTransitionPending, batchTasks: pruneBatchTasks, batchDuration: pruneBatchDuration}
 }

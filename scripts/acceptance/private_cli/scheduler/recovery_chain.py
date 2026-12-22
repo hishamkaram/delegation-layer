@@ -29,7 +29,7 @@ from scripts.acceptance.private_cli.scheduler.acceptance import finish_case, out
 from scripts.acceptance.private_cli.scheduler.cases import SchedulerCase
 from scripts.acceptance.private_cli.scheduler.historical_state import seed, require_preserved
 from scripts.acceptance.private_cli.scheduler.host import SchedulerHost
-from scripts.acceptance.private_cli.scheduler.occurrences import json_object
+from scripts.acceptance.private_cli.scheduler.occurrences import identity, json_object
 from scripts.acceptance.private_cli.scheduler.releases import RECOVERY_RELEASE, ReleaseInstaller
 from scripts.acceptance.private_cli.scheduler.upgrade.arguments import UpgradeArguments, parse_arguments as upgrade_arguments
 from scripts.acceptance.private_cli.scheduler.upgrade.counter import entry_count, install_entry_counter
@@ -134,6 +134,47 @@ def advance(case: SchedulerCase, name: str, operation: str | None = None, *, exp
     if not selected:
         raise RuntimeError("completed upgrade lost its operation")
     return selected[0]
+
+
+def drain_operation(response: dict[str, object], root: str, native: str) -> str | None:
+    """Only a clean preflight before B reports an operation permits another request."""
+    require(type(response.get("schema_version")) is int and response.get("schema_version") == 1
+            and response.get("command") == "supervisor" and root and response.get("root_id") == root,
+            "B drain response changed its command, schema or root")
+    require(response.keys().isdisjoint({"error", "error_truncated", "failure", "control_fact", "status"}),
+            "B drain returned a failure or unexpected status")
+    control = json_object(response.get("supervisor_control"))
+    require(control.get("action") == "ensure-owner" and control.get("state") == "blocked"
+            and control.keys().isdisjoint({"client_failures", "runtime_restart"}),
+            "B drain did not return a clean blocked ensure-owner response")
+    if "upgrade" not in control:
+        require(control.get("next_action") == "repeat_supervisor_ensure_owner"
+                and control.keys().isdisjoint({"reason_code", "migration_phase", "diagnostic_snapshot_at", "first_blocker"}),
+                "B drain preflight did not authorize repeating ensure-owner")
+        return None
+    report = json_object(control["upgrade"])
+    operation = report.get("operation_id")
+    if not isinstance(operation, str) or not operation.startswith("upgrade-v1:"):
+        raise RuntimeError("first B drain did not commit its operation")
+    identity(operation.removeprefix("upgrade-v1:"))
+    blocker = json_object(control.get("first_blocker"))
+    require(control.get("next_action") == "settle_inspection" and blocker.get("kind") == "inspection"
+            and blocker.get("operation_id") == native
+            and blocker.get("reason_code") == "inspection_closure_unproven"
+            and blocker.get("next_action") == "settle_inspection", "B did not select supported native inspection settlement")
+    return operation
+
+
+def interrupted_drain(case: SchedulerCase, native: str) -> str:
+    def observe() -> str | None:
+        blocked = case.command("b-interrupted-drain", ["supervisor", "ensure-owner"], (3,))
+        return drain_operation(blocked, case.root_id, native)
+
+    operation = wait_until(observe, timeout=case.remaining(), description="B native inspection blocker")
+    observed = case.command("b-read-after-interruption", ["supervisor", "status"])
+    require(json_object(json_object(observed.get("supervisor_control")).get("upgrade")).get("operation_id") == operation,
+            "separate observation lost the interrupted B operation")
+    return operation
 
 
 def native_seed(case: SchedulerCase, source: Path, owner: DirectoryOwner,
@@ -324,20 +365,7 @@ def exercise(case: SchedulerCase, args: UpgradeArguments, synthetic: DirectoryOw
     if admission is not None:
         close_receiptless_task(case, admission)
     if native is not None:
-        blocked = case.command("b-interrupted-drain", ["supervisor", "ensure-owner"], (3,))
-        control = json_object(blocked.get("supervisor_control"))
-        report = json_object(control.get("upgrade"))
-        operation_b = report.get("operation_id")
-        if not isinstance(operation_b, str):
-            raise RuntimeError("first B drain did not commit its operation")
-        blocker = json_object(control.get("first_blocker"))
-        require(control.get("state") == "blocked" and blocker.get("kind") == "inspection"
-                and blocker.get("operation_id") == native
-                and blocker.get("reason_code") == "inspection_closure_unproven"
-                and blocker.get("next_action") == "settle_inspection", "B did not select supported native inspection settlement")
-        observed = case.command("b-read-after-interruption", ["supervisor", "status"])
-        require(json_object(json_object(observed.get("supervisor_control")).get("upgrade")).get("operation_id") == operation_b,
-                "separate observation lost the interrupted B operation")
+        operation_b = interrupted_drain(case, native)
         disposition = settle_native(case, native)
     require(advance(case, "b-complete", operation_b, explicit=native is None) == operation_b,
             "B did not complete its original operation")
