@@ -807,8 +807,14 @@ commands to be quiescent; root-wide assessment is a dated observation, not a
 global writer exclusion or an OS sandbox.
 
 For managed activation, the coordinator selects the verified target helper
-before the drain. The supervisor still uses the previous daemon pair until
-the grant. This lets one helper retain the process handle if it has to
+before the drain. A newly published helper can still be checking readiness.
+If the authenticated status reply reports only that pending check, the
+coordinator polls status within the same one-minute budget for starting
+the drain. It stops on a contact or cleanup error and never repeats the
+begin request on the strength of a pending reply.
+
+The supervisor still uses the previous daemon pair until the grant.
+This lets one helper retain the process handle if it has to
 start a stopped predecessor. During completion the coordinator can wait
 up to one minute for that same migration's pending Wait. The installation
 record may retain a start refusal for status reporting. Only the supervisor

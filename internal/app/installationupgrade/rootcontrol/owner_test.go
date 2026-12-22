@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,7 +17,11 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/rootbinding"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/componentrouting"
+	supervisorcontrol "github.com/hishamkaram/delegation-layer/internal/supervisor/control"
+	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
 )
 
 func TestEmptyRootDoesNotHideDamagedState(t *testing.T) {
@@ -43,6 +48,73 @@ func TestEmptyRootDoesNotHideDamagedState(t *testing.T) {
 	}
 	if _, err := r.Open(t.Context(), subject); err == nil {
 		t.Fatal("changed root accepted")
+	}
+}
+
+type preflightRoute struct {
+	*componentrouting.Route
+	steps    []infraupgrade.UpgradeAction
+	probeErr error
+}
+
+func (r *preflightRoute) UpgradeOwn(_ context.Context, _ *taskdir.Store, _ infralaunch.LaunchContext, req infraupgrade.UpgradeRequest, _ bool) (infraupgrade.UpgradeOutcome, error) {
+	r.steps = append(r.steps, req.Action)
+	pending := infraupgrade.UpgradeOutcome{Condition: infraupgrade.UpgradePending, Preflight: infraupgrade.UpgradePreflight{State: infraupgrade.UpgradePreflightPending}}
+	switch len(r.steps) {
+	case 1:
+		return pending, r.probeErr
+	case 2:
+		return infraupgrade.UpgradeOutcome{Condition: infraupgrade.UpgradeOK, Preflight: infraupgrade.UpgradePreflight{State: infraupgrade.UpgradePreflightPassed}}, nil
+	case 3:
+		// A pending action is not permission to issue Begin again.
+		return pending, nil
+	default:
+		return infraupgrade.UpgradeOutcome{}, os.ErrInvalid
+	}
+}
+
+func TestBeginWaitsOnlyForCleanPassivePreflight(t *testing.T) {
+	owner := componentfixture.New(t, componentfixture.Finite)
+	store, err := taskdir.InitStore(owner.Root())
+	owner.OwnStore(t, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(owner.Base(), "bundle")
+	client := filepath.Join(dir, "pueue")
+	daemon := filepath.Join(dir, "pueued")
+	probeprogram.Pair(t, store.RootID, client, daemon)
+	setup, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	if _, err = owner.BindPrivate(setup, client, daemon, pueue.Options{ObservationTimeout: 10 * time.Second, WaitForPendingClose: true}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := store.RootTokenContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := Request{Subject: Subject{Path: store.Root, Token: token}, Action: infraupgrade.UpgradeBegin, Operation: "upgrade-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+	for _, tc := range []struct {
+		name     string
+		probeErr error
+		wantErr  error
+		want     []infraupgrade.UpgradeAction
+	}{
+		{"published before ready", nil, ErrPending, []infraupgrade.UpgradeAction{infraupgrade.UpgradeStatus, infraupgrade.UpgradeStatus, infraupgrade.UpgradeBegin}},
+		{"pending with fault", os.ErrPermission, os.ErrPermission, []infraupgrade.UpgradeAction{infraupgrade.UpgradeStatus}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			route := &preflightRoute{probeErr: tc.probeErr}
+			r := Runtime{Registry: predicate.Default(), Control: func(string, string) supervisorcontrol.ControlRuntime {
+				return supervisorcontrol.ControlRuntime{Routing: route, Lookup: installation.ExecutableLookup{InitialExecutable: client}}
+			}}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			_, err := r.Apply(ctx, request)
+			if !errors.Is(err, tc.wantErr) || !slices.Equal(route.steps, tc.want) {
+				t.Fatalf("supervisor actions %v, error %v, want %v and %v", route.steps, err, tc.want, tc.wantErr)
+			}
+		})
 	}
 }
 

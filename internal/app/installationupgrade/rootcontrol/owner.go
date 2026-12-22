@@ -228,7 +228,7 @@ func (r Runtime) advance(parent context.Context, s *taskdir.Store, q Request, re
 	if req.Action == infraupgrade.UpgradeBegin {
 		// Refresh before the first possible cold Start. Coordinated actions
 		// alone keep an existing helper, even when its runner differs.
-		check, err := control.UpgradeOwn(ctx, s, infraupgrade.UpgradeRequest{Action: infraupgrade.UpgradeStatus}, false)
+		check, err := advanceRequest(ctx, s, control, infraupgrade.UpgradeRequest{Action: infraupgrade.UpgradeStatus})
 		if err != nil {
 			return check, err
 		}
@@ -236,6 +236,10 @@ func (r Runtime) advance(parent context.Context, s *taskdir.Store, q Request, re
 			return check, ErrPending
 		}
 	}
+	return advanceRequest(ctx, s, control, req)
+}
+
+func advanceRequest(ctx context.Context, s *taskdir.Store, control supervisorcontrol.ControlRuntime, req infraupgrade.UpgradeRequest) (infraupgrade.UpgradeOutcome, error) {
 	for {
 		out, err := control.UpgradeOwn(ctx, s, req, false)
 		if err != nil || !canAdvance(req, out) {
@@ -250,6 +254,14 @@ func (r Runtime) advance(parent context.Context, s *taskdir.Store, q Request, re
 }
 
 func canAdvance(req infraupgrade.UpgradeRequest, out infraupgrade.UpgradeOutcome) bool {
+	// A new owner can publish its endpoint before finishing preflight.
+	// Only poll a clean passive observation. Never repeat Begin.
+	if req.Action == infraupgrade.UpgradeStatus {
+		return out == (infraupgrade.UpgradeOutcome{
+			Condition: infraupgrade.UpgradePending,
+			Preflight: infraupgrade.UpgradePreflight{State: infraupgrade.UpgradePreflightPending},
+		})
+	}
 	if out.Condition != infraupgrade.UpgradePending && out.Condition != infraupgrade.UpgradeBusy {
 		return false
 	}
