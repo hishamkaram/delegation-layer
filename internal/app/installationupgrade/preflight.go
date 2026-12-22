@@ -88,11 +88,7 @@ func (o *operation) installCandidate(ctx context.Context) error {
 }
 
 func (o *operation) verify(ctx context.Context) error {
-	version, err := selector.Probe(ctx, o.change.Target)
-	if err != nil || version != o.plan.Version {
-		return errors.Join(selector.ErrProbe, err)
-	}
-	return nil
+	return selector.VerifyVersion(ctx, o.change.Target, o.plan.Version)
 }
 
 func (o *operation) capture(ctx context.Context, bindings []activation.Binding) error {

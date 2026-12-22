@@ -47,12 +47,25 @@ general phase guidance. Exit 3 alone does not authorize retry.
 | `restoring` or `returning` | The previous release is being restored. Canceled tasks stay canceled. |
 | `granted` or `resuming` | Keep the selected release and records. Resume the same decision, without reinstalling or downgrading. |
 | `offer_release_missing` | Supply the same verified package or explicitly withdraw that unstarted offer with `delegate upgrade --discard-offer OP`. |
+| `release_role_invalid` | Check the named file inside the release directory. It must be a regular executable owned by your account without group or other write permissions. Leave the launch links on PATH intact. |
+| `release_reply_invalid` | The named command returned a malformed version response or more than 1,024 bytes. Check that the installed files came from the same trusted release. |
+| `release_version_mismatch` | The Delegate version differs from the package label, or the private Pueue client and daemon disagree. Verify the package and its source before continuing. |
+| `release_probe_exit` | The named version command exited unsuccessfully. Check that it can run with its dependencies. |
+| `release_probe_timeout` | The native supervisor confirmed expiry of the version check. Inspect startup delays and system load. |
+| `release_probe_unconfirmed` | The supervisor could not confirm a clean result. Check the installed `delegate-run` and system execution restrictions. A direct version command alone cannot establish supervised execution. |
 | `download_cleanup_failed` | Check temporary directory permissions and possible file or directory replacement. Leave unrecognized files alone. A `ready` result still means activation completed. If `cleanup` appears alongside another error, follow the primary action as well. |
 | `login_cleanup_pending` | The service decision is recorded. Check permissions for the temporary job. A later login can clean up its own obsolete definition without repeating activation. |
 | `root_preflight_failed` | Check the original root, access and `delegate supervisor status`. If a supervisor upgrade is pending and another check also failed, keep the records and investigate both before continuing. Do not create a replacement root. |
 | `service_preflight_failed` | Check `delegate scheduler status --json` and the same profile's `delegate gateway upgrade --preview --json`. |
 | `login_recovery_unavailable` | Check the graphical login and permission to create the temporary job. On Linux with a manual host, use one active X11 or Wayland session for this user. Retry the same update when the session and user manager are available. |
 | `inspect_installation_upgrade` | Use the installation status above. A single supervisor cannot release this change. |
+
+For these six release checks, keep the original message and
+`reason_code`. The message names the check without exposing command output
+or local paths. An initial check may fail before an operation is saved, so
+later status can be idle. `check_installation` asks you to inspect the
+installation before trying again. If another check also failed and the
+action is `stop_and_report`, preserve the records and report both failures.
 
 An armed recovery job targets the same pending operation at graphical login
 (macOS LaunchAgent or Linux systemd user graphical session). Previously

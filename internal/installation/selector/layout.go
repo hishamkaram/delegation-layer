@@ -141,7 +141,7 @@ func (l Layout) verify() error {
 	}
 	for _, role := range roles() {
 		if _, err := identity(l.rolePath(role)); err != nil {
-			return errors.Join(ErrIncomplete, err)
+			return failedCheck(role, RoleInvalid, errors.Join(ErrIncomplete, err))
 		}
 	}
 	return nil

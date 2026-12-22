@@ -168,11 +168,44 @@ func blocker(r *installationupgrade.Report, err error) string {
 	case r.Reason == "root_preflight_failed":
 		return "Cannot read this task root. Check the root path and permissions. Keep existing records intact."
 	case errors.Is(err, selector.ErrProbe), errors.Is(err, selector.ErrIncomplete):
-		return "A required executable failed verification. Check the selected Delegate release."
+		return verificationMessage(r, err)
 	case errors.Is(err, selector.ErrConflict):
 		return "The destination contains conflicting files. Check the existing Delegate installation."
 	default:
 		return "Upgrade preflight failed. Check the release archive, installation path and available disk space."
+	}
+}
+
+func verificationMessage(r *installationupgrade.Report, err error) string {
+	if failure, ok := errors.AsType[*installationupgrade.DownloadError](err); ok && prooferr.ExactCause(err, failure) && r.Cleanup == "download_cleanup_failed" {
+		// Write reports download cleanup independently of the primary check.
+		err = failure.Primary
+	}
+	role, code, additional := selector.FailedCheck(err)
+	if code == "" || r.Reason != "" {
+		return "A required executable failed verification. Check the selected Delegate release."
+	}
+	r.Reason = code
+	if additional {
+		r.Next = "stop_and_report"
+		return "Verification of " + role + " failed. Another check also failed. Keep the installation records."
+	}
+	if r.Next == "" {
+		r.Next = "check_installation"
+	}
+	switch code {
+	case selector.RoleInvalid:
+		return "Cannot verify the " + role + " file. Check its presence, ownership and executable permissions."
+	case selector.ReplyInvalid:
+		return "Invalid version response from " + role + ". Check that all files came from the same trusted release."
+	case selector.VersionMismatch:
+		return "Version mismatch for " + role + ". Check the release archive and its declared version."
+	case selector.ProbeExit:
+		return "The " + role + " version command exited unsuccessfully. Check the executable and its dependencies."
+	case selector.ProbeTimeout:
+		return "The " + role + " version check exceeded its deadline. Check startup delays and system load."
+	default:
+		return "Cannot confirm the supervised version check for " + role + ". Check delegate-run and system execution restrictions."
 	}
 }
 
