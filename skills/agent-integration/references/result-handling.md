@@ -192,7 +192,11 @@ task ID; observation never launches or retries provider work.
 
 1. Preserve a concrete failure's guidance. Cancellation and `stop_and_report`
    prevent automatic continuation. An ancillary error does not erase a valid
-   terminal outcome.
+   terminal outcome. With `cancelled_before_launch`, the queued task was
+   removed before provider launch. Report `task_cancelled` and stop.
+   Status exits 0 and collect exits 1. There is no outcome to collect,
+   terminated provider or resumable session. A stop acknowledgement alone
+   cannot establish this status.
 2. Return a committed `outcome` only with committed publication. A rejected
    idle-timeout outcome can still offer exact-session continuation: require
    `status: "idle_timed_out"`, `failure.code: "task_idle_timed_out"`,

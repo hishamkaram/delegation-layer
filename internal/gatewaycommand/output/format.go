@@ -8,6 +8,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/failure"
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/readiness"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 
 	gatewayreply "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/reply"
 
@@ -56,6 +57,12 @@ func Present(response gatewayreply.Response, operationErr error, jsonOutput bool
 
 // Render only bounded known meanings; this does not reclassify child failures.
 func FailureSummary(response gatewayreply.Response) string {
+	if response.NextAction == "stop_and_report" {
+		code := diagnostic.Code(response.Failure)
+		if code.IsStateFailure() {
+			return code.Message()
+		}
+	}
 	if response.NextAction != "inspect_same_profile" {
 		return ""
 	}

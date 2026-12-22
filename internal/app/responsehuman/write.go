@@ -18,6 +18,8 @@ import (
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/scheduleview"
 	"github.com/hishamkaram/delegation-layer/internal/app/settlementview"
+	"github.com/hishamkaram/delegation-layer/internal/app/supervisorguidance"
+	"github.com/hishamkaram/delegation-layer/internal/app/taskview"
 	waithuman "github.com/hishamkaram/delegation-layer/internal/app/taskwait/human"
 	"github.com/hishamkaram/delegation-layer/internal/app/workspaceview"
 
@@ -82,6 +84,9 @@ func writeHumanSummary(output *strings.Builder, response controlresponse.Envelop
 		fmt.Fprintf(output, " status=%s", response.Status)
 	}
 	output.WriteByte('\n')
+	if response.Status == taskview.CancelledBeforeLaunch && response.Error == "" {
+		fmt.Fprintln(output, taskview.CancellationMessage)
+	}
 }
 
 func writeHumanSupervisor(output *strings.Builder, control *controlresponse.SupervisorControl) {
@@ -89,6 +94,9 @@ func writeHumanSupervisor(output *strings.Builder, control *controlresponse.Supe
 		return
 	}
 	fmt.Fprintf(output, "supervisor action=%s state=%s legacy_reachability=%s active_work=%s next_action=%s", control.Action, control.State, control.LegacyReachability, control.ActiveWork, control.NextAction)
+	if control.ReasonCode != "" {
+		fmt.Fprintf(output, " reason_code=%s", control.ReasonCode)
+	}
 	if control.MigrationReadiness != "" {
 		fmt.Fprintf(output, " migration_readiness=%s", control.MigrationReadiness)
 	}
@@ -102,6 +110,12 @@ func writeHumanSupervisor(output *strings.Builder, control *controlresponse.Supe
 		fmt.Fprintf(output, " migration_phase=%s", control.MigrationPhase)
 	}
 	output.WriteByte('\n')
+	for _, failure := range control.ClientFailures {
+		fmt.Fprintln(output, supervisorguidance.ClientFact(failure))
+	}
+	if control.Guidance != "" {
+		fmt.Fprintln(output, control.Guidance)
+	}
 	if binding := control.InstallationBinding; binding != nil {
 		fmt.Fprintf(output, "installation_binding scope=%s verification=%s relation=%s client_selected=%s client_recorded=%s daemon_selected=%s daemon_recorded=%s\n", binding.Scope, binding.Verification, binding.Relation, binding.Client.SelectedAvailability, binding.Client.RecordedAvailability, binding.Daemon.SelectedAvailability, binding.Daemon.RecordedAvailability)
 	}
@@ -114,6 +128,10 @@ func writeHumanSupervisor(output *strings.Builder, control *controlresponse.Supe
 			fmt.Fprintf(output, "completion_command=%q\n", upgrade.CompletionCommand)
 		}
 	}
+	writeSupervisorRestart(output, control)
+}
+
+func writeSupervisorRestart(output *strings.Builder, control *controlresponse.SupervisorControl) {
 	if restart := control.RuntimeRestart; restart != nil {
 		fmt.Fprintf(output, "runtime_restart from_startup=%s", restart.FromStartup)
 		if restart.Phase != "" {

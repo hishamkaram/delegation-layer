@@ -44,6 +44,7 @@ type service struct {
 	failures     int
 	permanent    bool
 	stopIntent   *hostjournal.Stop
+	pausing      bool
 	retention    cadence.Loop
 }
 
@@ -80,6 +81,11 @@ func serve(ctx context.Context, config Config, clock clockwork.Clock, stat func(
 	go s.endpoint.accept(serverCtx, s.epoch, s.requests, s.serverDone)
 	s.installation = hostprobe.New(config.Executable, config.RunnerExecutable, stat)
 	s.installation.Start()
+	if s.config.Upgrade != nil {
+		if err := installationStatus(s.config.Upgrade.Pending(s.config.Store.Root)); err != nil {
+			return err
+		}
+	}
 	return s.run(ctx)
 }
 
@@ -102,6 +108,15 @@ func (s *service) prepare(ctx context.Context) (resultErr error) {
 	}
 	s.endpoint = endpoint
 	s.epoch = hostjournal.Epoch{Protocol: protocol.ProtocolVersion, RootID: s.config.Store.RootID, Sequence: sequence, Epoch: epoch, Host: hostproc.Identity(host), UID: os.Geteuid(), Endpoint: endpoint.path}
+	if u := s.config.Upgrade; u != nil && u.Handoff != nil {
+		operation, prior, checkErr := u.Handoff()
+		if checkErr != nil {
+			return errors.Join(checkErr, endpoint.close())
+		}
+		if err = hostjournal.PublishReplacement(ctx, s.journal, s.epoch, operation, prior); err != nil {
+			return errors.Join(err, endpoint.close())
+		}
+	}
 	if _, err = hostjournal.Publish(ctx, s.journal, hostjournal.EpochName(sequence), s.epoch); err != nil {
 		return errors.Join(err, endpoint.close())
 	}
@@ -120,8 +135,7 @@ func (s *service) run(ctx context.Context) error {
 		}
 		select {
 		case <-ctx.Done():
-			_, err := s.fenceStop(context.WithoutCancel(ctx))
-			return err
+			return s.endSession(ctx)
 		case request := <-s.requests:
 			stop, err := s.control(ctx, request)
 			if stop {
@@ -147,8 +161,28 @@ func (s *service) run(ctx context.Context) error {
 	}
 }
 
+// The control path always fences explicit stops. Losing a recovering
+// session must still join all owners, without fabricating a user stop.
+func (s *service) endSession(ctx context.Context) error {
+	u := s.config.Upgrade
+	explicit := u != nil && u.Interrupted != nil && u.Interrupted(ctx)
+	if s.pausing && !explicit {
+		return nil
+	}
+	var checkErr error
+	if !explicit && u != nil && u.RecoverySessionLost != nil {
+		var lost bool
+		lost, checkErr = u.RecoverySessionLost(ctx, s.config.Store.Root)
+		if lost && checkErr == nil {
+			return nil
+		}
+	}
+	_, err := s.fenceStop(context.WithoutCancel(ctx))
+	return errors.Join(checkErr, err)
+}
+
 func (s *service) launch(ctx context.Context) {
-	if s.permanent || s.status.StopAccepted {
+	if s.permanent || s.status.StopAccepted || s.pausing {
 		return
 	}
 	if s.status.Attempt == math.MaxUint64 {

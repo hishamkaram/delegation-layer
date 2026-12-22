@@ -13,6 +13,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/hostoptions"
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/upgradereplay"
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/upgraderesult"
+	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	installselector "github.com/hishamkaram/delegation-layer/internal/installation/selector"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	supervisorgroup "github.com/hishamkaram/delegation-layer/internal/supervisor/group"
@@ -44,8 +46,8 @@ func (h Host) UpgradeOwnRoot(ctx context.Context, operation infrastructure.Opera
 	if request.Action == infraupgrade.UpgradeReadyCurrent {
 		return h.readyCurrentUpgrade(ctx, operation, selected, request, guards, wait, pin)
 	}
-	if request.Action == infraupgrade.UpgradeComplete {
-		observed, done, observeErr := upgradereplay.Observe(ctx, pin, request.OperationID)
+	if request.Action == infraupgrade.UpgradeComplete || request.Action == infraupgrade.UpgradeAbandon {
+		observed, done, observeErr := upgradereplay.Exact(ctx, pin, request)
 		if done || observeErr != nil {
 			return upgraderesult.Project(observed, observeErr)
 		}
@@ -72,25 +74,32 @@ func (h Host) UpgradeOwnRoot(ctx context.Context, operation infrastructure.Opera
 }
 
 func (o *infrastructurePreparationOwner) performUpgrade(ctx context.Context, pin taskdir.RootPin, request infraupgrade.UpgradeRequest, selected infralaunch.LaunchContext) (infraupgrade.UpgradeOutcome, error) {
-	ordinary, err := installedpair.Ordinary(ctx, pin, request, selected)
-	if err != nil {
-		return infraupgrade.UpgradeOutcome{}, err
-	}
-	if ordinary {
+	var observed upgradestate.PrivateUpgradeObservation
+	var ordinary bool
+	err := pueue.WithExistingBootstrapLockContext(ctx, o.store.Root, func(locked context.Context) error {
+		// Selection must see a competing completion that won the bootstrap lease.
+		var err error
+		ordinary, err = installedpair.Ordinary(locked, pin, request, selected)
+		if err != nil || ordinary {
+			return err
+		}
+		observed, err = o.upgradeLocked(locked, pin, request)
+		return err
+	})
+	if err == nil && ordinary {
 		return o.prepareOrdinaryUpgradeInspection(ctx, pin)
 	}
-
-	var observed upgradestate.PrivateUpgradeObservation
-	err = pueue.WithExistingBootstrapLockContext(ctx, o.store.Root, func(locked context.Context) error {
-		var transitionErr error
-		observed, transitionErr = o.upgradeLocked(locked, pin, request)
-		return transitionErr
-	})
 	return upgraderesult.Project(observed, err)
 }
 
 func (o *infrastructurePreparationOwner) upgradeLocked(ctx context.Context, pin taskdir.RootPin, request infraupgrade.UpgradeRequest) (observed upgradestate.PrivateUpgradeObservation, resultErr error) {
-	var err error
+	change, err := authorizeInstallation(pin, request, o.lookup.InitialExecutable)
+	if err != nil {
+		return observed, err
+	}
+	if change.Paused() {
+		o.options.CoordinatedUpgrade = upgradestate.UpgradeOperationID(change.Operation)
+	}
 	if request.Action == infraupgrade.UpgradeComplete {
 		// Authorization checks retained completed history before the current
 		// drain. A stale Complete(A) must never advance an unrelated B.
@@ -102,14 +111,22 @@ func (o *infrastructurePreparationOwner) upgradeLocked(ctx context.Context, pin 
 			return observed, nil
 		}
 	}
-	if reason, pendingErr := drainstate.UnlinkedMigration(ctx, pin); pendingErr != nil || reason != "" {
-		if pendingErr != nil {
-			return observed, pendingErr
-		}
-		return observed, &upgradestate.PrivateUpgradeError{ReasonCode: reason, Err: upgradestate.ErrPrivateUpgradePending}
+	if err = checkMigration(ctx, pin); err != nil {
+		return observed, err
 	}
-	if request.Action != infraupgrade.UpgradeComplete {
+	op := upgradestate.UpgradeOperationID(request.OperationID)
+	switch request.Action {
+	case infraupgrade.UpgradeBegin:
+		return pueue.BeginCoordinatedUpgradeWithLock(ctx, pin, op, o.options)
+	case infraupgrade.UpgradeCheck:
+		return pueue.CheckPrivateUpgradeDrainWithLock(ctx, pin, op, o.options)
+	case infraupgrade.UpgradeAbandon:
+		return pueue.AbandonPrivateUpgradeWithLock(ctx, pin, op, o.options)
+	case infraupgrade.UpgradeComplete:
+	case infraupgrade.UpgradeEnsure, infraupgrade.UpgradePrepare:
 		observed, err = o.beginAndAdvanceUpgrade(ctx, pin, request.Action)
+	case infraupgrade.UpgradeReadyCurrent, infraupgrade.UpgradeStatus, infraupgrade.UpgradeCapabilities:
+		return observed, upgradestate.ErrPrivateUpgradeOperation
 	}
 	if err != nil {
 		return observed, err
@@ -117,7 +134,11 @@ func (o *infrastructurePreparationOwner) upgradeLocked(ctx context.Context, pin 
 	if observed.Phase == upgradestate.UpgradeAwaitingInstallation {
 		return observed, nil
 	}
-	client, observed, err := pueue.CompletePrivateUpgradeWithLock(ctx, pin, observed.OperationID, o.selectUpgradePair, o.options)
+	return o.complete(ctx, pin, observed.OperationID)
+}
+
+func (o *infrastructurePreparationOwner) complete(ctx context.Context, pin taskdir.RootPin, id upgradestate.UpgradeOperationID) (upgradestate.PrivateUpgradeObservation, error) {
+	client, observed, err := pueue.CompletePrivateUpgradeWithLock(ctx, pin, id, o.selectUpgradePair, o.options)
 	if err == nil && observed.Completed {
 		if client != nil {
 			err = supervisorscheduling.EnsureOrdinarySchedulingWithBootstrapLock(ctx, o.store.Root, client)
@@ -224,6 +245,9 @@ func (h Host) readyCurrentUpgrade(ctx context.Context, operation infrastructure.
 	acquired, err := pueue.TryWithPrivateTransition(ctx, pin.Root(), func() error {
 		return pueue.WithExistingBootstrapLockContext(ctx, pin.Root(), func(locked context.Context) error {
 			var fenceErr error
+			if _, fenceErr = authorizeInstallation(pin, request, selected.SupervisorExecutable); fenceErr != nil {
+				return fenceErr
+			}
 			observed, fenceErr = pueue.CheckPrivateUpgradeReadyCurrentWithLock(locked, pin, upgradestate.UpgradeOperationID(request.OperationID), selector, options)
 			if fenceErr != nil {
 				return fenceErr
@@ -259,4 +283,37 @@ func (o *infrastructurePreparationOwner) prepareReadyCurrentLocked(ctx context.C
 	}
 	o.observation.RecordReady()
 	return nil
+}
+
+func authorizeInstallation(pin taskdir.RootPin, request infraupgrade.UpgradeRequest, selected string) (*activation.Change, error) {
+	state, err := activation.Read()
+	if err != nil {
+		return nil, err
+	}
+	change := state.ForRoot(pin.Root())
+	if err = change.Authorize(request); err != nil {
+		return nil, upgradestate.Pending("installation_upgrade_pending", nil)
+	}
+	if change.Paused() && change.Phase == activation.Granted {
+		layout, inspectErr := installselector.Inspect(change.Installation)
+		if inspectErr != nil {
+			return nil, inspectErr
+		}
+		target, resolveErr := filepath.EvalSymlinks(filepath.Join(change.Target, "pueue"))
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		if layout.Previous != change.Target || selected != target {
+			return nil, upgradestate.Pending("installation_upgrade_pending", nil)
+		}
+	}
+	return change, nil
+}
+
+func checkMigration(ctx context.Context, pin taskdir.RootPin) error {
+	reason, err := drainstate.UnlinkedMigration(ctx, pin)
+	if err != nil || reason == "" {
+		return err
+	}
+	return upgradestate.Pending(reason, nil)
 }

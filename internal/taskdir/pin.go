@@ -21,16 +21,21 @@ import (
 // replacement. Reobserve the full RootID/device/inode binding before use:
 // inode reuse after deletion means this is not a permanent global identity.
 type RootPin struct {
-	root   string
-	rootID string
-	device uint64
-	inode  uint64
+	root         string
+	rootID       string
+	device       uint64
+	originDevice uint64
+	inode        uint64
 }
 
 func (p RootPin) Root() string   { return p.root }
 func (p RootPin) RootID() string { return p.rootID }
 func (p RootPin) Device() uint64 { return p.device }
 func (p RootPin) Inode() uint64  { return p.inode }
+
+// UpgradeDevice identifies the durable drain subject only. Running processes,
+// locks, sockets and descriptors must always use the live Device instead.
+func (p RootPin) UpgradeDevice() uint64 { return p.originDevice }
 
 // Equal compares the full observed value, including native identity.
 func (p RootPin) Equal(other RootPin) bool { return p == other }
@@ -77,7 +82,9 @@ func (s *Store) PinRootContext(ctx context.Context) (pin RootPin, resultErr erro
 	if err = ctx.Err(); err != nil {
 		return RootPin{}, err
 	}
-	return RootPin{root: s.Root, rootID: s.RootID, device: uint64(pinned.Dev), inode: uint64(pinned.Ino)}, nil
+	pin = RootPin{root: s.Root, rootID: s.RootID, device: uint64(pinned.Dev), inode: uint64(pinned.Ino)}
+	pin.originDevice, err = s.upgradeDevice(ctx, directory, pin)
+	return pin, err
 }
 
 // VerifyMaintenanceLockContext refuses what reopening the store would refuse

@@ -1,6 +1,7 @@
 import { validateSkillSource } from "./source.mjs";
 import { inspectSkill } from "./inspect.mjs";
 import { installSkill } from "./store.mjs";
+import { registerGlobalSkill } from "../registration/record.mjs";
 
 export async function inspectSkillBundle(plans, force) {
   for (const plan of plans) {
@@ -9,13 +10,17 @@ export async function inspectSkillBundle(plans, force) {
   }
 }
 
-export async function installSkillBundle(plans, force, report) {
+export async function installSkillBundle(plans, selected, report) {
+  const { force } = selected;
   await inspectSkillBundle(plans, force);
   const completed = [];
   for (const plan of plans) {
     try {
-      await installSkill({ ...plan, force, report });
+      const fresh = await installSkill({ ...plan, force, report });
       completed.push(plan.target);
+      if (fresh && !force && selected.scope === "global") {
+        await registerGlobalSkill(plan, selected.home, report);
+      }
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : "unknown filesystem failure";
       throw new Error(`Skill installation failed at ${plan.target}: ${detail}; completed: ${completed.join(", ") || "none"}. No rollback was attempted.`, { cause });

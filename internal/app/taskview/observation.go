@@ -9,6 +9,11 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/projected"
 )
 
+const (
+	CancelledBeforeLaunch = "cancelled_before_launch"
+	CancellationMessage   = "task cancelled before provider launch, no result to collect"
+)
+
 func Apply(response *controlresponse.Envelope, observed projected.Observation, root string) {
 	FillInspection(response, observed.Inspection)
 	if observed.Interaction != nil {
@@ -32,6 +37,11 @@ func Apply(response *controlresponse.Envelope, observed projected.Observation, r
 	}
 	if observed.Raw != nil {
 		response.Raw = observed.Raw
+	}
+	if observed.CancelledBeforeLaunch && response.Outcome == nil {
+		response.Status = CancelledBeforeLaunch
+		response.Failure = &failureview.Failure{Code: "task_cancelled", Stage: response.Command, NextAction: "stop_and_report"}
+		return
 	}
 	continuationview.Offer(response, root, observed.Continuation)
 	if record := observed.OperatorDisposition; record != nil && response.Outcome == nil {

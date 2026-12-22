@@ -85,6 +85,7 @@ func (r *ReadOnlyStore) RootContextOrigin(ctx context.Context, expectedToken str
 		return origin, false, err
 	}
 	origin = rootbinding.Coordinates(pin)
+	origin.Device = pin.UpgradeDevice()
 	if record.ContextBinding != nil {
 		origin = record.ContextBinding.Origin
 	} else {
@@ -121,8 +122,15 @@ func (s *Store) prepareRootContextReconciliation(ctx context.Context, expectedTo
 	if err = rootbinding.ValidatePreimage(pin, record, expectedToken, origin); err != nil {
 		return rootContextSnapshot{}, err
 	}
-	if record.ContextBinding == nil && origin == rootbinding.Coordinates(pin) {
-		return rootContextSnapshot{}, ErrRootContextNotRequired
+	if record.ContextBinding == nil {
+		current := rootbinding.Coordinates(pin)
+		current.Device = pin.UpgradeDevice()
+		if origin == current {
+			return rootContextSnapshot{}, ErrRootContextNotRequired
+		}
+		// A supervisor-only upgrade may predate discovery of a custom
+		// profile. Its volume proof cannot replace a historical SDK token.
+		// Apply the same history, challenge and quiescence checks below.
 	}
 	if err = s.refuseRootContextStages(ctx, s.Root); err != nil {
 		return rootContextSnapshot{}, err

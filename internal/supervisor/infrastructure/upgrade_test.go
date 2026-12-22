@@ -64,6 +64,21 @@ func readUpgradeReply(t *testing.T, f *ownerServerFixture, request ownerframe.Ow
 	return reply
 }
 
+func TestAbandonRequiresAnExactPreparedSubject(t *testing.T) {
+	f := newOwnerServerFixtureWithSelection(t, &ownerServerTestHost{}, ownerServerFixtureSelection{initial: infrastartup.InitialUpgradePreflight})
+	req := upgradeRequestFixture(t, f, "upgrade-abandon")
+	for _, invalid := range []string{"", "upgrade-v1:", strings.Repeat("a", 32)} {
+		req.Request.OperationID = infraupgrade.UpgradeOperationID(invalid)
+		if req.Validate() == nil {
+			t.Fatalf("accepted invalid abandonment subject %q", invalid)
+		}
+	}
+	req.Request.OperationID = infraupgrade.UpgradeOperationID("upgrade-v1:" + strings.Repeat("a", 32))
+	if err := req.Validate(); err != nil {
+		t.Fatalf("cannot ask the authenticated owner to abandon an exact preparation: %v", err)
+	}
+}
+
 func TestUpgradePreflightCompletesWithoutLegacyOutcomeOrHostEffects(t *testing.T) {
 	var calls atomic.Int32
 	f := newOwnerServerFixtureWithSelection(t, &ownerServerTestHost{ensure: func(context.Context, Operation, infralaunch.LaunchContext, infraobservation.DaemonStartGuard, DaemonWaitOwner) (infradisposition.Disposition, error) {

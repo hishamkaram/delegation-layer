@@ -30,6 +30,13 @@ func (a *Host) Register(fs *flag.FlagSet, v *commandinput.Values) {
 		fs.IntVar(&a.SchedulerHostReadFD, "scheduler-host-read-fd", 0, "private host channel")
 		fs.IntVar(&a.SchedulerHostWriteFD, "scheduler-host-write-fd", 0, "private resident channel")
 	case "serve":
+		fs.Func("scheduler-handoff", "private installation handoff", func(operation string) error {
+			if operation == "" || v.SchedulerHandoff != "" {
+				return errors.New("expected one scheduler handoff operation")
+			}
+			v.SchedulerHandoff = operation
+			return nil
+		})
 		fs.StringVar(&v.SchedulerRetentionOlderThan, "retention-older-than", "", "opt in: retire task history older than AGE (e.g. 30d) every 24h while serving")
 	}
 }

@@ -295,10 +295,9 @@ shutdown. When passive status reports `no_host_observed`, the user may run
 settle rather than forcing takeover. An unreachable endpoint or missing
 heartbeat alone does not prove the owner is gone.
 
-Before **any CLI upgrade**, follow [stop-update-restart](cli-reference.md#scheduler-upgrades),
-including when moving from foreground `run` to `serve`. Stop and await the
-scheduler before a package manager replaces its binaries; keep saved state and
-independently admitted tasks.
+Before updating, [choose how to handle unfinished tasks](installation.md#updates).
+Managed upgrades pause compatible `serve` hosts automatically. For legacy
+hosts or foreground `run`, follow [scheduler upgrades](cli-reference.md#scheduler-upgrades).
 
 For recurring [Team Members](teams.md#scheduled-members-and-upgrades), the
 schedule saves the explicit target and caller choices; each new occurrence

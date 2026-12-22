@@ -47,6 +47,8 @@ func (s *Store) RootTokenContext(ctx context.Context) (string, error) {
 	}
 	coordinates := rootbinding.Coordinates(pin)
 	if binding := record.ContextBinding; binding != nil {
+		// Explicit repair accepts exactly the live coordinates. The volume
+		// record still guards the directory and the original drain subject.
 		if binding.Root != pin.Root() || binding.Accepted != coordinates {
 			return "", fmt.Errorf("%w: root context requires explicit physical reconciliation", taskfault.ErrIdentityMismatch)
 		}
@@ -58,6 +60,8 @@ func (s *Store) RootTokenContext(ctx context.Context) (string, error) {
 			return "", taskfault.ErrIdentityMismatch
 		}
 		coordinates = binding.Origin
+	} else {
+		coordinates.Device = pin.UpgradeDevice()
 	}
 	return taskrootbinding.ConnectorRootToken(pin.RootID(), coordinates)
 }

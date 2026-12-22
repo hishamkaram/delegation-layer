@@ -176,21 +176,30 @@ func (facts Facts) observableAliasMatches(binding supervisorref.SupervisorRef, p
 }
 
 func (facts Facts) UpgradePredecessorPhase(binding supervisorref.SupervisorRef, purpose Purpose) (Phase, error) {
-	if err := errors.Join(facts.MigrationErr, facts.PublishedErr, facts.IdentityErr, facts.TransitionErr, facts.IdentityPublicationReadErr); err != nil {
+	if err := facts.CheckUpgradePredecessor(binding); err != nil {
 		return Unavailable, err
-	}
-	if facts.Drain == nil || !facts.PublishedFound || !facts.IdentityFound || facts.Drain.Predecessor != facts.Published ||
-		!generationref.Matches(binding, facts.Published) || !migration.MatchesBinding(facts.Identity, binding) {
-		return Unavailable, upgradestate.ErrPrivateUpgradePending
-	}
-	if facts.MigrationPresent && !migration.Prepared(facts.Migration) {
-		return Unavailable, upgradestate.ErrPrivateUpgradePending
 	}
 	matched, err := facts.observableAliasMatches(binding, purpose)
 	if err != nil || !matched {
 		return Unavailable, err
 	}
 	return Observable, nil
+}
+
+// CheckUpgradePredecessor checks the generation, not the recovery alias.
+// Interrupted retirement must authenticate the remaining alias files separately.
+func (facts Facts) CheckUpgradePredecessor(binding supervisorref.SupervisorRef) error {
+	if err := errors.Join(facts.MigrationErr, facts.PublishedErr, facts.IdentityErr, facts.TransitionErr, facts.IdentityPublicationReadErr); err != nil {
+		return err
+	}
+	if facts.Drain == nil || !facts.PublishedFound || !facts.IdentityFound || facts.Drain.Predecessor != facts.Published ||
+		!generationref.Matches(binding, facts.Published) || !migration.MatchesBinding(facts.Identity, binding) {
+		return upgradestate.ErrPrivateUpgradePending
+	}
+	if facts.MigrationPresent && !migration.Prepared(facts.Migration) {
+		return upgradestate.ErrPrivateUpgradePending
+	}
+	return nil
 }
 
 func (facts Facts) ProbeBinding(required Phase, purpose Purpose) (supervisorref.SupervisorRef, bool, error) {

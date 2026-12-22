@@ -28,6 +28,20 @@ from scripts.release_tests.candidate_install.brew.fixture import VERSION, TAG, D
 
 
 class RefusalTest(BrewCase):
+    def test_unusable_activation_material_is_refused_before_launch(self):
+        for name in (self.archive.name, "delegate-release.json"):
+            with self.subTest(name=name):
+                self.tearDown_case()
+
+                def changed(argv, env, name=name):
+                    result = self.brew_candidate_brew_install(argv, env)
+                    (self.keg / "libexec" / name).write_bytes(b"incorrect")
+                    return result
+
+                self.recording.overrides["candidate-brew-install"] = changed
+                self.assertCode("homebrew_release_invalid")
+                self.assertNotIn("delegate-version", self.recording.names())
+
     def test_non_fresh_homebrew_is_refused_before_the_tap_exists(self):
         self.recording.overrides["homebrew-installed"] = lambda argv, env: b"delegation-layer\n"
         self.assertCode("homebrew_not_fresh")

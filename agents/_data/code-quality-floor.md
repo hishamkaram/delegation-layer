@@ -72,13 +72,15 @@ This document specifies the non-negotiable engineering floor for the repository.
 ## 3. Testing and Verification Discipline
 - **Sequential Gate:** The root [Makefile](../../Makefile) `check` target is
   authoritative: shared static checks run before its `check-platform` target.
-  CI runs the complete gate on Linux and the platform gate on macOS. Go vet,
+  CI runs the complete gate on Linux and splits the platform gate across
+  [two macOS runners](../../docs/contributing.md#development-checks). Go vet,
   lint, builds, race tests and Python/Node runtime tests remain required on both
   hosts; Ruff, ty, ESLint, ShellCheck, jactionlint, zizmor and their rejection fixtures run
   once on Linux. Keep this contract aligned by referring to those recipes
   rather than copying their command sequence here.
 - **Race Detection**: The full Go unit and integration gate requires
-  `-race -count=1` via `make test-race`. The narrower `make check-docs` target
+  `-race -count=1` via `make test-race` or both of its macOS partitions.
+  The narrower `make check-docs` target
   runs one Go documentation-consistency test with `-count=1` and without
   `-race`; it does not establish runtime or race coverage. Runtime changes
   retain the full Go race requirement.

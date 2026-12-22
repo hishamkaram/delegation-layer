@@ -1,3 +1,4 @@
+import { installerFailure } from "./run.mjs";
 import { inspectSetupCli } from "./inspect.mjs";
 
 export async function ensureSetupCli({
@@ -13,7 +14,7 @@ export async function ensureSetupCli({
       try {
         await installCliMain(["--version", version, "--install-dir", cli.directory], { packageRoot, environment, platform, errorOutput, noReplace: true });
       } catch (cause) {
-        throw new Error(`Could not install matching CLI release ${version}; verify that this exact release is available. No latest fallback or CLI overwrite is permitted. The installer may have published some roles; inspect ${cli.directory} before retrying or use an empty --install-dir.`, { cause });
+        throw new Error(`Could not install matching CLI release ${version}. ${installerFailure(cause)} Keep any files already installed. Inspect the destination before retrying or use an empty --install-dir.`, { cause });
       }
       onInstalled();
       cli = await inspectSetupCli({ installDir: cli.directory, environment, home, cwd });

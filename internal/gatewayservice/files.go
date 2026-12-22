@@ -75,7 +75,9 @@ func (m *Manager) readUnitDefinition() (data []byte, present bool, resultErr err
 	return data, true, m.verifyDefinition(data)
 }
 
-func (m *Manager) installUnit() (resultErr error) {
+func (m *Manager) installUnit() error { return m.publishUnit(nil) }
+
+func (m *Manager) publishUnit(previous *Manager) (resultErr error) {
 	if !servicedef.ValidPath(m.config.Path) || len(m.rendered) == 0 {
 		return servicedef.ErrConfiguration
 	}
@@ -118,8 +120,18 @@ func (m *Manager) installUnit() (resultErr error) {
 	if resultErr != nil {
 		return resultErr
 	}
-	// Atomic no-replace rename never creates a second link to the installed file.
-	if err = stagecommit.NoReplace(int(held.Fd()), stage, m.filename); err != nil {
+	if previous == nil {
+		// Initial publication must never overwrite an existing unit.
+		err = stagecommit.NoReplace(int(held.Fd()), stage, m.filename)
+	} else {
+		// Handover holds the profile lock and revalidates the complete
+		// predecessor (including PATH) just before atomic replacement.
+		if err = previous.requireUnit(); err != nil {
+			return err
+		}
+		err = directory.Rename(stage, m.filename)
+	}
+	if err != nil {
 		return err
 	}
 	return m.barrierInstalledUnit()

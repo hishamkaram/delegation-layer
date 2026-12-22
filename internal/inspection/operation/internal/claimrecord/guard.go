@@ -15,6 +15,11 @@ func ValidateOperation(record any, requestSHA string, createdFloor, deadline tim
 	if digest != requestSHA {
 		return task.ErrEvidenceFault
 	}
+	return ValidateWindow(createdAt, createdFloor, deadline)
+}
+
+// ValidateWindow requires a claim at or after creation and before the deadline.
+func ValidateWindow(createdAt string, createdFloor, deadline time.Time) error {
 	created, err := contract.CanonicalTimestamp("inspection claim created_at", createdAt)
 	if err != nil || created.Before(createdFloor) || !created.Before(deadline) {
 		return task.ErrEvidenceFault

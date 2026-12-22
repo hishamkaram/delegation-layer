@@ -408,6 +408,8 @@ func PublicError(failure failureview.Failure, err error) error {
 		return publicResourceError(failureview.Message(failure.Code), err)
 	case supervisorFailureCode(failure.Code) && failure.ReasonCode != "":
 		return supervisorfailure.Public(failureview.Message(failure.Code), err)
+	case failure.Code == "supervisor_setup_failed" && failure.Stage == "start-supervisor" && failure.NextAction == "stop_and_report":
+		return failureview.Fixed(failureview.Message(failure.Code)+" Check delegate supervisor status --json with the same root. If an upgrade is pending, keep its operation ID. Check the original task ID before resubmitting.", err)
 	case failure.Code == "invalid_request" && runnerRequestDetail(failure.ReasonCode) != "":
 		return failureview.Fixed(failureview.Message(failure.Code)+" "+runnerRequestDetail(failure.ReasonCode), err)
 	case failure.ReasonCode == providerCapabilityChangedReason:

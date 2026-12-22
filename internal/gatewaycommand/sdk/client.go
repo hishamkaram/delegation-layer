@@ -93,7 +93,12 @@ func (Installed) RuntimeInactive(ctx context.Context, p string) (bool, error) {
 }
 
 func (Installed) OpenRuntime(ctx context.Context, p string) (Runtime, error) {
-	return deviceclient.OpenRuntime(ctx, p)
+	runtime, err := deviceclient.OpenRuntime(ctx, p)
+	// Preserve absence before widening the SDK pointer to the runtime interface.
+	if runtime == nil {
+		return nil, err
+	}
+	return runtime, err
 }
 
 func (Installed) RevokeDevice(ctx context.Context, p string, present func(context.Context, deviceclient.Challenge) error) error {

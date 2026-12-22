@@ -42,3 +42,21 @@ func TestSchedulerResidentFlagsRequireExactPair(t *testing.T) {
 		t.Fatalf("private child argv changed: %+v, %v", got, err)
 	}
 }
+
+func TestHandoffOperationIsServeOnly(t *testing.T) {
+	flag := "--scheduler-handoff=upgrade-v1:0123456789abcdef0123456789abcdef"
+	got, err := commandparser.ParseArguments([]string{"scheduler", "serve", flag})
+	if err != nil || got.SchedulerHandoff != "upgrade-v1:0123456789abcdef0123456789abcdef" {
+		t.Fatalf("missing handoff operation %q: %v", got.SchedulerHandoff, err)
+	}
+	for _, flags := range [][]string{{flag, flag}, {"--scheduler-handoff="}} {
+		if _, parseErr := commandparser.ParseArguments(append([]string{"scheduler", "serve"}, flags...)); parseErr == nil {
+			t.Fatal("empty or duplicate handoff accepted")
+		}
+	}
+	for _, action := range []string{"status", "stop", "run", "migrate"} {
+		if _, err := commandparser.ParseArguments([]string{"scheduler", action, flag}); err == nil {
+			t.Fatalf("unexpected handoff on %s", action)
+		}
+	}
+}

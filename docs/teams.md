@@ -260,7 +260,7 @@ closure, release and non-overlap rules still apply; a failed occurrence does
 not automatically disable the schedule.
 
 Before creating or using Team-targeted schedules, follow the
-[stop–update–restart procedure](cli-reference.md#scheduler-upgrades).
+[scheduler upgrade procedure](cli-reference.md#scheduler-upgrades).
 Old binaries strictly reject the new saved request fields. Mixed-version
 rolling readers are unsupported; do not run old and new scheduler readers
 against new targeted definitions together.

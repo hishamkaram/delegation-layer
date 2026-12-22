@@ -29,12 +29,26 @@ func ParseUpgradeOperationID(value string) (UpgradeOperationID, error) {
 type UpgradeAction string
 
 const (
-	UpgradeStatus       UpgradeAction = "upgrade-status"
+	UpgradeStatus UpgradeAction = "upgrade-status"
+	// A separate, read-only probe keeps the original status reply compatible
+	// with strict v5 readers. Old hosts reject the probe before any mutation.
+	UpgradeCapabilities UpgradeAction = "upgrade-coordination-status"
+	UpgradeAbandon      UpgradeAction = "upgrade-abandon"
+	UpgradeBegin        UpgradeAction = "upgrade-begin"
+	UpgradeCheck        UpgradeAction = "upgrade-check"
 	UpgradeEnsure       UpgradeAction = "upgrade-ensure"
 	UpgradePrepare      UpgradeAction = "upgrade-prepare"
 	UpgradeComplete     UpgradeAction = "upgrade-complete"
 	UpgradeReadyCurrent UpgradeAction = "upgrade-ready-current"
 )
+
+func (a UpgradeAction) Passive() bool {
+	return a == UpgradeStatus || a == UpgradeCapabilities
+}
+
+func (a UpgradeAction) Coordination() bool {
+	return a == UpgradeBegin || a == UpgradeCheck || a == UpgradeAbandon
+}
 
 type UpgradeRequest struct {
 	Action      UpgradeAction                      `json:"action"`
@@ -47,11 +61,11 @@ func (r UpgradeRequest) Validate() error {
 		return err
 	}
 	switch r.Action {
-	case UpgradeStatus, UpgradeEnsure, UpgradePrepare:
+	case UpgradeStatus, UpgradeCapabilities, UpgradeEnsure, UpgradePrepare:
 		if r.OperationID != "" {
 			return infraorigin.ErrIdentity
 		}
-	case UpgradeComplete, UpgradeReadyCurrent:
+	case UpgradeComplete, UpgradeReadyCurrent, UpgradeAbandon, UpgradeBegin, UpgradeCheck:
 		if _, err := ParseUpgradeOperationID(string(r.OperationID)); err != nil {
 			return err
 		}
@@ -83,7 +97,7 @@ func (p UpgradePreflight) Validate() error {
 			return infraorigin.ErrIdentity
 		}
 	case UpgradePreflightFailed:
-		if !validUpgradeReason(p.ReasonCode) {
+		if !ValidReason(p.ReasonCode) {
 			return infraorigin.ErrIdentity
 		}
 	default:
@@ -114,6 +128,7 @@ type UpgradeReport struct {
 	Phase       UpgradePhase                `json:"phase"`
 	Predecessor supervisorref.SupervisorRef `json:"predecessor"`
 	Completed   bool                        `json:"completed,omitempty"`
+	Abandoned   bool                        `json:"abandoned,omitempty"`
 }
 
 func (r UpgradeReport) Validate() error {
@@ -135,6 +150,9 @@ func (r UpgradeReport) Validate() error {
 			return infraorigin.ErrIdentity
 		}
 	default:
+		return infraorigin.ErrIdentity
+	}
+	if r.Abandoned && (r.Phase != UpgradeDraining || r.Mode != UpgradeOperationRequired || r.Completed) {
 		return infraorigin.ErrIdentity
 	}
 	if r.Completed && r.Phase != UpgradeMigrating {
@@ -185,7 +203,7 @@ func (f UpgradeFailureFact) Validate() error {
 	if f == (UpgradeFailureFact{}) {
 		return nil
 	}
-	if !validUpgradeReason(f.ReasonCode) || !validUpgradeReason(f.NextAction) {
+	if !ValidReason(f.ReasonCode) || !ValidReason(f.NextAction) {
 		return infraorigin.ErrIdentity
 	}
 	if err := f.validateResource(); err != nil {
@@ -256,7 +274,7 @@ func (o UpgradeOutcome) Validate() error {
 			return err
 		}
 	}
-	if o.ReasonCode != "" && !validUpgradeReason(o.ReasonCode) {
+	if o.ReasonCode != "" && !ValidReason(o.ReasonCode) {
 		return infraorigin.ErrIdentity
 	}
 	return o.validateFailureFact()
@@ -269,7 +287,8 @@ func (o UpgradeOutcome) validateFailureFact() error {
 	return o.FailureFact.Validate()
 }
 
-func validUpgradeReason(value string) bool {
+// ValidReason checks the wire format without restricting future reason codes.
+func ValidReason(value string) bool {
 	if value == "" || len(value) > 96 {
 		return false
 	}

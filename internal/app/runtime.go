@@ -202,6 +202,9 @@ func Run(args []string, stdout, stderr io.Writer, deps Dependencies) int {
 	if parsed.Command == "help" {
 		return commandhelp.Present(parsed.HelpPath, stdout, stderr)
 	}
+	if parsed.Command == "upgrade" {
+		return installCommand(context.Background(), parsed, deps, stdout, stderr)
+	}
 	if code, handled := runInspectionCommand(parsed, deps, stdout, stderr); handled {
 		return code
 	}
@@ -221,6 +224,10 @@ func Run(args []string, stdout, stderr io.Writer, deps Dependencies) int {
 		return presentCommandResult(parsed, tasksCommandContext(context.Background(), parsed, deps.normalized()), stdout, stderr)
 	}
 
+	return executeLocal(parsed, deps, stdout, stderr)
+}
+
+func executeLocal(parsed Arguments, deps Dependencies, stdout, stderr io.Writer) int {
 	normalized := deps
 	if parsed.Command != "schedule" {
 		normalized = deps.normalized()
@@ -270,6 +277,9 @@ func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer, de
 	}
 	if parsed.Command == "filesystem" {
 		return filesystemcommand.Run(ctx, parsed.Values, deps.Input, stdout)
+	}
+	if parsed.Command == "upgrade" {
+		return installCommand(ctx, parsed, deps, stdout, stderr)
 	}
 	if parsed.Command == "task-read" || parsed.Command == "native-read" {
 		normalized := deps.withCapturedEnvironmentContext(ctx).normalized()

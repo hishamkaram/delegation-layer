@@ -42,15 +42,19 @@ def parse_arguments():
             "nested-survival",
             "nested-refused-leader",
             "teams",
+            "installation-upgrade",
+            "installation-wait",
         ),
         default="capacity",
     )
+    parser.add_argument("--release-pair", type=Path, nargs=2, metavar=("OLD", "NEW"),
+                        help="verified release archives with adjacent checksums.txt")
     parser.add_argument("--parallel-tasks", type=int, default=CAPACITY_TARGET_TASKS)
     parser.add_argument("--nested-topology", choices=("shared-warm", "other-warm", "other-cold"))
     parser.add_argument("--nested-cpu-guard", choices=("true", "false"),
                         help="check CPU pressure for positive nested fixture admissions (default: true)")
     parser.add_argument("--expected-backend", choices=("cgroup-v2", "process-group"))
-    parser.add_argument("--native-fixture", type=Path, help="native lifetime test binary for nested acceptance")
+    parser.add_argument("--native-fixture", type=Path, help="native lifetime test binary for nested and upgrade acceptance")
     parser.add_argument(
         "--dispatch-workers",
         type=int,
@@ -67,6 +71,8 @@ def parse_arguments():
            ("delegate", "runner", "upgraded_delegate", "upgraded_runner")):
         parser.error("installed binary inputs are retired; select --source-root and optionally "
                      "--upgraded-source-root to build independent owned installations")
+    if bool(args.release_pair) != (args.scenario in {"installation-upgrade", "installation-wait"}):
+        parser.error("--release-pair is required only for installation-upgrade or installation-wait")
     _validate_scenario_arguments(args, parser)
     args.nested_cpu_guard = args.nested_cpu_guard != "false"
     if args.dispatch_workers is not None and args.dispatch_workers <= 0:
@@ -88,6 +94,10 @@ def _validate_scenario_arguments(args, parser):
                          "runtime-only and the current installation")
         if args.scenario == "nested-refused-leader" and args.nested_topology != "shared-warm":
             parser.error("nested-refused-leader requires shared-warm topology")
+    elif args.scenario in {"installation-upgrade", "installation-wait"}:
+        if (not args.native_fixture or args.nested_topology or args.expected_backend or args.nested_cpu_guard
+                or args.parallel_tasks != 3 or args.upgraded_source_root is not None or args.runtime_only):
+            parser.error("installation-upgrade requires native-fixture, three tasks and a release pair")
     elif any(option is not None for option in nested_options) or args.nested_cpu_guard is not None:
         parser.error("nested topology/backend/native fixture/CPU guard options require a nested acceptance scenario")
     elif args.scenario == MODERN_CONTENTION_SCENARIO:

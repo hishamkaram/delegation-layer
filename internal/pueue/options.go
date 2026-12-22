@@ -10,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/restartstate"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 )
 
@@ -51,6 +52,9 @@ type Options struct {
 	// PrivateGenerationGuard is required for new private generation decisions.
 	// Warm reads and exact durable publication replay require no grant.
 	PrivateGenerationGuard PrivateGenerationGuard
+	// CoordinatedUpgrade is set only for the verified coordinator holding
+	// this installation's decision. An ordinary request has no such grant.
+	CoordinatedUpgrade upgradestate.UpgradeOperationID
 	// DaemonStartGuard is required whenever an operation starts a daemon.
 	DaemonStartGuard DaemonStartGuard
 	// DaemonWaitOwner optionally retains completion handles for resident shutdown.

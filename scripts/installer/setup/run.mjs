@@ -62,7 +62,7 @@ export async function runSetup(context) {
     await inspectTargets();
     await routingPlans();
     step = "skill installation";
-    await installSkillBundle(bundle, selected.force, report);
+    await installSkillBundle(bundle, selected, report);
     for (const plan of bundle) completed.push(`skill ${plan.target}`);
     step = "routing installation";
     const refreshedRouting = await routingPlans();

@@ -25,7 +25,20 @@ func ValidateUpgradeOutcomeSubject(request UpgradeRequest, outcome UpgradeOutcom
 	if outcome.Disposition.Kind == infradisposition.DispositionStarted && outcome.Disposition.Context != request.Context {
 		return infraorigin.ErrIdentity
 	}
-	if request.Action != UpgradeStatus && outcome.Condition == UpgradeOK && outcome.Report == (UpgradeReport{}) && outcome.Disposition == (infradisposition.Disposition{}) {
+	return validateAction(request, outcome)
+}
+
+func validateAction(request UpgradeRequest, outcome UpgradeOutcome) error {
+	if outcome.Report.Abandoned && request.Action != UpgradeAbandon {
+		return infraorigin.ErrIdentity
+	}
+	if request.Action.Coordination() && outcome.Condition == UpgradeOK {
+		if outcome.Report.Phase != UpgradeDraining || outcome.Report.Mode != UpgradeOperationRequired ||
+			(request.Action == UpgradeAbandon) != outcome.Report.Abandoned {
+			return infraorigin.ErrIdentity
+		}
+	}
+	if !request.Action.Passive() && outcome.Condition == UpgradeOK && outcome.Report == (UpgradeReport{}) && outcome.Disposition == (infradisposition.Disposition{}) {
 		return infraorigin.ErrIdentity
 	}
 	return nil

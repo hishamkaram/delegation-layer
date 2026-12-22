@@ -1,0 +1,182 @@
+package schedulerhost
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/interrupt"
+
+	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+)
+
+func TestPauseAfterSessionLossStillRequiresFreeHostAndExecutionLease(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "state")
+	store, err := taskdir.InitializeConnectorStoreContext(t.Context(), base, predicate.Default(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	announcePriorSession(t, store.Root)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	s, err := InspectUpgrade(ctx, store.Root, predicate.Default())
+	if err != nil || s.Active || s.Epoch == "" {
+		t.Fatalf("missing prior epoch: %+v %v", s, err)
+	}
+	pause := func() error { return PauseUpgrade(ctx, store.Root, s, predicate.Default()) }
+	h, err := host.AcquireHostLease(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = pause()
+	if closeErr := h.Close(); closeErr != nil || !errors.Is(err, task.ErrLockBusy) {
+		t.Fatalf("ignored H lease: %v %v", err, closeErr)
+	}
+	execution, err := scheduler.AcquireOwnerLease(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = pause()
+	if closeErr := execution.Close(); closeErr != nil || !errors.Is(err, task.ErrLockBusy) {
+		t.Fatalf("ignored E lease: %v %v", err, closeErr)
+	}
+	if err = pause(); err != nil {
+		t.Fatalf("exact lost owner stayed blocked: %v", err)
+	}
+	announcePriorSession(t, store.Root)
+	if err = pause(); !errors.Is(err, protocol.ErrIdentity) {
+		t.Fatalf("replacement was adopted: %v", err)
+	}
+}
+
+func announcePriorSession(t *testing.T, root string) {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(executable, "-test.run=^TestHostEpochHelper$")
+	child.Dir = root
+	child.Env = append(os.Environ(), "DL_EPOCH_FIXTURE_ROOT="+root, "HOME="+t.TempDir())
+	if err = child.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHostEpochHelper(t *testing.T) {
+	root := os.Getenv("DL_EPOCH_FIXTURE_ROOT")
+	if root == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	store, err := taskdir.OpenStoreWithPredicatesContext(ctx, root, predicate.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	h, err := host.AcquireHostLease(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := h.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	foreground, err := h.AnnounceForeground(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = errors.Join(foreground.Finish(ctx), foreground.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStartDuringUpgradeReturnsPendingBeforeOpeningStore(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := activation.Change{Operation: "upgrade-v1:0123456789abcdef0123456789abcdef", Phase: activation.Preparing, Installation: activation.Installation{Bin: t.TempDir(), Channel: "shell"}, Roots: []string{root}, Target: t.TempDir(), Plan: []byte("{}")}
+	if err = activation.WithLease(t.Context(), func(l *activation.Lease) error { return l.Save(activation.State{Schema: 1, Change: &change}) }); err != nil {
+		t.Fatal(err)
+	}
+	response, code, err := (Startup{}).Serve(t.Context(), commandinput.Values{Root: root})
+	if err != nil || code != 3 || response.Pending == nil || response.Pending.Kind != "scheduler" || response.Scheduler == nil || response.Scheduler.NextAction != "inspect_upgrade_status" {
+		t.Fatalf("unexpected pending state: %+v %d %v", response, code, err)
+	}
+}
+
+func TestRecoveryShutdownDoesNotRecordManualStop(t *testing.T) {
+	root := t.TempDir()
+	change := activation.Change{
+		Operation: "upgrade-v1:0123456789abcdef0123456789abcdef", Phase: activation.Resuming,
+		Installation: activation.Installation{Bin: t.TempDir(), Channel: "shell"},
+		Roots:        []string{root}, Target: t.TempDir(), Plan: []byte("{}"),
+	}
+	for _, path := range [][]activation.Phase{
+		{activation.Preparing, activation.Granted, activation.Resuming},
+		{activation.Preparing, activation.Restoring, activation.Returning},
+	} {
+		t.Setenv("HOME", t.TempDir())
+		err := activation.WithLease(t.Context(), func(l *activation.Lease) error {
+			for _, phase := range path {
+				change.Phase = phase
+				if err := l.Save(activation.State{Schema: 1, Change: &change}); err != nil {
+					return err
+				}
+				checkSessionExit(t, root, phase)
+				id, err := HandoffOperation(root)
+				if err != nil || (id != "") != (phase == activation.Resuming || phase == activation.Returning) {
+					t.Errorf("wrong launch authority in %s: %q %v", phase, id, err)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func checkSessionExit(t *testing.T, root string, phase activation.Phase) {
+	t.Helper()
+	for _, tc := range []struct {
+		root  string
+		cause error
+		lost  bool
+	}{
+		{root, interrupt.ErrTerminated, true},
+		{root, interrupt.ErrRequested, false},
+		{root, context.Canceled, false},
+		{t.TempDir(), interrupt.ErrTerminated, false},
+	} {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cancel(tc.cause)
+		if lost, err := recoverySessionLost(ctx, tc.root); err != nil || lost != tc.lost {
+			t.Errorf("shutdown %v in %s: recoverable=%t err=%v", tc.cause, phase, lost, err)
+		}
+	}
+}

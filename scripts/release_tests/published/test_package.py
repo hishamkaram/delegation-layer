@@ -13,6 +13,9 @@ class PackageDestinationTests(unittest.TestCase):
         for alias in (
             "package/PACKAGE.JSON",
             "another/Package.json",
+            "package/Release/checksums.txt",
+            "package/release//checksums.txt",
+            "package/scripts/Installer/cli/launch.mjs",
             "package/SKILLS/agent-integration/SKILL.md",
             "package/skills/Agent-Integration/SKILL.md",
             "package/skills/agent-integration/skill.md",
@@ -29,6 +32,14 @@ class PackageDestinationTests(unittest.TestCase):
                     with self.assertRaises(VerificationError) as caught:
                         read_package(archive)
                     self.assertEqual(caught.exception.code, "npm_pack_member_invalid")
+
+    def test_packaged_release_is_unique_and_byte_exact(self):
+        checksums = b"archive checksums\n"
+        entry = ("package/release/checksums.txt", checksums)
+        self.assertEqual(read_package(package_tarball(SKILL_SOURCE, after=(entry,))).checksums, checksums)
+        with self.assertRaises(VerificationError) as caught:
+            read_package(package_tarball(SKILL_SOURCE, before=(entry,), after=(entry,)))
+        self.assertEqual(caught.exception.code, "npm_pack_member_invalid")
 
     def test_unrelated_packaged_names_do_not_change_the_verified_files(self):
         expected = read_package(package_tarball(SKILL_SOURCE))

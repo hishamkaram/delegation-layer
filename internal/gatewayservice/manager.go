@@ -11,6 +11,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/commandoutput"
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/deadline"
+	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/restart"
 
 	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
 )
@@ -98,37 +99,43 @@ func (m *Manager) Install(ctx context.Context) (status managerstate.Status, resu
 
 func (m *Manager) Start(ctx context.Context) (status managerstate.Status, resultErr error) {
 	resultErr = m.WithProfileLock(ctx, func() error {
-		if err := m.requireSourceExecutable(); err != nil {
-			return err
-		}
 		var err error
-		status, err = m.status(ctx)
-		if err != nil {
-			return err
-		}
-		if !status.Installed {
-			return servicedef.ErrConfiguration
-		}
-		if m.config.Platform == servicedef.Linux {
-			err = m.requireCommand(ctx, "--user", "start", m.filename)
-		} else if status.State == managerstate.StateAbsent {
-			err = m.requireCommand(ctx, "bootstrap", m.guiDomain(), m.unitPath())
-		} else {
-			err = m.requireCommand(ctx, "kickstart", m.target())
-		}
-		if err != nil {
-			return err
-		}
-		status, err = m.status(ctx)
-		if err != nil {
-			return err
-		}
-		if status.State != managerstate.StateRunning && status.State != managerstate.StateRegistered {
-			return servicefault.ErrManager
-		}
-		return nil
+		status, err = m.start(ctx)
+		return err
 	})
 	return status, resultErr
+}
+
+func (m *Manager) start(ctx context.Context) (status managerstate.Status, err error) {
+	if err = m.requireSourceExecutable(); err != nil {
+		return status, err
+	}
+
+	status, err = m.status(ctx)
+	if err != nil {
+		return status, err
+	}
+	if !status.Installed {
+		return status, servicedef.ErrConfiguration
+	}
+	if m.config.Platform == servicedef.Linux {
+		err = m.requireCommand(ctx, "--user", "start", m.filename)
+	} else if status.State == managerstate.StateAbsent {
+		err = m.requireCommand(ctx, "bootstrap", m.guiDomain(), m.unitPath())
+	} else {
+		err = m.requireCommand(ctx, "kickstart", m.target())
+	}
+	if err != nil {
+		return status, err
+	}
+	status, err = m.status(ctx)
+	if err != nil {
+		return status, err
+	}
+	if status.State != managerstate.StateRunning && status.State != managerstate.StateRegistered {
+		return status, servicefault.ErrManager
+	}
+	return status, nil
 }
 
 func (m *Manager) Status(ctx context.Context) (status managerstate.Status, resultErr error) {
@@ -156,10 +163,18 @@ func (m *Manager) status(ctx context.Context) (managerstate.Status, error) {
 func (m *Manager) Stop(ctx context.Context) (status managerstate.Status, resultErr error) {
 	resultErr = m.WithProfileLock(ctx, func() error {
 		var err error
-		status, err = m.stop(ctx)
+		status, err = m.explicitStop(ctx)
 		return err
 	})
 	return status, resultErr
+}
+
+func (m *Manager) explicitStop(ctx context.Context) (managerstate.Status, error) {
+	status, err := m.stop(ctx)
+	if err != nil {
+		return status, err
+	}
+	return status, restart.Cancel(m.config.ProfileDirectory, m.unitPath(), m.config.Executable)
 }
 
 func (m *Manager) stop(ctx context.Context) (managerstate.Status, error) {
@@ -223,7 +238,7 @@ func (m *Manager) stoppedObservation(ctx context.Context, previous managerstate.
 func (m *Manager) Uninstall(ctx context.Context) (status managerstate.Status, resultErr error) {
 	resultErr = m.WithProfileLock(ctx, func() error {
 		var err error
-		status, err = m.stop(ctx)
+		status, err = m.explicitStop(ctx)
 		if err != nil {
 			return err
 		}

@@ -22,10 +22,24 @@ def package_version() -> str:
 
 
 def fake_binary(name: str, version: str) -> bytes:
-    """Shell stand-ins that answer only the pure default-path commands."""
+    """Shell stand-ins for the activation boundary and pure default-path commands."""
     if name == "delegate":
         return f"""#!/bin/sh
 case "$1" in
+  upgrade)
+    set -eu
+    [ "$#" = 9 ] && [ "$2" = --archive ] && [ "$4" = --archive-sha256 ] &&
+      [ "$6" = --install-dir ] && [ "$8" = --channel ] && [ "$9" = shell ] || exit 8
+    [ "${{#5}}" = 64 ] && [ "$7" = "$DELEGATION_LAYER_INSTALL_DIR" ] || exit 8
+    selected="$HOME/.local/share/delegation-layer/installations/shell/releases"
+    mkdir -p "$7" "$selected"
+    target=$(mktemp -d "$selected/{version}-XXXXXXXX")
+    tar -xzf "$3" -C "$target" delegate delegate-run pueue pueued
+    ln -s "$target" "$7/.delegate-current"
+    for role in pueue pueued delegate-run delegate; do
+      ln -s "$7/.delegate-current/$role" "$7/$role"
+    done
+    ;;
   version) printf 'delegate {version}\\n' ;;
   providers) printf '{{"providers":[]}}\\n' ;;
   capabilities) printf '{{}}\\n' ;;

@@ -131,6 +131,8 @@ class RefusalTests(FixtureCase):
             ("goreleaser", "modified"): ("go_vcs_modified", None),
             ("npm", "wrong-name"): ("npm_pack_output_invalid", None),
             ("npm", "stray-file"): ("npm_pack_destination_unexpected", None),
+            ("npm", "wrong-checksums"): ("npm_pack_checksums_mismatch", None),
+            ("npm", "missing-launcher"): ("npm_pack_launchers_mismatch", None),
         }
         for (tool, mode), (code, stage) in cases.items():
             with self.subTest(tool=tool, mode=mode):

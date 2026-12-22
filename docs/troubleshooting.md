@@ -27,6 +27,73 @@ destination replacement still need authorization covering that action.
 | Rejected answer | Follow [result handling](../skills/agent-integration/references/result-handling.md#observe-and-collect); use [offline recheck](../skills/agent-integration/references/result-handling.md#offline-recovery) only when offered. |
 | Valid outcome accompanied by an operational error | Keep the outcome and report the ancillary error; follow [result handling](../skills/agent-integration/references/result-handling.md#observe-and-collect). |
 
+## Interrupted installation update
+
+Start with `delegate upgrade --status --json` for a managed update. Keep
+the operation ID. A package manager or `version` can show a newer package
+while activation is pending. Follow a specific `next_action` before the
+general phase guidance. Exit 3 alone does not authorize retry.
+
+| Observation | Next action |
+| --- | --- |
+| `refusal_save_unconfirmed: true` | Keep the original refusal, operation ID and output. The saved status may be missing this refusal. Do not retry on the strength of a later status. |
+| `predecessor_boot_changed` or another supervisor start refusal with `stop_and_report` | Keep the operation ID and reason. A start accepted before reboot cannot be repeated safely. Do not restart, reinstall or retry the upgrade to clear it. |
+| `installation_root_changed` | Stop and report the supervisor root mismatch. Preserve the original root and operation records. |
+| `installation_root_unverified` | Stop and report the failed root check. Preserve the records. The check could not establish whether the root changed. |
+| `native_context_changed` | Stop and report the [Gateway identity mismatch](#gateway-root-context-no-longer-matches). Keep the original root, profile and operation ID. |
+| `gateway_source_unverified` | Inspect `delegate gateway status --json` for the original root and profile. The check could not verify the saved source. |
+| `offered` | Use `delegate upgrade --ask` to choose. For manual control, finish or cancel remaining work and use `delegate upgrade --continue`. |
+| `preparing` | New work is fenced. Check running tasks and producer status. Preserve completed results. |
+| `restoring` or `returning` | The previous release is being restored. Canceled tasks stay canceled. |
+| `granted` or `resuming` | Keep the selected release and records. Resume the same decision, without reinstalling or downgrading. |
+| `offer_release_missing` | Supply the same verified package or explicitly withdraw that unstarted offer with `delegate upgrade --discard-offer OP`. |
+| `release_role_invalid` | Check the named file inside the release directory. It must be a regular executable owned by your account without group or other write permissions. Leave the launch links on PATH intact. |
+| `release_reply_invalid` | The named command returned a malformed version response or more than 1,024 bytes. Check that the installed files came from the same trusted release. |
+| `release_version_mismatch` | The Delegate version differs from the package label, or the private Pueue client and daemon disagree. Verify the package and its source before continuing. |
+| `release_probe_exit` | The named version command exited unsuccessfully. Check that it can run with its dependencies. |
+| `release_probe_timeout` | The native supervisor confirmed expiry of the version check. Inspect startup delays and system load. |
+| `release_probe_unconfirmed` | The supervisor could not confirm a clean result. Check the installed `delegate-run` and system execution restrictions. A direct version command alone cannot establish supervised execution. |
+| `download_cleanup_failed` | Check temporary directory permissions and possible file or directory replacement. Leave unrecognized files alone. A `ready` result still means activation completed. If `cleanup` appears alongside another error, follow the primary action as well. |
+| `login_cleanup_pending` | The service decision is recorded. Check permissions for the temporary job. A later login can clean up its own obsolete definition without repeating activation. |
+| `root_preflight_failed` | Check the original root, access and `delegate supervisor status`. If a supervisor upgrade is pending and another check also failed, keep the records and investigate both before continuing. Do not create a replacement root. |
+| `service_preflight_failed` | Check `delegate scheduler status --json` and the same profile's `delegate gateway upgrade --preview --json`. |
+| `login_recovery_unavailable` | Check the graphical login and permission to create the temporary job. On Linux with a manual host, use one active X11 or Wayland session for this user. Retry the same update when the session and user manager are available. |
+| `inspect_installation_upgrade` | Use the installation status above. A single supervisor cannot release this change. |
+
+Keep the first message, `reason_code` and any `detail_code`. Later status
+can be idle if the check ran before an operation was saved. A restored
+service does not restore canceled tasks. Follow `check_installation` before
+trying again. For `stop_and_report`, keep the records and report every
+failure shown. Never delete a lock or a saved operation to clear an error.
+
+| Where the update stopped | What to check |
+| --- | --- |
+| Previous installation | `release_layout_partial` names missing commands. Check the original directory for `delegate`, `delegate-run`, `pueue` and `pueued`. For a role detail such as `release_role_missing`, check the named executable, owner, type, execute bit and write access. A link or identity mismatch needs inspection of the original installation and active links. |
+| Package selection | For an invalid Homebrew descriptor, keg or npm handoff, check the version and launcher selected by the original installer. A package, policy or root mismatch requires the original operation and its settings. A downgrade refusal requires a newer release. |
+| Release download | For a request, redirect or HTTP error, check access to the published release. For invalid metadata, a missing platform or a manifest error, check the stable tag and matching asset and checksum. For staging or transfer errors check temporary storage and the connection. For `upgrade_canceled` or `upgrade_deadline_exceeded`, inspect status to see how far the update progressed. |
+| Release archive | For a missing or unreadable archive, check the package name, platform and file access. For `release_archive_checksum_mismatch`, verify the source and matching digest. For invalid gzip, tar, entries, trailing data or an incomplete archive, obtain an intact matching distribution. Never bypass verification. |
+| Local storage | Check available disk space, permissions and ownership for the reported stage. An unsafe record failed its privacy checks. An invalid record failed validation. Preserve both and check the original installation. If a lock, write, switch or cleanup is unconfirmed, inspect status before taking further action. A Gateway profile registration can also fail on this installation lock. Keep the profile intact. |
+| Saved operation | `upgrade_plan_invalid` means the plan could not be decoded or validated. Check which version created it. Invalid version labels, reason codes or stop-request IDs can block recovery. For `installation_destination_invalid` check that the installer and destination match. For `upgrade_participants_mismatch` preserve the original task roots. For `upgrade_target_mismatch` preserve the original installation and release directory. Keep all records for diagnosis. |
+| Offer | `upgrade_not_pending` and `upgrade_offer_absent` mean there is nothing to continue or discard respectively. For `upgrade_offer_mismatch`, compare the exact ID with status. For `upgrade_discard_unavailable`, preparation has started. Follow the saved operation. |
+| Task or supervisor preparation | If the prompt, inventory, cancellation or drain cannot be confirmed, inspect current tasks and supervisor status for the same root. A stop request alone does not prove closure. For `outcome_unknown: true` keep the operation ID and inspect status. Do not resend the supervisor request. |
+| Scheduler, Gateway or login recovery | Check the named service and original profile. A pause or resume marked `unconfirmed` needs a status check, even if another service recovered. For login registration or cleanup check the login session, job target and permissions. Keep the original job and operation ID. |
+| Automatic package update | A launch error means the updater could not start. For an unsuccessful exit, inspect its output. For `package_submission_unconfirmed`, inspect upgrade status and do not submit another job. |
+| Skill refresh | A pending item can follow successful activation. Check the receipt, target, bundle or hook named by its action. Keep local changes and review permissions. For `integration_refresh_interrupted`, inspect installed skills separately. |
+
+An armed recovery job targets the same pending operation at graphical login
+(macOS LaunchAgent or Linux systemd user graphical session). Previously
+manual hosts recovered there stop on logout. If one service resumes but
+another fails, the operation can remain pending across logins. Check each
+service separately. On Linux, each recovery attempt binds all manual hosts
+it launches to the same login. Switching sessions
+doesn't transfer them, even if the user manager keeps running after logout.
+A managed Gateway keeps its own service settings. A disabled or unavailable
+login manager, a removed target or conflicting evidence can prevent recovery.
+For a pending managed operation, follow the returned action from the same
+installation. A separate supervisor operation with no managed upgrade uses
+[manual recovery](cli-reference.md#manual-and-legacy-supervisor-handoff).
+Do not remove a database or drain record to clear a migration error.
+
 ## Gateway upgrade and scope errors
 
 This section describes Native 0.11.0 / Gateway 0.4.0. Check installed help
@@ -322,7 +389,14 @@ an older build that cannot read the retained acknowledgement; see
 
 ## Gateway root context no longer matches
 
-A changed device number does not automatically change the saved connector token.
+A device number can change across a reboot, even when the root path stays
+the same. On macOS a managed upgrade can preserve the original connector
+token using [evidence recorded before restart](connector-contract.md#macos-restart-checks).
+If an installation is still pending with `stop_and_report`,
+preserve it and stop. Do not retry the update or confirm an offline repair.
+Missing startup evidence (`root_context_history_unavailable`) also requires
+`stop_and_report`.
+
 For the same original root, canonical path and inode, follow
 [root context repair](cli-reference.md#root-context-repair): select the compatible
 build, refresh the serving helper, finish the same upgrade OP, stop producers,
@@ -331,8 +405,8 @@ The compatible daemon must remain running and ready for confirmation; its
 healthy helper may remain running. Run Gateway doctor before starting
 the saved service. Do not re-enroll, edit credentials, delete history or move the
 root to bypass this mismatch. A copied, moved or replaced root is refused.
-Another device-number change needs explicit repair again; no automatic stable
-Darwin volume identity is used.
+After explicit repair, a further device-number change requires explicit
+repair again.
 
 ## Provider starts but the result is rejected
 

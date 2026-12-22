@@ -30,6 +30,18 @@ type Fixture struct {
 
 func New(t *testing.T) Fixture {
 	t.Helper()
+	return newFixture(t, false)
+}
+
+// NewForUpgrade uses BindPrivate's canonical migration-compatible paths.
+// New retains the historical transport used to test ordinary cancellation.
+func NewForUpgrade(t *testing.T) Fixture {
+	t.Helper()
+	return newFixture(t, true)
+}
+
+func newFixture(t *testing.T, canonical bool) Fixture {
+	t.Helper()
 	owner := componentfixture.New(t, componentfixture.Finite)
 	stateRoot := owner.Root()
 	store, err := taskdir.InitStore(stateRoot)
@@ -50,24 +62,8 @@ func New(t *testing.T) Fixture {
 	execfixture.WriteExecutable(t, clientPath, "#!/bin/sh\nset -eu\ncommand=\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    --version|status|parallel|remove|kill) command=$arg ;;\n  esac\ndone\nprintf '%s\\n' \"$command\" >> \"$FAKE_COMMAND_LOG\"\ncase \"$command\" in\n  --version) printf '%s\\n' 'pueue 4.0.4' ;;\n  status) cat \"$FAKE_STATUS_PATH\" ;;\n  parallel) ;;\n  remove|kill) ;;\n  *) exit 64 ;;\nesac\n")
 	execfixture.WriteExecutable(t, daemonPath, "#!/bin/sh\nexit 0\n")
 	execfixture.WriteExecutable(t, initialExecutable, "#!/bin/sh\nexit 0\n")
-	configPath := supervisorroot.ConfigPath(stateRoot)
-	configData, err := json.Marshal(map[string]any{"shared": map[string]string{
-		"pueue_directory":    filepath.Join(supervisorDir, "data"),
-		"runtime_directory":  filepath.Join(supervisorDir, "runtime"),
-		"unix_socket_path":   filepath.Join(supervisorDir, "s"),
-		"alias_file":         filepath.Join(supervisorDir, "aliases"),
-		"pid_path":           filepath.Join(supervisorDir, "runtime", "pueue.pid"),
-		"shared_secret_path": filepath.Join(supervisorDir, "secret"),
-		"daemon_cert":        filepath.Join(supervisorDir, "cert"),
-		"daemon_key":         filepath.Join(supervisorDir, "key"),
-	}, "daemon": map[string]any{
-		"shell_command": []string{"/bin/sh", "-c", "{{ pueue_command_string }}"},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(configPath, configData, 0o600); err != nil {
-		t.Fatal(err)
+	if !canonical {
+		writeLegacyConfig(t, stateRoot, supervisorDir)
 	}
 	options := pueue.Options{
 		// This test exercises cancellation while optional queue repair is busy.
@@ -118,4 +114,34 @@ func (fixture Fixture) PublishReady(t *testing.T) {
 	if waitsAfter := len(fixture.owner.DaemonWaits()); waitsAfter != waitsBefore {
 		t.Fatalf("ready generation publication started a daemon: Wait count %d -> %d", waitsBefore, waitsAfter)
 	}
+}
+
+func writeLegacyConfig(t *testing.T, stateRoot, supervisorDir string) {
+	t.Helper()
+	configPath := supervisorroot.ConfigPath(stateRoot)
+	configData, err := json.Marshal(map[string]any{"shared": map[string]string{
+		"pueue_directory":    filepath.Join(supervisorDir, "data"),
+		"runtime_directory":  filepath.Join(supervisorDir, "runtime"),
+		"unix_socket_path":   filepath.Join(supervisorDir, "s"),
+		"alias_file":         filepath.Join(supervisorDir, "aliases"),
+		"pid_path":           filepath.Join(supervisorDir, "runtime", "pueue.pid"),
+		"shared_secret_path": filepath.Join(supervisorDir, "secret"),
+		"daemon_cert":        filepath.Join(supervisorDir, "cert"),
+		"daemon_key":         filepath.Join(supervisorDir, "key"),
+	}, "daemon": map[string]any{
+		"shell_command": []string{"/bin/sh", "-c", "{{ pueue_command_string }}"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(configPath, configData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ClearRows models the independent queue observation after a successful
+// removal. Neither command acceptance nor a stored stop proves this alone.
+func (fixture Fixture) ClearRows(t *testing.T) {
+	t.Helper()
+	testfile.Write(t, fixture.statusPath, []byte(`{"tasks":{},"groups":{}}`))
 }

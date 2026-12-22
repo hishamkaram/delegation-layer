@@ -5,6 +5,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/app/taskview"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/collection"
 )
 
@@ -19,6 +20,9 @@ func Pending(response controlresponse.Envelope, observed collection.CollectionRe
 	}
 	if observed.OperatorDisposition != nil {
 		return commandfailure.Result(response, errors.New("task has a maintenance-only administrative settlement; native execution remains unknown"), 1)
+	}
+	if observed.CancelledBeforeLaunch {
+		return commandfailure.Result(response, errors.New(taskview.CancellationMessage), 1)
 	}
 	if observed.Interrupted() {
 		return commandfailure.Result(response, ErrTaskInterrupted, 1)

@@ -25,6 +25,7 @@ import (
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	pueueenv "github.com/hishamkaram/delegation-layer/internal/pueue/controlenv"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	infrabinding "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/binding"
 	infradisposition "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/disposition"
 	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
@@ -81,6 +82,43 @@ func TestUpgradeOrdinaryCurrentEnsureDoesNotCreateOperationOrStart(t *testing.T)
 	}
 }
 
+func TestUpgradeAbandonFencesLateCompletion(t *testing.T) {
+	store, original, owner := preparationprobe.New(t)
+	pin, err := store.PinRootContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := pueue.Options{ObservationTimeout: 10 * time.Second, WaitForPendingClose: true, PrivateGenerationGuard: owner, DaemonWaitOwner: owner, DaemonStartGuard: owner}
+	var operation upgradestate.UpgradeOperationID
+	if err = pueue.WithExistingBootstrapLockContext(t.Context(), store.Root, func(ctx context.Context) error {
+		observed, beginErr := pueue.BeginPrivateUpgradeWithLock(ctx, pin, upgradestate.UpgradeOperationRequired, options)
+		operation = observed.OperationID
+		return beginErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	selected := infralaunch.LaunchContext{SupervisorExecutable: original.Binding().ClientExecutable}
+	preparation := infrastructurePreparationOwner{store: store, options: options}
+	request := infraupgrade.UpgradeRequest{Action: infraupgrade.UpgradeAbandon, OperationID: infraupgrade.UpgradeOperationID(operation)}
+	for range 2 {
+		outcome, checkErr := preparation.performUpgrade(t.Context(), pin, request, selected)
+		if checkErr != nil || outcome.Condition != infraupgrade.UpgradeOK || !outcome.Report.Abandoned || outcome.Report.Completed || outcome.Report.OperationID != request.OperationID {
+			t.Fatalf("release: %+v %v", outcome, checkErr)
+		}
+	}
+	if ordinary, checkErr := installedpair.Ordinary(t.Context(), pin, infraupgrade.UpgradeRequest{Action: infraupgrade.UpgradeEnsure}, selected); checkErr != nil || !ordinary {
+		t.Fatalf("same installation still blocked: %v", checkErr)
+	}
+	routing := Routing{invocation: CaptureInvocation(t.Context()), defaultRunner: "/must-not-open/delegate-run"}
+	request.Action = infraupgrade.UpgradeComplete
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	outcome, err := routing.UpgradeOwn(ctx, store, selected, request, false)
+	if err != nil || outcome.Condition != infraupgrade.UpgradeRefused {
+		t.Fatalf("late completion: %+v %v", outcome, err)
+	}
+}
+
 func TestUpgradeRoutingWrongCompleteIsPassiveBeforeRunnerAndStaging(t *testing.T) {
 	f := savedfixture.New(t, infrabinding.SavedBindingTaskMetadata, true)
 	pin, err := f.Store.PinRootContext(t.Context())
@@ -103,9 +141,11 @@ func TestUpgradeRoutingWrongCompleteIsPassiveBeforeRunnerAndStaging(t *testing.T
 	defer cancel()
 	before := supervisorfixturestore.SnapshotStore(t, f.Store.Root)
 	wrong := infraupgrade.UpgradeOperationID("upgrade-v1:" + strings.Repeat("8", 32))
-	outcome, err := routing.UpgradeOwn(ctx, f.Store, infralaunch.LaunchContext{}, infraupgrade.UpgradeRequest{Action: infraupgrade.UpgradeComplete, OperationID: wrong}, true)
-	if err != nil || outcome.Condition != infraupgrade.UpgradeRefused || outcome.Report != (infraupgrade.UpgradeReport{}) {
-		t.Fatalf("wrong OP reached preparation: %+v %v", outcome, err)
+	for _, action := range []infraupgrade.UpgradeAction{infraupgrade.UpgradeAbandon, infraupgrade.UpgradeComplete} {
+		outcome, err := routing.UpgradeOwn(ctx, f.Store, infralaunch.LaunchContext{}, infraupgrade.UpgradeRequest{Action: action, OperationID: wrong}, true)
+		if err != nil || outcome.Condition != infraupgrade.UpgradeRefused || outcome.Report != (infraupgrade.UpgradeReport{}) {
+			t.Fatalf("wrong OP reached preparation: %+v %v", outcome, err)
+		}
 	}
 	if !maps.Equal(before, supervisorfixturestore.SnapshotStore(t, f.Store.Root)) {
 		t.Fatal("wrong completion staged or changed root state")

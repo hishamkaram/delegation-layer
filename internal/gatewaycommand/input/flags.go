@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path/filepath"
 
+	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 )
 
@@ -39,11 +40,31 @@ type Arguments struct {
 	ConfirmContext               string
 	OfflineConfirmed             bool
 	GUIUpgradeRequest            string
+	HandoffOperation             string
+}
+
+// ServeArgs preserves the exact operation across both foreground re-entry
+// and login recovery. Ordinary starts carry no handoff authority.
+func ServeArgs(root, profile, operation string) []string {
+	args := []string{"--root", root, "gateway", "serve", "--profile", profile}
+	if operation != "" {
+		args = append(args, "--gateway-handoff="+operation)
+	}
+	return args
 }
 
 func RegisterFlags(fs *flag.FlagSet, a *Arguments) {
 	fs.StringVar(&a.Profile, "profile", "", "explicit private Gateway profile directory (default: selected Native root/gateway)")
 	switch a.Action {
+	case "serve":
+		fs.Func("gateway-handoff", "private Gateway handoff operation", func(value string) error {
+			id, err := infraupgrade.ParseUpgradeOperationID(value)
+			if err != nil || a.HandoffOperation != "" {
+				return errors.New("invalid gateway handoff operation")
+			}
+			a.HandoffOperation = string(id)
+			return nil
+		})
 	case "connect":
 		fs.StringVar(&a.AccessMode, "access-mode", "", "filesystem/cwd access for a new profile: unrestricted (default) or workspaces; reconnect preserves omission")
 		fs.StringVar(&a.DeviceName, "name", "", "device display name (default: local hostname)")

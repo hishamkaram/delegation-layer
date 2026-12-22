@@ -17,12 +17,12 @@ from scripts.release_verification.candidate_install.probe import BootstrapProbe
 from scripts.release_verification.candidate_install.probe import BootstrapTarget
 from scripts.release_verification.candidate_install.contract import CandidateInstallRequest
 from scripts.release_verification.candidate_install.facts import InstallObservation
-from scripts.release_verification.candidate_install.probe import require_bootstrap
+from scripts.release_verification.candidate_install.probe import require_formula_bootstrap
 from scripts.release_verification.candidate_install.setup import CandidateSetup
 from scripts.release_verification.candidate_install.shim import prepare_shim
 from scripts.release_verification.candidate.inventory import ArtifactKind
 from scripts.release_verification.installation import InstalledExecutables
-from scripts.acceptance.evidence.source import VerificationError
+from scripts.acceptance.evidence.source import MAX_OUTPUT, VerificationError, _bounded_file_bytes
 from scripts.release_verification.installation import installed_executables
 from scripts.release_verification.published.prefixes import HOMEBREW_FORMULA
 from scripts.release_verification.published.environment import homebrew_environment
@@ -101,7 +101,23 @@ def _install(brew: _Brew, *, host_os: str, formula: Path, formula_sha256: str, a
     return prefix, tapped, cache
 
 
+def _require_distribution(libexec: Path, archive: Path, version: str, digest: str) -> None:
+    """Require the original verified archive and an unambiguous offline activation descriptor."""
+    code = "homebrew_release_invalid"
+    expected = {"version": version, "archive": archive.name, "sha256": digest}
+    data = _bounded_file_bytes(libexec / "delegate-release.json", MAX_OUTPUT, code)
+    try:
+        fields = json.loads(data.decode("utf-8"), object_pairs_hook=tuple)
+        if not isinstance(fields, tuple) or len(fields) != len(expected) or dict(fields) != expected:
+            raise VerificationError(code, STAGE)
+    except (ValueError, RecursionError):
+        raise VerificationError(code, STAGE) from None
+    if _digest(libexec / archive.name, ArtifactKind.ARCHIVE, code) != digest:
+        raise VerificationError(code, STAGE)
+
+
 def _observe(brew: _Brew, request: CandidateInstallRequest, info: dict[str, str], prefix: str,
+             archive_sha256: str,
              probe: BootstrapProbe, *, onboarding: bool = False
              ) -> tuple[InstalledExecutables, str, tuple[str, str, str], BootstrapObservation, dict[str, object] | None]:
     """Layout, selected keg paths, linked by-name delegate, exact libexec supervisors, default state, bootstrap."""
@@ -113,6 +129,7 @@ def _observe(brew: _Brew, request: CandidateInstallRequest, info: dict[str, str]
         raise VerificationError("homebrew_info_invalid", "homebrew-info") from None
     brew.receipt["candidate_brew"]["formula"] = installed_layout(document, version, brew.tap)
     paths = keg_binaries(Path(brew.line("candidate-brew-keg", "--prefix", brew.spec)))
+    _require_distribution(paths["pueue"].parent, request.files.archive, version, archive_sha256)
     observed = installed_executables(paths)
     brew.receipt["binaries"] = {name: {"path": str(path)} for name, path in paths.items()}
     home = brew.base / "default-home"
@@ -142,11 +159,11 @@ def _observe(brew: _Brew, request: CandidateInstallRequest, info: dict[str, str]
         setup_facts = setup.verify_repeat(paths["delegate"])
         if shim.requests():
             raise VerificationError("candidate_requests_unexpected", STAGE)
-    # The linked bin is the only PATH directory; the keg's libexec pair is selected, never searched.
-    expected = observed
-    bootstrap = require_bootstrap(probe(BootstrapTarget(
+    # Invoke the linked bin. Its first dispatch must select the complete managed release.
+    bootstrap = require_formula_bootstrap(probe(BootstrapTarget(
         command_directory=Path(prefix) / "bin", delegate=paths["delegate"],
-        supervisor_directory=paths["pueue"].parent, binaries=expected)), expected)
+        supervisor_directory=paths["pueue"].parent, binaries=observed,
+        homebrew_version=version)), paths["delegate"], version)
     brew.run("candidate-brew-test", [brew.brew, "test", brew.spec], timeout=_TEST_TIMEOUT)
     return observed, actual, default_state, bootstrap, setup_facts
 
@@ -160,7 +177,7 @@ def observe_brew_install(request: CandidateInstallRequest, *, ports: ConsumerPor
     prefix (macOS or Linux) is accepted, before any child. The default-state tuple proves only the
     default root and that status created nothing; a fresh status returns before any supervisor
     backend is selected. The bootstrap, run by ``probe`` after the keg layout and that status,
-    is the evidence of the linked delegate's runner and libexec pair selection, daemon startup
+    is the evidence of the linked delegate's managed runner and supervisor selection, daemon startup
     and verified shutdown.
     """
     host_os = info.get("os", "")
@@ -174,7 +191,7 @@ def observe_brew_install(request: CandidateInstallRequest, *, ports: ConsumerPor
     prefix, tapped, cache = _install(brew, host_os=host_os, formula=formula, formula_sha256=formula_sha256,
                                      archive=archive, archive_sha256=archive_sha256)
     binaries, version, default_state, bootstrap, setup_facts = _observe(
-        brew, request, info, prefix, probe, onboarding=onboarding)
+        brew, request, info, prefix, archive_sha256, probe, onboarding=onboarding)
     for path, kind, digest in ((formula, ArtifactKind.HOMEBREW_FORMULA, formula_sha256),
                                (tapped, ArtifactKind.HOMEBREW_FORMULA, formula_sha256),
                                (archive, ArtifactKind.ARCHIVE, archive_sha256),

@@ -42,12 +42,25 @@ func TestSupervisorUpgradeProjectionSeparatesHistoryFromReadiness(t *testing.T) 
 			t.Fatalf("fault lost committed progress: %+v", fault)
 		}
 	}
+	assertAbandonment(t, outcome)
 	outcome.Report = infraupgrade.UpgradeReport{}
 	outcome.Condition = infraupgrade.UpgradePending
 	outcome.ReasonCode = "ordinary_migration_accepted_pending"
 	blocked := commandcapture.Of(upgradeoutcome.Finish(commandinput.Values{}, supervisorview.New("ensure-owner"), outcome, nil))
 	if blocked.Code != 3 || blocked.Response.SupervisorControl.NextAction != "run_supervisor_migrate" || blocked.Response.SupervisorControl.Upgrade != nil {
 		t.Fatalf("ordinary migration was adopted or looped: %+v", blocked)
+	}
+}
+
+func assertAbandonment(t *testing.T, outcome infraupgrade.UpgradeOutcome) {
+	t.Helper()
+	outcome.Report.Phase = infraupgrade.UpgradeDraining
+	outcome.Report.Completed = false
+	outcome.Report.Abandoned = true
+	released := commandcapture.Of(upgradeoutcome.Finish(commandinput.Values{}, supervisorview.New("ensure-owner"), outcome, nil))
+	c := released.Response.SupervisorControl
+	if released.Code != 0 || c.State != "upgrade_abandoned" || c.Upgrade == nil || !c.Upgrade.Abandoned || c.Upgrade.Completed || c.NextAction != "inspect_supervisor_status" || released.Response.Status == "owner_ready" {
+		t.Fatalf("release confused with installation or readiness: %+v", released)
 	}
 }
 

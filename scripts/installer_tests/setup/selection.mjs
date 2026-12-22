@@ -5,6 +5,7 @@ import { shellQuote } from "./subject.mjs";
 import { doctorReport, executable, installed } from "./doctor.mjs";
 import { run } from "./invocation.mjs";
 import { noSkill } from "./fixture.mjs";
+import { packageRoot } from "../fixture/package.mjs";
 
 export async function testCliSelection(fixture, root) {
   const environmentSelection = await fixture("environment-selection");
@@ -43,6 +44,12 @@ export async function testCliSelection(fixture, root) {
     const pathSelected = await run(pathEntries, [], { environment: { PATH: unusualPath } });
     assert.equal(pathSelected.code, 0, pathSelected.stderr);
     assert.ok(pathSelected.stdout.includes(`Selected CLI: ${join(pathEntries.bin, "delegate")}`));
+    const temporary = join(pathEntries.directory, "node_modules/.bin");
+    await mkdir(temporary, { recursive: true });
+    await symlink(join(packageRoot, "scripts/installer/cli/launch.mjs"), join(temporary, "delegate"));
+    const throughNpx = await run(pathEntries, [], { environment: { PATH: `${temporary}:${pathEntries.bin}` } });
+    assert.equal(throughNpx.code, 0, throughNpx.stderr);
+    assert.ok(throughNpx.stdout.includes(`Selected CLI: ${join(pathEntries.bin, "delegate")}`));
     const explicitDespitePath = await run(pathEntries, ["--install-dir", pathEntries.bin], { environment: { PATH: `${notDirectory}:${deniedEntry}` } });
     assert.equal(explicitDespitePath.code, 0, explicitDespitePath.stderr);
   } finally {

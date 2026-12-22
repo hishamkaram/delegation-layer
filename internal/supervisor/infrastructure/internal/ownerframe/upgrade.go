@@ -64,7 +64,7 @@ func (r OwnerUpgradeReply) Validate() error {
 	if r.Outcome == (infraupgrade.UpgradeOutcome{}) {
 		return infraorigin.ErrIdentity
 	}
-	if r.Request.Action == infraupgrade.UpgradeStatus && (r.Outcome.Report != (infraupgrade.UpgradeReport{}) || r.Outcome.Disposition != (infradisposition.Disposition{}) || r.Outcome.FailureFact != (infraupgrade.UpgradeFailureFact{})) {
+	if r.Request.Action.Passive() && (r.Outcome.Report != (infraupgrade.UpgradeReport{}) || r.Outcome.Disposition != (infradisposition.Disposition{}) || r.Outcome.FailureFact != (infraupgrade.UpgradeFailureFact{})) {
 		return infraorigin.ErrIdentity
 	}
 	return nil

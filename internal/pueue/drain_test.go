@@ -43,6 +43,11 @@ type upgradeAliasReplayFixture struct {
 
 func newUpgradeAliasReplayFixture(t *testing.T, customDaemon bool) *upgradeAliasReplayFixture {
 	t.Helper()
+	return upgradeAliasForMode(t, customDaemon, upgradestate.UpgradeReactive)
+}
+
+func upgradeAliasForMode(t *testing.T, customDaemon bool, mode upgradestate.UpgradeMode) *upgradeAliasReplayFixture {
+	t.Helper()
 	f := &upgradeAliasReplayFixture{stored: newGenerationGuardFixture(t)}
 	if customDaemon {
 		custom := filepath.Join(filepath.Dir(f.stored.client.Binding().DaemonExecutable), "custom-recorded-daemon")
@@ -78,7 +83,7 @@ func newUpgradeAliasReplayFixture(t *testing.T, customDaemon bool) *upgradeAlias
 		if identityErr := publishPrivateDaemonIdentityContext(ctx, f.stored.base, binding, f.options.PrivateGenerationGuard); identityErr != nil {
 			return identityErr
 		}
-		f.accepted, err = BeginPrivateUpgradeWithLock(ctx, f.pin, upgradestate.UpgradeReactive, f.options)
+		f.accepted, err = BeginPrivateUpgradeWithLock(ctx, f.pin, mode, f.options)
 		return err
 	})
 	if err != nil {

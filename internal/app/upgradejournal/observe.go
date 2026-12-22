@@ -67,6 +67,9 @@ func Completion(ctx context.Context, store *taskdir.Store, operation infraupgrad
 	if err != nil || !found {
 		return infraupgrade.UpgradeOutcome{}, true, prooferr.Classify(upgradestate.ErrPrivateUpgradeNotRetained, err)
 	}
+	if observed.Abandoned || observed.Phase == upgradestate.UpgradeAbandoning {
+		return infraupgrade.UpgradeOutcome{}, true, upgradestate.ErrPrivateUpgradeOperation
+	}
 	outcome := infraupgrade.UpgradeOutcome{Condition: infraupgrade.UpgradeOK, Preflight: infraupgrade.UpgradePreflight{State: infraupgrade.UpgradePreflightPassed}, Report: infraupgrade.UpgradeReport{OperationID: operation, Mode: infraupgrade.UpgradeMode(observed.Mode), Phase: infraupgrade.UpgradePhase(observed.Phase), Predecessor: observed.Predecessor, Completed: observed.Completed}}
 	return outcome, observed.Completed, outcome.Validate()
 }

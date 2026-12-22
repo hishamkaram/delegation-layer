@@ -29,19 +29,26 @@ func Eligible(root string, drain drainrecord.Record, authenticate func(aliasPres
 	if err != nil {
 		return false, err
 	}
-	history, _, err := migrationhistory.Read(filepath.Join(root, privatepath.SupervisorDirectory))
-	if err != nil {
+	if err = CheckNoHistory(root, drain); err != nil {
 		return false, err
-	}
-	for _, record := range history.Migrations {
-		if record.UpgradeGeneration.OperationID == drain.OperationID {
-			return false, protocol.ErrBinding
-		}
 	}
 	if err = authenticate(facts.AliasPresent); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+func CheckNoHistory(root string, drain drainrecord.Record) error {
+	history, _, err := migrationhistory.Read(filepath.Join(root, privatepath.SupervisorDirectory))
+	if err != nil {
+		return err
+	}
+	for _, record := range history.Migrations {
+		if record.UpgradeGeneration.OperationID == drain.OperationID {
+			return protocol.ErrBinding
+		}
+	}
+	return nil
 }
 
 // LoadFacts verifies the exact drain and published predecessor before

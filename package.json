@@ -18,12 +18,15 @@
   ],
   "type": "module",
   "bin": {
+    "delegate": "scripts/installer/cli/launch.mjs",
     "delegation-layer": "scripts/install-agent-integration.mjs"
   },
   "files": [
     "LICENSE",
     "docs/assets/delegation-layer-hero.jpg",
     "install.sh",
+    "release/checksums.txt",
+    "skills/global-paths.json",
     "skills/agent-integration/",
     "skills/delegate-upgrade/",
     "plugins/delegation-layer/",

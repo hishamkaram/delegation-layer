@@ -43,7 +43,7 @@ export async function runInstall({
       : [];
     const uniqueTargets = installationTargets(selected, environment, harnessForInstall);
     report(`Installing for ${selected.scope}: ${uniqueTargets.join(", ")}`);
-    await installSkillBundle(skillBundle(packageRoot, uniqueTargets), selected.force, report);
+    await installSkillBundle(skillBundle(packageRoot, uniqueTargets), selected, report);
     await applyRouting(routingPlans);
     printInstalledRouting(routingPlans, selected, report);
     return 0;

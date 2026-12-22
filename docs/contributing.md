@@ -110,8 +110,8 @@ checks, formatting and vulnerability scanning. Do not run those suites again
 as separate targets after the aggregate unchanged. `make test-native-harness`
 is useful during acceptance-driver edits; its Python tests are already in
 `make test-python` and the final aggregate. Required CI runs the complete gate on
-Linux and `make check-platform` on `macos-latest`. The two macOS required check
-names retain `macos-15` for existing branch protection; runner selection follows
+Linux and splits the platform gate across two `macos-latest` runners. The two
+macOS required check names retain `macos-15` for existing branch protection; runner selection follows
 GitHub's latest stable image. The platform gate keeps Go vet, lint,
 builds, race tests, and Python/Node runtime tests on both hosts, including
 platform-specific source and behavior. It omits only the shared static checks
@@ -123,18 +123,26 @@ same checkout revision. Each installs its own prerequisites and builds its own
 fixtures. Acceptance scenarios stay serial within their job, including
 consecutive upgrade and scheduler recovery.
 
-On macOS, `make test-race` tests each Go package once, with
-`./internal/app` in a separate invocation after the other packages. The
-app suite uses a 45-minute aggregate watchdog to give it headroom on variable
-hosted runners. Other packages and Linux use 30 minutes. Per-test deadlines
-and race detection still apply in both invocations. Each macOS job has a
-90-minute outer limit.
+On macOS, local `make check-platform` still runs the full `make test-race`.
+It tests the other packages first, then `internal/app` and its subpackages.
+CI schedules the same work in parallel on separate runners.
 
-Existing required Gate checks fold the selected results: full runs need both
-owners on each host to pass; content-only runs need Linux documentation checks
-and skip Linux acceptance and both macOS jobs. Invalid
-selection, failure, cancellation or an unexpected skip cannot satisfy the gate.
-The small fold jobs use Linux; native macOS proof belongs to its macOS owners.
+- `make check-platform-macos-base` runs the other Go packages and all
+  remaining platform checks, including Python, smoke and native TUI checks.
+- `make test-race-macos-app` runs only the app race group, one package at a
+  time (`-p 1`) to isolate process-heavy tests.
+
+Both use the same Makefile partition of `go list -race ./...`. The race
+detector and `-count=1` apply throughout. The watchdog per test binary is
+45 minutes for the macOS app group and 30 minutes elsewhere. Each macOS
+platform and acceptance job keeps a 90-minute limit.
+
+Full runs require checks and acceptance on both hosts. The macOS gate also
+requires the app job and matching digests of the full package-to-group list
+from both runners. Missing outputs fail the gate. Content-only runs require
+Linux documentation checks and skip Linux acceptance and all three macOS jobs
+behind the gate. Invalid selection, failure, cancellation or an unexpected
+skip cannot satisfy the gate. The small gate jobs run on Linux.
 Parallel owners give earlier feedback but add setup and runner costs; elapsed
 time depends on runner allocation and the selected work.
 
@@ -279,7 +287,7 @@ with temporary fixtures. Both are included in `make check`, and any finding
 fails the gate.
 
 CI runs these shared source and workflow checks once on Linux; macOS installs
-`make tools-go tools-node` and runs `make check-platform`. Go vet, lint, builds,
+`make tools-go tools-node` on both platform runners. Go vet, lint, builds,
 race tests, and Python/Node runtime tests still run on both native hosts. The
 default `make check` runs the shared checks followed by the platform gate.
 The source inventory command, `go run ./cmd/source-inventory --kind python`
@@ -339,6 +347,14 @@ can use a log descriptor without acquiring a store. A new writer must belong
 to the journal's owner. Moving the writer requires updating the permission
 and its fixtures. Test sources share the capability checks, while external
 tests can exercise the real entry points.
+
+The architecture test binary temporarily restarts itself with
+`GOMAXPROCS=1` when needed. This makes the pinned `go/packages` loader
+serialize type checks before they can race on a shared generic type in
+Go 1.27.5. Other test binaries keep their normal settings. Race detection
+stays enabled in the platform gate. When updating Go or `x/tools`, check
+`TestSharedIteratorResult` and the full guard under `-race` before removing
+this workaround.
 
 An import check cannot identify duplicated business decisions. Direct typed
 references cannot establish the behavior of a dynamic callback. Inspect those

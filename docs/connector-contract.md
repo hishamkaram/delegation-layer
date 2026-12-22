@@ -70,11 +70,10 @@ they do not require its workspace to remain present. For an absent request,
 the echoed project token is validated input, not a verified project receipt.
 No binding changes its saved canonical path.
 
-Root guards remain physical and exact. A device/inode change fails closed;
-it is never silently mapped to saved approvals or tasks. The explicit
-[root context repair](#root-context-repair) below can accept a device-number
-change for the same original canonical path and inode while preserving its
-saved token. It provides no automatic stable Darwin volume-identity mapping.
+Root guards compare the live directory handle with the private directory at
+its canonical path. See [macOS restart checks](#macos-restart-checks) for
+durable root identity and [root context repair](#root-context-repair) for
+explicit operator recovery.
 
 Guarded execution retains the selected project directory through the existing
 runner lease. Preflight commands for that project and the provider
@@ -91,6 +90,33 @@ they do not make later third-party absolute path access atomic or provide an OS
 sandbox. Ordinary unguarded tasks retain their existing launch behavior.
 Because each command acquires the current path, a replacement between preflight
 and provider launch can select different directories for those commands.
+
+## macOS restart checks
+
+Before arming recovery, a managed upgrade can preserve an already verified
+root on the local, writable APFS startup Data volume. Delegate checks the
+current token against the participating root or its saved Gateway profile.
+It writes a private, create-once `upgrade-origin.json` with the original
+device number, boot session and a digest covering those values, machine
+and volume UUIDs, canonical path, root ID, inode and directory birth time.
+It stores neither raw machine and volume IDs nor credentials in that file.
+
+Every subsequent pin with this record must verify the same physical identity.
+A different device number also requires a different boot session from the
+recorded one. The original number preserves the drain history and, unless
+an operator has confirmed an explicit binding, the saved root token. Live
+descriptors, locks and process checks use the current device. This check
+cannot establish that no other copy exists.
+
+An upgrade that saw only the supervisor may predate discovery of an old
+custom Gateway profile. The [explicit repair](#root-context-repair) below
+still requires that profile's validated history. Confirmation binds the
+profile to the exact current root while keeping the drain record intact.
+
+Recovery after preparation begins cannot create missing evidence. Unsupported volumes
+and roots with an explicit context binding retain their exact checks. If
+identity cannot be verified, preserve the records and follow the reported
+action. Never copy, edit or remove the record to clear a mismatch.
 
 ## Root context repair
 

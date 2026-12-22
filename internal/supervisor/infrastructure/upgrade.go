@@ -94,7 +94,7 @@ func (s *ownerServer) handleUpgradeConnection(parent context.Context, connection
 		return
 	}
 	action := ownerframe.OwnerEnsureOwn
-	if request.Request.Action == infraupgrade.UpgradeStatus {
+	if request.Request.Action.Passive() {
 		action = ownerframe.OwnerStatus
 	}
 	if err = s.admitConnection(connection, action); err != nil {
@@ -122,7 +122,7 @@ func (s *ownerServer) executeUpgrade(ctx context.Context, operation Operation, s
 		outcome.Condition, outcome.ReasonCode = infraupgrade.UpgradeUnsupported, "owner_upgrade_unsupported"
 		return outcome
 	}
-	if request.Action == infraupgrade.UpgradeStatus {
+	if request.Action.Passive() {
 		return outcome
 	}
 	s.mu.Lock()

@@ -1,11 +1,19 @@
 [
   {
     "path": "Makefile",
-    "sha256": "d8e4b5131e4dba1db9e2dbee9e663d63b9b544d742c6e96a7c2c34047f6066f3",
+    "sha256": "4c9cec50e0b6cd8d49bfd3c996816a94e401c98c7cc3ba92aae1613b94e9a397",
     "owner": "Repository make target graph",
-    "invariant": "Local and CI targets select the same commands, propagate failures and cover every required test exactly once across the startup partitions.",
-    "consumers": "Contributors, CI workflows, skill command validation and native startup selection tests",
-    "constraint": "The skill validator reads target declarations from the root Makefile. Startup and workflow tests read the recipes there to check the exact selected commands without invoking providers. Moving the partitions into an include would hide them from those checks. Result validation, installation and scenario behavior live in the respective scripts."
+    "invariant": "Local and CI targets select the same commands, propagate failures and cover every required test exactly once across the startup and macOS race partitions.",
+    "consumers": "Contributors, CI workflows, skill command validation and native startup and build composition tests",
+    "constraint": "The skill validator reads target declarations from the root Makefile. Startup and workflow tests read the recipes there to check the exact selected commands without invoking providers. The local and split macOS targets select and report from the same race-enabled package arrays. Moving the partitions into an include would hide them from the root recipe checks and the isolated Makefile harness. Result validation, installation and scenario behavior live in the respective scripts."
+  },
+  {
+    "path": ".github/workflows/ci.yml",
+    "sha256": "7426e03ebd44f415b0165e8e97016dbccd342548053b41b0105f0caec7302051",
+    "owner": "GitHub Actions CI job graph and required gate results",
+    "invariant": "Each required gate checks the exact results selected by change scope. On full macOS runs it requires both race groups from a matching partition and native acceptance.",
+    "consumers": "Branch protection, candidate installation preflight and CI workflow contract tests",
+    "constraint": "The gate reads each direct prerequisite's result and named outputs in the same run. Separate workflows would need a new cross-run result contract. Explicit native jobs preserve separate results, step-scoped download permissions and the existing gate names. The Makefile owns package selection and execution, and scripts own scope classification and test evidence."
   },
   {
     "path": "internal/app/migration_test.go",
@@ -49,11 +57,11 @@
   },
   {
     "path": "internal/pueue/upgrade.go",
-    "sha256": "ead378c59c9464c477d59337115e08e681998b01d196bbf2f8290de5932aaf2d",
-    "owner": "pueue private installation transition",
-    "invariant": "Advance only under the pinned root, generation guard and bootstrap lock. Preserve the existing operation and accepted pair across retries.",
-    "consumers": "Private upgrade preparation, reselection, completion and recovery",
-    "constraint": "The generation callback must recheck pueue's bootstrap lock and retain the client through pending commands. Releasing it between validation and state change would allow a competing pair to replace the observed one. The drain record and reselection rules are separate."
+    "sha256": "c049ac5da4b84b38efddc6d3c3226eb4f6166a5689190e64ded0691af2bd307c",
+    "owner": "pueue private upgrade authorization and handoff",
+    "invariant": "Bind completion to the exact authorized operation and installed pair. Under the pinned root, bootstrap lock and generation guard, clear only the matching fence after durable completion or abandonment.",
+    "consumers": "Private preparation and abandonment share the guarded journal writer with installation handoff and crash recovery.",
+    "constraint": "The handoff rechecks the private generation in the commit callback and retains the client through pending commands. Moving the commit or start outside pueue would expose the bootstrap lock and single-use daemon start authority. Preparation, abandonment, drain validation and reselection policy have separate owners."
   },
   {
     "path": "internal/taskdir/auxiliary.go",

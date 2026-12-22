@@ -21,9 +21,10 @@ def _observe(channel: _Channel) -> InstallObservation:
     """Bind served requests, installed binaries and skill files, then the default-path checks and turn."""
     requests = channel.shim.requests()
     require_requests(requests, channel.urls)
-    require_exact_binaries(channel.bin_dir)
+    selected = require_exact_binaries(channel.bin_dir, home=channel.layout.home,
+                                      version=channel.request.package_version())
     scratch: dict = {"binaries": {}, "commands": channel.receipt["commands"]}
-    paths = inspect_binaries(channel.bin_dir, scratch)
+    paths = inspect_binaries(selected, scratch)
     installed = installed_executables(paths)
     skill_files = 0
     if channel.name == CHANNEL_NPM:
@@ -45,11 +46,11 @@ def _observe(channel: _Channel) -> InstallObservation:
             setup.fresh()
         onboarding = setup.verify_repeat(paths["delegate"])
         require_requests(channel.shim.requests(), channel.urls)
-    # The archive layout ships the supervisor pair beside delegate, in the one PATH directory.
+    # The public PATH may contain stable links to one managed installation.
     expected = installed
     bootstrap = require_bootstrap(channel.probe(BootstrapTarget(
         command_directory=channel.bin_dir, delegate=paths["delegate"],
-        supervisor_directory=channel.bin_dir, binaries=expected)), expected)
+        supervisor_directory=selected, binaries=expected)), expected)
     return InstallObservation(
         channel=channel.name, requests=requests, binaries=installed,
         skill_files=skill_files, delegate_version=scratch["delegate_build_identity"]["version"],

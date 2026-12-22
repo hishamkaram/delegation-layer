@@ -17,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/collectwinner"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/offerread"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/operatorview"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/removal"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/projected"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/stopwatch"
 )
@@ -150,7 +151,8 @@ func observeCollectionSettlement(ctx context.Context, td *taskdir.TaskDir, obser
 		return true, err
 	}
 	if observed.OperatorDisposition == nil {
-		return false, nil
+		removed, err := removal.Observe(ctx, td, inspection, &observed.Observation)
+		return removed || err != nil, err
 	}
 	observed.Inspection = inspection
 	observed.Admission, observed.AdmissionObserved = task.AdmissionAdmitted, true

@@ -22,7 +22,7 @@ from scripts.release_verification.installation import BINARIES
 from scripts.release_verification.defaults import EXPECTED_DEFAULT_STATE
 from scripts.release_verification.installation import installed_executables
 from scripts.release_tests.candidate_install import accepted as fx
-from scripts.release_tests.candidate_install.recording import SECRET, RecordingProbe
+from scripts.release_tests.candidate_install.recording import SECRET, RecordingProbe, accepted_bootstrap
 from scripts.release_tests.candidate_install.brew.fixture import VERSION, DARWIN, FORMULA, BrewCase
 
 
@@ -60,7 +60,7 @@ class ObservationTest(BrewCase):
         setup = mock.Mock()
         setup.fresh.side_effect = lambda: events.append("fresh")
         setup.verify_repeat.side_effect = lambda delegate: events.append("repeat") or {"repeat": "completed"}
-        self.probe = RecordingProbe(lambda target: events.append("bootstrap") or fx.bootstrap(target.binaries))
+        self.probe = RecordingProbe(lambda target: events.append("bootstrap") or accepted_bootstrap(target))
         ports = self.recording.ports()
         ports = replace(ports, which=lambda name: str(self.brew) if name == "brew" else shutil.which(name))
         with mock.patch.object(brew_install, "CandidateSetup", return_value=setup) as constructor:
@@ -102,7 +102,7 @@ class ObservationTest(BrewCase):
 
         def observe(target):
             seen.append(self.recording.names())
-            return fx.bootstrap(target.binaries)
+            return accepted_bootstrap(target)
 
         self.probe = RecordingProbe(observe)
         observation = self.observe()
@@ -110,10 +110,17 @@ class ObservationTest(BrewCase):
         expected = installed_executables({name: keg / ("libexec" if name in {"pueue", "pueued"} else "bin") / name for name in BINARIES})
         self.assertEqual(self.probe.targets, [BootstrapTarget(
             command_directory=self.prefix / "bin", delegate=keg / "bin" / "delegate",
-            supervisor_directory=keg / "libexec", binaries=expected)])
+            supervisor_directory=keg / "libexec", binaries=expected, homebrew_version=VERSION)])
         self.assertEqual(seen[0][-1], "delegate-default-supervisor-status")
         self.assertEqual(self.recording.names()[-1], "candidate-brew-test")
-        self.assertEqual(observation.bootstrap, fx.bootstrap(expected))
+        runtime = Path("/fixture/home/.local/share/delegation-layer/installations/homebrew/releases") / (VERSION + "-candidate")
+        self.assertEqual(observation.bootstrap, fx.bootstrap(replace(expected, delegate_run=runtime / "delegate-run",
+                                                                      pueue=runtime / "pueue", pueued=runtime / "pueued")))
+
+    def test_bootstrap_rejects_a_bypassed_managed_release(self):
+        self.probe = RecordingProbe(lambda target: fx.bootstrap(target.binaries))
+        self.assertCode("install_bootstrap_mismatch")
+        self.assertNotIn("candidate-brew-test", self.recording.names())
 
     def test_a_turn_through_a_path_pair_instead_of_the_keg_pair_is_refused_before_brew_test(self):
         standalone = {}
@@ -123,7 +130,8 @@ class ObservationTest(BrewCase):
             other.write_bytes(standalone[name])
             other.chmod(0o755)
         self.probe = RecordingProbe(lambda target: fx.bootstrap(replace(
-            target.binaries, pueue=self.prefix / "bin" / "pueue", pueued=self.prefix / "bin" / "pueued")))
+            accepted_bootstrap(target).binaries, pueue=self.prefix / "bin" / "pueue",
+            pueued=self.prefix / "bin" / "pueued")))
         self.assertCode("install_bootstrap_mismatch")
         self.assertEqual(len(self.probe.targets), 1)
         self.assertNotIn("candidate-brew-test", self.recording.names())

@@ -29,6 +29,14 @@ func Status(ctx context.Context, store *taskdir.Store, lookup func() installatio
 		code, resultErr = retained.Attach(ctx, store, observed, result.SupervisorControl, code, resultErr)
 	}()
 	control.ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	if observed.Coordinated {
+		control.NextAction = "inspect_installation_upgrade"
+		return response, 0, nil
+	}
+	if observed.Phase == upgradestate.UpgradeAbandoning {
+		control.NextAction = "repeat_abandon_upgrade"
+		return response, 0, nil
+	}
 	if observed.Phase == upgradestate.UpgradeAwaitingInstallation {
 		control.NextAction = "install_then_complete_upgrade"
 	}

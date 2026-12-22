@@ -49,14 +49,7 @@ func readStoppedFence(ctx context.Context, reader StopReader, epoch Epoch, prove
 	if err != nil {
 		return result, interruptedReadPending(err)
 	}
-	var record Stop
-	if err = controlrecord.DecodeStrict(data, &record); err != nil {
-		return result, err
-	}
-	if record.RootID != epoch.RootID || record.Epoch != epoch.Epoch || record.Host != epoch.Host {
-		return result, protocol.ErrIdentity
-	}
-	expected, err := controlrecord.MarshalCanonical(record)
+	record, expected, err := decodeStop(data, epoch)
 	if err != nil {
 		return result, err
 	}
@@ -77,6 +70,41 @@ func readStoppedFence(ctx context.Context, reader StopReader, epoch Epoch, prove
 		result.Status.Child = &record.Child
 	}
 	return result, nil
+}
+
+func (s Stop) matches(epoch Epoch) bool {
+	return s.RootID == epoch.RootID && s.Epoch == epoch.Epoch && s.Host == epoch.Host
+}
+
+func decodeStop(data []byte, epoch Epoch) (Stop, []byte, error) {
+	var record Stop
+	if err := controlrecord.DecodeStrict(data, &record); err != nil {
+		return Stop{}, nil, err
+	}
+	if !record.matches(epoch) {
+		return Stop{}, nil, protocol.ErrIdentity
+	}
+	expected, err := controlrecord.MarshalCanonical(record)
+	return record, expected, err
+}
+
+// StopRequested checks intent only. The explicit stop owner separately
+// proves closure. Unreadable or conflicting records authorize neither path.
+func StopRequested(ctx context.Context, reader StopReader, epoch Epoch) (bool, error) {
+	name := StopName(epoch.Sequence)
+	data, err := reader.ReadSchedulerHostRecordContext(ctx, name)
+	if task.RecordAbsent(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, expected, err := decodeStop(data, epoch)
+	if err != nil {
+		return false, err
+	}
+	err = reader.VerifySchedulerHostRecordContext(ctx, name, expected)
+	return err == nil, err
 }
 
 func verifyStoppedClosure(ctx context.Context, reader StopReader, epoch Epoch, record Stop) error {

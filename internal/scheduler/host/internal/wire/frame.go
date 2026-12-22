@@ -41,6 +41,10 @@ type Response struct {
 	Status   Status `json:"status"`
 	Accepted bool   `json:"accepted"`
 	Code     string `json:"code,omitempty"`
+	// Configuration is returned only to an authenticated upgrade-check.
+	Executable         string `json:"executable,omitempty"`
+	PueueConfig        string `json:"pueue_config,omitempty"`
+	RetentionOlderThan string `json:"retention_older_than,omitempty"`
 }
 
 type HealthResponse struct {

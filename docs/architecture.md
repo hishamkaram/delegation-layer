@@ -718,6 +718,66 @@ Explicit migration can restart a stopped published current daemon before its
 own checks. Unaccepted
 inspection proposals cannot replace a connected completed private generation.
 
+The application coordinator in `internal/app/installationupgrade` owns a
+managed installation change. `internal/installation/activation` serializes
+the per-user operation, preferences and root bindings under an exclusive
+lease. A package descriptor proposes a release. The release reader checks
+the distribution archive and the selector probes the installed roles.
+Only the leased, granted operation may switch the selected directory.
+The old directory stays available to existing consumers. Release directories
+occupy disk until removed outside this workflow.
+
+An offer can wait without fencing work. Preparation records the participants,
+blocks new admissions and pauses producers before waiting or requesting
+cancellation through the task owners. Installation and root owners recheck
+the same operation under their own leases. Before a grant, a failed preparation
+can restore the old selection. After a grant, replay finishes that decision.
+The scheduler and Gateway retain their own stop and restart authority.
+Before publishing a replacement scheduler epoch, the host records the exact
+candidate, predecessor and operation in its journal. A later login can use
+this record if the coordinator lost power before saving the new epoch.
+An unpublished candidate cannot authorize a different host. The stop record
+must match the host and epoch. A malformed record blocks recovery.
+Once preparation starts, a hangup, termination or login monitor loss
+leaves a previously active scheduler eligible for recovery, even before
+it receives the pause request. Only resume or rollback can start a
+replacement. Ctrl-C and an explicit scheduler stop take precedence.
+
+The coordinator observes service activity after the task policy decision,
+before arming recovery. At this point the store can preserve the verified
+[macOS root identity](connector-contract.md#macos-restart-checks) for the
+drain and connector, including a Gateway set up before the first task.
+A foreground Gateway records Ctrl-C separately
+from session loss, including while an offer awaits a decision. A private
+stop marker applies to one operation, root and profile. The exiting owner
+records the stop before releasing its SDK identity or while paused.
+A credential reader can also own the SDK identity. Under the profile
+startup lock, a Delegate connector takes an exclusive lease after SDK
+acquisition and releases it before closing the SDK runtime. The upgrade
+checks that lease with a shared probe, so concurrent readers cannot count
+as a running connector. A busy identity without a confirmed owner remains
+unresolved within the caller's deadline. The same rule covers manual
+restart, managed service startup and confirmation.
+During resume or rollback a probe can itself block the first SDK open.
+If the SDK reports only contention, no runtime was returned and no live
+connector is confirmed, the replacement retries outside the profile lock
+within its original startup deadline. Each attempt rechecks the same
+operation, selection and stop request. A live duplicate or a separate
+storage fault stops the attempt.
+Recovery observes SDK inactivity before checking for a stop. The paused
+foreground connector carries its operation through process replacement.
+Both this path and login recovery check for a stop before and after SDK
+acquisition. If Ctrl-C interrupts startup, bounded cleanup rechecks the
+profile and operation under the startup lock. A different live connector
+prevents this write. A failed ordinary start cannot record a stop for a
+replacement. An automatic start cannot clear the marker. A later explicit
+start supersedes it only after acquiring the runtime. Neither path needs
+the installation lock held by the coordinator.
+
+A temporary login job names the operation and target and is removed during
+completion. An optional integration refresh runs separately from service
+readiness and changes only verified managed documents.
+
 Installation handoff uses a `drain_v1` variant in that same bootstrap journal.
 It owns the exact root and predecessor, stable operation identity, preparation
 mode, completion authorization and candidate installed pair. Committing it
@@ -727,6 +787,12 @@ fenced. Saved-task reads and exact authorized cancellation have a separate,
 constrained predecessor-control path. Generic startup, repair and identity
 publication cannot erase the drain. Historical strict readers reject the new
 variant rather than clearing it.
+
+A manual preparation can be abandoned only on the exact eligible drain before
+installation authorization. The bootstrap owner retains its abandonment
+decision through cleanup and replay. This releases admission without staging
+a new migration or changing task outcomes. Coordinated roots follow the
+installation decision. See [operator recovery](cli-reference.md#installation-upgrades).
 
 Before the migration journal accepts a target, the same authorized operation
 may reselect a missing candidate. The guarded writer revalidates the complete
@@ -739,6 +805,28 @@ including another configuration or root addressing the private endpoint, do not
 hold that lease. Operator maintenance requires those writers and their in-flight
 commands to be quiescent; root-wide assessment is a dated observation, not a
 global writer exclusion or an OS sandbox.
+
+For managed activation, the coordinator selects the verified target helper
+before the drain. A newly published helper can still be checking readiness.
+If the authenticated status reply reports only that pending check, the
+coordinator polls status within the same one-minute budget for starting
+the drain. It stops on a contact or cleanup error and never repeats the
+begin request on the strength of a pending reply.
+
+The supervisor still uses the previous daemon pair until the grant.
+This lets one helper retain the process handle if it has to
+start a stopped predecessor. During completion the coordinator can wait
+up to one minute for that same migration's pending Wait. The installation
+record may retain a start refusal for status reporting. Only the supervisor
+can decide whether a start is allowed. If the installation cannot confirm
+saving a refusal, the command reports that uncertainty alongside the refusal.
+
+The installation staging package checks the temporary entry and its parent
+before publication or cleanup. Successful rename ends ownership of the old
+name, even if the directory barrier later fails. Login definitions still use
+create-only publication. The selector stages symlinks in the destination
+directory. These checks detect observed replacements and do not exclude
+a concurrent writer outside the installation lease.
 
 The existing migration journal owns shutdown and successor launch progress.
 Its upgrade variant links to the drain, records accepted Start and the native

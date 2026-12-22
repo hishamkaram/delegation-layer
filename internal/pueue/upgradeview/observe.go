@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/abandonment"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/controlpin"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/drainread"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/migrationhistory"
@@ -52,6 +53,15 @@ func observePrivateUpgradeRecords(ctx context.Context, root taskdir.RootPin, op 
 		if u.OperationID == op && u.Root == drainread.Subject(root) && u.Completed {
 			return upgradestate.PrivateUpgradeObservation{OperationID: op, Mode: u.Mode, Phase: upgradestate.UpgradeMigrating, Predecessor: u.Predecessor, Completed: true, Target: u.Target}, true, ctx.Err()
 		}
+	}
+	released, retained, readErr := abandonment.Read(root, op)
+	if readErr != nil {
+		return upgradestate.PrivateUpgradeObservation{}, false, readErr
+	}
+	if retained {
+		observation := released.Observation()
+		observation.Abandoned = true
+		return observation, true, ctx.Err()
 	}
 	if err != nil {
 		return upgradestate.PrivateUpgradeObservation{}, false, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/installationupgrade"
 	"github.com/hishamkaram/delegation-layer/internal/app/scheduleaccess"
 	"github.com/hishamkaram/delegation-layer/internal/app/scheduledispatch"
 
@@ -48,6 +49,7 @@ func runSchedulerCommand(ctx context.Context, a Arguments, deps Dependencies, st
 
 func serveScheduler(ctx context.Context, a Arguments, deps Dependencies, stderr io.Writer) commandResult {
 	startup := schedulerhost.Startup{
+		Handoff:          installationupgrade.SchedulerHandoff,
 		RunnerExecutable: deps.RunnerExecutable, Environment: deps.Environment,
 		Open: func(ctx context.Context, root string, create bool) (*taskdir.Store, error) {
 			return openStoreContext(ctx, root, deps.storeDependencies(), create)

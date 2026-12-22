@@ -57,7 +57,13 @@ class PublishedNpmTests(PublishedBase):
             self.assertEqual(call["cwd"].name, "cwd")
             self.assertNotIn(checkout, call["cwd"].parents)
             self.assertEqual(call["cwd"].parent.parent, self.runner_temp)
-            self.assertEqual(call["env"]["HOME"], str(call["cwd"].parent / "home"))
+            expected_base = call["cwd"].parent
+            if call["name"].startswith("npm-exec-"):
+                label = call["name"].split("-")[2]
+                self.assertIn(label, {"explicit", "default"})
+                expected_base /= label
+            self.assertEqual(call["env"]["HOME"], str(expected_base / "home"))
+            self.assertEqual(call["env"]["TMPDIR"], call["env"]["HOME"])
         final_receipt = self.receipt()
         cli_calls = [call for call in final_receipt["commands"] if call["name"] in {
             "delegate-version", "pueue-version", "pueued-version", "delegate-providers",

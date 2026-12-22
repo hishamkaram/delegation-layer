@@ -85,12 +85,29 @@ if "extra-checksum" in MODE:
 
 
 FAKE_NPM = """
+import gzip, io, tarfile
 args = sys.argv[1:]
 if args[:3] != ["pack", "--ignore-scripts", "--json"] or args[3] != "--pack-destination":
     sys.exit(64)
 version = json.loads(pathlib.Path("package.json").read_text())["version"]
 name = "wrong.tgz" if "wrong-name" in MODE else "delegation-layer-%s.tgz" % version
-pathlib.Path(args[4], name).write_bytes(("fake npm package %s\\n" % version).encode())
+manifest = {"name": "delegation-layer", "version": version,
+            "bin": {"delegate": "scripts/installer/cli/launch.mjs",
+                    "delegation-layer": "scripts/install-agent-integration.mjs"}}
+checksums = pathlib.Path("release/checksums.txt").read_bytes()
+members = {"package.json": json.dumps(manifest).encode(),
+           "release/checksums.txt": b"other" if "wrong-checksums" in MODE else checksums}
+for script in manifest["bin"].values():
+    members[script] = b"#!/usr/bin/env node\\n"
+if "missing-launcher" in MODE:
+    del members["scripts/installer/cli/launch.mjs"]
+raw = io.BytesIO()
+with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as zipped, tarfile.open(fileobj=zipped, mode="w") as tar:
+    for member, data in members.items():
+        info = tarfile.TarInfo("package/" + member)
+        info.size, info.mode = len(data), 0o755 if member.endswith(".mjs") else 0o644
+        tar.addfile(info, io.BytesIO(data))
+pathlib.Path(args[4], name).write_bytes(raw.getvalue())
 if "stray-file" in MODE:
     pathlib.Path(args[4], "stray.txt").write_text("stray")
 print(json.dumps([{"filename": name}]))

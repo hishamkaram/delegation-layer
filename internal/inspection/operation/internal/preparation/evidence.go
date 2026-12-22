@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/inspection/contract"
-	"github.com/hishamkaram/delegation-layer/internal/inspection/operation/internal/claimrecord"
+	"github.com/hishamkaram/delegation-layer/internal/inspection/operation/internal/maintenanceclaims"
 	"github.com/hishamkaram/delegation-layer/internal/inspection/operation/internal/recordname"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
@@ -19,27 +19,22 @@ func Only(tx *taskdir.ControlTransaction, request contract.RequestRecord, digest
 	if err != nil {
 		return false, err
 	}
-	for _, name := range names {
-		switch name {
-		case ".operation.lock", ".lifetime-owner.lock", recordname.Request:
-		case recordname.Submission:
-			var submission contract.SubmissionRecord
-			if err = tx.Read(name, &submission); err != nil {
-				return false, err
-			}
-			createdFloor, floorErr := contract.CanonicalTimestamp("inspection creation", request.CreatedAt)
-			if floorErr != nil {
-				return false, floorErr
-			}
-			if err = claimrecord.ValidateOperation(submission, digest, createdFloor, deadline); err != nil {
-				return false, err
-			}
-			if err = tx.Verify(name, submission); err != nil {
-				return false, err
-			}
-		default:
-			return false, nil
+	listing := taskdir.ClassifyControlNames(names, recordname.Request, recordname.Submission)
+	if listing.HasSubmission {
+		var submission contract.SubmissionRecord
+		if err = tx.Read(recordname.Submission, &submission); err != nil {
+			return false, err
+		}
+		createdFloor, floorErr := contract.CanonicalTimestamp("inspection creation", request.CreatedAt)
+		if floorErr != nil {
+			return false, floorErr
+		}
+		if err = maintenanceclaims.ValidateSubmission(request.IdentityID(), digest, submission, createdFloor, deadline); err != nil {
+			return false, err
+		}
+		if err = tx.Verify(recordname.Submission, submission); err != nil {
+			return false, err
 		}
 	}
-	return true, nil
+	return !listing.HasOtherRecords, nil
 }

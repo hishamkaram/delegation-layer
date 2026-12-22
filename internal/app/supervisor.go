@@ -185,7 +185,7 @@ func supervisorEnsureOwnerContext(parent context.Context, a Arguments, deps Depe
 	defer func() {
 		sessionobserve.Attach(parent, root, func() pueue.Options { return supervisorControlOptions(deps) }, &result.response)
 	}()
-	plain := expectedRoot == "" && !a.SupervisorPrepareUpgrade && a.SupervisorCompleteUpgrade == "" && !a.SupervisorRefreshOwner
+	plain := expectedRoot == "" && !a.SupervisorPrepareUpgrade && a.SupervisorCompleteUpgrade == "" && a.SupervisorAbandonUpgrade == "" && !a.SupervisorRefreshOwner
 	store, bootstrap, err := upgradejournal.OpenStore(ctx, root, deps.storeDependencies().registry(), plain)
 	if err != nil {
 		return commandOutcome(supervisorview.Cause(response, "upgrade requires a valid existing root", err, 1))

@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 
+	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+
 	"github.com/hishamkaram/delegation-layer/internal/app/gatewaymaintenance"
 	gatewayoptions "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/options"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
@@ -14,7 +16,7 @@ import (
 )
 
 func runGatewayCLI(ctx context.Context, a Arguments, deps Dependencies, stdout, stderr io.Writer) int {
-	input := gatewayoptions.Dependencies{}
+	input := gatewayoptions.Dependencies{RegisterProfile: activation.RegisterProfile}
 	if deps.Gateway != nil {
 		input = *deps.Gateway
 	}

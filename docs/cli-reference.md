@@ -45,6 +45,7 @@ input. Invalid requests keep exit `2` with scoped usage on the error stream.
 | `filesystem scopes/list/read/inspect/git` | [Bounded filesystem observations](connector-contract.md#read-only-filesystem-observations) |
 | `gateway upgrade --preview [--observe-invocation \| --observe-progress]` / `--accept-execution-policy-removal [--resume-retained-current]` | [Existing-profile upgrade, passive facts and constrained recovery](gateway-connect.md#native-root-and-profile) |
 | `gateway repair-context` | [Explicit root context repair](#root-context-repair) |
+| `upgrade` | [Installation, task policy and recovery](#installation-upgrades) |
 | `supervisor status/ensure-owner/migrate/restart` | [Operator recovery](#supervisor-recovery) |
 | `settle ID [--kind task|inspection] --prepare/--confirm` | [Human maintenance permission](#human-maintenance-permission) |
 | `tasks prune --older-than AGE [--apply]` | [Task history retention](#task-history-retention) |
@@ -203,8 +204,13 @@ Provider settings/accounts remain owned by the user and provider CLI.
 
 ### Scheduler upgrades
 
-Use stop-update-restart for **every CLI upgrade**, including foreground legacy
-`run` to `serve`, before any package manager or installer replaces the binaries:
+For managed installations, [choose a task policy](installation.md#updates)
+before updating. Delegate pauses compatible `serve` hosts, keeps schedule
+definitions and resumes active hosts with the selected release. Previously
+paused schedules stay paused. Check `schedule health` for later occurrences.
+
+For legacy hosts, including a transition from raw `run` to `serve`, use
+stop-update-restart before replacing binaries.
 
 1. Keep the exact execution root and saved IDs. For a managed `serve` host,
    request `delegate scheduler stop --json` and wait for confirmed
@@ -233,7 +239,7 @@ Use stop-update-restart for **every CLI upgrade**, including foreground legacy
 Old binaries strictly reject the new saved request fields. Mixed-version
 rolling readers are unsupported: do not keep an old scheduler reading new
 targeted definitions. The upgraded runtime preserves existing definitions;
-there is no task-JSON rewrite or automatic service restart. See
+no task JSON is rewritten. Legacy hosts require an explicit restart. See
 [scheduled Members](teams.md#scheduled-members-and-upgrades) for catalog identity
 and latest-default behavior.
 
@@ -534,6 +540,101 @@ Agents use the [delegate-upgrade workflow](../skills/delegate-upgrade/references
 for planned updates and interrupted installation handoffs. The CLI contracts
 below define supported commands and response semantics.
 
+#### Managed activation
+
+Use `delegate upgrade --status --json` to inspect the pending operation or
+the stored default. Saving a default does not start an update. Use
+`delegate upgrade` to apply an available release or resume the recorded
+change. Use the original package manager to fetch a newer global npm package
+or Homebrew formula.
+
+Keep the first failure report. `reason_code` identifies the failure and
+optional `detail_code` narrows a broader reason. For example, an archive
+with the wrong digest can return `release_verification_failed` with
+`release_archive_checksum_mismatch`. Human output labels these fields
+`Reason` and `Detail`. Additional failures can appear in the message.
+A diagnostic does not authorize a retry. Follow `next_action` and the
+[recovery guidance](troubleshooting.md#interrupted-installation-update).
+
+| Task policy | Effect on an actual replacement |
+| --- | --- |
+| `cancel` (default) | Request cancellation of running and queued tasks after fencing new work. Require closure before activation. |
+| `wait` | Fence intake and let admitted work finish. Waiting does not turn into cancellation. |
+| `ask` | Show counts and prompt before disruption. Without an answer, leave work running. |
+| `manual` | Keep the offer pending. Finish or cancel the work yourself, then run `delegate upgrade --continue`. |
+
+Use one of `--tasks=POLICY` for this update, `--ask` for interactive choice
+or `--set-default POLICY` for future updates. The installation includes all
+its registered roots. Explicit `--root ABS` adds that root without limiting
+the operation to it. Close independent producers targeting the same endpoint.
+Run outside Delegate-owned tasks. Use the GUI login session on macOS.
+
+`--json` reports `state`, an optional `operation_id`, `phase`, selected task
+policy, versions, requested stops and any `reason_code` or `next_action`.
+Exit 0 includes `saved`, `idle`, `current` and `ready`. Only `ready` reports
+completed activation. A stop request does not prove a task was terminated.
+Exit 3 means a choice or recovery remains pending. Exit 1 can mean a blocked
+preflight or a restored predecessor. Keep the same operation and investigate
+[the recorded stage](troubleshooting.md#interrupted-installation-update).
+Cancellation cannot be reversed. Previously inactive services stay inactive.
+
+For an offer, `upgrade --status` checks the default Gateway profile when
+present and any registered profiles. After preparation begins, it checks
+saved supervisor root identities and Gateway sources. These checks leave
+the operation and services alone. They cannot establish connectivity.
+Recovery checks those identities again before replaying a prepared
+operation and before clearing it. A failed check keeps the operation.
+
+Follow `stop_and_report` even with exit 3. A blocked preflight exits 1.
+`installation_root_changed` and `native_context_changed` report a saved
+root mismatch for the supervisor and Gateway respectively.
+`installation_root_unverified` means verification failed without proving a
+mismatch. Keep the original records. If `gateway` says `additional_failure`,
+another check also failed. For `gateway_source_unverified`, follow
+`inspect_same_profile` with `delegate gateway status --json` on the same
+root and profile.
+
+When the supervisor refuses to repeat a recorded start, the pending
+operation can retain the last refusal, such as `predecessor_boot_changed`.
+`upgrade --status` reports that recorded reason with `stop_and_report`
+and exit 3. It does not start a process or recover missing diagnostics
+from older operations. If the command reports `refusal_save_unconfirmed: true`,
+Delegate saw the refusal but could not confirm saving it. Keep that output
+and stop even if a later status suggests retrying.
+
+If a temporary download cannot be removed, check directory permissions
+and whether the archive or its directories changed. Cleanup stops if it
+detects a replacement. When another error also occurred, `cleanup` reports
+`download_cleanup_failed` separately from the primary reason and action.
+If cleanup alone failed after activation, the command exits 1 with
+`state: ready` and `reason_code: download_cleanup_failed`. The selected
+release is active. Do not repeat the update for a cleanup error.
+
+If the staged directory disappears before preparation, supplying the same
+verified archive can restore the offer. If that package is unavailable, use
+`delegate upgrade --discard-offer OP` with the exact ID from status to
+withdraw an unstarted offer. Exit 0 with `withdrawn` means the offer was
+cleared without canceling work. This command cannot undo preparation or
+activation. It does not change the saved default for the next update.
+
+#### Manual and legacy supervisor handoff
+
+Use this path only for a separate legacy supervisor operation. Do not combine
+manual preparation with a managed update. Inspect a blocked preparation with
+`delegate supervisor status --json`. To withdraw an interrupted manual
+preparation before installation has been granted, use
+
+```sh
+delegate supervisor ensure-owner --abandon-upgrade OP --json
+```
+
+Use the exact operation ID on the original root. This releases only an eligible
+drain. It cannot cancel a grant at `awaiting_installation`, undo migration or
+override an installation decision. `upgrade_abandoned` with `abandoned: true`
+means that preparation was released. Inspect current readiness separately.
+A pending cleanup may request `repeat_abandon_upgrade` with the same ID.
+Do not delete records, reset state or start another migration.
+
 Use the same state root throughout. Stop its scheduler and Gateway connector
 before upgrading; preserve their definitions, profile and credentials. Quiesce
 external/custom producers too, including any other configuration or state root
@@ -589,8 +690,12 @@ and any validated upgrade report alongside the redacted client error.
 The failed command still reports `stop_and_report`; retained progress does not
 authorize another mutation or prove current readiness.
 
-Local upgrade failures can also include
-`supervisor_control.client_failures`. Each entry records the local `phase`
+Local supervisor upgrade failures can also include
+`supervisor_control.client_failures`. The installation upgrade command
+reports the same local observations under `supervisor_client_failures`.
+Human output labels each observation `supervisor client`, inline for an
+installation update and on separate lines for supervisor commands.
+Each entry records the local `phase`
 (`prepare`, `handshake` or `mutation`), the executed `step`, a bounded `cause`
 and `outcome_unknown`. Steps identify preparation, routing validation,
 installation selection, launch-context capture/staging, records, local client
@@ -936,8 +1041,9 @@ This is a one-way compatibility cutover: older strict readers refuse the new
 root feature on their next open; already-open old writers require operator
 closure. The original token preimage remains immutable, and each later
 acquisition must match the accepted canonical path/device/inode exactly. Another
-device-number change requires another explicit repair. No automatic stable
-Darwin volume-identity mapping is provided. See the
+device-number change requires another explicit repair.
+[Automatic macOS restart checks](connector-contract.md#macos-restart-checks)
+do not replace an explicit binding. See the
 [connector contract](connector-contract.md#root-context-repair) for the binding.
 
 ### Execution context and logical migration
@@ -1180,6 +1286,13 @@ confirmation creates only maintenance permission. The response identifies the
 inspection operation and acknowledged missing scope-closure fact. This does not
 make the operation eligible for deletion or admission proof. Canonical closure
 supersedes optional permission, including after previous-boot recovery.
+
+If inspection settlement reports `invalid_evidence_record` for `submission.json`,
+the saved claim failed validation. For example, it may identify a different
+request or have an invalid timestamp. Follow `stop_and_report`. Preserve the
+journal and report the inspection ID, record name and reason code without
+sharing the record contents. A failed durability check leaves the verdict
+unconfirmed.
 
 Admission-only submitted tasks report `admission_only_unlaunched` with
 `cancel_task` guidance. Explicit cancellation uses the existing durable launch

@@ -1,0 +1,234 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/control"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
+	hostproc "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/process"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
+)
+
+// Snapshot is captured from an authenticated live host. It grants no authority
+// to address a later generation or to choose a replacement executable.
+type Snapshot struct {
+	Active             bool   `json:"active"`
+	Epoch              string `json:"epoch,omitempty"`
+	Executable         string `json:"executable,omitempty"`
+	RetentionOlderThan string `json:"retention_older_than,omitempty"`
+	PueueConfig        string `json:"pueue_config,omitempty"`
+}
+
+func (q Query) InspectUpgrade(ctx context.Context) (Snapshot, error) {
+	epoch, present, err := journal.ReadLatest(ctx, q.Store, q.Store.RootID())
+	if err != nil || !present {
+		return Snapshot{}, err
+	}
+	alive, err := hostproc.Present(epoch.Host)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if !alive {
+		return Snapshot{Epoch: epoch.Epoch}, nil
+	}
+	if epoch.Kind == journal.Foreground {
+		status, observeErr := observeForeground(ctx, q, epoch)
+		if observeErr == nil && status.State == "foreground" {
+			return Snapshot{}, errors.New("stop the foreground scheduler run before upgrading")
+		}
+		return Snapshot{}, observeErr
+	}
+	info, err := control.Contact(ctx, epoch, "upgrade-check")
+	if err != nil || !info.Accepted {
+		return Snapshot{}, errors.Join(errors.New("scheduler cannot pause safely; check scheduler status or stop it before upgrading"), err)
+	}
+	return Snapshot{Active: true, Epoch: epoch.Epoch, Executable: info.Executable, RetentionOlderThan: info.RetentionOlderThan, PueueConfig: info.PueueConfig}, nil
+}
+
+// Lost checks only exact process absence. The caller must also acquire both
+// scheduler leases and repeat the observation before treating a loss as idle.
+func (q Query) Lost(ctx context.Context, snapshot Snapshot) (bool, error) {
+	if snapshot.Epoch == "" {
+		return false, nil
+	}
+	epoch, present, err := journal.ReadLatestForStop(ctx, q.Store, q.Store.RootID())
+	if err != nil || !present || epoch.Epoch != snapshot.Epoch {
+		return false, errors.Join(protocol.ErrIdentity, err)
+	}
+	alive, err := hostproc.Present(epoch.Host)
+	return !alive && err == nil, err
+}
+
+// PauseUpgrade waits for both the child and any retention run. A changed
+// generation is never an invitation to stop its replacement.
+func (q Query) PauseUpgrade(ctx context.Context, snapshot Snapshot) error {
+	if !snapshot.Active {
+		current, err := q.InspectUpgrade(ctx)
+		if current.Active {
+			return protocol.ErrIdentity
+		}
+		return err
+	}
+	epoch, present, err := journal.ReadLatestForStop(ctx, q.Store, q.Store.RootID())
+	if err != nil || !present || epoch.Epoch != snapshot.Epoch || epoch.Kind != journal.Managed {
+		return errors.Join(protocol.ErrIdentity, err)
+	}
+	response, err := control.Contact(ctx, epoch, "upgrade-pause")
+	if err != nil || !response.Accepted {
+		return errors.Join(protocol.ErrPending, err)
+	}
+	return waitPaused(ctx, epoch)
+}
+
+func waitPaused(ctx context.Context, epoch journal.Epoch) error {
+	for {
+		response, err := control.Contact(ctx, epoch, "status")
+		if err != nil {
+			return err
+		}
+		if response.Status.Fault || response.Status.StopAccepted {
+			return protocol.ErrCleanupUnresolved
+		}
+		if response.Status.State == "paused" && response.Status.Child == nil {
+			return nil
+		}
+		if err = waitPoll(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// ShouldResume is used only to recover a previously live host after losing
+// its process. A later host or an explicit stop supersedes that intent.
+func (q Query) ShouldResume(ctx context.Context, snapshot Snapshot) (bool, error) {
+	if !snapshot.Active {
+		return false, nil
+	}
+	epoch, present, err := journal.ReadLatest(ctx, q.Store, q.Store.RootID())
+	if err != nil || !present {
+		return false, errors.Join(protocol.ErrIdentity, err)
+	}
+	if epoch.Kind != journal.Managed {
+		return false, nil
+	}
+	if epoch.Epoch != snapshot.Epoch {
+		replaces, checkErr := journal.Replaces(ctx, q.Store, epoch, q.Operation, snapshot.Epoch)
+		if checkErr != nil || !replaces {
+			return false, checkErr
+		}
+	}
+	alive, err := hostproc.Present(epoch.Host)
+	if err != nil || alive {
+		return false, err
+	}
+	stopped, err := journal.StopRequested(ctx, q.Store, epoch)
+	return !stopped && err == nil, err
+}
+
+func (q Query) ResumeUpgrade(ctx context.Context, snapshot Snapshot, executable string) (Snapshot, error) {
+	if !snapshot.Active {
+		return snapshot, nil
+	}
+	epoch, present, err := journal.ReadLatestForStop(ctx, q.Store, q.Store.RootID())
+	if err != nil || !present || epoch.Kind != journal.Managed {
+		return snapshot, errors.Join(protocol.ErrIdentity, err)
+	}
+	var replacing bool
+	if epoch.Epoch == snapshot.Epoch {
+		stopped, stopErr := journal.StopRequested(ctx, q.Store, epoch)
+		if stopped || stopErr != nil {
+			return snapshot, stopErr
+		}
+		status, observeErr := control.Contact(ctx, epoch, "status")
+		if observeErr != nil {
+			return snapshot, observeErr
+		}
+		if status.Status.State == "pausing" || status.Status.State == "paused" {
+			if waitErr := waitPaused(ctx, epoch); waitErr != nil {
+				return snapshot, waitErr
+			}
+			response, restartErr := control.Contact(ctx, epoch, "upgrade-resume")
+			if restartErr != nil || !response.Accepted {
+				return snapshot, errors.Join(protocol.ErrPending, restartErr)
+			}
+			replacing = true
+		}
+	}
+	return q.AwaitReady(ctx, snapshot, executable, replacing)
+}
+
+// AwaitReady checks the replacement's authenticated status. After a resume
+// acknowledgement the old socket can close at any point, so only its durable
+// stop marker is relevant until the next owner publishes a different epoch.
+func (q Query) AwaitReady(ctx context.Context, snapshot Snapshot, executable string, replacing bool) (Snapshot, error) {
+	for {
+		epoch, present, err := journal.ReadLatest(ctx, q.Store, q.Store.RootID())
+		if err != nil || !present || epoch.Kind != journal.Managed {
+			return snapshot, errors.Join(protocol.ErrIdentity, err)
+		}
+		stopped, stopErr := journal.StopRequested(ctx, q.Store, epoch)
+		if stopped || stopErr != nil {
+			return snapshot, stopErr
+		}
+		if !replacing || epoch.Epoch != snapshot.Epoch {
+			ready, checkErr := q.replacementReady(ctx, epoch, executable, snapshot)
+			if checkErr != nil {
+				return snapshot, checkErr
+			}
+			if ready {
+				return q.confirmReady(ctx, epoch, snapshot, executable, replacing)
+			}
+		}
+		if err = waitPoll(ctx); err != nil {
+			return snapshot, err
+		}
+	}
+}
+
+func (q Query) confirmReady(ctx context.Context, epoch journal.Epoch, snapshot Snapshot, executable string, replacing bool) (Snapshot, error) {
+	if q.Operation != "" {
+		owned, err := journal.Replaces(ctx, q.Store, epoch, q.Operation, snapshot.Epoch)
+		if err != nil {
+			return snapshot, err
+		}
+		if replacing && !owned {
+			return snapshot, protocol.ErrIdentity
+		}
+		replacing = owned
+	}
+	if replacing {
+		snapshot.Epoch, snapshot.Executable = epoch.Epoch, executable
+	}
+	return snapshot, nil
+}
+
+func (q Query) replacementReady(ctx context.Context, epoch journal.Epoch, executable string, expected Snapshot) (bool, error) {
+	status, err := Observe(ctx, q)
+	if err != nil {
+		return false, err
+	}
+	if status.Fault {
+		return false, protocol.ErrIncompatible
+	}
+	if !status.Ready || status.Epoch != epoch.Epoch {
+		return false, nil
+	}
+	info, err := control.Contact(ctx, epoch, "upgrade-check")
+	if err != nil || !info.Accepted || info.Executable != executable || info.PueueConfig != expected.PueueConfig || info.RetentionOlderThan != expected.RetentionOlderThan {
+		return false, errors.Join(protocol.ErrIdentity, err)
+	}
+	return true, nil
+}
+
+func waitPoll(ctx context.Context) error {
+	timer := time.NewTimer(50 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return errors.Join(protocol.ErrPending, ctx.Err())
+	case <-timer.C:
+		return nil
+	}
+}
