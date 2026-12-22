@@ -12,6 +12,7 @@ class InstallerDownloadTokenWorkflowTests(unittest.TestCase):
         chain = "Prove consecutive upgrades with legacy inspection journals"
         expected = {"checks-linux": {"Install tools", "Install pinned supervisor test binaries"},
                     "checks-macos": {"Install platform tools", "Install pinned supervisor test binaries"},
+                    "app-race-macos": {"Install platform tools", "Install pinned supervisor test binaries"},
                     "acceptance-macos": {"Install platform tools", "Install pinned supervisor test binaries", upgrade, chain},
                     "acceptance-linux": {"Install tools", "Install pinned supervisor test binaries", upgrade, chain},
                     "independent-startup-component": {"Install pinned repository tools"},

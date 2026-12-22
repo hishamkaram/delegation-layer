@@ -69,6 +69,8 @@ class WorkflowSelectionTests(unittest.TestCase):
             gate = job_text(self.workflow, f"gate-{platform}")
             header = gate.split("    steps:", 1)[0]
             dependencies = f"changes, checks-{platform}, acceptance-{platform}"
+            if platform == "macos":
+                dependencies += ", app-race-macos"
             self.assertIn(f"needs: [{dependencies}]", header)
             self.assertIn("if: ${{ always() }}", header)
             self.assertIn("timeout-minutes: 5", header)
@@ -77,6 +79,10 @@ class WorkflowSelectionTests(unittest.TestCase):
             bindings = [("SELECTION_RESULT", "changes.result"), ("FULL", "changes.outputs.full"),
                         ("CHECKS_RESULT", f"checks-{platform}.result"),
                         ("ACCEPTANCE_RESULT", f"acceptance-{platform}.result")]
+            if platform == "macos":
+                bindings.extend([("APP_RESULT", "app-race-macos.result"),
+                                 ("BASE_PACKAGES", "checks-macos.outputs.packages"),
+                                 ("APP_PACKAGES", "app-race-macos.outputs.packages")])
             for variable, expression in bindings:
                 self.assertIn(f"{variable}: ${{{{ needs.{expression} }}}}", fold)
             script = "\n".join(line[10:] for line in fold.split("run: |\n", 1)[1].splitlines())
@@ -89,8 +95,8 @@ class WorkflowSelectionTests(unittest.TestCase):
             cases.extend((("success", "", "success", "success"),
                           ("success", "invalid", "success", "success")))
             for selection, full, checks, acceptance in cases:
-                # Full runs need both isolated owners on each host. Content-only
-                # needs Linux docs alone and skips both macOS owners.
+                # Exercise each existing combination with the new owner in its expected state.
+                app = "success" if full == "true" else "skipped"
                 if platform == "linux":
                     selected_pass = ((full == "true" and checks == acceptance == "success") or
                                      (full == "false" and checks == "success" and acceptance == "skipped"))
@@ -103,9 +109,53 @@ class WorkflowSelectionTests(unittest.TestCase):
                     result = subprocess.run(
                         ["bash", "-euo", "pipefail", "-c", script],
                         env={**os.environ, "SELECTION_RESULT": selection, "FULL": full,
-                             "CHECKS_RESULT": checks, "ACCEPTANCE_RESULT": acceptance},
+                             "CHECKS_RESULT": checks, "ACCEPTANCE_RESULT": acceptance,
+                             "APP_RESULT": app, "BASE_PACKAGES": "a" * 64, "APP_PACKAGES": "a" * 64},
                         capture_output=True, text=True, check=False, timeout=10)
                     self.assertEqual(result.returncode, 0 if expected else 1, result.stderr)
+
+    def test_macos_gate_requires_both_race_jobs_and_matching_package_partitions(self):
+        fold = steps(job_text(self.workflow, "gate-macos"))["Require all selected native checks"]
+        script = "\n".join(line[10:] for line in fold.split("run: |\n", 1)[1].splitlines())
+        digest = "a" * 64
+        for full, other in (("true", "success"), ("false", "skipped")):
+            for app in ("success", "failure", "cancelled", "skipped", "", "unexpected"):
+                with self.subTest(full=full, app=app):
+                    packages = digest if full == "true" else ""
+                    result = subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", script], capture_output=True,
+                        env={**os.environ, "SELECTION_RESULT": "success", "FULL": full,
+                             "CHECKS_RESULT": other, "ACCEPTANCE_RESULT": other, "APP_RESULT": app,
+                             "BASE_PACKAGES": packages, "APP_PACKAGES": packages},
+                        text=True, check=False, timeout=10)
+                    self.assertEqual(result.returncode, 0 if app == other else 1, result.stderr)
+        for base, app in (("", ""), ("", digest), (digest, ""), (digest, "b" * 64), ("bad", "bad")):
+            with self.subTest(base=base, app=app):
+                result = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", script], capture_output=True,
+                    env={**os.environ, "SELECTION_RESULT": "success", "FULL": "true",
+                         "CHECKS_RESULT": "success", "ACCEPTANCE_RESULT": "success",
+                         "APP_RESULT": "success", "BASE_PACKAGES": base, "APP_PACKAGES": app},
+                    text=True, check=False, timeout=10)
+                self.assertEqual(result.returncode, 1, result.stderr)
+
+    def test_macos_race_jobs_use_matching_setup_and_distinct_entrypoints(self):
+        base = steps(job_text(self.workflow, "checks-macos"))
+        app = steps(job_text(self.workflow, "app-race-macos"))
+        for name, target, partition in (("checks-macos", "check-platform-macos-base", "base"),
+                                        ("app-race-macos", "test-race-macos-app", "app")):
+            job = job_text(self.workflow, name)
+            header = job.split("    steps:", 1)[0]
+            self.assertIn("timeout-minutes: 90\n", header)
+            self.assertIn("packages: ${{ steps.race.outputs." + partition + " }}", header)
+            race = next(step for step in steps(job).values() if "        id: race\n" in step)
+            self.assertIn(f"run: make {target}\n", race)
+            self.assertNotIn("        if:", race)
+        for key in ("Require a valid check selection", "Checkout repository", "Set up Go",
+                    "Set up Python", "Set up Node.js", "Install platform tools",
+                    "Install pinned supervisor test binaries", "Build native repair control owner"):
+            self.assertEqual(base[key], app[key])
+        self.assertNotIn("Retain native TUI acceptance evidence", app)
 
     def test_native_owners_keep_checks_and_acceptance_independent_on_each_host(self):
         acceptance_order = (
@@ -115,7 +165,7 @@ class WorkflowSelectionTests(unittest.TestCase):
             "make acceptance-scheduler-upgrade", "make acceptance-private-cli-default-stop",
             "make acceptance-workspaces", "make acceptance-supervisor",
         )
-        for name in ("checks-linux", "acceptance-linux", "checks-macos", "acceptance-macos"):
+        for name in ("checks-linux", "acceptance-linux", "checks-macos", "acceptance-macos", "app-race-macos"):
             job = job_text(self.workflow, name)
             header = job.split("    steps:", 1)[0]
             self.assertIn("needs: changes", header)

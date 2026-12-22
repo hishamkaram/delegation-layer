@@ -14,6 +14,8 @@ trap 'rm -rf "${TMP_HARNESS}"' EXIT
 LAYOUT="${TMP_HARNESS}/repo"
 STUB_PATH="${TMP_HARNESS}/stub-path"
 RECORD="${TMP_HARNESS}/record.log"
+GUARDS="${TMP_HARNESS}/guards.log"
+PACKAGES="${TMP_HARNESS}/packages.log"
 mkdir -p "${LAYOUT}/scripts/tooling" "${LAYOUT}/scripts/plugin_tests" "${LAYOUT}/scripts/installer_tests" "${LAYOUT}/bin" "${LAYOUT}/diagrams" "${STUB_PATH}"
 cp "${REPO_ROOT}/Makefile" "${LAYOUT}/Makefile"
 
@@ -35,6 +37,9 @@ if [[ \"\$*\" == 'list -race ./...' ]]; then
     echo \"go \$*\" >> '${RECORD}'
     if [[ \"\${STUB_OMIT_APP_PACKAGE:-}\" != 1 ]]; then
         echo github.com/hishamkaram/delegation-layer/internal/app
+    fi
+    if [[ -n \"\${STUB_EXTRA_PACKAGE:-}\" ]]; then
+        echo \"github.com/hishamkaram/delegation-layer/internal/\${STUB_EXTRA_PACKAGE}\"
     fi
     printf '%s\\n' github.com/hishamkaram/delegation-layer/internal/app/command github.com/hishamkaram/delegation-layer/internal/supervisor
     exit 0
@@ -70,6 +75,7 @@ write_stub "${STUB_PATH}/uname" "printf '%s\n' \"\${STUB_TEST_OS:-Linux}\""
 write_stub "${STUB_PATH}/python3" "
 if [[ \"\${2:-}\" == scripts.maintainability.gotests.results ]]; then
    cat >/dev/null
+   echo \"\${3:-all}\" >> '${GUARDS}'
    if [[ \"\${STUB_GUARD_FAILURE:-}\" == 1 ]]; then exit 1; fi
    if [[ \"\${STUB_APP_GUARD_FAILURE:-}\" == 1 && \"\${3:-}\" == app ]]; then exit 1; fi
    exit 0
@@ -90,7 +96,11 @@ if [[ \"\${1:-}\" == -m && \"\${2:-}\" == scripts.acceptance.tui.cli ]]; then
 else
     echo \"python3 \$*\" >> '${RECORD}'
 fi"
-write_stub "${STUB_PATH}/sha256sum" "echo sha256sum >> '${RECORD}'"
+# Stub only diagram verification. Hash package names with the installed tool.
+checksum_tool="$(command -v sha256sum || command -v shasum)"
+write_stub "${STUB_PATH}/${checksum_tool##*/}" "
+if [[ \"\$*\" == *'-c SHA256SUMS' ]]; then echo sha256sum >> '${RECORD}'; exit 0; fi
+exec '${checksum_tool}' \"\$@\""
 write_stub "${LAYOUT}/bin/golangci-lint" "echo \"golangci-lint \$1\" >> '${RECORD}'"
 write_stub "${LAYOUT}/bin/goreleaser" "echo goreleaser >> '${RECORD}'"
 write_stub "${LAYOUT}/bin/govulncheck" "echo govulncheck >> '${RECORD}'"
@@ -126,13 +136,16 @@ TUI_RECORDS=(
     "go test -c -buildvcs=false -o bin/tui-native ./internal/lifetime"
     acceptance-tui
 )
-PLATFORM_GATES_BEFORE_BUILD=(
+PLATFORM_BEFORE_RACE=(
     "go run ./cmd/check-organization"
     "python3 scripts/maintainability/skills/cli.py" sha256sum
     "python3 scripts/maintainability/ownership/cli.py" check-plugin-package
     check-skill-package "go run ./cmd/source-inventory --kind go --allow-empty" "golangci-lint config" goreleaser "go vet ./..."
-    "golangci-lint run" verify-gates verify-tooling-regressions "go test -race -json -count=1 -timeout=30m ./..."
-    "python3 -m unittest discover -s scripts -t scripts -p test_*.py -v"
+    "golangci-lint run" verify-gates verify-tooling-regressions
+)
+PYTHON_TESTS="python3 -m unittest discover -s scripts -t scripts -p test_*.py -v"
+PLATFORM_GATES_BEFORE_BUILD=(
+    "${PLATFORM_BEFORE_RACE[@]}" "go test -race -json -count=1 -timeout=30m ./..." "${PYTHON_TESTS}"
 )
 SHARED_STATIC_GATES=(
     "python3 scripts/maintainability/static/tools.py verify" "python3 scripts/maintainability/static/analysis.py all"
@@ -148,8 +161,10 @@ run_make() {
     shift
     rm -rf "${LAYOUT}/dist" "${LAYOUT}/bin/delegate" "${LAYOUT}/bin/delegate-run" "${LAYOUT}/bin/protocolfixture"
     : > "${RECORD}"
+    : > "${GUARDS}"
+    : > "${PACKAGES}"
     set +e
-    output="$(env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL "$@" GOTOOLCHAIN=local PATH="${STUB_PATH}:${PATH}" \
+    output="$(env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL GITHUB_OUTPUT="${PACKAGES}" "$@" GOTOOLCHAIN=local PATH="${STUB_PATH}:${PATH}" \
         make --no-print-directory -C "${LAYOUT}" "${target}" 2>&1)"
     status=$?
     set -e
@@ -248,5 +263,49 @@ expect_run "macOS rejects incomplete app guard execution" nonzero "${MACOS_RACE_
 
 run_make test-race STUB_TEST_OS=Linux STUB_GUARD_FAILURE=1
 expect_run "Linux rejects missing ownership proof" nonzero "go test -race -json -count=1 -timeout=30m ./..."
+
+MACOS_BASE=("${MACOS_RACE_RECORDS[@]:0:3}")
+MACOS_APP=("${MACOS_RACE_RECORDS[@]:0:2}" "${MACOS_RACE_RECORDS[3]}")
+
+run_make check-platform STUB_TEST_OS=Darwin
+expect_run "local macOS platform check still runs the complete suite" zero \
+    "${PLATFORM_BEFORE_RACE[@]}" "${MACOS_RACE_RECORDS[@]}" "${PYTHON_TESTS}" \
+    "${BUILD_RECORDS[@]}" smoke-cli smoke-cli "${TUI_RECORDS[@]}" govulncheck
+[[ ! -s "${PACKAGES}" ]]
+
+run_make check-platform-macos-base STUB_TEST_OS=Darwin
+expect_run "macOS base runs every platform gate except app race" zero \
+    "${PLATFORM_BEFORE_RACE[@]}" "${MACOS_BASE[@]}" "${PYTHON_TESTS}" \
+    "${BUILD_RECORDS[@]}" smoke-cli smoke-cli "${TUI_RECORDS[@]}" govulncheck
+[[ "$(cat "${GUARDS}")" == base && "$(cat "${PACKAGES}")" =~ ^base=[0-9a-f]{64}$ ]]
+base_packages="$(cat "${PACKAGES}")"
+
+run_make test-race-macos-app STUB_TEST_OS=Darwin
+expect_run "macOS app runs only the app tree, serialized" zero "${MACOS_APP[@]}"
+[[ "$(cat "${GUARDS}")" == app && "$(cat "${PACKAGES}")" == "app=${base_packages#base=}" ]]
+
+# A change to either half must be visible even to the runner testing the other half.
+run_make test-race-macos-app STUB_TEST_OS=Darwin STUB_EXTRA_PACKAGE=another
+expect_run "macOS app excludes an additional base package" zero "${MACOS_APP[@]}"
+[[ "$(cat "${PACKAGES}")" != "app=${base_packages#base=}" ]]
+run_make test-race-macos-base STUB_TEST_OS=Darwin STUB_EXTRA_PACKAGE=app/another
+expect_run "macOS base excludes an additional app package" zero "${MACOS_BASE[@]}"
+[[ "$(cat "${PACKAGES}")" != "${base_packages}" ]]
+
+run_make test-race-macos-base STUB_TEST_OS=Darwin STUB_FAIL_OTHER_RACE=1
+expect_run "macOS base propagates Go failure" nonzero "${MACOS_BASE[@]}"
+run_make test-race-macos-app STUB_TEST_OS=Darwin STUB_FAIL_APP_RACE=1
+expect_run "macOS app propagates Go failure" nonzero "${MACOS_APP[@]}"
+run_make test-race-macos-base STUB_TEST_OS=Darwin STUB_GUARD_FAILURE=1
+expect_run "macOS base propagates guard failure" nonzero "${MACOS_BASE[@]}"
+run_make test-race-macos-app STUB_TEST_OS=Darwin STUB_APP_GUARD_FAILURE=1
+expect_run "macOS app propagates guard failure" nonzero "${MACOS_APP[@]}"
+
+for group in base app; do
+    run_make "test-race-macos-${group}" STUB_TEST_OS=Darwin STUB_OMIT_APP_PACKAGE=1
+    expect_run "macOS ${group} rejects an incomplete partition" nonzero "${MACOS_RACE_RECORDS[@]:0:2}"
+    run_make "test-race-macos-${group}" STUB_TEST_OS=Linux
+    expect_run "Linux cannot substitute for macOS ${group}" nonzero
+done
 
 echo "All ${PASSED_CASES} check build-stage regression checks passed."

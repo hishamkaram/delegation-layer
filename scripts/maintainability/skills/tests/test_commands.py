@@ -39,6 +39,21 @@ class SkillCommandsTests(SkillFixture):
         self.assertIn("make target 'future-target'", joined)
         self.assertIn("make target 'missing-target'", joined)
 
+    def test_shared_rule_declares_every_target_but_no_prerequisites_or_recipe_words(self):
+        self.root.joinpath("Makefile").write_text(
+            "check-platform check-platform-macos-base: prerequisite\n\t@true\n"
+            "test-race test-race-macos-base test-race-macos-app:\n\techo other:\n",
+            encoding="utf-8",
+        )
+        self.write_skill(body="Run `make check-platform` or `make check-platform-macos-base`.\n"
+                         "Run `make test-race`, `make test-race-macos-base` or `make test-race-macos-app`.\n")
+        self.assertEqual(self.verify_demo(), [])
+        self.write_skill(body="Run `make prerequisite` or `make other`.\n")
+        errors = self.verify_demo()
+        self.assertEqual(len(errors), 2)
+        for target in ("prerequisite", "other"):
+            self.assertTrue(any(f"make target '{target}'" in error for error in errors))
+
     def test_phony_declaration_without_rule_is_not_a_target(self):
         self.root.joinpath("Makefile").write_text(
             ".PHONY: declared-only\ncheck:\n\t@true\n", encoding="utf-8"

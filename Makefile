@@ -26,7 +26,8 @@ VERIFY_ACCEPTANCE_OWNERSHIP := python3 scripts/maintainability/ownership/cli.py
 tools: tools-go
 	python3 scripts/maintainability/static/tools.py install
 
-.PHONY: tools-go tools-node check-platform
+.PHONY: tools-go tools-node check-platform check-platform-macos-base
+.PHONY: test-race-macos-base test-race-macos-app
 tools-go:
 	./scripts/tooling/install.sh
 
@@ -128,11 +129,13 @@ check-docs: check-organization
 # functional and cleanup deadlines stay inside each test.
 # Process-heavy tests also live in app subpackages. On macOS keep them off
 # the other suites and run one app test binary at a time under the longer watchdog.
+# CI publishes the same partition of package names under each group's own key.
 # GNU Make 3.81 ignores .SHELLFLAGS. Preserve failures from both stages of each pipeline.
-test-race: tool-versions
+test-race test-race-macos-base test-race-macos-app: tool-versions
 	@set -o pipefail || exit $$?; \
 	host=$$(uname -s) || exit $$?; \
 	if [[ "$$host" != Darwin ]]; then \
+	    [[ "$@" == test-race ]] || { echo "ERROR: $@ requires macOS" >&2; exit 1; }; \
 	    echo "Running Go race tests (30m package watchdog)"; \
 	    go test -race -json -count=1 -timeout=30m ./... | $(REQUIRE_GO_GUARDS); exit $$?; \
 	fi; \
@@ -147,10 +150,21 @@ test-race: tool-versions
 	if [[ "$$found_app" != true || -z "$${other[0]:-}" ]]; then \
 	    echo "ERROR: could not partition the app race suite from other Go packages" >&2; exit 1; \
 	fi; \
-	echo "Running Go race tests for other packages (30m package watchdog)"; \
-	go test -race -json -count=1 -timeout=30m "$${other[@]}" | $(REQUIRE_GO_GUARDS) base || exit $$?; \
-	echo "Running internal/app race tests (45m package watchdog)"; \
-	go test -race -json -count=1 -p 1 -timeout=45m "$${application[@]}" | $(REQUIRE_GO_GUARDS) app
+	if [[ "$@" != test-race-macos-app ]]; then \
+	    echo "Running Go race tests for other packages (30m package watchdog)"; \
+	    go test -race -json -count=1 -timeout=30m "$${other[@]}" | $(REQUIRE_GO_GUARDS) base || exit $$?; \
+	    group=base; \
+	fi; \
+	if [[ "$@" != test-race-macos-base ]]; then \
+	    echo "Running internal/app race tests (45m package watchdog)"; \
+	    go test -race -json -count=1 -p 1 -timeout=45m "$${application[@]}" | $(REQUIRE_GO_GUARDS) app || exit $$?; \
+	    group=app; \
+	fi; \
+	if [[ "$@" != test-race && -n "$${GITHUB_OUTPUT:-}" ]]; then \
+	    if command -v sha256sum >/dev/null 2>&1; then checksum=(sha256sum); else checksum=(shasum -a 256); fi; \
+	    digest=$$({ printf 'base %s\n' "$${other[@]}"; printf 'app %s\n' "$${application[@]}"; } | LC_ALL=C sort | "$${checksum[@]}") || exit $$?; \
+	    printf '%s=%s\n' "$$group" "$${digest%% *}" >> "$$GITHUB_OUTPUT" || exit $$?; \
+	fi
 
 # The one standard discovery of every Python test below scripts; check runs Python tests only here.
 # The focused targets below stay for direct contributor and acceptance use.
@@ -442,7 +456,7 @@ check:
 	$(MAKE) lint-static verify-static-gates
 	$(MAKE) check-platform
 
-check-platform:
+check-platform check-platform-macos-base:
 	$(MAKE) tool-versions
 	$(MAKE) check-organization
 	$(VERIFY_SKILLS)
@@ -455,7 +469,7 @@ check-platform:
 	$(MAKE) vet
 	$(MAKE) lint
 	$(MAKE) verify-gates
-	$(MAKE) test-race
+	$(MAKE) $(if $(filter check-platform,$@),test-race,test-race-macos-base)
 	$(MAKE) test-python
 	$(MAKE) smoke-cli acceptance-tui
 	$(MAKE) vuln

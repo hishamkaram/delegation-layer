@@ -400,6 +400,8 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.full == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 90
+    outputs:
+      packages: ${{ steps.race.outputs.base }}
     steps:
       - name: Require a valid check selection
         env:
@@ -452,11 +454,12 @@ jobs:
         run: go build -buildvcs=false -o bin/test-supervisor/delegate-run ./cmd/delegate-run
 
       - name: Run platform gate checks
+        id: race
         env:
           DELEGATE_TEST_PUEUE: ${{ github.workspace }}/bin/test-supervisor/pueue
           DELEGATE_TEST_PUEUED: ${{ github.workspace }}/bin/test-supervisor/pueued
           DELEGATE_REPAIR_EDITOR_OWNER: ${{ github.workspace }}/bin/test-supervisor/delegate-run
-        run: make check-platform
+        run: make check-platform-macos-base
 
       - name: Retain native TUI acceptance evidence
         if: ${{ always() }}
@@ -466,6 +469,73 @@ jobs:
           path: bin/tui-acceptance.*/
           retention-days: 7
           if-no-files-found: ignore
+
+  app-race-macos:
+    name: App race (macOS)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.full == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    outputs:
+      packages: ${{ steps.race.outputs.app }}
+    steps:
+      - name: Require a valid check selection
+        env:
+          SELECTION_RESULT: ${{ needs.changes.result }}
+          FULL: ${{ needs.changes.outputs.full }}
+        run: |
+          test "$SELECTION_RESULT" = success || { echo 'Change selection did not succeed'; exit 1; }
+          case "$FULL" in true|false) ;; *) echo 'Change selection returned an invalid scope'; exit 1 ;; esac
+
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: '.go-version'
+          cache: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.x'
+
+      - name: Log environment details
+        run: |
+          uname -a
+          go version
+          go env GOHOSTOS GOHOSTARCH
+          python3 --version
+
+      - name: Install platform tools
+        env:
+          DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
+        run: make tools-go tools-node
+
+      - name: Install pinned supervisor test binaries
+        env:
+          DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
+        run: ./scripts/pueue_assets/install.sh
+
+      - name: Build native repair control owner
+        run: go build -buildvcs=false -o bin/test-supervisor/delegate-run ./cmd/delegate-run
+
+      - name: Run app race checks
+        id: race
+        env:
+          DELEGATE_TEST_PUEUE: ${{ github.workspace }}/bin/test-supervisor/pueue
+          DELEGATE_TEST_PUEUED: ${{ github.workspace }}/bin/test-supervisor/pueued
+          DELEGATE_REPAIR_EDITOR_OWNER: ${{ github.workspace }}/bin/test-supervisor/delegate-run
+        run: make test-race-macos-app
 
   acceptance-macos:
     name: Acceptance (macOS)
@@ -660,7 +730,7 @@ jobs:
   gate-macos:
     # Keep the required check identity; native work belongs to the children above.
     name: Gate (macOS macos-15)
-    needs: [changes, checks-macos, acceptance-macos]
+    needs: [changes, checks-macos, acceptance-macos, app-race-macos]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -671,6 +741,9 @@ jobs:
           FULL: ${{ needs.changes.outputs.full }}
           CHECKS_RESULT: ${{ needs.checks-macos.result }}
           ACCEPTANCE_RESULT: ${{ needs.acceptance-macos.result }}
+          APP_RESULT: ${{ needs.app-race-macos.result }}
+          BASE_PACKAGES: ${{ needs.checks-macos.outputs.packages }}
+          APP_PACKAGES: ${{ needs.app-race-macos.outputs.packages }}
         run: |
           test "$SELECTION_RESULT" = success || { echo 'Change selection did not succeed'; exit 1; }
           case "$FULL" in
@@ -680,6 +753,13 @@ jobs:
           esac
           test "$CHECKS_RESULT" = "$expected_checks" || { echo 'Checks did not satisfy the selected scope'; exit 1; }
           test "$ACCEPTANCE_RESULT" = "$expected_acceptance" || { echo 'Acceptance did not satisfy the selected scope'; exit 1; }
+          test "$APP_RESULT" = "$expected_checks" || { echo 'App race did not satisfy the selected scope'; exit 1; }
+          if [[ "$FULL" == true ]]; then
+            [[ "$BASE_PACKAGES" =~ ^[0-9a-f]{64}$ && "$APP_PACKAGES" == "$BASE_PACKAGES" ]] || {
+              echo 'Missing or inconsistent macOS race package partitions'
+              exit 1
+            }
+          fi
 
   independent-startup-component:
     name: Native infrastructure component (${{ matrix.os }})

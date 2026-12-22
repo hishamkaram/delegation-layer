@@ -33,11 +33,13 @@ def read_make_targets(makefile: Path) -> tuple[set[str], str | None]:
         return set(), str(error)
 
     targets: set[str] = set()
-    target_definition = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9_.-]*):(?::|[ \t;]|$)")
+    # A shared rule declares each name before the colon. Tab-prefixed lines are recipes.
+    name = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
+    target_definition = re.compile(rf"^ *({name}(?:[ \t]+{name})*):(?::|[ \t;]|$)")
     for line in lines:
         match = target_definition.match(line)
         if match:
-            targets.add(match.group(1))
+            targets.update(match.group(1).split())
     return targets, None
 
 

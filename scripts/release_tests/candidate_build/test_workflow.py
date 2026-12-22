@@ -24,13 +24,13 @@ class CandidateWorkflowTests(unittest.TestCase):
                 self.assertIn(f"name: {name}\n", header)
                 self.assertNotIn("matrix", header)
                 self.assertNotIn("candidate", header)
-        for job in ("skill-package-macos", "checks-macos", "acceptance-macos"):
+        for job in ("skill-package-macos", "checks-macos", "acceptance-macos", "app-race-macos"):
             header = job_text(self.source, job).split("    steps:", 1)[0]
             self.assertIn("needs: changes", header)
             self.assertIn("needs.changes.outputs.full == 'true'", header)
         for family in ("checks", "acceptance"):
             self.assertIn("runs-on: ubuntu-24.04", job_text(self.source, f"{family}-linux"))
-        for family in ("checks", "acceptance"):
+        for family in ("checks", "acceptance", "app-race"):
             self.assertIn("runs-on: macos-latest", job_text(self.source, f"{family}-macos"))
 
     def test_dispatch_inputs_default_to_no_candidate(self):
@@ -48,23 +48,26 @@ class CandidateWorkflowTests(unittest.TestCase):
             self.assertNotIn("node-version: '22.x'", package)
             self.assertEqual(package.count("run: make skill-package-check"), 1)
         for name, tool_target, check_target in (("checks-linux", "tools", "check"),
-                                                 ("checks-macos", "tools-go tools-node", "check-platform")):
+                                                 ("checks-macos", "tools-go tools-node", "check-platform-macos-base"),
+                                                 ("app-race-macos", "tools-go tools-node", "test-race-macos-app")):
             with self.subTest(job=name):
                 gate = job_text(self.source, name)
                 self.assertIn("node-version: '22.x'", gate)
                 self.assertEqual(re.findall(r"^        run: make (tools[^\n]*)$", gate, re.M), [tool_target])
-                self.assertEqual(re.findall(r"^        run: make (check(?:-platform)?)$", gate, re.M), [check_target])
+                targets = [check_target, "check-docs"] if name == "checks-linux" else [check_target]
+                self.assertEqual(re.findall(r"^        run: make ((?:check|test-race)[^\n]*)$", gate, re.M), targets)
 
     def test_shared_analysis_is_required_by_linux_without_a_duplicate_workflow(self):
         linux = job_text(self.source, "checks-linux")
         macos = job_text(self.source, "checks-macos")
         self.assertEqual(linux.count("run: make check\n"), 1)
         self.assertNotIn("continue-on-error", linux)
-        self.assertIn("run: make check-platform\n", macos)
+        self.assertIn("run: make check-platform-macos-base\n", macos)
         self.assertFalse(WORKFLOW.with_name("static-diagnostics.yml").exists())
 
     def test_native_unit_gates_have_supervisor_and_control_owner_prerequisites(self):
-        for name, target in (("checks-linux", "check"), ("checks-macos", "check-platform")):
+        for name, target in (("checks-linux", "check"), ("checks-macos", "check-platform-macos-base"),
+                             ("app-race-macos", "test-race-macos-app")):
             with self.subTest(job=name):
                 native_steps = list(steps(job_text(self.source, name)).values())
                 install = next(index for index, step in enumerate(native_steps)
