@@ -445,6 +445,17 @@ Delegate/runner pair, then restart the foreground scheduler. Observation never
 repairs files, restarts the host or replays missed occurrences. Per-schedule
 outcomes remain in `schedule health` and history.
 
+If `service_pause_failed` includes `retention_policy_write_unconfirmed`, the
+scheduler could not confirm its final cleanup record. Preserve the records.
+Check `delegate upgrade --status --json` for the original operation and
+`delegate scheduler status --json` for the host and retention state.
+A `restored` scheduler can run schedules while automatic cleanup stays
+paused. Follow the [retention action](cli-reference.md#automatic-retention)
+and report the storage failure. After resolving it and confirming the
+upgrade is no longer pending, stop the host and start a fresh session
+before upgrading again. An ordinary start uses the saved policy. Supply
+a temporary age again only if you still want that override.
+
 A pending metadata probe returns unknown health. If kernel filesystem I/O is
 permanently blocked, stopping can remain pending indefinitely while the scheduler host keeps its
 ownership lock. The observation timeout does not cancel kernel I/O. Do not delete state

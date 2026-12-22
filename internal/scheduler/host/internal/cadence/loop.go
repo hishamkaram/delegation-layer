@@ -255,6 +255,14 @@ func (r *Loop) Transfer(ctx context.Context) error {
 	return r.session.Transfer(ctx, r.reason)
 }
 
+// TransferFailed keeps the stopped loop paused if its host must return to
+// service. A more specific failure from the joined cycle takes precedence.
+func (r *Loop) TransferFailed() {
+	if r.reason == "" {
+		r.pause(hostretention.UpgradeUnverified)
+	}
+}
+
 func (r *Loop) Status() hostretention.Status {
 	if !r.config.Enabled() {
 		if r.reason != "" {

@@ -36,7 +36,7 @@ func Problem(err error) *controlfact.ControlFactError {
 }
 
 func WriteFailure(err error) error {
-	return &controlfact.ControlFactError{ResourceKind: "scheduler", FactKind: "policy", Name: "retention", ReasonCode: "retention_policy_write_unconfirmed", NextAction: "stop_and_report", Cause: err}
+	return &controlfact.ControlFactError{ResourceKind: "scheduler", FactKind: "policy", Name: "retention", ReasonCode: hostretention.PolicyWriteUnconfirmed, NextAction: "stop_and_report", Cause: err}
 }
 
 // These codes are safe to expose even when the private storage cause is not.

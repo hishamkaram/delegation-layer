@@ -46,6 +46,7 @@ type service struct {
 	permanent    bool
 	stopIntent   *hostjournal.Stop
 	pausing      bool
+	transfer     *retentionTransfer
 	retention    cadence.Loop
 }
 
@@ -175,6 +176,7 @@ func (s *service) run(ctx context.Context) error {
 	s.launch(ctx)
 	s.retention.Start(ctx)
 	for {
+		s.advancePause(ctx)
 		var events <-chan childEvent
 		var waited <-chan error
 		if s.child != nil {
@@ -202,6 +204,8 @@ func (s *service) run(ctx context.Context) error {
 			s.launch(ctx)
 		case result := <-s.retention.Results():
 			s.retention.Finish(result)
+		case err := <-s.transfer.result():
+			s.finishTransfer(err)
 		case <-s.retention.Ticks():
 			s.retention.Tick(ctx)
 		}

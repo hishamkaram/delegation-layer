@@ -1405,8 +1405,12 @@ observation pauses the host without assigning a new deadline.
 
 The host event loop derives the next due time from the confirmed finish,
 coalesces missed runs and joins active cleanup before releasing its lease.
-On a managed handoff, the outgoing host records the result of that join
-or the session's pause reason in the same checkpoint. The replacement
+On a managed handoff, the outgoing host waits for the child and cleanup
+worker to exit. Before it reports `paused`, it records the join or the
+session's pause reason in the same checkpoint when needed. A transfer
+failure blocks the pause before task drain. Only a verified return to the
+same host and installation can restart its child in place. The host keeps
+automatic cleanup paused and never repeats an uncertain write. The replacement
 checks the prior epoch and operation and consumes a successful join once.
 Missing proof pauses automatic cleanup even if a previous run has a known
 finish time. An unfinished start or recorded fault already prevents replay.

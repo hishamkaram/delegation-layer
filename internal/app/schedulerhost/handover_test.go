@@ -150,6 +150,7 @@ func TestRecoveryShutdownDoesNotRecordManualStop(t *testing.T) {
 					return err
 				}
 				checkSessionExit(t, root, phase)
+				checkFailedTransferReturn(t, change)
 				id, err := HandoffOperation(root)
 				if err != nil || (id != "") != (phase == activation.Resuming || phase == activation.Returning) {
 					t.Errorf("wrong launch authority in %s: %q %v", phase, id, err)
@@ -159,6 +160,60 @@ func TestRecoveryShutdownDoesNotRecordManualStop(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func checkFailedTransferReturn(t *testing.T, change activation.Change) {
+	t.Helper()
+	const epoch = "0123456789abcdef0123456789abcdef"
+	root := change.Roots[0]
+	self := filepath.Join(change.Installation.Bin, "delegate")
+	config := filepath.Join(root, "service.yaml")
+	paused := hostretention.Status{
+		State: hostretention.Paused, Reason: hostretention.UpgradeUnverified, NextAction: "stop_and_report",
+		Source: hostretention.Temporary, OlderThan: "30d",
+	}
+	participant := Snapshot{
+		Active: true, Epoch: epoch, Executable: self, PueueConfig: config,
+		RetentionSource: hostretention.Temporary, RetentionOlderThan: "30d",
+	}
+	startup := Startup{Handoff: func(r, op, exe string) (Snapshot, error) {
+		if r != root || op != change.Operation || exe != self {
+			t.Fatalf("incorrect participant request: %q %q %q", r, op, exe)
+		}
+		return participant, nil
+	}}
+	verify := func() error { return startup.verifyReturn(root, self, config, change.Operation, epoch, paused) }
+	if change.Phase != activation.Returning {
+		if err := verify(); !errors.Is(err, activation.ErrConflict) {
+			t.Fatalf("in-place return during %s: %v", change.Phase, err)
+		}
+		return
+	}
+	if err := verify(); err != nil {
+		t.Fatalf("matching returning participant refused: %v", err)
+	}
+	if err := startup.verifyReturn(t.TempDir(), self, config, change.Operation, epoch, paused); !errors.Is(err, activation.ErrConflict) {
+		t.Fatalf("return on unrelated root: %v", err)
+	}
+	if err := startup.verifyReturn(root, self, config, "upgrade-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", epoch, paused); !errors.Is(err, activation.ErrConflict) {
+		t.Fatalf("return on unrelated operation: %v", err)
+	}
+	matching := participant
+	for name, changeParticipant := range map[string]func(*Snapshot){
+		"inactive":   func(s *Snapshot) { s.Active = false },
+		"epoch":      func(s *Snapshot) { s.Epoch = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+		"executable": func(s *Snapshot) { s.Executable = filepath.Join(change.Target, "delegate") },
+		"config":     func(s *Snapshot) { s.PueueConfig = "" },
+		"age":        func(s *Snapshot) { s.RetentionOlderThan = "1d" },
+		"same age":   func(s *Snapshot) { s.RetentionSource = hostretention.Saved },
+		"legacy":     func(s *Snapshot) { s.RetentionSource = "" },
+	} {
+		participant = matching
+		changeParticipant(&participant)
+		if err := verify(); !errors.Is(err, activation.ErrConflict) {
+			t.Errorf("accepted mismatched %s on return: %v", name, err)
 		}
 	}
 }

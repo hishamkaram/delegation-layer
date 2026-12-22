@@ -15,6 +15,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/task/controlfact"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
 type Snapshot struct {
@@ -94,7 +96,7 @@ func (r Runtime) Pause(parent context.Context, root string, s Snapshot) error {
 	ctx, cancel := context.WithTimeout(parent, time.Minute)
 	defer cancel()
 	if err := schedulerhost.PauseUpgrade(ctx, root, s.Scheduler, r.Registry); err != nil {
-		return diagnostic.SchedulerPause.At(err)
+		return schedulerPauseFailure(err)
 	}
 	for _, g := range s.Gateways {
 		if err := gateway.Pause(ctx, g, r.dependencies(g.Previous)); err != nil {
@@ -102,6 +104,18 @@ func (r Runtime) Pause(parent context.Context, root string, s Snapshot) error {
 		}
 	}
 	return nil
+}
+
+func schedulerPauseFailure(err error) error {
+	stage := diagnostic.SchedulerPause.At(err)
+	if prooferr.AnyErrorNode(err, func(node error) bool {
+		fact, ok := errors.AsType[*controlfact.ControlFactError](node)
+		return ok && fact != nil && prooferr.ExactCause(node, fact) && fact.ResourceKind == "scheduler" && fact.FactKind == "policy" &&
+			fact.Name == "retention" && fact.ReasonCode == string(diagnostic.RetentionHandoff)
+	}) {
+		return diagnostic.RetentionHandoff.At(stage)
+	}
+	return stage
 }
 
 // Start is provided only by the recovering login. A managed connector keeps

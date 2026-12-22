@@ -565,6 +565,13 @@ before it can confirm a safe handoff, the scheduler can become ready while
 automatic cleanup stays paused. Check the retention status even if the
 upgrade finished.
 
+If the scheduler cannot confirm the retention handoff during preparation,
+the upgrade stops before canceling tasks. The previous host can restart
+its scheduler child after verifying the return to the original installation.
+Automatic cleanup stays paused. Follow the
+[handoff recovery steps](troubleshooting.md#scheduler-installation-and-upgrade-observations)
+before attempting another upgrade.
+
 A temporary fault pauses the session. A recorded fault in a saved policy
 stays paused across ordinary restarts. For `review_and_reenable_retention`, inspect the fault,
 correct its cause, preview the affected history and explicitly save the

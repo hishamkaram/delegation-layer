@@ -49,6 +49,9 @@ func describe(r *installationupgrade.Report, err error) string {
 }
 
 func record(r *installationupgrade.Report, code string) {
+	if code == string(diagnostic.RetentionHandoff) && r.State == "restored" && r.Next == "" {
+		r.Next = "stop_and_report"
+	}
 	if r.Reason == "" {
 		r.Reason = code
 	} else if r.Reason != code && r.Detail == "" {

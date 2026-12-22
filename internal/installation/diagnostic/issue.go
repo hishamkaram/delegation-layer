@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	hostretention "github.com/hishamkaram/delegation-layer/internal/scheduler/host/retention"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
@@ -98,6 +99,7 @@ const (
 	SchedulerInspect  Code = "scheduler_inspection_failed"
 	GatewayInspect    Code = "gateway_inspection_failed"
 	SchedulerPause    Code = "scheduler_pause_unconfirmed"
+	RetentionHandoff  Code = hostretention.PolicyWriteUnconfirmed
 	GatewayPause      Code = "gateway_pause_unconfirmed"
 	SchedulerResume   Code = "scheduler_resume_unconfirmed"
 	GatewayResume     Code = "gateway_resume_unconfirmed"
@@ -209,6 +211,7 @@ var messages = map[Code]string{
 	SchedulerInspect:  "Cannot verify the scheduler before upgrade. Check delegate scheduler status.",
 	GatewayInspect:    "Cannot verify Gateway before upgrade. Check delegate gateway status for the original profile.",
 	SchedulerPause:    "Could not confirm the scheduler pause. Check delegate scheduler status.",
+	RetentionHandoff:  "Could not confirm saving retention state for the scheduler handoff. Stop and report this failure.",
 	GatewayPause:      "Could not confirm the Gateway pause. Inspect delegate gateway status for the original profile.",
 	SchedulerResume:   "Could not confirm scheduler recovery. Check delegate scheduler status.",
 	GatewayResume:     "Could not confirm Gateway recovery. Inspect delegate gateway status for the original profile.",

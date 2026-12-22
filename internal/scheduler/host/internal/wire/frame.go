@@ -14,6 +14,10 @@ import (
 
 const maxFrameSize = 16 * 1024
 
+// ReturnAction carries the rollback operation only after a failed transfer.
+// Existing actions keep their original request and response formats.
+const ReturnAction = "upgrade-return"
+
 // BuildID echoes any historical subject data; it is never a program digest
 // computed or required by the current child. Full frame confirmation remains exact.
 type Child struct {
@@ -28,13 +32,14 @@ type Child struct {
 }
 
 type Request struct {
-	Protocol int               `json:"protocol"`
-	RootID   string            `json:"root_id"`
-	Epoch    string            `json:"epoch"`
-	Host     protocol.Identity `json:"host"`
-	Client   protocol.Identity `json:"client"`
-	BuildID  string            `json:"build_id,omitempty"`
-	Action   string            `json:"action"`
+	Protocol  int               `json:"protocol"`
+	RootID    string            `json:"root_id"`
+	Epoch     string            `json:"epoch"`
+	Host      protocol.Identity `json:"host"`
+	Client    protocol.Identity `json:"client"`
+	BuildID   string            `json:"build_id,omitempty"`
+	Action    string            `json:"action"`
+	Operation string            `json:"operation,omitempty"`
 }
 
 type Response struct {

@@ -14,9 +14,10 @@ const operation = "upgrade-v1:0123456789abcdef0123456789abcdef"
 func TestLegacySnapshotRestoresOnlyItsOwnSessionAndNeverEnablesSaving(t *testing.T) {
 	old := state{Epoch: strings.Repeat("a", 32), Saved: &policy{OlderThan: "30d"}}
 	for _, tc := range []struct {
-		age    string
-		source hostretention.Source
-	}{{"", hostretention.Off}, {"30d", hostretention.Temporary}} {
+		age      string
+		source   hostretention.Source
+		onReplay string
+	}{{"", hostretention.Off, ""}, {"30d", hostretention.Temporary, "retention_upgrade_unverified"}} {
 		// A pre-policy host ran after the saved owner, so there is no policy
 		// binding for its authenticated epoch. Its age is all we can honor.
 		owner := Owner{Epoch: strings.Repeat("c", 32), Prior: strings.Repeat("b", 32), Operation: operation}
@@ -29,14 +30,19 @@ func TestLegacySnapshotRestoresOnlyItsOwnSessionAndNeverEnablesSaving(t *testing
 			owner.Epoch = strings.Repeat("d", 32)
 			owner.Source = source
 			resumed, duration, resumeErr := choose(next, owner, req)
-			if resumeErr != nil || resumed.Source != tc.source || duration != tc.age || resumed.Saved != old.Saved {
+			if resumeErr != nil || resumed.Source != tc.source || duration != tc.age || resumed.Saved != old.Saved || resumed.Transfer != tc.onReplay {
 				t.Fatalf("login replay: %+v, %q, %v", resumed, duration, resumeErr)
 			}
 		}
-		ordinary, age, err := choose(next, Owner{Epoch: strings.Repeat("e", 32)}, hostretention.Request{})
-		if err != nil || ordinary.Source != hostretention.Saved || age != "30d" {
-			t.Fatalf("legacy handoff overwrote saving: %+v, %q, %v", ordinary, age, err)
-		}
+		requireSavedAfterLegacy(t, next)
+	}
+}
+
+func requireSavedAfterLegacy(t *testing.T, next state) {
+	t.Helper()
+	ordinary, age, err := choose(next, Owner{Epoch: strings.Repeat("e", 32)}, hostretention.Request{})
+	if err != nil || ordinary.Source != hostretention.Saved || age != "30d" {
+		t.Fatalf("legacy handoff overwrote saving: %+v, %q, %v", ordinary, age, err)
 	}
 }
 

@@ -15,6 +15,10 @@ import (
 // slept through the due time runs once on wake, never a backlog.
 const Interval = 24 * time.Hour
 
+// PolicyWriteUnconfirmed fences an upgrade before the coordinator can
+// cancel work when the joined retention session could not be transferred.
+const PolicyWriteUnconfirmed = "retention_policy_write_unconfirmed"
+
 // These pauses can occur without a completed run or a runner fault.
 const (
 	UpgradeUnverified      = "retention_upgrade_unverified"

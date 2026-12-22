@@ -41,6 +41,9 @@ type Upgrade struct {
 	Restart     func(olderThan string)
 	Interrupted func(context.Context) bool
 	Handoff     func() (operation, prior string, source hostretention.Source, err error)
+	// Returning authenticates the coordinator's rollback to this exact
+	// participant before the live host may restart its original child.
+	Returning func(operation, epoch string, status hostretention.Status) error
 	// MaintenancePending also covers the window in which replacements
 	// may start, but the installation owner has not verified all services.
 	MaintenancePending func(string) (bool, error)

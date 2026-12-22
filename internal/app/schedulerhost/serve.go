@@ -87,6 +87,9 @@ func (startup Startup) run(ctx context.Context, a commandinput.Values, root, run
 		Restart: func(olderThan string) {
 			restart = &Snapshot{Active: true, RetentionOlderThan: olderThan, PueueConfig: a.PueueConfig}
 		},
+		Returning: func(operation, epoch string, st hostretention.Status) error {
+			return startup.verifyReturn(root, self, a.PueueConfig, operation, epoch, st)
+		},
 		RecoverySessionLost: recoverySessionLost, Interrupted: interrupt.Requested,
 	}
 	if a.SchedulerHandoff != "" {
@@ -147,6 +150,31 @@ func maintenancePending(root string) (bool, error) {
 	}
 	change := state.ForRoot(root)
 	return change != nil && change.Phase != activation.Offered, nil
+}
+
+// A failed transfer may only bring back the existing installation. Recheck
+// the selected executable and saved participant through the handoff owner.
+func (startup Startup) verifyReturn(root, self, pueue, operation, epoch string, st hostretention.Status) error {
+	if startup.Handoff == nil || operation == "" || epoch == "" || st.State != hostretention.Paused || !hostretention.ValidObservation(st) {
+		return activation.ErrConflict
+	}
+	state, err := activation.Read()
+	if err != nil {
+		return err
+	}
+	change := state.ForRoot(root)
+	if change == nil || change.Phase != activation.Returning || change.Operation != operation {
+		return activation.ErrConflict
+	}
+	s, err := startup.Handoff(root, operation, self)
+	if err != nil {
+		return err
+	}
+	expected := Snapshot{Active: true, Epoch: epoch, Executable: self, PueueConfig: pueue, RetentionOlderThan: st.OlderThan, RetentionSource: st.Source}
+	if s != expected {
+		return activation.ErrConflict
+	}
+	return nil
 }
 
 func (startup Startup) verifyReplacement(a commandinput.Values, root, self string) (string, string, hostretention.Source, error) {

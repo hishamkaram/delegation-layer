@@ -64,6 +64,49 @@ func TestRestorationKeepsOriginalFailureThroughLoginCleanup(t *testing.T) {
 	}
 }
 
+func TestFailedRetentionTransferKeepsPauseAndRecoveryGuidance(t *testing.T) {
+	const detail = "retention_policy_write_unconfirmed"
+	failure := diagnostic.RetentionHandoff.At(diagnostic.SchedulerPause.At(errors.New("PRIVATE")))
+	for _, tc := range []struct {
+		report installationupgrade.Report
+		result error
+		exit   int
+		next   string
+	}{
+		{installationupgrade.Report{State: "restored"}, installationupgrade.ErrRestored, 1, "stop_and_report"},
+		{installationupgrade.Report{State: "restoring", Phase: activation.Returning}, diagnostic.StateSave.At(os.ErrPermission), 3, "Run delegate upgrade --status to inspect the same operation."},
+	} {
+		tc.report.Reason = "service_pause_failed"
+		for _, machine := range []bool{true, false} {
+			var out bytes.Buffer
+			exit := presentation.Write(&out, machine, tc.report, errors.Join(failure, tc.result))
+			text := out.String()
+			if exit != tc.exit || strings.Contains(text, "PRIVATE") || strings.Contains(text, "was restored") != (tc.exit == 1) {
+				t.Fatalf("incorrect recovery outcome: exit %d %s", exit, text)
+			}
+			checkTransferMessage(t, text, tc.next, tc.exit == 3)
+			if machine {
+				var reply installationupgrade.Report
+				if err := json.Unmarshal(out.Bytes(), &reply); err != nil || reply.Reason != tc.report.Reason || reply.Detail != detail || reply.Next != tc.next {
+					t.Errorf("lost structured diagnosis: %s", text)
+				}
+			}
+		}
+	}
+}
+
+func checkTransferMessage(t *testing.T, text, next string, saveFailed bool) {
+	t.Helper()
+	for _, want := range []string{"retention_policy_write_unconfirmed", "service_pause_failed", "scheduler_pause_unconfirmed", "retention state", "delegate scheduler status", next} {
+		if !strings.Contains(text, want) {
+			t.Errorf("lost %q: %s", want, text)
+		}
+	}
+	if strings.Contains(text, "installation_save_unconfirmed") != saveFailed {
+		t.Errorf("incorrect independent save failure: %s", text)
+	}
+}
+
 func TestRestoredRoleCheckDistinguishesExtraFailure(t *testing.T) {
 	cause := selector.Verify(t.TempDir())
 	report := installationupgrade.Report{State: "restored", Reason: "preparation_failed"}

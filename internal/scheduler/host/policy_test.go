@@ -252,6 +252,137 @@ func requireRetentionPause(t *testing.T, st hostretention.Status, source hostret
 	}
 }
 
+// A retention-only fault must not prevent the host from journaling the
+// child's exit, its replacement attempt or a later explicit stop.
+type transferFault struct {
+	faultfixture.BaseFaultInjector
+	breakBegin bool
+	stages     atomic.Int32
+	proofLost  atomic.Bool
+}
+
+func (f *transferFault) OnStageBarrier(path string) error {
+	// Publish, begin and finish succeed. Refuse transfer and all retries.
+	if filepath.Base(path) == taskdir.SchedulerRetentionName && f.stages.Add(1) > 3 && !f.breakBegin {
+		return os.ErrPermission
+	}
+	return nil
+}
+
+func (f *transferFault) OnDirBarrier(path string) error {
+	// Break only the proof following the second rename (begin). The live
+	// owner cannot overwrite these newly visible bytes with stale progress.
+	if f.breakBegin && filepath.Base(path) == "scheduler-host" && f.stages.Load() == 2 && f.proofLost.CompareAndSwap(false, true) {
+		return os.ErrPermission
+	}
+	return nil
+}
+
+func TestFailedRetentionTransferBlocksPauseAndRestoresHost(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		breakBegin bool
+		stages     int32
+		reason     string
+		action     string
+	}{
+		{"transfer_stage", false, 4, "retention_upgrade_unverified", "stop_and_report"},
+		{"begin_proof", true, 2, "retention_start_unconfirmed", "review_retirement_evidence"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := testConfig(t, "hold")
+			query := queryFor(t, config)
+			clock := clockwork.NewFakeClock()
+			var pending, restarted atomic.Bool
+			var returning atomic.Pointer[hostclient.Snapshot]
+			config.Upgrade = &Upgrade{
+				Pending: func(string) (bool, error) { return pending.Load(), nil },
+				Restart: func(string) { restarted.Store(true) },
+				Returning: func(operation, epoch string, status hostretention.Status) error {
+					s := returning.Load()
+					if s == nil || operation != loginOperation || epoch != s.Epoch || status.Source != s.RetentionSource || status.OlderThan != s.RetentionOlderThan {
+						return protocol.ErrIdentity
+					}
+					return nil
+				},
+			}
+			script := retentionfixture.NewScriptedRetention()
+			config.Retention = retentionRequest(script, "30d", true)
+			fault := &transferFault{breakBegin: tc.breakBegin}
+			config.Store.SetFaultInjector(fault)
+			t.Cleanup(func() { config.Store.SetFaultInjector(nil) })
+			done := runLocalHost(t, config, clock)
+			if tc.breakBegin {
+				eventuallyRetention(t, query, func(st hostretention.Status) bool { return st.Reason == "retention_start_unconfirmed" })
+			} else {
+				hostgate.Receive(t, script.Started)
+				script.Results <- hostretention.Run{Outcome: hostretention.Completed}
+				eventuallyRetention(t, query, func(st hostretention.Status) bool { return st.State == hostretention.Idle })
+			}
+			eventuallyStatus(t, query, func(st protocol.Status) bool { return st.Ready })
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			s := fault.refusePause(t, ctx, query, &pending)
+			pending.Store(false)
+			verifyRollback(t, ctx, query, s, &returning)
+			clock.Advance(3 * 24 * time.Hour)
+			after := retentionObservation(t, query)
+			stopLocal(t, query, done)
+			requireRetentionPause(t, after, hostretention.Saved, tc.reason, tc.action, len(script.Started))
+			if restarted.Load() || fault.stages.Load() != tc.stages || fault.proofLost.Load() != tc.breakBegin {
+				t.Fatalf("unexpected re-entry or write: restart=%t stages=%d lost proof=%t", restarted.Load(), fault.stages.Load(), fault.proofLost.Load())
+			}
+		})
+	}
+}
+
+func (f *transferFault) refusePause(t *testing.T, ctx context.Context, query hostclient.Query, pending *atomic.Bool) hostclient.Snapshot {
+	t.Helper()
+	s, err := query.InspectUpgrade(ctx)
+	if err != nil || !s.Active || s.RetentionSource != hostretention.Saved {
+		t.Fatalf("upgrade snapshot %+v %v", s, err)
+	}
+	pending.Store(true)
+	err = query.PauseUpgrade(ctx, s)
+	var refusal *controlfact.ControlFactError
+	if !errors.As(err, &refusal) || refusal.ReasonCode != "retention_policy_write_unconfirmed" || refusal.NextAction != "stop_and_report" {
+		t.Fatalf("pause must refuse unconfirmed retention transfer before activation, got %v (stages=%d, lost proof=%t)", err, f.stages.Load(), f.proofLost.Load())
+	}
+	return s
+}
+
+func verifyRollback(t *testing.T, ctx context.Context, query hostclient.Query, s hostclient.Snapshot, returning *atomic.Pointer[hostclient.Snapshot]) {
+	t.Helper()
+	query.Operation = loginOperation
+	requireRollbackRefused(t, ctx, query, s) // A cleared pending flag alone is insufficient.
+	returning.Store(&s)
+	foreign := query
+	foreign.Operation = "upgrade-v1:abcdef0123456789abcdef0123456789"
+	requireRollbackRefused(t, ctx, foreign, s)
+	conflict := s
+	conflict.RetentionSource = hostretention.Temporary
+	requireRollbackRefused(t, ctx, query, conflict)
+	resumed, err := query.ResumeUpgrade(ctx, s, s.Executable)
+	if err != nil || resumed != s {
+		t.Fatalf("rollback lost original host: %+v %v", resumed, err)
+	}
+	ready, err := hostclient.Observe(ctx, query)
+	if err != nil || !ready.Ready || ready.Epoch != s.Epoch || ready.Child == nil {
+		t.Fatalf("rollback did not restore the original host: %+v %v", ready, err)
+	}
+}
+
+func requireRollbackRefused(t *testing.T, ctx context.Context, query hostclient.Query, s hostclient.Snapshot) {
+	t.Helper()
+	if _, err := query.ResumeUpgrade(ctx, s, s.Executable); err == nil || ctx.Err() != nil {
+		t.Fatalf("missing rollback refusal for %s/%s: %v", query.Operation, s.RetentionSource, err)
+	}
+	status, err := hostclient.Observe(ctx, query)
+	if err != nil || status.Epoch != s.Epoch || status.Child != nil || status.Ready || status.State == "paused" {
+		t.Fatalf("unverified rollback advanced host: %+v %v", status, err)
+	}
+}
+
 func checkUnprovenRestart(t *testing.T, config Config, query hostclient.Query, clock clockwork.Clock, script *retentionfixture.ScriptedRetention) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
