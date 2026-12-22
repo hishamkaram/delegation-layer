@@ -47,7 +47,7 @@ def checksum_lines(tag=TAG, digests=DIGESTS):
 def expected_formula(repository="hishamkaram/delegation-layer", tag=TAG, digests=DIGESTS):
     def entry(platform):
         url = f"https://github.com/{repository}/releases/download/{tag}/{archive(platform, tag)}"
-        return f'url "{url}"', f'sha256 "{digests[platform]}"'
+        return f'url "{url}", using: :nounzip', f'sha256 "{digests[platform]}"'
 
     lines = ["class DelegationLayer < Formula",
              '  desc "Durable supervised delegation for supported AI CLIs"',
@@ -58,8 +58,13 @@ def expected_formula(repository="hishamkaram/delegation-layer", tag=TAG, digests
         lines += [f"  on_{system} do", "    if Hardware::CPU.arm?",
                   f"      {entry(arm)[0]}", f"      {entry(arm)[1]}", "    else",
                   f"      {entry(intel)[0]}", f"      {entry(intel)[1]}", "    end", "  end", ""]
-    lines += ["  def install", '    bin.install "delegate"', '    bin.install "delegate-run"',
-              '    libexec.install "pueue", "pueued"', "  end", "", "  test do",
+    lines += ["  def install", '    require "json"', '    archive = File.basename(stable.url)',
+              '    system "tar", "-xzf", archive',
+              '    bin.install "delegate"', '    bin.install "delegate-run"',
+              '    libexec.install "pueue", "pueued"', '    libexec.install archive',
+              '    (libexec/"delegate-release.json").write JSON.generate(',
+              '      version: version.to_s, archive: archive, sha256: stable.checksum.hexdigest,',
+              '    )', "  end", "", "  test do",
               '    assert_match "delegate #{version}", shell_output("#{bin}/delegate version")',
               '    system bin/"delegate", "providers", "--json"',
               '    assert_match "pueue ", shell_output("#{libexec}/pueue --version")',

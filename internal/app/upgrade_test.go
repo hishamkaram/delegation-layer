@@ -27,6 +27,7 @@ import (
 	generationfixture "github.com/hishamkaram/delegation-layer/internal/app/migrationtarget/testsupport"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	maintenancetransport "github.com/hishamkaram/delegation-layer/internal/app/supervisormaintenance/transport"
+	"github.com/hishamkaram/delegation-layer/internal/app/supervisorstatus"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorview"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/componentfixture"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/componentrouting"
@@ -43,6 +44,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	supervisorgeneration "github.com/hishamkaram/delegation-layer/internal/supervisor/generation"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
 	installedbinding "github.com/hishamkaram/delegation-layer/internal/supervisor/installation/binding"
 	supervisormaintenance "github.com/hishamkaram/delegation-layer/internal/supervisor/maintenance"
 	supervisorfixturegeneration "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/generation"
@@ -178,6 +180,28 @@ func TestSupervisorEnsureOwnerDrainingDiagnosticFailureRetainsBothCauses(t *test
 		if !errors.Is(result.err, queueprotocol.ErrUnknown) || cause != nil && !errors.Is(result.err, cause) {
 			t.Fatalf("diagnostic lost original or later observation fault: %v", result.err)
 		}
+	}
+}
+
+func TestSupervisorStatusObservesDrainStartingDuringAdmissionCheck(t *testing.T) {
+	fixture := prepareHistoricalObservationPhase(t, queueprotocol.StateRunning)
+	deps := fixture.dependencies()
+	deps.InitialSupervisorExecutable = fixture.clientA
+	started := false
+	lookup := func() installation.ExecutableLookup {
+		// The initial journal read has already returned. Start draining
+		// before the general admission probe takes its generation lease.
+		if !started {
+			supervisorfixturegeneration.WriteUpgradeDrain(t, fixture.store, fixture.predecessor)
+			started = true
+		}
+		return deps.supervisorLookup()
+	}
+	status, code, err := supervisorstatus.Observe(t.Context(), fixture.store, fixture.root, lookup, supervisorControlOptions(deps), supervisorview.New("status"))
+	control := status.SupervisorControl
+	if !started || code != 0 || err != nil || control.Upgrade == nil || control.Upgrade.Phase != "draining" ||
+		control.Upgrade.OperationID != "upgrade-v1:"+strings.Repeat("9", 32) || control.State != "blocked" || status.Error != "" {
+		t.Fatalf("drain during admission probe: code=%d result=%+v error=%v pending=%t", code, control, err, errors.Is(err, upgradestate.ErrPrivateUpgradePending))
 	}
 }
 

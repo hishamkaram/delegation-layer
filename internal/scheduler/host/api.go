@@ -31,6 +31,19 @@ type Config struct {
 	Directory        string
 	// Retention is off unless explicitly configured.
 	Retention hostretention.Config
+	// Upgrade is supplied only by the foreground CLI which owns re-entry.
+	Upgrade *Upgrade
+}
+
+type Upgrade struct {
+	PueueConfig string
+	Pending     func(string) (bool, error)
+	Restart     func()
+	Interrupted func(context.Context) bool
+	Handoff     func() (operation, prior string, err error)
+	// RecoverySessionLost applies only when a login-bound replacement
+	// loses its session before installation recovery has completed.
+	RecoverySessionLost func(context.Context, string) (bool, error)
 }
 
 // ChildConfig binds inherited pollable pipes to this application's already

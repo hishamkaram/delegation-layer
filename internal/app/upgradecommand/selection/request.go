@@ -17,9 +17,13 @@ func Request(a commandinput.Values) infraupgrade.UpgradeRequest {
 		request.Action = infraupgrade.UpgradeComplete
 		request.OperationID = infraupgrade.UpgradeOperationID(a.SupervisorCompleteUpgrade)
 	}
+	if a.SupervisorAbandonUpgrade != "" {
+		request.Action = infraupgrade.UpgradeAbandon
+		request.OperationID = infraupgrade.UpgradeOperationID(a.SupervisorAbandonUpgrade)
+	}
 	return request
 }
 
 func RefreshOnly(a commandinput.Values) bool {
-	return a.SupervisorRefreshOwner && !a.SupervisorPrepareUpgrade && a.SupervisorCompleteUpgrade == ""
+	return a.SupervisorRefreshOwner && !a.SupervisorPrepareUpgrade && a.SupervisorCompleteUpgrade == "" && a.SupervisorAbandonUpgrade == ""
 }

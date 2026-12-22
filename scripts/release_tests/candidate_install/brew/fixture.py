@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 import json
 import shutil
 import unittest
@@ -190,6 +191,11 @@ class BrewCase(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
             path.chmod(0o755)
+        libexec = self.keg / "libexec"
+        original = self.archive.read_bytes()
+        (libexec / self.archive.name).write_bytes(original)
+        (libexec / "delegate-release.json").write_text(json.dumps({
+            "archive": self.archive.name, "version": VERSION, "sha256": hashlib.sha256(original).hexdigest()}))
         (self.prefix / "opt").mkdir(exist_ok=True)
         for link, target in ((self.prefix / "opt" / "delegation-layer", self.keg),
                              (self.prefix / "bin" / "delegate", self.keg / "bin" / "delegate")):

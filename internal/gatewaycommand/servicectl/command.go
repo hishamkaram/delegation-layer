@@ -6,6 +6,9 @@ import (
 	"time"
 
 	gatewayreply "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/reply"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/selectedprofile"
+	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 
 	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/managerstate"
@@ -14,6 +17,8 @@ import (
 
 func PublicError(err error) (failure, next string, exitCode int, matched bool) {
 	switch {
+	case prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, activation.ErrConflict) }):
+		return "installation_upgrade_pending", "inspect_upgrade_status", 3, true
 	case servicefault.IsPending(err):
 		return "gateway_stop_pending", "inspect_same_profile", 3, true
 	case errors.Is(err, servicefault.ErrGUIRequired):
@@ -59,6 +64,9 @@ func (c Selection) Run(ctx context.Context, action string, response gatewayreply
 		return response, err
 	}
 	if action == "install" || action == "start" {
+		if err = selectedprofile.CheckStart(local.DelegateRoot); err != nil {
+			return response, err
+		}
 		if _, err = c.Profile.Inspect(ctx); err != nil {
 			return response, err
 		}
@@ -94,6 +102,9 @@ func (c Selection) Run(ctx context.Context, action string, response gatewayreply
 func (c Selection) InstallAndStart(ctx context.Context, response gatewayreply.Response) (gatewayreply.Response, error) {
 	local, err := c.Profile.Inspect(ctx)
 	if err != nil {
+		return response, err
+	}
+	if err = selectedprofile.CheckStart(local.DelegateRoot); err != nil {
 		return response, err
 	}
 	manager, err := c.Open(local.DelegateExecutable)

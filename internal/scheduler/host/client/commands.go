@@ -20,6 +20,8 @@ import (
 // initializes a root, creates directories, migrates or starts infrastructure.
 type Query struct {
 	Store *taskdir.ReadOnlyStore
+	// Operation is set only for an installation coordinator resuming hosts.
+	Operation string
 }
 
 // Observe only reads pinned records and authenticates the recorded endpoint.

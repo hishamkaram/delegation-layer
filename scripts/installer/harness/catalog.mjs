@@ -1,8 +1,17 @@
+import { readFileSync } from "node:fs";
+
+const globalPaths = JSON.parse(readFileSync(new URL("../../../skills/global-paths.json", import.meta.url), "utf8"));
+
 function freezeHarness(harness) {
+  const globalPath = globalPaths[harness.name];
+  if (!Array.isArray(globalPath) || globalPath.at(-1) !== "skills"
+    || !globalPath.every((part) => typeof part === "string" && /^\.?[a-z]+$/.test(part))) {
+    throw new Error(`Invalid global skill path for ${harness.name}`);
+  }
   return Object.freeze({
     ...harness,
     projectPath: Object.freeze(harness.projectPath),
-    globalPath: Object.freeze(harness.globalPath),
+    globalPath: Object.freeze(globalPath),
     projectMarkers: Object.freeze(harness.projectMarkers.map((marker) => Object.freeze(marker))),
     globalMarkers: Object.freeze(harness.globalMarkers.map((marker) => Object.freeze(marker))),
     commands: Object.freeze(harness.commands),
@@ -14,7 +23,6 @@ export const harnesses = Object.freeze([
     name: "universal",
     label: "Universal Agent Skills",
     projectPath: [".agents", "skills"],
-    globalPath: [".agents", "skills"],
     projectMarkers: [[".agents"]],
     globalMarkers: [[".agents"]],
     commands: [],
@@ -23,7 +31,6 @@ export const harnesses = Object.freeze([
     name: "codex",
     label: "Codex",
     projectPath: [".agents", "skills"],
-    globalPath: [".agents", "skills"],
     projectMarkers: [[".agents"], [".codex"]],
     globalMarkers: [[".agents"], [".codex"]],
     commands: ["codex"],
@@ -32,7 +39,6 @@ export const harnesses = Object.freeze([
     name: "claude",
     label: "Claude Code",
     projectPath: [".claude", "skills"],
-    globalPath: [".claude", "skills"],
     projectMarkers: [[".claude"]],
     globalMarkers: [[".claude"]],
     commands: ["claude"],
@@ -41,7 +47,6 @@ export const harnesses = Object.freeze([
     name: "cursor",
     label: "Cursor",
     projectPath: [".cursor", "skills"],
-    globalPath: [".cursor", "skills"],
     projectMarkers: [[".cursor"]],
     globalMarkers: [[".cursor"]],
     commands: ["cursor"],
@@ -50,7 +55,6 @@ export const harnesses = Object.freeze([
     name: "gemini",
     label: "Gemini CLI",
     projectPath: [".gemini", "skills"],
-    globalPath: [".gemini", "skills"],
     projectMarkers: [[".gemini"]],
     globalMarkers: [[".gemini"]],
     commands: ["gemini"],
@@ -59,7 +63,6 @@ export const harnesses = Object.freeze([
     name: "opencode",
     label: "OpenCode",
     projectPath: [".opencode", "skills"],
-    globalPath: [".config", "opencode", "skills"],
     projectMarkers: [[".opencode"]],
     globalMarkers: [[".config", "opencode"]],
     commands: ["opencode"],
@@ -68,7 +71,6 @@ export const harnesses = Object.freeze([
     name: "pi",
     label: "Pi",
     projectPath: [".pi", "skills"],
-    globalPath: [".pi", "agent", "skills"],
     projectMarkers: [[".pi"]],
     globalMarkers: [[".pi", "agent"]],
     commands: ["pi"],
@@ -77,7 +79,6 @@ export const harnesses = Object.freeze([
     name: "hermes",
     label: "Hermes",
     projectPath: [".hermes", "skills"],
-    globalPath: [".hermes", "skills"],
     projectMarkers: [[".hermes"]],
     globalMarkers: [[".hermes"]],
     commands: ["hermes"],

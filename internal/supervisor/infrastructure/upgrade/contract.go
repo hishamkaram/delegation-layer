@@ -29,12 +29,26 @@ func ParseUpgradeOperationID(value string) (UpgradeOperationID, error) {
 type UpgradeAction string
 
 const (
-	UpgradeStatus       UpgradeAction = "upgrade-status"
+	UpgradeStatus UpgradeAction = "upgrade-status"
+	// A separate, read-only probe keeps the original status reply compatible
+	// with strict v5 readers. Old hosts reject the probe before any mutation.
+	UpgradeCapabilities UpgradeAction = "upgrade-coordination-status"
+	UpgradeAbandon      UpgradeAction = "upgrade-abandon"
+	UpgradeBegin        UpgradeAction = "upgrade-begin"
+	UpgradeCheck        UpgradeAction = "upgrade-check"
 	UpgradeEnsure       UpgradeAction = "upgrade-ensure"
 	UpgradePrepare      UpgradeAction = "upgrade-prepare"
 	UpgradeComplete     UpgradeAction = "upgrade-complete"
 	UpgradeReadyCurrent UpgradeAction = "upgrade-ready-current"
 )
+
+func (a UpgradeAction) Passive() bool {
+	return a == UpgradeStatus || a == UpgradeCapabilities
+}
+
+func (a UpgradeAction) Coordination() bool {
+	return a == UpgradeBegin || a == UpgradeCheck || a == UpgradeAbandon
+}
 
 type UpgradeRequest struct {
 	Action      UpgradeAction                      `json:"action"`
@@ -47,11 +61,11 @@ func (r UpgradeRequest) Validate() error {
 		return err
 	}
 	switch r.Action {
-	case UpgradeStatus, UpgradeEnsure, UpgradePrepare:
+	case UpgradeStatus, UpgradeCapabilities, UpgradeEnsure, UpgradePrepare:
 		if r.OperationID != "" {
 			return infraorigin.ErrIdentity
 		}
-	case UpgradeComplete, UpgradeReadyCurrent:
+	case UpgradeComplete, UpgradeReadyCurrent, UpgradeAbandon, UpgradeBegin, UpgradeCheck:
 		if _, err := ParseUpgradeOperationID(string(r.OperationID)); err != nil {
 			return err
 		}
@@ -114,6 +128,7 @@ type UpgradeReport struct {
 	Phase       UpgradePhase                `json:"phase"`
 	Predecessor supervisorref.SupervisorRef `json:"predecessor"`
 	Completed   bool                        `json:"completed,omitempty"`
+	Abandoned   bool                        `json:"abandoned,omitempty"`
 }
 
 func (r UpgradeReport) Validate() error {
@@ -135,6 +150,9 @@ func (r UpgradeReport) Validate() error {
 			return infraorigin.ErrIdentity
 		}
 	default:
+		return infraorigin.ErrIdentity
+	}
+	if r.Abandoned && (r.Phase != UpgradeDraining || r.Mode != UpgradeOperationRequired || r.Completed) {
 		return infraorigin.ErrIdentity
 	}
 	if r.Completed && r.Phase != UpgradeMigrating {

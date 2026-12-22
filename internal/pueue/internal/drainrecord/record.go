@@ -33,10 +33,19 @@ type Record struct {
 	SelectedPair            Pair                            `json:"selected_pair,omitzero"`
 	MigrationReference      OperationRef                    `json:"migration_reference,omitzero"`
 	PredecessorStart        PredecessorStart                `json:"predecessor_start,omitzero"`
+	RetiringAlias           bool                            `json:"retiring_alias,omitempty"`
+	Coordinated             bool                            `json:"coordinated,omitempty"`
 }
 
 func (record Record) Observation() upgradestate.PrivateUpgradeObservation {
-	return upgradestate.PrivateUpgradeObservation{OperationID: record.OperationID, Mode: record.Mode, Phase: record.Phase, Predecessor: record.Predecessor}
+	return upgradestate.PrivateUpgradeObservation{OperationID: record.OperationID, Mode: record.Mode, Phase: record.Phase, Predecessor: record.Predecessor, Coordinated: record.Coordinated}
+}
+
+func (record Record) RequireOwner(verified upgradestate.UpgradeOperationID) error {
+	if record.Coordinated && verified != record.OperationID || !record.Coordinated && verified != "" {
+		return upgradestate.ErrPrivateUpgradeOperation
+	}
+	return nil
 }
 
 func Validate(root string, record Record) error {
@@ -49,12 +58,22 @@ func Validate(root string, record Record) error {
 	if err := record.PredecessorStart.validate(); err != nil {
 		return err
 	}
+	return record.validatePhase()
+}
+
+func (record Record) validatePhase() error {
 	if record.Phase != upgradestate.UpgradeDraining && record.PredecessorStart.Accepted() && record.PredecessorStart.PID == 0 {
 		return protocol.ErrBinding
 	}
+	if record.Coordinated && record.Mode != upgradestate.UpgradeOperationRequired {
+		return protocol.ErrBinding
+	}
+	if record.RetiringAlias && record.Phase != upgradestate.UpgradeAbandoning {
+		return protocol.ErrBinding
+	}
 	switch record.Phase {
-	case upgradestate.UpgradeDraining, upgradestate.UpgradeAwaitingInstallation:
-		if record.Phase == upgradestate.UpgradeAwaitingInstallation && record.Mode != upgradestate.UpgradeOperationRequired {
+	case upgradestate.UpgradeDraining, upgradestate.UpgradeAwaitingInstallation, upgradestate.UpgradeAbandoning:
+		if record.Phase != upgradestate.UpgradeDraining && record.Mode != upgradestate.UpgradeOperationRequired {
 			return protocol.ErrBinding
 		}
 		if record.CompletionAuthorization != (OperationRef{}) || record.SelectedPair != (Pair{}) || record.MigrationReference != (OperationRef{}) {
@@ -104,12 +123,22 @@ func ValidateReselection(before, after Record) error {
 }
 
 func ValidateTransition(before, after Record) error {
-	if before.Root != after.Root || before.OperationID != after.OperationID || before.Mode != after.Mode || before.Predecessor != after.Predecessor {
+	if before.Root != after.Root || before.OperationID != after.OperationID || before.Mode != after.Mode || before.Predecessor != after.Predecessor || before.Coordinated != after.Coordinated {
 		return protocol.ErrBinding
 	}
 	if err := validatePrivateUpgradePredecessorProgress(before, after); err != nil {
 		return err
 	}
+	if before.Phase == upgradestate.UpgradeAbandoning {
+		if before != after {
+			return protocol.ErrBinding
+		}
+		return nil
+	}
+	return validateProgress(before, after)
+}
+
+func validateProgress(before, after Record) error {
 	if before.SelectedPair != (Pair{}) && before.SelectedPair != after.SelectedPair {
 		return protocol.ErrBinding
 	}
@@ -131,12 +160,12 @@ func privateUpgradePhaseAdvances(before, after upgradestate.UpgradePhase) bool {
 	}
 	switch before {
 	case upgradestate.UpgradeDraining:
-		return after == upgradestate.UpgradeAuthorized || after == upgradestate.UpgradeAwaitingInstallation
+		return after == upgradestate.UpgradeAuthorized || after == upgradestate.UpgradeAwaitingInstallation || after == upgradestate.UpgradeAbandoning
 	case upgradestate.UpgradeAwaitingInstallation:
 		return after == upgradestate.UpgradeAuthorized
 	case upgradestate.UpgradeAuthorized:
 		return after == upgradestate.UpgradeMigrating
-	case upgradestate.UpgradeMigrating:
+	case upgradestate.UpgradeMigrating, upgradestate.UpgradeAbandoning:
 		return false
 	default:
 		return false

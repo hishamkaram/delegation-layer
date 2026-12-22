@@ -175,6 +175,7 @@ type Recheck struct {
 // SupervisorControl describes Delegate-owned supervisor recovery
 // without exposing executable paths, socket paths, or process diagnostics.
 type SupervisorControl struct {
+	Guidance             string                                    `json:"guidance,omitempty"`
 	ClientFailures       []supervisorfailure.ClientFailure         `json:"client_failures,omitempty"`
 	InstallationBinding  *installedbinding.BindingObservation      `json:"installation_binding,omitempty"`
 	MigrationReadiness   string                                    `json:"migration_readiness,omitempty"`

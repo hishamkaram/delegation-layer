@@ -2,6 +2,7 @@ package supervisorstatus
 
 import (
 	"context"
+	"errors"
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	maintenanceguidance "github.com/hishamkaram/delegation-layer/internal/app/supervisormaintenance/guidance"
@@ -12,9 +13,11 @@ import (
 	inspectiongroup "github.com/hishamkaram/delegation-layer/internal/inspection/group"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/supervisorroot"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	supervisorgen "github.com/hishamkaram/delegation-layer/internal/supervisor/generation"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
@@ -25,7 +28,20 @@ func Observe(ctx context.Context, store *taskdir.Store, root string, lookup func
 	} else if found {
 		return upgradestatus.Status(ctx, store, lookup, options, response, observed)
 	}
+	initial := *response.SupervisorControl
 	result, code, cause := fromStore(ctx, root, lookup, options, response, store)
+	// Admission can see a drain that began after the first journal read.
+	// Only that verdict, without a joined fault, permits a fresh observation.
+	if prooferr.AllErrorCauses(cause, func(err error) bool { return errors.Is(err, upgradestate.ErrPrivateUpgradePending) }) {
+		observed, found, err := upgradejournal.Active(ctx, store)
+		if err != nil {
+			return result, code, errors.Join(cause, err)
+		}
+		if found {
+			response.SupervisorControl = &initial
+			return upgradestatus.Status(ctx, store, lookup, options, response, observed)
+		}
+	}
 	if code == 0 && cause == nil {
 		maintenanceguidance.ApplyGuidance(result.SupervisorControl)
 	}

@@ -20,7 +20,7 @@ func (s *service) binding(kind string) hostwire.Child {
 
 func (s *service) childEvent(ctx context.Context, event childEvent) {
 	if event.err != nil {
-		if !s.permanent {
+		if !s.permanent && !s.pausing {
 			s.status.State, s.status.LastError = "degraded", "child_channel_closed"
 		}
 		return
@@ -35,7 +35,7 @@ func (s *service) childEvent(ctx context.Context, event childEvent) {
 	}
 	switch event.frame.Kind {
 	case "ready":
-		if s.permanent || s.status.StopAccepted {
+		if s.permanent || s.status.StopAccepted || s.pausing {
 			return
 		}
 		if err := validateStore(ctx, s.config.Store); err != nil {
@@ -105,6 +105,12 @@ func (s *service) exited(waitErr error) {
 	if closeErr != nil {
 		s.degrade("child_channel_close_failed")
 	}
+	if s.pausing {
+		if waitErr != nil && !busyExit(waitErr) {
+			s.degrade("child_shutdown_failed")
+		}
+		return
+	}
 	if s.permanent || s.status.StopAccepted {
 		return
 	}
@@ -154,6 +160,8 @@ func (s *service) fenceStop(ctx context.Context) (bool, error) {
 
 func (s *service) control(ctx context.Context, request controlRequest) (bool, error) {
 	switch request.request.Action {
+	case "upgrade-check", "upgrade-pause", "upgrade-resume":
+		return s.handover(request)
 	case "health":
 		health := s.installation.Observe(ctx, s.status.StopAccepted)
 		request.reply <- controlResponse{Response: hostwire.Response{Status: hostwire.EncodeStatus(s.snapshot())}, health: &health}
@@ -190,6 +198,12 @@ func (s *service) control(ctx context.Context, request controlRequest) (bool, er
 
 func (s *service) snapshot() protocol.Status {
 	status := s.status
+	if s.pausing && !s.permanent && !status.StopAccepted {
+		status.State = "pausing"
+		if s.child == nil && s.retention.Results() == nil {
+			status.State = "paused"
+		}
+	}
 	status.Fault = s.permanent
 	status.Child = nil
 	if s.child != nil && s.child.identity.PID > 0 && s.child.identity.StartToken != "" {

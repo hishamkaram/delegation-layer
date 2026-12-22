@@ -73,5 +73,6 @@ cmp "${REPO_ROOT}/skills/agent-integration/SKILL.md" "${TARGET}/SKILL.md"
 "${NODE_BINARY}" "${REPO_ROOT}/scripts/installer_tests/routing/run.mjs" "${INSTALLER}"
 "${NODE_BINARY}" "${REPO_ROOT}/scripts/installer_tests/setup/run.mjs" "${INSTALLER}"
 "${NODE_BINARY}" "${REPO_ROOT}/scripts/installer_tests/publication/run.mjs" "${INSTALLER}"
+"${NODE_BINARY}" "${REPO_ROOT}/scripts/installer_tests/publication/launcher.mjs" "${PACKAGE_TARBALL}"
 
 echo "Agent skill package check passed: ${PACKAGE_TARBALL}"

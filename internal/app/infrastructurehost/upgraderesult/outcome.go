@@ -17,8 +17,12 @@ import (
 func Project(observed upgradestate.PrivateUpgradeObservation, cause error) (infraupgrade.UpgradeOutcome, error) {
 	outcome := infraupgrade.UpgradeOutcome{Condition: infraupgrade.UpgradeOK, Preflight: infraupgrade.UpgradePreflight{State: infraupgrade.UpgradePreflightPassed}}
 	if observed.OperationID != "" {
+		phase := infraupgrade.UpgradePhase(observed.Phase)
+		if observed.Phase == upgradestate.UpgradeAbandoning {
+			phase = infraupgrade.UpgradeDraining
+		}
 		outcome.Report = infraupgrade.UpgradeReport{
-			OperationID: infraupgrade.UpgradeOperationID(observed.OperationID), Mode: infraupgrade.UpgradeMode(observed.Mode), Phase: infraupgrade.UpgradePhase(observed.Phase), Predecessor: observed.Predecessor, Completed: observed.Completed,
+			OperationID: infraupgrade.UpgradeOperationID(observed.OperationID), Mode: infraupgrade.UpgradeMode(observed.Mode), Phase: phase, Predecessor: observed.Predecessor, Completed: observed.Completed, Abandoned: observed.Abandoned,
 		}
 	}
 	var progress *upgradestate.PrivateUpgradeError

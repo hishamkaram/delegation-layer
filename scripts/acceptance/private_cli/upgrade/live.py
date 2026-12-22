@@ -121,6 +121,24 @@ def _complete_live_upgrade(delegate, env, state, receipts, operation_id, *, capt
     return wait_until(complete, timeout=120, description="explicit live installed-pair handoff")
 
 
+def require_abandon_refused(delegate, env, state, operation_id, receipt, *, capture_root):
+    """A refusal must concern the requested operation and preserve the active drain."""
+    fence = state / ".supervisor" / "bootstrap.pending"
+    before = fence.read_bytes()
+    response = run_json(
+        delegate, env, ["--root", str(state), "supervisor", "ensure-owner", "--abandon-upgrade", operation_id, "--json"],
+        expected=(1,), receipt=receipt, capture_root=capture_root, capture_response=True,
+    )
+    control = response.get("supervisor_control")
+    require(isinstance(control, dict) and control.get("reason_code") == "upgrade_operation_mismatch"
+            and control.get("state") == "blocked" and response.get("error")
+            and fence.read_bytes() == before, "unsafe abandonment was not refused with its fence intact")
+    if "upgrade" in control:
+        _, report = _live_upgrade_report(response, operation_id, mode="operation_required")
+        require(report.get("phase") == "awaiting_installation" and not report.get("abandoned")
+                and not report.get("completed"), "refusal changed the installation grant")
+
+
 def prove_proactive_same_pair_upgrade(delegate, env, state, config, receipts, *, capture_root):
     """An explicit no-op installation still replaces the daemon, once per OP."""
     authority = _warm_authority_records(state)
@@ -146,6 +164,8 @@ def prove_proactive_same_pair_upgrade(delegate, env, state, config, receipts, *,
             "proactive prepare omitted its exact completion authorization")
     fence = state / ".supervisor" / "bootstrap.pending"
     before = fence.read_bytes()
+    require_abandon_refused(delegate, env, state, operation_id, receipts / "upgrade-granted-abandon.json",
+                            capture_root=capture_root)
     pending = run_json(delegate, env, [*arguments, "--json"], expected=(3,),
                        receipt=receipts / "upgrade-proactive-unrelated-ensure.json", capture_root=capture_root,
                        capture_response=True)
@@ -181,7 +201,7 @@ def prove_proactive_same_pair_upgrade(delegate, env, state, config, receipts, *,
     with private_fixture_transition(state):
         require(private_shutdown_evidence(config)[0] == successor_pid,
                 "historical completion replaced the current daemon")
-    return {"operation_id": operation_id, "same_pair_noop_installation": True,
+    return {"operation_id": operation_id, "same_pair_noop_installation": True, "granted_abandon_refused": True,
             "unrelated_ensure_preserved_fence": True, "fresh_daemon": True,
             "predecessor_native_pid_absent": True, "historical_repeat_no_effect": True}
 

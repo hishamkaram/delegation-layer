@@ -95,28 +95,35 @@ class DelegationLayer < Formula
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/${owner_repo}/releases/download/${tag}/${darwin_arm64}"
+      url "https://github.com/${owner_repo}/releases/download/${tag}/${darwin_arm64}", using: :nounzip
       sha256 "${darwin_arm64_sha256}"
     else
-      url "https://github.com/${owner_repo}/releases/download/${tag}/${darwin_amd64}"
+      url "https://github.com/${owner_repo}/releases/download/${tag}/${darwin_amd64}", using: :nounzip
       sha256 "${darwin_amd64_sha256}"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/${owner_repo}/releases/download/${tag}/${linux_arm64}"
+      url "https://github.com/${owner_repo}/releases/download/${tag}/${linux_arm64}", using: :nounzip
       sha256 "${linux_arm64_sha256}"
     else
-      url "https://github.com/${owner_repo}/releases/download/${tag}/${linux_amd64}"
+      url "https://github.com/${owner_repo}/releases/download/${tag}/${linux_amd64}", using: :nounzip
       sha256 "${linux_amd64_sha256}"
     end
   end
 
   def install
+    require "json"
+    archive = File.basename(stable.url)
+    system "tar", "-xzf", archive
     bin.install "delegate"
     bin.install "delegate-run"
     libexec.install "pueue", "pueued"
+    libexec.install archive
+    (libexec/"delegate-release.json").write JSON.generate(
+      version: version.to_s, archive: archive, sha256: stable.checksum.hexdigest,
+    )
   end
 
   test do

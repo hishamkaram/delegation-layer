@@ -12,6 +12,7 @@ from scripts.release_tests.candidate_install import accepted as fx
 from scripts.release_tests.release_fixture import FixtureTree
 from scripts.release_verification.candidate_install.probe import BootstrapObservation
 from scripts.release_verification.candidate_install.probe import BootstrapTarget
+from scripts.release_verification.installation import InstalledExecutables
 from scripts.acceptance.evidence.source import command
 from scripts.release_verification.ports import ConsumerPorts
 
@@ -68,6 +69,11 @@ class RecordingPorts:
 
 def accepted_bootstrap(target: BootstrapTarget) -> BootstrapObservation:
     """The accepted turn of exactly the target's expected binaries."""
+    if target.homebrew_version is not None:
+        folder = Path("/fixture/home/.local/share/delegation-layer/installations/homebrew/releases")
+        runtime = folder / (target.homebrew_version + "-candidate")
+        return fx.bootstrap(InstalledExecutables(target.delegate, runtime / "delegate-run",
+                                                runtime / "pueue", runtime / "pueued"))
     return fx.bootstrap(target.binaries)
 
 

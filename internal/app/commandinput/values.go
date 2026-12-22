@@ -16,6 +16,7 @@ import (
 
 // Values groups requested command inputs. No stored execution authority is accepted here.
 type Values struct {
+	Upgrade         UpgradeOptions
 	ResourceGuards  resourceadmission.GuardPolicy
 	TaskRead        TaskReadArguments
 	NativeRead      native.Read
@@ -102,6 +103,13 @@ type MessageOptions struct {
 	AnswersBytes []byte
 }
 
+type UpgradeOptions struct {
+	Archive, SHA256, InstallDir, Channel, Source, Node string
+	SetDefault, Tasks                                  string
+	Ask, Continue, Status                              bool
+	Login, DiscardOffer                                string
+}
+
 type SupervisorOptions struct {
 	SupervisorAction             string
 	SupervisorFromStartup        string
@@ -109,11 +117,13 @@ type SupervisorOptions struct {
 	SupervisorUpgradePredecessor string
 	SupervisorPrepareUpgrade     bool
 	SupervisorCompleteUpgrade    string
+	SupervisorAbandonUpgrade     string
 	SupervisorRefreshOwner       bool
 }
 
 type SchedulerOptions struct {
-	SchedulerAction string
+	SchedulerAction  string
+	SchedulerHandoff string
 	// SchedulerRetentionOlderThan opts scheduler serve into automatic task
 	// history retention; empty leaves it off.
 	SchedulerRetentionOlderThan string

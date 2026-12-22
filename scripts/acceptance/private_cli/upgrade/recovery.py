@@ -2,17 +2,23 @@
 
 from scripts.acceptance.private_cli.configuration import COLLECT_TIMEOUT_SECONDS
 from scripts.acceptance.private_cli.configuration import COLLECT_WATCH
+from scripts.acceptance.private_cli.fixture.upgrade import require_probe_launches
+from scripts.acceptance.private_cli.fixture.upgrade import write_probe_brief
 from scripts.acceptance.private_cli.leases.fifo import LiveFIFOLeaseCohort
 from scripts.acceptance.private_cli.leases.gate import LockedReleaseGate
 from scripts.acceptance.private_cli.pair_evidence import assert_state_supervisor_pair
-from scripts.acceptance.private_cli.supervisor import await_managed_lifetime_closure
+from scripts.acceptance.private_cli.supervisor import await_managed_lifetime_closure_until
 from scripts.acceptance.private_cli.capacity.records import capacity_lease_specifications
 from scripts.acceptance.private_cli.capacity.ownership import prove_lifetime_owner_cohort
+from scripts.acceptance.evidence.files import path_present
 from scripts.acceptance.evidence.files import read_json
 from scripts.acceptance.directories.policy import require
 from scripts.acceptance.private_cli.commands import run_json
+import time
 import uuid
 from scripts.acceptance.processes.observation import wait_until
+from scripts.acceptance.private_cli.upgrade.abandon import prove_blocked_preparation
+from scripts.acceptance.private_cli.upgrade.abandon import prove_reopened_admission
 from scripts.acceptance.private_cli.upgrade.history import ClosureMemoLedger
 from scripts.acceptance.private_cli.upgrade.history import require_committed_history
 from scripts.acceptance.private_cli.upgrade.pending import run_pending_package_upgrade
@@ -20,10 +26,14 @@ from scripts.acceptance.private_cli.upgrade.warmup import prepare_upgrade_histor
 
 
 def _upgrade_task_operations(
-    *, attempted_task_ids, capture_root, delegate, env, evidence, receipts, run_receipt, state, workspace
+    *, attempted_task_ids, capture_root, delegate, env, evidence, receipts, run_receipt, state, workspace,
+    closure_reader=None,
 ):
-    def dispatch(binary, name, task_brief):
+    def dispatch(binary, name, task_brief, *, expect_blocked=False):
         task_id = uuid.uuid4().hex
+        directory = state / "tasks" / task_id
+        if expect_blocked:
+            require(not path_present(directory), "the dispatch probe requires a new task ID")
         attempted_task_ids.append(task_id)
         response = run_json(
             binary,
@@ -46,10 +56,22 @@ def _upgrade_task_operations(
                 "5m",
                 "--json",
             ],
+            expected=(2,) if expect_blocked else (0,),
             receipt=receipts / (name + ".json"),
             capture_root=capture_root,
             capture_response=True,
         )
+        if expect_blocked:
+            # An explicit --id yields task_record=unknown even on pre-creation
+            # failures. Check the isolated store independently before cleanup.
+            failure = response.get("failure")
+            require(response.get("task_id") == task_id and response.get("task_record") == "unknown"
+                    and response.get("admission") == "unknown" and not path_present(directory)
+                    and isinstance(failure, dict) and failure.get("stage") == "start-supervisor",
+                    "drain did not refuse this exact dispatch before creating its task")
+            attempted_task_ids.remove(task_id)
+            run_receipt.increment("dispatch_completed_count")
+            return response
         require(
             response.get("task_record") == "created"
             and response.get("task_id") == task_id
@@ -82,17 +104,22 @@ def _upgrade_task_operations(
         require(
             result.get("outcome", {}).get("verdict") == "committed", "upgrade scenario task did not commit: " + name
         )
-        await_managed_lifetime_closure(state, (task_id,), timeout=30)
+        closure = await_managed_lifetime_closure_until(
+            state, (task_id,), time.monotonic() + 30, reader=closure_reader,
+        )
         run_receipt.increment("collected_task_count")
+        return closure
 
     return dispatch, collect
 
 
 def _prove_recovered_capacity(
-    *, brief, collect, delegate, dispatch, evidence, gate, lease_nonce, run_receipt, state, waiter_directory
+    *, brief, capture_root, collect, delegate, dispatch, env, evidence, gate, historical, lease_nonce, receipts,
+    run_receipt, state, waiter_directory
 ):
     waiting_brief = brief.with_name("upgrade-waiting.md")
     waiting_brief.write_text("DELEGATE_PRIVATE_UPGRADE_WAIT\n")
+    probe = write_probe_brief(brief.with_name("upgrade-probe.md"), lease_nonce)
     release = LockedReleaseGate.acquire(gate)
     cohort = None
     try:
@@ -109,13 +136,30 @@ def _prove_recovered_capacity(
         cohort.assert_live()
         evidence["live_owner_proof"] = prove_lifetime_owner_cohort(specifications, cohort)
         run_receipt.update_counts(running_task_count=2, live_lease_count=2)
+        operation_id, authority = prove_blocked_preparation(
+            delegate=delegate, env=env, state=state, receipts=receipts, capture_root=capture_root,
+            dispatch=dispatch, brief=probe,
+        )
+        require_probe_launches(gate, lease_nonce)
+        cohort.assert_live()
         release.release()
-        for index, response in enumerate(responses):
-            collect(response, "upgrade-recovered-%d" % index)
+        # A pending drain may deny queue inspection before final publication.
+        # Establish natural closure without asking the supervisor to reopen.
+        await_managed_lifetime_closure_until(
+            state, tuple(response["task_id"] for response in responses), time.monotonic() + 30,
+        )
+        collect(historical, "upgrade-historical-during-preparation")
     finally:
         release.release()
         if cohort is not None:
             cohort.close()
+    evidence["abandonment"] = prove_reopened_admission(
+        delegate=delegate, env=env, state=state, receipts=receipts, capture_root=capture_root,
+        dispatch=dispatch, collect=collect, brief=probe, operation_id=operation_id, authority=authority,
+        gate=gate, lease_nonce=lease_nonce,
+    )
+    for index, response in enumerate(responses):
+        collect(response, "upgrade-recovered-%d" % index)
 
 
 def finish_upgrade_recovery(
@@ -159,8 +203,9 @@ def finish_upgrade_recovery(
             and control.get("next_action") == "retry_dispatch",
             "upgrade migration did not authorize recovered capacity")
     _prove_recovered_capacity(
-        brief=brief, collect=collect, delegate=delegate, dispatch=dispatch, evidence=evidence, gate=gate,
-        lease_nonce=lease_nonce, run_receipt=run_receipt, state=state, waiter_directory=waiter_directory
+        brief=brief, capture_root=capture_root, collect=collect, delegate=delegate, dispatch=dispatch,
+        env=env, evidence=evidence, gate=gate, historical=historical, lease_nonce=lease_nonce, receipts=receipts,
+        run_receipt=run_receipt, state=state, waiter_directory=waiter_directory,
     )
     collect(historical, "upgrade-historical-after-removal")
     require_committed_history(historical_directory, history, memo_ledger, "upgrade recovery mutated historical task evidence")

@@ -14,6 +14,7 @@ from scripts.acceptance.evidence.source import MAX_SOURCE_FILE
 from scripts.acceptance.evidence.source import VerificationError
 from scripts.acceptance.evidence.source import _bounded_file_bytes
 from scripts.release_verification.published.destinations import EvidenceDestinations
+from scripts.release_verification.published.destinations import CHECKSUMS, LAUNCHER, WRAPPER
 from scripts.release_verification.published.destinations import MANIFEST
 from scripts.release_verification.published.destinations import SKILL_ROOT
 from scripts.release_verification.published.registry import MAX_PACKAGE
@@ -30,6 +31,8 @@ _MAX_PACKAGE_EXPANDED = 64 * 1024 * 1024
 class PackageContents:
     manifest: dict
     skill_digests: dict[str, str]
+    checksums: bytes | None
+    launchers: frozenset[str]
 
 
 def read_package_bytes(tarball: Path) -> bytes:
@@ -37,8 +40,10 @@ def read_package_bytes(tarball: Path) -> bytes:
 
 
 def read_package(data: bytes) -> PackageContents:
-    """Read package.json and every packaged skill file digest without extracting to disk."""
+    """Read package identity and release inputs without extracting to disk."""
     manifest: dict | None = None
+    checksums = None
+    launchers = set()
     digests: dict[str, str] = {}
     destinations = EvidenceDestinations()
     expanded = 0
@@ -53,6 +58,12 @@ def read_package(data: bytes) -> PackageContents:
                 destination = destinations.claim(member.name, directory=member.isdir())
                 if destination == MANIFEST:
                     manifest = _package_manifest(bundle, member)
+                elif destination == CHECKSUMS:
+                    checksums = _metadata(bundle, member)
+                elif destination in (LAUNCHER, WRAPPER):
+                    if not member.isfile() or not member.size or not member.mode & 0o100:
+                        raise VerificationError("npm_pack_member_invalid", "npm-pack")
+                    launchers.add(destination.as_posix())
                 elif destination is not None:
                     relative = destination.relative_to(SKILL_ROOT).as_posix()
                     digests[relative] = _member_digest(bundle, member)
@@ -62,7 +73,7 @@ def read_package(data: bytes) -> PackageContents:
         raise VerificationError("npm_pack_archive_invalid", "npm-pack") from None
     if manifest is None:
         raise VerificationError("npm_pack_manifest_missing", "npm-pack")
-    return PackageContents(manifest, digests)
+    return PackageContents(manifest, digests, checksums, frozenset(launchers))
 
 
 def _member_digest(bundle: tarfile.TarFile, member: tarfile.TarInfo) -> str:
@@ -73,15 +84,19 @@ def _member_digest(bundle: tarfile.TarFile, member: tarfile.TarInfo) -> str:
         return hashlib.sha256(source.read(MAX_SOURCE_FILE + 1)).hexdigest()
 
 
-def _package_manifest(bundle: tarfile.TarFile, member: tarfile.TarInfo) -> dict:
+def _metadata(bundle: tarfile.TarFile, member: tarfile.TarInfo) -> bytes:
     source = bundle.extractfile(member) if member.isfile() else None
     if source is None or member.size > MAX_OUTPUT:
         raise VerificationError("npm_pack_member_invalid", "npm-pack")
     with source:
-        try:
-            value = json.loads(source.read(MAX_OUTPUT + 1))
-        except (UnicodeError, json.JSONDecodeError, RecursionError):
-            raise VerificationError("npm_pack_manifest_invalid", "npm-pack") from None
+        return source.read(MAX_OUTPUT + 1)
+
+
+def _package_manifest(bundle: tarfile.TarFile, member: tarfile.TarInfo) -> dict:
+    try:
+        value = json.loads(_metadata(bundle, member))
+    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        raise VerificationError("npm_pack_manifest_invalid", "npm-pack") from None
     if not isinstance(value, dict):
         raise VerificationError("npm_pack_manifest_invalid", "npm-pack")
     return value

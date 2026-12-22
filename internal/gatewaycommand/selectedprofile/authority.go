@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/sdk"
+	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/nativeupgrade"
@@ -18,9 +19,22 @@ import (
 
 // Profile binds SDK state to the Native predicate catalog for this invocation.
 type Profile struct {
-	Client     sdk.Client
-	Directory  string
-	Predicates predicate.Registry
+	Client           sdk.Client
+	Directory        string
+	Predicates       predicate.Registry
+	RegisterProfile  func(context.Context, string, string) error
+	HandoffOperation string
+}
+
+func CheckStart(root string) error {
+	pending, err := activation.Pending(root)
+	if err != nil {
+		return err
+	}
+	if pending {
+		return activation.ErrConflict
+	}
+	return nil
 }
 
 func (c Profile) Inspect(ctx context.Context) (deviceclient.LocalContextInfo, error) {

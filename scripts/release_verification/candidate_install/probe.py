@@ -37,14 +37,16 @@ class BootstrapTarget:
     ``command_directory`` is the only installed directory on the probe's PATH and
     ``delegate`` the installed entry that ``delegate`` must resolve to there.
     ``supervisor_directory`` holds the supervisor pair the installation ships: the
-    command directory itself for an archive install, the keg's libexec for Homebrew,
-    which never joins PATH. ``binaries`` are this installation's selected paths.
+    selected release for an archive install, the keg's libexec for Homebrew,
+    which never joins PATH. Homebrew activates the original archive under the
+    probe's own HOME on the first dispatch.
     """
 
     command_directory: Path
     delegate: Path
     supervisor_directory: Path
     binaries: InstalledExecutables
+    homebrew_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -105,3 +107,20 @@ def require_bootstrap(observation: object, binaries: InstalledExecutables) -> Bo
                     BOOTSTRAP_SHUTDOWN)):
         raise VerificationError("install_bootstrap_mismatch", STAGE)
     return observation
+
+
+def require_formula_bootstrap(observation: object, delegate: Path, version: str) -> BootstrapObservation:
+    """Require the verified linked entry and one managed runtime for all other roles.
+
+    The probe checks its own HOME and live selection before disposal. Validate
+    the returned shape and exact version as well, without trusting a PATH pair.
+    """
+    if not isinstance(observation, BootstrapObservation):
+        raise VerificationError("install_bootstrap_mismatch", STAGE)
+    directory = observation.binaries.delegate_run.parent
+    suffix = Path(".local/share/delegation-layer/installations/homebrew/releases")
+    if (directory.parent.parts[-len(suffix.parts):] != suffix.parts
+            or not directory.name.startswith(version + "-") or not directory.name.removeprefix(version + "-")):
+        raise VerificationError("install_bootstrap_mismatch", STAGE)
+    expected = InstalledExecutables(delegate, directory / "delegate-run", directory / "pueue", directory / "pueued")
+    return require_bootstrap(observation, expected)

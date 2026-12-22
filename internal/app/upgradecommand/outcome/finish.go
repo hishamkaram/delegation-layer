@@ -36,7 +36,7 @@ func Finish(a commandinput.Values, response controlresponse.Envelope, outcome in
 	}
 	if validationErr == nil && outcome.Report != (infraupgrade.UpgradeReport{}) {
 		report := outcome.Report
-		control.Upgrade = &supervisorupgrade.Response{OperationID: string(report.OperationID), Mode: string(report.Mode), Phase: string(report.Phase), Completed: report.Completed}
+		control.Upgrade = &supervisorupgrade.Response{OperationID: string(report.OperationID), Mode: string(report.Mode), Phase: string(report.Phase), Completed: report.Completed, Abandoned: report.Abandoned}
 		control.MigrationPhase = string(report.Phase)
 	}
 	if err := errors.Join(cause, validationErr); err != nil {
@@ -50,12 +50,7 @@ func Finish(a commandinput.Values, response controlresponse.Envelope, outcome in
 	control.State = "blocked"
 	switch outcome.Condition {
 	case infraupgrade.UpgradePending, infraupgrade.UpgradeBusy:
-		control.NextAction = "repeat_supervisor_ensure_owner"
-		if startreview.StartRequiresReview(outcome.ReasonCode) {
-			control.NextAction = "stop_and_report"
-		} else if strings.HasPrefix(outcome.ReasonCode, "ordinary_migration_") {
-			control.NextAction = "run_supervisor_migrate"
-		}
+		pendingAction(control, outcome.ReasonCode)
 		return response, 3, nil
 	case infraupgrade.UpgradeRefused:
 		return supervisorview.Failure(response, "supervisor upgrade was refused", 1)
@@ -75,6 +70,20 @@ func Finish(a commandinput.Values, response controlresponse.Envelope, outcome in
 	case infraupgrade.UpgradeOK:
 	}
 	return finishSuccessfulSupervisorUpgrade(a, response, outcome)
+}
+
+func pendingAction(control *controlresponse.SupervisorControl, reason string) {
+	control.NextAction = "repeat_supervisor_ensure_owner"
+	switch {
+	case reason == "abandonment_pending":
+		control.NextAction = "repeat_abandon_upgrade"
+	case reason == "installation_upgrade_pending":
+		control.NextAction = "inspect_installation_upgrade"
+	case startreview.StartRequiresReview(reason):
+		control.NextAction = "stop_and_report"
+	case strings.HasPrefix(reason, "ordinary_migration_"):
+		control.NextAction = "run_supervisor_migrate"
+	}
 }
 
 func supervisorUpgradeFailureReason(ownerReason string, validationErr error, fallback string) string {
@@ -98,6 +107,11 @@ func finishSuccessfulSupervisorUpgrade(a commandinput.Values, response controlre
 			control.NextAction = "retry_dispatch"
 			return response, 0, nil
 		}
+	}
+	if outcome.Report.Abandoned {
+		control.State = "upgrade_abandoned"
+		control.NextAction = "inspect_supervisor_status"
+		return response, 0, nil
 	}
 	if outcome.Report.Phase == infraupgrade.UpgradeAwaitingInstallation {
 		control.State = "upgrade_prepared"

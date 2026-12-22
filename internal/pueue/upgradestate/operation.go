@@ -21,6 +21,7 @@ type UpgradePhase string
 
 const (
 	UpgradeDraining             UpgradePhase = "draining"
+	UpgradeAbandoning           UpgradePhase = "abandoning"
 	UpgradeAwaitingInstallation UpgradePhase = "awaiting_installation"
 	UpgradeAuthorized           UpgradePhase = "authorized"
 	UpgradeMigrating            UpgradePhase = "migrating"
@@ -40,14 +41,16 @@ type PrivateUpgradeError struct {
 func (e *PrivateUpgradeError) Error() string { return e.ReasonCode + ": " + e.Err.Error() }
 func (e *PrivateUpgradeError) Unwrap() error { return e.Err }
 
-// PrivateUpgradeObservation is a journal/history observation. Completed
-// identifies the immutable winning operation; it grants no mutation authority.
+// Completed and Abandoned are mutually exclusive historical outcomes.
+// An active abandoning journal still fences admission until its removal.
 type PrivateUpgradeObservation struct {
 	OperationID UpgradeOperationID          `json:"operation_id"`
 	Mode        UpgradeMode                 `json:"mode"`
 	Phase       UpgradePhase                `json:"phase"`
 	Predecessor supervisorref.SupervisorRef `json:"predecessor"`
 	Completed   bool                        `json:"completed,omitempty"`
+	Abandoned   bool                        `json:"abandoned,omitempty"`
+	Coordinated bool                        `json:"coordinated,omitempty"`
 	// Target is canonical completed-record metadata, never public JSON.
 	Target supervisorref.SupervisorRef `json:"-"`
 }

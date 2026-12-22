@@ -19,7 +19,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/controlpin"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/drainread"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/drainrecord"
-	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/generationfacts"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/identityrecord"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/migration"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/migrationhistory"
@@ -34,7 +33,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradeview"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
-	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
@@ -47,83 +45,6 @@ func requirePrivateUpgradeAuthority(ctx context.Context, root taskdir.RootPin, o
 		return err
 	}
 	return controlpin.Check(ctx, root)
-}
-
-func BeginPrivateUpgradeWithLock(ctx context.Context, root taskdir.RootPin, mode upgradestate.UpgradeMode, options Options) (upgradestate.PrivateUpgradeObservation, error) {
-	if err := requirePrivateUpgradeAuthority(ctx, root, options); err != nil {
-		return upgradestate.PrivateUpgradeObservation{}, err
-	}
-	if mode != upgradestate.UpgradeReactive && mode != upgradestate.UpgradeOperationRequired {
-		return upgradestate.PrivateUpgradeObservation{}, protocol.ErrBinding
-	}
-	if record, found, err := drainread.Read(root, ""); err != nil {
-		return upgradestate.PrivateUpgradeObservation{}, err
-	} else if found {
-		// A retried begin reports this fence as accepted, so a drain whose
-		// publication never reached its barrier is acknowledged first.
-		if err = recordfile.Acknowledge(filepath.Join(root.Root(), privatepath.SupervisorDirectory)); err != nil {
-			return upgradestate.PrivateUpgradeObservation{}, err
-		}
-		err = guardPrivateGeneration(ctx, root.Root(), options.PrivateGenerationGuard, func() error { return controlpin.Check(ctx, root) })
-		return record.Observation(), err
-	}
-	facts, err := generationfacts.Load(root.Root())
-	if err != nil {
-		return upgradestate.PrivateUpgradeObservation{}, err
-	}
-	if !facts.PublishedFound {
-		return upgradestate.PrivateUpgradeObservation{}, ErrPrivateSupervisorNotInitialized
-	}
-	complete, err := facts.Complete(facts.Published, false)
-	if err != nil {
-		return upgradestate.PrivateUpgradeObservation{}, err
-	}
-	if !complete {
-		return upgradestate.PrivateUpgradeObservation{}, ErrPrivateSupervisorTransitionIncomplete
-	}
-	id, err := randomid.NewRandomID()
-	if err != nil {
-		return upgradestate.PrivateUpgradeObservation{}, err
-	}
-	candidate := drainrecord.Record{Root: drainread.Subject(root), Predecessor: facts.Published, OperationID: upgradestate.UpgradeOperationID("upgrade-v1:" + id), Mode: mode, Phase: upgradestate.UpgradeDraining}
-	accepted, err := commitPrivateUpgradeBegin(ctx, root, candidate, options)
-	if accepted.OperationID == "" {
-		return upgradestate.PrivateUpgradeObservation{}, err
-	}
-	return accepted.Observation(), err
-}
-
-func commitPrivateUpgradeBegin(ctx context.Context, root taskdir.RootPin, candidate drainrecord.Record, options Options) (drainrecord.Record, error) {
-	var accepted drainrecord.Record
-	err := guardPrivateGeneration(ctx, root.Root(), options.PrivateGenerationGuard, func() error {
-		var acceptErr error
-		accepted, acceptErr = acceptPrivateUpgradeWithinCommit(ctx, root, candidate, options)
-		return acceptErr
-	})
-	return accepted, err
-}
-
-func acceptPrivateUpgradeWithinCommit(ctx context.Context, root taskdir.RootPin, candidate drainrecord.Record, options Options) (drainrecord.Record, error) {
-	if err := requirePrivateUpgradeAuthority(ctx, root, options); err != nil {
-		return drainrecord.Record{}, err
-	}
-	current, found, err := bootstraprecord.Read(root.Root())
-	if err != nil {
-		return drainrecord.Record{}, err
-	}
-	if found && (current.DrainV1 != nil || current.Restart != nil || bootstraprecord.RuntimePending(current)) {
-		return drainrecord.Record{}, ErrPrivateSupervisorTransitionIncomplete
-	}
-	fresh, err := generationfacts.Load(root.Root())
-	if err != nil {
-		return drainrecord.Record{}, err
-	}
-	complete, err := fresh.Complete(candidate.Predecessor, false)
-	if err != nil || !complete || fresh.Published != candidate.Predecessor {
-		return drainrecord.Record{}, prooferr.Classify(ErrPrivateSupervisorTransitionIncomplete, err)
-	}
-	writeErr := writePrivateUpgrade(root.Root(), candidate, found)
-	return drainproof.Winner(root, candidate, writeErr)
 }
 
 func writePrivateUpgrade(root string, record drainrecord.Record, replace bool) error {
@@ -212,39 +133,6 @@ func validatePrivateUpgradeReselectionConfig(root string, predecessor supervisor
 	return errors.Join(configErr, closeErr)
 }
 
-func AdvancePrivateUpgradeDrainWithLock(ctx context.Context, root taskdir.RootPin, op upgradestate.UpgradeOperationID, options Options) (upgradestate.PrivateUpgradeObservation, error) {
-	if op == "" {
-		return upgradestate.PrivateUpgradeObservation{}, upgradestate.ErrPrivateUpgradeOperation
-	}
-	if err := requirePrivateUpgradeAuthority(ctx, root, options); err != nil {
-		return upgradestate.PrivateUpgradeObservation{}, err
-	}
-	record, found, err := drainread.Read(root, op)
-	if err != nil || !found {
-		return upgradestate.PrivateUpgradeObservation{}, prooferr.Classify(upgradestate.ErrPrivateUpgradeNotRetained, err)
-	}
-	if record.Phase != upgradestate.UpgradeDraining {
-		return drainproof.Acknowledge(root, record.Observation())
-	}
-	client, record, err := preparePrivateUpgradeDrainPredecessor(ctx, root, record, options)
-	if err != nil {
-		return record.Observation(), err
-	}
-	authErr := client.authorizePrivateMigrationQueue(ctx, root.Root(), client)
-	if closeErr := client.CloseAfterPending(authErr); authErr != nil || closeErr != nil {
-		return record.Observation(), errors.Join(authErr, closeErr)
-	}
-	updated := record
-	updated.Phase = upgradestate.UpgradeAuthorized
-	if record.Mode == upgradestate.UpgradeOperationRequired {
-		updated.Phase = upgradestate.UpgradeAwaitingInstallation
-	}
-	if err = replacePrivateUpgrade(ctx, root, record, updated, options); err != nil {
-		return record.Observation(), err
-	}
-	return updated.Observation(), nil
-}
-
 func AuthorizePrivateUpgradeCompletionWithLock(ctx context.Context, root taskdir.RootPin, op upgradestate.UpgradeOperationID, options Options) (upgradestate.PrivateUpgradeObservation, error) {
 	if op == "" {
 		return upgradestate.PrivateUpgradeObservation{}, upgradestate.ErrPrivateUpgradeOperation
@@ -260,6 +148,9 @@ func AuthorizePrivateUpgradeCompletionWithLock(ctx context.Context, root taskdir
 	record, found, err := drainread.Read(root, op)
 	if err != nil || !found {
 		return upgradestate.PrivateUpgradeObservation{}, prooferr.Classify(upgradestate.ErrPrivateUpgradeNotRetained, err)
+	}
+	if err = record.RequireOwner(options.CoordinatedUpgrade); err != nil {
+		return upgradestate.PrivateUpgradeObservation{}, err
 	}
 	if record.Phase == upgradestate.UpgradeAuthorized || record.Phase == upgradestate.UpgradeMigrating {
 		return drainproof.Acknowledge(root, record.Observation())
@@ -308,6 +199,9 @@ func CompletePrivateUpgradeWithLock(ctx context.Context, root taskdir.RootPin, o
 	drain, found, err := drainread.Read(root, op)
 	if err != nil || !found {
 		return nil, observation, prooferr.Classify(upgradestate.ErrPrivateUpgradeNotRetained, err)
+	}
+	if err = drain.RequireOwner(options.CoordinatedUpgrade); err != nil {
+		return nil, observation, err
 	}
 	observation = drain.Observation()
 	if drain.Phase != upgradestate.UpgradeAuthorized && drain.Phase != upgradestate.UpgradeMigrating {
@@ -875,8 +769,8 @@ func commitPrivateUpgradePublicationWithinGuard(ctx context.Context, pin taskdir
 	return clearPrivateUpgradeWithinCommit(ctx, pin, drain)
 }
 
-// clearPrivateUpgradeWithinCommit is used only after native completion and
-// completed history are durable. Generic startup and identity clear never call it.
+// Only the upgrade owner may clear its exact fence after durably recording
+// completion or abandonment. Generic startup and identity clear never call it.
 func clearPrivateUpgradeWithinCommit(ctx context.Context, root taskdir.RootPin, expected drainrecord.Record) error {
 	if err := requireRuntimeRestartBootstrapEX(ctx, root.Root()); err != nil {
 		return err
@@ -889,7 +783,7 @@ func clearPrivateUpgradeWithinCommit(ctx context.Context, root taskdir.RootPin, 
 		return prooferr.Classify(protocol.ErrBinding, err)
 	}
 	if err = os.Remove(bootstraprecord.Path(root.Root())); err != nil {
-		return fmt.Errorf("%w: clear completed upgrade fence: %w", protocol.ErrConfiguration, err)
+		return fmt.Errorf("%w: clear resolved upgrade fence: %w", protocol.ErrConfiguration, err)
 	}
 	return recordfile.SyncDirectory(filepath.Join(root.Root(), privatepath.SupervisorDirectory))
 }

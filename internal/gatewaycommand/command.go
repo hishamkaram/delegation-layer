@@ -21,7 +21,9 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/doctor"
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/foreground"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/internal/foregroundstop"
 	gatewayreply "github.com/hishamkaram/delegation-layer/internal/gatewaycommand/reply"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/selectedprofile"
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/workspace"
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/input"
@@ -84,9 +86,18 @@ func Run(parent context.Context, a input.Arguments, rawRoot string, jsonOutput b
 	return gatewayoutput.Present(response, err, jsonOutput, stdout, stderr)
 }
 
+func (c invocation) serveProfile() selectedprofile.Profile {
+	profile := c.dependencies.Selected(c.profile)
+	profile.HandoffOperation = c.arguments.HandoffOperation
+	return profile
+}
+
 func (c invocation) requireSelectedRoot(ctx context.Context) error {
 	local, err := c.dependencies.Client.ProfileMigrationSource(ctx, c.profile)
 	if err != nil {
+		if c.arguments.Action == "serve" {
+			return errors.Join(err, foregroundstop.Interrupted(ctx, c.serveProfile(), c.root))
+		}
 		return err
 	}
 	if local.DelegateRoot != c.root {
@@ -114,7 +125,7 @@ func (c invocation) execute(ctx context.Context, response gatewayreply.Response)
 	case "disconnect":
 		return disconnect.Run(ctx, c.arguments, c.profile, c.dependencies, c.diagnostic, response)
 	case "serve":
-		return foreground.Serve(ctx, c.dependencies.Selected(c.profile), response)
+		return foreground.Serve(ctx, c.serveProfile(), response)
 	case "service":
 		return c.dependencies.ServiceSelection(c.profile).Run(ctx, c.arguments.ServiceAction, response)
 	default:

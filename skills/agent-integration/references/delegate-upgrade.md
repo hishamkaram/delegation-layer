@@ -39,6 +39,45 @@ its installed formula. Use that exact formula for `brew upgrade`; the executable
 name `delegate` does not establish a formula name. If native inventory cannot
 establish the package, stop with the preserved OP instead of guessing.
 
+### Managed installation
+
+If installed help supports `delegate upgrade`, read `delegate upgrade --status --json`
+before replacing files. Keep the same installation and operation. Follow
+the reported action even for an offer. If it says `stop_and_report`, report
+the reason and operation ID and stop, including on exit 3. Do not start a
+manual supervisor handoff alongside a managed update.
+
+Explain that the default cancels running and queued tasks on participating
+roots. Preserve the user's saved policy or explicit override. For a one-time
+choice use `--ask` in a terminal or `--tasks=wait` to let tasks finish.
+Use `--set-default` only to save a requested policy. Without an answer, leave
+the offer pending. For manual mode let the user finish or cancel work, then
+use `delegate upgrade --continue` as authorized.
+
+If an offered release disappears, supply the same verified package.
+If unavailable, only an authorized withdrawal may use
+`delegate upgrade --discard-offer OP` after verifying the exact ID and
+`offered` phase. Report `withdrawn` as removal of the offer with no task
+cancellation. Preserve refusals after preparation begins.
+
+For a managed shell install use `delegate upgrade`. For global npm or Homebrew
+use the verified original package manager. A compatible running host checks
+for updates. Otherwise activation can occur on the next active command.
+Use `delegate upgrade` to apply the installed package now. A version read
+does not activate it. Quiesce authorized external writers separately.
+Delegate coordinates compatible schedulers, registered connectors and task
+admission. Keep previously paused schedules and stopped services inactive.
+
+Report the returned state and any requested stops. An interrupted upgrade can
+resume at graphical login. Before a grant the coordinator can restore previous
+service. Canceled tasks stay canceled. After a grant retain the target.
+Report pending plugin or skill work separately. Never overwrite local edits,
+enable hooks or change trust as part of recovery. Follow **Verify and restore**
+below after a managed update. Skip the manual steps unless independently
+required for a legacy handoff.
+
+### Legacy handoff
+
 Quiesce authorized scheduler, connector and external producers through their
 supported controls, including other-root aliases to the same private endpoint.
 Drain fences participating admissions only. Preserve definitions, service
@@ -60,8 +99,19 @@ A proactive operation requires explicit completion, including same-path updates.
 
 ## Installation already replaced or operation interrupted
 
-Inspect the existing OP before another mutation. Ordinary
-`delegate supervisor ensure-owner --json` resumes a reactive handoff when the
+Inspect the existing OP before another mutation. If an installation operation
+owns the root, follow `delegate upgrade --status --json` and its reported
+action. For an interrupted manual preparation the user wants to withdraw,
+check installed support and same-root supervisor status first. Only an eligible
+drain before installation authorization can use
+`delegate supervisor ensure-owner --abandon-upgrade OP --json`.
+Keep the exact OP. Repeat only for clean `repeat_abandon_upgrade` guidance.
+`upgrade_abandoned` releases that drain. Inspect readiness separately.
+Do not withdraw an installation grant, clear an uncertain Start or abandon
+a coordinated root. Keep any refusal and its next action.
+
+For a separate reactive handoff, ordinary
+`delegate supervisor ensure-owner --json` resumes it when the
 selected installed pair changed. Do not create a replacement OP, reinstall
 again, or repeatedly refresh the owner to escape a blocker.
 
@@ -201,7 +251,10 @@ and next action rather than resetting records or retrying automatically.
 For a saved SDK root token that no longer matches after a device-number change,
 use the installed `gateway repair-context` command only for the same original
 root, canonical path and inode. Do not re-enroll or edit the profile, credentials
-or task history. No automatic stable Darwin volume-identity mapping is used.
+or task history. On the local macOS APFS startup Data volume, a managed
+upgrade can verify a changed device number after reboot using evidence
+saved before recovery was armed. This does not change the procedure for
+a remaining mismatch or an explicitly repaired root.
 
 1. Select/install the reviewed compatible build. Run
    `delegate supervisor ensure-owner --refresh-owner --json` when an old helper

@@ -1,4 +1,4 @@
-"""Unique npm destinations for the manifest and verified skill tree."""
+"""Unique npm destinations for the manifest, package launchers, release and skill tree."""
 
 from __future__ import annotations
 
@@ -12,6 +12,10 @@ from scripts.release_verification.published.skill import safe_skill_path
 
 
 MANIFEST = PurePosixPath("package.json")
+CHECKSUMS = PurePosixPath("release/checksums.txt")
+LAUNCHER = PurePosixPath("scripts/installer/cli/launch.mjs")
+WRAPPER = PurePosixPath("scripts/install-agent-integration.mjs")
+_PROTECTED_FILES = (MANIFEST, CHECKSUMS, LAUNCHER, WRAPPER)
 SKILL_ROOT = PurePosixPath(SKILL_SOURCE_PREFIX)
 _PACKED_SKILL = "package/" + SKILL_SOURCE_PREFIX
 
@@ -40,9 +44,15 @@ class EvidenceDestinations:
         parts = path.parts
         if not parts:
             return None
-        if _key(parts[0]) == MANIFEST.name:
-            if name != "package/" + MANIFEST.name or directory:
+        keys = tuple(map(_key, parts))
+        for protected in _PROTECTED_FILES:
+            common = min(len(keys), len(protected.parts))
+            if keys[:common] != protected.parts[:common]:
+                continue
+            if (name != "package/" + path.as_posix() or parts != protected.parts[:len(parts)]
+                    or directory != (len(parts) < len(protected.parts))):
                 raise VerificationError("npm_pack_member_invalid", "npm-pack")
+            break
         else:
             prefix = parts[:len(SKILL_ROOT.parts)]
             expected = SKILL_ROOT.parts[:len(prefix)]

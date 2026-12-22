@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from scripts.release_verification.defaults import exercise_default_path
 from scripts.release_verification.executables import inspect_binaries
 from scripts.release_verification.installation import installed_executables
@@ -38,7 +38,7 @@ _VIEW_FIELDS = ("name", "version", "dist.integrity", "dist.shasum", "dist.tarbal
 
 @dataclass(frozen=True)
 class _NpmSession:
-    """The one private npm environment every registry child of this run shares."""
+    """Private npm environment for registry queries or one installation."""
 
     ports: ConsumerPorts
     receipt: dict
@@ -98,15 +98,20 @@ def _install(
         archive: ArchiveFacts, manifest: SkillManifest, info: dict[str, str]) -> InstallFacts:
     base = session.layout.root / label
     base.mkdir(mode=0o700)
+    # The explicit and latest probes install to different bins. Each needs
+    # its own default root because only one installation may own a root.
+    install_home = base / "home"
+    install_home.mkdir(mode=0o700)
+    session = _open_session(session.ports, session.receipt, replace(session.layout, home=install_home))
     bin_dir, skill_dir = base / "bin", base / "skill"
     version_args = [] if tag is None else ["--version", tag]
     install_args = ["install-cli", *version_args, "--install-dir", str(bin_dir)]
     session.exec_package(f"npm-exec-{label}-install-cli", spec, install_args, timeout=600)
     session.exec_package(f"npm-exec-{label}-skill", spec, ["--target", str(skill_dir)], timeout=180)
-    require_exact_binaries(bin_dir)
+    selected = require_exact_binaries(bin_dir, home=session.layout.home, version=archive.package_version)
     explicit = label == "explicit"
     ledger = session.receipt if explicit else {"binaries": {}}
-    paths = inspect_binaries(bin_dir, ledger)
+    paths = inspect_binaries(selected, ledger)
     installed = installed_executables(paths)
     skill = observe_installed_skill(skill_dir)
     require_installed_skill(manifest.digests(), skill, "installed_skill_mismatch", "verify-skill")

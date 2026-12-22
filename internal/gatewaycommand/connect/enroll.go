@@ -20,6 +20,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/rootcontext"
 
 	"github.com/hishamkaram/delegation-layer-gateway/deviceclient"
+	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/selectedprofile"
 )
 
 func Run(ctx context.Context, args input.Arguments, root, profile string, deps gatewayoptions.Dependencies, diagnostic io.Writer, response gatewayreply.Response) (gatewayreply.Response, error) {
@@ -32,6 +33,11 @@ func Run(ctx context.Context, args input.Arguments, root, profile string, deps g
 	if args.Foreground {
 		return foreground.Serve(ctx, deps.Selected(profile), response)
 	}
+	if deps.RegisterProfile != nil {
+		if err = deps.RegisterProfile(ctx, root, profile); err != nil {
+			return response, err
+		}
+	}
 	return deps.ServiceSelection(profile).InstallAndStart(ctx, response)
 }
 
@@ -43,6 +49,9 @@ func enroll(ctx context.Context, args input.Arguments, root, profile string, dep
 	root, observed, err := rootcontext.Inspect(ctx, root, deps.Predicates, true, accessMode == deviceclient.AccessUnrestricted)
 	if err != nil {
 		return response, err
+	}
+	if checkErr := selectedprofile.CheckStart(root); checkErr != nil {
+		return response, checkErr
 	}
 	executable, err := currentexec.Resolve(deps.Executable)
 	if err != nil {

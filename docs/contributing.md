@@ -340,6 +340,14 @@ to the journal's owner. Moving the writer requires updating the permission
 and its fixtures. Test sources share the capability checks, while external
 tests can exercise the real entry points.
 
+The architecture test binary temporarily restarts itself with
+`GOMAXPROCS=1` when needed. This makes the pinned `go/packages` loader
+serialize type checks before they can race on a shared generic type in
+Go 1.27.5. Other test binaries keep their normal settings. Race detection
+stays enabled in the platform gate. When updating Go or `x/tools`, check
+`TestSharedIteratorResult` and the full guard under `-race` before removing
+this workaround.
+
 An import check cannot identify duplicated business decisions. Direct typed
 references cannot establish the behavior of a dynamic callback. Inspect those
 paths, the actual test selections and any source outside the host build during

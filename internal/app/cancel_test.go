@@ -145,6 +145,18 @@ func (f *savedPrivateCancelFixture) close(t *testing.T) {
 
 func (f *savedPrivateCancelFixture) cancel(t *testing.T) (int, controlresponse.Envelope) {
 	t.Helper()
+	return f.taskCommand(t, "cancel")
+}
+
+func (f *savedPrivateCancelFixture) taskCommand(t *testing.T, command string) (int, controlresponse.Envelope) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{command, f.taskID, "--root", f.root, "--json"}, &stdout, &stderr, f.dependencies(t))
+	return code, historicalcommand.Decode(t, stdout.Bytes(), stderr.Bytes(), code)
+}
+
+func (f *savedPrivateCancelFixture) dependencies(t *testing.T) Dependencies {
+	t.Helper()
 	deps := Dependencies{
 		ResourceChecker:             resourcecheck.Clear(),
 		PredicateRegistry:           predicate.Default,
@@ -153,9 +165,85 @@ func (f *savedPrivateCancelFixture) cancel(t *testing.T) (int, controlresponse.E
 		RunnerExecutable:            f.runner,
 	}
 	deps.SupervisorOptions.ControlOwnerExecutable = applaunch.Executable(t)
-	var stdout, stderr bytes.Buffer
-	code := Run([]string{"cancel", f.taskID, "--root", f.root, "--json"}, &stdout, &stderr, deps)
-	return code, historicalcommand.Decode(t, stdout.Bytes(), stderr.Bytes(), code)
+	return deps
+}
+
+func TestPublicRemovedTaskReportsCancellationWithoutSupervisor(t *testing.T) {
+	f := newSavedPrivateCancelFixture(t, queueprotocol.StateQueued)
+	code, cancelled := f.cancel(t)
+	if code != 0 || cancelled.Stop == nil || cancelled.Stop.Action != "remove" || cancelled.Stop.Acknowledged == nil || !*cancelled.Stop.Acknowledged {
+		t.Fatalf("missing initial queue removal: exit=%d stop=%+v", code, cancelled.Stop)
+	}
+	// The fixture reports a valid empty queue once its row file is gone.
+	if err := os.Remove(f.statusPath); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("busy lifetime owner", f.requireUnconfirmedWhileBusy)
+	commands := f.commands(t)
+	history := f.snapshot(t)
+	for _, c := range []struct {
+		command string
+		exit    int
+	}{{"status", 0}, {"collect", 1}} {
+		t.Run(c.command, func(t *testing.T) {
+			status := f.requireCancellationReport(t, c.command, c.exit)
+			requireRemovalGuidance(t, status, c.command, cancelled.Stop.RequestID)
+			var stdout, stderr bytes.Buffer
+			humanCode := Run([]string{c.command, f.taskID, "--root", f.root}, &stdout, &stderr, f.dependencies(t))
+			human := stdout.String() + stderr.String()
+			if humanCode != c.exit || !strings.Contains(human, "cancelled before provider launch") || !strings.Contains(human, "no result to collect") {
+				t.Fatalf("human %s exit=%d message=%q", c.command, humanCode, human)
+			}
+		})
+	}
+	f.assertHistoryRetained(t, history, cancelled)
+	if f.commands(t) != commands {
+		t.Fatal("resolved removal required a new queue command")
+	}
+}
+
+func (f *savedPrivateCancelFixture) requireUnconfirmedWhileBusy(t *testing.T) {
+	t.Helper()
+	owner, err := f.td.TryAcquireLifetimeOwnerContext(t.Context())
+	if owner != nil {
+		t.Cleanup(func() {
+			if releaseErr := owner.Release(); releaseErr != nil {
+				t.Error(releaseErr)
+			}
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	exit, response := f.taskCommand(t, "collect")
+	if exit != 3 || response.Liveness != "undetermined" || response.Status != "" || response.Outcome != nil {
+		t.Fatalf("acknowledgment overrode owner exclusion: exit=%d status=%s liveness=%s", exit, response.Status, response.Liveness)
+	}
+}
+
+func (f *savedPrivateCancelFixture) requireCancellationReport(t *testing.T, command string, wantExit int) controlresponse.Envelope {
+	t.Helper()
+	exit, response := f.taskCommand(t, command)
+	if exit != wantExit || response.Status != "cancelled_before_launch" || response.Admission != "admitted" || response.Liveness != "ended" || response.Publication != "unknown" {
+		t.Fatalf("removed task: exit=%d status=%q admission=%q liveness=%q publication=%q error=%q", exit, response.Status, response.Admission, response.Liveness, response.Publication, response.Error)
+	}
+	if response.TaskID != f.taskID || response.RootID != f.store.RootID || response.Pending != nil || response.Supervisor != nil || response.Continuation != nil || response.Outcome != nil || response.Payload != nil {
+		t.Fatalf("wrong identity or synthetic progress in %s", command)
+	}
+	return response
+}
+
+func requireRemovalGuidance(t *testing.T, response controlresponse.Envelope, command, requestID string) {
+	t.Helper()
+	if failure := response.Failure; failure == nil || failure.Code != "task_cancelled" || failure.Stage != command || failure.NextAction != "stop_and_report" {
+		t.Fatalf("cancellation guidance = %+v", failure)
+	}
+	if len(response.Stops) != 1 || response.Stops[0].RequestID != requestID || response.Stops[0].Terminated || response.Stops[0].Action != "remove" {
+		t.Fatalf("invalidated stop reply or fabricated termination: %+v", response.Stops)
+	}
+	if command == "collect" && !strings.Contains(response.Error, "no result to collect") || command == "status" && response.Error != "" {
+		t.Fatalf("unexpected %s error: %q", command, response.Error)
+	}
 }
 
 func (f *savedPrivateCancelFixture) commands(t *testing.T) string {

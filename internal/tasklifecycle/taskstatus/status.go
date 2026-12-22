@@ -14,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/interactionview"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/offerread"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/operatorview"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/removal"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/projected"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/queuereconcile"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/stopupdate"
@@ -27,13 +28,14 @@ func Status(store *taskdir.Store, td *taskdir.TaskDir, options superroute.Superv
 
 func StatusContext(ctx context.Context, store *taskdir.Store, td *taskdir.TaskDir, options superroute.SupervisorOptions, runner string, catalog commonprovider.Catalog) (result StatusResult, resultErr error) {
 	options.AdmissionStore = store
-	if handled, err := observeStoredStatus(ctx, store, td, options, catalog, &result); handled {
-		return result, err
+	handled, removalErr := observeStoredStatus(ctx, store, td, options, catalog, &result)
+	if handled {
+		return result, removalErr
 	}
 
 	req, meta, spec, metaHash, err := td.PreparedIdentity()
 	if err != nil {
-		return result, err
+		return result, errors.Join(err, removalErr)
 	}
 	submission, err := td.ReadSubmission()
 	if task.RecordAbsent(err) {
@@ -42,17 +44,19 @@ func StatusContext(ctx context.Context, store *taskdir.Store, td *taskdir.TaskDi
 		// its truthful cause without inventing execution or terminal outcome.
 		result.Stops, err = offerread.ReadTimeoutRecords(td)
 		result.StopsRead = err == nil
-		return result, err
+		return result, errors.Join(err, removalErr)
 	}
 	if err != nil {
-		return result, err
+		return result, errors.Join(err, removalErr)
 	}
+	// A failed local cancellation read cannot stand in for a queue
+	// observation. Preserve both causes and never issue a continuation.
 	result.ControlObservation = true
 	prepared, err := options.ObserveSubmittedSupervisor(ctx, store, submission, meta, runner)
 	if err != nil && !supervisorwait.UncertainOnly(err) {
 		// A successful preparation may return its client beside a later owned
 		// RootSH release fault. Dispose the client before returning that owner error.
-		return result, supervisorprivateadmission.ClosePrivateAdmissionTransition(prepared.Client, err)
+		return result, supervisorprivateadmission.ClosePrivateAdmissionTransition(prepared.Client, errors.Join(err, removalErr))
 	}
 	var observation queueobservation.Observation
 	var reconcileErr error
@@ -69,10 +73,9 @@ func StatusContext(ctx context.Context, store *taskdir.Store, td *taskdir.TaskDi
 	default:
 		observation, reconcileErr = queuereconcile.ReconcileStatus(ctx, store.Root, td, req, meta, spec, metaHash, options, &result.Observation)
 	}
-	if errors.Is(reconcileErr, prooferr.ErrUncertainDurability) {
-		// No queue state is established beside a failed proof, so no
-		// liveness or stop observation is derived from it.
-		return result, reconcileErr
+	if removalErr != nil || errors.Is(reconcileErr, prooferr.ErrUncertainDurability) {
+		// A failed proof or unreadable stop prevents further stop updates.
+		return result, errors.Join(reconcileErr, removalErr)
 	}
 	reconcileErr = errors.Join(reconcileErr, stopupdate.UpdateStatusStops(ctx, td, &result.Observation, observation))
 	if reconcileErr != nil && !supervisorwait.UncertainOnly(reconcileErr) {
@@ -130,5 +133,7 @@ func observeStoredStatus(ctx context.Context, store *taskdir.Store, td *taskdir.
 		}
 		return true, err
 	}
-	return false, nil
+	// Only proven removal completes observation here. Carry a local
+	// fault through the normal supervisor check on submitted tasks.
+	return removal.Observe(ctx, td, inspection, &result.Observation)
 }

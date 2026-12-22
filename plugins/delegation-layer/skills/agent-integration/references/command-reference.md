@@ -567,12 +567,20 @@ for freshness, no-result states, response bounds, exit codes and recovery.
 
 ## Supervisor owner control
 
-Installation handoff uses a stable operation, separate from task execution:
+For a managed installation use the [upgrade workflow](delegate-upgrade.md)
+before any supervisor mutation. `delegate upgrade --status --json` is passive.
+A managed update coordinates the registered roots and their active services.
+Its default cancels running and queued tasks.
+
+These lower-level commands are separate choices for a legacy handoff.
+Use `--abandon-upgrade OP` only for an authorized withdrawal of an exact
+eligible preparation before installation authorization.
 
 ```sh
 delegate supervisor ensure-owner --json
 delegate supervisor ensure-owner --prepare-upgrade --json
 delegate supervisor ensure-owner --complete-upgrade OP --refresh-owner --json
+delegate supervisor ensure-owner --abandon-upgrade OP --json
 ```
 
 Keep the root, OP and returned completion argv. Ordinary ensure starts/resumes

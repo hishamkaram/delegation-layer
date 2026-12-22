@@ -46,7 +46,7 @@ func (runtime Runtime) Ensure(ctx context.Context, a commandinput.Values, store 
 	// A verified maintenance-observation deadline already reports its cause; a
 	// later full diagnostic scan would repeat that observation without its time.
 	maintenanceDeadline := outcome.Condition == infraupgrade.UpgradeTimeout && outcome.ReasonCode == maintenancecore.MaintenanceDeadlineReason
-	if outcome.Report.Phase == infraupgrade.UpgradeDraining && !maintenanceDeadline {
+	if outcome.Report.Phase == infraupgrade.UpgradeDraining && !maintenanceDeadline && !request.Action.Coordination() {
 		diagnostic, _, diagnosticErr := maintenancediagnostic.Diagnostic(ctx, store, runtime.Lookup, options)
 		code, cause = upgradediagnostic.ApplyDiagnostic(result.SupervisorControl, code, cause, diagnostic.SupervisorControl, diagnosticErr)
 	}

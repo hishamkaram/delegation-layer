@@ -29,7 +29,7 @@ type epochProofReader interface {
 // Publish preserves every original fault. Matching readback must also
 // repeat the canonical durability barrier before the caller can acknowledge a
 // committed stop. It never interprets an unreadable/conflicting record as absent.
-func Publish[T Epoch | Stop | Attempt | Closed | ForegroundDone](ctx context.Context, control *taskdir.ControlDir, name string, record T) (bool, error) {
+func Publish[T Epoch | Stop | Attempt | Closed | ForegroundDone | replacement](ctx context.Context, control *taskdir.ControlDir, name string, record T) (bool, error) {
 	_, err := control.PutContext(ctx, name, record)
 	if err == nil {
 		return true, nil

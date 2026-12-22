@@ -49,8 +49,9 @@ class NpmInstallTests(support.PackedCandidateCase):
 
     def test_each_archive_channel_probes_its_own_installed_directory(self):
         self.verify(self.request(), channels=candidate_install.CHANNELS)
+        bins = [self.layout.root / name / "bin" for name in candidate_install.CHANNELS]
         self.assertEqual([(target.command_directory, target.supervisor_directory) for target in self.probe.targets],
-                         [(self.layout.root / name / "bin",) * 2 for name in candidate_install.CHANNELS])
+                         [(path, (path / ".delegate-current").resolve(strict=True)) for path in bins])
         self.finish_workspace()
 
     def test_install_needs_no_registry(self):

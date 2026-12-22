@@ -25,6 +25,7 @@ from scripts.release_verification.candidate_install.probe import BOOTSTRAP_SHUTD
 from scripts.release_verification.candidate_install.probe import BootstrapObservation
 from scripts.release_verification.candidate_install.probe import BootstrapTarget
 from scripts.release_verification.installation import InstalledExecutables
+from scripts.release_verification.executables import inspect_binaries
 from scripts.acceptance.evidence.source import VerificationError
 from scripts.release_verification.candidate_install.fault import STAGE, _fault
 from scripts.release_verification.candidate_install.disposal import _dispose
@@ -124,14 +125,33 @@ def _run(owner: DirectoryOwner, capture: OwnedDirectory, *, root: Path, target: 
     if found is None or Path(found).resolve() != target.delegate:
         raise VerificationError("candidate_bootstrap_delegate_mismatch", STAGE)
     paths = target.binaries.as_mapping()
+    supervisor = target.supervisor_directory
+    if target.homebrew_version is not None:
+        # The link appears during dispatch. The existing bootstrap core resolves
+        # each expected path only after admission and checks the runtime binding.
+        supervisor = home / ".local/share/delegation-layer/installations/homebrew/bin"
+        if os.path.lexists(supervisor):
+            raise VerificationError("candidate_bootstrap_not_fresh", STAGE)
+        paths.update({name: supervisor / name for name in INSTALLED_BINARIES if name != "delegate"})
+        facts["supervisor_directory"] = str(supervisor)
     installed = InstalledDefaults(
-        delegate=Path(found), supervisor_directory=target.supervisor_directory,
+        delegate=Path(found), supervisor_directory=supervisor,
         executables=tuple((name, paths[name]) for name in INSTALLED_BINARIES), env=env,
         state=isolated_default_state_path(home), workspace=workspace, brief=brief, response_directory=responses,
         cpu_guard=cpu_guard)
     facts["state"] = str(installed.state)
     closed = prove_installed_default_bootstrap(
         installed, supervisor_cleanups=ledger, capture_root=capture, disposal=disposal)
+    if target.homebrew_version is not None:
+        selected = supervisor.resolve(strict=True)
+        if (supervisor.readlink() != selected or selected.parent != supervisor.parent / "releases"
+                or not selected.name.startswith(target.homebrew_version + "-")):
+            raise VerificationError("install_bootstrap_mismatch", STAGE)
+        runtime = inspect_binaries(selected, {"binaries": {}})
+        if (closed.delegate, closed.runner, closed.client, closed.daemon) != (
+                target.delegate, runtime["delegate-run"], runtime["pueue"], runtime["pueued"]):
+            raise VerificationError("install_bootstrap_mismatch", STAGE)
+        facts["selected_release"] = str(selected)
     return installed.state, closed
 
 

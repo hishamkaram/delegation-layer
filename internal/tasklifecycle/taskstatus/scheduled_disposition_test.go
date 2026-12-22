@@ -61,6 +61,13 @@ func TestScheduledUnlaunchedProofRetainsSubmittedCancellationReference(t *testin
 	if _, err = guardianclosure.ReadClosureProof(t.Context(), td); !errors.Is(err, guardianclosure.ErrProofPending) {
 		t.Fatalf("proof fabricated native closure: %v", err)
 	}
+	// Neither a permanent refusal alone nor a negative queue reply proves
+	// that the submitted row was removed by this cancellation.
+	assertScheduledFenceCollectionHasNoTerminalFacts(t, store.Root, td)
+	if err = td.RecordStopReplyContext(t.Context(), id, stoprecord.StopReplyFacts{NumericTaskID: 7, Action: "remove", Acknowledged: false}); err != nil {
+		t.Fatal(err)
+	}
+	assertScheduledFenceCollectionHasNoTerminalFacts(t, store.Root, td)
 }
 
 func prepareScheduledNeverStartedSubmission(t *testing.T, td *taskdir.TaskDir) {

@@ -37,6 +37,11 @@ fi
 
 prompt=$(/bin/cat)
 case "$prompt" in
+  *DELEGATE_PRIVATE_UPGRADE_PROBE:"$lease_nonce"*)
+    printf '%s\t%s\n' "$lease_nonce" "$$" >> "$gate_path.upgrade-launches"
+    ;;
+esac
+case "$prompt" in
   *DELEGATE_TEAMS_WRITE:*)
     exec __PYTHON_EXECUTABLE__ -c __TEAMS_PROGRAM__ "$prompt" "$lease_nonce" "$@"
     ;;

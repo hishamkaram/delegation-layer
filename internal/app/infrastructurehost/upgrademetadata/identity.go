@@ -21,7 +21,7 @@ func Open(ctx context.Context, operation infrastructure.Operation, selected infr
 	if err := request.Context.ValidateContext(selected, inputs.Root, inputs.RootID); err != nil {
 		return nil, pin, err
 	}
-	if request.Action == infraupgrade.UpgradeStatus {
+	if request.Action.Passive() {
 		return nil, pin, infraprotocol.ErrOwnerRequest
 	}
 	store, resultErr = taskdir.OpenExistingStoreMetadataContext(ctx, inputs.Root, predicate.Default())

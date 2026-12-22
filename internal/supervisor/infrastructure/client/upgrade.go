@@ -32,7 +32,7 @@ func ProbeBoundUpgrade(ctx context.Context, store *taskdir.ReadOnlyStore, expect
 // RequestBoundUpgrade authenticates passed V5 status before one mutation. Neither
 // an uncertain write nor a failed exchange is retried, refreshed or downgraded.
 func RequestBoundUpgrade(ctx context.Context, store *taskdir.ReadOnlyStore, expected infrastartup.StartupReference, selection infraupgrade.UpgradeRequest) (infraupgrade.UpgradeOutcome, error) {
-	if selection.Action == infraupgrade.UpgradeStatus {
+	if selection.Action.Passive() {
 		return infraupgrade.UpgradeOutcome{}, infraorigin.ErrIdentity
 	}
 	request, pin, err := boundUpgradeRequest(ctx, store, expected, selection)
@@ -41,6 +41,9 @@ func RequestBoundUpgrade(ctx context.Context, store *taskdir.ReadOnlyStore, expe
 	}
 	status := request
 	status.Request = infraupgrade.UpgradeRequest{Action: infraupgrade.UpgradeStatus, Context: request.Request.Context}
+	if selection.Action.Coordination() {
+		status.Request.Action = infraupgrade.UpgradeCapabilities
+	}
 	handshake, err := ownerrpc.Upgrade(ctx, store, pin, status, infraupgrade.UpgradeClientHandshake)
 	if err != nil || handshake == (ownerframe.OwnerUpgradeReply{}) {
 		return infraupgrade.UpgradeOutcome{}, err

@@ -5,13 +5,114 @@ from unittest.mock import patch
 from unittest.mock import Mock
 from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.tasks import publication
+from scripts.acceptance.private_cli.upgrade import abandon
 from scripts.acceptance.private_cli.upgrade import history as upgrade_history
 from scripts.acceptance.private_cli.upgrade import live as upgrade_live
+from scripts.acceptance.private_cli.upgrade import recovery
 from scripts.acceptance.private_cli.fixture.tests.installation import materialize_supervisor_pair
+from scripts.acceptance.private_cli.fixture.upgrade import require_probe_launches, write_probe_brief
 from scripts.acceptance.private_cli.upgrade.tests.fixture import InstalledCase
 
 
 class WarmUpgradeTests(InstalledCase):
+    def test_committed_collection_uses_the_bound_closure_reader_for_its_exact_task(self):
+        task_id = "f" * 32
+        reader = Mock(return_value={"tasks": {task_id: {"launches": [{"pid": 42}]}}})
+        _, collect = recovery._upgrade_task_operations(
+            attempted_task_ids=[task_id], capture_root=None, delegate=self.root / "delegate", env={},
+            evidence={"tasks": [task_id]}, receipts=self.root, run_receipt=Mock(), state=self.state,
+            workspace=self.root, closure_reader=reader,
+        )
+        with patch.object(recovery, "run_json", side_effect=[{}, {"outcome": {"verdict": "committed"}}]):
+            closure = collect({"task_id": task_id}, "already-finished")
+        reader.assert_called_once_with(self.state, (task_id,))
+        self.assertEqual(closure["tasks"][task_id]["launches"], [{"pid": 42}])
+
+    def test_upgrade_turns_exclude_preflight_and_reject_a_second_or_unregistered_process(self):
+        gate = self.root / "gate"
+        nonce = "d" * 32
+        probe = write_probe_brief(self.root / "probe", nonce, wait=True)
+        self.assertIn("DELEGATE_PRIVATE_UPGRADE_WAIT", probe.read_text())
+        require_probe_launches(gate, nonce)
+        log = self.root / "gate.upgrade-launches"
+        log.write_text(nonce + "\t123\n")
+        first = [{"pid": 121}, {"pid": 123}]
+        second = [{"pid": 125}]
+        self.assertEqual(require_probe_launches(gate, nonce, first), (123,))
+        with self.assertRaisesRegex(RuntimeError, "registered"):
+            require_probe_launches(gate, nonce, second)
+        with self.assertRaisesRegex(RuntimeError, "nonce"):
+            require_probe_launches(gate, "f" * 32, first)
+        with self.assertRaisesRegex(RuntimeError, "refused"):
+            require_probe_launches(gate, nonce)
+        with log.open("a") as stream:
+            stream.write(nonce + "\t125\n")
+        with self.assertRaisesRegex(RuntimeError, "count"):
+            require_probe_launches(gate, nonce, first)
+        self.assertEqual(require_probe_launches(gate, nonce, first, second), (123, 125))
+
+    def test_blocked_dispatch_requires_store_absence_and_preserves_unresolved_cleanup(self):
+        pending = []
+        requests = []
+        dispatch, _ = recovery._upgrade_task_operations(
+            attempted_task_ids=pending, capture_root=None, delegate=self.root / "delegate", env={},
+            evidence={"tasks": []}, receipts=self.root, run_receipt=Mock(), state=self.state, workspace=self.root,
+        )
+
+        def refuse(_delegate, _env, args, **options):
+            self.assertEqual(options["expected"], (2,))
+            task_id = args[args.index("--id") + 1]
+            requests.append(task_id)
+            if len(requests) == 2:
+                (self.state / "tasks" / task_id).mkdir(parents=True)
+            return {"task_id": task_id, "task_record": "unknown", "admission": "unknown",
+                    "failure": {"stage": "start-supervisor", "code": "supervisor_setup_failed"}}
+
+        with patch.object(recovery, "run_json", side_effect=refuse):
+            dispatch(self.root / "delegate", "blocked", self.root / "brief", expect_blocked=True)
+            self.assertEqual(pending, [])
+            with self.assertRaisesRegex(RuntimeError, "before creating"):
+                dispatch(self.root / "delegate", "contradiction", self.root / "brief", expect_blocked=True)
+        self.assertEqual(pending, [requests[1]])
+
+    def test_abandonment_requires_exact_release_without_installation_or_readiness(self):
+        operation_id = "upgrade-v1:" + "d" * 32
+        report = {"operation_id": operation_id, "mode": "operation_required", "phase": "draining", "abandoned": True}
+        control = {"state": "upgrade_abandoned", "next_action": "inspect_supervisor_status", "upgrade": report}
+        abandon.require_released({"supervisor_control": control}, operation_id)
+        for change in ({"operation_id": "upgrade-v1:" + "e" * 32}, {"completed": True}, {"abandoned": False},
+                       {"phase": "authorized"},
+                       {"mode": "reactive"}, {"completion_command": ["delegate"]}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                abandon.require_released({"supervisor_control": {**control, "upgrade": {**report, **change}}},
+                                         operation_id)
+        with self.assertRaisesRegex(RuntimeError, "readiness"):
+            abandon.require_released({"supervisor_control": control, "status": "owner_ready"}, operation_id)
+
+    def test_abandonment_retries_only_same_pending_operation(self):
+        operation_id = "upgrade-v1:" + "d" * 32
+        report = {"operation_id": operation_id, "mode": "operation_required", "phase": "draining"}
+        pending = {"state": "blocked", "next_action": "repeat_supervisor_ensure_owner", "upgrade": report}
+        released = {"state": "upgrade_abandoned", "next_action": "inspect_supervisor_status",
+                    "upgrade": {**report, "abandoned": True}}
+        args = ["--abandon-upgrade", operation_id]
+        attempts = []
+
+        def reply(_delegate, _env, arguments, *, receipt, deadline, **_options):
+            self.assertEqual(arguments, [*args, "--json"])
+            attempts.append(deadline)
+            write_json(receipt, {"exit_code": 3 if len(attempts) == 1 else 0}, replace=True)
+            return {"supervisor_control": pending if len(attempts) == 1 else released}
+
+        with patch.object(abandon, "run_json", side_effect=reply):
+            abandon.await_release(self.root / "delegate", {}, args, self.root, operation_id, capture_root=None)
+            self.assertEqual(attempts, [attempts[0], attempts[0]])
+            attempts.clear()
+            pending["upgrade"] = {**report, "operation_id": "upgrade-v1:" + "e" * 32}
+            with self.assertRaisesRegex(RuntimeError, "replaced"):
+                abandon.await_release(self.root / "delegate", {}, args, self.root, operation_id, capture_root=None)
+            self.assertEqual(len(attempts), 1)
+
     def test_warm_queue_identity_requires_one_exact_running_receipt(self):
         task_id = "c" * 32
         directory = self.state / "tasks" / task_id
@@ -221,6 +322,15 @@ class WarmUpgradeTests(InstalledCase):
             if "--prepare-upgrade" in actual:
                 fence.write_text("prepared; explicit completion required\n")
                 return response("install_then_complete_upgrade")
+            if "--abandon-upgrade" in actual:
+                self.assertEqual(actual, [*arguments, "--abandon-upgrade", operation_id, "--json"])
+                self.assertEqual(_options["expected"], (1,))
+                if fault == "abandon granted":
+                    fence.unlink()
+                    return {"supervisor_control": {"state": "upgrade_abandoned"}}
+                return {"error": "refused", "supervisor_control": {"state": "blocked",
+                        "reason_code": "upgrade_operation_mismatch", "upgrade": {"mode": "operation_required",
+                         "operation_id": operation_id, "phase": "awaiting_installation"}}}
             if "--complete-upgrade" in actual:
                 previous = [call for call in calls[:-1] if "--complete-upgrade" in call]
                 if fault == "preflight pending" and not previous:
@@ -254,13 +364,14 @@ class WarmUpgradeTests(InstalledCase):
                 patch.object(upgrade_live, "private_daemon_process_gone", return_value=True) as absent:
             if fault and fault != "preflight pending":
                 reason = {"ensure authorizes": "ordinary ensure authorized or advanced",
+                          "abandon granted": "unsafe abandonment",
                           "historical effect": "historical completion repeated",
                           "historical drain": "historical completion repeated",
                           "historical daemon": "historical completion replaced"}[fault]
                 with self.assertRaisesRegex(RuntimeError, reason):
                     upgrade_live.prove_proactive_same_pair_upgrade(self.root / "delegate", {}, self.state, config,
                                                               self.root, capture_root=None)
-                if fault == "ensure authorizes":
+                if fault in ("ensure authorizes", "abandon granted"):
                     self.assertFalse(any("--complete-upgrade" in call for call in calls))
                     absent.assert_not_called()
             else:
@@ -269,7 +380,8 @@ class WarmUpgradeTests(InstalledCase):
                 self.assertEqual(evidence["operation_id"], operation_id)
                 self.assertTrue(evidence["fresh_daemon"])
                 self.assertTrue(evidence["historical_repeat_no_effect"])
-                self.assertEqual(len(calls), 7 if fault == "preflight pending" else 5)
+                self.assertTrue(evidence["granted_abandon_refused"])
+                self.assertEqual(len(calls), 8 if fault == "preflight pending" else 6)
                 self.assertEqual(absent.call_args.args[0], 18001)
 
     def test_proactive_same_pair_noop_installation_requires_completion_and_fresh_daemon(self):
@@ -277,6 +389,9 @@ class WarmUpgradeTests(InstalledCase):
 
     def test_proactive_upgrade_detects_unrelated_ensure_authorization(self):
         self._proactive_upgrade_case("ensure authorizes")
+
+    def test_proactive_upgrade_rejects_release_after_manual_installation_grant(self):
+        self._proactive_upgrade_case("abandon granted")
 
     def test_proactive_upgrade_detects_historical_owner_effect(self):
         self._proactive_upgrade_case("historical effect")

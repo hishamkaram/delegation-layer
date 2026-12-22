@@ -41,8 +41,8 @@ func (r Routing) UpgradeOwn(ctx context.Context, target *taskdir.Store, selected
 	if err != nil {
 		return outcome, err
 	}
-	if request.Action == infraupgrade.UpgradeComplete {
-		observed, done, observeErr := upgradereplay.Observe(ctx, pin, request.OperationID)
+	if request.Action == infraupgrade.UpgradeComplete || request.Action == infraupgrade.UpgradeAbandon {
+		observed, done, observeErr := upgradereplay.Exact(ctx, pin, request)
 		if done || observeErr != nil {
 			return upgraderesult.Project(observed, observeErr)
 		}
@@ -88,7 +88,7 @@ func (r Routing) UpgradeOwn(ctx context.Context, target *taskdir.Store, selected
 }
 
 func (c infrastructurePreparationContact) requestUpgrade(ctx context.Context, pin taskdir.RootPin, request infraupgrade.UpgradeRequest, refresh ownerrefresh.Decision) (infraupgrade.UpgradeOutcome, error) {
-	if request.Action == infraupgrade.UpgradeReadyCurrent {
+	if request.Action == infraupgrade.UpgradeReadyCurrent || request.Action.Coordination() {
 		// ReadyCurrent must reach its resident fence before any retirement.
 		refresh = ownerrefresh.Keep
 	}

@@ -1,0 +1,74 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/policy"
+)
+
+func TestFirstNPMInvocationRespectsUserIntent(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	base, err := activation.Directory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(base, "npm", "bin")
+	args := []string{"--npm-bootstrap", bin, "/example/source", "/example/node", "/missing/archive", strings.Repeat("a", 64), "--"}
+	var out, diag bytes.Buffer
+	invoke := func(argv ...string) int {
+		out.Reset()
+		diag.Reset()
+		return run(append(args, argv...), &out, &diag)
+	}
+	if got := invoke("version"); got != 0 || out.Len() == 0 {
+		t.Fatalf("version %d %s", got, diag.String())
+	}
+	if _, err = os.Stat(base); !os.IsNotExist(err) {
+		t.Fatalf("passive command touched installation: %v", err)
+	}
+	if got := invoke("upgrade", "--set-default=wait"); got != 0 {
+		t.Fatalf("preference %d %s %s", got, out.String(), diag.String())
+	}
+	state, err := activation.Read()
+	if err != nil || state.Change != nil || state.Preference(bin) != policy.Wait {
+		t.Fatalf("preference did not reach npm: %+v %v", state, err)
+	}
+	if got := invoke("upgrade", "--status", "--json"); got != 0 || !strings.Contains(out.String(), `"tasks":"wait"`) {
+		t.Fatalf("status %d %s %s", got, out.String(), diag.String())
+	}
+	if got := invoke("upgrade", "--tasks=wait", "--ask"); got == 0 {
+		t.Fatal("accepted conflicting options")
+	}
+}
+
+func TestExactOfferDiscardCannotStartUpgrade(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	id := "upgrade-v1:" + strings.Repeat("a", 32)
+	c := activation.Change{Operation: id, Phase: activation.Offered, Installation: activation.Installation{Channel: "shell", Bin: filepath.Join(home, "bin")}, Roots: []string{filepath.Join(home, "root")}, Target: filepath.Join(home, "missing"), Plan: []byte("{}")}
+	if err := activation.WithLease(t.Context(), func(l *activation.Lease) error { return l.Save(activation.State{Schema: 1, Change: &c}) }); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	for _, args := range [][]string{{"--discard-offer="}, {"--discard-offer", id, "--ask"}, {"--discard-offer", "upgrade-v1:" + strings.Repeat("b", 32)}} {
+		if run(append([]string{"upgrade"}, args...), &output, &output) == 0 {
+			t.Fatalf("accepted invalid discard %q", args)
+		}
+	}
+	if state, err := activation.Read(); err != nil || state.Change == nil || state.Change.Operation != id {
+		t.Fatalf("invalid input changed offer: %v %v", state, err)
+	}
+	output.Reset()
+	if code := run([]string{"upgrade", "--discard-offer", id, "--json"}, &output, &output); code == 2 {
+		t.Fatalf("missing discard route: %s", output.String())
+	}
+	if state, err := activation.Read(); err != nil || state.Change == nil || state.Change.Operation != id {
+		t.Fatalf("invalid saved plan was discarded: %v %v", state, err)
+	}
+}

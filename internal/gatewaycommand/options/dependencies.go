@@ -26,6 +26,7 @@ type Dependencies struct {
 	Environment        []string
 	Input              io.Reader
 	OpenBrowser        func(context.Context, string) error
+	RegisterProfile    func(context.Context, string, string) error
 	Services           servicectl.ServiceFactory
 	NativeInstallation nativeupgrade.NativeInstallation
 	NativeMaintenance  nativeupgrade.NativeMaintenance
@@ -39,7 +40,7 @@ type Dependencies struct {
 }
 
 func (c Dependencies) Selected(profile string) selectedprofile.Profile {
-	return selectedprofile.Profile{Client: c.Client, Predicates: c.Predicates, Directory: profile}
+	return selectedprofile.Profile{Client: c.Client, Predicates: c.Predicates, Directory: profile, RegisterProfile: c.RegisterProfile}
 }
 
 func (c Dependencies) ServiceSelection(profile string) servicectl.Selection {

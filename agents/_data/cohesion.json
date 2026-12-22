@@ -49,11 +49,11 @@
   },
   {
     "path": "internal/pueue/upgrade.go",
-    "sha256": "ead378c59c9464c477d59337115e08e681998b01d196bbf2f8290de5932aaf2d",
-    "owner": "pueue private installation transition",
-    "invariant": "Advance only under the pinned root, generation guard and bootstrap lock. Preserve the existing operation and accepted pair across retries.",
-    "consumers": "Private upgrade preparation, reselection, completion and recovery",
-    "constraint": "The generation callback must recheck pueue's bootstrap lock and retain the client through pending commands. Releasing it between validation and state change would allow a competing pair to replace the observed one. The drain record and reselection rules are separate."
+    "sha256": "c049ac5da4b84b38efddc6d3c3226eb4f6166a5689190e64ded0691af2bd307c",
+    "owner": "pueue private upgrade authorization and handoff",
+    "invariant": "Bind completion to the exact authorized operation and installed pair. Under the pinned root, bootstrap lock and generation guard, clear only the matching fence after durable completion or abandonment.",
+    "consumers": "Private preparation and abandonment share the guarded journal writer with installation handoff and crash recovery.",
+    "constraint": "The handoff rechecks the private generation in the commit callback and retains the client through pending commands. Moving the commit or start outside pueue would expose the bootstrap lock and single-use daemon start authority. Preparation, abandonment, drain validation and reselection policy have separate owners."
   },
   {
     "path": "internal/taskdir/auxiliary.go",

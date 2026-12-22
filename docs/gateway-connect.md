@@ -105,8 +105,25 @@ selection. Advanced installations can also select their existing root with
 `--root ABSOLUTE_DIRECTORY`.
 
 The profile records the installed executable's canonical path and the original
-Native root. Use the supported upgrade owner when handing an existing profile
-to a newer installed binary or removing an old saved execution policy:
+Native root. During a [managed installation upgrade](installation.md#updates),
+Delegate checks the default profile and registered custom profiles, pauses
+active connectors and restores their recorded mode. An explicit stop wins.
+If you press Ctrl-C in the foreground connector while `--ask` is waiting,
+during the pause or while the replacement retries a busy profile, recovery
+keeps that connector stopped. Starting it again before you answer makes it
+eligible for recovery again. Losing a login session can still allow recovery
+of a previously active connector.
+A delayed login job cannot undo your stop.
+Use the MCP client's device and capability tools to verify that the same
+device has reconnected. `delegate gateway doctor --json` checks only local
+state. A credential check can briefly hold the identity lock. The upgrade
+waits for a confirmed connector or an idle identity before deciding whether
+to restart it. During recovery the connector retries a temporary lock
+conflict within its startup deadline. If the owner stays unknown, check
+the same profile and upgrade status. An older connector can require a manual handoff.
+
+For an explicit profile migration, including removal of an old saved execution
+policy, review the preview before authorizing the change.
 
 ```sh
 delegate gateway upgrade --preview --json
@@ -300,8 +317,10 @@ maintenance record reports `gateway_upgrade_record_invalid` and
 [installation upgrade procedure](cli-reference.md#installation-upgrades).
 Gateway does not infer replacement from path equality or force a daemon reload.
 
-If only the native device number changed for the same original root path and
-inode, use [explicit root context repair](cli-reference.md#root-context-repair).
+A managed upgrade can verify an unchanged macOS root after reboot using
+[prior evidence](connector-contract.md#macos-restart-checks). If a mismatch
+remains, [check the operation status](troubleshooting.md#gateway-root-context-no-longer-matches)
+before considering [explicit root context repair](cli-reference.md#root-context-repair).
 That preserves the saved profile identity and task history; it does not retarget
 the root or installed executable.
 

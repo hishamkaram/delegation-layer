@@ -1,0 +1,119 @@
+package entry
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/notification/probe"
+	"github.com/hishamkaram/delegation-layer/internal/installation/selector"
+	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
+)
+
+// Active is limited to entrypoints that can start new local work. Reading
+// evidence, answering a running provider and stopping work remain passive.
+func Active(a commandinput.Values) bool {
+	switch a.Command {
+	case "dispatch", "continue", "tui":
+		return true
+	case "scheduler":
+		return a.SchedulerAction == "serve" || a.SchedulerAction == "run"
+	case "gateway":
+		return a.Gateway.Action == "serve" || a.Gateway.Action == "connect" || a.Gateway.ServiceAction == "start"
+	case "schedule":
+		return a.ScheduleAction == "create" || a.ScheduleAction == "resume"
+	default:
+		return false
+	}
+}
+
+// Startup routes a formula launcher or a managed installation. Skipped
+// package hooks are recovered on ordinary use. The launcher's own process
+// remains the sole owner of the command being handed off.
+func (s Selection) Startup(ctx context.Context, state activation.State, root string) (string, error) {
+	i := s.Installation
+	if i.Bin == "" {
+		return "", nil
+	}
+	c := state.ForRoot(root)
+	if c.Paused() {
+		return "", activation.ErrConflict
+	}
+	exe := filepath.Join(i.Bin, "delegate")
+	_, err := os.Lstat(exe)
+	fresh := s.Formula && errors.Is(err, os.ErrNotExist)
+	if !fresh {
+		if err != nil {
+			return "", err
+		}
+		if err = s.Register(ctx, state, root); err != nil {
+			return "", err
+		}
+	}
+	if state.Change == nil {
+		if err = s.tryUpdate(ctx, root, fresh); err != nil {
+			return "", err
+		}
+	}
+	actual, err := verifiedexec.LocatePath(exe)
+	if err != nil || actual == s.Self {
+		return "", err
+	}
+	return actual, nil
+}
+
+func (s Selection) tryUpdate(ctx context.Context, root string, fresh bool) error {
+	err := s.apply(ctx, root, fresh)
+	if err == nil || fresh || !s.canContinue(root) {
+		return err
+	}
+	if _, writeErr := fmt.Fprintln(os.Stderr, "Delegate could not apply the package update. Continuing with the selected release. Run delegate upgrade --status to inspect it."); writeErr != nil {
+		return errors.Join(err, writeErr)
+	}
+	return nil
+}
+
+// A missing package or a rejected update cannot take a healthy managed
+// installation offline. A durable pause or incomplete selection still wins.
+func (s Selection) canContinue(root string) bool {
+	state, err := activation.Read()
+	if err != nil || (state.Change != nil && state.Change.Phase != activation.Offered) {
+		return false
+	}
+	b, ok := state.Binding(root)
+	if !ok || b != s.Installation {
+		return false
+	}
+	selected, err := selector.Inspect(b)
+	return err == nil && selected.Previous != "" && len(selected.Loose) == 0
+}
+
+func (s Selection) apply(ctx context.Context, root string, fresh bool) error {
+	i := s.Installation
+	var argv []string
+	if fresh {
+		archive, err := s.FormulaArchive()
+		if err != nil {
+			return err
+		}
+		argv = []string{s.Self, "upgrade", "--channel", "homebrew", "--archive", archive.Path, "--archive-sha256", archive.SHA256, "--source", i.Source, "--install-dir", i.Bin}
+	} else {
+		args, err := probe.Check(ctx, i)
+		if err != nil || len(args) == 0 {
+			return err
+		}
+		argv = args
+	}
+	// The invoking command may have stdin of its own. Automatic checks never
+	// consume its input. Explicit upgrade --ask owns any interactive choice.
+	cmd := exec.Command(argv[0], append(argv[1:], "--root", root)...)
+	cmd.Dir = "/"
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}

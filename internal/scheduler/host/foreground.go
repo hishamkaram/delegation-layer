@@ -7,6 +7,7 @@ import (
 
 	hostproc "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/process"
 
+	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
 	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
@@ -29,6 +30,9 @@ func (l *Lease) AnnounceForeground(ctx context.Context, store *taskdir.Store) (r
 	defer l.mu.Unlock()
 	if l.lock == nil || store == nil || l.rootID != store.RootID || l.root != store.Root {
 		return nil, protocol.ErrIdentity
+	}
+	if pending, checkErr := activation.Pending(store.Root); pending || checkErr != nil {
+		return nil, errors.Join(protocol.ErrPending, checkErr)
 	}
 	journal, err := store.OpenSchedulerHostContext(ctx, true)
 	if err != nil {
@@ -54,6 +58,9 @@ func (l *Lease) AnnounceForeground(ctx context.Context, store *taskdir.Store) (r
 	record := hostjournal.Epoch{Protocol: protocol.ProtocolVersion, RootID: store.RootID, Sequence: sequence, Epoch: epoch, Host: hostproc.Identity(ref), UID: os.Geteuid(), Kind: hostjournal.Foreground}
 	if _, err = hostjournal.Publish(ctx, journal, hostjournal.EpochName(sequence), record); err != nil {
 		return nil, err
+	}
+	if pending, checkErr := activation.Pending(store.Root); pending || checkErr != nil {
+		return nil, errors.Join(protocol.ErrPending, checkErr)
 	}
 	return &Foreground{owner: l, store: store, journal: journal, epoch: record}, nil
 }

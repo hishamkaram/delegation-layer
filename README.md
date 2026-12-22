@@ -171,6 +171,19 @@ before saving a definition. Agents and manual commands share the CLI's default
 state across projects. The walkthrough covers saving a schedule, inspecting its
 first result and stopping or restarting the host.
 
+## Updating Delegate
+
+**By default, an upgrade cancels running and queued tasks.** To let them
+finish, run `delegate upgrade --set-default wait` before updating. Use
+`delegate upgrade --ask` for a one-time choice in an interactive terminal.
+
+Use your usual Homebrew or global npm update, or `delegate upgrade` for a
+managed shell installation. Compatible running hosts check for package changes.
+With no host running, activation waits for the next command that starts work.
+Delegate pauses admission and restores previously active managed services.
+See [installation and recovery](docs/installation.md#updates) for older builds,
+manual control and the difference between a package update and activation.
+
 ## Help and contributing
 
 See [troubleshooting](docs/troubleshooting.md),

@@ -14,6 +14,7 @@ type Response struct {
 	Mode                   string                   `json:"mode"`
 	Phase                  string                   `json:"phase"`
 	Completed              bool                     `json:"completed,omitempty"`
+	Abandoned              bool                     `json:"abandoned,omitempty"`
 	CompletionCommand      []string                 `json:"completion_command,omitempty"`
 	Diagnostic             *Diagnostic              `json:"diagnostic,omitempty"`
 }

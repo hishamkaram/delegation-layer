@@ -155,12 +155,18 @@ brew install hishamkaram/tap/delegation-layer
 npx --yes delegation-layer install-cli
 ```
 
+For a global npm launcher, use `npm install -g delegation-layer`. Keep the npm
+prefix on PATH and check `command -v delegate` for an older executable earlier
+on PATH. The launcher selects a per-user runtime on first active use. Its
+first invocation needs access to the matching release archive, including
+when the command only reads status.
+
 The npm installer also runs through `pnpm dlx delegation-layer install-cli`
 or `bunx --bun delegation-layer install-cli`. npm-based installation needs
 Node.js 18 or later; Homebrew needs Homebrew, and the shell installer needs
 its standard download/archive utilities. Go is only needed for source builds.
 
-The release installer installs the Delegate CLI and bundled supervisor into
+The shell installer and `install-cli` install Delegate and its supervisor into
 `$HOME/.local/bin` by default. Set `DELEGATION_LAYER_INSTALL_DIR` for a
 different destination.
 Keep that directory on the harness process's `PATH`. Delegate starts its
@@ -225,6 +231,50 @@ Scheduler, SSH and TUI use the same explicit task-budget contract.
 
 ## Updates
 
+**Decide what should happen to unfinished work before updating.** The default
+is to cancel running and queued tasks in the participating roots. Completed
+results survive. Restoring an old release cannot undo a cancellation.
+
+| Goal | Command |
+| --- | --- |
+| Keep the default and apply a shell update | `delegate upgrade` |
+| Let tasks finish on future upgrades | `delegate upgrade --set-default wait` |
+| Choose before each upgrade | `delegate upgrade --set-default ask` |
+| Manage tasks yourself | `delegate upgrade --set-default manual` |
+| Restore the automatic default | `delegate upgrade --set-default cancel` |
+| Inspect without starting an upgrade | `delegate upgrade --status --json` |
+
+Run the usual `brew upgrade hishamkaram/tap/delegation-layer` or
+`npm update -g delegation-layer` for that installation. Bulk updates follow
+the same path when they change the selected package. `brew update` alone
+refreshes package metadata. For a direct installer, use the original
+installation command and destination. The create-only setup command will
+never replace an existing installation.
+
+A package manager finishing means the package is available. A compatible
+running scheduler or connector checks for a newer package once per minute.
+Without a running host, the next active command, such as `dispatch`, checks
+before starting work. This also works without npm lifecycle scripts.
+`version`, help and status do not trigger activation. With an existing
+global npm runtime, `delegate version` reports the active runtime. After
+`npm update -g` it can still show the previous release until activation.
+To activate a package now, run `delegate upgrade`. It uses the selected
+package on Homebrew or npm and looks up the latest release for a managed
+shell install.
+
+For a one-time override use `delegate upgrade --tasks=wait` or
+`delegate upgrade --ask`. A background check cannot answer a prompt.
+Return to a terminal for `--ask`. In manual mode, finish or cancel tasks
+yourself and run `delegate upgrade --continue`. See
+[installation upgrades](cli-reference.md#installation-upgrades) for exit
+codes, interruption and legacy recovery.
+
+On first transition from older releases, use the original installer.
+An incompatible host or missing predecessor can block adoption. A removed
+Homebrew keg, a different npm prefix or an unrelated root binding cannot be
+treated as proof of the old installation. Keep the original root and follow
+the reported recovery action. Do not delete task records or switch channels.
+
 For agent-led CLI updates and recovery, use the
 [delegate-upgrade skill](../skills/delegate-upgrade/SKILL.md). Standard guided
 installation and plugins include it alongside `agent-integration`; an explicit
@@ -232,25 +282,25 @@ single-skill install retains a bundled copy of the same upgrade procedure.
 Broken selected installations and dangling Delegate links stop bootstrap before
 any installer writes. Recover through the original installation mechanism.
 
-Update a plugin through its host plugin manager. For a standard Skills install,
-use `npx skills update`. For the guided installer, rerun its original command;
-`--force` authorizes replacing existing skill files. Before CLI replacement,
-follow [installation upgrades](cli-reference.md#installation-upgrades): stop the
-scheduler and connector, quiesce producers, and prepare the supervisor upgrade.
-Keep its operation ID and completion argv. Update with the same installer
-(`brew upgrade hishamkaram/tap/delegation-layer` for Homebrew), then run the
-returned completion command from the new installation before restarting those
-producers. This also handles an installer that retains the same executable paths.
-On macOS, run these commands from the GUI login session, not a plain SSH shell:
-the runtime they start keeps that session, and providers that need the login
-Keychain can fail authentication in an SSH session. Verify actual task results
+A successful activation can refresh unchanged, registered global Delegate
+skill documents. Local edits, unregistered copies, project files, hooks,
+permissions and trust settings stay under their existing owners. Read
+`integrations` for pending actions. Use the host plugin manager for plugins,
+`npx skills update` for a standard Skills install or the original guided
+installer for a reviewed refresh. `--force` authorizes replacing files.
+A pending integration does not undo a working runtime.
+
+On macOS, run the upgrade in the GUI login session. The runtime keeps that
+session. Providers that need the login Keychain can fail authentication in
+an SSH session. Verify actual task results
 through such a provider, for example `claude:print`, not only through one that
 uses file credentials. See
 [macOS login session](cli-reference.md#macos-login-session).
 Restart the harness and review changed hooks as required.
 
-For a saved Gateway profile, use the current installed build's supported
-handoff after reviewing its preview:
+Compatible registered connectors participate in the automatic update.
+For a legacy profile requiring explicit migration, inspect its preview first.
+Run the second command only after accepting the policy removal.
 
 ```sh
 delegate gateway upgrade --preview --json
@@ -300,8 +350,11 @@ refuse that populated field. Keep a compatible build; never remove migration
 history or clear an acknowledged shutdown to attempt a downgrade. See the same
 upgrade contract for pending and fault handling.
 
-If an unchanged original root has a different device number after restart,
-complete the supervisor handoff first, then use the explicit
+On eligible macOS roots a managed upgrade records
+[restart evidence](connector-contract.md#macos-restart-checks) automatically.
+If the original root still reports a mismatch, follow
+[the reported action](troubleshooting.md#gateway-root-context-no-longer-matches).
+Only after a completed handoff can you use the explicit
 [root context repair](cli-reference.md#root-context-repair). It preserves the
 saved connector registration, profile, credentials and task history; it is a
 one-way root-feature cutover. It does not move or adopt another root.

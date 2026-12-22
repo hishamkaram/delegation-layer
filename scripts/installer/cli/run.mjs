@@ -3,6 +3,8 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { parseInstallCliArguments } from "./arguments.mjs";
+import { existingPath } from "../filesystem.mjs";
+import { packageVersion } from "./version.mjs";
 
 const usageText = "Usage: delegation-layer install-cli [--version VERSION] [--install-dir ABSOLUTE_DIR]";
 
@@ -32,6 +34,14 @@ export async function main(argumentsList, {
 
   const installerArguments = [join(packageRoot, "install.sh")];
   if (noReplace) installerArguments.push("--publish-no-replace", process.execPath, join(packageRoot, "scripts/installer/cli/publish.mjs"));
+  const checksums = join(packageRoot, "release/checksums.txt");
+  if (await existingPath(checksums)) {
+    const version = await packageVersion(packageRoot);
+    childEnvironment.DELEGATION_LAYER_VERSION ||= version;
+    if (childEnvironment.DELEGATION_LAYER_VERSION.replace(/^v/, "") === version) {
+      installerArguments.push("--checksums", checksums);
+    }
+  }
 
   await new Promise((resolvePromise, reject) => {
     const child = spawnProcess("sh", installerArguments, {

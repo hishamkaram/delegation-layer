@@ -37,9 +37,15 @@ try {
   assert.equal(fresh.result.status, 0, fresh.result.stderr);
   assert.match(fresh.result.stdout, /Setup completed/);
   await writeFile(fresh.target, "old installation role");
+  const refusal = run("sh", [join(packageRoot, "install.sh")], {
+    cwd: fresh.directory, env: { ...fresh.env, DELEGATION_LAYER_VERSION: version, FAIL_ACTIVATION: "yes" },
+  });
+  assert.equal(refusal.status, 43, "shell replacement must surface the coordinator's refusal");
+  assert.equal(await readFile(fresh.target, "utf8"), "old installation role", "refusal must not publish files");
   const legacyUpgrade = run(process.execPath, [entrypoint, "install-cli", "--version", version, "--install-dir", fresh.bin], { cwd: fresh.directory, env: fresh.env });
   assert.equal(legacyUpgrade.status, 0, legacyUpgrade.stderr);
   assert.equal(await readFile(fresh.target, "utf8"), "#!/bin/sh\nexit 0\n", "ordinary install-cli must retain its upgrade behavior");
+  assert.match(await readFile(join(fresh.home, "activated"), "utf8"), /^[a-f0-9]{64}$/);
   console.log("CLI publication race checks passed (file, symlink, directory, fresh install, legacy upgrade).");
 } finally {
   await rm(root, { recursive: true, force: true });

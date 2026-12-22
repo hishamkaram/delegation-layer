@@ -127,8 +127,8 @@ class ShellInstallTests(support.CandidateCase):
     def test_interrupted_installer_preserves_signal_failure_and_cleans_only_owned_paths(self):
         request = self.request()
         assert request.files.checksums is not None
-        real_install, real_rm = shutil.which("install"), shutil.which("rm")
-        assert real_install is not None and real_rm is not None
+        real_tar, real_rm = shutil.which("tar"), shutil.which("rm")
+        assert real_tar is not None and real_rm is not None
         self.assertEqual(request.installer, distribution.REPO_ROOT / "install.sh")
         fixture = self.root / "installer-fixture"
         build = self.tree.observe_operation(lambda: run_bounded_command(
@@ -178,8 +178,10 @@ out.write_bytes(Path(os.environ[source]).read_bytes())
 if source == "TEST_CHECKSUMS" and os.environ["TEST_INTERRUPT_COMMAND"] == "curl":
     os.execv(sys.executable, [sys.executable, "-I", os.environ["TEST_READY"], "curl"])
 ''',
-                    "install": '''#!/bin/sh
-"$TEST_REAL_INSTALL" "$@" || exit "$?"
+                    # The final install step before Go activation is now the
+                    # verified temporary extraction. Interrupt that handoff.
+                    "tar": '''#!/bin/sh
+"$TEST_REAL_TAR" "$@" || exit "$?"
 if [ "$TEST_INTERRUPT_COMMAND" = install ]; then
   exec "$TEST_PYTHON" -I "$TEST_READY" install
 fi
@@ -188,7 +190,7 @@ exit 0
                     "rm": '''#!/bin/sh
 if [ "$TEST_REPEAT_SIGNAL" = true ]; then
   case "$2" in
-    "$DELEGATION_LAYER_INSTALL_DIR"/.delegation-layer-stage.*)
+    "$TMPDIR"/*)
       [ -x "$2/delegate" ] || exit 1
       "$TEST_PYTHON" -I "$TEST_READY" cleanup || exit 1
       ;;
@@ -206,7 +208,7 @@ exec "$TEST_REAL_RM" "$@"
                     "TMPDIR": str(temporary), "DELEGATION_LAYER_VERSION": self.tag,
                     "DELEGATION_LAYER_INSTALL_DIR": str(destination),
                     "TEST_ARCHIVE": str(request.files.archive), "TEST_CHECKSUMS": str(request.files.checksums),
-                    "TEST_REAL_INSTALL": real_install, "TEST_REAL_RM": real_rm,
+                    "TEST_REAL_TAR": real_tar, "TEST_REAL_RM": real_rm,
                     "TEST_PYTHON": sys.executable, "TEST_READY": str(shim / "ready"),
                 }
                 scenario = f"{name}-{phase}" + ("-cleanup" if repeated else "")
@@ -254,7 +256,8 @@ class ShellBootstrapGateTests(support.CandidateCase):
         bin_dir = self.layout.root / "shell" / "bin"
         expected = installed_executables({name: (bin_dir / name).resolve() for name in BINARIES})
         self.assertEqual(self.probe.targets, [BootstrapTarget(
-            command_directory=bin_dir, delegate=(bin_dir / "delegate").resolve(), supervisor_directory=bin_dir,
+            command_directory=bin_dir, delegate=(bin_dir / "delegate").resolve(),
+            supervisor_directory=(bin_dir / ".delegate-current").resolve(strict=True),
             binaries=expected)])
         self.assertEqual(seen, [self.default_path_children()])
         self.assertEqual(seen[0][-1], "delegate-default-supervisor-status")
@@ -308,7 +311,10 @@ class ShellBootstrapGateTests(support.CandidateCase):
         self.assertEqual(arguments[0], "dispatch")
         self.assertEqual(arguments[arguments.index("--id") + 1], pending["task_ids"][0])
         selected = self.layout.root / "shell" / "bin" / "delegate"
-        metadata = selected.lstat()
+        self.assertEqual(selected.readlink(), selected.parent / ".delegate-current" / "delegate")
+        self.assertEqual(selected.resolve(strict=True).parent.parent,
+                         self.layout.home / ".local/share/delegation-layer/installations/shell/releases")
+        metadata = selected.resolve(strict=True).lstat()
         self.assertTrue(stat.S_ISREG(metadata.st_mode))
         self.assertTrue(metadata.st_mode & 0o111)
         self.assertEqual(metadata.st_size, len(self.binaries["delegate"]))

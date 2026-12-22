@@ -10,7 +10,7 @@ import (
 )
 
 func Subject(root taskdir.RootPin) migration.UpgradeRoot {
-	return migration.UpgradeRoot{Path: root.Root(), ID: root.RootID(), Device: root.Device(), Inode: root.Inode()}
+	return migration.UpgradeRoot{Path: root.Root(), ID: root.RootID(), Device: root.UpgradeDevice(), Inode: root.Inode()}
 }
 
 func Read(root taskdir.RootPin, op upgradestate.UpgradeOperationID) (drainrecord.Record, bool, error) {
