@@ -54,23 +54,18 @@ func workspacePreparationOnlyTx(tx *taskdir.ControlTransaction, digest string) (
 	if err != nil {
 		return false, err
 	}
-	for _, name := range names {
-		switch name {
-		case ".operation.lock", ".lifetime-owner.lock", operationRequestName:
-		case submissionGuardName:
-			var guard operationGuard
-			if err = tx.Read(name, &guard); err != nil {
-				return false, err
-			}
-			if guard != (operationGuard{SchemaVersion: task.SchemaVersion, RequestSHA256: digest}) {
-				return false, tx.Refuse(task.ErrEvidenceFault)
-			}
-			if err = tx.Verify(name, guard); err != nil {
-				return false, err
-			}
-		default:
-			return false, nil
+	listing := taskdir.ClassifyControlNames(names, operationRequestName, submissionGuardName)
+	if listing.HasSubmission {
+		var guard operationGuard
+		if err = tx.Read(submissionGuardName, &guard); err != nil {
+			return false, err
+		}
+		if guard != (operationGuard{SchemaVersion: task.SchemaVersion, RequestSHA256: digest}) {
+			return false, tx.Refuse(task.ErrEvidenceFault)
+		}
+		if err = tx.Verify(submissionGuardName, guard); err != nil {
+			return false, err
 		}
 	}
-	return true, nil
+	return !listing.HasOtherRecords, nil
 }

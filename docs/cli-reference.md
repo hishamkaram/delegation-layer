@@ -1287,6 +1287,13 @@ inspection operation and acknowledged missing scope-closure fact. This does not
 make the operation eligible for deletion or admission proof. Canonical closure
 supersedes optional permission, including after previous-boot recovery.
 
+If inspection settlement reports `invalid_evidence_record` for `submission.json`,
+the saved claim failed validation. For example, it may identify a different
+request or have an invalid timestamp. Follow `stop_and_report`. Preserve the
+journal and report the inspection ID, record name and reason code without
+sharing the record contents. A failed durability check leaves the verdict
+unconfirmed.
+
 Admission-only submitted tasks report `admission_only_unlaunched` with
 `cancel_task` guidance. Explicit cancellation uses the existing durable launch
 refusal; settlement does not cancel a task. Missing control facts are reported

@@ -13,19 +13,23 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/historicalqueue"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/publicjson"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/settlementcase"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/taskids"
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	inspectioncontract "github.com/hishamkaram/delegation-layer/internal/inspection/contract"
 	inspectionop "github.com/hishamkaram/delegation-layer/internal/inspection/operation"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/bootid"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	supervisorfixturestore "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/store"
+	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/controlfact"
 	taskdisposition "github.com/hishamkaram/delegation-layer/internal/task/disposition"
 	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
@@ -241,5 +245,54 @@ func TestInspectionSettlementFailureProjectsNoSettlement(t *testing.T) {
 	retried := settleContext(t.Context(), args, deps)
 	if retried.code != 0 || retried.response.Settlement == nil || retried.response.Settlement.AdministrativeState != "settled" {
 		t.Fatalf("retry: code=%d err=%v", retried.code, retried.err)
+	}
+}
+
+func TestInspectionSettlementRejectsInvalidSubmissionWithoutDisclosingIt(t *testing.T) {
+	const privateTimestamp = "private-timestamp-sentinel"
+	for _, kind := range []string{"timestamp", "identity", "window"} {
+		t.Run(kind, func(t *testing.T) {
+			f := prepareHistoricalObservationPhase(t, queueprotocol.StateRunning)
+			created := time.Now().UTC()
+			op := inspectionSettlementOperation(t, f, created, true)
+			settlementcase.Require(t, op.RecordReceiptContext(t.Context(), 7))
+			recordInspectionSettlementLifetime(t, op)
+			id := op.Request().IdentityID()
+			claim := inspectioncontract.SubmissionRecord{SchemaVersion: task.SchemaVersion, RequestSHA256: op.Digest(), CreatedAt: created.Format(time.RFC3339Nano)}
+			switch kind {
+			case "timestamp":
+				claim.CreatedAt = privateTimestamp
+			case "window":
+				claim.CreatedAt = created.Add(-time.Second).Format(time.RFC3339Nano)
+			case "identity":
+				claim.RequestSHA256 = strings.Repeat("b", 64)
+			}
+			data, err := controlrecord.MarshalCanonical(claim)
+			settlementcase.Require(t, err)
+			settlementcase.Require(t, os.WriteFile(filepath.Join(f.root, "inspections", id, "submission.json"), data, 0o600))
+			args := Arguments{Values: commandinput.Values{Root: f.root, TaskID: id, SettlementOptions: commandinput.SettlementOptions{SettlementKind: "inspection", SettlementPrepare: true}}}
+			result := settleContext(t.Context(), args, f.dependencies())
+			requireInvalidSubmissionFact(t, result, id, privateTimestamp)
+			var parseErr *time.ParseError
+			if kind == "timestamp" && !errors.As(result.err, &parseErr) {
+				t.Errorf("lost timestamp failure: %v", result.err)
+			}
+			if kind == "identity" && (!errors.Is(result.err, taskfault.ErrIdentityMismatch) || !errors.Is(result.err, task.ErrEvidenceFault)) {
+				t.Errorf("lost claim identity mismatch: %v", result.err)
+			}
+		})
+	}
+}
+
+func requireInvalidSubmissionFact(t *testing.T, result commandResult, id, privateTimestamp string) {
+	t.Helper()
+	out := publicjson.RoundTrip(t, "settle", result.response, result.err)
+	if result.code != 1 || out.Settlement != nil || strings.Contains(out.Error, privateTimestamp) {
+		t.Fatalf("invalid submission: code=%d error=%q settlement=%+v", result.code, out.Error, out.Settlement)
+	}
+	fact := out.ControlFact
+	if fact == nil || fact.FactKind != "evidence" || fact.ResourceID != id || fact.ResourceKind != "inspection" ||
+		fact.Name != "submission.json" || fact.ReasonCode != "invalid_evidence_record" || fact.NextAction != "stop_and_report" {
+		t.Errorf("invalid submission fact: %+v", fact)
 	}
 }
