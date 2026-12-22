@@ -47,8 +47,8 @@ func New(session *maintenance.Session, clock clockwork.Clock, hold func() (bool,
 	if session.Config.Enabled() {
 		r.session = session
 		r.last = session.Last
-		if session.Unfinished {
-			r.pause(hostretention.FinishUnconfirmed)
+		if session.PauseReason != "" {
+			r.pause(session.PauseReason)
 		} else if r.last != nil {
 			r.afterRun()
 		}
@@ -241,6 +241,18 @@ func (r *Loop) StopScheduling() {
 	if r.cancel != nil {
 		r.cancel()
 	}
+}
+
+// Transfer seals the final pause, including one observed while joining.
+// The stopped loop stays immutable so status can be read during the write.
+func (r *Loop) Transfer(ctx context.Context) error {
+	if !r.stopped || r.done != nil {
+		return hostretention.ErrInvalid
+	}
+	if r.session == nil {
+		return nil
+	}
+	return r.session.Transfer(ctx, r.reason)
 }
 
 func (r *Loop) Status() hostretention.Status {

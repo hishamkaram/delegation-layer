@@ -179,6 +179,79 @@ func TestSavedRetentionCheckpointFaultsPreventUnprovenDeletionOrReplay(t *testin
 	}
 }
 
+func TestUpgradePreservesUnconfirmedRetentionPause(t *testing.T) {
+	for _, tc := range []struct {
+		duringJoin bool
+		source     hostretention.Source
+		reason     string
+		action     string
+	}{
+		{false, hostretention.Saved, "retention_start_unconfirmed", "review_retirement_evidence"},
+		{true, hostretention.Temporary, "retention_observation_unconfirmed", "stop_and_report"},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			config := testConfig(t, "hold")
+			query := queryFor(t, config)
+			clock := clockwork.NewFakeClock()
+			var pending atomic.Bool
+			config.Upgrade = &Upgrade{Pending: func(string) (bool, error) { return pending.Load(), nil }, Restart: func(string) {}}
+			script := retentionfixture.NewScriptedRetention()
+			config.Retention = retentionRequest(script, "30d", tc.source == hostretention.Saved)
+			// Fail the first checkpoint after publication. In the second case
+			// the worker cannot finish its preflight until the host requests pause.
+			config.Store.SetFaultInjector(&checkpointFault{failAt: 2})
+			if tc.duringJoin {
+				config.Retention.Configure = func(age string, _ time.Duration) hostretention.Config {
+					return hostretention.Config{OlderThan: age, Run: func(ctx context.Context, _ func(context.Context) error) hostretention.Run {
+						script.Started <- ctx
+						<-ctx.Done()
+						return hostretention.Run{Outcome: hostretention.Interrupted}
+					}}
+				}
+			}
+			done := runLocalHost(t, config, clock)
+			if tc.duringJoin {
+				hostgate.Receive(t, script.Started)
+			} else {
+				eventuallyRetention(t, query, func(st hostretention.Status) bool { return st.State == hostretention.Paused })
+			}
+			eventuallyStatus(t, query, func(st protocol.Status) bool { return st.Ready })
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			s, err := query.InspectUpgrade(ctx)
+			if err != nil || s.RetentionSource != tc.source || s.RetentionOlderThan != "30d" {
+				t.Fatalf("upgrade snapshot %+v %v", s, err)
+			}
+			pending.Store(true)
+			if err = query.PauseUpgrade(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+			requireRetentionPause(t, retentionObservation(t, query), tc.source, tc.reason, tc.action, len(script.Started))
+			resumeParticipant(t, ctx, query, s, &pending, done)
+
+			config.Store.SetFaultInjector(nil)
+			config.Upgrade.Handoff = func() (string, string, hostretention.Source, error) {
+				return loginOperation, s.Epoch, s.RetentionSource, nil
+			}
+			config.Retention = retentionRequest(script, s.RetentionOlderThan, false)
+			clock.Advance(3 * 24 * time.Hour)
+			done = runLocalHost(t, config, clock)
+			eventuallyStatus(t, query, func(st protocol.Status) bool { return st.Ready && st.Epoch != s.Epoch })
+			after := retentionObservation(t, query)
+			stopLocal(t, query, done)
+			requireRetentionPause(t, after, tc.source, tc.reason, tc.action, len(script.Started))
+		})
+	}
+}
+
+func requireRetentionPause(t *testing.T, st hostretention.Status, source hostretention.Source, reason, action string, runs int) {
+	t.Helper()
+	if st.State != hostretention.Paused || st.Source != source || st.OlderThan != "30d" ||
+		st.Reason != reason || st.NextAction != action || st.NextDueAt != nil || runs != 0 {
+		t.Fatalf("want %s pause for %s with %s, got %+v, new runs=%d", source, reason, action, st, runs)
+	}
+}
+
 func checkUnprovenRestart(t *testing.T, config Config, query hostclient.Query, clock clockwork.Clock, script *retentionfixture.ScriptedRetention) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -429,6 +502,11 @@ func restartParticipant(t *testing.T, query hostclient.Query, s hostclient.Snaps
 	if err := query.PauseUpgrade(ctx, s); err != nil {
 		t.Fatal(err)
 	}
+	resumeParticipant(t, ctx, query, s, pending, done)
+}
+
+func resumeParticipant(t *testing.T, ctx context.Context, query hostclient.Query, s hostclient.Snapshot, pending *atomic.Bool, done <-chan error) {
+	t.Helper()
 	epoch, present, err := journal.ReadLatest(ctx, query.Store, query.Store.RootID())
 	if err != nil || !present || epoch.Epoch != s.Epoch {
 		t.Fatalf("missing current host: %v", err)

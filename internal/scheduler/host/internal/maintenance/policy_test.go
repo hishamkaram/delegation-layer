@@ -22,7 +22,7 @@ func TestLegacySnapshotRestoresOnlyItsOwnSessionAndNeverEnablesSaving(t *testing
 		owner := Owner{Epoch: strings.Repeat("c", 32), Prior: strings.Repeat("b", 32), Operation: operation}
 		req := hostretention.Request{OlderThan: tc.age}
 		next, age, err := choose(old, owner, req)
-		if err != nil || next.Source != tc.source || age != tc.age || next.Saved != old.Saved {
+		if err != nil || next.Source != tc.source || age != tc.age || next.Saved != old.Saved || next.Transfer != "" {
 			t.Fatalf("legacy handoff selected %+v, age %q, err %v", next, age, err)
 		}
 		for _, source := range []hostretention.Source{"", tc.source} {
@@ -51,6 +51,12 @@ func TestSavedCheckpointRejectsChangedShapeIdentityOrOutcome(t *testing.T) {
 		"invalid start":        func(p *state) { p.Saved = &policy{OlderThan: "30d", Started: "unknown"} },
 		"partial replacement":  func(p *state) { p.Operation = operation },
 		"unknown source":       func(p *state) { p.Source = "other" },
+		"unknown transfer":     func(p *state) { p.Transfer = "other" },
+		"disabled transfer":    func(p *state) { p.Source, p.Transfer = hostretention.Off, "joined" },
+		"unresolved activation": func(p *state) {
+			p.Saved = &policy{OlderThan: "30d", Started: "2026-12-01T10:00:00Z"}
+			p.Transfer = "joined"
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			changed := s

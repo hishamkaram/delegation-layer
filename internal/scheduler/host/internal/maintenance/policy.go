@@ -4,6 +4,7 @@
 package maintenance
 
 import (
+	"cmp"
 	"errors"
 	"time"
 
@@ -17,6 +18,10 @@ import (
 )
 
 const version = 1
+
+// transferJoined is consumable once. An empty disposition on a runnable
+// policy cannot distinguish a lost session from an unrecorded pause.
+const transferJoined = "joined"
 
 var errUnfinished = errors.New("retention completion unconfirmed; review prior retirement evidence and disable retention before re-enabling")
 
@@ -44,6 +49,7 @@ type state struct {
 	OverrideDigest string               `json:"override_digest,omitempty"`
 	Saved          *policy              `json:"saved,omitempty"`
 	Temporary      *policy              `json:"temporary,omitempty"`
+	Transfer       string               `json:"transfer,omitempty"`
 }
 
 // A temporary session stores progress only. Its effective age must come
@@ -78,7 +84,7 @@ func (r record) validate(rootID string) error {
 	if expected.Checksum != r.Checksum || s.Version != version || s.RootID != rootID || recordid.ValidateTaskID(s.Epoch) != nil {
 		return hostretention.ErrInvalid
 	}
-	if !s.validBinding() {
+	if !s.validBinding() || !s.validTransfer() {
 		return hostretention.ErrInvalid
 	}
 	if s.Saved != nil {
@@ -93,6 +99,17 @@ func (r record) validate(rootID string) error {
 		_, err = s.Temporary.progress()
 	}
 	return err
+}
+
+func (s state) validTransfer() bool {
+	switch s.Transfer {
+	case "":
+		return true
+	case transferJoined, hostretention.StartUnconfirmed, hostretention.ObservationUnconfirmed, hostretention.UpgradeUnverified:
+		return s.active().runnable()
+	default:
+		return false
+	}
 }
 
 func (s state) validBinding() bool {
@@ -117,6 +134,10 @@ func (s state) active() *policy {
 		return s.Temporary
 	}
 	return nil
+}
+
+func (p *policy) runnable() bool {
+	return p != nil && p.Started == "" && (p.Last == nil || p.Last.Outcome != hostretention.Fault)
 }
 
 func (p policy) progress() (*hostretention.Run, error) {
@@ -240,6 +261,11 @@ func (s *state) restore(previous state, owner Owner, age string) error {
 		return protocol.ErrIdentity
 	}
 	s.Temporary = previous.Temporary
+	// Durable starts and faults already force a pause. Otherwise only a
+	// joined predecessor can clear the handoff for this one replacement.
+	if previous.active().runnable() && previous.Transfer != transferJoined {
+		s.Transfer = cmp.Or(previous.Transfer, hostretention.UpgradeUnverified)
+	}
 	return nil
 }
 

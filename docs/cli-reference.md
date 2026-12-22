@@ -525,8 +525,12 @@ Only `scheduler serve` accepts these flags. Saving requires an age. Disabling
 excludes both age and save. Stop an existing host before starting one with
 different settings. Never change settings during an upgrade handoff.
 
-A fresh temporary session or a newly selected saved age starts one pass
-when ready. After a confirmed completed, skipped or interrupted pass, the next
+A fresh temporary session or a newly selected saved age makes the first
+pass due at host startup. Cleanup can begin before the scheduler reports
+`ready`. During a managed upgrade, the replacement host defers any due
+pass until the handoff finishes.
+
+After a confirmed completed, skipped or interrupted pass, the next
 pass is due 24 hours after it finished. The host checks the wall clock at
 least hourly and runs once if overdue after sleep. Stopping the host cancels
 and joins active work. A managed upgrade preserves the current session's
@@ -555,8 +559,14 @@ line. Inspect `delegate scheduler status --json` for the host's `retention` obje
 | `last_run` | Latest reported `started_at`, `finished_at`, `cutoff`, `outcome` (`completed`, `skipped`, `interrupted` or `fault`), `reason_code`, `next_action`, `counts` and `refusals` when available. |
 | `reason`, `next_action` | Why the current host paused or why status is unknown. A pause takes precedence over a retryable last run. |
 
-A temporary fault pauses the session. A saved fault stays paused across
-ordinary restarts. For `review_and_reenable_retention`, inspect the fault,
+A managed handoff carries a pause into the replacement session, including a
+pause that arose while the old host was stopping. If the old host disappears
+before it can confirm a safe handoff, the scheduler can become ready while
+automatic cleanup stays paused. Check the retention status even if the
+upgrade finished.
+
+A temporary fault pauses the session. A recorded fault in a saved policy
+stays paused across ordinary restarts. For `review_and_reenable_retention`, inspect the fault,
 correct its cause, preview the affected history and explicitly save the
 desired age again on a fresh start. A manual cleanup cannot reset the pause.
 
@@ -565,7 +575,8 @@ desired age again on a fresh start. A manual cleanup cannot reset the pause.
 | `retention_start_unconfirmed`, `retention_finish_unconfirmed` | The host could not verify the start or completion record. Follow `review_retirement_evidence`. Check the prior run and retirement evidence before changing anything. If an unfinished saved start remains, explicitly disable it before saving again. |
 | `retention_observation_unconfirmed` | The host could not confirm a preflight result. It pauses without a new deadline. Stop and report the storage or lock fault before restarting. |
 | `retention_policy_invalid`, `retention_policy_unavailable`, `retention_policy_write_unconfirmed` | Policy validation, reading or publishing failed. Preserve the records, stop and report the failure. Never assume a requested change took effect. |
-| `retention_handoff_conflict`, `retention_upgrade_unverified` | Handoff evidence conflicts or upgrade progress cannot be confirmed. Preserve the operation and report it. Do not start a replacement cleanup. |
+| `retention_handoff_conflict` | The handoff evidence conflicts with the requested session. Preserve the operation and report it. |
+| `retention_upgrade_unverified` | The host could not verify upgrade progress or the previous session's final cleanup state. Stop and report it. Inspect `delegate upgrade --status --json` and the last retention result. Do not start a replacement cleanup. After review and completion of any pending upgrade, an ordinary scheduler start uses the saved policy and its last confirmed finish. |
 | `retention_root_mismatch`, `retention_root_unavailable` | The task store differs from the host's pinned root or its identity could not be checked. Stop and report the root failure. |
 | `retention_unobserved`, `retention_report_invalid` | Retry scheduler status for an unavailable observation. Stop and report an invalid response. |
 | `retention_run_failed` | The run failed. Inspect the failure and follow the host's action before reactivation. |

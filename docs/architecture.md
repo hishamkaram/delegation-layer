@@ -1405,6 +1405,14 @@ observation pauses the host without assigning a new deadline.
 
 The host event loop derives the next due time from the confirmed finish,
 coalesces missed runs and joins active cleanup before releasing its lease.
+On a managed handoff, the outgoing host records the result of that join
+or the session's pause reason in the same checkpoint. The replacement
+checks the prior epoch and operation and consumes a successful join once.
+Missing proof pauses automatic cleanup even if a previous run has a known
+finish time. An unfinished start or recorded fault already prevents replay.
+An ordinary new session ignores the handoff field and uses the selected
+policy's own progress.
+
 An authenticated versioned status query supplies source and action. Only
 explicit rejection of the new request allows fallback to the older report.
 The query cannot change policy. See [automatic retention](cli-reference.md#automatic-retention)

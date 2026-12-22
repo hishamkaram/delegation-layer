@@ -45,16 +45,16 @@ const (
 	PolicyUnavailable = "retention_policy_unavailable"
 )
 
-// Session is prepared once by the H owner. After publication, only the
-// single joined cycle may advance the checkpoint. No scope outlives H.
+// Session is prepared once by the H owner. The single cycle worker owns
+// progress until joined, then the host may seal a handoff before releasing H.
 type Session struct {
-	journal    *taskdir.ControlDir
-	previous   record
-	pending    *record
-	Config     hostretention.Config
-	Source     hostretention.Source
-	Last       *hostretention.Run
-	Unfinished bool
+	journal     *taskdir.ControlDir
+	previous    record
+	pending     *record
+	Config      hostretention.Config
+	Source      hostretention.Source
+	Last        *hostretention.Run
+	PauseReason string
 }
 
 func load(ctx context.Context, dir *taskdir.ControlDir, rootID string) (record, error) {
@@ -111,7 +111,10 @@ func Prepare(ctx context.Context, dir *taskdir.ControlDir, owner Owner, req host
 		if err != nil {
 			return nil, err
 		}
-		s.Unfinished = active.Started != ""
+		s.PauseReason = next.Transfer
+		if active.Started != "" {
+			s.PauseReason = hostretention.FinishUnconfirmed
+		}
 	}
 	return s, nil
 }
@@ -194,6 +197,10 @@ func (s *Session) update(ctx context.Context, p policy, mode writeMode) error {
 	} else {
 		next.Temporary = &p
 	}
+	return s.commit(ctx, next, mode)
+}
+
+func (s *Session) commit(ctx context.Context, next state, mode writeMode) error {
 	r, err := seal(next)
 	if err != nil {
 		return err
@@ -206,10 +213,27 @@ func (s *Session) update(ctx context.Context, p policy, mode writeMode) error {
 
 func (s *Session) ready() *policy {
 	p := s.previous.State.active()
-	if s.pending != nil || p == nil || p.Started != "" || p.Last != nil && p.Last.Outcome == hostretention.Fault {
+	if s.pending != nil || s.previous.State.Transfer != "" || !p.runnable() {
 		return nil
 	}
 	return p
+}
+
+// Transfer records only the joined session's disposition. Never rewrite a
+// durable pause or turn an unconfirmed observation into a completed run.
+func (s *Session) Transfer(ctx context.Context, reason string) error {
+	if s.ready() == nil {
+		return nil
+	}
+	next := s.previous.State
+	next.Transfer = reason
+	if reason == "" {
+		next.Transfer = transferJoined
+	}
+	if err := s.commit(ctx, next, waitForWrite); err != nil {
+		return WriteFailure(err)
+	}
+	return nil
 }
 
 // Begin marks activation only for the winner, after admission and before

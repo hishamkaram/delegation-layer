@@ -233,11 +233,28 @@ func (s *service) close(ctx context.Context) (closeErr error) {
 		if s.status.StopAccepted && closeErr == nil {
 			_, receiptErr := hostjournal.Publish(ctx, s.journal, hostjournal.ClosedName(s.epoch.Sequence), hostjournal.Closed{Stop: *s.stopIntent})
 			closeErr = errors.Join(closeErr, receiptErr)
+		} else if s.stopIntent == nil && s.config.Upgrade != nil && closeErr == nil {
+			closeErr = s.transferRetention(ctx)
 		}
 	}
 	s.cancelServer()
 	closeErr = errors.Join(closeErr, s.endpoint.close(), <-s.serverDone)
 	return closeErr
+}
+
+// A recovering session can end before upgrade-pause arrives. Record its
+// joined disposition under H and keep serving controls until storage joins.
+func (s *service) transferRetention(ctx context.Context) error {
+	done := make(chan error, 1)
+	go func() { done <- s.retention.Transfer(ctx) }()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case request := <-s.requests:
+			s.replyStopping(request)
+		}
+	}
 }
 
 func (s *service) joinChildReader() {

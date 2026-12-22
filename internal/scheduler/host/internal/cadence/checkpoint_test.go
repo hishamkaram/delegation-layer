@@ -83,6 +83,14 @@ func join(t *testing.T, l *cadence.Loop) {
 	}
 }
 
+func handoff(t *testing.T, loop *cadence.Loop) {
+	t.Helper()
+	join(t, loop)
+	if err := loop.Transfer(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWallRollbackKeepsLocalFinishConservative(t *testing.T) {
 	for _, saved := range []bool{false, true} {
 		f := checkpointFixture(t)
@@ -131,16 +139,74 @@ func TestHandoffRestoresTemporaryCheckpointOnlyForSameSession(t *testing.T) {
 			f.script.Results <- result
 			loop.Finish(hostgate.Receive(t, loop.Results()))
 			finish := f.clock.Now()
-			loop.StopScheduling()
+			handoff(t, &loop)
 			for _, letter := range []string{"b", "c"} {
 				replay := f.start(t, maintenance.Owner{Epoch: strings.Repeat(letter, 32), Prior: epoch, Operation: "upgrade-v1:" + strings.Repeat("9", 32), Source: hostretention.Temporary}, false)
 				requireRestored(t, replay.Status(), outcome, "evidence_fault", finish)
+				handoff(t, &replay)
 			}
 			fresh := f.start(t, maintenance.Owner{Epoch: strings.Repeat("d", 32)}, false)
 			if st := fresh.Status(); st.LastRun != nil || st.NextDueAt != nil || st.State != hostretention.Idle {
 				t.Fatalf("ordinary temporary start inherited earlier run: %+v", st)
 			}
 		})
+	}
+}
+
+func TestLostHandoffPausesEvenWithAConfirmedFutureDeadline(t *testing.T) {
+	f := checkpointFixture(t)
+	loop := f.preflight(t, true, hostretention.Skipped)
+	t.Cleanup(func() { join(t, &loop) })
+	loop.Start(t.Context())
+	loop.Finish(hostgate.Receive(t, loop.Results()))
+	finish := f.clock.Now()
+	requireRestored(t, loop.Status(), hostretention.Skipped, "", finish)
+	// Lose the session before its final disposition reaches storage.
+	loop.StopScheduling()
+	owner := maintenance.Owner{Prior: strings.Repeat("a", 32), Operation: "upgrade-v1:" + strings.Repeat("9", 32), Source: hostretention.Saved}
+	for _, letter := range []string{"b", "c"} {
+		owner.Epoch = strings.Repeat(letter, 32)
+		replay := f.start(t, owner, false)
+		t.Cleanup(func() { join(t, &replay) })
+		replay.Start(t.Context())
+		st := replay.Status()
+		if !hostretention.ValidObservation(st) || st.State != hostretention.Paused || st.Reason != "retention_upgrade_unverified" ||
+			st.NextAction != "stop_and_report" || st.NextDueAt != nil || st.LastRun == nil || st.LastRun.Outcome != hostretention.Skipped ||
+			!st.LastRun.FinishedAt.Equal(finish) || replay.Ticks() != nil || replay.Results() != nil {
+			t.Fatalf("unverified handoff authorized maintenance or lost prior progress: %+v", st)
+		}
+		f.clock.Advance(3 * 24 * time.Hour)
+	}
+	fresh := f.start(t, maintenance.Owner{Epoch: strings.Repeat("d", 32)}, true)
+	requireRestored(t, fresh.Status(), hostretention.Skipped, "", finish)
+}
+
+func TestFailedHandoffCannotReuseAnEarlierJoinedSession(t *testing.T) {
+	f := checkpointFixture(t)
+	loop := f.start(t, maintenance.Owner{Epoch: strings.Repeat("a", 32)}, false)
+	handoff(t, &loop)
+	owner := maintenance.Owner{Epoch: strings.Repeat("b", 32), Prior: strings.Repeat("a", 32), Operation: "upgrade-v1:" + strings.Repeat("9", 32), Source: hostretention.Temporary}
+	replacement := f.start(t, owner, false)
+	if st := replacement.Status(); st.State != hostretention.Idle || st.LastRun != nil {
+		t.Fatalf("joined predecessor should allow a fresh run: %+v", st)
+	}
+	replacement.StopScheduling()
+	fail := &stageCheck{onStage: func() error { return os.ErrPermission }}
+	f.store.SetFaultInjector(fail)
+	t.Cleanup(func() { f.store.SetFaultInjector(nil) })
+	err := replacement.Transfer(t.Context())
+	var problem *controlfact.ControlFactError
+	if !errors.As(err, &problem) || problem.ReasonCode != "retention_policy_write_unconfirmed" || !errors.Is(err, os.ErrPermission) || fail.count != 1 {
+		t.Fatalf("missing handoff failure or repeated write: %v, stages=%d", err, fail.count)
+	}
+	f.store.SetFaultInjector(nil)
+	owner.Epoch = strings.Repeat("c", 32)
+	replay := f.start(t, owner, false)
+	t.Cleanup(func() { join(t, &replay) })
+	replay.Start(t.Context())
+	if st := replay.Status(); !hostretention.ValidObservation(st) || st.State != hostretention.Paused || st.Reason != "retention_upgrade_unverified" ||
+		st.LastRun != nil || replay.Results() != nil {
+		t.Fatalf("replay reused an earlier session's joined state: %+v", st)
 	}
 }
 
@@ -278,7 +344,7 @@ func TestPreflightRecordsOneObservationWithoutActivation(t *testing.T) {
 				t.Errorf("saved=%t %s stages=%d observation=%+v", saved, outcome, check.count, st)
 				continue
 			}
-			loop.StopScheduling()
+			handoff(t, &loop)
 			owner := maintenance.Owner{Epoch: strings.Repeat("b", 32), Prior: strings.Repeat("a", 32), Source: loop.Status().Source, Operation: "upgrade-v1:" + strings.Repeat("9", 32)}
 			restart := f.start(t, owner, false)
 			requireRestored(t, restart.Status(), outcome, "probe_failed", f.clock.Now())
@@ -411,7 +477,7 @@ func testCanceledActivationWait(t *testing.T, relative string, level filelease.L
 		t.Fatalf("expected a clean wait interruption and one observation: %v stages=%d status=%+v", beginErr, hook.count, loop.Status())
 	}
 	requireRestored(t, loop.Status(), hostretention.Interrupted, "", f.clock.Now())
-	loop.StopScheduling()
+	handoff(t, &loop)
 	restart := f.start(t, maintenance.Owner{Epoch: strings.Repeat("b", 32), Prior: epoch, Operation: "upgrade-v1:" + strings.Repeat("9", 32), Source: hostretention.Saved}, false)
 	requireRestored(t, restart.Status(), hostretention.Interrupted, "", f.clock.Now())
 }
