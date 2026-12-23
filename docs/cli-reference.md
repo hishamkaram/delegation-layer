@@ -116,8 +116,8 @@ each definition keeps its own `--cwd`. An intentional explicit `--root` has the
 same startup behavior. Invalid, unreadable, corrupt or incompatible existing
 storage fails explicitly rather than being replaced. If another initializer
 holds the scheduler owner lease, startup reports busy; rerun after it finishes.
-The opt-in `--retention-older-than AGE` flag also runs
-[automatic retention](#automatic-retention) while the host serves.
+A normal start uses this root's saved [automatic retention](#automatic-retention)
+choice, if any. A temporary age applies only to the session.
 
 That host manages every schedule in the root and restarts its scheduler child
 after unexpected exits using bounded backoff. If the host or pane ends, or the
@@ -379,6 +379,18 @@ retiring it. Admissions and the scheduler proceed between batches. After the
 last batch, retired directories are removed in batches with the same count and
 time bounds, each under the bootstrap lease.
 
+Manual cleanup is a one-time operation. Every apply, manual or automatic,
+takes one exclusive lock on the task root before inventory and holds it
+through reclamation and cleanup. A second apply on the same root does no
+work and does not queue. A competing manual apply returns `retention_busy`,
+exit `3` and `rerun_prune`. Wait for the active cleanup to finish and retry.
+An automatic attempt reports a skip. A lock acquisition failure
+(`retention_lock_failed`) or failed resource release
+(`retention_cleanup_failed`) is a fault. Stop and report it, even if the
+other attempt was busy. Never delete the lock file. Independent older
+versions that ignore this lock can still overlap. Finish any such cleanup
+and stop older scheduler hosts before running a newer writer on that root.
+
 At the start of every retirement and removal batch, while it holds the
 bootstrap lease, `--apply` reads the root's private supervisor transition
 records: an unfinished supervisor migration, bootstrap, prepared or
@@ -423,14 +435,16 @@ external supervisor. `--apply` takes one snapshot per batch and reports the
 weakest snapshot among batches that examined a task. The scheduler store is opened read-only: an absent store has
 no occurrences, and an unreadable store reports `schedule_unobserved`.
 
-**One-way root activation.** The first `--apply` that proves a task eligible
-adds the required root feature `task-retention-v1`; an apply that retires
-nothing leaves the root unchanged. Delegate versions that do not know this
-feature then refuse the root as an unsupported schema, so do not run an older
-Delegate on that root afterward. Activation never waits for the exclusive
-maintenance lease: a busy lease reports `control_fact.reason_code:
-maintenance_busy` with `next_action: rerun_prune`; any other activation failure
-reports `retention_activation_failed` with `stop_and_report`.
+**One-way root activation.** After proving a task eligible, manual and
+automatic cleanup enable `task-retention-v1` before writing the first retirement
+record. An interruption can leave the feature enabled even with zero retired
+tasks. Preview and runs that find no eligible tasks do not enable it.
+Once enabled, versions without support refuse the root as an unsupported schema.
+Use a compatible Delegate version even if the run stopped before retiring a task.
+Activation requests the exclusive maintenance lease without waiting. A busy
+lease reports `control_fact.reason_code: maintenance_busy` with
+`next_action: rerun_prune`. Other activation failures report
+`retention_activation_failed` with `stop_and_report`.
 
 Retirement commits a create-once retirement record, then moves the task
 directory out of the task namespace; a rerun completes an interrupted
@@ -466,7 +480,7 @@ The JSON response has `command: "tasks"` and a `prune` object:
 | `bytes` | `logical_candidates` (preview) and `logical_retired` (apply). |
 | `queue_observation`, `schedule_observation` | `observed`, `absent` (schedule only) or `unavailable`. |
 | `complete`, `interrupted`, `next_action` | Whether the run finished, including any required reclamation batches, and what to do next. |
-| `reason_code` | Why mutation stopped before completion without an interruption or fault: `runtime_transition_pending`, or `bootstrap_lock_unavailable` (automatic retention only). Omitted otherwise. |
+| `reason_code` | Why mutation stopped before completion without an interruption or fault: `retention_busy`, `runtime_transition_pending` or `bootstrap_lock_unavailable` (automatic retention only). Omitted otherwise. |
 | `faults`, `faults_truncated` | Up to 20 `task_id`/`reason_code` entries. |
 | `cleanup_pending_reasons` | Count of retired entries still awaiting removal, by reason. |
 
@@ -492,45 +506,88 @@ entries are preserved for inspection and also reported as faults.
 
 ### Automatic retention
 
-Retention is off by default. A user who wants it runs the scheduler host with
-an age:
+Automatic cleanup is off on a new root. It runs only while the scheduler host
+serves. It permanently removes eligible history. Preview with
+`delegate tasks prune --older-than 30d --json` first. A manual preview or
+apply never changes automatic settings, deadlines or pauses.
 
-```sh
-delegate scheduler serve --retention-older-than 30d
-```
+Choose one command when starting the host. These examples use 30 days.
+`AGE` uses the same syntax as `tasks prune --older-than`.
 
-`AGE` has the same syntax as `tasks prune --older-than`. Only `scheduler serve`
-accepts the flag; `scheduler run`, status and stop refuse it. While that host
-runs, it performs the same transaction as `tasks prune --older-than AGE
---apply` in its own process: first right after the host starts, then 24 hours
-after each run finishes. The host checks the wall clock at least hourly, so a
-machine that slept runs once when it wakes, never a backlog. Runs never
-overlap, and stopping the host cancels and joins a running pass before it
-exits. No host, no automatic retention: nothing runs while the host is stopped.
-Automatic runs require the bootstrap lease and skip with
-`bootstrap_lock_unavailable` on a root without one. The same refusals, one-way
-activation and transition check apply; the first run that retires a task
-activates `task-retention-v1`.
+| Start the host with | Effect on this root |
+| --- | --- |
+| `delegate scheduler serve` | Use the saved policy if present. Otherwise leave automatic cleanup off. |
+| `delegate scheduler serve --retention-older-than 30d` | Use a temporary policy for this session. The next ordinary start uses the previous saved choice, if any. |
+| `delegate scheduler serve --retention-older-than 30d --save-retention` | Save this age for future starts. Saving an equivalent age again preserves the deadline unless explicitly reactivating a faulted policy. |
+| `delegate scheduler serve --disable-retention` | Clear the saved choice and start with automatic cleanup off. Existing retirements remain permanent. |
+
+Only `scheduler serve` accepts these flags. Saving requires an age. Disabling
+excludes both age and save. Stop an existing host before starting one with
+different settings. Never change settings during an upgrade handoff.
+
+A fresh temporary session or a newly selected saved age makes the first
+pass due at host startup. Cleanup can begin before the scheduler reports
+`ready`. During a managed upgrade, the replacement host defers any due
+pass until the handoff finishes.
+
+After a confirmed completed, skipped or interrupted pass, the next
+pass is due 24 hours after it finished. The host checks the wall clock at
+least hourly and runs once if overdue after sleep. Stopping the host cancels
+and joins active work. A managed upgrade preserves the current session's
+choice and progress, even when temporary and saved ages match. An older
+handoff containing only an age can request temporary cleanup. It cannot
+save an age. An upgrade never requests a cleanup as a prerequisite.
+
+The host runs the same transaction as `tasks prune --older-than AGE --apply`.
+It requires the bootstrap lease. A missing lease (`bootstrap_lock_unavailable`),
+a pending transition or retryable contention such as `maintenance_busy` or
+`retention_busy` can skip a pass. If the queue cannot be observed, affected
+tasks are refused with `queue_unobserved`. Check counts even on a completed
+pass. The same [one-way activation](#task-history-retention) applies before the first
+retirement record.
 
 Each run writes one stderr line, `delegate: task retention outcome=…
 retired=… reclaimed=… refused=… cleanup_pending=… faulted=…`, with any
-`reason_code=` and `next_action=`. `scheduler status` reports a `retention`
-object:
+`reason_code=` and `next_action=`. Human status prints a `retention state=…`
+line. Inspect `delegate scheduler status --json` for the host's `retention` object.
 
 | Field | Meaning |
 | --- | --- |
-| `state` | `disabled`, `idle`, `running`, `paused`, `unsupported` (a host without this report) or `unknown` (with `reason`: `retention_unobserved` or `retention_report_invalid`). |
-| `older_than`, `next_due_at` | The configured age and, when idle, the next run's earliest UTC time. |
-| `last_run` | `started_at`, `finished_at`, `cutoff`, `outcome`, `reason_code`, `next_action`, `counts` and `refusals` of the latest run, or absent before the first one finishes. |
+| `state` | `disabled`, `idle`, `running`, `paused`, `unsupported` (older host) or `unknown` (unconfirmed observation). |
+| `source` | `disabled`, `temporary` or `saved` when known. An older host can report an age without a source. |
+| `older_than`, `next_due_at` | Effective age when known and earliest next UTC run when idle. |
+| `last_run` | Latest reported `started_at`, `finished_at`, `cutoff`, `outcome` (`completed`, `skipped`, `interrupted` or `fault`), `reason_code`, `next_action`, `counts` and `refusals` when available. |
+| `reason`, `next_action` | Why the current host paused or why status is unknown. A pause takes precedence over a retryable last run. |
 
-`outcome` is `completed`; `skipped` for a pending transition, a missing
-bootstrap lease or another owner's retryable refusal such as
-`maintenance_busy`; `interrupted`; or `fault`. A fault (`next_action:
-stop_and_report`) pauses automatic retention until the host restarts; inspect
-it with a manual preview. Other outcomes run again at the next due time. The
-report lives in the host's memory only: after a host restart `last_run` is
-absent until the next run finishes. Human status prints one `retention state=…`
-line.
+A managed handoff carries a pause into the replacement session, including a
+pause that arose while the old host was stopping. If the old host disappears
+before it can confirm a safe handoff, the scheduler can become ready while
+automatic cleanup stays paused. Check the retention status even if the
+upgrade finished.
+
+If the scheduler cannot confirm the retention handoff during preparation,
+the upgrade stops before canceling tasks. The previous host can restart
+its scheduler child after verifying the return to the original installation.
+Automatic cleanup stays paused. Follow the
+[handoff recovery steps](troubleshooting.md#scheduler-installation-and-upgrade-observations)
+before attempting another upgrade.
+
+A temporary fault pauses the session. A recorded fault in a saved policy
+stays paused across ordinary restarts. For `review_and_reenable_retention`, inspect the fault,
+correct its cause, preview the affected history and explicitly save the
+desired age again on a fresh start. A manual cleanup cannot reset the pause.
+
+| Reason | What to do |
+| --- | --- |
+| `retention_start_unconfirmed`, `retention_finish_unconfirmed` | The host could not verify the start or completion record. Follow `review_retirement_evidence`. Check the prior run and retirement evidence before changing anything. If an unfinished saved start remains, explicitly disable it before saving again. |
+| `retention_observation_unconfirmed` | The host could not confirm a preflight result. It pauses without a new deadline. Stop and report the storage or lock fault before restarting. |
+| `retention_policy_invalid`, `retention_policy_unavailable`, `retention_policy_write_unconfirmed` | Policy validation, reading or publishing failed. Preserve the records, stop and report the failure. Never assume a requested change took effect. |
+| `retention_handoff_conflict` | The handoff evidence conflicts with the requested session. Preserve the operation and report it. |
+| `retention_upgrade_unverified` | The host could not verify upgrade progress or the previous session's final cleanup state. Stop and report it. Inspect `delegate upgrade --status --json` and the last retention result. Do not start a replacement cleanup. After review and completion of any pending upgrade, an ordinary scheduler start uses the saved policy and its last confirmed finish. |
+| `retention_root_mismatch`, `retention_root_unavailable` | The task store differs from the host's pinned root or its identity could not be checked. Stop and report the root failure. |
+| `retention_unobserved`, `retention_report_invalid` | Retry scheduler status for an unavailable observation. Stop and report an invalid response. |
+| `retention_run_failed` | The run failed. Inspect the failure and follow the host's action before reactivation. |
+| `retention_report_failed` | The host could not write the summary to stderr after the run. Check the host's stderr destination and which tasks were already retired before following the host's recovery action. |
 
 ## Supervisor recovery
 

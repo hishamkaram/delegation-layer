@@ -62,21 +62,19 @@ func Control(ctx context.Context, a commandinput.Values, registry func() predica
 	observed, err := hostclient.Observe(ctx, query)
 	projection := Project(observed)
 	if err == nil && observed.Epoch != "" && observed.State != "no_host_observed" && observed.State != "foreground" {
-		projection.Retention = observeSchedulerRetention(ctx, query)
+		projection.Retention = projectRetention(hostclient.ObserveRetentionAt(ctx, query, observed))
 	}
 	response.Scheduler = &projection
 	return commandfailure.Result(response, err, ResultCode(err))
 }
 
-// observeSchedulerRetention reads the live host's retention report. Failure
-// to read it never changes host status: the report is "unknown", not off.
-func observeSchedulerRetention(ctx context.Context, query hostclient.Query) *hostretention.Status {
-	retention, err := hostclient.ObserveRetention(ctx, query)
+// A failed observation leaves host readiness intact and retention unknown.
+func projectRetention(retention hostretention.Status, err error) *hostretention.Status {
 	switch {
 	case errors.Is(err, hostretention.ErrInvalid), errors.Is(err, protocol.ErrIncompatible), errors.Is(err, protocol.ErrIdentity):
-		return &hostretention.Status{State: hostretention.Unknown, Reason: "retention_report_invalid"}
+		return &hostretention.Status{State: hostretention.Unknown, Reason: "retention_report_invalid", NextAction: "stop_and_report"}
 	case err != nil:
-		return &hostretention.Status{State: hostretention.Unknown, Reason: "retention_unobserved"}
+		return &hostretention.Status{State: hostretention.Unknown, Reason: "retention_unobserved", NextAction: "retry_scheduler_status"}
 	}
 	return &retention
 }

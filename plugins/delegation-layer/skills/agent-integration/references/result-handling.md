@@ -247,7 +247,9 @@ A `tasks prune --apply` exit `3` with `reason_code: runtime_transition_pending`
 and `next_action: rerun_prune` means an upgrade, migration or supervisor
 restart is unfinished; earlier batches remain. Report it and rerun the same
 command only after that transition completes. `runtime_transition_unobserved`
-is `stop_and_report`.
+is `stop_and_report`. For exit `3` with `retention_busy` and `rerun_prune`,
+report the active cleanup and wait for it to finish before an authorized
+retry. A lock or cleanup fault requires `stop_and_report`.
 
 Keep collection in the foreground until terminal evidence or a reported
 blocker. Detach only when requested. `collect --watch` defaults to `0s`;

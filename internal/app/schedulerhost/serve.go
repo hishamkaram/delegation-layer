@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
@@ -33,11 +34,14 @@ func executable() (string, error) {
 	return verifiedexec.LocatePath(path)
 }
 
+// PinRoot reobserves the store protected by the scheduler's live host lease.
+type PinRoot func(context.Context) (taskdir.RootPin, error)
+
 type Startup struct {
 	RunnerExecutable string
 	Environment      []string
 	Open             func(context.Context, string, bool) (*taskdir.Store, error)
-	Retention        func(string) hostretention.Config
+	Retention        func(root string, pin PinRoot, olderThan string, age time.Duration) hostretention.Config
 	Handoff          func(root, operation, executable string) (Snapshot, error)
 }
 
@@ -77,18 +81,24 @@ func (startup Startup) Serve(ctx context.Context, a commandinput.Values) (result
 
 func (startup Startup) run(ctx context.Context, a commandinput.Values, root, runner, self string) (result controlresponse.Envelope, exitCode int, resultErr error) {
 	response := controlresponse.New("scheduler")
-	restart := false
+	var restart *Snapshot
 	upgrade := &host.Upgrade{
-		PueueConfig: a.PueueConfig, Pending: activation.Pending, Restart: func() { restart = true },
+		PueueConfig: a.PueueConfig, Pending: activation.Pending, MaintenancePending: maintenancePending,
+		Restart: func(olderThan string) {
+			restart = &Snapshot{Active: true, RetentionOlderThan: olderThan, PueueConfig: a.PueueConfig}
+		},
+		Returning: func(operation, epoch string, st hostretention.Status) error {
+			return startup.verifyReturn(root, self, a.PueueConfig, operation, epoch, st)
+		},
 		RecoverySessionLost: recoverySessionLost, Interrupted: interrupt.Requested,
 	}
 	if a.SchedulerHandoff != "" {
-		upgrade.Handoff = func() (string, string, error) {
+		upgrade.Handoff = func() (string, string, hostretention.Source, error) {
 			return startup.verifyReplacement(a, root, self)
 		}
 		// Reject unapproved channels before touching scheduler storage. The
 		// host repeats this check under H before publishing its epoch.
-		if _, _, err := upgrade.Handoff(); err != nil {
+		if _, _, _, err := upgrade.Handoff(); err != nil {
 			return commandfailure.Result(response, err, 1)
 		}
 	}
@@ -98,9 +108,8 @@ func (startup Startup) run(ctx context.Context, a commandinput.Values, root, run
 	}
 	defer func() {
 		result, exitCode, resultErr = commandfailure.AfterClose(result, exitCode, resultErr, store.Close())
-		if restart && resultErr == nil && exitCode == 0 {
-			snapshot := Snapshot{Active: true, RetentionOlderThan: a.SchedulerRetentionOlderThan, PueueConfig: a.PueueConfig}
-			restartErr := restartHost(ctx, root, self, snapshot, startup.Environment)
+		if restart != nil && resultErr == nil && exitCode == 0 {
+			restartErr := restartHost(ctx, root, self, *restart, startup.Environment)
 			result, exitCode, resultErr = commandfailure.Result(response, restartErr, 1)
 		}
 	}()
@@ -120,8 +129,13 @@ func (startup Startup) run(ctx context.Context, a commandinput.Values, root, run
 	err = host.Serve(ctx, host.Config{
 		Store: store, Executable: self, RunnerExecutable: runner, Args: args,
 		Environment: startup.Environment, Directory: root,
-		Retention: startup.Retention(root),
-		Upgrade:   upgrade,
+		Retention: hostretention.Request{
+			OlderThan: a.SchedulerRetentionOlderThan, Save: a.SchedulerSaveRetention, Disable: a.SchedulerDisableRetention,
+			Configure: func(age string, d time.Duration) hostretention.Config {
+				return startup.Retention(root, store.PinRootContext, age, d)
+			},
+		},
+		Upgrade: upgrade,
 	})
 	if err == nil {
 		response.Scheduler = &hostview.Response{State: "stopped"}
@@ -129,16 +143,50 @@ func (startup Startup) run(ctx context.Context, a commandinput.Values, root, run
 	return commandfailure.Result(response, err, ResultCode(err))
 }
 
-func (startup Startup) verifyReplacement(a commandinput.Values, root, self string) (string, string, error) {
-	if startup.Handoff == nil {
-		return "", "", activation.ErrConflict
+func maintenancePending(root string) (bool, error) {
+	state, err := activation.Read()
+	if err != nil {
+		return false, err
+	}
+	change := state.ForRoot(root)
+	return change != nil && change.Phase != activation.Offered, nil
+}
+
+// A failed transfer may only bring back the existing installation. Recheck
+// the selected executable and saved participant through the handoff owner.
+func (startup Startup) verifyReturn(root, self, pueue, operation, epoch string, st hostretention.Status) error {
+	if startup.Handoff == nil || operation == "" || epoch == "" || st.State != hostretention.Paused || !hostretention.ValidObservation(st) {
+		return activation.ErrConflict
+	}
+	state, err := activation.Read()
+	if err != nil {
+		return err
+	}
+	change := state.ForRoot(root)
+	if change == nil || change.Phase != activation.Returning || change.Operation != operation {
+		return activation.ErrConflict
+	}
+	s, err := startup.Handoff(root, operation, self)
+	if err != nil {
+		return err
+	}
+	expected := Snapshot{Active: true, Epoch: epoch, Executable: self, PueueConfig: pueue, RetentionOlderThan: st.OlderThan, RetentionSource: st.Source}
+	if s != expected {
+		return activation.ErrConflict
+	}
+	return nil
+}
+
+func (startup Startup) verifyReplacement(a commandinput.Values, root, self string) (string, string, hostretention.Source, error) {
+	if startup.Handoff == nil || a.SchedulerSaveRetention || a.SchedulerDisableRetention {
+		return "", "", "", activation.ErrConflict
 	}
 	s, err := startup.Handoff(root, a.SchedulerHandoff, self)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	if !s.Active || s.Epoch == "" || s.PueueConfig != a.PueueConfig || s.RetentionOlderThan != a.SchedulerRetentionOlderThan {
-		return "", "", activation.ErrConflict
+	if !s.Active || s.Epoch == "" || s.PueueConfig != a.PueueConfig || s.RetentionOlderThan != a.SchedulerRetentionOlderThan || (s.RetentionSource != "" && !s.RetentionSource.Matches(s.RetentionOlderThan)) {
+		return "", "", "", activation.ErrConflict
 	}
-	return a.SchedulerHandoff, s.Epoch, nil
+	return a.SchedulerHandoff, s.Epoch, s.RetentionSource, nil
 }

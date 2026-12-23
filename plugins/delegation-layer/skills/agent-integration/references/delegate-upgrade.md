@@ -228,10 +228,13 @@ unprovable legacy execution cannot be waived by confirmation.
 No moving/deleting records, direct process killing, manual Pueue repair,
 executable copying/fingerprinting, invented roots or silent replay is a recovery
 step. `delegate tasks prune` is separate maintenance that only the user chooses
-explicitly; it is never an upgrade, deadline or blocker recovery step, and it
-permanently marks the root against older Delegate versions. A host the user
-started with `--retention-older-than` skips retention while an upgrade or
-migration is unfinished; do not change that flag as an upgrade step. A concrete refusal
+explicitly. It is never an upgrade, deadline or blocker recovery step.
+After proving eligibility, cleanup enables `task-retention-v1` before the
+first retirement record. Even if interrupted with zero retirements, the root
+can permanently require a version that supports the feature.
+A managed handoff preserves the session's retention choice, including
+a temporary override of a saved age. Automatic cleanup defers or skips during
+an unfinished transition. Never change retention as an upgrade step. A concrete refusal
 ends that attempt; bounded read-only diagnosis may continue. Preserve actionable
 evidence rather than retrying uncertain work.
 

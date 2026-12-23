@@ -9,18 +9,78 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/controlfixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/leasefixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/persisttime"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/stagefixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testfiles"
 )
+
+func TestControlCanceledWaitDoesNotAbsorbUnlockOrInternalDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := storefixture.Open(t, InitStore)
+		control, err := store.OpenSchedulerHostContext(t.Context(), true)
+		testassert.Must(t, err)
+		t.Cleanup(func() {
+			store.SetFaultInjector(nil)
+			// The blocking transaction retains its shared lease on failed
+			// unlock. Release the exact test-owned handles before store close.
+			testassert.Must(t, store.maintLock.Unlock())
+			testassert.Must(t, control.Close())
+		})
+		testassert.Must(t, control.lock.LockEXNonblocking())
+		never := func(*ControlTransaction) error {
+			t.Fatal("unexpected transaction entry")
+			return nil
+		}
+		internal := control.WithLock(t.Context(), never)
+		if !errors.Is(internal, context.DeadlineExceeded) || !errors.Is(internal, task.ErrLockBusy) || filelease.InterruptedWait(t.Context(), internal) {
+			t.Fatalf("internal timeout reported as caller interruption: %v", internal)
+		}
+		ctx, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		store.SetFaultInjector(&leasefixture.Unlock{Name: ".maintenance.lock", Failure: os.ErrPermission})
+		err = control.WithLock(ctx, never)
+		if !errors.Is(err, os.ErrPermission) || !errors.Is(err, task.ErrLockBusy) || !errors.Is(err, context.DeadlineExceeded) || filelease.InterruptedWait(ctx, err) {
+			t.Fatalf("wait lost maintenance release fault: %v", err)
+		}
+	})
+}
+
+func TestControlUnlockFailureIsNotCleanCancellation(t *testing.T) {
+	for _, name := range []string{".maintenance.lock", ".operation.lock"} {
+		t.Run(name, func(t *testing.T) {
+			store := storefixture.Open(t, InitStore)
+			control, err := store.OpenSchedulerHostContext(t.Context(), true)
+			testassert.Must(t, err)
+			t.Cleanup(func() {
+				store.SetFaultInjector(nil)
+				// Release the failed operation or maintenance lease we still own.
+				testassert.Must(t, errors.Join(control.Close(), store.maintLock.Unlock()))
+			})
+			fault := &leasefixture.Unlock{Name: name, Failure: context.Canceled, CountCalls: true}
+			store.SetFaultInjector(fault)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			err = control.WithLock(ctx, func(*ControlTransaction) error {
+				cancel()
+				return nil
+			})
+			if fault.Calls() != 1 || !errors.Is(err, context.Canceled) || prooferr.ContextInterruptionOnly(err) {
+				t.Fatalf("release fault misclassified: unlocks=%d err=%v", fault.Calls(), err)
+			}
+		})
+	}
+}
 
 func TestInspectionControlIsCreateOnceAndOutsideTasks(t *testing.T) {
 	s := storefixture.Open(t, InitStore)

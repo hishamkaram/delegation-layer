@@ -287,6 +287,32 @@ func (l *LockFile) DuplicateHeldFile(name string) (*os.File, error) {
 	return duplicate, nil
 }
 
+// interruptedWaitError retains both historical causes while distinguishing
+// a canceled wait from independent contention and cancellation failures.
+type interruptedWaitError struct{ cause error }
+
+func (e *interruptedWaitError) Error() string {
+	return fmt.Sprintf("%v: %v", task.ErrLockBusy, e.cause)
+}
+func (e *interruptedWaitError) Unwrap() []error { return []error{task.ErrLockBusy, e.cause} }
+
+// InterruptedWait is for callers that know acquisition did not finish.
+// WithLock joins an operation-lock error with maintenance release. Accept
+// the sole wait when that release succeeded, never a second cause.
+func InterruptedWait(ctx context.Context, err error) bool {
+	if ctx == nil || ctx.Err() == nil || prooferr.HasCleanup(err) ||
+		errors.Is(err, prooferr.ErrUncertainDurability) || errors.Is(err, task.ErrStageCleanup) {
+		return false
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		if causes := joined.Unwrap(); len(causes) == 1 {
+			err = causes[0]
+		}
+	}
+	wait, ok := errors.AsType[*interruptedWaitError](err)
+	return ok && prooferr.ExactCause(err, wait) && prooferr.ExactCause(wait.cause, ctx.Err())
+}
+
 func (l *LockFile) waitLockBusy(ctx context.Context) error {
 	if ctx == nil {
 		return task.ErrLockBusy
@@ -295,7 +321,7 @@ func (l *LockFile) waitLockBusy(ctx context.Context) error {
 	defer l.mu.Lock()
 	select {
 	case <-ctx.Done():
-		return fmt.Errorf("%w: %w", task.ErrLockBusy, ctx.Err())
+		return &interruptedWaitError{cause: ctx.Err()}
 	case <-time.After(10 * time.Millisecond):
 		return nil
 	}

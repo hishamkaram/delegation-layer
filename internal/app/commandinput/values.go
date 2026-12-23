@@ -124,9 +124,10 @@ type SupervisorOptions struct {
 type SchedulerOptions struct {
 	SchedulerAction  string
 	SchedulerHandoff string
-	// SchedulerRetentionOlderThan opts scheduler serve into automatic task
-	// history retention; empty leaves it off.
+	// An explicit age applies to this serve unless the caller requests saving it.
 	SchedulerRetentionOlderThan string
+	SchedulerSaveRetention      bool
+	SchedulerDisableRetention   bool
 }
 
 type WaitOptions struct {

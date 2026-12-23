@@ -1,10 +1,11 @@
-"""Root identity readers preserve the explicit connector capability boundary."""
+"""Root identity readers preserve the explicit root capability boundary."""
 
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
+from scripts.acceptance.evidence.encoding import canonical_go_json
 from scripts.acceptance.evidence.records import _state_root_identity
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.lifetime.closure import validate_managed_lifetime_closure
@@ -30,8 +31,11 @@ class RootRecordContractTests(unittest.TestCase):
             "created_at": "2026-10-13T00:00:00Z",
         }
 
-    def read_with(self, extra):
+    def write_root(self, extra):
         (self.state / "root.json").write_text(json.dumps({**self.record, **extra}), encoding="utf-8")
+
+    def read_with(self, extra):
+        self.write_root(extra)
         return _state_root_identity(self.state, "fixture root")
 
     def test_legacy_and_known_capability_preserve_identity(self):
@@ -49,16 +53,63 @@ class RootRecordContractTests(unittest.TestCase):
             with self.subTest(features=features):
                 self.assertEqual(self.read_with({"required_features": features}), expected)
 
-    def test_device_path_empty_root_uses_managed_closure_reader(self):
-        (self.state / "root.json").write_text(
-            json.dumps({**self.record, "required_features": list(DEVICE_PATH_FEATURES)}),
-            encoding="utf-8",
-        )
-        self.assertEqual(
-            validate_managed_lifetime_closure(self.state, ()),
-            {"root_id": self.record["root_id"], "tasks": {}, "inspections": {}},
-        )
-        self.assertEqual({entry.name for entry in self.state.iterdir()}, {"root.json"})
+    def test_empty_root_accepts_retention_independently_of_connector_features(self):
+        for features in (list(DEVICE_PATH_FEATURES), ["task-retention-v1"],
+                         ["task-retention-v1", *DEVICE_PATH_FEATURES]):
+            with self.subTest(features=features):
+                self.write_root({"required_features": features})
+                self.assertEqual(
+                    validate_managed_lifetime_closure(self.state, ()),
+                    {"root_id": self.record["root_id"], "tasks": {}, "inspections": {}},
+                )
+                self.assertEqual({entry.name for entry in self.state.iterdir()}, {"root.json"})
+
+    def test_retirement_record_cannot_prove_requested_lifetime_closure(self):
+        self.write_root({"required_features": ["task-retention-v1"]})
+        (self.state / "tasks").mkdir()
+        task_id = "b" * 32
+        retired = self.state / ".retention" / "ids" / f"{task_id}.json"
+        retired.parent.mkdir(parents=True)
+        # Mirrors validRetirementRecord in internal/task/retirement/record_test.go.
+        retired.write_bytes(canonical_go_json({
+            "schema_version": 1,
+            "root_id": self.record["root_id"],
+            "task_id": task_id,
+            "request_sha256": "1" * 64,
+            "meta_sha256": "2" * 64,
+            "closure_kind": "registered-native",
+            "closure_reference": "lifetime/worker-wait.json",
+            "closure_reference_sha256": "3" * 64,
+            "publication": "committed",
+            "outcome_evidence_sha256": "4" * 64,
+            "session_release_sha256": "5" * 64,
+            "source": {"inode": 2, "parent_inode": 3},
+            "closed_at": "2026-12-01T00:00:00Z",
+            "retired_at": "2026-12-10T00:00:00Z",
+        }))
+        with self.assertRaisesRegex(AcceptanceFailure, f"ordinary task directory is missing for {task_id}"):
+            validate_managed_lifetime_closure(self.state, (task_id,))
+
+    def test_retention_does_not_bypass_root_validation(self):
+        for field, value, reason in (
+                ("schema_version", True, "schema mismatch"),
+                ("root_id", "not-a-root", "no valid root identity"),
+                ("created_at", "2026-02-30T00:00:00Z", "not a valid timestamp"),
+                ("context_binding", {}, "unknown or missing fields")):
+            with self.subTest(field=field):
+                self.write_root({"required_features": ["task-retention-v1"], field: value})
+                with self.assertRaisesRegex(AcceptanceFailure, reason):
+                    validate_managed_lifetime_closure(self.state, ())
+
+    def test_retention_does_not_supply_connector_dependencies(self):
+        for feature, reason in (
+                ("workspace-constrained-connector-v1", "workspace constraint requires"),
+                ("connector-path-project-v1", "path project requires"),
+                ("device-path-context-v1", "device path context requires")):
+            with self.subTest(feature=feature):
+                self.write_root({"required_features": ["task-retention-v1", feature]})
+                with self.assertRaisesRegex(AcceptanceFailure, reason):
+                    validate_managed_lifetime_closure(self.state, ())
 
     def test_device_path_feature_requires_path_project_feature(self):
         features = [feature for feature in DEVICE_PATH_FEATURES
@@ -100,6 +151,8 @@ class RootRecordContractTests(unittest.TestCase):
 
     def test_unknown_or_malformed_required_features_are_rejected(self):
         for features in (None, True, "namespace-admission-v1", [1], [None], ["future-v2"],
+                         ["task-retention-v1", "future-v2"], ["task-retention-v1", None],
+                         ["task-retention-v1", "root-context-binding-v1"],
                          ["namespace-admission-v1", "future-v2"],
                          ["workspace-constrained-connector-v1", "future-v2"],
                          [*DEVICE_PATH_FEATURES, "future-v2"], [*DEVICE_PATH_FEATURES, None]):

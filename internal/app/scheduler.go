@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/installationupgrade"
 	"github.com/hishamkaram/delegation-layer/internal/app/scheduleaccess"
@@ -54,7 +55,9 @@ func serveScheduler(ctx context.Context, a Arguments, deps Dependencies, stderr 
 		Open: func(ctx context.Context, root string, create bool) (*taskdir.Store, error) {
 			return openStoreContext(ctx, root, deps.storeDependencies(), create)
 		},
-		Retention: func(root string) hostretention.Config { return schedulerRetention(root, a, deps, stderr) },
+		Retention: func(root string, pin schedulerhost.PinRoot, olderThan string, age time.Duration) hostretention.Config {
+			return schedulerRetention(root, pin, olderThan, age, deps, stderr)
+		},
 	}
 	return commandOutcome(startup.Serve(ctx, a.Values))
 }
@@ -84,15 +87,15 @@ func runScheduler(ctx context.Context, a Arguments, deps Dependencies, stderr io
 // scheduler serve. Each run is the manual `tasks prune --apply` transaction,
 // in-process, except that it requires the root bootstrap lease. The host owns
 // cadence; schedulerretention owns classification and the stderr summary.
-func schedulerRetention(root string, a Arguments, deps Dependencies, stderr io.Writer) hostretention.Config {
-	if a.SchedulerRetentionOlderThan == "" {
+func schedulerRetention(root string, pin schedulerhost.PinRoot, olderThan string, age time.Duration, deps Dependencies, stderr io.Writer) hostretention.Config {
+	if olderThan == "" {
 		return hostretention.Config{}
 	}
 	// A resident owner joins the supervisor client's pending close before it
 	// reports, so no queue observation outlives the host's H lease.
 	deps.SupervisorOptions.WaitForPendingClose = true
-	execute := productionPruneEnvironment(deps).Automatic(root, a.schedulerRetentionAge, func() predicate.Registry { return deps.storeDependencies().registry() })
-	return schedulerretention.Config(a.SchedulerRetentionOlderThan, execute, stderr)
+	execute := productionPruneEnvironment(deps).Automatic(root, pin, age, func() predicate.Registry { return deps.storeDependencies().registry() })
+	return schedulerretention.Config(olderThan, execute, stderr)
 }
 
 // schedulerTasks adapts the existing lifecycle to the loop's narrow port. Each

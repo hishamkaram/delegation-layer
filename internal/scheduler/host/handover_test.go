@@ -17,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
+	hostretention "github.com/hishamkaram/delegation-layer/internal/scheduler/host/retention"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/jonboulle/clockwork"
 )
@@ -76,7 +77,7 @@ func TestUpgradeRejectsStopWithoutExactIdentity(t *testing.T) {
 func TestUpgradeCtrlCWhilePausedRecordsStop(t *testing.T) {
 	config := testConfig(t, "hold")
 	var pending atomic.Bool
-	config.Upgrade = &Upgrade{Pending: func(string) (bool, error) { return pending.Load(), nil }, Restart: func() {}}
+	config.Upgrade = &Upgrade{Pending: func(string) (bool, error) { return pending.Load(), nil }, Restart: func(string) {}}
 	config.Upgrade.Interrupted = interrupt.Requested
 	ctx, cancel := context.WithCancelCause(t.Context())
 	done := make(chan error, 1)
@@ -140,11 +141,11 @@ func TestUpgradeLoginHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config.Upgrade = &Upgrade{Pending: func(string) (bool, error) { return false, nil }, Restart: func() {}}
+	config.Upgrade = &Upgrade{Pending: func(string) (bool, error) { return false, nil }, Restart: func(string) {}}
 	prior := os.Getenv("DL_LOGIN_PRIOR")
 	op := os.Getenv("DL_LOGIN_OPERATION")
 	if op != "" {
-		config.Upgrade.Handoff = func() (string, string, error) { return op, prior, nil }
+		config.Upgrade.Handoff = func() (string, string, hostretention.Source, error) { return op, prior, hostretention.Off, nil }
 	}
 	ctx, logout := context.WithCancelCause(t.Context())
 	lost := errors.New("bound login ended")
@@ -161,7 +162,7 @@ func TestUpgradeLoginHelper(t *testing.T) {
 	query := queryFor(t, config)
 	query.Operation = op
 	eventuallyStatus(t, query, func(status protocol.Status) bool { return status.Ready })
-	snapshot := hostclient.Snapshot{Active: true, Epoch: prior, Executable: config.Executable}
+	snapshot := hostclient.Snapshot{Active: true, Epoch: prior, Executable: config.Executable, RetentionSource: hostretention.Off}
 	if prior == "" {
 		snapshot, err = query.InspectUpgrade(ctx)
 	} else {
@@ -199,7 +200,7 @@ func checkUpgradeHost(t *testing.T, test string) {
 	config.Upgrade = &Upgrade{
 		PueueConfig: "test.yaml",
 		Pending:     func(string) (bool, error) { return pending.Load(), nil },
-		Restart:     func() { restart.Store(true) },
+		Restart:     func(string) { restart.Store(true) },
 	}
 	clock := clockwork.NewFakeClock()
 	done := runLocalHost(t, config, clock)
@@ -211,7 +212,7 @@ func checkUpgradeHost(t *testing.T, test string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if captured != (hostclient.Snapshot{Active: true, Epoch: ready.Epoch, Executable: config.Executable, PueueConfig: "test.yaml"}) {
+	if captured != (hostclient.Snapshot{Active: true, Epoch: ready.Epoch, Executable: config.Executable, PueueConfig: "test.yaml", RetentionSource: hostretention.Off}) {
 		t.Fatalf("captured: %+v %v", captured, err)
 	}
 	if err = query.PauseUpgrade(ctx, captured); err == nil {
@@ -273,7 +274,7 @@ func TestUpgradeConfirmsReadyReplacementWithoutDuplicateResume(t *testing.T) {
 	var pending atomic.Bool
 	first := testConfig(t, "hold")
 	restart := false
-	first.Upgrade = &Upgrade{Pending: func(string) (bool, error) { return pending.Load(), nil }, Restart: func() { restart = true }}
+	first.Upgrade = &Upgrade{Pending: func(string) (bool, error) { return pending.Load(), nil }, Restart: func(string) { restart = true }}
 	query := queryFor(t, first)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

@@ -13,12 +13,25 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/maintenance"
 	hostwire "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/wire"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
+	hostretention "github.com/hishamkaram/delegation-layer/internal/scheduler/host/retention"
 )
 
 func Contact(ctx context.Context, epoch hostjournal.Epoch, action string) (hostwire.Response, error) {
-	response, err := Exchange[hostwire.Response](ctx, epoch, action)
+	return contact(ctx, epoch, action, "")
+}
+
+func Return(ctx context.Context, epoch hostjournal.Epoch, operation string) (hostwire.Response, error) {
+	if operation == "" {
+		return hostwire.Response{}, protocol.ErrIdentity
+	}
+	return contact(ctx, epoch, hostwire.ReturnAction, operation)
+}
+
+func contact(ctx context.Context, epoch hostjournal.Epoch, action, operation string) (hostwire.Response, error) {
+	response, err := exchange[hostwire.Response](ctx, epoch, action, operation)
 	if err == nil {
 		err = ValidateResponse(response.Status, epoch)
 	}
@@ -28,7 +41,11 @@ func Contact(ctx context.Context, epoch hostjournal.Epoch, action string) (hostw
 	return response, err
 }
 
-func Exchange[T hostwire.Reply](ctx context.Context, epoch hostjournal.Epoch, action string) (response T, resultErr error) {
+func Exchange[T hostwire.Reply](ctx context.Context, epoch hostjournal.Epoch, action string) (T, error) {
+	return exchange[T](ctx, epoch, action, "")
+}
+
+func exchange[T hostwire.Reply](ctx context.Context, epoch hostjournal.Epoch, action, operation string) (response T, resultErr error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", epoch.Endpoint)
 	if err != nil {
 		return response, err
@@ -55,7 +72,7 @@ func Exchange[T hostwire.Reply](ctx context.Context, epoch hostjournal.Epoch, ac
 	if err != nil {
 		return response, err
 	}
-	request := hostwire.Request{Protocol: protocol.ProtocolVersion, RootID: epoch.RootID, Epoch: epoch.Epoch, Host: epoch.Host, Client: hostproc.Identity(client), BuildID: epoch.BuildID, Action: action}
+	request := hostwire.Request{Protocol: protocol.ProtocolVersion, RootID: epoch.RootID, Epoch: epoch.Epoch, Host: epoch.Host, Client: hostproc.Identity(client), BuildID: epoch.BuildID, Action: action, Operation: operation}
 	if err = hostwire.Write(conn, request); err != nil {
 		return response, errors.Join(err, ctx.Err())
 	}
@@ -72,6 +89,9 @@ func AuthenticateRequest(conn *net.UnixConn, epoch hostjournal.Epoch, request ho
 		return errors.Join(protocol.ErrIdentity, err)
 	}
 	if request.Protocol != protocol.ProtocolVersion || request.RootID != epoch.RootID || request.Epoch != epoch.Epoch || request.Host != epoch.Host || request.Client.PID != peer {
+		return protocol.ErrIdentity
+	}
+	if (request.Action == hostwire.ReturnAction) != (request.Operation != "") {
 		return protocol.ErrIdentity
 	}
 	present, err := hostproc.Present(request.Client)
@@ -120,6 +140,8 @@ func ResponseError(code string) error {
 		return protocol.ErrIncompatible
 	case "identity":
 		return protocol.ErrIdentity
+	case hostretention.PolicyWriteUnconfirmed:
+		return maintenance.WriteFailure(nil)
 	default:
 		return fmt.Errorf("scheduler host control failed: %s", code)
 	}

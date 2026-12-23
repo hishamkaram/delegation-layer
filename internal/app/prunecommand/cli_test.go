@@ -76,6 +76,58 @@ func requireJSONKeys(t *testing.T, object string, values map[string]int, keys ..
 	}
 }
 
+func TestTasksPruneBusyReturnsGuidanceAndPermitsPreview(t *testing.T) {
+	f := prunetest.New(t)
+	id := f.Task(t, true)
+	release, err := f.Store.TryAcquireRetentionContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := release(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	before := rootstatus.Snapshot(t, f.Root)
+	args := []string{"tasks", "prune", "--root", f.Root, "--older-than", "1h"}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	stdout, _ := runPruneCLI(t, ctx, append(args, "--apply", "--json"), 3)
+	response := decodePruneResponse(t, stdout)
+	report := response.TaskPrune
+	if response.Error != "" || response.ControlFact != nil || report.Complete || report.Interrupted ||
+		report.Counts != (taskprune.Counts{}) || report.ReasonCode != "retention_busy" || report.NextAction != "rerun_prune" {
+		t.Fatalf("blocked CLI: %s", stdout)
+	}
+	stdout, _ = runPruneCLI(t, ctx, append(args, "--apply"), 3)
+	if !bytes.Contains(stdout, []byte("Another cleanup is running")) || !bytes.Contains(stdout, []byte("Retry after it finishes")) {
+		t.Fatalf("missing contention guidance: %s", stdout)
+	}
+	stdout, _ = runPruneCLI(t, ctx, append(args, "--json"), 0)
+	preview := decodePruneResponse(t, stdout).TaskPrune
+	if !preview.Complete || preview.Counts.Examined != 1 || preview.Mode != "preview" {
+		t.Fatalf("preview while busy: %s", stdout)
+	}
+	rootstatus.RequireUnchanged(t, f.Root, before)
+	f.RequireRetired(t, id, false)
+}
+
+func TestTasksPruneRejectsUnsafeRetentionLock(t *testing.T) {
+	f := prunetest.New(t)
+	id := f.Task(t, true)
+	if err := os.Symlink(filepath.Join(f.Root, ".maintenance.lock"), filepath.Join(f.Root, ".retention.lock")); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _ := runPruneCLI(t, t.Context(), []string{"tasks", "prune", "--root", f.Root, "--older-than", "1h", "--apply", "--json"}, 1)
+	response := decodePruneResponse(t, stdout)
+	fact := response.ControlFact
+	if fact == nil || fact.ReasonCode != "retention_lock_failed" || fact.NextAction != "stop_and_report" ||
+		response.TaskPrune.Counts != (taskprune.Counts{}) || response.TaskPrune.Complete || strings.Contains(response.Error, f.Root) {
+		t.Fatalf("unsafe retention lock: %s", stdout)
+	}
+	f.RequireRetired(t, id, false)
+}
+
 func TestTasksPruneUnreadableSealIsAFault(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can read a mode-zero file")

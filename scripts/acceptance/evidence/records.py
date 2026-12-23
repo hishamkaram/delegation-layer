@@ -106,6 +106,7 @@ def _state_root_identity(state: Path, label: str) -> tuple[str, tuple[datetime, 
             "workspace-constrained-connector-v1",
             "connector-path-project-v1",
             "device-path-context-v1",
+            "task-retention-v1",
         )
         for feature in features
     ), f"{label} has unsupported required features")

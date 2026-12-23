@@ -18,7 +18,13 @@ func NewScriptedRetention() *ScriptedRetention {
 }
 
 func (r *ScriptedRetention) Config() hostretention.Config {
-	return hostretention.Config{OlderThan: "30d", Run: func(ctx context.Context) hostretention.Run {
+	return hostretention.Config{OlderThan: "30d", Run: func(ctx context.Context, beforeApply func(context.Context) error) hostretention.Run {
+		if err := beforeApply(ctx); err != nil {
+			if ctx.Err() != nil {
+				return hostretention.Run{Outcome: hostretention.Interrupted}
+			}
+			return hostretention.Run{Outcome: hostretention.Fault, ReasonCode: "checkpoint_failed"}
+		}
 		r.Started <- ctx
 		select {
 		case result := <-r.Results:

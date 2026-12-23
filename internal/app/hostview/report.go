@@ -25,7 +25,7 @@ type Response struct {
 	NextAction   string                   `json:"next_action,omitempty"`
 	ServeCommand []string                 `json:"serve_command,omitempty"`
 	StopAccepted *bool                    `json:"stop_accepted,omitempty"`
-	// Retention is the live host's volatile automatic-retention report.
+	// Retention is the live host's automatic-retention report.
 	Retention *hostretention.Status `json:"retention,omitempty"`
 }
 
@@ -65,8 +65,14 @@ func writeHumanSchedulerRetention(output *strings.Builder, retention *hostretent
 		return
 	}
 	fmt.Fprintf(output, "retention state=%s", retention.State)
+	if retention.Source != "" {
+		fmt.Fprintf(output, " source=%s", retention.Source)
+	}
 	if retention.Reason != "" {
 		fmt.Fprintf(output, " reason=%s", retention.Reason)
+	}
+	if retention.NextAction != "" {
+		fmt.Fprintf(output, " next_action=%s", retention.NextAction)
 	}
 	if retention.OlderThan != "" {
 		fmt.Fprintf(output, " older_than=%s", retention.OlderThan)
@@ -82,6 +88,9 @@ func writeHumanSchedulerRetention(output *strings.Builder, retention *hostretent
 		}
 		if run.NextAction != "" {
 			fmt.Fprintf(output, " last_next_action=%s", run.NextAction)
+		}
+		if retention.Source != "" {
+			fmt.Fprintf(output, " examined=%d eligible=%d", run.Counts.Examined, run.Counts.Eligible)
 		}
 	}
 	output.WriteByte('\n')

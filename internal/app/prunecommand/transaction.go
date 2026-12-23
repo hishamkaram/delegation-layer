@@ -10,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
 	"github.com/hishamkaram/delegation-layer/internal/app/prunepolicy"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/app/storeaccess"
 	"github.com/hishamkaram/delegation-layer/internal/app/storecustody"
 	taskstatepath "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
 
@@ -22,9 +23,11 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/controlfact"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
 	"github.com/hishamkaram/delegation-layer/internal/task/rootfeature"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
 )
 
 // A retirement batch holds the root bootstrap lease for at most this many
@@ -64,13 +67,14 @@ type pruneRun struct {
 	causes        []error
 	interrupted   bool
 	cleanupFailed bool
-	// requireBootstrap and blocked: see Automatic and the
+	// automatic and blocked: see Automatic and the
 	// pruneBlocked reasons. blocked is set once and stops all mutation.
-	requireBootstrap bool
-	blocked          string
-	schedule         prunefacts.Schedule
-	queueState       string
-	cleanup          map[string]int
+	automatic  *automaticApply
+	release    func() error
+	blocked    string
+	schedule   prunefacts.Schedule
+	queueState string
+	cleanup    map[string]int
 	// retirementUncertain records that a retirement in this run returned
 	// prooferr.ErrUncertainDurability. Its rename may not be durable, so this
 	// run reclaims nothing; a later apply proves the retirement again first.
@@ -79,18 +83,23 @@ type pruneRun struct {
 
 // Run executes a manual preview or apply.
 func (env Environment) Run(ctx context.Context, root string, age time.Duration, apply bool, registry func() predicate.Registry) (controlresponse.Envelope, int, error) {
-	return env.run(ctx, root, age, apply, false, registry)
+	return env.run(ctx, root, age, apply, nil, registry)
 }
 
-// Automatic uses the same apply transaction, and cannot fall back to an
-// apply without the root bootstrap lease.
-func (env Environment) Automatic(root string, age time.Duration, registry func() predicate.Registry) func(context.Context) (controlresponse.Envelope, int, error) {
-	return func(ctx context.Context) (controlresponse.Envelope, int, error) {
-		return env.run(ctx, root, age, true, true, registry)
+type automaticApply struct {
+	pinHost     func(context.Context) (taskdir.RootPin, error)
+	beforeApply func(context.Context) error
+}
+
+// Automatic requires the live host's physical root, a checkpoint from the
+// scheduler and a bootstrap lease. It never falls back to manual apply.
+func (env Environment) Automatic(root string, pinHost func(context.Context) (taskdir.RootPin, error), age time.Duration, registry func() predicate.Registry) func(context.Context, func(context.Context) error) (controlresponse.Envelope, int, error) {
+	return func(ctx context.Context, beforeApply func(context.Context) error) (controlresponse.Envelope, int, error) {
+		return env.run(ctx, root, age, true, &automaticApply{pinHost: pinHost, beforeApply: beforeApply}, registry)
 	}
 }
 
-func (env Environment) run(ctx context.Context, rootPath string, age time.Duration, apply, requireBootstrap bool, resolveRegistry func() predicate.Registry) (result controlresponse.Envelope, code int, resultErr error) {
+func (env Environment) run(ctx context.Context, rootPath string, age time.Duration, apply bool, automatic *automaticApply, resolveRegistry func() predicate.Registry) (result controlresponse.Envelope, code int, resultErr error) {
 	response := controlresponse.New("tasks")
 	mode := pruneModePreview
 	if apply {
@@ -105,8 +114,10 @@ func (env Environment) run(ctx context.Context, rootPath string, age time.Durati
 		return response, 1, err
 	}
 	registry := resolveRegistry()
-	run := &pruneRun{cutoff: cutoff, tally: retention.NewTally(), cleanup: map[string]int{}, requireBootstrap: requireBootstrap}
-	store, err := openPruneStore(ctx, root, registry, apply)
+	run := &pruneRun{cutoff: cutoff, tally: retention.NewTally(), cleanup: map[string]int{}, automatic: automatic}
+	// The probe needs maintenance SH and writes scratch data. Neither is
+	// appropriate for previews, foreign roots or losing contenders.
+	store, err := taskdir.OpenExistingStoreMetadataContext(ctx, root, registry)
 	if err != nil {
 		if prunefacts.Interrupted(ctx, err) {
 			return run.finish(ctx, response, err)
@@ -115,24 +126,33 @@ func (env Environment) run(ctx context.Context, rootPath string, age time.Durati
 		commandfailure.Set(&response, cause)
 		return response, 1, cause
 	}
-	mergeClose := func(closeErr error) {
+	mergeClose := func(resource string, closeErr error) {
 		if closeErr != nil {
-			resultErr = commandfailure.Close(&result, resultErr, closeErr)
+			resultErr = pruneCleanupFailure(&result, resource, resultErr, closeErr)
 			code = 1
 		}
 	}
 	defer func() {
 		if !storecustody.Retained(resultErr, store) {
-			mergeClose(store.Close())
+			mergeClose("task_store", store.Close())
+		}
+		if run.release != nil {
+			mergeClose("retention_lock", run.release())
 		}
 	}()
 	response.RootID, run.store = store.RootID, store
+	if apply {
+		err = run.prepareApply(ctx)
+		if err != nil || run.stopped() {
+			return run.finish(ctx, response, err)
+		}
+	}
 	schedule, closeSchedule, err := prunefacts.OpenSchedule(ctx, root, registry)
 	if err != nil {
 		return run.finish(ctx, response, err)
 	}
 	run.schedule = schedule
-	defer func() { mergeClose(closeSchedule()) }()
+	defer func() { mergeClose("schedule_store", closeSchedule()) }()
 	ids, err := store.TaskIDs(ctx)
 	if err != nil {
 		return run.finish(ctx, response, err)
@@ -145,13 +165,79 @@ func (env Environment) run(ctx context.Context, rootPath string, age time.Durati
 	return run.finish(ctx, response, err)
 }
 
-// openPruneStore never initializes a root. A preview opens metadata only and
-// runs no filesystem probe; apply uses the normal probed opener.
-func openPruneStore(ctx context.Context, root string, registry predicate.Registry, apply bool) (*taskdir.Store, error) {
-	if apply {
-		return taskdir.OpenStoreWithPredicatesContext(ctx, root, registry)
+// A cleanup fault invalidates previously retryable contention. Keep its
+// cause without publishing conflicting retry guidance.
+func pruneCleanupFailure(result *controlresponse.Envelope, resource string, prior, closeErr error) error {
+	failure := &controlfact.ControlFactError{ResourceKind: "root", ResourceID: result.RootID, FactKind: "retention_cleanup", Name: resource, ReasonCode: "retention_cleanup_failed", NextAction: prunepolicy.NextReport, Cause: closeErr}
+	if fact := result.ControlFact; fact != nil && fact.NextAction == prunepolicy.NextRerun {
+		failure.Cause = prooferr.JoinOutcome(prior, closeErr)
+		prior = nil
 	}
-	return taskdir.OpenExistingStoreMetadataContext(ctx, root, registry)
+	report := result.TaskPrune
+	report.Complete, report.ReasonCode, report.NextAction = false, "", prunepolicy.NextReport
+	return commandfailure.Close(result, prior, failure)
+}
+
+// Keep the lease through the probe, checkpoint and final store cleanup.
+func (r *pruneRun) prepareApply(ctx context.Context) error {
+	if r.automatic != nil {
+		if err := r.automatic.checkRoot(ctx, r.store); err != nil {
+			return err
+		}
+	}
+	var err error
+	r.release, err = r.store.TryAcquireRetentionContext(ctx)
+	switch {
+	case err == nil:
+		return r.prepareWinner(ctx)
+	case prunefacts.Interrupted(ctx, err):
+		return err
+	case prunepolicy.BusyOnly(err):
+		r.blocked = taskprune.RetentionBusy
+		return nil
+	default:
+		return &controlfact.ControlFactError{ResourceKind: "root", ResourceID: r.store.RootID, FactKind: "retention_lease", Name: "task-retention", ReasonCode: "retention_lock_failed", NextAction: prunepolicy.NextReport, Cause: err}
+	}
+}
+
+func (a *automaticApply) checkRoot(ctx context.Context, store *taskdir.Store) error {
+	var pin taskdir.RootPin
+	var err error = taskfault.ErrIdentityMismatch
+	if a.pinHost != nil {
+		pin, err = a.pinHost(ctx)
+		if err == nil {
+			err = storeaccess.Check(ctx, store, &pin)
+		}
+	}
+	if err == nil || prunefacts.Interrupted(ctx, err) {
+		return err
+	}
+	reason := "retention_root_unavailable"
+	if prooferr.DecisionIs(err, taskfault.ErrIdentityMismatch) {
+		reason = "retention_root_mismatch"
+	}
+	return &controlfact.ControlFactError{ResourceKind: "root", ResourceID: store.RootID, FactKind: "retention_root", Name: "root.json", ReasonCode: reason, NextAction: prunepolicy.NextReport, Cause: err}
+}
+
+func (r *pruneRun) prepareWinner(ctx context.Context) error {
+	if err := r.store.ProbeFilesystemSupportContext(ctx); err != nil {
+		// The maintenance wait precedes all scratch work. A probe failure
+		// or any joined release fault must still stop the run.
+		if filelease.InterruptedWait(ctx, err) {
+			return ctx.Err()
+		}
+		return fmt.Errorf("filesystem support check failed: %w", err)
+	}
+	if r.automatic == nil || r.stopForInterruption(ctx) {
+		return nil
+	}
+	if r.automatic.beforeApply == nil {
+		return task.ErrInvalidPermit
+	}
+	if err := r.automatic.beforeApply(ctx); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 func pruneRootError(err error) error {
@@ -207,7 +293,7 @@ func (r *pruneRun) preview(ctx context.Context, ids []string, env Environment) e
 // without a published bootstrap lock has no observable private queue.
 func (r *pruneRun) observeQueue(ctx context.Context, env Environment) (prunefacts.Queue, error) {
 	var queue prunefacts.Queue
-	err := r.withBootstrap(ctx, func(locked context.Context, entered bool) error {
+	err := r.withBootstrap(ctx, env, func(locked context.Context, entered bool) error {
 		if !entered {
 			return nil
 		}
@@ -220,9 +306,9 @@ func (r *pruneRun) observeQueue(ctx context.Context, env Environment) (prunefact
 
 // withBootstrap runs action under the existing bootstrap EX lease, or without
 // it when the root has none, reporting which.
-func (r *pruneRun) withBootstrap(ctx context.Context, action func(context.Context, bool) error) error {
+func (r *pruneRun) withBootstrap(ctx context.Context, env Environment, action func(context.Context, bool) error) error {
 	entered := false
-	err := pueue.WithExistingBootstrapLockContext(ctx, r.store.Root, func(locked context.Context) error {
+	err := env.bootstrap(ctx, r.store.Root, func(locked context.Context) error {
 		entered = true
 		return action(locked, true)
 	})
@@ -353,9 +439,9 @@ func (r *pruneRun) stopped() bool {
 // without calling mutate. A root without a lease keeps the lock-free fallback
 // otherwise: it has no observable queue, so nothing fresh is eligible there.
 func (r *pruneRun) withMutationBatch(ctx context.Context, env Environment, mutate func(context.Context, bool) error) error {
-	return r.withBootstrap(ctx, func(locked context.Context, entered bool) error {
+	return r.withBootstrap(ctx, env, func(locked context.Context, entered bool) error {
 		if !entered {
-			if r.requireBootstrap {
+			if r.automatic != nil {
 				r.blocked = pruneBlockedNoBootstrap
 				return nil
 			}
@@ -446,11 +532,10 @@ func (r *pruneRun) retireBatch(ctx context.Context, ids []string, guard taskdir.
 	return ids, attempted, nil
 }
 
-// retire attempts one task. Retention is activated only when the first task
-// is proven eligible under retirement's own exclusions and proofs, so an
-// apply that retires nothing leaves the root as it was, and a one-way
-// activation never rests on evidence the retirement would then refuse. A
-// failed activation stops the run.
+// retire activates retention only after proving eligibility under retirement's
+// own exclusions. Activation is permanent and precedes the first retirement
+// record, so an interrupted run can activate the feature without retiring a
+// task. Failed activation stops the run.
 func (r *pruneRun) retire(ctx context.Context, id string, guard taskdir.RetirementGuard) error {
 	result, err := r.store.RetireTaskContext(ctx, id, r.cutoff, guard)
 	if errors.Is(err, taskdir.ErrTaskRetentionInactive) {

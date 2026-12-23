@@ -44,7 +44,8 @@ general phase guidance. Exit 3 alone does not authorize retry.
 | `gateway_source_unverified` | Inspect `delegate gateway status --json` for the original root and profile. The check could not verify the saved source. |
 | `offered` | Use `delegate upgrade --ask` to choose. For manual control, finish or cancel remaining work and use `delegate upgrade --continue`. |
 | `preparing` | New work is fenced. Check running tasks and producer status. Preserve completed results. |
-| `restoring` or `returning` | The previous release is being restored. Canceled tasks stay canceled. |
+| `restoring` | Delegate is preparing to restart services on the previous release. If you see `gateway_pause_unconfirmed`, [check the original connector](#gateway-pause-during-rollback). |
+| `returning` | Delegate is restoring service on the previous release. Canceled tasks stay canceled. |
 | `granted` or `resuming` | Keep the selected release and records. Resume the same decision, without reinstalling or downgrading. |
 | `offer_release_missing` | Supply the same verified package or explicitly withdraw that unstarted offer with `delegate upgrade --discard-offer OP`. |
 | `release_role_invalid` | Check the named file inside the release directory. It must be a regular executable owned by your account without group or other write permissions. Leave the launch links on PATH intact. |
@@ -93,6 +94,16 @@ For a pending managed operation, follow the returned action from the same
 installation. A separate supervisor operation with no managed upgrade uses
 [manual recovery](cli-reference.md#manual-and-legacy-supervisor-handoff).
 Do not remove a database or drain record to clear a migration error.
+
+### Gateway pause during rollback
+
+One connector that is still closing can delay service restarts across
+the installation, even if a scheduler error triggered the rollback.
+Keep the first failure report. Check `delegate upgrade --status --json`
+and `delegate gateway status --json` with the original root and profile.
+If the pause remains unconfirmed, preserve the operation and follow its
+`next_action`. Do not start a second connector or replace the profile.
+Once service resumes, [check the same device through the Gateway](gateway-connect.md#native-root-and-profile).
 
 ## Gateway upgrade and scope errors
 
@@ -263,13 +274,17 @@ command as separate, explicit maintenance: preview with
 `delegate tasks prune --older-than AGE --json`, then add `--apply` deliberately.
 It is not a recovery step for a deadline or a blocked upgrade, it refuses every
 task it cannot prove closed and unreferenced, and it is one-way for the root.
-Never remove task directories by hand. A user who wants this to happen without
-remembering can start the host with
-[`scheduler serve --retention-older-than AGE`](cli-reference.md#automatic-retention);
-it runs only while that host runs. `prune` stopping with
-`reason_code: runtime_transition_pending` means an upgrade, migration or
-supervisor restart is unfinished: finish that first, then rerun the same
-command. Automatic retention skips and retries on its own.
+Never remove task directories by hand. For `retention_busy`, wait for the
+other cleanup to finish before retrying. For `runtime_transition_pending`,
+finish the upgrade, migration or restart first. Keep any separate storage or
+cleanup failure and follow its action.
+
+For [automatic retention](cli-reference.md#automatic-retention), inspect
+`delegate scheduler status --json`. Check the policy source, next due time and
+last refusals. A temporary age lasts one session. To keep an age, explicitly
+start the host with `--retention-older-than AGE --save-retention`. A saved
+fault survives ordinary restarts. Follow the reported action and review
+retirement evidence before re-enabling. A paused host has no scheduled retry.
 
 After retention, a retired ID's `status` exits `1` with `history: "pruned"`, a
 `retirement` synopsis and `control_fact.reason_code: task_pruned`; other task
@@ -440,6 +455,17 @@ health. Follow the reported action to inspect or restore the intended installed
 Delegate/runner pair, then restart the foreground scheduler. Observation never
 repairs files, restarts the host or replays missed occurrences. Per-schedule
 outcomes remain in `schedule health` and history.
+
+If `service_pause_failed` includes `retention_policy_write_unconfirmed`, the
+scheduler could not confirm its final cleanup record. Preserve the records.
+Check `delegate upgrade --status --json` for the original operation and
+`delegate scheduler status --json` for the host and retention state.
+A `restored` scheduler can run schedules while automatic cleanup stays
+paused. Follow the [retention action](cli-reference.md#automatic-retention)
+and report the storage failure. After resolving it and confirming the
+upgrade is no longer pending, stop the host and start a fresh session
+before upgrading again. An ordinary start uses the saved policy. Supply
+a temporary age again only if you still want that override.
 
 A pending metadata probe returns unknown health. If kernel filesystem I/O is
 permanently blocked, stopping can remain pending indefinitely while the scheduler host keeps its

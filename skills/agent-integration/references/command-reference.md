@@ -702,19 +702,25 @@ the same CLI default as ordinary schedule commands; preserve an explicit custom
 or historical root when the schedule is bound to one.
 
 ```text
-delegate scheduler serve [--retention-older-than AGE]
+delegate scheduler serve [--retention-older-than AGE [--save-retention] | --disable-retention]
 delegate scheduler status
 delegate scheduler stop
 delegate scheduler run [--pueue-config ABS] [--json]
 ```
 
-`--retention-older-than AGE` is the user's opt-in to
-[automatic task history retention](https://github.com/hishamkaram/delegation-layer/blob/main/docs/cli-reference.md#automatic-retention) while that host
-runs; it is off by default and irreversible for retired tasks. Add it to a
-`serve` command the user runs only when the user explicitly asks for automatic
-retention with that age. `scheduler status` reports its `retention` state,
-latest run and next due time; a `paused` state or `fault` outcome is
-`stop_and_report`, while `skipped` and `interrupted` retry on their own.
+[Automatic task history retention](https://github.com/hishamkaram/delegation-layer/blob/main/docs/cli-reference.md#automatic-retention)
+permanently removes eligible history. A new root defaults to off. Ordinary
+`serve` uses any saved choice for that root. Suggest a temporary
+`--retention-older-than AGE` only when the user explicitly asks for automatic
+cleanup with that age. Add `--save-retention` only on an explicit request to
+keep that choice. Use `--disable-retention` alone only on a request to clear
+it. A manual prune never changes the automatic policy. Check installed help
+before suggesting these options.
+
+Report the retention state, source when available, latest run, due time and
+any action from `scheduler status`. Stop and report a pause or fault with the
+returned guidance. An unpaused host schedules the next pass after a confirmed
+skip or interruption. A saved fault survives an ordinary restart.
 
 If installed help offers only `scheduler run`, the user runs
 `delegate scheduler run` in an independent terminal or tmux pane and

@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/restart"
 	hostwire "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/wire"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
+	hostretention "github.com/hishamkaram/delegation-layer/internal/scheduler/host/retention"
 )
 
 func (s *service) binding(kind string) hostwire.Child {
@@ -160,8 +161,8 @@ func (s *service) fenceStop(ctx context.Context) (bool, error) {
 
 func (s *service) control(ctx context.Context, request controlRequest) (bool, error) {
 	switch request.request.Action {
-	case "upgrade-check", "upgrade-pause", "upgrade-resume":
-		return s.handover(request)
+	case "upgrade-check", "upgrade-pause", "upgrade-resume", hostwire.ReturnAction:
+		return s.handover(ctx, request)
 	case "health":
 		health := s.installation.Observe(ctx, s.status.StopAccepted)
 		request.reply <- controlResponse{Response: hostwire.Response{Status: hostwire.EncodeStatus(s.snapshot())}, health: &health}
@@ -169,7 +170,7 @@ func (s *service) control(ctx context.Context, request controlRequest) (bool, er
 	case "status":
 		request.reply <- controlResponse{Response: hostwire.Response{Status: hostwire.EncodeStatus(s.snapshot())}}
 		return false, nil
-	case "retention":
+	case "retention", hostwire.RetentionV2Action:
 		retention := s.retention.Status()
 		request.reply <- controlResponse{Response: hostwire.Response{Status: hostwire.EncodeStatus(s.snapshot())}, retention: &retention}
 		return false, nil
@@ -200,8 +201,12 @@ func (s *service) snapshot() protocol.Status {
 	status := s.status
 	if s.pausing && !s.permanent && !status.StopAccepted {
 		status.State = "pausing"
-		if s.child == nil && s.retention.Results() == nil {
-			status.State = "paused"
+		if s.transfer != nil && s.transfer.done == nil {
+			if s.transfer.err != nil {
+				status.LastError = hostretention.PolicyWriteUnconfirmed
+			} else {
+				status.State = "paused"
+			}
 		}
 	}
 	status.Fault = s.permanent
@@ -222,6 +227,11 @@ func (s *service) close(ctx context.Context) (closeErr error) {
 	if s.readiness != nil {
 		s.readiness.Stop()
 	}
+	// Transfer only starts on an already joined, stopped loop. Its
+	// immutable view must be released before shutdown touches it again.
+	if s.transfer.result() != nil {
+		s.joinTransfer()
+	}
 	s.retention.StopScheduling()
 	closeErr = s.joinStoppedChild()
 	s.joinRetention()
@@ -233,11 +243,30 @@ func (s *service) close(ctx context.Context) (closeErr error) {
 		if s.status.StopAccepted && closeErr == nil {
 			_, receiptErr := hostjournal.Publish(ctx, s.journal, hostjournal.ClosedName(s.epoch.Sequence), hostjournal.Closed{Stop: *s.stopIntent})
 			closeErr = errors.Join(closeErr, receiptErr)
+		} else if s.stopIntent == nil && s.config.Upgrade != nil && closeErr == nil {
+			// Session loss can precede the first pause request. Once
+			// attempted, never retry a possibly committed transfer.
+			if s.transfer == nil {
+				s.beginTransfer(ctx)
+				s.joinTransfer()
+			}
+			closeErr = s.transfer.err
 		}
 	}
 	s.cancelServer()
 	closeErr = errors.Join(closeErr, s.endpoint.close(), <-s.serverDone)
 	return closeErr
+}
+
+func (s *service) joinTransfer() {
+	for s.transfer.result() != nil {
+		select {
+		case err := <-s.transfer.done:
+			s.finishTransfer(err)
+		case request := <-s.requests:
+			s.replyStopping(request)
+		}
+	}
 }
 
 func (s *service) joinChildReader() {

@@ -29,8 +29,8 @@ type Config struct {
 	Args             []string
 	Environment      []string
 	Directory        string
-	// Retention is off unless explicitly configured.
-	Retention hostretention.Config
+	// Retention is resolved under H before the host publishes its epoch.
+	Retention hostretention.Request
 	// Upgrade is supplied only by the foreground CLI which owns re-entry.
 	Upgrade *Upgrade
 }
@@ -38,9 +38,15 @@ type Config struct {
 type Upgrade struct {
 	PueueConfig string
 	Pending     func(string) (bool, error)
-	Restart     func()
+	Restart     func(olderThan string)
 	Interrupted func(context.Context) bool
-	Handoff     func() (operation, prior string, err error)
+	Handoff     func() (operation, prior string, source hostretention.Source, err error)
+	// Returning authenticates the coordinator's rollback to this exact
+	// participant before the live host may restart its original child.
+	Returning func(operation, epoch string, status hostretention.Status) error
+	// MaintenancePending also covers the window in which replacements
+	// may start, but the installation owner has not verified all services.
+	MaintenancePending func(string) (bool, error)
 	// RecoverySessionLost applies only when a login-bound replacement
 	// loses its session before installation recovery has completed.
 	RecoverySessionLost func(context.Context, string) (bool, error)

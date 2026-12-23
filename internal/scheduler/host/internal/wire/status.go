@@ -101,6 +101,14 @@ func EncodeRetention(status hostretention.Status) *Retention {
 func wireTime(instant time.Time) string { return instant.UTC().Format(time.RFC3339Nano) }
 
 func (wire Retention) Value() (hostretention.Status, error) {
+	status, err := wire.decode()
+	if err != nil || !hostretention.Valid(status) {
+		return hostretention.Status{}, errors.Join(hostretention.ErrInvalid, err)
+	}
+	return status, nil
+}
+
+func (wire Retention) decode() (hostretention.Status, error) {
 	status := hostretention.Status{State: wire.State, OlderThan: wire.OlderThan}
 	var err error
 	if wire.NextDueAt != "" {
@@ -109,20 +117,22 @@ func (wire Retention) Value() (hostretention.Status, error) {
 		status.NextDueAt = &due
 	}
 	if run := wire.LastRun; run != nil && err == nil {
-		last := hostretention.Run{Outcome: run.Outcome, ReasonCode: run.ReasonCode, NextAction: run.NextAction, Counts: run.Counts, Refusals: run.Refusals}
-		var startErr, finishErr, cutoffErr error
-		last.StartedAt, startErr = time.Parse(time.RFC3339Nano, run.StartedAt)
-		last.FinishedAt, finishErr = time.Parse(time.RFC3339Nano, run.FinishedAt)
-		if run.Cutoff != "" {
-			last.Cutoff, cutoffErr = time.Parse(time.RFC3339Nano, run.Cutoff)
-		}
-		err = errors.Join(startErr, finishErr, cutoffErr)
-		status.LastRun = &last
+		status.LastRun, err = run.Value()
 	}
-	if err != nil || !hostretention.Valid(status) {
-		return hostretention.Status{}, errors.Join(hostretention.ErrInvalid, err)
+	return status, err
+}
+
+// Value parses a run without requiring a retention age. Each reader applies
+// its own version's validation after decoding the timestamps.
+func (run RetentionRun) Value() (*hostretention.Run, error) {
+	last := hostretention.Run{Outcome: run.Outcome, ReasonCode: run.ReasonCode, NextAction: run.NextAction, Counts: run.Counts, Refusals: run.Refusals}
+	var startErr, finishErr, cutoffErr error
+	last.StartedAt, startErr = time.Parse(time.RFC3339Nano, run.StartedAt)
+	last.FinishedAt, finishErr = time.Parse(time.RFC3339Nano, run.FinishedAt)
+	if run.Cutoff != "" {
+		last.Cutoff, cutoffErr = time.Parse(time.RFC3339Nano, run.Cutoff)
 	}
-	return status, nil
+	return &last, errors.Join(startErr, finishErr, cutoffErr)
 }
 
 func DecodeHealth(response HealthResponse) (installation.Health, error) {

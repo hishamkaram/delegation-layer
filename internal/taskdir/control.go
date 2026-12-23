@@ -262,7 +262,7 @@ func (d *ControlDir) withLock(ctx context.Context, fn func(*ControlTransaction) 
 		cleanup = &ControlObservationCleanupError{control: d, maintenanceHeld: true}
 		defer func() { err = cleanup.releaseWithError(err) }()
 	} else {
-		defer func() { err = errors.Join(err, d.store.maintLock.Unlock()) }()
+		defer func() { err = errors.Join(err, controlUnlockError(d.store.maintLock.Unlock())) }()
 	}
 	if err = lockOperation(ctx); err != nil {
 		return err
@@ -270,7 +270,7 @@ func (d *ControlDir) withLock(ctx context.Context, fn func(*ControlTransaction) 
 	if nonblocking {
 		cleanup.operationHeld = true
 	} else {
-		defer func() { err = errors.Join(err, d.lock.Unlock()) }()
+		defer func() { err = errors.Join(err, controlUnlockError(d.lock.Unlock())) }()
 	}
 	// Drain scoped operations before releasing either lock. A callback may
 	// hand a transaction method to a bounded helper goroutine; releasing the
@@ -287,6 +287,15 @@ func (d *ControlDir) withLock(ctx context.Context, fn func(*ControlTransaction) 
 	}
 	if proveErr := tx.prove(); proveErr != nil {
 		return journalproof.Failed(proveErr, err, tx.marked)
+	}
+	return err
+}
+
+// Unlock is independent of caller cancellation. The blocking path retains a
+// failed lease even when its only reported cause is a context error.
+func controlUnlockError(err error) error {
+	if prooferr.ContextInterruptionOnly(err) {
+		return errors.Join(err, errors.New("control transaction lease release failed"))
 	}
 	return err
 }

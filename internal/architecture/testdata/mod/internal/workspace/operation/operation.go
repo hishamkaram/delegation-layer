@@ -26,3 +26,5 @@ func (o *Operation) SubmissionPermit(ctx context.Context) (bool, error) {
 
 // MethodReference retains write authority even without a call.
 var MethodReference = (*taskdir.ControlTransaction).RemoveCacheRecord // want "ownership/journal taskdir.ControlTransaction).RemoveCacheRecord referenced outside its owners: control writes belong to the journal owner"
+
+var RetentionWrite = (*taskdir.ControlTransaction).ReplaceSchedulerRetention // want "ownership/journal taskdir.ControlTransaction).ReplaceSchedulerRetention referenced outside its owners: control writes belong to the journal owner"

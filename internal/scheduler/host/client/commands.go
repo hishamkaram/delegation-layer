@@ -85,9 +85,18 @@ func Stop(ctx context.Context, query Query) (protocol.StopResult, error) {
 	return hoststop.Recover(ctx, query.Store, epoch, response, requestErr)
 }
 
-// ObserveRetention reads the live host's volatile retention report. A host
-// that predates the query reports RetentionUnsupported, never disabled.
+// ObserveRetention reads the currently recorded host's retention report.
 func ObserveRetention(ctx context.Context, query Query) (hostretention.Status, error) {
+	return observeRetention(ctx, query, nil)
+}
+
+// ObserveRetentionAt rejects a new generation between host and retention
+// observations, so a status response never combines two hosts' reports.
+func ObserveRetentionAt(ctx context.Context, query Query, observed protocol.Status) (hostretention.Status, error) {
+	return observeRetention(ctx, query, &observed)
+}
+
+func observeRetention(ctx context.Context, query Query, observed *protocol.Status) (hostretention.Status, error) {
 	if ctx == nil || query.Store == nil {
 		return hostretention.Status{}, errors.New("scheduler host retention observation requires an existing passive reader and context")
 	}
@@ -95,22 +104,12 @@ func ObserveRetention(ctx context.Context, query Query) (hostretention.Status, e
 	if err != nil || !present || epoch.Kind == hostjournal.Foreground {
 		return hostretention.Status{}, errors.Join(protocol.ErrPending, err)
 	}
-	response, err := hostcontrol.Exchange[hostwire.RetentionResponse](ctx, epoch, "retention")
-	if err == nil {
-		err = hostcontrol.ValidateResponse(response.Status, epoch)
+	if observed != nil {
+		if err = hostcontrol.ValidateResponse(hostwire.EncodeStatus(*observed), epoch); err != nil {
+			return hostretention.Status{}, err
+		}
 	}
-	if err != nil {
-		return hostretention.Status{}, err
-	}
-	switch {
-	case response.Code == "invalid_control":
-		return hostretention.Status{State: hostretention.Unsupported}, nil
-	case response.Code != "":
-		return hostretention.Status{}, hostcontrol.ResponseError(response.Code)
-	case response.Retention == nil:
-		return hostretention.Status{}, hostretention.ErrInvalid
-	}
-	return response.Retention.Value()
+	return hostcontrol.RetentionStatus(ctx, epoch)
 }
 
 func observeForeground(ctx context.Context, query Query, epoch hostjournal.Epoch) (protocol.Status, error) {

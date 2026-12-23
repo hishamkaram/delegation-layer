@@ -110,6 +110,74 @@ class HistoricalRecoveryTests(unittest.TestCase):
             "bdff48d1e9df1ce728a49a620a2c2075c8fa46991caf4d290fe8f8a3d64a6fbe"))
 
 
+class NativeInterruptionTests(unittest.TestCase):
+    root = "a" * 32
+    native = "b" * 32
+    operation = "upgrade-v1:" + "c" * 32
+
+    def setUp(self):
+        self.preflight = {
+            "schema_version": 1, "command": "supervisor", "root_id": self.root,
+            "supervisor_control": {
+                "action": "ensure-owner", "state": "blocked", "next_action": "repeat_supervisor_ensure_owner",
+                "migration_readiness": "unknown", "legacy_reachability": "unknown", "active_work": "unknown",
+            },
+        }
+        report = {"operation_id": self.operation, "phase": "draining", "completed": False}
+        self.blocked = {
+            **self.preflight,
+            "supervisor_control": {
+                "action": "ensure-owner", "state": "blocked", "next_action": "settle_inspection", "upgrade": report,
+                "first_blocker": {"kind": "inspection", "operation_id": self.native,
+                                  "reason_code": "inspection_closure_unproven", "next_action": "settle_inspection"},
+            },
+        }
+        self.status = {**self.preflight, "supervisor_control": {"action": "status", "upgrade": report}}
+
+    def case(self, *responses):
+        return SimpleNamespace(root_id=self.root, command=Mock(side_effect=responses), remaining=lambda: 2)
+
+    def test_interruption_waits_for_operation_only_on_acknowledged_preflight(self):
+        for pending in ([], [self.preflight]):
+            with self.subTest(preflight=bool(pending)):
+                case = self.case(*pending, self.blocked, self.status)
+                self.assertEqual(recovery_chain.interrupted_drain(case, self.native), self.operation)
+                self.assertEqual([call.args[1:] for call in case.command.call_args_list],
+                                 [(["supervisor", "ensure-owner"], (3,))] * (1 + len(pending))
+                                 + [(["supervisor", "status"],)])
+
+    def test_preflight_never_repeats_an_unproven_or_contradictory_reply(self):
+        control = json_object(self.preflight["supervisor_control"])
+        for change in ({"root_id": "f" * 32}, {"schema_version": True}, {"command": "schedule"},
+                       {"error": "failed"}, {"error_truncated": True}, {"failure": {}}, {"control_fact": {}},
+                       {"status": "owner_ready"}):
+            with self.subTest(envelope=change):
+                self.assert_rejected({**self.preflight, **change})
+        for change in ({"action": "status"}, {"state": "ready"}, {"next_action": "stop_and_report"},
+                       {"first_blocker": {}}, {"reason_code": "owner_busy"}, {"runtime_restart": {}},
+                       {"diagnostic_snapshot_at": "2026-12-01T00:00:00Z"}, {"migration_phase": "draining"},
+                       {"client_failures": [{"outcome_unknown": True}]}, {"upgrade": {"operation_id": self.operation}}):
+            with self.subTest(control=change):
+                self.assert_rejected({**self.preflight, "supervisor_control": {**control, **change}})
+
+    def assert_rejected(self, response):
+        case = self.case(response, self.blocked, self.status)
+        with self.assertRaises(RuntimeError):
+            recovery_chain.interrupted_drain(case, self.native)
+        self.assertEqual(case.command.call_count, 1)
+
+    def test_interruption_still_requires_exact_inspection_and_observed_operation(self):
+        control = json_object(self.blocked["supervisor_control"])
+        control["first_blocker"] = {**json_object(control["first_blocker"]), "operation_id": "d" * 32}
+        self.assert_rejected({**self.blocked, "supervisor_control": control})
+        observed = json_object(self.status["supervisor_control"])
+        observed["upgrade"] = {"operation_id": "upgrade-v1:" + "d" * 32}
+        case = self.case(self.blocked, {**self.status, "supervisor_control": observed})
+        with self.assertRaisesRegex(AcceptanceFailure, "lost the interrupted B operation"):
+            recovery_chain.interrupted_drain(case, self.native)
+        self.assertEqual(case.command.call_count, 2)
+
+
 class RecoveryResumptionTests(unittest.TestCase):
     operation = "upgrade-v1:" + "a" * 32
 

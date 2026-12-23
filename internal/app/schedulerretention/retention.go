@@ -2,6 +2,7 @@ package schedulerretention
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -10,12 +11,14 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/prunepolicy"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	hostretention "github.com/hishamkaram/delegation-layer/internal/scheduler/host/retention"
+	"github.com/hishamkaram/delegation-layer/internal/task/controlfact"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
 // Config wires the host cadence to one invocation, including its stderr policy.
-func Config(olderThan string, execute func(context.Context) (controlresponse.Envelope, int, error), stderr io.Writer) hostretention.Config {
-	return hostretention.Config{OlderThan: olderThan, Run: func(ctx context.Context) hostretention.Run {
-		run := Classify(execute(ctx))
+func Config(olderThan string, execute func(context.Context, func(context.Context) error) (controlresponse.Envelope, int, error), stderr io.Writer) hostretention.Config {
+	return hostretention.Config{OlderThan: olderThan, Run: func(ctx context.Context, beforeApply func(context.Context) error) hostretention.Run {
+		run := Classify(execute(ctx, beforeApply))
 		if err := writeRetentionSummary(stderr, run); err != nil {
 			// Like the scheduler runtime's event report, an unwritable
 			// summary stops automatic retention rather than running unseen.
@@ -43,7 +46,13 @@ func Classify(response controlresponse.Envelope, code int, cause error) hostrete
 	if run.ReasonCode == "" {
 		run.ReasonCode = "retention_run_failed"
 	}
-	run.NextAction = prunepolicy.NextReport
+	// A single checkpoint refusal carries the scheduler's recovery action.
+	// Never inherit it from just one branch of a joined failure.
+	fact, ok := errors.AsType[*controlfact.ControlFactError](cause)
+	if !ok || !prooferr.ExactCause(cause, fact) || fact.ReasonCode != hostretention.StartUnconfirmed ||
+		fact.NextAction != hostretention.ReviewEvidence || run.NextAction != fact.NextAction {
+		run.NextAction = prunepolicy.NextReport
+	}
 	return run
 }
 
