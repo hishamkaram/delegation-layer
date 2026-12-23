@@ -215,6 +215,12 @@ func (o *operation) release(ctx context.Context) error {
 	if result != nil {
 		return result
 	}
+	// Preparing can fail before reaching a connector that already saw the
+	// pause. Confirm its release while starts are still fenced. Otherwise
+	// the exiting owner can be mistaken for a restart of the same executable.
+	if err := o.pauseServices(ctx); err != nil {
+		return err
+	}
 	return o.save(activation.Returning)
 }
 

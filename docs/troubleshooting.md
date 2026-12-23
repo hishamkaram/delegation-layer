@@ -44,7 +44,8 @@ general phase guidance. Exit 3 alone does not authorize retry.
 | `gateway_source_unverified` | Inspect `delegate gateway status --json` for the original root and profile. The check could not verify the saved source. |
 | `offered` | Use `delegate upgrade --ask` to choose. For manual control, finish or cancel remaining work and use `delegate upgrade --continue`. |
 | `preparing` | New work is fenced. Check running tasks and producer status. Preserve completed results. |
-| `restoring` or `returning` | The previous release is being restored. Canceled tasks stay canceled. |
+| `restoring` | Delegate is preparing to restart services on the previous release. If you see `gateway_pause_unconfirmed`, [check the original connector](#gateway-pause-during-rollback). |
+| `returning` | Delegate is restoring service on the previous release. Canceled tasks stay canceled. |
 | `granted` or `resuming` | Keep the selected release and records. Resume the same decision, without reinstalling or downgrading. |
 | `offer_release_missing` | Supply the same verified package or explicitly withdraw that unstarted offer with `delegate upgrade --discard-offer OP`. |
 | `release_role_invalid` | Check the named file inside the release directory. It must be a regular executable owned by your account without group or other write permissions. Leave the launch links on PATH intact. |
@@ -93,6 +94,16 @@ For a pending managed operation, follow the returned action from the same
 installation. A separate supervisor operation with no managed upgrade uses
 [manual recovery](cli-reference.md#manual-and-legacy-supervisor-handoff).
 Do not remove a database or drain record to clear a migration error.
+
+### Gateway pause during rollback
+
+One connector that is still closing can delay service restarts across
+the installation, even if a scheduler error triggered the rollback.
+Keep the first failure report. Check `delegate upgrade --status --json`
+and `delegate gateway status --json` with the original root and profile.
+If the pause remains unconfirmed, preserve the operation and follow its
+`next_action`. Do not start a second connector or replace the profile.
+Once service resumes, [check the same device through the Gateway](gateway-connect.md#native-root-and-profile).
 
 ## Gateway upgrade and scope errors
 

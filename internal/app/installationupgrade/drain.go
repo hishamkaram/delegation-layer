@@ -76,15 +76,22 @@ func (o *operation) beginOwners(ctx context.Context) error {
 	return nil
 }
 
+func (o *operation) pauseServices(ctx context.Context) error {
+	for _, p := range o.plan.Participants {
+		if err := o.runtime.Services.Pause(ctx, p.Subject.Path, p.Services, o.change.Phase); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (o *operation) quiesce(ctx context.Context) error {
 	if err := o.beginOwners(ctx); err != nil {
 		return err
 	}
-	for _, p := range o.plan.Participants {
-		if err := o.runtime.Services.Pause(ctx, p.Subject.Path, p.Services); err != nil {
-			o.report.Reason = "service_pause_failed"
-			return err
-		}
+	if err := o.pauseServices(ctx); err != nil {
+		o.report.Reason = "service_pause_failed"
+		return err
 	}
 	if err := o.confirm(ctx); err != nil {
 		return err

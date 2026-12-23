@@ -64,6 +64,27 @@ func TestRestorationKeepsOriginalFailureThroughLoginCleanup(t *testing.T) {
 	}
 }
 
+func TestRollbackAwaitingGatewayKeepsBothPauseFailures(t *testing.T) {
+	report := installationupgrade.Report{State: "restoring", Phase: activation.Restoring, Reason: "service_pause_failed"}
+	cause := errors.Join(
+		diagnostic.RetentionHandoff.At(diagnostic.SchedulerPause.At(errors.New("PRIVATE"))),
+		diagnostic.GatewayPause.At(context.DeadlineExceeded),
+	)
+	for _, machine := range []bool{true, false} {
+		var out bytes.Buffer
+		exit := presentation.Write(&out, machine, report, cause)
+		text := out.String()
+		if exit != 3 || strings.Contains(text, "was restored") || strings.Contains(text, "PRIVATE") {
+			t.Fatalf("incorrect rollback result: exit %d %s", exit, text)
+		}
+		for _, expected := range []string{"retention_policy_write_unconfirmed", "gateway_pause_unconfirmed", "delegate gateway status", "delegate upgrade --status"} {
+			if !strings.Contains(text, expected) {
+				t.Errorf("lost %q: %s", expected, text)
+			}
+		}
+	}
+}
+
 func TestFailedRetentionTransferKeepsPauseAndRecoveryGuidance(t *testing.T) {
 	const detail = "retention_policy_write_unconfirmed"
 	failure := diagnostic.RetentionHandoff.At(diagnostic.SchedulerPause.At(errors.New("PRIVATE")))

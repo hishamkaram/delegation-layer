@@ -92,13 +92,20 @@ func (r Runtime) CheckSources(ctx context.Context, root string, s Snapshot, exec
 	return result
 }
 
-func (r Runtime) Pause(parent context.Context, root string, s Snapshot) error {
+func (r Runtime) Pause(parent context.Context, root string, s Snapshot, phase activation.Phase) error {
 	ctx, cancel := context.WithTimeout(parent, time.Minute)
 	defer cancel()
-	if err := schedulerhost.PauseUpgrade(ctx, root, s.Scheduler, r.Registry); err != nil {
-		return schedulerPauseFailure(err)
+	if phase == activation.Preparing {
+		if err := schedulerhost.PauseUpgrade(ctx, root, s.Scheduler, r.Registry); err != nil {
+			return schedulerPauseFailure(err)
+		}
+	} else if phase != activation.Restoring {
+		return activation.ErrInvalid
 	}
 	for _, g := range s.Gateways {
+		if phase == activation.Restoring && !g.Active {
+			continue
+		}
 		if err := gateway.Pause(ctx, g, r.dependencies(g.Previous)); err != nil {
 			return diagnostic.GatewayPause.At(err)
 		}

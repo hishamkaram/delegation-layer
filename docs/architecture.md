@@ -758,6 +758,15 @@ checks that lease with a shared probe, so concurrent readers cannot count
 as a running connector. A busy identity without a confirmed owner remains
 unresolved within the caller's deadline. The same rule covers manual
 restart, managed service startup and confirmation.
+
+A connector can observe the installation pause before the coordinator
+reaches its profile. If preparation fails, the coordinator keeps startup
+blocked in `restoring` until every previously active connector has released
+its runtime. It reuses the profile pause check across all participating
+roots without asking the scheduler to pause again. This prevents a closing
+connector from confirming its own restart on the unchanged executable.
+Only then can the coordinator publish `returning` and resume services.
+
 During resume or rollback a probe can itself block the first SDK open.
 If the SDK reports only contention, no runtime was returned and no live
 connector is confirmed, the replacement retries outside the profile lock
