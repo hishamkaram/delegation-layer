@@ -74,11 +74,11 @@ class PreparationTests(unittest.TestCase):
 
     def test_required_matrix_blocks_before_creating_a_gate_or_waiting(self) -> None:
         for scenario, mode in (("mcp", "read-only"), ("mcp", "workspace-write"),
-                               ("mcp-interactive", "read-only"), ("hooks", "workspace-write"),
-                               ("hooks-interactive", "workspace-write")):
+                               ("mcp-interactive", "read-only"), ("mcp-interactive", "workspace-write"),
+                               ("hooks", "workspace-write"), ("hooks-interactive", "workspace-write")):
             with self.subTest(scenario=scenario, mode=mode):
                 inputs = self.inputs(scenario=scenario, mode=mode)
-                self.assertTrue(requires_preparation(inputs.provider, scenario, mode))
+                self.assertTrue(requires_preparation(inputs.provider, scenario))
                 clock = ControlledClock(lambda: self.fail("pre-paid block must not wait"))
                 before = workspace_snapshot(inputs.output.parent)
                 with self.assertRaises(PreparationBlocked) as caught:
@@ -87,13 +87,12 @@ class PreparationTests(unittest.TestCase):
                 self.assertEqual(workspace_snapshot(inputs.output.parent), before)
                 self.assertEqual(clock.sleeps, [])
 
-    def test_writable_app_mcp_and_unrelated_paths_need_no_mandatory_gate(self) -> None:
-        for provider, scenario, mode in (("codex:exec", "mcp-interactive", "workspace-write"),
-                                          ("claude:print", "mcp", "read-only"),
+    def test_unrelated_paths_need_no_mandatory_gate(self) -> None:
+        for provider, scenario, mode in (("claude:print", "mcp", "read-only"),
                                           ("codex:exec", "plan", "read-only")):
             with self.subTest(provider=provider, scenario=scenario):
                 inputs = self.inputs(provider=provider, scenario=scenario, mode=mode)
-                self.assertFalse(requires_preparation(provider, scenario, mode))
+                self.assertFalse(requires_preparation(provider, scenario))
                 self.assertEqual(run(inputs, None), ())
                 self.assertEqual(list(inputs.output.iterdir()), [])
 

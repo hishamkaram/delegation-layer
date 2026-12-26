@@ -198,6 +198,15 @@ Compare performance with matching toolchain, cache, race options and concurrency
 Changes to shared fixtures require their consumers as well as the fixture tests;
 these focused commands do not replace the required final gates above.
 
+To check that interactive Codex setup leaves the user's `config.toml` unchanged,
+run the installed Codex against temporary homes. The test sends Delegate's own
+setup requests and stops before the first turn, so it needs no login:
+
+```sh
+DELEGATE_TEST_NATIVE_CODEX=1 \
+go test -race -count=1 ./internal/provider/codex/interaction -run '^TestNativeThreadSetupLeavesCodexConfigurationUnchanged$'
+```
+
 The native orphan-restart regression uses an owned candidate installation and
 the selected Pueue pair. It exits a fixture resident after the real daemon birth,
 then checks same-token recovery, the retained retirement witness, actual Wait
@@ -714,8 +723,8 @@ A stopped task can collect with exit `1`, structured `task_interrupted` /
 case validates that response separately from its matching durable stop and
 canonical scope closure; an unrelated operational error cannot satisfy it.
 
-Codex exec MCP, read-only app-server MCP and app-server hook cases need a native
-approval point for their newly generated project and handlers. Add
+Codex exec MCP, app-server MCP and app-server hook cases need a native approval
+point for their newly generated project and handlers. Add
 `--native-preparation-wait 300` (integer seconds, 1–900). After workspace
 initialization, read `native-preparation.json` in the output directory. In the
 same native profile, open the installed Codex TUI at the listed canonical
@@ -723,9 +732,7 @@ workspace and complete its normal project/startup hook review. Send no model
 turn. Close the TUI and its fixture connections, then write the exact listed
 nonce to `ready_path`, with at most one final newline, before the wait expires.
 The driver never writes that readiness file. Without a wait, these cases block
-before private-supervisor startup or paid admission. Workspace-write
-`mcp-interactive` can exercise native activation without this gate; the existing
-proof still decides whether it worked.
+before private-supervisor startup or paid admission.
 
 Readiness permits the test to proceed; it proves neither native approval nor
 compatibility. Closed preparation-only server observations are excluded from

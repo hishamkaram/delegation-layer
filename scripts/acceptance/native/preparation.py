@@ -70,11 +70,8 @@ def validate_wait(value: object) -> int | None:
     return value
 
 
-def requires_preparation(provider: str, scenario: str, mode: str) -> bool:
-    return provider == "codex:exec" and (
-        scenario in {"mcp", "hooks", "hooks-interactive"} or
-        (scenario == "mcp-interactive" and mode == "read-only")
-    )
+def requires_preparation(provider: str, scenario: str) -> bool:
+    return provider == "codex:exec" and scenario in _SCENARIOS
 
 
 def _directory(path: Path) -> Path:
@@ -153,7 +150,7 @@ def run(inputs: PreparationInputs, wait_seconds: int | None, *,
     Once published, even an empty journal cannot prove an operator TUI closed.
     """
     seconds = validate_wait(wait_seconds)
-    required = requires_preparation(inputs.provider, inputs.scenario, inputs.mode)
+    required = requires_preparation(inputs.provider, inputs.scenario)
     if seconds is None:
         if required:
             raise PreparationBlocked("native project or hook approval requires --native-preparation-wait SECONDS before dispatch")

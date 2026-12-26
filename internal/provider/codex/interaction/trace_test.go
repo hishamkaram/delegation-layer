@@ -19,6 +19,10 @@ import (
 
 const traceAnswer = "root answer"
 
+// traceDirectory stands for the task directory in a trace's thread response.
+// Live sessions replace it with their own; replay never compares it.
+const traceDirectory = "/trace/task/directory"
+
 // nativeSetupTrace is the stdout order observed from Codex 0.163.0: metadata
 // notifications, the thread/start response, the standard thread/started
 // notification, startup warnings, and only then the turn/start response.
@@ -35,7 +39,7 @@ func handledSetupTrace() []string {
 		`{"id":"delegate-init","result":{"userAgent":"codex/0.163.0","codexHome":"/home/fixture/.codex"}}`,
 		`{"method":"configWarning","params":{"summary":"fixture warning","details":null}}`,
 		`{"method":"remoteControl/status/changed","params":{"status":"disabled","environmentId":null}}`,
-		fmt.Sprintf(`{"id":"delegate-thread","result":{"thread":{"id":%q,"preview":"","status":{"type":"idle"}},"model":"fixture"}}`, cxfixture.ThreadID),
+		fmt.Sprintf(`{"id":"delegate-thread","result":{"thread":{"id":%q,"preview":"","status":{"type":"idle"}},"model":"fixture","cwd":%q}}`, cxfixture.ThreadID, traceDirectory),
 		`{"method":"warning","params":{"message":"fixture warning"}}`,
 		`{"method":"mcpServer/startupStatus/updated","params":{"name":"fixture","status":"starting","error":null}}`,
 		`{"id":"delegate-turn","result":{"turn":{"id":"turn-1","status":"inProgress","items":[]}}}`,

@@ -25,7 +25,7 @@ import (
 func initializedAppServer(t *testing.T) *appServerProtocol {
 	t.Helper()
 	request := taskspec.TaskRecord{Mode: cxcontract.Mode, CanonicalCwd: "/workspace", RequestedConfig: taskrequest.TaskConfig{Model: "requested-model", Effort: "max"}}
-	protocol, err := NewProtocol(request, tasksession.SessionExpectation{}, nil, Current)
+	protocol, err := NewProtocol(request, tasksession.SessionExpectation{}, nil, Current, func(reported string) bool { return reported == request.CanonicalCwd })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func initializedAppServer(t *testing.T) *appServerProtocol {
 func appServerSetup() []string {
 	return []string{
 		`{"id":"delegate-init","result":{}}`,
-		fmt.Sprintf(`{"id":"delegate-thread","result":{"thread":{"id":%q}}}`, cxfixture.ThreadID),
+		fmt.Sprintf(`{"id":"delegate-thread","result":{"thread":{"id":%q},"cwd":"/workspace"}}`, cxfixture.ThreadID),
 		`{"id":"delegate-turn","result":{"turn":{"id":"turn-1"}}}`,
 	}
 }

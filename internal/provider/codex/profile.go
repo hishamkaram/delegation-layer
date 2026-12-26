@@ -18,6 +18,7 @@ import (
 	cxmanaged "github.com/hishamkaram/delegation-layer/internal/provider/codex/managed"
 	cxpolicy "github.com/hishamkaram/delegation-layer/internal/provider/codex/policy"
 	cxruntime "github.com/hishamkaram/delegation-layer/internal/provider/codex/runtime"
+	"github.com/hishamkaram/delegation-layer/internal/provider/codex/taskdirectory"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	providerenvironment "github.com/hishamkaram/delegation-layer/internal/provider/environment"
 	providerfacts "github.com/hishamkaram/delegation-layer/internal/provider/facts"
@@ -249,7 +250,7 @@ func buildPreparedCandidate(request taskspec.TaskRecord, native bool, arguments 
 			return providerprofile.PreparedProfile{}, fmt.Errorf("%w: Codex predicate is not interactive", cxcontract.ErrUnsupportedProfile)
 		}
 		prepared.Interaction = func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.InteractionProtocol, error) {
-			return cxinteraction.NewProtocol(request, expected, record, revision)
+			return cxinteraction.NewProtocol(request, expected, record, revision, taskdirectory.Matcher(request.CanonicalCwd))
 		}
 	}
 	if err := prepared.ValidateAdmission(request); err != nil {

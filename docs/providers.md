@@ -84,6 +84,39 @@ its resolved mode was explicitly requested. Unsupported profiles refuse before
 launch; choosing a narrower mode is an explicit new request. Source/fixture
 validation does not establish installed-provider or Cloud acceptance.
 
+A fresh interactive task does not change Codex's `config.toml`. Codex trusts a
+project only after you approve it there; until then, interactive tasks skip that
+project's `.codex/` configuration, hooks, rules and MCP servers. Delegate
+0.14.0 and earlier named the task directory when starting the Codex thread. For
+a fresh `workspace-write` or `unrestricted` interactive task, Codex then saved
+the project as trusted without asking. This applied to a Git checkout and to a
+directory with a `.codex` folder or a configured project root marker.
+
+Upgrading does not remove those entries. To review them, open
+`$CODEX_HOME/config.toml` (`~/.codex/config.toml` by default) and look for:
+
+```toml
+[projects."/path/to/project"]
+trust_level = "trusted"
+```
+
+Delete the entries you did not approve. A task in a linked or managed worktree
+saved the path of the main repository. Codex does not record who added an entry,
+so Delegate neither edits nor reports them.
+
+Two interactive setup checks stop a task before Delegate sends the brief. The
+rejected result carries one of these diagnostics. Fix the cause, then dispatch a
+new task. If the refused task was itself a continuation, run `delegate continue`
+on it instead to keep the conversation. Changing the permission always needs a
+new task.
+
+- `startup_directory_mismatch`: Codex reported a directory other than the task
+  directory, for example because `codex` on `PATH` is a script that runs `cd`
+  first. Stop the command from changing directory.
+- `full_access_unconfirmed`: Codex did not confirm full access for an
+  `unrestricted` task. Check for a Codex policy that limits permissions, or
+  request `workspace-write`.
+
 `codex:review` is native read-only Git review with an explicit target.
 See [review scope](../skills/agent-integration/references/command-reference.md#codex-review).
 A linked-worktree sandbox can deny Git staging/committing when metadata lives

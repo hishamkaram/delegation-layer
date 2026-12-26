@@ -10,7 +10,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	answertext "github.com/hishamkaram/delegation-layer/internal/provider/codex/answer"
 	cxcontract "github.com/hishamkaram/delegation-layer/internal/provider/codex/contract"
-	cxidentity "github.com/hishamkaram/delegation-layer/internal/provider/codex/identity"
 	cxoutcome "github.com/hishamkaram/delegation-layer/internal/provider/codex/internal/outcome"
 	"github.com/hishamkaram/delegation-layer/internal/provider/codex/streamfield"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
@@ -188,23 +187,33 @@ func (p *appServerProtocol) startTurnRecord(result providerjson.Value) (exectran
 	if err != nil {
 		return exectransport.InteractionUpdate{}, taskfault.ErrIdentityMismatch
 	}
-	if !cxidentity.MatchesExpectation(p.expected, threadID) {
-		return exectransport.InteractionUpdate{}, taskfault.ErrIdentityMismatch
+	sandbox := ""
+	if p.request.Mode == cxcontract.UnrestrictedMode {
+		sandbox = reportedSandbox(result)
 	}
-	p.threadID = threadID
-	p.phase = 3
-	if p.record != nil {
-		if err = p.record(tasksession.SessionIdentity{Provider: cxcontract.Provider, ConversationID: p.threadID}); err != nil {
-			return exectransport.InteractionUpdate{}, err
-		}
+	return p.submitBrief(threadID, sandbox, result)
+}
+
+// reportedSandbox returns the sandbox type in a thread response. A missing or
+// unreadable report confirms no sandbox and returns the empty string.
+func reportedSandbox(result providerjson.Value) string {
+	fields, err := result.Object("sandbox")
+	if err != nil {
+		return ""
 	}
-	params := map[string]any{"threadId": p.threadID, "input": appServerText(p.brief)}
-	if effort := p.request.RequestedConfig.Effort; effort != "" && effort != "default" {
-		params["effort"] = effort
+	sandbox, ok := fields["sandbox"]
+	if !ok {
+		return ""
 	}
-	frame, err := appServerFrame("delegate-turn", "turn/start", params)
-	p.brief = ""
-	return exectransport.InteractionUpdate{Outbound: [][]byte{frame}}, err
+	fields, err = sandbox.Object("type")
+	if err != nil {
+		return ""
+	}
+	sandboxType, err := streamfield.RequiredString(fields, "type", streamfield.MaxItemTypeBytes)
+	if err != nil {
+		return ""
+	}
+	return sandboxType
 }
 
 func (p *appServerProtocol) turnResponseRecord(result providerjson.Value) (exectransport.InteractionUpdate, error) {
