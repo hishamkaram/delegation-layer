@@ -1,9 +1,9 @@
 package interaction
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -12,7 +12,9 @@ import (
 	cxargs "github.com/hishamkaram/delegation-layer/internal/provider/codex/arguments"
 	cxcontract "github.com/hishamkaram/delegation-layer/internal/provider/codex/contract"
 	cxidentity "github.com/hishamkaram/delegation-layer/internal/provider/codex/identity"
-	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
+	cxoutcome "github.com/hishamkaram/delegation-layer/internal/provider/codex/internal/outcome"
+	"github.com/hishamkaram/delegation-layer/internal/provider/codex/streamfield"
+	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
@@ -50,16 +52,22 @@ type appServerProtocol struct {
 	steering      map[string]bool
 	agentItems    map[string]bool
 	revision      Revision
+	startedIn     func(reported string) bool
 }
 
-func NewProtocol(request taskspec.TaskRecord, expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error, revision Revision) (exectransport.InteractionProtocol, error) {
+// NewProtocol returns the live protocol for a task. startedIn reports whether
+// the directory Codex names after setup is the task directory.
+func NewProtocol(request taskspec.TaskRecord, expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error, revision Revision, startedIn func(reported string) bool) (exectransport.InteractionProtocol, error) {
+	if startedIn == nil {
+		return nil, task.ErrInvariantFault
+	}
 	if expected.Required && !cxcontract.ValidThreadID(expected.ID) {
 		return nil, taskfault.ErrIdentityMismatch
 	}
 	if !expected.Required && expected.ID != "" {
 		return nil, taskfault.ErrIdentityMismatch
 	}
-	return &appServerProtocol{request: request, expected: expected, record: record, requests: map[string]json.RawMessage{}, steering: map[string]bool{}, agentItems: make(map[string]bool), revision: revision}, nil
+	return &appServerProtocol{request: request, expected: expected, record: record, requests: map[string]json.RawMessage{}, steering: map[string]bool{}, agentItems: make(map[string]bool), revision: revision, startedIn: startedIn}, nil
 }
 
 func (p *appServerProtocol) UseRecordCapture() bool { return p.revision.UsesRecordCapture() }
@@ -127,7 +135,10 @@ func (p *appServerProtocol) startThread() (exectransport.InteractionUpdate, erro
 		return exectransport.InteractionUpdate{}, taskinteraction.ErrInteractionConflict
 	}
 	p.phase = 2
-	params := map[string]any{"cwd": p.request.CanonicalCwd, "approvalPolicy": "never", "sandbox": cxargs.NativeSandboxMode(p.request.Mode)}
+	// Naming cwd on a writable thread/start makes Codex save the project as trusted
+	// in the user's config. A fresh thread uses the directory Codex was started in,
+	// which submitBrief confirms.
+	params := map[string]any{"approvalPolicy": "never", "sandbox": cxargs.NativeSandboxMode(p.request.Mode)}
 	if p.request.RequestedConfig.Model != "" {
 		params["model"] = p.request.RequestedConfig.Model
 	}
@@ -135,6 +146,8 @@ func (p *appServerProtocol) startThread() (exectransport.InteractionUpdate, erro
 	if p.expected.Required {
 		method = "thread/resume"
 		params["threadId"] = p.expected.ID
+		// Without cwd, Codex resumes in the directory saved with the thread.
+		params["cwd"] = p.request.CanonicalCwd
 	}
 	frame, err := appServerFrame("delegate-thread", method, params)
 	return exectransport.InteractionUpdate{Outbound: [][]byte{[]byte(`{"method":"initialized"}`), frame}}, err
@@ -155,13 +168,22 @@ func (p *appServerProtocol) startTurn(result json.RawMessage) (exectransport.Int
 	if err := json.Unmarshal(result, &response); err != nil {
 		return exectransport.InteractionUpdate{}, err
 	}
-	if !cxidentity.MatchesExpectation(p.expected, response.Thread.ID) {
+	return p.submitBrief(response.Thread.ID, response.Sandbox.Type, providerjson.Value{Reader: bytes.NewReader(result), End: int64(len(result))})
+}
+
+// submitBrief accepts the thread Codex set up and starts its first turn. The
+// directory is confirmed only live: replay has no task directory to compare.
+func (p *appServerProtocol) submitBrief(threadID, sandbox string, result providerjson.Value) (exectransport.InteractionUpdate, error) {
+	if !cxidentity.MatchesExpectation(p.expected, threadID) {
 		return exectransport.InteractionUpdate{}, taskfault.ErrIdentityMismatch
 	}
-	if p.request.Mode == cxcontract.UnrestrictedMode && response.Sandbox.Type != "dangerFullAccess" {
-		return exectransport.InteractionUpdate{}, fmt.Errorf("codex did not confirm the requested full-access sandbox: %w", &providerpermission.UnsupportedPermissionError{Provider: cxcontract.Provider, Requested: cxcontract.UnrestrictedMode, Supported: []string{cxcontract.Mode, cxcontract.WorkspaceWriteMode}})
+	if !p.replay && !p.startedIn(reportedDirectory(result)) {
+		return exectransport.InteractionUpdate{}, cxoutcome.ErrStartupDirectory
 	}
-	p.threadID = response.Thread.ID
+	if p.request.Mode == cxcontract.UnrestrictedMode && sandbox != "dangerFullAccess" {
+		return exectransport.InteractionUpdate{}, cxoutcome.ErrFullAccessUnconfirmed
+	}
+	p.threadID = threadID
 	p.phase = 3
 	if p.record != nil {
 		if err := p.record(tasksession.SessionIdentity{Provider: cxcontract.Provider, ConversationID: p.threadID}); err != nil {
@@ -175,6 +197,20 @@ func (p *appServerProtocol) startTurn(result json.RawMessage) (exectransport.Int
 	frame, err := appServerFrame("delegate-turn", "turn/start", params)
 	p.brief = ""
 	return exectransport.InteractionUpdate{Outbound: [][]byte{frame}}, err
+}
+
+// reportedDirectory returns the directory in a thread response. A missing or
+// unreadable report returns the empty string, which names no directory.
+func reportedDirectory(result providerjson.Value) string {
+	fields, err := result.Object("cwd")
+	if err != nil {
+		return ""
+	}
+	directory, err := streamfield.RequiredString(fields, "cwd", controlrecord.MaxControlRecordSize)
+	if err != nil {
+		return ""
+	}
+	return directory
 }
 
 func appServerText(text string) []any {
@@ -412,7 +448,7 @@ func (p *appServerProtocol) steerResponse(id string, envelope appServerEnvelope)
 
 func (p *appServerProtocol) Complete() error {
 	if !p.completed || p.failed {
-		return fmt.Errorf("%w: Codex interactive turn did not complete successfully", task.ErrEvidenceFault)
+		return cxoutcome.ErrInteractiveTurnIncomplete
 	}
 	return nil
 }

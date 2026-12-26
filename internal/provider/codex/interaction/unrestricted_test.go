@@ -42,12 +42,14 @@ func TestUnrestrictedExecUsesNativeFullAccessAndDistinctPredicate(t *testing.T) 
 }
 
 func TestUnrestrictedInteractionRequiresNativeFullAccessBeforeStartingTurn(t *testing.T) {
-	for _, resume := range []bool{false, true} {
-		for _, policy := range []string{"dangerFullAccess", "workspaceWrite", ""} {
-			t.Run(fmt.Sprintf("resume=%t/policy=%s", resume, policy), func(t *testing.T) {
-				p := unrestrictedAppServerSetup(t, resume)
-				assertUnrestrictedPolicyAcknowledgment(t, p, policy)
-			})
+	for _, revision := range cxinteraction.Revisions() {
+		for _, resume := range []bool{false, true} {
+			for _, sandbox := range []string{`{"type":"dangerFullAccess"}`, `{"type":"workspaceWrite"}`, `{}`, `null`} {
+				t.Run(fmt.Sprintf("revision=%d/resume=%t/sandbox=%s", revision, resume, sandbox), func(t *testing.T) {
+					p := unrestrictedAppServerSetup(t, revision, resume)
+					assertUnrestrictedPolicyAcknowledgment(t, p, sandbox)
+				})
+			}
 		}
 	}
 	if !slices.Contains(codex.Description().Interaction.SupportedModes, cxcontract.UnrestrictedMode) || !hasCodexInterpreter(cxinteraction.CurrentReference(cxcontract.UnrestrictedMode)) {
@@ -55,7 +57,7 @@ func TestUnrestrictedInteractionRequiresNativeFullAccessBeforeStartingTurn(t *te
 	}
 }
 
-func unrestrictedAppServerSetup(t *testing.T, resume bool) exectransport.InteractionProtocol {
+func unrestrictedAppServerSetup(t *testing.T, revision cxinteraction.Revision, resume bool) exectransport.InteractionProtocol {
 	t.Helper()
 	r := cxprofile.Request()
 	r.Mode = cxcontract.UnrestrictedMode
@@ -65,14 +67,14 @@ func unrestrictedAppServerSetup(t *testing.T, resume bool) exectransport.Interac
 	if resume {
 		expected = tasksession.SessionExpectation{Required: true, ID: cxfixture.ThreadID}
 	}
-	p, err := cxinteraction.NewProtocol(r, expected, nil, cxinteraction.Current)
+	p, err := cxinteraction.NewProtocol(r, expected, nil, revision, startedIn(r.CanonicalCwd))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = p.Start([]byte("literal brief")); err != nil {
 		t.Fatal(err)
 	}
-	setup, err := p.Receive([]byte(`{"id":"delegate-init","result":{}}`))
+	setup, err := receiveLive(p, `{"id":"delegate-init","result":{}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,10 +99,10 @@ func unrestrictedAppServerSetup(t *testing.T, resume bool) exectransport.Interac
 	return p
 }
 
-func assertUnrestrictedPolicyAcknowledgment(t *testing.T, p exectransport.InteractionProtocol, policy string) {
+func assertUnrestrictedPolicyAcknowledgment(t *testing.T, p exectransport.InteractionProtocol, sandbox string) {
 	t.Helper()
-	update, err := p.Receive([]byte(fmt.Sprintf(`{"id":"delegate-thread","result":{"thread":{"id":%q},"sandbox":{"type":%q}}}`, cxfixture.ThreadID, policy)))
-	if policy != "dangerFullAccess" {
+	update, err := receiveLive(p, fmt.Sprintf(`{"id":"delegate-thread","result":{"thread":{"id":%q},"sandbox":%s,"cwd":%q}}`, cxfixture.ThreadID, sandbox, cxprofile.Request().CanonicalCwd))
+	if sandbox != `{"type":"dangerFullAccess"}` {
 		if !errors.Is(err, providerpermission.ErrUnsupportedPermission) || len(update.Outbound) != 0 {
 			t.Fatal("started a model turn without full-access policy acknowledgment or lost typed refusal")
 		}

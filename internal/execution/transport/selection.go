@@ -57,6 +57,12 @@ type InteractionProtocol interface {
 	Encode(taskinteraction.InteractionMessage) ([]byte, error)
 }
 
+// InteractionFault is the invocation error sealed for an interactive protocol
+// that ended with err. Provider interpreters read it back to explain a refusal.
+func InteractionFault(err error) string {
+	return "interactive protocol did not complete: " + err.Error()
+}
+
 // InteractionUpdate is a bounded protocol transition. Outbound frames omit the
 // newline, which is supplied by the execution core. Done closes native stdin.
 // Events belong to the user interaction journal; a machine Protocol that

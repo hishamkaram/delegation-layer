@@ -13,7 +13,7 @@ func SealRefusal(seal exitrecord.ProviderExitRecord) string {
 		return ProviderFailed + ": start_failed: " + seal.Error
 	}
 	if seal.Error != "" {
-		return ProviderFailed + ": seal_error: " + seal.Error
+		return sealErrorPrefix + seal.Error
 	}
 	if seal.ExitCode != 0 {
 		return fmt.Sprintf("%s: exit_code=%d", ProviderFailed, seal.ExitCode)

@@ -9,6 +9,9 @@ import (
 )
 
 func Diagnostic(parseErr error, refusal string) outputdiagnostic.OutputDiagnostic {
+	if setup, ok := setupDiagnostic(refusal); ok {
+		return setup
+	}
 	diagnostic := outputdiagnostic.OutputDiagnostic{
 		Code:    "provider_output_rejected",
 		Message: "Codex output did not satisfy the recorded completion contract.",

@@ -126,6 +126,10 @@ func TestInteractionProtocolFailureClosesInputAndDrainsFurtherCapture(t *testing
 	if err := c.Complete(); !errors.Is(err, task.ErrEvidenceFault) {
 		t.Fatalf("protocol fault hidden: %v", err)
 	}
+	// Provider interpreters match this exact text to explain a setup refusal.
+	if got, want := c.completionDiagnostic(), transport.InteractionFault(errors.Join(task.ErrEvidenceFault, task.ErrEvidenceFault)); got != want {
+		t.Fatalf("sealed error=%q, want the refusal then the incomplete turn %q", got, want)
+	}
 	budget.complete(Options{})
 	runfixture.Require(t, budget.await())
 	data, err := io.ReadAll(invocation.stdin)

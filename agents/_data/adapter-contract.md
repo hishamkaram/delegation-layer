@@ -181,10 +181,16 @@ admission boundary.
 `codex:exec` uses app-server stdio for explicit interactive requests, including
 native question replies and `turn/steer` with an exact active-turn precondition.
 Its invocation opts into `default_mode_request_user_input`; this changes no
-user settings or permission mode. `claude:print` uses stream-json input and
-the documented SDK stdio host permission handler for `AskUserQuestion` only.
-It retains native permission mode and does not implement steering. Other
-adapters reject the interactive option and retain ordinary continuation.
+user settings or permission mode. A fresh `thread/start` never names `cwd`,
+because Codex would save a writable project as trusted in the user's settings;
+the process directory selects the task directory instead. `thread/resume` names
+`cwd`, because Codex otherwise returns to the directory saved with the thread.
+A live task sends the brief only after Codex reports the task directory and, for
+`unrestricted`, full access; interpretation of saved output checks neither.
+`claude:print` uses stream-json input and the documented SDK stdio host
+permission handler for `AskUserQuestion` only. It retains native permission mode
+and does not implement steering. Other adapters reject the interactive option
+and retain ordinary continuation.
 
 Replies never authorize other tools or change permissions. Unknown native
 permission requests are denied rather than converted to clarification.

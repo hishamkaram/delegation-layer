@@ -7,4 +7,6 @@ const (
 	Empty          = "empty-output"
 	OutputConflict = "output-conflict"
 	ProviderFailed = "provider-failed"
+
+	sealErrorPrefix = ProviderFailed + ": seal_error: "
 )

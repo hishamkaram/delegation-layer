@@ -491,14 +491,15 @@ class ExtensionConsumerTests(ExtensionFixture):
         owner.processes.start.assert_not_called()
         owner.require_authentication_prerequisite.assert_not_called()
 
-    def test_optional_app_write_keeps_existing_activation_and_explicit_gate_binds_exact_input(self):
+    def test_writable_app_mcp_blocks_without_preparation_and_explicit_gate_binds_exact_input(self):
         owner = self.owner(mode="workspace-write")
         owner.scenario = "mcp-interactive"
         owner.output = owner.base / "output"
         owner.output.mkdir()
         owner.environment = {}
-        extensions.prepare_native(owner)
-        self.assertEqual(owner.extension_preparation_baseline, ())
+        with self.assertRaisesRegex(preparation.PreparationBlocked, "requires --native-preparation-wait"):
+            extensions.prepare_native(owner)
+        self.assertFalse(owner.native_preparation_unresolved)
         self.assertFalse((owner.output / preparation.RECEIPT_NAME).exists())
         owner.args.native_preparation_wait = 30
         baseline = (self.event("started"), self.event("eof", sequence=2))
