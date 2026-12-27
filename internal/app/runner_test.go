@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/queuewindow"
@@ -272,56 +273,60 @@ func TestRunRunnerObservationExpiryNeverStartsProviderAfterLateStatus(t *testing
 	fixture := newRunnerRefreshFixture(t)
 	t.Cleanup(func() { fixture.close(t) })
 	prepareRunnerObservationDeadlineTask(t, fixture)
-	call := newRunnerObservationTestCall()
-	options := pueue.Options{
-		Environment: fixture.environment, ObservationTimeout: queuewindow.ObservationTimeout,
-		Observer: call.observe,
-	}
-	if pueue.PrivateControlTimeout(options) >= time.Duration(fixture.req.BudgetNanos) {
-		t.Fatal("fixture task budget must own the runner's finite observation deadline")
-	}
-	var starts atomic.Int32
-	providerStarted := make(chan struct{}, 1)
-	deps := Dependencies{
-		ResourceChecker:   resourcecheck.Clear(),
-		PrepareProfile:    func(taskspec.TaskRecord) (PreparedProfile, error) { return fixture.profile(), nil },
-		PredicateRegistry: predicate.Default,
-		SupervisorOptions: options,
-		ExecutionHooks: execution.Hooks{Start: func(*exec.Cmd) error {
-			starts.Add(1)
-			select {
-			case providerStarted <- struct{}{}:
-			default:
-			}
-			return errors.New("provider Start crossed expired runner observation")
-		}},
-	}
-	var stdout, stderr bytes.Buffer
-	var code int
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	registerRunnerObservationTestCleanup(t, ctx, call)
-	go func() {
-		code = RunRunner([]string{"--root", fixture.store.Root, "--json", fixture.req.TaskID}, &stdout, &stderr, deps)
-		close(call.done)
-	}()
-	queuewindow.Wait(t, ctx, call.entered, "public runner status gate")
-	queuewindow.Wait(t, ctx, call.done, "public runner deadline")
-	assertRunnerObservationTestExpiredResponse(t, fixture, code, stdout.Bytes(), stderr.Bytes())
-	assertRunnerObservationTestNoProviderStart(t, fixture, starts.Load())
+	// On this clock the task budget runs out only once the runner is blocked on
+	// its held status, never during the work that leads there.
+	synctest.Test(t, func(t *testing.T) {
+		call := newRunnerObservationTestCall()
+		options := pueue.Options{
+			Environment: fixture.environment, ObservationTimeout: queuewindow.ObservationTimeout,
+			Observer: call.observe,
+		}
+		if pueue.PrivateControlTimeout(options) >= time.Duration(fixture.req.BudgetNanos) {
+			t.Fatal("fixture task budget must own the runner's finite observation deadline")
+		}
+		var starts atomic.Int32
+		providerStarted := make(chan struct{}, 1)
+		deps := Dependencies{
+			ResourceChecker:   resourcecheck.Clear(),
+			PrepareProfile:    func(taskspec.TaskRecord) (PreparedProfile, error) { return fixture.profile(), nil },
+			PredicateRegistry: predicate.Default,
+			SupervisorOptions: options,
+			ExecutionHooks: execution.Hooks{Start: func(*exec.Cmd) error {
+				starts.Add(1)
+				select {
+				case providerStarted <- struct{}{}:
+				default:
+				}
+				return errors.New("provider Start crossed expired runner observation")
+			}},
+		}
+		var stdout, stderr bytes.Buffer
+		var code int
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		registerRunnerObservationTestCleanup(t, ctx, call)
+		go func() {
+			code = RunRunner([]string{"--root", fixture.store.Root, "--json", fixture.req.TaskID}, &stdout, &stderr, deps)
+			close(call.done)
+		}()
+		queuewindow.Wait(t, ctx, call.entered, "public runner status gate")
+		queuewindow.Wait(t, ctx, call.done, "public runner deadline")
+		assertRunnerObservationTestExpiredResponse(t, fixture, code, stdout.Bytes(), stderr.Bytes())
+		assertRunnerObservationTestNoProviderStart(t, fixture, starts.Load())
 
-	// RunRunner has already returned. Releasing its still-owned status result
-	// must not resume startup or create provider authority in the background.
-	call.release()
-	queuewindow.Wait(t, ctx, call.observerDone, "late public runner status")
-	lateContext, cancelLate := context.WithTimeout(ctx, 2*queuewindow.ObservationTimeout)
-	defer cancelLate()
-	select {
-	case <-providerStarted:
-		t.Error("late status completion started a provider after RunRunner returned")
-	case <-lateContext.Done():
-	}
-	assertRunnerObservationTestNoProviderStart(t, fixture, starts.Load())
+		// RunRunner has already returned. Releasing its still-owned status result
+		// must not resume startup or create provider authority in the background.
+		call.release()
+		queuewindow.Wait(t, ctx, call.observerDone, "late public runner status")
+		lateContext, cancelLate := context.WithTimeout(ctx, 2*queuewindow.ObservationTimeout)
+		defer cancelLate()
+		select {
+		case <-providerStarted:
+			t.Error("late status completion started a provider after RunRunner returned")
+		case <-lateContext.Done():
+		}
+		assertRunnerObservationTestNoProviderStart(t, fixture, starts.Load())
+	})
 }
 
 func TestRunRunnerUsesDurableReceiptWithoutSupervisorObservation(t *testing.T) {

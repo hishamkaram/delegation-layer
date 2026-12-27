@@ -8,6 +8,7 @@ import (
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/commandcapture"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	"github.com/hishamkaram/delegation-layer/internal/app/workspacecommand"
 	"github.com/hishamkaram/delegation-layer/internal/workspaces/testsupport/forgetfixture"
 
@@ -67,7 +68,9 @@ func TestWorkspaceReleaseAcknowledgementRequiresLinkedReservation(t *testing.T) 
 	if _, err = resource.Reserve(t.Context(), subject); err != nil {
 		t.Fatal(err)
 	}
-	result := commandcapture.Of(workspacecommand.ActionResponse(t.Context(), store, resource, "release", false, workspaceacknowledgement.ActionAcknowledgement{}, controlresponse.New("workspace"), workspace.ErrPending))
+	result := responseclock.Run(t, func() commandcapture.Result {
+		return commandcapture.Of(workspacecommand.ActionResponse(t.Context(), store, resource, "release", false, workspaceacknowledgement.ActionAcknowledgement{}, controlresponse.New("workspace"), workspace.ErrPending))
+	})
 	if result.Code != 3 || result.Response.Workspace.NextAction != "watch_workspace" || result.Response.Workspace.OperationID != "" {
 		t.Fatalf("helperless accepted release was not acknowledged: %+v", result)
 	}
@@ -118,7 +121,9 @@ func TestWorkspaceAcknowledgementReadFaultDoesNotClaimNotAuthorized(t *testing.T
 	forgetfixture.Prepare(t, fixture)
 	fixture.Restart(t)
 	fixture.CorruptResourceRecord(t, "forget-intent.json")
-	result := commandcapture.Of(workspacecommand.ActionResponse(t.Context(), fixture.Store, fixture.Resource, "forget", false, workspaceacknowledgement.ActionAcknowledgement{}, controlresponse.New("workspace"), workspace.ErrPending))
+	result := responseclock.Run(t, func() commandcapture.Result {
+		return commandcapture.Of(workspacecommand.ActionResponse(t.Context(), fixture.Store, fixture.Resource, "forget", false, workspaceacknowledgement.ActionAcknowledgement{}, controlresponse.New("workspace"), workspace.ErrPending))
+	})
 	if result.Code != 1 || result.Response.Workspace.ReasonCode == "requested_action_not_authorized" || result.Response.Workspace.NextAction == "retry_forget" {
 		t.Fatalf("unreadable authorization became a negative acknowledgement: %+v", result)
 	}
@@ -136,7 +141,9 @@ func TestWorkspaceReleaseAcknowledgementPreservesRequestedDiscard(t *testing.T) 
 	if _, err = resource.Reserve(t.Context(), subject); err != nil {
 		t.Fatal(err)
 	}
-	result := commandcapture.Of(workspacecommand.ActionResponse(t.Context(), store, resource, "release", true, workspaceacknowledgement.ActionAcknowledgement{}, controlresponse.New("workspace"), workspace.ErrBusy))
+	result := responseclock.Run(t, func() commandcapture.Result {
+		return commandcapture.Of(workspacecommand.ActionResponse(t.Context(), store, resource, "release", true, workspaceacknowledgement.ActionAcknowledgement{}, controlresponse.New("workspace"), workspace.ErrBusy))
+	})
 	if result.Code != 3 || result.Response.Workspace.NextAction != "retry_release" || result.Response.Workspace.ReasonCode != "requested_action_not_authorized" {
 		t.Fatalf("a prior nondiscard release acknowledged a new discard request: %+v", result)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/forgetfixture"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	"github.com/hishamkaram/delegation-layer/internal/app/workspacepublication"
 	workspaceoperation "github.com/hishamkaram/delegation-layer/internal/workspace/operation"
 	workspacecheckout "github.com/hishamkaram/delegation-layer/internal/workspaces/checkout"
@@ -281,7 +282,9 @@ func bulkReftableForgetCause(t *testing.T, git gitabsence.AffectedGit) error {
 func status(t *testing.T, f *forgetfixture.Fixture, operationID string) forgetStatus {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := app.Run([]string{"--root", f.Store.Root, "workspace", "status", f.Resource.Request().WorkspaceID, "--operation", operationID, "--json"}, &stdout, &stderr, app.Dependencies{})
+	code := responseclock.Run(t, func() int {
+		return app.Run([]string{"--root", f.Store.Root, "workspace", "status", f.Resource.Request().WorkspaceID, "--operation", operationID, "--json"}, &stdout, &stderr, app.Dependencies{})
+	})
 	var response controlresponse.Envelope
 	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
 		t.Fatalf("workspace status exit %d stdout %q stderr %q: %v", code, stdout.String(), stderr.String(), err)

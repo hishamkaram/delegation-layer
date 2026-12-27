@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/commandcapture"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/operationproof"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/pathproof"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	"github.com/hishamkaram/delegation-layer/internal/app/workspacecommand"
 	workspaceacknowledgement "github.com/hishamkaram/delegation-layer/internal/workspaces/acknowledgement"
 	workspacedescription "github.com/hishamkaram/delegation-layer/internal/workspaces/description"
@@ -28,7 +29,9 @@ func TestWorkspaceLateProofFailureInvalidatesResponse(t *testing.T) {
 	fixture := recoveryfixture.NewRecoveryFixture(t)
 	operationproof.Closed(t, fixture)
 	id := fixture.Resource.Request().WorkspaceID
-	result := commandcapture.Of(workspacecommand.Response(t.Context(), fixture.Store, fixture.Resource, operationproof.ID, controlresponse.New("workspace"), nil))
+	result := responseclock.Run(t, func() commandcapture.Result {
+		return commandcapture.Of(workspacecommand.Response(t.Context(), fixture.Store, fixture.Resource, operationproof.ID, controlresponse.New("workspace"), nil))
+	})
 	if result.Err != nil || result.Response.Workspace == nil || result.Response.Workspace.Operation == nil || len(result.Response.Workspace.Artifacts) != 2 {
 		t.Fatalf("pre-close verification result = %+v, %v", result.Response.Workspace, result.Err)
 	}
@@ -55,7 +58,9 @@ func TestWorkspaceUncertainResponseWithholdsRegistrationVerdict(t *testing.T) {
 		fault := pathproof.Result(operationproof.ID)
 		fixture.Store.SetFaultInjector(fault)
 		t.Cleanup(func() { fixture.Store.SetFaultInjector(nil) })
-		result := commandcapture.Of(workspacecommand.Response(t.Context(), fixture.Store, fixture.Resource, operationproof.ID, controlresponse.New("workspace"), workspace.ErrBusy))
+		result := responseclock.Run(t, func() commandcapture.Result {
+			return commandcapture.Of(workspacecommand.Response(t.Context(), fixture.Store, fixture.Resource, operationproof.ID, controlresponse.New("workspace"), workspace.ErrBusy))
+		})
 		if fault.Barriers.Load() != 1 || errors.Is(result.Err, task.ErrEvidenceFault) || errors.Is(result.Err, taskfault.ErrIdentityMismatch) || errors.Is(result.Err, workspace.ErrBusy) {
 			t.Fatalf("response after %d result proof failures = %v, want only the proof failure", fault.Barriers.Load(), result.Err)
 		}
@@ -75,7 +80,9 @@ func TestWorkspaceUncertainResponseWithholdsRegistrationVerdict(t *testing.T) {
 		fixture.Store.SetFaultInjector(fault)
 		t.Cleanup(func() { fixture.Store.SetFaultInjector(nil) })
 		ack := workspaceacknowledgement.RequestedAction(operationproof.ID)
-		result := commandcapture.Of(workspacecommand.ActionResponse(t.Context(), fixture.Store, fixture.Resource, "exec", false, ack, controlresponse.New("workspace"), workspace.ErrBusy))
+		result := responseclock.Run(t, func() commandcapture.Result {
+			return commandcapture.Of(workspacecommand.ActionResponse(t.Context(), fixture.Store, fixture.Resource, "exec", false, ack, controlresponse.New("workspace"), workspace.ErrBusy))
+		})
 		if fault.Count() != 1 || errors.Is(result.Err, task.ErrEvidenceFault) || errors.Is(result.Err, workspace.ErrBusy) {
 			t.Fatalf("response after %d acknowledgement proofs = %v", fault.Count(), result.Err)
 		}

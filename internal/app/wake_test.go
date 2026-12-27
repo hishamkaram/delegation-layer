@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	applaunch "github.com/hishamkaram/delegation-layer/internal/app/testsupport/launch"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 
@@ -134,7 +135,9 @@ func TestManagedTaskStatusWakeSubmitsCaptureInCallerEnvironment(t *testing.T) {
 	fixture := newWakeEnvironmentTask(t)
 	environment, selected, _ := pathrecording.Select(t)
 	var stdout, stderr bytes.Buffer
-	Run([]string{"status", fixture.td.TaskID, "--root", fixture.store.Root, "--json"}, &stdout, &stderr, Dependencies{ResourceChecker: resourcecheck.Clear(), Environment: environment})
+	responseclock.Run(t, func() int {
+		return Run([]string{"status", fixture.td.TaskID, "--root", fixture.store.Root, "--json"}, &stdout, &stderr, Dependencies{ResourceChecker: resourcecheck.Clear(), Environment: environment})
+	})
 	var response controlresponse.Envelope
 	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
 		t.Fatalf("status response %q: %v (stderr %q)", stdout.String(), err, stderr.String())
@@ -149,7 +152,7 @@ func TestManagedTaskCollectWakeUsesCapturedEnvironmentCopy(t *testing.T) {
 	environment, selected, ambient := pathrecording.Select(t)
 	deps := Dependencies{ResourceChecker: resourcecheck.Clear(), Environment: environment}.storeDependencies()
 	environment[len(environment)-1] = "PATH=" + ambient
-	result := collect(fixture.arguments(), deps)
+	result := responseclock.Run(t, func() commandResult { return collect(fixture.arguments(), deps) })
 	if path := fixture.requireSubmitted(t, "collect", result.response.Workspace); path != selected {
 		t.Fatalf("collect capture submission PATH = %q, want captured %q", path, selected)
 	}
@@ -183,7 +186,9 @@ func TestManagedTaskWakeRejectsUncapturedEnvironmentBeforeSubmission(t *testing.
 func TestManagedTaskWakeKeepsExplicitEmptyEnvironment(t *testing.T) {
 	fixture := newWakeEnvironmentTask(t)
 	_, _, ambient := pathrecording.Select(t)
-	result := collect(fixture.arguments(), Dependencies{ResourceChecker: resourcecheck.Clear(), Environment: []string{}}.storeDependencies())
+	result := responseclock.Run(t, func() commandResult {
+		return collect(fixture.arguments(), Dependencies{ResourceChecker: resourcecheck.Clear(), Environment: []string{}}.storeDependencies())
+	})
 	ambientEntry, _, _ := strings.Cut(ambient, string(os.PathListSeparator))
 	if path := fixture.requireSubmitted(t, "explicit empty collect", result.response.Workspace); strings.Contains(path, ambientEntry) {
 		t.Fatalf("explicit empty environment fell back to the ambient PATH: %q", path)

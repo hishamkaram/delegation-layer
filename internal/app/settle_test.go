@@ -17,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/queuewindow"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/settlementcase"
 
 	waitpoll "github.com/hishamkaram/delegation-layer/internal/app/taskwait/watch"
@@ -72,7 +73,7 @@ func TestSettlementPublicConsumersStopWithoutReadyOrNativeClosure(t *testing.T) 
 	}
 	for name, run := range commands {
 		t.Run(name, func(t *testing.T) {
-			assertAdministrativeSettlementObservation(t, name, run())
+			assertAdministrativeSettlementObservation(t, name, responseclock.Run(t, run))
 		})
 	}
 	evidence, err := lifetimeread.LoadEvidence(t.Context(), td)

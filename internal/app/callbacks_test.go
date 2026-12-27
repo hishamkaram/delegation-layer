@@ -16,6 +16,7 @@ import (
 	admissioninspectionrun "github.com/hishamkaram/delegation-layer/internal/admission/inspectionrun"
 	admissionstagefixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/stagefixture"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/componentfixture"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/queueobservation"
@@ -312,12 +313,21 @@ func TestInspectionObservationCandidateFailureRequestsFullMaintenance(t *testing
 	if err := os.Mkdir(eventPath, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	scheduled := inspectionmaintenance.RequestInspectionQueueMaintenance(t.Context(), supervisor, queueobservation.InspectionObservation{
-		Binding:  supervisor.Binding(),
-		Identity: operation.Request().SupervisorIdentity(),
-		Job:      job,
-		Matched:  true,
+	// Closing joins the scheduled owner, which runs on the same clock.
+	var closeErr error
+	scheduled := responseclock.Run(t, func() bool {
+		requested := inspectionmaintenance.RequestInspectionQueueMaintenance(t.Context(), supervisor, queueobservation.InspectionObservation{
+			Binding:  supervisor.Binding(),
+			Identity: operation.Request().SupervisorIdentity(),
+			Job:      job,
+			Matched:  true,
+		})
+		closeErr = supervisor.Close()
+		return requested
 	})
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	if !scheduled {
 		t.Fatal("candidate failure did not schedule its durable cleanup owner")
 	}
@@ -469,12 +479,17 @@ func TestTerminalInspectionWakeRetriesConcurrentFailedCleanupWithoutAnotherCallb
 		)
 	}()
 	runtimefixture.WaitForTestPathWithin(t, filepath.Join(base, "terminal-event-status-blocked"), 15*time.Second)
-	facts, _, err := admissioninspectionrun.RunInspection(operation, supervisor, operation.Request().Binding.WorkerExecutable, store.Root, admissionstagefixture.DiscardStageCleanup)
+	// Closing joins the owner this inspection schedules, which runs on the same
+	// clock.
+	var facts json.RawMessage
+	err := responseclock.Run(t, func() error {
+		var inspectionErr error
+		facts, _, inspectionErr = admissioninspectionrun.RunInspection(operation, supervisor, operation.Request().Binding.WorkerExecutable, store.Root, admissionstagefixture.DiscardStageCleanup)
+		releaseErr := os.WriteFile(releasePath, nil, 0o600)
+		return errors.Join(inspectionErr, releaseErr, supervisor.Close())
+	})
 	if err != nil || string(facts) != "{\"eligible\":true}\n" {
 		t.Fatalf("terminal inspection facts=%s err=%v", facts, err)
-	}
-	if err = os.WriteFile(releasePath, nil, 0o600); err != nil {
-		t.Fatal(err)
 	}
 	if callbackErr := <-callbackDone; callbackErr != nil {
 		t.Fatal(callbackErr)
