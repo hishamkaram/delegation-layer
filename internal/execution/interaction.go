@@ -198,7 +198,7 @@ func (c *interactiveInvocation) completionDiagnostic() string {
 	case err == nil:
 		return ""
 	case c.user == nil:
-		return "native protocol did not complete: " + err.Error()
+		return transport.ProtocolFault(err)
 	default:
 		return transport.InteractionFault(err)
 	}

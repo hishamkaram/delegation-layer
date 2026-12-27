@@ -201,6 +201,21 @@ func ChildTagged(update map[string]providerjson.Value) (bool, error) {
 	return true, nil
 }
 
+// ToolKind reads the optional kind of a permission request's tool call. The
+// kind only explains a refusal, so an absent or unusable one is "", never a
+// protocol fault.
+func ToolKind(toolCall providerjson.Value) string {
+	fields, err := toolCall.Object("kind")
+	if err != nil {
+		return ""
+	}
+	kind, err := RequiredString(fields, "kind", MaxControlBytes)
+	if err != nil {
+		return ""
+	}
+	return kind
+}
+
 // PermissionOption returns the optionId of the first offered option of the
 // wanted kind, or "" when none is offered. Every option must have a nonempty
 // optionId and a kind.

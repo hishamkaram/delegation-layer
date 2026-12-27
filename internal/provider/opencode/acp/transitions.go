@@ -303,6 +303,7 @@ func (s *acpSession) permission(id json.RawMessage, params providerjson.Value) (
 	if _, err = acpwire.RequiredObject(fields, "toolCall"); err != nil {
 		return exectransport.InteractionUpdate{}, err
 	}
+	toolKind := acpwire.ToolKind(fields["toolCall"])
 	options, ok := fields["options"]
 	if !ok {
 		return exectransport.InteractionUpdate{}, fmt.Errorf("%w: permission request has no options", acpwire.ErrProtocol)
@@ -321,6 +322,9 @@ func (s *acpSession) permission(id json.RawMessage, params providerjson.Value) (
 			return exectransport.InteractionUpdate{}, fmt.Errorf("%w: workspace-write permission request offers no allow_once option", acpwire.ErrProtocol)
 		}
 		outcome = acpwire.PermissionOutcome{Outcome: "cancelled"}
+	}
+	if kind == acpwire.RejectOnce {
+		s.refused.add(toolKind, s.record)
 	}
 	return s.reply(func() ([]byte, error) { return acpwire.EncodePermissionReply(id, outcome) })
 }
