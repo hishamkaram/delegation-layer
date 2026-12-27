@@ -33,6 +33,7 @@ import (
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	supervisorfixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/metarecord"
@@ -781,9 +782,61 @@ func requireRefusedPermissionResponse(t *testing.T, root, id, command string, wa
 	}
 }
 
-// sealRefusedOpenCodeTurn stores one sealed, uncollected read-only task whose
-// two parallel tool calls each asked for a permission before the turn ended.
+// TestOpenCodeUnshownQuestionReachesTheCaller reads a turn that OpenCode
+// finished after a question nobody could see through the public commands: the
+// task succeeds, its answer is unchanged and the question is reported.
+func TestOpenCodeUnshownQuestionReachesTheCaller(t *testing.T) {
+	stream := acpstream.Stream(config.ModeReadOnly, upgradetarget.OpenCodeSession, false)
+	answer := strings.LastIndex(strings.TrimSuffix(stream, "\n"), "\n") + 1
+	stream = stream[:answer] + fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":"tool_call_update","toolCallId":"call_q","status":"failed","kind":"other","title":"question","rawInput":{"questions":[{"question":"PRIVATE-CANARY"}]},"rawOutput":{"error":"The question couldn't be shown to the user in this client. Continue without an answer: make reasonable assumptions and state them, or ask the user in your reply if you can't proceed."}}}}`+"\n", upgradetarget.OpenCodeSession) +
+		stream[answer:] + `{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}` + "\n"
+	root, id := sealOpenCodeTurn(t, stream, "")
+	for _, command := range []string{"collect", "status"} {
+		requireUnshownQuestionResponse(t, root, id, command, int64(answer))
+	}
+	if payload, err := os.ReadFile(filepath.Join(root, "tasks", id, "result.txt")); err != nil || string(payload) != upgradeevidence.Answer {
+		t.Fatalf("answer=%q err=%v", payload, err)
+	}
+}
+
+// requireUnshownQuestionResponse expects one command to report success and the
+// question at line 4 and offset, in JSON and in human output.
+func requireUnshownQuestionResponse(t *testing.T, root, id, command string, offset int64) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"--root", root, command, id, "--json"}, &stdout, &stderr, Dependencies{}); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("%s code=%d stdout=%q stderr=%q", command, code, stdout.String(), stderr.String())
+	}
+	var response controlresponse.Envelope
+	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	reported := slices.ContainsFunc(response.Diagnostics, func(diagnostic outputdiagnostic.OutputDiagnostic) bool {
+		return diagnostic.Code == "question_unshown" && diagnostic.Event == 4 && diagnostic.Offset == offset
+	})
+	if response.Publication != task.PublicationCommitted.String() || response.Error != "" || !reported || strings.Contains(stdout.String(), "PRIVATE-CANARY") {
+		t.Fatalf("%s publication=%q error=%q diagnostics=%+v", command, response.Publication, response.Error, response.Diagnostics)
+	}
+	stdout.Reset()
+	if code := Run([]string{"--root", root, command, id}, &stdout, &stderr, Dependencies{}); code != 0 || !strings.Contains(stdout.String(), "diagnostic code=question_unshown message=OpenCode reported that a question could not be shown") {
+		t.Fatalf("%s human code=%d stdout=%q", command, code, stdout.String())
+	}
+}
+
+// sealRefusedOpenCodeTurn stores a read-only task whose two parallel tool
+// calls each asked for a permission before the turn ended.
 func sealRefusedOpenCodeTurn(t *testing.T, sealError string) (root, id string) {
+	t.Helper()
+	stream := acpstream.Stream(config.ModeReadOnly, upgradetarget.OpenCodeSession, false)
+	for index, kind := range []string{"read", "execute"} {
+		stream += fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/request_permission","params":{"sessionId":%q,"toolCall":{"toolCallId":"call_%d","title":"PRIVATE-CANARY","kind":%q},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]}}`+"\n", index, upgradetarget.OpenCodeSession, index, kind)
+	}
+	return sealOpenCodeTurn(t, stream+`{"jsonrpc":"2.0","id":4,"result":{"stopReason":"cancelled"}}`+"\n", sealError)
+}
+
+// sealOpenCodeTurn stores one sealed, uncollected read-only task with the
+// given native stdout.
+func sealOpenCodeTurn(t *testing.T, stream, sealError string) (root, id string) {
 	t.Helper()
 	reference := acppredicate.Current(t, config.ModeReadOnly)
 	store, err := taskdir.InitStoreWithPredicates(filepath.Join(t.TempDir(), "state"), nativecatalog.New().Registry())
@@ -794,11 +847,6 @@ func sealRefusedOpenCodeTurn(t *testing.T, sealError string) (root, id string) {
 	id = strings.Repeat("d", 32)
 	td := recheckrecords.Create(t, store, id, recheckrecords.Source{Provider: upgradetarget.OpenCode, Reference: reference})
 	closeTask := earlyclose.Register(t, "task", td)
-	stream := acpstream.Stream(config.ModeReadOnly, upgradetarget.OpenCodeSession, false)
-	for index, kind := range []string{"read", "execute"} {
-		stream += fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/request_permission","params":{"sessionId":%q,"toolCall":{"toolCallId":"call_%d","title":"PRIVATE-CANARY","kind":%q},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]}}`+"\n", index, upgradetarget.OpenCodeSession, index, kind)
-	}
-	stream += `{"jsonrpc":"2.0","id":4,"result":{"stopReason":"cancelled"}}` + "\n"
 	permit, err := td.PrepareStart(0)
 	if err != nil {
 		t.Fatal(err)

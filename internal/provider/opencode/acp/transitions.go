@@ -8,6 +8,7 @@ import (
 	opconfig "github.com/hishamkaram/delegation-layer/internal/config"
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/accounting"
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/question"
 	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
@@ -208,7 +209,8 @@ func (s *acpSession) prompted(result providerjson.Value) (exectransport.Interact
 // Root and child updates both carry the root session ID; child updates are
 // tagged and excluded from the answer. Only root agent_message_chunk text
 // during the prompt forms the answer. Other notification methods and update
-// kinds carry no completion authority and remain in raw stdout.
+// kinds carry no completion authority and remain in raw stdout; a tool call
+// update, root or child, is only observed for an unshown question.
 func (s *acpSession) notification(message acpwire.Message) error {
 	if message.Method != acpwire.MethodSessionUpdate {
 		return nil
@@ -229,8 +231,14 @@ func (s *acpSession) notification(message acpwire.Message) error {
 		return err
 	}
 	kind, err := acpwire.RequiredString(update, "sessionUpdate", acpwire.MaxControlBytes)
-	if err != nil || kind != "agent_message_chunk" {
+	if err != nil {
 		return err
+	}
+	if kind == "tool_call_update" && s.phase == acpPhasePrompting {
+		s.questions.Observe(fields["update"], question.Location{Line: s.record.line, Offset: s.record.offset})
+	}
+	if kind != "agent_message_chunk" {
+		return nil
 	}
 	child, err := acpwire.ChildTagged(update)
 	if err != nil || child {

@@ -275,6 +275,14 @@ and check requested artifacts, tests, and acceptance criteria before declaring
 the work done. Never select only the first, last, or largest answer section
 and discard the others.
 
+A committed result can still carry `diagnostics`. `question_unshown` means the
+model asked a question that nobody could see and continued without an answer.
+Before relying on that result, locate the task's raw stdout with public `logs`,
+read only the record at the reported `event` line, and check whether the result
+depends on an assumption the user should decide. If it does, get that decision
+and give it in a [continuation](continuation.md). A missing diagnostic does not
+prove that nothing was asked: only `opencode:run` reports it.
+
 A progress-only answer is not completion. First inspect all validated answers
 and artifacts; if work remains, use a supported exact-session continuation
 under [continuation guidance](continuation.md). Existing permissions and

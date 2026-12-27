@@ -2,7 +2,6 @@ package scheduleresult
 
 import (
 	"context"
-	"sort"
 	"time"
 
 	scheduleinstant "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/instant"
@@ -88,21 +87,21 @@ func quotaReset(value string) time.Time {
 	return parsed
 }
 
+// rejectionCode attributes a rejected outcome. Quota and authentication causes
+// win wherever they are listed; otherwise the first diagnostic is the cause,
+// because every provider explains the rejection before it adds warnings.
 func rejectionCode(outcome *taskoutcome.OutcomeRecord, attempt *scheduleoccurrence.AttemptFailure) string {
-	var codes []string
 	for _, diagnostic := range outcome.Diagnostics {
 		if diagnostic.Code == "provider_quota_exhausted" {
 			return scheduleoccurrence.EffectiveFailureCode(diagnostic.Code, attempt)
 		}
-		codes = append(codes, diagnostic.Code)
 	}
 	if authdiagnostic.HasProviderAuthenticationFailure(outcome.Diagnostics) {
 		return scheduleoccurrence.EffectiveFailureCode("provider_authentication_failed", attempt)
 	}
 	canonicalCode := "provider_output_rejected"
-	if len(codes) != 0 {
-		sort.Strings(codes)
-		canonicalCode = codes[0]
+	if len(outcome.Diagnostics) != 0 {
+		canonicalCode = outcome.Diagnostics[0].Code
 	}
 	return scheduleoccurrence.EffectiveFailureCode(canonicalCode, attempt)
 }
