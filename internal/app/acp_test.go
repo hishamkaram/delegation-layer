@@ -14,11 +14,14 @@ import (
 
 	admissionrequest "github.com/hishamkaram/delegation-layer/internal/admission/request"
 	"github.com/hishamkaram/delegation-layer/internal/app/nativecatalog"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/sessionexpectation"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/acppredicate"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/acpstream"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/earlyclose"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/fixtureturn"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/providerinstall"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/recheckrecords"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/recordedrun"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/selectorproof"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/successorproof"
@@ -31,6 +34,7 @@ import (
 	supervisorfixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
+	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	taskoutcome "github.com/hishamkaram/delegation-layer/internal/task/outcome"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
@@ -733,4 +737,80 @@ func TestOpenCodeACPSuccessorRefusesAnUnknownACPPredicate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestOpenCodeRefusedPermissionReachesTheCaller seals a read-only turn the way
+// OpenCode 2.6.6 ended one after refused permissions, then reads it through the
+// public commands. The interrupted case starts from the refusal an earlier
+// Delegate published before it could record the outcome.
+func TestOpenCodeRefusedPermissionReachesTheCaller(t *testing.T) {
+	const sealed = "native protocol did not complete: OpenCode ACP turn did not end successfully: stopReason cancelled"
+	const refusal = "provider-failed: seal_error: " + sealed
+	for name, interrupted := range map[string]bool{"unpublished": false, "interrupted publication": true} {
+		t.Run(name, func(t *testing.T) {
+			root, id := sealRefusedOpenCodeTurn(t, sealed)
+			if interrupted {
+				if err := os.WriteFile(filepath.Join(root, "tasks", id, "publish.reject"), []byte(refusal), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			requireRefusedPermissionResponse(t, root, id, "collect", 4)
+			requireRefusedPermissionResponse(t, root, id, "status", 0)
+			if published, err := os.ReadFile(filepath.Join(root, "tasks", id, "publish.reject")); err != nil || string(published) != refusal {
+				t.Fatalf("refusal=%q err=%v, want the unchanged %q", published, err, refusal)
+			}
+		})
+	}
+}
+
+func requireRefusedPermissionResponse(t *testing.T, root, id, command string, wantCode int) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"--root", root, command, id, "--json"}, &stdout, &stderr, Dependencies{}); code != wantCode || stderr.Len() != 0 {
+		t.Fatalf("%s code=%d stdout=%q stderr=%q", command, code, stdout.String(), stderr.String())
+	}
+	var response controlresponse.Envelope
+	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Publication != task.PublicationRejected.String() || len(response.Diagnostics) != 1 || response.Diagnostics[0].Code != "permission_refused" || response.Diagnostics[0].Event != 5 {
+		t.Fatalf("%s publication=%q diagnostics=%+v", command, response.Publication, response.Diagnostics)
+	}
+	if !strings.HasPrefix(response.Error, "permission_refused: OpenCode asked for permission to read a file and run a command.") || strings.Contains(stdout.String(), "PRIVATE-CANARY") {
+		t.Fatalf("%s error=%q", command, response.Error)
+	}
+}
+
+// sealRefusedOpenCodeTurn stores one sealed, uncollected read-only task whose
+// two parallel tool calls each asked for a permission before the turn ended.
+func sealRefusedOpenCodeTurn(t *testing.T, sealError string) (root, id string) {
+	t.Helper()
+	reference := acppredicate.Current(t, config.ModeReadOnly)
+	store, err := taskdir.InitStoreWithPredicates(filepath.Join(t.TempDir(), "state"), nativecatalog.New().Registry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeStore := earlyclose.Register(t, "store", store)
+	id = strings.Repeat("d", 32)
+	td := recheckrecords.Create(t, store, id, recheckrecords.Source{Provider: upgradetarget.OpenCode, Reference: reference})
+	closeTask := earlyclose.Register(t, "task", td)
+	stream := acpstream.Stream(config.ModeReadOnly, upgradetarget.OpenCodeSession, false)
+	for index, kind := range []string{"read", "execute"} {
+		stream += fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/request_permission","params":{"sessionId":%q,"toolCall":{"toolCallId":"call_%d","title":"PRIVATE-CANARY","kind":%q},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]}}`+"\n", index, upgradetarget.OpenCodeSession, index, kind)
+	}
+	stream += `{"jsonrpc":"2.0","id":4,"result":{"stopReason":"cancelled"}}` + "\n"
+	permit, err := td.PrepareStart(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = errors.Join(permit.Consume(), td.RecordStarted(0), td.WriteRawFiles(stream, "")); err != nil {
+		t.Fatal(errors.Join(err, permit.Release()))
+	}
+	_, err = td.Seal(exitrecord.InvocationStarted, 0, sealError, reference)
+	if err = errors.Join(err, permit.Release()); err != nil {
+		t.Fatal(err)
+	}
+	closeTask()
+	closeStore()
+	return store.Root, id
 }

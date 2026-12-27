@@ -67,8 +67,8 @@ type acpOutbound struct {
 // acpSession is the single reducer over one ACP stdout stream. The live
 // protocol and the sealed-evidence interpreter feed it the same records in
 // the same order, so both reach the same state. It retains only bounded
-// identifiers, its phase, the terminal classification, optional usage and
-// the answer accumulator; it never retains frame bytes or answer text.
+// identifiers, its phase, the terminal classification, optional usage, the
+// refused actions and the answer accumulator; it never retains frame bytes or answer text.
 type acpSession struct {
 	mode     string
 	expected string
@@ -87,6 +87,9 @@ type acpSession struct {
 	fault      error
 	answer     acpAnswer
 	usage      accounting.Usage
+	// record is the stdout record being consumed.
+	record  acpRecord
+	refused acpRefusedPermissions
 }
 
 // acpSettings returns the native options set before the prompt: the agent for
@@ -138,6 +141,7 @@ func (s *acpSession) receive(value providerjson.Value) (exectransport.Interactio
 	if s.fault != nil {
 		return exectransport.InteractionUpdate{}, s.fault
 	}
+	s.record = acpRecord{line: s.record.line + 1, offset: value.Start}
 	update, err := s.dispatch(value)
 	if err != nil {
 		s.fault = err

@@ -208,10 +208,10 @@ func evaluateFinalRun(input predicate.Input, raw predicate.Evidence, out io.Writ
 		return taskinterpretation.Interpretation{}, err
 	}
 	if refusal := acpTurnRefusal(input, session); refusal != "" {
-		return acpRejection(refusal, session), nil
+		return acpRejection(refusal, session, acpTurnDiagnostic(refusal, input.Seal, session)), nil
 	}
 	if survey.facts.malformed {
-		return acpRejection(outputcheck.Malformed, session), nil
+		return acpRejection(outputcheck.Malformed, session, acpDiagnostic(outputcheck.Malformed)), nil
 	}
 	target := acpRunTarget{runs: survey.facts.runs, final: survey.facts.last, scope: acpScopeNone}
 	check := &acpMessageRuns{target: &target}
@@ -224,7 +224,7 @@ func evaluateFinalRun(input predicate.Input, raw predicate.Evidence, out io.Writ
 		nonblank = session.answer.nonblank
 	}
 	if !nonblank {
-		return acpRejection(outputcheck.Empty, session, diagnostics...), nil
+		return acpRejection(outputcheck.Empty, session, acpDiagnostic(outputcheck.Empty), diagnostics...), nil
 	}
 	target.scope = scope
 	streamed := &acpMessageRuns{target: &target}

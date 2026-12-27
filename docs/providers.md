@@ -189,6 +189,48 @@ Continuation uses `session/resume` for the exact session, never a fresh
 session fallback. Root answer selection excludes child-session output.
 OpenCode does not support `--interactive`.
 
+### Refused permissions
+
+OpenCode ends the turn when a client refuses a permission that the main session
+asked for, so the read-only task fails. By default OpenCode asks before it reads
+`.env` files; your own `ask` rules add more cases. The rejected result carries
+the `permission_refused` diagnostic, which names each kind of action that was
+refused, such as reading a file or running a command. `event` is the line of the
+first refused request in the task's `raw/stdout`, and `offset` is its byte
+position. That record holds the exact file, command or tool; the diagnostic
+leaves them out because they can be private. Actions of MCP servers and plugins
+usually appear only as "use a tool".
+
+A refusal inside a subagent stops that subagent, not the main session. The task
+can still complete, and its result then does not mention the refusal.
+
+OpenCode does not end the turn for an action its own rules deny: it tells the
+model and continues. To let read-only tasks continue without an action, add
+`deny` rules that cover it to your
+[OpenCode permissions](https://opencode.ai/docs/permissions/). Put them after any
+`ask` rule that also matches, because the last matching rule wins. For the
+default `.env` case:
+
+```jsonc
+{
+  "permissions": [
+    { "action": "read", "resource": "*.env", "effect": "deny" },
+    { "action": "read", "resource": "*.env.*", "effect": "deny" },
+    { "action": "read", "resource": "*.env.example", "effect": "allow" }
+  ]
+}
+```
+
+A rule uses OpenCode's own action name, which can differ from the kind in the
+diagnostic. For example, if you set `external_directory` to `ask`, reading a file
+outside the project is reported as reading a file, but the rule to change is the
+`external_directory` one.
+
+These rules apply to every OpenCode session that uses that configuration, not only
+to Delegate tasks. Otherwise, reword the task so it does not need the action, or
+use `workspace-write` if OpenCode may also change files. Other rejections keep
+their own diagnostic, usually `provider_failed`.
+
 ## Claude Code Router
 
 Setup: [CCR project](https://github.com/hishamkaram/claude-code-router).

@@ -156,7 +156,7 @@ func evaluateWholeTurn(input predicate.Input, raw predicate.Evidence, out io.Wri
 		return taskinterpretation.Interpretation{}, err
 	}
 	if refusal := acpRefusal(input, session); refusal != "" {
-		return acpRejection(refusal, session), nil
+		return acpRejection(refusal, session, acpDiagnostic(refusal)), nil
 	}
 	streamed, err := replayACP(input, raw, out, nil)
 	if err != nil {
@@ -168,11 +168,11 @@ func evaluateWholeTurn(input predicate.Input, raw predicate.Evidence, out io.Wri
 	return acpCommitted(session), nil
 }
 
-// acpRejection rejects with the refusal diagnostic, then any answer
-// selection diagnostics, then the optional usage warning.
-func acpRejection(refusal string, session *acpSession, selection ...outputdiagnostic.OutputDiagnostic) taskinterpretation.Interpretation {
+// acpRejection rejects with the diagnostic that explains the refusal, then any
+// answer selection diagnostics, then the optional usage warning.
+func acpRejection(refusal string, session *acpSession, explanation outputdiagnostic.OutputDiagnostic, selection ...outputdiagnostic.OutputDiagnostic) taskinterpretation.Interpretation {
 	result := outputcheck.RejectedWithUsage(refusal, session.usage.Records(taskusage.UsageReliabilityUnreliable))
-	diagnostics := append([]outputdiagnostic.OutputDiagnostic{acpDiagnostic(refusal)}, selection...)
+	diagnostics := append([]outputdiagnostic.OutputDiagnostic{explanation}, selection...)
 	result.Diagnostics = append(diagnostics, session.usage.Warning()...)
 	return result
 }
