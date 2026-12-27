@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/commandcapture"
 	lineagefixture "github.com/hishamkaram/delegation-layer/internal/app/testsupport/lineage"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/operationrelease"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	"github.com/hishamkaram/delegation-layer/internal/app/workspacecommand"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/causeassert"
@@ -244,13 +245,17 @@ func ManagedCheckpointResponseKeepsOwnerFaultJoinedWithPending(t *testing.T, har
 	store := fixture.Lineage.Store
 	resource, checkpointID := acceptManagedCheckpoint(t, fixture)
 	fault := operationrelease.Inject(t, store, checkpointID)
-	result := commandcapture.Of(workspacecommand.Response(fixture.Context(), store, resource, checkpointID, controlresponse.New("workspace"), workspace.ErrPending))
+	result := responseclock.Run(t, func() commandcapture.Result {
+		return commandcapture.Of(workspacecommand.Response(fixture.Context(), store, resource, checkpointID, controlresponse.New("workspace"), workspace.ErrPending))
+	})
 	operationrelease.RequireResponse(t, result, checkpointID, fault)
 }
 
 func ManagedCheckpointResponsePendingOnly(t *testing.T, harness Harness) {
 	fixture := harness.New(t)
 	resource, checkpointID := acceptManagedCheckpoint(t, fixture)
-	result := commandcapture.Of(workspacecommand.Response(fixture.Context(), fixture.Lineage.Store, resource, checkpointID, controlresponse.New("workspace"), workspace.ErrPending))
+	result := responseclock.Run(t, func() commandcapture.Result {
+		return commandcapture.Of(workspacecommand.Response(fixture.Context(), fixture.Lineage.Store, resource, checkpointID, controlresponse.New("workspace"), workspace.ErrPending))
+	})
 	operationrelease.RequireResponse(t, result, checkpointID, nil)
 }

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/preflightcase"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	supervisorfixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
@@ -159,11 +161,11 @@ func measurePhysicalSyncs(t *testing.T, trace string) {
 		"--root", store.Root, "dispatch", "--provider", "fixture:preflight", "--cwd", provider.Cwd, "--brief", brief,
 		"--runner", deps.RunnerExecutable, "--permission", "read-only", "--budget", "1m", "--json",
 	}
-	run := func(name string, arguments []string, dependencies Dependencies, accept func(int, controlresponse.Envelope) bool) controlresponse.Envelope {
+	measure := func(name string, command func(stdout, stderr io.Writer) int, accept func(int, controlresponse.Envelope) bool) controlresponse.Envelope {
 		t.Helper()
 		before := traceLength(t, trace)
 		var stdout, stderr bytes.Buffer
-		code := Run(arguments, &stdout, &stderr, dependencies)
+		code := command(&stdout, &stderr)
 		counts := readSyncCounts(t, trace, before)
 		var response controlresponse.Envelope
 		if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
@@ -182,6 +184,10 @@ func measurePhysicalSyncs(t *testing.T, trace string) {
 			t.Errorf("%s syncs = %+v, want %+v: %v", name, got, want, counts.paths)
 		}
 		return response
+	}
+	run := func(name string, arguments []string, dependencies Dependencies, accept func(int, controlresponse.Envelope) bool) controlresponse.Envelope {
+		t.Helper()
+		return measure(name, func(stdout, stderr io.Writer) int { return Run(arguments, stdout, stderr, dependencies) }, accept)
 	}
 	admitted := func(code int, response controlresponse.Envelope) bool {
 		return code == 0 && response.TaskRecord == "created" && response.Admission == task.AdmissionAdmitted.String()
@@ -208,8 +214,11 @@ func measurePhysicalSyncs(t *testing.T, trace string) {
 
 	workspaceStore, resource := resourcefixture.NewResource(t)
 	workspaceStatus := []string{"--root", workspaceStore.Root, "workspace", "status", resource.Request().WorkspaceID, "--json"}
-	run("workspace status", workspaceStatus, sealedDeps, succeeded)
-	run("workspace status (again)", workspaceStatus, sealedDeps, succeeded)
+	runStatus := func(stdout, stderr io.Writer) int {
+		return responseclock.Run(t, func() int { return Run(workspaceStatus, stdout, stderr, sealedDeps) })
+	}
+	measure("workspace status", runStatus, succeeded)
+	measure("workspace status (again)", runStatus, succeeded)
 	run("workspace list", []string{"--root", workspaceStore.Root, "workspace", "list", "--json"}, sealedDeps, succeeded)
 
 	if traceLength(t, trace) == 0 {

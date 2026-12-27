@@ -12,6 +12,7 @@ import (
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/commandcapture"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/operationrelease"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/workspacecase"
 	"github.com/hishamkaram/delegation-layer/internal/app/workspacecommand"
 	"github.com/hishamkaram/delegation-layer/internal/app/workspacewatch"
@@ -143,7 +144,7 @@ func (watcher Watcher) WatchReturnsUseFaultJoinedWithPending(t *testing.T) {
 				return
 			}
 			fault := operationrelease.Inject(t, fixture.Store, pendingAdmissionHelperID)
-			observed := watcher.watchStatus(t, fixture, selector)
+			observed := responseclock.Run(t, func() watchOutcome { return watcher.watchStatus(t, fixture, selector) })
 			result := observed.result
 			if workspacepending.PendingError(observed.actionErr) {
 				t.Fatalf("watch with selector %q classified its use fault as pending: %v", selector, observed.actionErr)

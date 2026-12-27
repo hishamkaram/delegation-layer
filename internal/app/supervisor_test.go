@@ -327,8 +327,7 @@ func TestRebindContinuationSupervisorRejectsPrivateEndpointDriftWithoutInspectio
 	}
 	statusPath := filepath.Join(filepath.Dir(logPath), "status.json")
 	options := pueue.Options{
-		Environment:        append(os.Environ(), "FAKE_LOG="+logPath, "FAKE_STATUS="+statusPath),
-		ObservationTimeout: time.Second,
+		Environment: append(os.Environ(), "FAKE_LOG="+logPath, "FAKE_STATUS="+statusPath),
 	}
 	saved := current.Binding()
 	saved.ConfigDigest = strings.Repeat("a", 64)

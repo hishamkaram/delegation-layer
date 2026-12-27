@@ -11,6 +11,7 @@ from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
 from scripts.acceptance.native.constants import cancellation_budget
 from scripts.acceptance.native import extensions
 from scripts.acceptance.native import hooks
+from scripts.acceptance.native import unshown_question
 
 
 CONTINUATION_COMMANDS = ("dispatch", "continue")
@@ -26,7 +27,7 @@ def _scenario(provider: str, mode: str, requested: str | None) -> str:
     if scenario not in {"read-only", "write", "permissions", "planning", "cancel-output", "cancel-question",
                         "mcp", "mcp-interactive", "hooks", "hooks-interactive",
                         "timeout-resume", "interactive", "non-git",
-                        PI_SESSION_MISS_SCENARIO}:
+                        PI_SESSION_MISS_SCENARIO, unshown_question.SCENARIO}:
         raise AcceptanceFailure(f"unsupported native acceptance scenario: {scenario}")
     if scenario == "read-only" and mode != "read-only":
         raise AcceptanceFailure("read-only scenario requires --permission read-only")
@@ -56,6 +57,8 @@ def _scenario(provider: str, mode: str, requested: str | None) -> str:
         raise AcceptanceFailure("interactive scenario requires codex:exec or claude:print read-only")
     if scenario == PI_SESSION_MISS_SCENARIO and (provider != "pi:json" or mode != "read-only"):
         raise AcceptanceFailure("Pi session-miss scenario requires pi:json read-only")
+    if scenario == unshown_question.SCENARIO and (provider != "opencode:run" or mode != "read-only"):
+        raise AcceptanceFailure("unshown-question scenario requires opencode:run read-only")
     return scenario
 
 

@@ -7,6 +7,7 @@ import (
 
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/accounting"
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/question"
 	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/nativemode"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/outputcheck"
@@ -68,7 +69,8 @@ type acpOutbound struct {
 // protocol and the sealed-evidence interpreter feed it the same records in
 // the same order, so both reach the same state. It retains only bounded
 // identifiers, its phase, the terminal classification, optional usage, the
-// refused actions and the answer accumulator; it never retains frame bytes or answer text.
+// refused actions, the first unshown question and the answer accumulator; it
+// never retains frame bytes or answer text.
 type acpSession struct {
 	mode     string
 	expected string
@@ -90,6 +92,9 @@ type acpSession struct {
 	// record is the stdout record being consumed.
 	record  acpRecord
 	refused acpRefusedPermissions
+	// questions observes unshown questions for acp-v2. The live protocol and
+	// acp-v1 attach none.
+	questions *question.Observer
 }
 
 // acpSettings returns the native options set before the prompt: the agent for

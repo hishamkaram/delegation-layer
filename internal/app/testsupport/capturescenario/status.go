@@ -8,6 +8,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/commandcapture"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/operationproof"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/pathproof"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/workspacecase"
 	"github.com/hishamkaram/delegation-layer/internal/app/workspacecommand"
 	workspacecapture "github.com/hishamkaram/delegation-layer/internal/workspaces/capture"
@@ -56,7 +57,9 @@ func observeCaptureStatus(t *testing.T, fixture *recoveryfixture.RecoveryFixture
 		}
 		fixture.Store.SetFaultInjector(fault)
 	}
-	result := commandcapture.Of(workspacecommand.ActionResponse(ctx, fixture.Store, fixture.Resource, "status", false, ack, controlresponse.New("workspace"), err))
+	result := responseclock.Run(t, func() commandcapture.Result {
+		return commandcapture.Of(workspacecommand.ActionResponse(ctx, fixture.Store, fixture.Resource, "status", false, ack, controlresponse.New("workspace"), err))
+	})
 	if failAt != "" && fault.Barriers.Load() != 1 {
 		t.Fatalf("%s reached %d acceptance result barriers, want exactly one", failAt, fault.Barriers.Load())
 	}

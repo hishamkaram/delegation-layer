@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer-gateway/deviceclient"
@@ -58,6 +59,22 @@ func rollbackConnector(t *testing.T, rt Runtime, active bool) (activation.Change
 	return c, snapshot.Gateways[0], release
 }
 
+// runWithinSecond runs one rollback attempt with a one-second budget on a
+// synctest clock. The bubble's clock advances only while every goroutine is
+// durably blocked, so a slow host cannot spend the budget on record I/O, while
+// an attempt that polls for another owner still runs out of it.
+func runWithinSecond(t *testing.T, rt Runtime, request Request) (Report, error) {
+	t.Helper()
+	var got Report
+	var err error
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		got, err = rt.Run(ctx, request)
+	})
+	return got, err
+}
+
 func requirePendingRollback(t *testing.T, rt Runtime, c activation.Change) {
 	t.Helper()
 	rt.Login.Hosts = unexpectedLaunch(t)
@@ -66,9 +83,7 @@ func requirePendingRollback(t *testing.T, rt Runtime, c activation.Change) {
 	request := Request{Login: c.Operation}
 	// Keep both leases through the entire attempt. A stale owner cannot
 	// acknowledge a restart, even when the selected executable is unchanged.
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	got, err := rt.Run(ctx, request)
+	got, err := runWithinSecond(t, rt, request)
 	if !errors.Is(err, servicefault.ErrPending) || !slices.Contains(diagnostic.Codes(err), "gateway_pause_unconfirmed") ||
 		got.Phase != activation.Restoring || got.Reason != "service_pause_failed" || got.Gateway == "checked" || disarmed {
 		t.Fatalf("rollback accepted an exiting connector or lost pause evidence: %+v %v", got, err)
@@ -124,9 +139,7 @@ func TestRollbackDoesNotWaitForStoppedGatewayCredentialReader(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	bounded, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	got, err := rt.Run(bounded, Request{Login: c.Operation})
+	got, err := runWithinSecond(t, rt, Request{Login: c.Operation})
 	if !errors.Is(err, ErrRestored) || got.State != "restored" || got.Gateway != "" {
 		t.Fatalf("inactive profile blocked rollback: %+v %v", got, err)
 	}

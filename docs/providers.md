@@ -66,6 +66,11 @@ A validated login failure is reported as `authentication-unavailable`.
 Previously admitted tasks retain their recorded context; a new continuation
 uses its current caller's context.
 
+Antigravity can also ask a question that nobody sees. It skips the question and
+continues, and Delegate cannot report it: with Antigravity 1.6.4, a task that
+asked a question returned the same JSON fields as one that did not, and wrote
+nothing to stderr. If a decision matters, put it in the brief.
+
 ## Codex
 
 Setup: [official quickstart](https://developers.openai.com/codex/quickstart).
@@ -230,6 +235,33 @@ These rules apply to every OpenCode session that uses that configuration, not on
 to Delegate tasks. Otherwise, reword the task so it does not need the action, or
 use `workspace-write` if OpenCode may also change files. Other rejections keep
 their own diagnostic, usually `provider_failed`.
+
+### Questions nobody saw
+
+An ordinary OpenCode task has nobody to show a question to. When the model asks
+one, OpenCode cancels it and tells the model to continue without an answer, so
+the task can still succeed. The result then carries the `question_unshown`
+diagnostic. The answer itself does not change. `event` is the line of the first
+such report in the task's `raw/stdout`, and `offset` is its byte position. That
+record holds the question; the diagnostic leaves it out because it can be
+private. If the answer matters, give it in a continuation or a new brief.
+
+A question from a subagent is reported the same way. A question that your
+OpenCode rules deny is not reported, because OpenCode refused it instead of
+failing to show it.
+
+The diagnostic has these limits:
+
+- Delegate recognizes OpenCode's exact message, which was the same in the
+  releases checked from 2.0.28 to 2.6.7. If a later release changes it, the
+  diagnostic stops appearing and the task otherwise behaves the same.
+- A plugin tool that fails with the identical message is reported too.
+- A question may be missing if a background subagent asked it after the main
+  answer was finished, if a subagent left over from an earlier turn asked it, or
+  if it was asked inside an OpenCode script tool.
+- A task keeps the result it was first collected with. Results collected by an
+  earlier Delegate, and tasks admitted under the older `acp-v1` contract, do not
+  gain the diagnostic.
 
 ## Claude Code Router
 

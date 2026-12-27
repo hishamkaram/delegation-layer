@@ -34,6 +34,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/generationrecord"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/groupmigration"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/nativepair"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/rootstatus"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
 	"github.com/hishamkaram/delegation-layer/internal/app/upgradejournal"
@@ -247,10 +248,14 @@ func drainingStatusUnderInterruption(t *testing.T, interrupt func(context.Contex
 	if err != nil || !found || observed.Phase != upgradestate.UpgradeDraining {
 		t.Fatalf("draining fixture = %+v found=%t err=%v", observed, found, err)
 	}
-	ctx, cancel := interrupt(t.Context())
-	defer cancel()
-	store.SetFaultInjector(&maintenancestall.Lease{Release: ctx.Done()})
-	return commandOutcome(upgradestatus.Status(ctx, store, deps.supervisorLookup, supervisorControlOptions(deps), supervisorview.New("status"), observed))
+	// The clock advances only once the scan is stalled on its lease, so the
+	// interruption never lands on an earlier step.
+	return responseclock.Run(t, func() commandResult {
+		ctx, cancel := interrupt(t.Context())
+		defer cancel()
+		store.SetFaultInjector(&maintenancestall.Lease{Release: ctx.Done()})
+		return commandOutcome(upgradestatus.Status(ctx, store, deps.supervisorLookup, supervisorControlOptions(deps), supervisorview.New("status"), observed))
+	})
 }
 
 // A draining status whose own maintenance scan runs out of time blames no

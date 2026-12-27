@@ -14,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/commandcapture"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/forgetfixture"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/pathproof"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	"github.com/hishamkaram/delegation-layer/internal/app/workspacecommand"
 	"github.com/hishamkaram/delegation-layer/internal/app/workspacewatch"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/causeassert"
@@ -62,16 +63,18 @@ func StatusWithholdsOperationWhoseResultProofFailed(t *testing.T, defaults func(
 	proofFault := pathproof.Result(ID)
 	fixture.Store.SetFaultInjector(proofFault)
 	t.Cleanup(func() { fixture.Store.SetFaultInjector(nil) })
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
 	arguments := commandinput.Values{WorkspaceOptions: commandinput.WorkspaceOptions{WorkspaceAction: "status", WorkspaceID: fixture.Resource.Request().WorkspaceID, WorkspaceOperationID: ID}}
-	actionErr := workspacewatch.Watch(ctx, fixture.Store, fixture.Resource, defaults(), arguments.WorkspaceOperationID, arguments.Watch)
+	actionErr := responseclock.Run(t, func() error {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		return workspacewatch.Watch(ctx, fixture.Store, fixture.Resource, defaults(), arguments.WorkspaceOperationID, arguments.Watch)
+	})
 	if proofFault.Barriers.Load() != 1 || !errors.Is(actionErr, prooferr.ErrUncertainDurability) {
 		t.Fatalf("status observation = %v after %d operation barriers; want the failed result proof", actionErr, proofFault.Barriers.Load())
 	}
 	responseFault := &proofrefusal.Fault{}
 	fixture.Store.SetFaultInjector(responseFault)
-	result := commandcapture.Of(workspacecommand.ActionResponse(ctx, fixture.Store, fixture.Resource, "status", false, workspaceacknowledgement.RequestedAction(ID), controlresponse.New("workspace"), actionErr))
+	result := commandcapture.Of(workspacecommand.ActionResponse(t.Context(), fixture.Store, fixture.Resource, "status", false, workspaceacknowledgement.RequestedAction(ID), controlresponse.New("workspace"), actionErr))
 	fixture.Store.SetFaultInjector(nil)
 	if responseFault.Count() != 0 {
 		t.Fatalf("response after a failed proof reached %d barriers; want none", responseFault.Count())
@@ -88,7 +91,9 @@ func BusyIsWithheldBesideUncertainResponse(t *testing.T, run func(commandinput.V
 		fault := &proofrefusal.Fault{}
 		fixture.Store.SetFaultInjector(fault)
 		t.Cleanup(func() { fixture.Store.SetFaultInjector(nil) })
-		result := commandcapture.Of(workspacecommand.ActionResponse(t.Context(), fixture.Store, fixture.Resource, "forget", false, workspaceacknowledgement.RequestedAction(""), controlresponse.New("workspace"), workspace.ErrBusy))
+		result := responseclock.Run(t, func() commandcapture.Result {
+			return commandcapture.Of(workspacecommand.ActionResponse(t.Context(), fixture.Store, fixture.Resource, "forget", false, workspaceacknowledgement.RequestedAction(""), controlresponse.New("workspace"), workspace.ErrBusy))
+		})
 		fixture.Store.SetFaultInjector(nil)
 		requireBusyWithheld(t, result, fault)
 	})
@@ -99,7 +104,9 @@ func BusyIsWithheldBesideUncertainResponse(t *testing.T, run func(commandinput.V
 		fault := &proofrefusal.Fault{}
 		fixture.Store.SetFaultInjector(fault)
 		t.Cleanup(func() { fixture.Store.SetFaultInjector(nil) })
-		result := commandcapture.Of(workspacecommand.ActionResponse(t.Context(), fixture.Store, fixture.Resource, "status", false, workspaceacknowledgement.RequestedAction(operationID), controlresponse.New("workspace"), workspace.ErrBusy))
+		result := responseclock.Run(t, func() commandcapture.Result {
+			return commandcapture.Of(workspacecommand.ActionResponse(t.Context(), fixture.Store, fixture.Resource, "status", false, workspaceacknowledgement.RequestedAction(operationID), controlresponse.New("workspace"), workspace.ErrBusy))
+		})
 		fixture.Store.SetFaultInjector(nil)
 		requireBusyWithheld(t, result, fault)
 	})

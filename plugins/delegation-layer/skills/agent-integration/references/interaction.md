@@ -39,6 +39,11 @@ running task. Distinguish an unsupported provider capability from a task that
 was not admitted with `--interactive`, a closed turn, or the absence of a native
 question. A printed question alone is not a pending reply request.
 
+Without an interactive channel, a provider can skip a native question and finish
+anyway. Put decisions that matter in the brief. `opencode:run` reports a skipped
+question with the [`question_unshown` diagnostic](result-handling.md#observe-and-collect);
+`antigravity:print` skips it without any report.
+
 ## Respond to questions
 
 1. Save the admitted task ID and state root. Run `collect TASK_ID --watch 30s

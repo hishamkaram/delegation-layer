@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
@@ -190,7 +189,7 @@ func connectorOutputArguments(t *testing.T, command, binding string) Arguments {
 	file := filepath.Join(t.TempDir(), "origin.json")
 	writeConnectorOutputJSON(t, file, origin)
 	return Arguments{Values: commandinput.Values{Command: command, JSON: true, Root: filepath.Join(t.TempDir(), "missing"), TaskID: strings.Repeat("a", 32), SuccessorTaskID: strings.Repeat("b", 32), Connector: commandinput.ConnectorArguments{
-		ControlTimeout: time.Second, OriginFile: file, ExpectedRoot: strings.Repeat("a", 64), ExpectedProjectSHA256: strings.Repeat("b", 64), ExpectedSpecSHA256: strings.Repeat("c", 64),
+		ControlTimeout: commandinput.DefaultConnectorControlTimeout, OriginFile: file, ExpectedRoot: strings.Repeat("a", 64), ExpectedProjectSHA256: strings.Repeat("b", 64), ExpectedSpecSHA256: strings.Repeat("c", 64),
 	}}}
 }
 

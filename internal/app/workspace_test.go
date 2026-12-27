@@ -23,6 +23,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/operationproof"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/operationqueue"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/provisioncase"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/stagedreplay"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/submissionclaim"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/taskprojection"
@@ -224,8 +225,11 @@ func TestManagedTaskWorkspaceFailureReportsTypedCause(t *testing.T) {
 			t.Error(closeErr)
 		}
 	}()
-	result := commandResult{response: controlresponse.New("status")}
-	fillRecordedTaskContext(store, td, os.Environ(), &result)
+	result := responseclock.Run(t, func() commandResult {
+		observed := commandResult{response: controlresponse.New("status")}
+		fillRecordedTaskContext(store, td, os.Environ(), &observed)
+		return observed
+	})
 	if result.code != 0 || result.response.Workspace == nil || result.response.Workspace.ReasonCode != "workspace_wake_state_unavailable" || result.response.Workspace.NextAction != "stop_and_report" {
 		t.Fatalf("workspace failure lost its cause or changed task authority: %+v", result)
 	}
@@ -264,7 +268,9 @@ func TestWorkspaceBusyMutationRequiresExactActionRetry(t *testing.T) {
 					t.Error(releaseErr)
 				}
 			})
-			result := workspaceCommand(Arguments{Values: commandinput.Values{Root: store.Root, WorkspaceOptions: commandinput.WorkspaceOptions{WorkspaceAction: action, WorkspaceID: resource.Request().WorkspaceID}}}, Dependencies{ResourceChecker: resourcecheck.Clear()})
+			result := responseclock.Run(t, func() commandResult {
+				return workspaceCommand(Arguments{Values: commandinput.Values{Root: store.Root, WorkspaceOptions: commandinput.WorkspaceOptions{WorkspaceAction: action, WorkspaceID: resource.Request().WorkspaceID}}}, Dependencies{ResourceChecker: resourcecheck.Clear()})
+			})
 			response := result.response.Workspace
 			if result.code != 3 || response == nil || response.ReasonCode != "requested_action_not_authorized" || response.NextAction != "retry_"+action || response.OperationID != "" || response.Operation != nil {
 				t.Fatalf("busy mutation was acknowledged as accepted: %+v", result)
@@ -283,7 +289,9 @@ func TestWorkspaceStatusWithholdsOperationWhoseResultProofFailed(t *testing.T) {
 
 func TestWorkspaceBusyIsWithheldBesideUncertainResponse(t *testing.T) {
 	operationproof.BusyIsWithheldBesideUncertainResponse(t, func(v commandinput.Values) commandcapture.Result {
-		r := workspaceCommand(Arguments{Values: v}, Dependencies{ResourceChecker: resourcecheck.Clear()})
+		r := responseclock.Run(t, func() commandResult {
+			return workspaceCommand(Arguments{Values: v}, Dependencies{ResourceChecker: resourcecheck.Clear()})
+		})
 		return commandcapture.Of(r.response, r.code, r.err)
 	})
 }
@@ -292,18 +300,22 @@ func TestWorkspaceUncertainStatusWithholdsSameCapture(t *testing.T) {
 	capturescenario.UncertainStatusWithholdsSameCapture(t, bindWorkspaceRuntime)
 }
 
-func projectRecordedWorkspace(store *taskdir.Store, td *taskdir.TaskDir, env []string, before commandcapture.Result) commandcapture.Result {
-	r := commandOutcome(before.Response, before.Code, before.Err)
-	fillRecordedTaskContext(store, td, env, &r)
-	return commandcapture.Of(r.response, r.code, r.err)
+func projectRecordedWorkspace(t *testing.T) taskprojection.Project {
+	return func(store *taskdir.Store, td *taskdir.TaskDir, env []string, before commandcapture.Result) commandcapture.Result {
+		return responseclock.Run(t, func() commandcapture.Result {
+			r := commandOutcome(before.Response, before.Code, before.Err)
+			fillRecordedTaskContext(store, td, env, &r)
+			return commandcapture.Of(r.response, r.code, r.err)
+		})
+	}
 }
 
 func TestManagedTaskStatusProjectsItsOwnCaptureAcrossSuccessorUse(t *testing.T) {
-	taskprojection.SuccessorCapture(t, projectRecordedWorkspace)
+	taskprojection.SuccessorCapture(t, projectRecordedWorkspace(t))
 }
 
 func TestManagedTaskWorkspaceViewDeadlineRemainsUndetermined(t *testing.T) {
-	taskprojection.ExpiredView(t, projectRecordedWorkspace)
+	taskprojection.ExpiredView(t, projectRecordedWorkspace(t))
 }
 
 // Public status and collect of a committed managed task keep their task
@@ -323,7 +335,7 @@ func TestManagedPublicTaskWorkspaceViewDeadlineRemainsUndetermined(t *testing.T)
 	} {
 		t.Run(observer.name, func(t *testing.T) {
 			taskprojection.PublicDeadline(t, func(v commandinput.Values) commandcapture.Result {
-				r := observer.observe(Arguments{Values: v})
+				r := responseclock.Run(t, func() commandResult { return observer.observe(Arguments{Values: v}) })
 				return commandcapture.Of(r.response, r.code, r.err)
 			})
 		})

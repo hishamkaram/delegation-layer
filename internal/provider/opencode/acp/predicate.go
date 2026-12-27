@@ -7,6 +7,7 @@ import (
 
 	opconfig "github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/question"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/outputcheck"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -151,14 +152,14 @@ func (v acpInterpreter) Evaluate(input predicate.Input, raw predicate.Evidence, 
 // evaluateWholeTurn is the acp-v1 interpretation: every root text chunk of
 // the prompt is the answer.
 func evaluateWholeTurn(input predicate.Input, raw predicate.Evidence, out io.Writer) (taskinterpretation.Interpretation, error) {
-	session, err := replayACP(input, raw, nil, nil)
+	session, err := replayACP(input, raw, nil, nil, nil)
 	if err != nil {
 		return taskinterpretation.Interpretation{}, err
 	}
 	if refusal := acpRefusal(input, session); refusal != "" {
 		return acpRejection(refusal, session, acpDiagnostic(refusal)), nil
 	}
-	streamed, err := replayACP(input, raw, out, nil)
+	streamed, err := replayACP(input, raw, out, nil, nil)
 	if err != nil {
 		return taskinterpretation.Interpretation{}, err
 	}
@@ -169,18 +170,20 @@ func evaluateWholeTurn(input predicate.Input, raw predicate.Evidence, out io.Wri
 }
 
 // acpRejection rejects with the diagnostic that explains the refusal, then any
-// answer selection diagnostics, then the optional usage warning.
+// answer selection diagnostics, the optional usage warning, and any unshown
+// question. The explanation stays first: callers show it as the error.
 func acpRejection(refusal string, session *acpSession, explanation outputdiagnostic.OutputDiagnostic, selection ...outputdiagnostic.OutputDiagnostic) taskinterpretation.Interpretation {
 	result := outputcheck.RejectedWithUsage(refusal, session.usage.Records(taskusage.UsageReliabilityUnreliable))
 	diagnostics := append([]outputdiagnostic.OutputDiagnostic{explanation}, selection...)
-	result.Diagnostics = append(diagnostics, session.usage.Warning()...)
+	result.Diagnostics = append(append(diagnostics, session.usage.Warning()...), session.questions.Diagnostics()...)
 	return result
 }
 
 // acpCommitted commits the replayed session with any answer selection
-// diagnostics, then the optional usage warning.
+// diagnostics, the optional usage warning, then any unshown question.
 func acpCommitted(session *acpSession, selection ...outputdiagnostic.OutputDiagnostic) taskinterpretation.Interpretation {
 	diagnostics := append(append([]outputdiagnostic.OutputDiagnostic(nil), selection...), session.usage.Warning()...)
+	diagnostics = append(diagnostics, session.questions.Diagnostics()...)
 	return taskinterpretation.Interpretation{
 		Verdict:     task.VerdictCommitted,
 		Session:     &tasksession.SessionIdentity{Provider: opconfig.ProviderOpenCodeRun, ConversationID: session.session},
@@ -191,9 +194,10 @@ func acpCommitted(session *acpSession, selection ...outputdiagnostic.OutputDiagn
 
 // replayACP feeds every sealed stdout record to a fresh reducer. Semantic
 // faults stay in the reducer; only evidence read faults, answer sink
-// failures, and messageId read failures are returned as errors. runs, when
-// present, observes root message runs and selects the streamed text.
-func replayACP(input predicate.Input, raw predicate.Evidence, sink io.Writer, runs *acpMessageRuns) (*acpSession, error) {
+// failures, and read failures of an optional observer are returned as errors.
+// runs, when present, observes root message runs and selects the streamed
+// text; questions, when present, observes unshown questions.
+func replayACP(input predicate.Input, raw predicate.Evidence, sink io.Writer, runs *acpMessageRuns, questions *question.Observer) (*acpSession, error) {
 	session, err := newACPSession(input.RequestedConfig.Permission, input.RequestedConfig, input.ExpectedSession, nil)
 	if err != nil {
 		return nil, err
@@ -203,6 +207,7 @@ func replayACP(input predicate.Input, raw predicate.Evidence, sink io.Writer, ru
 	}
 	session.answer.sink = sink
 	session.answer.runs = runs
+	session.questions = questions
 	stdoutErr := raw.Read(predicate.Stdout, func(reader io.Reader) error {
 		semanticErr, readErr := providerjson.ReadRecords(reader, func(value providerjson.Value, _ uint64) error {
 			_, receiveErr := session.receive(value)
@@ -215,7 +220,7 @@ func replayACP(input predicate.Input, raw predicate.Evidence, sink io.Writer, ru
 		return readErr
 	})
 	stderrErr := raw.Read(predicate.Stderr, providerjson.DrainReader)
-	if err = errors.Join(stdoutErr, stderrErr, session.answer.sinkErr, runs.readFault()); err != nil {
+	if err = errors.Join(stdoutErr, stderrErr, session.answer.sinkErr, runs.readFault(), questions.Fault()); err != nil {
 		return nil, err
 	}
 	return session, nil

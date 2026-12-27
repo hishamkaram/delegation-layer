@@ -8,6 +8,7 @@ import (
 	"io"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/question"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/outputcheck"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson/fieldfault"
@@ -203,7 +204,7 @@ func (w *acpCountingWriter) Write(p []byte) (int, error) {
 // reproduce the facts of the earlier ones.
 func evaluateFinalRun(input predicate.Input, raw predicate.Evidence, out io.Writer) (taskinterpretation.Interpretation, error) {
 	survey := &acpMessageRuns{}
-	session, err := replayACP(input, raw, nil, survey)
+	session, err := replayACP(input, raw, nil, survey, &question.Observer{})
 	if err != nil {
 		return taskinterpretation.Interpretation{}, err
 	}
@@ -238,14 +239,15 @@ func evaluateFinalRun(input predicate.Input, raw predicate.Evidence, out io.Writ
 }
 
 // replayFinalRun replays the evidence again and requires the same completed
-// session, whole-turn answer facts, and run facts as the first replay.
+// session, whole-turn answer facts, run facts, and first unshown question as
+// the first replay.
 func replayFinalRun(input predicate.Input, raw predicate.Evidence, sink io.Writer, first *acpSession, runs *acpMessageRuns, want acpRunFacts) error {
-	replayed, err := replayACP(input, raw, sink, runs)
+	replayed, err := replayACP(input, raw, sink, runs, &question.Observer{})
 	if err != nil {
 		return err
 	}
 	if replayed.completion() != nil || replayed.session != first.session || replayed.answer.seen != first.answer.seen ||
-		replayed.answer.nonblank != first.answer.nonblank || runs.facts != want {
+		replayed.answer.nonblank != first.answer.nonblank || runs.facts != want || replayed.questions.First() != first.questions.First() {
 		return fmt.Errorf("%w: OpenCode ACP replay was not deterministic", task.ErrEvidenceFault)
 	}
 	return nil

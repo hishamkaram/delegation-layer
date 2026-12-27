@@ -8,6 +8,7 @@ import (
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/commandcapture"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/operationrelease"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	"github.com/hishamkaram/delegation-layer/internal/app/workspacecommand"
 
 	workspaceoperation "github.com/hishamkaram/delegation-layer/internal/workspace/operation"
@@ -71,9 +72,13 @@ func persistAcknowledgedVerification(t *testing.T, fixture *recoveryfixture.Reco
 func operationProjection(t *testing.T, store *taskdir.Store, resource *workspaceresource.Resource, ack workspaceacknowledgement.ActionAcknowledgement, path string) commandcapture.Result {
 	t.Helper()
 	if path == "status" {
-		return commandcapture.Of(workspacecommand.Response(t.Context(), store, resource, ack.OperationID(), controlresponse.New("workspace"), workspace.ErrPending))
+		return responseclock.Run(t, func() commandcapture.Result {
+			return commandcapture.Of(workspacecommand.Response(t.Context(), store, resource, ack.OperationID(), controlresponse.New("workspace"), workspace.ErrPending))
+		})
 	}
-	return commandcapture.Of(workspacecommand.ActionResponse(t.Context(), store, resource, path, false, ack, controlresponse.New("workspace"), workspace.ErrPending))
+	return responseclock.Run(t, func() commandcapture.Result {
+		return commandcapture.Of(workspacecommand.ActionResponse(t.Context(), store, resource, path, false, ack, controlresponse.New("workspace"), workspace.ErrPending))
+	})
 }
 
 // TestWorkspaceOperationResponsesKeepOwnerFaultJoinedWithPending enters the
