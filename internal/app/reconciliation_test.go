@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/acceptancereceipt"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/fixtureturn"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/wireenvelope"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/runnerqueue"
@@ -459,6 +460,7 @@ func TestRemoteConcurrentTerminalReconciliationPreservesOneStart(t *testing.T) {
 }
 
 func TestRemoteWireSnapshotTransferResumesAfterLostChunkAcknowledgment(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	fixture := newRemoteServerFixture(t, false)
 	sourcePath := t.TempDir()
 	content := bytes.Repeat([]byte("selected-dirty-input\n"), 6000)
@@ -474,13 +476,13 @@ func TestRemoteWireSnapshotTransferResumesAfterLostChunkAcknowledgment(t *testin
 			t.Error(closeErr)
 		}
 	})
-	manifest, err := (filesource.ManifestSource{Root: source}).BuildManifest(t.Context(), []string{"input.txt"})
+	manifest, err := (filesource.ManifestSource{Root: source}).BuildManifest(ctx, []string{"input.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	exchange := &remoteServerExchange{deps: fixture.deps, loseOperation: remoteprotocol.StageChunk}
 	coordinator := remote.Coordinator{Exchange: exchange, Retry: connretry.RetryPolicy{Sleep: func(context.Context, time.Duration) error { return nil }}}
-	cwd, err := remoteupload.UploadInputs(t.Context(), coordinator, fixture.intent, manifest, source)
+	cwd, err := remoteupload.UploadInputs(ctx, coordinator, fixture.intent, manifest, source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,7 +497,7 @@ func TestRemoteWireSnapshotTransferResumesAfterLostChunkAcknowledgment(t *testin
 		t.Fatal("staged bytes differ")
 	}
 	// Re-upload uses recorded complete bytes; it never changes the task identity.
-	repeat, err := remoteupload.UploadInputs(t.Context(), coordinator, fixture.intent, manifest, source)
+	repeat, err := remoteupload.UploadInputs(ctx, coordinator, fixture.intent, manifest, source)
 	if err != nil || repeat != cwd {
 		t.Fatalf("repeat cwd=%q err=%v", repeat, err)
 	}

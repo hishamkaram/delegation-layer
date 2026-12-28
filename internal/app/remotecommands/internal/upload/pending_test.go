@@ -10,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/testsupport/stagedinputs"
 	"github.com/hishamkaram/delegation-layer/internal/remote"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
@@ -59,15 +60,16 @@ func (f *journalProofFault) OnPostLinkDirBarrier(string) error {
 // its barrier, so the skip proves the marker: with the proof failing the
 // upload is neither skipped as done nor started, and a retry skips it.
 func TestRemoteUploadSkipProvesTheSendMarker(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	origin := supervisorfixtureinspection.NewInspectionStore(t)
 	destination := supervisorfixtureinspection.NewInspectionStore(t)
 	id := strings.Repeat("b", 32)
 	intent := stagedinputs.Stage(t, origin, destination, id, []byte("brief"))
-	journal, err := origin.OpenRemoteReferenceContext(t.Context(), id, false)
+	journal, err := origin.OpenRemoteReferenceContext(ctx, id, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = journal.PutContext(t.Context(), "send-intent.json", remote.SendIntent{IntentSHA256: strings.Repeat("c", 64)})
+	_, err = journal.PutContext(ctx, "send-intent.json", remote.SendIntent{IntentSHA256: strings.Repeat("c", 64)})
 	if err = errors.Join(err, journal.Close()); err != nil {
 		t.Fatal(err)
 	}
@@ -75,12 +77,12 @@ func TestRemoteUploadSkipProvesTheSendMarker(t *testing.T) {
 	origin.SetFaultInjector(fault)
 	t.Cleanup(func() { origin.SetFaultInjector(nil) })
 	exchange := &uploadRecorder{}
-	err = Pending(t.Context(), origin, intent, remote.Coordinator{Exchange: exchange})
+	err = Pending(ctx, origin, intent, remote.Coordinator{Exchange: exchange})
 	if !errors.Is(err, prooferr.ErrUncertainDurability) || fault.refused == 0 || exchange.calls != 0 {
 		t.Fatalf("upload skip over an unproven send marker = %v after %d refused proofs and %d requests; want uncertain durability and no request", err, fault.refused, exchange.calls)
 	}
 	fault.armed = false
-	if err = Pending(t.Context(), origin, intent, remote.Coordinator{Exchange: exchange}); err != nil || exchange.calls != 0 {
+	if err = Pending(ctx, origin, intent, remote.Coordinator{Exchange: exchange}); err != nil || exchange.calls != 0 {
 		t.Fatalf("upload skip over a proven send marker = %v after %d requests; want the upload skipped", err, exchange.calls)
 	}
 }

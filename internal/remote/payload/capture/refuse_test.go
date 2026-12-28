@@ -11,6 +11,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/capturerecord"
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/prooffixture"
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/taskfixture"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	filereceipt "github.com/hishamkaram/delegation-layer/internal/remotefiles/capture/receipt"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
@@ -28,12 +29,13 @@ type capturedJournal struct {
 
 func newCapturedJournal(t *testing.T) capturedJournal {
 	t.Helper()
+	ctx := transferbudget.Context(t)
 	store, td, request := newRemoteCaptureTask(t)
 	if err := os.WriteFile(filepath.Join(request.CanonicalCwd, "result.txt"), []byte("sealed output"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	taskfixture.SeedClosure(t, td)
-	if _, err := CaptureOutputs(t.Context(), store, td); err != nil {
+	if _, err := CaptureOutputs(ctx, store, td); err != nil {
 		t.Fatal(err)
 	}
 	return capturedJournal{store: store, td: td, id: request.TaskID, dir: filepath.Join(store.Root, "remote-captures", request.TaskID)}
@@ -43,12 +45,13 @@ func newCapturedJournal(t *testing.T) capturedJournal {
 // its place; a nil change only removes it.
 func rewrite[T any](t *testing.T, c capturedJournal, name string, change func(*T)) {
 	t.Helper()
-	journal, err := c.store.OpenRemoteCaptureContext(t.Context(), c.id, false)
+	ctx := transferbudget.Context(t)
+	journal, err := c.store.OpenRemoteCaptureContext(ctx, c.id, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var value T
-	err = journal.ReadWithLock(t.Context(), taskdir.ObserveControlReads, func(tx *taskdir.ControlTransaction) error {
+	err = journal.ReadWithLock(ctx, taskdir.ObserveControlReads, func(tx *taskdir.ControlTransaction) error {
 		return tx.Read(name, &value)
 	})
 	if err == nil {
@@ -56,7 +59,7 @@ func rewrite[T any](t *testing.T, c capturedJournal, name string, change func(*T
 	}
 	if err == nil && change != nil {
 		change(&value)
-		_, err = journal.PutContext(t.Context(), name, value)
+		_, err = journal.PutContext(ctx, name, value)
 	}
 	if err = errors.Join(err, journal.Close()); err != nil {
 		t.Fatal(err)
@@ -65,7 +68,8 @@ func rewrite[T any](t *testing.T, c capturedJournal, name string, change func(*T
 
 func (c capturedJournal) capture(t *testing.T) error {
 	t.Helper()
-	receipt, err := CaptureOutputs(t.Context(), c.store, c.td)
+	ctx := transferbudget.Context(t)
+	receipt, err := CaptureOutputs(ctx, c.store, c.td)
 	if err != nil && !reflect.DeepEqual(receipt, filereceipt.Receipt{}) {
 		t.Errorf("capture returned receipt %+v beside its refusal %v", receipt, err)
 	}

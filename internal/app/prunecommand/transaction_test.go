@@ -216,6 +216,23 @@ func TestTasksPruneInterruptionIsPartialAndRerunCompletes(t *testing.T) {
 	}
 }
 
+// An elapsed batch duration ends a batch only between tasks: every batch
+// retires at least one task, and the next batches retire the rest.
+func TestTasksPruneElapsedBatchDurationLeavesNoTaskBehind(t *testing.T) {
+	f := newPruneFixture(t)
+	ids := []string{f.Task(t, true), f.Task(t, true), f.Task(t, true)}
+	var batches atomic.Int32
+	env := f.environment(&batches)
+	env.batchDuration = time.Nanosecond
+	report := requirePruneReport(t, f.prune(t, t.Context(), true, env), 0)
+	if !report.Complete || report.Counts.Retired != len(ids) || report.Counts.Reclaimed != len(ids) || batches.Load() != int32(len(ids)) {
+		t.Fatalf("prune = %+v after %d batches; want one task in each batch", report.Counts, batches.Load())
+	}
+	for _, id := range ids {
+		f.RequireRetired(t, id, true)
+	}
+}
+
 // requireInterruptedAfterFirstBatch requires a clean partial result that
 // retired one task, left it for reclamation and reports the examining batch's
 // observed snapshot.

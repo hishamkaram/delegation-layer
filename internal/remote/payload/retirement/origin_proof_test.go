@@ -14,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/transferfixture"
 	remotesnapshot "github.com/hishamkaram/delegation-layer/internal/remote/payload/snapshot"
 	remotetombstone "github.com/hishamkaram/delegation-layer/internal/remote/payload/tombstone"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
@@ -28,24 +29,25 @@ import (
 // first: with that proof failing no tombstone is linked and the snapshot
 // stays. A retry over a proven marker retires it.
 func TestOriginRetirementProvesItsSendMarkerBeforeTheTombstone(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, id := transferfixture.SentOrigin(t)
 	fault := prooffixture.ArmReference(t, store, id)
-	report, err := Retire(t.Context(), store, id, remotedata.Origin, true)
+	report, err := Retire(ctx, store, id, remotedata.Origin, true)
 	if !errors.Is(err, prooferr.ErrUncertainDurability) || report.Applied || fault.Refused() == 0 {
 		t.Fatalf("retirement over an unproven send marker = %+v, %v after %d refused proofs; want uncertain durability", report, err, fault.Refused())
 	}
 	fault.Disarm()
-	if _, retired, readErr := remotetombstone.ReadRetirement(t.Context(), taskfixture.Reader(t, store), id, remotedata.Origin); readErr != nil || retired {
+	if _, retired, readErr := remotetombstone.ReadRetirement(ctx, taskfixture.Reader(t, store), id, remotedata.Origin); readErr != nil || retired {
 		t.Fatalf("tombstone linked over an unproven send marker: retired=%v %v", retired, readErr)
 	}
-	_, snapshot, err := remotesnapshot.LoadSnapshot(t.Context(), store, id)
+	_, snapshot, err := remotesnapshot.LoadSnapshot(ctx, store, id)
 	if err != nil {
 		t.Fatalf("snapshot removed over an unproven send marker: %v", err)
 	}
 	if err = snapshot.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if report, err = Retire(t.Context(), store, id, remotedata.Origin, true); err != nil || !report.Applied {
+	if report, err = Retire(ctx, store, id, remotedata.Origin, true); err != nil || !report.Applied {
 		t.Fatalf("retirement over a proven send marker = %+v, %v; want applied", report, err)
 	}
 }
@@ -68,6 +70,7 @@ func (c *cancelAtBarrier) OnDirBarrier(path string) error {
 // A closure answer never accompanies an error: a context cancelled while the
 // closure is being proven yields no "closed".
 func TestRemoteTaskClosedGivesNoAnswerWithACancellation(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, seed, original := lifecyclefixture.NewAppTestTask(t, false)
 	_, meta, err := seed.PreparedRecords()
 	if err != nil {
@@ -88,10 +91,10 @@ func TestRemoteTaskClosedGivesNoAnswerWithACancellation(t *testing.T) {
 	})
 	taskfixture.Complete(t, td)
 	reader := taskfixture.Reader(t, store)
-	if closed, closedErr := reader.ProveRemoteTaskClosed(t.Context(), req.TaskID); closedErr != nil || !closed {
+	if closed, closedErr := reader.ProveRemoteTaskClosed(ctx, req.TaskID); closedErr != nil || !closed {
 		t.Fatalf("closed task = %v, %v; want closed", closed, closedErr)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	reader.SetFaultInjector(&cancelAtBarrier{directory: filepath.Join(td.Dir, "lifetime"), cancel: cancel})
 	t.Cleanup(func() { reader.SetFaultInjector(nil) })
@@ -104,8 +107,9 @@ func TestRemoteTaskClosedGivesNoAnswerWithACancellation(t *testing.T) {
 // is exactly this tombstone's record. A different completion fails closed:
 // the retirement is not reported applied and no bytes are deleted.
 func TestRetirementRefusesAMismatchedCompletionAndDeletesNothing(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, id := transferfixture.SentOrigin(t)
-	_, snapshot, err := remotesnapshot.LoadSnapshot(t.Context(), store, id)
+	_, snapshot, err := remotesnapshot.LoadSnapshot(ctx, store, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,12 +117,12 @@ func TestRetirementRefusesAMismatchedCompletionAndDeletesNothing(t *testing.T) {
 	if err = snapshot.Close(); err != nil {
 		t.Fatal(err)
 	}
-	journal, err := store.OpenRemoteReferenceContext(t.Context(), id, false)
+	journal, err := store.OpenRemoteReferenceContext(ctx, id, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var layout taskremote.RemoteOriginLayout
-	if err = journal.ReadWithLock(t.Context(), taskdir.ObserveControlReads, func(tx *taskdir.ControlTransaction) error {
+	if err = journal.ReadWithLock(ctx, taskdir.ObserveControlReads, func(tx *taskdir.ControlTransaction) error {
 		return tx.Read("origin-layout.json", &layout)
 	}); err != nil {
 		t.Fatal(err)
@@ -126,14 +130,14 @@ func TestRetirementRefusesAMismatchedCompletionAndDeletesNothing(t *testing.T) {
 	tombstone := remotetombstone.RetirementRecord{Version: 1, RootID: store.RootID, TaskID: id, Role: remotedata.Origin, StorageLayout: layout.StorageLayout, Families: remotedata.Families(remotedata.Origin), CreatedAt: "2026-01-01T00:00:00Z"}
 	other := tombstone
 	other.CreatedAt = "2026-01-02T00:00:00Z"
-	_, err = journal.PutContext(t.Context(), "retirement.json", tombstone)
+	_, err = journal.PutContext(ctx, "retirement.json", tombstone)
 	if err == nil {
-		_, err = journal.PutContext(t.Context(), "retirement-complete.json", other)
+		_, err = journal.PutContext(ctx, "retirement-complete.json", other)
 	}
 	if err = errors.Join(err, journal.Close()); err != nil {
 		t.Fatal(err)
 	}
-	report, err := Retire(t.Context(), store, id, remotedata.Origin, true)
+	report, err := Retire(ctx, store, id, remotedata.Origin, true)
 	if !errors.Is(err, task.ErrEvidenceFault) || report.Applied {
 		t.Fatalf("retirement over a mismatched completion = %+v, %v; want an evidence fault and nothing applied", report, err)
 	}
@@ -146,16 +150,17 @@ func TestRetirementRefusesAMismatchedCompletionAndDeletesNothing(t *testing.T) {
 // tombstone is returned only once its read is proven: with the proof failing
 // the session returns uncertainty and no record, and a retry returns it.
 func TestRetirementReturnsAnExistingTombstoneOnlyWithItsProof(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, id := transferfixture.SentOrigin(t)
-	if report, err := Retire(t.Context(), store, id, remotedata.Origin, true); err != nil || !report.Applied {
+	if report, err := Retire(ctx, store, id, remotedata.Origin, true); err != nil || !report.Applied {
 		t.Fatalf("retire = %+v, %v", report, err)
 	}
 	reader := taskfixture.Reader(t, store)
-	published, retired, err := remotetombstone.ReadRetirement(t.Context(), reader, id, remotedata.Origin)
+	published, retired, err := remotetombstone.ReadRetirement(ctx, reader, id, remotedata.Origin)
 	if err != nil || !retired {
 		t.Fatalf("published tombstone = %+v, %v, %v", published, retired, err)
 	}
-	journal, err := remotetombstone.OpenJournal(t.Context(), store, id, remotedata.Origin, false)
+	journal, err := remotetombstone.OpenJournal(ctx, store, id, remotedata.Origin, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,12 +172,12 @@ func TestRetirementReturnsAnExistingTombstoneOnlyWithItsProof(t *testing.T) {
 	session := retirementSession{store: store, reader: reader, journal: journal, id: id, role: remotedata.Origin, layout: published.StorageLayout}
 	fault := prooffixture.ArmReference(t, store, id)
 	var report RetirementReport
-	record, err := session.tombstone(t.Context(), &report)
+	record, err := session.tombstone(ctx, &report)
 	if !errors.Is(err, prooferr.ErrUncertainDurability) || !reflect.DeepEqual(record, remotetombstone.RetirementRecord{}) || fault.Refused() == 0 {
 		t.Fatalf("tombstone over an unproven read = %+v, %v after %d refused proofs; want uncertain durability and no record", record, err, fault.Refused())
 	}
 	fault.Disarm()
-	if record, err = session.tombstone(t.Context(), &report); err != nil || !reflect.DeepEqual(record, published) {
+	if record, err = session.tombstone(ctx, &report); err != nil || !reflect.DeepEqual(record, published) {
 		t.Fatalf("tombstone over a proven read = %+v, %v; want the published tombstone", record, err)
 	}
 }

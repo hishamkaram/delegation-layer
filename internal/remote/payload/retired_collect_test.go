@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/remote"
 	"github.com/hishamkaram/delegation-layer/internal/remote/intentrecord"
@@ -20,6 +19,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/taskfixture"
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/retirement"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	remotewire "github.com/hishamkaram/delegation-layer/internal/remote/wire"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	filereceipt "github.com/hishamkaram/delegation-layer/internal/remotefiles/capture/receipt"
@@ -39,8 +39,7 @@ type retiredCollectFixture struct {
 
 func newRetiredCollectFixture(t *testing.T) retiredCollectFixture {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	t.Cleanup(cancel)
+	ctx := transferbudget.Context(t)
 	origin := supervisorfixtureinspection.NewInspectionStore(t)
 	destination, seed, original := lifecyclefixture.NewAppTestTask(t, false)
 	_, meta, err := seed.PreparedRecords()
@@ -129,10 +128,11 @@ func (e *retiredCollectExchange) Call(ctx context.Context, request remoteprotoco
 }
 
 func TestRemoteCollectRetiredOutputKeepsPayloadAndCaptureProvenance(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	fixture := newRetiredCollectFixture(t)
 	exchange := &retiredCollectExchange{reader: fixture.reader}
 	out := filepath.Join(t.TempDir(), "downloads")
-	reports, err := remotecollect.CollectFiles(t.Context(), fixture.origin, remote.Coordinator{Exchange: exchange}, fixture.intent, out)
+	reports, err := remotecollect.CollectFiles(ctx, fixture.origin, remote.Coordinator{Exchange: exchange}, fixture.intent, out)
 	if err != nil {
 		t.Fatalf("collect retired output: %v; reports=%+v", err, reports)
 	}
@@ -160,9 +160,10 @@ func TestRemoteCollectRetiredOutputKeepsPayloadAndCaptureProvenance(t *testing.T
 }
 
 func TestRemoteCollectRetiredOutputStillRejectsDifferentDescriptorName(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	fixture := newRetiredCollectFixture(t)
 	exchange := &retiredCollectExchange{reader: fixture.reader, forgeName: true}
-	reports, err := remotecollect.CollectFiles(t.Context(), fixture.origin, remote.Coordinator{Exchange: exchange}, fixture.intent, filepath.Join(t.TempDir(), "downloads"))
+	reports, err := remotecollect.CollectFiles(ctx, fixture.origin, remote.Coordinator{Exchange: exchange}, fixture.intent, filepath.Join(t.TempDir(), "downloads"))
 	if !errors.Is(err, remoteprotocol.ErrIdentity) || len(reports) != 2 || reports[0].Download != "complete" || reports[1].Download != "failed" {
 		t.Fatalf("different retired identity accepted: %+v %v", reports, err)
 	}

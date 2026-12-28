@@ -15,6 +15,7 @@ import (
 	remotedownload "github.com/hishamkaram/delegation-layer/internal/remote/payload/download"
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/taskfixture"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	filereceipt "github.com/hishamkaram/delegation-layer/internal/remotefiles/capture/receipt"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
@@ -51,22 +52,24 @@ func newRemoteCaptureTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *task
 }
 
 func TestRemoteCaptureRequiresCanonicalClosureBeforeWriting(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, td, request := newRemoteCaptureTask(t)
-	if _, err := CaptureOutputs(t.Context(), store, td); !errors.Is(err, guardianclosure.ErrProofPending) {
+	if _, err := CaptureOutputs(ctx, store, td); !errors.Is(err, guardianclosure.ErrProofPending) {
 		t.Fatalf("capture without closure: %v", err)
 	}
-	if _, err := store.OpenRemoteCaptureContext(t.Context(), request.TaskID, false); !errors.Is(err, os.ErrNotExist) {
+	if _, err := store.OpenRemoteCaptureContext(ctx, request.TaskID, false); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("capture state created before closure: %v", err)
 	}
 }
 
 func TestRemoteCapturePersistsSelectedBytesAndReadsWithoutSource(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, td, request := newRemoteCaptureTask(t)
 	if err := os.WriteFile(filepath.Join(request.CanonicalCwd, "result.txt"), []byte("sealed output"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	taskfixture.SeedClosure(t, td)
-	receipt, err := CaptureOutputs(t.Context(), store, td)
+	receipt, err := CaptureOutputs(ctx, store, td)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,14 +83,14 @@ func TestRemoteCapturePersistsSelectedBytesAndReadsWithoutSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := capturerecord.ReadCapturePassive(t.Context(), stateRoot, store.RootID, request.TaskID)
+	saved, err := capturerecord.ReadCapturePassive(ctx, stateRoot, store.RootID, request.TaskID)
 	if err = errors.Join(err, stateRoot.Close()); err != nil {
 		t.Fatal(err)
 	}
 	if saved.CapturedAt != receipt.CapturedAt || saved.Files[1].Entry.SHA256 != receipt.Files[1].Entry.SHA256 {
 		t.Fatalf("changed receipt=%+v", saved)
 	}
-	repeated, err := CaptureOutputs(t.Context(), store, td)
+	repeated, err := CaptureOutputs(ctx, store, td)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,13 +100,14 @@ func TestRemoteCapturePersistsSelectedBytesAndReadsWithoutSource(t *testing.T) {
 }
 
 func TestCaptureDownloadRefusesLinkedArtifactAndResumes(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, td, request := newRemoteCaptureTask(t)
 	const data = "sealed output"
 	if err := os.WriteFile(filepath.Join(request.CanonicalCwd, "result.txt"), []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	taskfixture.Complete(t, td)
-	if _, err := CaptureOutputs(t.Context(), store, td); err != nil {
+	if _, err := CaptureOutputs(ctx, store, td); err != nil {
 		t.Fatal(err)
 	}
 	outputs, err := remotedata.Path(request.Remote.StorageLayout, store.Root, store.RootID, request.TaskID, remotedata.Outputs)
@@ -119,14 +123,14 @@ func TestCaptureDownloadRefusesLinkedArtifactAndResumes(t *testing.T) {
 		Operation: remoteprotocol.Download, Root: store.Root, TaskID: request.TaskID, IntentSHA256: request.Remote.IntentSHA256,
 		Expected: &remoteprotocol.Identity{RootID: store.RootID}, Transfer: &remoteprotocol.TransferRequest{Selector: "output:result.txt", Length: int64(len(data))},
 	}
-	response := remotedownload.Download(t.Context(), reader, download, remoteprotocol.Response{})
+	response := remotedownload.Download(ctx, reader, download, remoteprotocol.Response{})
 	if response.Failure == nil || response.Failure.Code != "download_failed" || response.Transfer != nil || len(response.Data) != 0 {
 		t.Fatalf("linked capture download: failure=%+v transfer=%+v bytes=%d", response.Failure, response.Transfer, len(response.Data))
 	}
 	if err = os.Remove(alias); err != nil {
 		t.Fatal(err)
 	}
-	response = remotedownload.Download(t.Context(), reader, download, remoteprotocol.Response{})
+	response = remotedownload.Download(ctx, reader, download, remoteprotocol.Response{})
 	if response.Failure != nil || response.Transfer == nil || !response.Transfer.Complete || string(response.Data) != data {
 		t.Fatalf("recovered capture download: failure=%+v transfer=%+v bytes=%q", response.Failure, response.Transfer, response.Data)
 	}
@@ -145,6 +149,7 @@ func TestRemoteCaptureDirectoryRejectsSymlink(t *testing.T) {
 }
 
 func TestRemoteCaptureRejectsUnsafeFileAndContinues(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, td, request := newRemoteCaptureTask(t)
 	if err := os.Symlink("result.txt", filepath.Join(request.CanonicalCwd, "missing")); err != nil {
 		t.Fatal(err)
@@ -153,7 +158,7 @@ func TestRemoteCaptureRejectsUnsafeFileAndContinues(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskfixture.SeedClosure(t, td)
-	receipt, err := CaptureOutputs(t.Context(), store, td)
+	receipt, err := CaptureOutputs(ctx, store, td)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,15 +171,16 @@ func TestRemoteCaptureRejectsUnsafeFileAndContinues(t *testing.T) {
 	if err = os.RemoveAll(request.CanonicalCwd); err != nil {
 		t.Fatal(err)
 	}
-	repeated, err := CaptureOutputs(t.Context(), store, td)
+	repeated, err := CaptureOutputs(ctx, store, td)
 	if err != nil || repeated.CompletedAt != receipt.CompletedAt {
 		t.Fatalf("complete capture reread deleted cwd: %+v %v", repeated, err)
 	}
 }
 
 func TestRemoteCaptureDeadlinePublishesTerminalDisposition(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, _, request := newRemoteCaptureTask(t)
-	journal, err := store.OpenRemoteCaptureContext(t.Context(), request.TaskID, true)
+	journal, err := store.OpenRemoteCaptureContext(ctx, request.TaskID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,10 +189,10 @@ func TestRemoteCaptureDeadlinePublishesTerminalDisposition(t *testing.T) {
 			t.Error(closeErr)
 		}
 	}()
-	expired, cancel := context.WithCancel(t.Context())
+	expired, cancel := context.WithCancel(ctx)
 	cancel()
 	var receipt filereceipt.Receipt
-	err = journal.WithLock(t.Context(), func(tx *taskdir.ControlTransaction) error {
+	err = journal.WithLock(ctx, func(tx *taskdir.ControlTransaction) error {
 		return captureRemoteTransaction(expired, store, request, tx, &receipt)
 	})
 	if err != nil {
@@ -204,11 +210,12 @@ func TestRemoteCaptureDeadlinePublishesTerminalDisposition(t *testing.T) {
 }
 
 func TestRemoteCaptureRecoveryDoesNotRenewDeadline(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, _, request := newRemoteCaptureTask(t)
 	if err := os.WriteFile(filepath.Join(request.CanonicalCwd, "result.txt"), []byte("must not read"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	journal, err := store.OpenRemoteCaptureContext(t.Context(), request.TaskID, true)
+	journal, err := store.OpenRemoteCaptureContext(ctx, request.TaskID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,12 +226,12 @@ func TestRemoteCaptureRecoveryDoesNotRenewDeadline(t *testing.T) {
 	}()
 	began := time.Now().Add(-time.Hour).UTC()
 	start := capturerecord.Start{Provenance: filereceipt.Provenance{OriginRootID: request.Remote.OriginRootID, RootID: request.RootID, TaskID: request.TaskID}, CapturedAt: began.Format(time.RFC3339Nano), Deadline: began.Add(window.Budget).Format(time.RFC3339Nano), Count: len(request.Remote.OutputPaths)}
-	if _, err = journal.PutContext(t.Context(), "started.json", start); err != nil {
+	if _, err = journal.PutContext(ctx, "started.json", start); err != nil {
 		t.Fatal(err)
 	}
 	var receipt filereceipt.Receipt
-	err = journal.WithLock(t.Context(), func(tx *taskdir.ControlTransaction) error {
-		return captureRemoteTransaction(t.Context(), store, request, tx, &receipt)
+	err = journal.WithLock(ctx, func(tx *taskdir.ControlTransaction) error {
+		return captureRemoteTransaction(ctx, store, request, tx, &receipt)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -235,6 +242,7 @@ func TestRemoteCaptureRecoveryDoesNotRenewDeadline(t *testing.T) {
 }
 
 func TestRemoteCaptureDestinationUnavailableIsIncomplete(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, td, request := newRemoteCaptureTask(t)
 	if err := os.WriteFile(filepath.Join(request.CanonicalCwd, "result.txt"), []byte("kept"), 0o600); err != nil {
 		t.Fatal(err)
@@ -243,7 +251,7 @@ func TestRemoteCaptureDestinationUnavailableIsIncomplete(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskfixture.SeedClosure(t, td)
-	receipt, err := CaptureOutputs(t.Context(), store, td)
+	receipt, err := CaptureOutputs(ctx, store, td)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,15 +277,16 @@ func (f *lifetimeBarrierFault) OnDirBarrier(path string) error {
 // Capture publishes outputs on the closure, so it requires a durable closure:
 // one whose records a crash could still remove writes no capture state.
 func TestRemoteCaptureRequiresDurableClosureBeforeWriting(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, td, request := newRemoteCaptureTask(t)
 	taskfixture.SeedClosure(t, td)
 	store.SetFaultInjector(&lifetimeBarrierFault{target: filepath.Join(td.Dir, "lifetime")})
-	_, err := CaptureOutputs(t.Context(), store, td)
+	_, err := CaptureOutputs(ctx, store, td)
 	store.SetFaultInjector(nil)
 	if !errors.Is(err, prooferr.ErrUncertainDurability) {
 		t.Fatalf("capture over an unacknowledged closure = %v, want uncertain durability", err)
 	}
-	if _, err = store.OpenRemoteCaptureContext(t.Context(), request.TaskID, false); !errors.Is(err, os.ErrNotExist) {
+	if _, err = store.OpenRemoteCaptureContext(ctx, request.TaskID, false); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("capture state created before the closure was durable: %v", err)
 	}
 }

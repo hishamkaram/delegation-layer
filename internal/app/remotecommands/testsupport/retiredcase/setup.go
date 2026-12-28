@@ -10,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/remote/intentrecord"
 	remoteretirement "github.com/hishamkaram/delegation-layer/internal/remote/payload/retirement"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
@@ -28,6 +29,7 @@ import (
 // destination task, completed, closed and retired.
 func New(t *testing.T) (*taskdir.Store, *taskdir.Store, *remote.Reference, remoteprotocol.Request) {
 	t.Helper()
+	ctx := transferbudget.Context(t)
 	origin := supervisorfixtureinspection.NewInspectionStore(t)
 	destination, seed, original := lifecyclefixture.NewAppTestTask(t, false)
 	id := strings.Repeat("d", 32)
@@ -55,10 +57,10 @@ func New(t *testing.T) (*taskdir.Store, *taskdir.Store, *remote.Reference, remot
 		}
 	})
 	closeRetiredFixtureTask(t, td)
-	if report, retireErr := remoteretirement.Retire(t.Context(), destination, id, remotedata.Destination, true); retireErr != nil || !report.Applied {
+	if report, retireErr := remoteretirement.Retire(ctx, destination, id, remotedata.Destination, true); retireErr != nil || !report.Applied {
 		t.Fatalf("retire destination fixture = %+v, %v", report, retireErr)
 	}
-	reference, err := remote.OpenReference(t.Context(), origin, id, true)
+	reference, err := remote.OpenReference(ctx, origin, id, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +69,7 @@ func New(t *testing.T) (*taskdir.Store, *taskdir.Store, *remote.Reference, remot
 			t.Error(closeErr)
 		}
 	})
-	if err = reference.SaveIntent(t.Context(), intent, brief); err != nil {
+	if err = reference.SaveIntent(ctx, intent, brief); err != nil {
 		t.Fatal(err)
 	}
 	request := remoteprotocol.Request{Version: remoteprotocol.ProtocolVersion, Operation: remoteprotocol.Reconcile, IntentSHA256: digest, Expected: &intent.Destination, Root: destination.Root, TaskID: id, Intent: &intent, Data: brief}
@@ -78,6 +80,7 @@ func New(t *testing.T) (*taskdir.Store, *taskdir.Store, *remote.Reference, remot
 // its worker's disposal, which closes its lifetime.
 func closeRetiredFixtureTask(t *testing.T, td *taskdir.TaskDir) {
 	t.Helper()
+	ctx := transferbudget.Context(t)
 	permit, err := td.PrepareStart(0)
 	if err != nil {
 		t.Fatal(err)
@@ -98,15 +101,15 @@ func closeRetiredFixtureTask(t *testing.T, td *taskdir.TaskDir) {
 	if err = permit.Release(); err != nil {
 		t.Fatal(err)
 	}
-	owner, err := ownerlease.Acquire(t.Context(), t, td.AcquireLifetimeOwner)
+	owner, err := ownerlease.Acquire(ctx, t, td.AcquireLifetimeOwner)
 	if err != nil {
 		t.Fatal(err)
 	}
 	facts := lifetimefacts.LifetimeIntentFacts{ScopeKind: lifetimerecord.LifetimeScopeProcessGroup, Assurance: lifetimerecord.LifetimeAssuranceCooperative, ScopePlan: "retired-admission-fixture", BootID: "retired-admission-boot", Deadline: time.Now().Add(time.Minute).UTC()}
-	if _, err = td.RecordLifetimeIntentContext(t.Context(), facts); err != nil {
+	if _, err = td.RecordLifetimeIntentContext(ctx, facts); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = td.RecordLifetimeWorkerAbsenceContext(t.Context(), lifetimerecord.LifetimeAbsenceUnregisteredDisposed, facts.BootID); err != nil {
+	if _, err = td.RecordLifetimeWorkerAbsenceContext(ctx, lifetimerecord.LifetimeAbsenceUnregisteredDisposed, facts.BootID); err != nil {
 		t.Fatal(err)
 	}
 	if err = owner.Release(); err != nil {

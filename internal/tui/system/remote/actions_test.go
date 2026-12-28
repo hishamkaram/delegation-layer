@@ -14,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/remote/intentrecord"
 	remotesnapshot "github.com/hishamkaram/delegation-layer/internal/remote/payload/snapshot"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	filemanifest "github.com/hishamkaram/delegation-layer/internal/remotefiles/manifest"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
@@ -56,6 +57,7 @@ func TestRetirementPreviewAndApplyRemainDistinct(t *testing.T) {
 }
 
 func TestRetirementActionCannotDeleteUploadLeasedOriginBytes(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, id := originBytes(t)
 	backend := app.NewWorkbench(app.Dependencies{Environment: []string{}})
 	preview := retirementAction(t, backend, store.Root, "remote-retire-preview")
@@ -66,10 +68,10 @@ func TestRetirementActionCannotDeleteUploadLeasedOriginBytes(t *testing.T) {
 	if preview.Confirm {
 		t.Fatal("preview unexpectedly requires effect confirmation")
 	}
-	if feedback := preview.Run(t.Context(), request); feedback.Err != nil || !strings.Contains(feedback.Body, `"retirable": true`) {
+	if feedback := preview.Run(ctx, request); feedback.Err != nil || !strings.Contains(feedback.Body, `"retirable": true`) {
 		t.Fatalf("preview did not inspect real frozen bytes: %+v", feedback)
 	}
-	lease, err := store.AcquireRemoteByteUse(t.Context(), id, true, false)
+	lease, err := store.AcquireRemoteByteUse(ctx, id, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,11 +88,11 @@ func TestRetirementActionCannotDeleteUploadLeasedOriginBytes(t *testing.T) {
 	if !apply.Confirm || !request.RemoteApply || request.RemoteScope != "origin" {
 		t.Fatal("apply lost exact confirmation/scope")
 	}
-	feedback := apply.Run(t.Context(), request)
+	feedback := apply.Run(ctx, request)
 	if !errors.Is(feedback.Err, task.ErrLockBusy) {
 		t.Fatalf("retirement bypassed upload lease: %+v", feedback)
 	}
-	_, snapshot, loadErr := remotesnapshot.LoadSnapshot(t.Context(), store, id)
+	_, snapshot, loadErr := remotesnapshot.LoadSnapshot(ctx, store, id)
 	if loadErr != nil {
 		t.Fatalf("refused retirement removed owned bytes: %v", loadErr)
 	}
@@ -112,6 +114,7 @@ func retirementAction(t *testing.T, backend *app.Workbench, root, id string) ui.
 
 func originBytes(t *testing.T) (*taskdir.Store, string) {
 	t.Helper()
+	ctx := transferbudget.Context(t)
 	store, err := taskdir.InitStore(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +132,7 @@ func originBytes(t *testing.T) (*taskdir.Store, string) {
 	if err = os.WriteFile(filepath.Join(source, "input"), []byte("frozen bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(t.Context(), store, id, source, []string{"input"})
+	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(ctx, store, id, source, []string{"input"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +145,7 @@ func originBytes(t *testing.T) (*taskdir.Store, string) {
 	}
 	brief := []byte("brief")
 	intent := remoteprotocol.Intent{Version: remoteprotocol.ProtocolVersion, OriginRootID: store.RootID, TaskID: id, Device: "fixture", Executable: "delegate", Destination: remoteprotocol.Identity{Host: "fixture", User: "fixture", HostKey: "SHA256:fixture", Port: 22, Root: store.Root, RootID: store.RootID}, Provider: "claude:print", Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: source, Brief: remoteprotocol.Descriptor{Name: "brief", Length: int64(len(brief)), SHA256: taskdigest.ComputeSHA256(brief)}, InputSHA256: inputSHA}
-	reference, err := remotecontract.OpenReference(t.Context(), store, id, false)
+	reference, err := remotecontract.OpenReference(ctx, store, id, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,18 +154,18 @@ func originBytes(t *testing.T) (*taskdir.Store, string) {
 			t.Error(closeErr)
 		}
 	})
-	if err = reference.SaveIntent(t.Context(), intent, brief); err != nil {
+	if err = reference.SaveIntent(ctx, intent, brief); err != nil {
 		t.Fatal(err)
 	}
 	digest, err := intentrecord.Digest(intent)
 	if err != nil {
 		t.Fatal(err)
 	}
-	journal, err := store.OpenRemoteReferenceContext(t.Context(), id, false)
+	journal, err := store.OpenRemoteReferenceContext(ctx, id, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, putErr := journal.PutContext(t.Context(), "send-intent.json", remotecontract.SendIntent{IntentSHA256: digest})
+	_, putErr := journal.PutContext(ctx, "send-intent.json", remotecontract.SendIntent{IntentSHA256: digest})
 	if err = errors.Join(putErr, journal.Close()); err != nil {
 		t.Fatal(err)
 	}
