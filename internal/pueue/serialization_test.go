@@ -29,11 +29,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Race-instrumented repository runs execute several process-heavy packages in
-// parallel. Keep fixture bootstrap load tolerance separate from the 10-second
-// stop protocol deadline exercised below.
-const stopIdentityLeaseFixtureSetupTimeout = 30 * time.Second
-
 func TestPrivateStopExcludesMutationsUntilPendingCompletion(t *testing.T) {
 	for _, testCase := range []stopIdentityLeaseTestCase{
 		{name: "task queued", state: protocol.StateQueued, action: "remove"},
@@ -104,9 +99,9 @@ func newStopIdentityLeaseTestFixture(t *testing.T, testCase stopIdentityLeaseTes
 	t.Helper()
 	private := supervisorfixture.New(t)
 	supervisorfixture.WriteExecutable(t, private.ClientPath, stopIdentityLeaseTestScript+supervisorfixture.Client)
-	ctx, cancel := context.WithTimeout(t.Context(), stopIdentityLeaseFixtureSetupTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), privateFixtureSetupTimeout)
 	defer cancel()
-	client, err := BindPrivate(ctx, private.ClientPath, private.DaemonPath, private.StateRoot, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: stopIdentityLeaseFixtureSetupTimeout})
+	client, err := BindPrivate(ctx, private.ClientPath, private.DaemonPath, private.StateRoot, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: privateFixtureSetupTimeout})
 	supervisorLeaseTestSettleClient(t, client, err)
 	if err != nil {
 		t.Fatal(err)

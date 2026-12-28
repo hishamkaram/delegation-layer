@@ -17,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/queuefixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/fixturefiles"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/transporttest"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -380,7 +381,7 @@ func TestScheduledPrivateMaintenanceSharesStableGenerationLease(t *testing.T) {
 		if closeErr != nil {
 			t.Fatal(closeErr)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(transporttest.HangLimit):
 		lease.finish(t)
 		t.Fatal("scheduled maintenance starved behind a stable generation lease")
 	}
@@ -413,7 +414,7 @@ func TestScheduledPrivateMaintenanceWaitsForGenerationTransition(t *testing.T) {
 		if closeErr != nil {
 			t.Fatal(closeErr)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(transporttest.HangLimit):
 		t.Fatal("scheduled maintenance did not finish after the generation transition")
 	}
 }
@@ -476,7 +477,7 @@ func TestScheduledPrivateMaintenanceAllowsQueueIdentityLeasesDuringAuthorization
 	}
 	select {
 	case <-authorizationEntered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(transporttest.HangLimit):
 		t.Fatal("private maintenance did not reach authorization")
 	}
 
@@ -490,7 +491,7 @@ func TestScheduledPrivateMaintenanceAllowsQueueIdentityLeasesDuringAuthorization
 	}()
 	select {
 	case <-leaseEntered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(transporttest.HangLimit):
 		t.Fatal("slow maintenance authorization blocked a new queue identity lease")
 	}
 	if err := <-leaseDone; err != nil {
@@ -526,14 +527,14 @@ func waitForNonOwnerMaintenanceClient(t *testing.T, closed <-chan error, name st
 		if closeErr != nil {
 			t.Fatalf("%s close: %v", name, closeErr)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(transporttest.HangLimit):
 		t.Fatalf("%s maintenance client did not finish after release", name)
 	}
 }
 
 func waitForPrivateMaintenanceCompletion(t *testing.T, scenario *privateTerminalTriggerScenario, closed <-chan error) maintenancewake.Record {
 	t.Helper()
-	watchdog := time.NewTimer(20 * time.Second)
+	watchdog := time.NewTimer(transporttest.HangLimit)
 	defer watchdog.Stop()
 	poll := time.NewTicker(10 * time.Millisecond)
 	defer poll.Stop()
@@ -566,7 +567,7 @@ func waitForPrivateMaintenanceCompletion(t *testing.T, scenario *privateTerminal
 
 func waitForPrivateMaintenanceCommands(t *testing.T, scenario *privateTerminalTriggerScenario, wantStatus, wantRemove int64) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), transporttest.HangLimit)
 	defer cancel()
 	for {
 		status := scenario.statusCommands.Load()

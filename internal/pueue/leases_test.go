@@ -177,9 +177,9 @@ func TestRecoverPrivateRestartWaitsForSupervisorLease(t *testing.T) {
 func supervisorLeaseTestBind(t *testing.T) (supervisorfixture.Paths, *Client) {
 	t.Helper()
 	fixture := supervisorfixture.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), privateFixtureSetupTimeout)
 	defer cancel()
-	client, err := BindPrivate(ctx, fixture.ClientPath, fixture.DaemonPath, fixture.StateRoot, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: 10 * time.Second, PrivateTerminalEventRunner: supervisorfixture.InstalledCallback(t, fixture.StateRoot), DaemonWaitOwner: privateFixtureDaemonWaitOwner(t)})
+	client, err := BindPrivate(ctx, fixture.ClientPath, fixture.DaemonPath, fixture.StateRoot, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: privateFixtureSetupTimeout, PrivateTerminalEventRunner: supervisorfixture.InstalledCallback(t, fixture.StateRoot), DaemonWaitOwner: privateFixtureDaemonWaitOwner(t)})
 	supervisorLeaseTestSettleClient(t, client, err)
 	if err != nil {
 		t.Fatalf("bind supervisor fixture before lease fault: %v", err)

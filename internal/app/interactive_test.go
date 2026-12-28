@@ -192,7 +192,8 @@ func newInteractivePiResumeFixture(t *testing.T, testCase interactivePiResumeTes
 func configureInteractivePiResumeEnvironment(t *testing.T, fixture *interactivePiResumeFixture) {
 	t.Helper()
 	savedHome := filepath.Join(supervisorfixturepaths.CanonicalTempDir(t), "saved-home")
-	// The supervisor fixture acquires its short socket root under this HOME.
+	// Keep this HOME short: on Linux, the supervisor fixture acquires its socket
+	// root below it.
 	fixture.callerHome = filepath.Join(socketfixture.TempRoot(t), "caller-home")
 	fixture.callerSessionRoot = filepath.Join(fixture.callerHome, "pi-sessions")
 	fixture.savedSessionRoot = filepath.Join(savedHome, "pi-sessions")

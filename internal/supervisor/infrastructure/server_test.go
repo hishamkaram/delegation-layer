@@ -110,6 +110,8 @@ func (h *ownerServerTestHost) ClassifyPreparation(err error) infrapreparation.Pr
 }
 
 type ownerServerFixtureSelection struct {
+	// parent holds the fixture root. Empty selects the shared short parent.
+	parent    string
 	initial   infrastartup.InitialOperationKind
 	deadline  time.Time
 	artifacts infrastartup.Artifacts
@@ -120,9 +122,15 @@ func newOwnerServerFixture(t *testing.T, host *ownerServerTestHost) *ownerServer
 	return newOwnerServerFixtureWithSelection(t, host, ownerServerFixtureSelection{})
 }
 
-func newOwnerServerRoot(t *testing.T, prefix string) *ownerServerFixture {
+func newOwnerServerRoot(t *testing.T, parent, prefix string) *ownerServerFixture {
 	t.Helper()
-	directory, err := socketfixture.Acquire(prefix)
+	if parent == "" {
+		var err error
+		if parent, err = socketfixture.Parent(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	directory, err := socketfixture.AcquireAt(parent, prefix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +145,7 @@ func newOwnerServerRoot(t *testing.T, prefix string) *ownerServerFixture {
 
 func newOwnerServerFixtureWithSelection(t *testing.T, host *ownerServerTestHost, selection ownerServerFixtureSelection) *ownerServerFixture {
 	t.Helper()
-	fixture := newOwnerServerRoot(t, ".os-")
+	fixture := newOwnerServerRoot(t, selection.parent, ".os-")
 	root := fixture.root
 	entry := fixture.entry
 	var err error

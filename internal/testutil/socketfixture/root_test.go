@@ -8,26 +8,35 @@ import (
 )
 
 func TestShortRootRejectsReplacementAndRetainsUnresolvedWork(t *testing.T) {
-	home, err := filepath.EvalSymlinks(t.TempDir())
+	parent, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	alias := filepath.Join(t.TempDir(), "alias")
-	if err := os.Symlink(home, alias); err != nil {
+	if err := os.Symlink(parent, alias); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", alias)
-	t.Setenv("TMPDIR", filepath.Join(home, "unusable"))
 	for _, action := range []string{"replace", "retain", "close"} {
 		t.Run(action, func(t *testing.T) {
-			checkShortRoot(t, home, action)
+			checkShortRoot(t, alias, parent, action)
 		})
 	}
 }
 
-func checkShortRoot(t *testing.T, home, action string) {
-	t.Helper()
+func TestAcquireIgnoresTemporaryDirectoryOverride(t *testing.T) {
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "unusable"))
 	root, err := Acquire("test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Finish(true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkShortRoot(t *testing.T, alias, parent, action string) {
+	t.Helper()
+	root, err := AcquireAt(alias, "test-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,8 +49,8 @@ func checkShortRoot(t *testing.T, home, action string) {
 		}
 	})
 	path := root.Path()
-	if filepath.Dir(path) != home {
-		t.Fatalf("got %q outside canonical fixture home", path)
+	if filepath.Dir(path) != parent {
+		t.Fatalf("got %q outside canonical fixture parent %q", path, parent)
 	}
 	if action == "replace" {
 		replaceShortRoot(t, path)

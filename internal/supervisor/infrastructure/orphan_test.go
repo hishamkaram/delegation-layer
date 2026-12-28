@@ -37,7 +37,7 @@ func TestRuntimeRestartNativeOrphanSurvivesOwnerSelfExit(t *testing.T) {
 	if client == "" || daemon == "" {
 		t.Skip("native orphan proof requires the installed Pueue testkit pair")
 	}
-	parent, err := socketfixture.Home()
+	parent, err := socketfixture.Parent()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestRuntimeRestartNativeOrphanChild(t *testing.T) {
 	}
 	base := os.Args[index+1]
 	native := &runtimeNativeExpiry{}
-	native.f = newOwnerServerFixtureWithSelection(t, &ownerServerTestHost{restart: native.prepare}, ownerServerFixtureSelection{initial: infrastartup.InitialRuntimeRestart})
+	native.f = newOwnerServerFixtureWithSelection(t, &ownerServerTestHost{restart: native.prepare}, ownerServerFixtureSelection{parent: base, initial: infrastartup.InitialRuntimeRestart})
 	t.Cleanup(func() { native.cleanup(t) })
 	native.initialize(t, os.Getenv("DELEGATE_TEST_PUEUE"), os.Getenv("DELEGATE_TEST_PUEUED"))
 	native.options.PrivateGenerationGuard = runtimeOrphanExitGuard{native: native, base: base}

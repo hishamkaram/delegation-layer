@@ -105,9 +105,9 @@ func newNumericIDRemovalTestFixture(t *testing.T) numericIDRemovalTestFixture {
 	t.Helper()
 	private := supervisorfixture.New(t)
 	supervisorfixture.WriteExecutable(t, private.ClientPath, numericIDRemovalTestScript+supervisorfixture.Client)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), privateFixtureSetupTimeout)
 	defer cancel()
-	client, err := BindPrivate(ctx, private.ClientPath, private.DaemonPath, private.StateRoot, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: 10 * time.Second, SuccessfulCleanupAuthorizer: allowSuccessfulCleanupForTest})
+	client, err := BindPrivate(ctx, private.ClientPath, private.DaemonPath, private.StateRoot, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: privateFixtureSetupTimeout, SuccessfulCleanupAuthorizer: allowSuccessfulCleanupForTest})
 	supervisorLeaseTestSettleClient(t, client, err)
 	if err != nil {
 		t.Fatal(err)

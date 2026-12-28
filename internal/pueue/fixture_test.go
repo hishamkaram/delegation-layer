@@ -22,6 +22,11 @@ import (
 // set their own smaller observation window explicitly.
 const privateTestObservationTimeout = 10 * time.Second
 
+// Race-instrumented repository runs execute several process-heavy packages in
+// parallel. Keep fixture bootstrap load tolerance separate from the protocol
+// deadlines that tests exercise after setup.
+const privateFixtureSetupTimeout = 30 * time.Second
+
 func bindPrivateForTest(t *testing.T, stateRoot, clientPath, daemonPath string) *Client {
 	t.Helper()
 	return bindPrivateWithDaemonWaitOwnerForTest(t, stateRoot, clientPath, daemonPath, privateFixtureDaemonWaitOwner(t))

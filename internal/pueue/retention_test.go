@@ -13,14 +13,16 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/transporttest"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
 
 func waitForPrivateFixtureMarker(t *testing.T, marker string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(transporttest.HangLimit)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(marker); err == nil {
 			return
@@ -62,8 +64,17 @@ type privateStatusFixture struct {
 
 func reservePrivateStatusFixture(t *testing.T) *privateStatusFixture {
 	t.Helper()
+	parent, err := socketfixture.Parent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reservePrivateStatusFixtureAt(t, parent)
+}
+
+func reservePrivateStatusFixtureAt(t *testing.T, parent string) *privateStatusFixture {
+	t.Helper()
 	fixture := &privateStatusFixture{retained: true}
-	fixture.directory = testsupport.PinnedTemp(t, &fixture.retained)
+	fixture.directory = testsupport.PinnedTempAt(t, parent, &fixture.retained)
 	fixture.base = fixture.directory.Path()
 	fixture.releasePath = filepath.Join(fixture.base, "status-release")
 	return fixture
@@ -191,12 +202,13 @@ func (fixture *privateStatusFixture) joinBootstrap(deadline time.Time) error {
 // Exercise the final cleanup branch as well as the retryable expiry below.
 // Only this artificial wait remains unresolved at the subtest boundary.
 func TestPrivateStatusFixtureFinalCleanupRetainsUnjoinedRoot(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	// The retained root stays below this test's own root, which removes it.
+	parent := testsupport.CanonicalTemp(t)
 	done := make(chan struct{})
 	defer close(done)
 	var marker string
 	t.Run("unjoined", func(t *testing.T) {
-		fixture := reservePrivateStatusFixture(t)
+		fixture := reservePrivateStatusFixtureAt(t, parent)
 		marker = fixture.releasePath
 		if err := fixture.RegisterDaemonWait(fixture.base, 0, done); err != nil {
 			t.Fatal(err)
