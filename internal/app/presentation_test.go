@@ -104,12 +104,12 @@ func TestConnectorOutputInvalidOriginAndReceiptDoNotSelectBindingProjection(t *t
 	origin := taskorigin.GatewayOrigin{GatewayID: "gateway", AdmissionGeneration: "generation", OperationID: "invalid operation", PrincipalRef: "principal", GatewayRequestSHA256: strings.Repeat("a", 64), Binding: "bound"}
 	writeConnectorOutputJSON(t, arguments.Connector.OriginFile, origin)
 	result := runCommandContext(t.Context(), arguments, Dependencies{Environment: []string{}})
-	if result.err == nil || result.connectorOutput != connectorview.Legacy {
-		t.Fatal("an unvalidated Origin selected the binding projection")
+	if result.err == nil || result.connectorOutput != connectorview.Local {
+		t.Fatal("an unvalidated Origin selected a Gateway projection")
 	}
 	result.response.Connector = &connectorview.Response{Receipt: &connectorselect.Receipt{Origin: origin}}
-	if responsejson.SelectPolicy(arguments.Values, result.response, result.connectorOutput).Connector != connectorview.Legacy {
-		t.Fatal("presentation inferred binding mode from a receipt")
+	if responsejson.SelectPolicy(arguments.Values, result.response, result.connectorOutput).Connector != connectorview.Local {
+		t.Fatal("presentation inferred a Gateway from a receipt")
 	}
 }
 

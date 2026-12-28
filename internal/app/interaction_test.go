@@ -64,11 +64,26 @@ func TestInteractionCommandArguments(t *testing.T) {
 	}
 }
 
-func TestInteractionContinuationPreservesOptIn(t *testing.T) {
-	for _, pair := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
-		got := tasksuccessorrequest.ContinuationConfig(taskrequest.TaskConfig{Interactive: pair[0], Permission: "read-only", Model: "chosen"}, taskrequest.TaskConfig{Interactive: pair[1]})
-		if got.Interactive != (pair[0] || pair[1]) || got.Model != "chosen" || got.Permission != "read-only" {
-			t.Fatalf("continuation changed authority: %+v", got)
+func TestInteractionContinuationKeepsOrReplacesTheMode(t *testing.T) {
+	for _, tc := range []struct{ predecessor, override, omitted, want bool }{
+		{predecessor: false, omitted: true, want: false},
+		{predecessor: true, omitted: true, want: true},
+		{predecessor: false, override: true, want: true},
+		{predecessor: true, override: true, want: true},
+		{predecessor: false, override: false, want: false},
+		{predecessor: true, override: false, want: false},
+	} {
+		got := tasksuccessorrequest.ContinuationConfig(taskrequest.TaskConfig{Interactive: tc.predecessor, Permission: "read-only", Model: "chosen"}, taskrequest.TaskConfig{Interactive: tc.override}, tc.omitted)
+		if got.Interactive != tc.want || got.Model != "chosen" || got.Permission != "read-only" {
+			t.Fatalf("%+v: continuation config = %+v", tc, got)
+		}
+	}
+}
+
+func TestDispatchRequestCarriesAnOmittedMode(t *testing.T) {
+	for _, omitted := range []bool{false, true} {
+		if got := dispatchRequest(Arguments{Values: commandinput.Values{InteractionOmitted: omitted}}, Dependencies{}); got.InteractionOmitted != omitted {
+			t.Fatalf("omitted=%t became %t", omitted, got.InteractionOmitted)
 		}
 	}
 }

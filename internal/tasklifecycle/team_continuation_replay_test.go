@@ -36,7 +36,7 @@ func dispatchTeamContinuationReplay(t *testing.T, fixture teamfixture.Fixture, r
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dispatchPreparedContext(context.Background(), request, options, fixture.Store, request.Cwd, brief, nil, result)
+	return dispatchPreparedContext(context.Background(), request, options, fixture.Store, request.Cwd, brief, nil, false, result)
 }
 
 func TestTeamContinuationReplayExistingRecordKeepsSuccessorOverrides(t *testing.T) {

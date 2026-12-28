@@ -12,6 +12,7 @@ from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.evidence.records import parse_json_output
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.evidence.validation import require
+from scripts.acceptance.native import mode_switch
 from scripts.acceptance.native.binding_policy import dispatch_binding
 from scripts.acceptance.native.diagnostics import _delegate_status_summary
 from scripts.acceptance.native.errors import BlockedFailure
@@ -55,6 +56,8 @@ def dispatch_argv(owner, task_id: str, brief: Path,
         argv.extend(["--effort", effort])
     if getattr(acceptance, "scenario", None) in {"interactive", "cancel-question", "mcp-interactive", "hooks-interactive"}:
         argv.append("--interactive")
+    if getattr(acceptance, "scenario", None) == mode_switch.SCENARIO:
+        argv.extend(mode_switch.flags(mode_switch.TURNS[0].name))
     if acceptance.provider == "codex:review":
         argv.extend(["--review-target", "uncommitted"])
     if predecessor:
@@ -113,6 +116,8 @@ def continue_public(owner, name: str, brief: Path, predecessor: str, *,
     argv = acceptance.task_command_prefix()
     argv.extend(["continue", "--task", predecessor,
                  "--brief", brief, "--budget", TASK_BUDGET, "--json"])
+    if getattr(acceptance, "scenario", None) == mode_switch.SCENARIO:
+        argv.extend(mode_switch.flags(name))
     # The continuation inherits provider configuration from its predecessor.
     request = TaskRequest(role=name, brief_sha256=digest(brief), budget=TASK_BUDGET,
                           predecessor_task_id=predecessor)

@@ -3,6 +3,7 @@ package teamintent
 import (
 	"reflect"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/config/policy"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -21,7 +22,15 @@ func SameTarget(requested, saved taskteam.TeamTarget) bool {
 	return requested.Team.Project == nil || reflect.DeepEqual(requested.Team.Project, saved.Team.Project)
 }
 
-func Compare(requested, saved taskteam.TeamIntent, provider string, savedBudget policy.ExecutionBudget) error {
+// Compare checks a retry's options against a saved Team task. An omitted
+// option accepts what was saved. The interaction mode is compared with the
+// task's settled mode, because the saved intent holds only the raw option.
+func Compare(requested taskteam.TeamIntent, interactionOmitted bool, old *taskspec.TaskRecord) error {
+	savedBudget, err := old.ExecutionBudget()
+	if err != nil {
+		return err
+	}
+	saved := old.Team.Intent
 	if requested.Config.Budget != "" {
 		budget, err := policy.ParseExecutionBudget(requested.Config.Budget)
 		if err != nil {
@@ -32,11 +41,15 @@ func Compare(requested, saved taskteam.TeamIntent, provider string, savedBudget 
 		}
 	}
 	requested.Config.Budget, saved.Config.Budget = "", ""
+	if !interactionmode.Accepts(requested.Config.Interactive, interactionOmitted, old.RequestedConfig.Interactive) {
+		return task.ErrRequestConflict
+	}
+	requested.Config.Interactive, saved.Config.Interactive = false, false
 	for _, intent := range []*taskteam.TeamIntent{&requested, &saved} {
 		// Reuse task admission's duration and budget rules. Caller intent keeps
 		// omission distinct, while equivalent explicit durations compare equal.
 		normalized := taskspec.TaskRecord{
-			Provider: provider, BudgetNanos: savedBudget.Nanos(),
+			Provider: old.Provider, BudgetNanos: savedBudget.Nanos(),
 			RequestedConfig: taskrequest.TaskConfig{Budget: savedBudget.String(), NativeTimeout: intent.Config.NativeTimeout},
 		}
 		if err := taskspec.NormalizeRequestedConfig(&normalized); err != nil {
@@ -60,7 +73,7 @@ func Compare(requested, saved taskteam.TeamIntent, provider string, savedBudget 
 
 // Rebase validates original intent and non-default identity before
 // adopting a concurrently persisted winner. It never changes the stored record.
-func Rebase(candidate *taskspec.TaskRecord, old *taskspec.TaskRecord) error {
+func Rebase(candidate *taskspec.TaskRecord, interactionOmitted bool, old *taskspec.TaskRecord) error {
 	if candidate.Team == nil || old == nil || old.Team == nil ||
 		!SameTarget(candidate.Team.Target, old.Team.Target) ||
 		candidate.CanonicalCwd != old.CanonicalCwd || candidate.BriefSHA256 != old.BriefSHA256 ||
@@ -68,11 +81,9 @@ func Rebase(candidate *taskspec.TaskRecord, old *taskspec.TaskRecord) error {
 		!reflect.DeepEqual(candidate.PriorSession, old.PriorSession) {
 		return task.ErrRequestConflict
 	}
-	budget, err := old.ExecutionBudget()
-	if err != nil {
-		return err
-	}
-	if err := Compare(candidate.Team.Intent, old.Team.Intent, old.Provider, budget); err != nil {
+	requested := candidate.Team.Intent
+	requested.Config.Interactive = candidate.RequestedConfig.Interactive
+	if err := Compare(requested, interactionOmitted, old); err != nil {
 		return err
 	}
 	*candidate = *old

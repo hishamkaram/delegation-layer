@@ -7,24 +7,26 @@ import (
 )
 
 // MatchesExistingDispatch includes the caller's optional supervisor selection.
-func MatchesExistingDispatch(budget, configPath string, request, saved *taskspec.TaskRecord, meta *taskmeta.MetaRecord) bool {
-	return sameExistingRequest(budget, request, saved) &&
+func MatchesExistingDispatch(budget string, interactionOmitted bool, configPath string, request, saved *taskspec.TaskRecord, meta *taskmeta.MetaRecord) bool {
+	return sameExistingRequest(budget, interactionOmitted, request, saved) &&
 		(configPath == "" || configPath == meta.SupervisorConfig.ConfigPath)
 }
 
 // sameExistingRequest preserves the immutable request recorded by an earlier
-// dispatch when a retry omits the budget. Defaults are resolved when a new
-// task is admitted, but an omitted retry option must remain idempotent across a
-// default change; an explicit budget still has to match exactly.
-func sameExistingRequest(requestedBudget string, request, existing *taskspec.TaskRecord) bool {
-	if taskspec.CompareRequests(request, existing) {
-		return true
+// dispatch when a retry omits the budget or the interaction mode. Defaults are
+// resolved when a new task is admitted, but an omitted retry option must remain
+// idempotent across a default change; an explicit one still has to match exactly.
+func sameExistingRequest(requestedBudget string, interactionOmitted bool, request, existing *taskspec.TaskRecord) bool {
+	if request == nil || existing == nil {
+		return taskspec.CompareRequests(request, existing)
 	}
-	if requestedBudget == "" && request != nil && existing != nil {
-		candidate := *request
+	candidate := *request
+	if requestedBudget == "" {
 		candidate.BudgetNanos = existing.BudgetNanos
 		candidate.RequestedConfig.Budget = existing.RequestedConfig.Budget
-		return taskspec.CompareRequests(&candidate, existing)
 	}
-	return false
+	if interactionOmitted {
+		candidate.RequestedConfig.Interactive = existing.RequestedConfig.Interactive
+	}
+	return taskspec.CompareRequests(&candidate, existing)
 }

@@ -2,7 +2,6 @@ package claude
 
 import (
 	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
-	clcontract "github.com/hishamkaram/delegation-layer/internal/provider/claude/contract"
 	clhistorical "github.com/hishamkaram/delegation-layer/internal/provider/claude/legacy"
 	clpolicy "github.com/hishamkaram/delegation-layer/internal/provider/claude/policy"
 	clselection "github.com/hishamkaram/delegation-layer/internal/provider/claude/selection"
@@ -16,9 +15,8 @@ import (
 // family, permission mode, predicate eligibility, and static-admission
 // eligibility. The caller's environment alone selects the new launch values,
 // writable roots, executable, and policy evidence; a predecessor environment
-// is never a fallback. A native print predecessor sealed under an exact
-// revision that selection.IsUpgradableOutputReference lists continues under the current
-// predicate for its mode; every other record keeps its recorded predicate. A legacy native OAuth record
+// is never a fallback. selection.SuccessorReference decides which predicate
+// judges a native successor. A legacy native OAuth record
 // derives a fresh policy proof from the caller's inspection instead of
 // retaining the predecessor's. The predecessor record is never modified.
 func PrepareSuccessorCandidate(request taskspec.TaskRecord, predecessor taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
@@ -40,8 +38,6 @@ func prepareNativeSuccessorCandidate(request taskspec.TaskRecord, predecessor ta
 	if err != nil {
 		return providercandidate.ProfileCandidate{}, err
 	}
-	if clselection.IsUpgradableOutputReference(request.Mode, options.PredicateReference) {
-		options.PredicateReference = clcontract.ReferenceForMode(request.Mode)
-	}
+	options.PredicateReference = clselection.SuccessorReference(request, options.PredicateReference)
 	return prepareNativeCandidateWithContract(request, environment, nil, nil, options, predecessor.RuntimePreflightSHA256 != "")
 }

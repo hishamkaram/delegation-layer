@@ -49,6 +49,9 @@ func Read(ctx context.Context, operation taskread.CatalogOperation, input taskre
 		if items == nil {
 			items = []workspacedescription.Description{}
 		}
+		for index := range items {
+			items[index] = catalogDescription(items[index])
+		}
 		view.Workspaces, view.WorkspaceCursor = &items, result.WorkspaceCursor
 		return nil
 	case taskread.Workspace:
@@ -85,6 +88,14 @@ func One(ctx context.Context, store *taskdir.Store, input taskread.CatalogReques
 			return err
 		}
 	}
+	description = catalogDescription(description)
 	view.Workspace = &description
 	return nil
+}
+
+// catalogDescription keeps the fields of the closed native-read contract.
+// Installed Gateways reject the whole reply when a workspace has another one.
+func catalogDescription(description workspacedescription.Description) workspacedescription.Description {
+	description.HeldByTaskID = ""
+	return description
 }

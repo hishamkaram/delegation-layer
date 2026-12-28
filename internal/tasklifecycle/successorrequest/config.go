@@ -4,14 +4,17 @@ import (
 	"errors"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
 )
 
-func ContinuationConfig(requested, overrides taskrequest.TaskConfig) taskrequest.TaskConfig {
+// ContinuationConfig applies a continuation's overrides to its predecessor's
+// options. An omitted override keeps the predecessor's value.
+func ContinuationConfig(requested, overrides taskrequest.TaskConfig, interactionOmitted bool) taskrequest.TaskConfig {
 	requested.PermissionIntent = requested.ClonePermissionIntent()
-	requested.Interactive = requested.Interactive || overrides.Interactive
+	requested.Interactive = interactionmode.Settle(overrides.Interactive, interactionOmitted, requested.Interactive)
 	if overrides.OutputSilenceTimeout != "" {
 		requested.OutputSilenceTimeout = overrides.OutputSilenceTimeout
 	}

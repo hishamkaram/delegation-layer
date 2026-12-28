@@ -5,12 +5,14 @@ import (
 	"slices"
 
 	"github.com/hishamkaram/delegation-layer/internal/execution"
+	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
 	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/internal/arrivalfixture"
 )
@@ -33,6 +35,12 @@ func (source schedulerDispatchCandidates) Current(request taskspec.TaskRecord, e
 		Effective: effectivepolicy.EffectiveConfig{
 			Containment: "fixture-only", Approval: "never", Digest: taskdigest.ComputeSHA256([]byte(request.RequestedConfig.Model)),
 		},
+	}
+	if request.RequestedConfig.Interactive {
+		// Creation needs a declared protocol; the fixture never launches it.
+		profile.Interaction = func(tasksession.SessionExpectation, func(tasksession.SessionIdentity) error) (exectransport.InteractionProtocol, error) {
+			return nil, errors.New("unexpected fixture launch")
+		}
 	}
 	return providercandidate.ReadyCandidate(func(taskspec.TaskRecord) (providerprofile.PreparedProfile, error) {
 		return profile, nil

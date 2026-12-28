@@ -21,6 +21,7 @@ func Decorate(response *controlresponse.Envelope, cause error, observed continue
 func Failure(observed continuecmd.ContinuationResult) (controlresponse.Envelope, int, error) {
 	response := controlresponse.New("continue")
 	response.TaskRecord = "not_created"
+	response.InteractionMode = observed.InteractionMode
 	response.RootID, response.Workspace = observed.RootID, observed.Workspace
 	response.ResourceAdmission = resourceview.Project(observed.Resources, observed.Failure)
 	code := 1

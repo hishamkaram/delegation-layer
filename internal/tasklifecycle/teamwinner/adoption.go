@@ -25,15 +25,19 @@ func Conflict(err error) bool {
 	})
 }
 
-func RebaseExisting(td *taskdir.TaskDir, candidate *taskspec.TaskRecord) error {
+func RebaseExisting(td *taskdir.TaskDir, candidate *taskspec.TaskRecord, interactionOmitted bool) error {
 	if candidate.Team == nil {
 		return nil
 	}
 	old, err := td.RecordedRequest()
+	if task.RecordAbsent(err) {
+		// No intent is saved to adopt; creation decides whether it can finish.
+		return nil
+	}
 	if err != nil {
 		return td.ProvePreparedRefusal(err)
 	}
-	return teamreplay.Refusal(td, teamintent.Rebase(candidate, old))
+	return teamreplay.Refusal(td, teamintent.Rebase(candidate, interactionOmitted, old))
 }
 
 // The losing prepared supervisor/profile has closed before this function runs.
@@ -49,7 +53,7 @@ func Adopt(ctx context.Context, request dispatchrequest.DispatchRequest, options
 		// The creation conflict cannot cover a submission linked later.
 		err = td.ProvePreparedRefusal(err)
 	} else {
-		err = teamreplay.Refusal(td, teamintent.Rebase(&candidate, old))
+		err = teamreplay.Refusal(td, teamintent.Rebase(&candidate, request.InteractionOmitted, old))
 	}
 	if err != nil {
 		result.Creation.Failure = prooferr.JoinOutcome(result.Creation.Failure, err, td.Close())

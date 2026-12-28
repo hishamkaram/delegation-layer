@@ -63,9 +63,14 @@ func PrepareExistingCandidate(request taskspec.TaskRecord, meta taskmeta.MetaRec
 // The caller's environment alone selects the successor's filtered launch
 // values, derived writable roots, capability digest, and executable lookup, so
 // nothing the predecessor saved is copied forward and an invalid caller
-// environment fails instead of falling back to the record.
+// environment fails instead of falling back to the record. An interactive
+// predicate describes only the predecessor's protocol, so an ordinary successor
+// takes the current exec predicate instead.
 func PrepareSuccessorCandidate(request taskspec.TaskRecord, predecessor taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
 	inputs := recordedInputs(predecessor)
+	if _, interactive := cxinteraction.RevisionOf(inputs.storedPredicate, request.Mode); interactive && !request.RequestedConfig.Interactive {
+		inputs.storedPredicate = cxcontract.ReferenceForMode(request.Mode)
+	}
 	inputs.environment, inputs.lookupScope = environment, environment
 	return prepareCandidate(request, inputs)
 }

@@ -72,9 +72,21 @@ func Seal(t *testing.T, fixture Fixture) {
 		permit.Consume,
 		func() error { return fixture.TaskDir.RecordStarted(0) },
 		func() error {
+			if !fixture.Request.RequestedConfig.Interactive {
+				return nil
+			}
+			return fixture.TaskDir.BeginInteraction()
+		},
+		func() error {
 			return fixture.TaskDir.RecordProviderIdentity(tasksession.SessionIdentity{Provider: "fixture:test", ConversationID: "recorded-conversation"})
 		},
 		func() error { return fixture.TaskDir.WriteRawFiles("answer\n", "") },
+		func() error {
+			if !fixture.Request.RequestedConfig.Interactive {
+				return nil
+			}
+			return fixture.TaskDir.SealInteraction()
+		},
 	} {
 		if err := operation(); err != nil {
 			t.Fatal(err)

@@ -17,15 +17,19 @@ type RuntimeCapability struct {
 
 // Description is the bounded metadata exposed by the providers command.
 // Discoverable controls whether this registration appears in that response.
+// DefaultInteractive is the mode of a new task whose caller chose none. It is
+// read only when a task starts, never when a saved task is loaded. It is not
+// published: installed Gateways reject unknown fields in the provider list.
 type Description struct {
-	Interaction      taskinteraction.InteractionCapabilities `json:"interaction"`
-	ID               string                                  `json:"id"`
-	SupportedModes   []string                                `json:"supported_modes"`
-	SupportedOptions []string                                `json:"supported_options"`
-	RequiredOptions  []string                                `json:"required_options,omitempty"`
-	Continuation     ContinuationMode                        `json:"continuation"`
-	ReadOnly         ReadOnlyCapability                      `json:"read_only"`
-	Runtime          RuntimeCapability                       `json:"runtime"`
-	Discoverable     bool                                    `json:"-"`
-	ByteCwd          bool                                    `json:"byte_cwd,omitempty"`
+	Interaction        taskinteraction.InteractionCapabilities `json:"interaction"`
+	ID                 string                                  `json:"id"`
+	SupportedModes     []string                                `json:"supported_modes"`
+	SupportedOptions   []string                                `json:"supported_options"`
+	RequiredOptions    []string                                `json:"required_options,omitempty"`
+	Continuation       ContinuationMode                        `json:"continuation"`
+	ReadOnly           ReadOnlyCapability                      `json:"read_only"`
+	Runtime            RuntimeCapability                       `json:"runtime"`
+	Discoverable       bool                                    `json:"-"`
+	ByteCwd            bool                                    `json:"byte_cwd,omitempty"`
+	DefaultInteractive bool                                    `json:"-"`
 }

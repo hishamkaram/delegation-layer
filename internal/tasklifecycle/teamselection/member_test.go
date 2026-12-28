@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
@@ -190,18 +189,38 @@ func TestTeamReplayTreatsOmittedPermissionAsReadOnly(t *testing.T) {
 	if _, err := teamselection.Resolve(context.Background(), request, dispatchscope.DispatchOptions{}, fixture.Store, fixture.Request.TaskID, request.Cwd); err != nil {
 		t.Fatalf("omitted permission and equivalent budget conflicted with persisted request: %v", err)
 	}
-	budget, err := config.ParseExecutionBudget("1m")
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved := taskteam.TeamIntent{}
+	saved := *fixture.Request
+	saved.Team = fixture.Request.Team.Clone()
+	saved.Team.Intent = taskteam.TeamIntent{}
 	requested := taskteam.TeamIntent{Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "60s"}}
-	if err := teamintent.Compare(requested, saved, fixture.Request.Provider, budget); err != nil {
+	if err := teamintent.Compare(requested, false, &saved); err != nil {
 		t.Fatalf("CLI default conflicted with saved schedule omissions: %v", err)
 	}
 	requested.Config.Permission = "workspace-write"
-	if err := teamintent.Compare(requested, saved, fixture.Request.Provider, budget); !errors.Is(err, task.ErrRequestConflict) {
+	if err := teamintent.Compare(requested, false, &saved); !errors.Is(err, task.ErrRequestConflict) {
 		t.Fatalf("different explicit permission error = %v, want ErrRequestConflict", err)
+	}
+}
+
+// The saved intent keeps the raw option, so a Team task that became interactive
+// through a default holds false there. A retry is compared with the saved mode.
+func TestTeamReplayComparesTheModeWithTheSavedTask(t *testing.T) {
+	fixture := teamfixture.New(t)
+	for _, saved := range []bool{false, true} {
+		old := *fixture.Request
+		old.Team = fixture.Request.Team.Clone()
+		old.RequestedConfig.Interactive = saved
+		for _, tc := range []struct{ interactive, omitted, conflict bool }{
+			{omitted: true},
+			{interactive: saved},
+			{interactive: !saved, conflict: true},
+		} {
+			request := fixture.Replay()
+			request.Config.Interactive, request.InteractionOmitted = tc.interactive, tc.omitted
+			if err := teamreplay.Validate(request, &old); errors.Is(err, task.ErrRequestConflict) != tc.conflict || (err != nil) != tc.conflict {
+				t.Errorf("saved interactive=%t retry=%+v: error = %v", saved, tc, err)
+			}
+		}
 	}
 }
 

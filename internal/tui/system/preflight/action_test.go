@@ -19,26 +19,34 @@ func TestPreflightKeepsExactRequestedProviderAndOptions(t *testing.T) {
 	}
 	for _, action := range page.Entries[1].Actions {
 		if action.ID == "preflight" {
-			values := preflightValues(action.Fields)
-			a, err := action.Prepare(values)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !action.Confirm || action.Kind != session.Effect {
-				t.Fatal("preflight was not explicit")
-			}
-			action.Run(t.Context(), a)
-			if len(probe.Preflights) != 1 {
-				t.Fatal("preflight callback not routed")
-			}
-			sent := probe.Preflights[0]
-			if sent.Provider != "claude:print" || sent.Config.Model != "provider-native-model" || sent.Config.Effort != "provider-native-effort" || sent.Config.Permission != "workspace-write" || sent.Cwd != "/target" || sent.Root != "/state" {
-				t.Fatalf("request changed: %+v", sent)
-			}
+			requirePreflightRequest(t, probe, action)
 			return
 		}
 	}
 	t.Fatal("provider preflight control missing")
+}
+
+func requirePreflightRequest(t *testing.T, probe *actionfixture.Backend, action ui.Action) {
+	t.Helper()
+	values := preflightValues(action.Fields)
+	a, err := action.Prepare(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !action.Confirm || action.Kind != session.Effect {
+		t.Fatal("preflight was not explicit")
+	}
+	action.Run(t.Context(), a)
+	if len(probe.Preflights) != 1 {
+		t.Fatal("preflight callback not routed")
+	}
+	sent := probe.Preflights[0]
+	if sent.Provider != "claude:print" || sent.Config.Model != "provider-native-model" || sent.Config.Effort != "provider-native-effort" || sent.Config.Permission != "workspace-write" || sent.Cwd != "/target" || sent.Root != "/state" {
+		t.Fatalf("request changed: %+v", sent)
+	}
+	if !sent.InteractionOmitted {
+		t.Fatal("preflight chose a mode the form never showed")
+	}
 }
 
 func preflightValues(fields []ui.Field) []string {

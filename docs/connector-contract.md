@@ -353,7 +353,8 @@ mutations with stable message IDs and exact delivery states.
 `native-read` exposes a closed typed inventory: context, managed workspaces,
 checkpoints, Teams/defaults and schedules/health/policy/history/executions.
 Requests use `--request FILE|-` plus the root guard. Reads use passive description
-owners; workspace/checkpoint status recovery is not invoked. Existing public
+owners; workspace/checkpoint status recovery is not invoked. A workspace omits
+`held_by_task_id`, which the Gateway strict DTO does not accept. Existing public
 providers, capabilities and models retain their own typed discovery semantics.
 Native task/capability reads do not become another lifecycle ledger.
 
@@ -528,6 +529,9 @@ tested; those observations do not establish other revisions, clients or provider
 Binding-present control output keeps full Outcome, receipts, descriptors/ranges,
 closure, fresh stop and structured failure data in a 4 MiB response envelope.
 Auxiliary fields and the human `failure.recovery_command` hint are omitted.
+Every reply to a Gateway origin, with or without a binding, omits
+`interaction_mode`, which the Gateway strict DTO does not accept. The receipt's
+`execution_options.interactive` carries the same choice.
 Overflow reports a fixed diagnostic with nonzero exit and no partial JSON.
 Ordinary and schedule limits stay unchanged. Native retains top-level
 `execution_assurance` and `result_range` for its own CLI consumers; the current

@@ -79,7 +79,8 @@ Setup: [official quickstart](https://developers.openai.com/codex/quickstart).
 sandbox selection and retains the existing mappings for `read-only` and
 `workspace-write`. Ordinary tasks support non-Git directories. For advertised
 interactive modes, `--interactive` uses the app-server with clarification and
-steering. Byte-cwd support is separate; a JSON-only native protocol that cannot
+steering. `continue` can switch a conversation between ordinary and interactive
+in either direction, in every permission mode. Byte-cwd support is separate; a JSON-only native protocol that cannot
 preserve the path refuses explicitly.
 
 New Gateway-v2 requests default to unrestricted; unrelated local CLI defaults
@@ -143,7 +144,8 @@ Read-only selects native plan mode; workspace-write selects
 MCP servers, and login. Permission bypass does not prove that a managed sandbox
 is disabled; this profile currently refuses unrestricted execution rather than
 silently running narrower. Interactive tasks support root clarification questions,
-but not active-turn steering.
+but not active-turn steering. `continue` can switch a conversation between
+ordinary and interactive in either direction.
 
 Validated root follow-up answers are published with the caller's answer in
 native order. Read the complete payload, including every attributed section;
