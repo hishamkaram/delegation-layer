@@ -12,7 +12,7 @@ func TestAcquireUsesCanonicalHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	alias := filepath.Join(t.TempDir(), "alias")
-	if err := os.Symlink(home, alias); err != nil {
+	if err = os.Symlink(home, alias); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", alias)
@@ -21,7 +21,7 @@ func TestAcquireUsesCanonicalHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := root.Path()
-	if err := root.Finish(true); err != nil {
+	if err = root.Finish(true); err != nil {
 		t.Fatal(err)
 	}
 	if filepath.Dir(path) != home {
