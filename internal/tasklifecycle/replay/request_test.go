@@ -24,10 +24,27 @@ func TestSameExistingRequestPreservesOmittedBudgetAcrossDefaultChanges(t *testin
 	current := *existing
 	current.RequestedConfig.Budget = "1h0m0s"
 	current.BudgetNanos = int64(time.Hour)
-	if !sameExistingRequest("", &current, existing) {
+	if !sameExistingRequest("", false, &current, existing) {
 		t.Fatal("omitted retry budget did not preserve the existing request")
 	}
-	if sameExistingRequest("1h", &current, existing) {
+	if sameExistingRequest("1h", false, &current, existing) {
 		t.Fatal("explicit retry budget bypassed immutable request comparison")
+	}
+}
+
+func TestSameExistingRequestForgivesOnlyAnOmittedMode(t *testing.T) {
+	for _, saved := range []bool{false, true} {
+		existing := &taskspec.TaskRecord{RequestedConfig: taskrequest.TaskConfig{Permission: config.ModeReadOnly, Budget: "1m", Interactive: saved}}
+		current := *existing
+		current.RequestedConfig.Interactive = !saved
+		if !sameExistingRequest("1m", true, &current, existing) {
+			t.Errorf("saved interactive=%t: omitted mode did not preserve the existing request", saved)
+		}
+		if sameExistingRequest("1m", false, &current, existing) {
+			t.Errorf("saved interactive=%t: explicit mode bypassed immutable request comparison", saved)
+		}
+		if current.RequestedConfig.Interactive == saved {
+			t.Errorf("saved interactive=%t: comparison changed the caller's request", saved)
+		}
 	}
 }

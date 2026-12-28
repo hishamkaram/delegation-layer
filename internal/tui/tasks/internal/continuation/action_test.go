@@ -27,6 +27,10 @@ func TestTaskContinuationDoesNotBroadenPermissionOrLoseSuccessorIdentity(t *test
 	if a.TaskID != id || a.SuccessorTaskID == id || a.Config.Permission != "" {
 		t.Fatalf("continuation changed inherited authority: %+v", a)
 	}
+	// The form has no mode field, so the predecessor's mode is kept.
+	if !a.InteractionOmitted {
+		t.Fatal("continuation chose a mode the form never showed")
+	}
 	if err := recordid.ValidateTaskID(a.SuccessorTaskID); err != nil {
 		t.Fatal(err)
 	}

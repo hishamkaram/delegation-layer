@@ -19,7 +19,7 @@ func TestContinuationRetainsRecordedPermissionAndIntent(t *testing.T) {
 			mode = "unrestricted"
 		}
 		saved := taskrequest.TaskConfig{Permission: mode, PermissionIntent: intent, Budget: "1s"}
-		continued := ContinuationConfig(saved, taskrequest.TaskConfig{Permission: "workspace-write", Budget: "2s", PermissionIntent: &taskpermission.PermissionIntent{Policy: "gateway-v2", Requested: "workspace-write"}})
+		continued := ContinuationConfig(saved, taskrequest.TaskConfig{Permission: "workspace-write", Budget: "2s", PermissionIntent: &taskpermission.PermissionIntent{Policy: "gateway-v2", Requested: "workspace-write"}}, false)
 		if continued.Permission != mode || continued.Budget != "2s" {
 			t.Fatalf("continuation redefaulted: %+v", continued)
 		}

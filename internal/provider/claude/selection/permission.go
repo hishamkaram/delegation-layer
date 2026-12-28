@@ -44,9 +44,16 @@ func PermissionForReference(mode string, reference predicateref.PredicateRef) st
 // references of mode admitted with its default native permission; the
 // retained unscoped revisions are matched by isUnscopedReference.
 func nativeDefaultPermissionReferences(mode string) []predicateref.PredicateRef {
-	return []predicateref.PredicateRef{
+	return append(interactiveReferences(mode),
 		clcontract.ReferenceForMode(mode), clcontract.FollowUpReference(mode), clcontract.ProjectionReference(mode), clcontract.AdvisoryReference(mode), clcontract.ScopedReference(mode), clcontract.PreAttributionReferenceForMode(mode),
 		clcontract.PreviousNativeProbeReferenceForMode(mode), clcontract.HistoricalNativeReferenceForMode(mode),
+	)
+}
+
+// interactiveReferences lists every interactive reference of mode: the
+// current one and the revisions retained for admitted tasks.
+func interactiveReferences(mode string) []predicateref.PredicateRef {
+	return []predicateref.PredicateRef{
 		clcontract.InteractionReference(mode), clcontract.FollowUpInteractionReference(mode), clcontract.AdvisoryInteractionReference(mode), clcontract.ScopedInteractionReference(mode), clcontract.UnscopedInteractionReference(mode),
 		clcontract.PreAttributionInteractionReference(mode), clcontract.PreviousInteractionReference(mode), clcontract.HistoricalInteractionReference(mode),
 	}
@@ -73,10 +80,7 @@ func Normalize(request taskspec.TaskRecord, options Options) (Options, error) {
 func nativeReferencesForRequest(request taskspec.TaskRecord, permissionMode string) (predicateref.PredicateRef, []predicateref.PredicateRef) {
 	mode := request.Mode
 	if request.RequestedConfig.Interactive {
-		return clcontract.InteractionReference(mode), []predicateref.PredicateRef{
-			clcontract.FollowUpInteractionReference(mode), clcontract.HistoricalInteractionReference(mode), clcontract.PreviousInteractionReference(mode), clcontract.PreAttributionInteractionReference(mode),
-			clcontract.UnscopedInteractionReference(mode), clcontract.ScopedInteractionReference(mode), clcontract.AdvisoryInteractionReference(mode),
-		}
+		return clcontract.InteractionReference(mode), interactiveReferences(mode)
 	}
 	if permissionMode == clargs.NativeHistoricalPermission(mode) {
 		return clcontract.LegacyNativeReferenceForMode(mode), nil

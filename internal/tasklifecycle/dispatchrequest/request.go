@@ -15,14 +15,18 @@ import (
 // DispatchRequest contains requested values and the recorded continuation binding.
 // Only journal operations grant authority; these values confer none.
 type DispatchRequest struct {
-	BudgetIntent                                  policy.BudgetIntent
-	Origin                                        *taskorigin.GatewayOrigin
-	ConnectorContext                              *taskconnector.ConnectorContext
-	ExpectedTeamSelection                         *teamcontract.Selection
-	Root, TaskID, GeneratedTaskID, ResumeTask     string
-	Provider                                      string
-	Auto                                          bool
-	Config                                        taskrequest.TaskConfig
+	BudgetIntent                              policy.BudgetIntent
+	Origin                                    *taskorigin.GatewayOrigin
+	ConnectorContext                          *taskconnector.ConnectorContext
+	ExpectedTeamSelection                     *teamcontract.Selection
+	Root, TaskID, GeneratedTaskID, ResumeTask string
+	Provider                                  string
+	Auto                                      bool
+	Config                                    taskrequest.TaskConfig
+	// InteractionOmitted means the caller chose no interaction mode, so
+	// Config.Interactive is not a choice. It is settled before creation and
+	// never saved; the zero value is an explicit choice.
+	InteractionOmitted                            bool
 	Cwd, BriefPath                                string
 	BriefBytes                                    []byte
 	Isolation, WorkspaceID, Base, WorkspaceBudget string

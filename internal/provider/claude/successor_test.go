@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -108,6 +109,38 @@ func TestSuccessorCandidateSelectsCurrentPredicateUnderCallerPreparation(t *test
 	}
 }
 
+// TestOrdinarySuccessorOfInteractiveTaskUsesTheCurrentPrintPredicate covers
+// turning the interactive mode off between turns: every retained interactive
+// predicate describes the predecessor's protocol, never the print turn that
+// follows it. Rebuilding a task under a predicate of the other mode is still
+// refused.
+func TestOrdinarySuccessorOfInteractiveTaskUsesTheCurrentPrintPredicate(t *testing.T) {
+	for _, mode := range []string{clcontract.Mode, clcontract.WorkspaceWriteMode} {
+		fixture := newSuccessorFixture(t, mode)
+		caller := newSuccessorCaller(t, "successor")
+		fresh := freshCallerAdmission(t, fixture.request, caller)
+		for name, source := range map[string]predicateref.PredicateRef{
+			"current":         clcontract.InteractionReference(mode),
+			"follow-up":       clcontract.FollowUpInteractionReference(mode),
+			"advisory":        clcontract.AdvisoryInteractionReference(mode),
+			"scoped":          clcontract.ScopedInteractionReference(mode),
+			"unscoped":        clcontract.UnscopedInteractionReference(mode),
+			"pre-attribution": clcontract.PreAttributionInteractionReference(mode),
+			"previous":        clcontract.PreviousInteractionReference(mode),
+			"historical":      clcontract.HistoricalInteractionReference(mode),
+		} {
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				requireSameAdmission(t, "ordinary successor", fixture.admit(t, PrepareSuccessorCandidate, source, caller.values), fresh)
+				meta := fixture.meta
+				meta.Predicate = source
+				if _, err := PrepareExistingCandidate(fixture.request, meta, caller.values); !errors.Is(err, clcontract.ErrUnsupportedProfile) {
+					t.Fatalf("reconstruction error=%v, want ErrUnsupportedProfile", err)
+				}
+			})
+		}
+	}
+}
+
 func TestSuccessorCandidateDoesNotModifyThePredecessorRecord(t *testing.T) {
 	fixture := newSuccessorFixture(t, clcontract.WorkspaceWriteMode)
 	fixture.meta.Predicate = clcontract.PreAttributionReferenceForMode(clcontract.WorkspaceWriteMode)
@@ -140,8 +173,7 @@ func TestSuccessorCandidateLeavesEveryOtherRecordAsReconstructed(t *testing.T) {
 			"historical":             clcontract.HistoricalNativeReferenceForMode(mode),
 			"legacy native":          clcontract.LegacyNativeReferenceForMode(mode),
 			"portable":               clcontract.LegacyPortableReferenceForMode(mode),
-			"interactive":            clcontract.InteractionReference(mode),
-			"scoped interactive":     clcontract.ScopedInteractionReference(mode),
+			"other mode interactive": clcontract.InteractionReference(clrevisionfixture.OtherMode(mode)),
 			"other mode scoped":      clcontract.ScopedReference(clrevisionfixture.OtherMode(mode)),
 			"altered digest":         altered,
 			"altered current digest": alteredCurrent,

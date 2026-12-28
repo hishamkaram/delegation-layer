@@ -111,7 +111,9 @@ func executionFields(defaults app.Arguments) []ui.Field {
 		uifield.Text("Effort", "exact requested effort; blank keeps owner default", defaults.Config.Effort, func(a *app.Arguments, s string) { a.Config.Effort = s }),
 		uifield.Text("Output silence timeout", "opt-in; blank keeps default disabled", defaults.Config.OutputSilenceTimeout, func(a *app.Arguments, s string) { a.Config.OutputSilenceTimeout = s }),
 		uifield.Text("Native timeout", "optional provider-native timeout", defaults.Config.NativeTimeout, func(a *app.Arguments, s string) { a.Config.NativeTimeout = s }),
-		taskfield.Boolean("Interactive", "true enables supported native clarification", defaults.Config.Interactive, func(a *app.Arguments, b bool) { a.Config.Interactive = b }),
+		taskfield.Boolean("Interactive", "true enables supported native clarification", defaults.Config.Interactive, func(a *app.Arguments, b bool) {
+			a.Config.Interactive, a.InteractionOmitted = b, false
+		}),
 		uifield.Text("Review target", "optional uncommitted, base:BRANCH or commit:SHA", defaults.ReviewTarget, func(a *app.Arguments, s string) { a.ReviewTarget = s }),
 	)...)
 	return append(primary, taskfield.Advanced(taskfield.ResourceGuards(defaults)...)...)

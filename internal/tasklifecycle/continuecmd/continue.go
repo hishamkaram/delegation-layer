@@ -5,6 +5,7 @@ import (
 
 	admissioncontinuation "github.com/hishamkaram/delegation-layer/internal/admission/continuation"
 	admissionfailure "github.com/hishamkaram/delegation-layer/internal/admission/failure"
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	admissionrequest "github.com/hishamkaram/delegation-layer/internal/admission/request"
 	admissionworkspaceruntime "github.com/hishamkaram/delegation-layer/internal/admission/workspaceruntime"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -54,7 +55,7 @@ func ContinueContext(ctx context.Context, request dispatchrequest.DispatchReques
 	if err != nil {
 		return continuationFailure(result, ContinueResources, "check-resources", err)
 	}
-	result.Workspace, err = successorworkspace.PrepareContinuationWorkspaceContext(ctx, root, options.Dispatch, *predecessor)
+	result.Workspace, err = successorworkspace.PrepareContinuationWorkspaceContext(ctx, root, options.Dispatch, *predecessor, options.SuccessorTaskID)
 	if err != nil {
 		return continuationFailure(result, ContinueWorkspace, "prepare-workspace", err)
 	}
@@ -135,5 +136,6 @@ func prepareContinuationSuccessor(request dispatchrequest.DispatchRequest, optio
 	if err != nil {
 		return dispatchrequest.DispatchRequest{}, continuationFailure(result, ContinueRunner, "resolve-continuation-runner", err)
 	}
+	result.InteractionMode = interactionmode.Of(successor.Config.Interactive)
 	return successor, result
 }

@@ -81,7 +81,7 @@ func TestContinuationRetainsPartialResourceOwner(t *testing.T) {
 		}
 	})
 	predecessor := taskspec.TaskRecord{Workspace: &taskworkspace.WorkspaceBinding{ID: fixture.Resource.Request().WorkspaceID}}
-	view, continuationErr := PrepareContinuation(t.Context(), fixture.Store, predecessor, wssubmission.OperationOptions{})
+	view, continuationErr := PrepareContinuation(t.Context(), fixture.Store, predecessor, "", wssubmission.OperationOptions{})
 	if view != nil || !errors.As(continuationErr, &retained) || wspending.PendingError(continuationErr) || fault.unlocks != 1 {
 		t.Fatalf("continuation lost failed unwind: view=%+v error=%v unlocks=%d", view, continuationErr, fault.unlocks)
 	}

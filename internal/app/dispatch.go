@@ -38,7 +38,7 @@ func dispatchRequest(a Arguments, deps Dependencies) taskdispatchrequest.Dispatc
 		ExpectedTeamSelection: a.ExpectedTeamSelection,
 		Origin:                a.connectorOrigin, ConnectorContext: a.connectorBinding,
 		Remote: a.remoteBinding, Root: a.Root, TaskID: a.TaskID, GeneratedTaskID: a.generatedTaskID, ResumeTask: a.ResumeTask,
-		Provider: a.Provider, Auto: a.Auto, Config: a.Config, Cwd: a.Cwd, BriefPath: a.Brief, BriefBytes: a.BriefBytes,
+		Provider: a.Provider, Auto: a.Auto, Config: a.Config, InteractionOmitted: a.InteractionOmitted, Cwd: a.Cwd, BriefPath: a.Brief, BriefBytes: a.BriefBytes,
 		Isolation: a.Isolation, WorkspaceID: a.WorkspaceID, Base: a.Base, WorkspaceBudget: a.WorkspaceBudget,
 		WorkspaceBinding: a.workspaceBinding, Selection: supervisorAdmissionSelection(a, deps),
 		TeamTarget: teamselection.Resolve(a.Values, a.teamTarget), TeamContext: a.teamContext.Clone(), ProjectRoot: a.ProjectRoot,

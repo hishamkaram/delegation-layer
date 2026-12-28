@@ -39,7 +39,10 @@ func BuildContinuationRequest(a dispatchrequest.DispatchRequest, root string, pr
 		continuationArgs.WorkspaceID = binding.ID
 		continuationArgs.WorkspaceBinding = &binding
 	}
-	continuationArgs.Config = ContinuationConfig(predecessor.RequestedConfig, a.Config)
+	continuationArgs.Config = ContinuationConfig(predecessor.RequestedConfig, a.Config, a.InteractionOmitted)
+	// The inherited mode is now the successor's choice; no provider default
+	// may replace it.
+	continuationArgs.InteractionOmitted = false
 	if meta != nil {
 		saved := meta.SupervisorConfig
 		continuationArgs.Selection.SavedSupervisor = &saved
