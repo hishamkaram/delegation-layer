@@ -331,7 +331,8 @@ See [capabilities](../skills/agent-integration/references/command-reference.md#p
 
 ## Interactive tasks
 
-See [interaction](../skills/agent-integration/references/interaction.md).
+See [interaction](../skills/agent-integration/references/interaction.md) and
+[how the mode is chosen](../skills/agent-integration/references/interaction.md#how-the-mode-is-chosen).
 
 ## Observation commands
 

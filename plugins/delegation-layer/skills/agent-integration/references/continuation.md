@@ -54,7 +54,8 @@ Follow the main skill's [root rule](../SKILL.md#3-prepare-separate-paths-and-a-f
 ordinary continuation omits `--root` in the same user/configuration context;
 an explicit custom or recorded historical root must be retained exactly, even
 if a returned command hint omits it. Permission is inherited; do not
-add `--permission` to `continue`. Apply
+add `--permission` to `continue`. The [interaction mode](interaction.md#how-the-mode-is-chosen)
+is inherited too, unless you pass `--interactive` or `--interactive=false`. Apply
 [task creation](result-handling.md#task-creation) before retrying or observing.
 Any authorized admission retry remains the argv-equivalent `continue`;
 never replace it with a fresh dispatch.
@@ -90,9 +91,12 @@ unavailable continuation may be waited for instead of reported. It applies
 only when a `timed_out` task reports all of `continuation.resumable: false`,
 `continuation.reason` exactly `"managed workspace is busy"`,
 `workspace.state: "busy"`, and `workspace.next_action: "watch_workspace"`.
-Another reservation may still hold the workspace; do not infer which use. Wait
-only when further work needs to continue this task, and return a committed
-result normally. Do not wait when a cancellation (`failure.code:
+`workspace.held_by_task_id` names the task that holds the workspace, when a task
+does; never infer another use. If the holder comes from your own `continue` or
+`dispatch` that was interrupted before it returned, follow the
+[interrupted admission](result-handling.md#managed-workspace-results) rule
+instead of these steps. Wait only when further work needs to continue this
+task, and return a committed result normally. Do not wait when a cancellation (`failure.code:
 "task_cancelled"`), a concrete fault, or `stop_and_report` applies to the task
 or the workspace. If a successor from this predecessor was already created,
 observe that successor instead; if its creation is uncertain, follow the
@@ -113,8 +117,9 @@ observe that successor instead; if its creation is uncertain, follow the
    rules above still permit it, run the exact `continue --task PREDECESSOR_ID`
    once. Otherwise report its reason and stop.
 
-Never run `continue` while `resumable` is `false`. Report any other reason,
-workspace state, or fault under the existing guidance; do not reactivate a
+Except to complete that interrupted admission with its own ID, never run
+`continue` while `resumable` is `false`. Report any other reason, workspace
+state, or fault under the existing guidance; do not reactivate a
 `released` or `forgotten` workspace. An `undetermined` workspace view is
 unobserved and follows [managed workspace results](result-handling.md#managed-workspace-results);
 it is neither a terminal failure nor permission to continue. Do not dispatch,

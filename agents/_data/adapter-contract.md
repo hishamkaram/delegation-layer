@@ -192,6 +192,14 @@ permission handler for `AskUserQuestion` only. It retains native permission mode
 and does not implement steering. Other adapters reject the interactive option
 and retain ordinary continuation.
 
+A registration's `DefaultInteractive` is the mode for a new task whose caller
+chose none. It is read only when a task starts, and registration rejects it on a
+profile without interaction. Every profile currently leaves it false. The saved
+`requested_config.interactive` stays the only record of a task's mode.
+A successor may use either mode: `PrepareSuccessorCandidate` selects the output
+rule for the successor's own mode, not the predecessor's. Rebuilding an existing
+task still requires its recorded rule.
+
 Replies never authorize other tools or change permissions. Unknown native
 permission requests are denied rather than converted to clarification.
 Delivery reservation is durable before writing; uncertain messages are never

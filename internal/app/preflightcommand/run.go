@@ -3,6 +3,7 @@ package preflightcommand
 import (
 	"strings"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	requestbuilder "github.com/hishamkaram/delegation-layer/internal/admission/request"
 	admissionstatic "github.com/hishamkaram/delegation-layer/internal/admission/static"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
@@ -23,10 +24,19 @@ func Run(a commandinput.Values, options func() admissionstatic.StaticOptions) (c
 	if err != nil {
 		return commandfailure.Result(response, err, 2)
 	}
+	static := options()
+	defaulted := a.InteractionOmitted && static.Catalog.DefaultInteractive(a.Provider)
+	a.Config.Interactive = interactionmode.Settle(a.Config.Interactive, a.InteractionOmitted, defaulted)
+	response.InteractionMode = interactionmode.Of(a.Config.Interactive)
 	request, err := requestbuilder.BuildRequest(strings.Repeat("0", 32), strings.Repeat("1", 32), a.Provider, cwd, a.Config, []byte("preflight"), nil)
 	if err != nil {
 		return commandfailure.Result(response, err, 2)
 	}
-	observed, err := admissionstatic.Preflight(options(), root, request)
+	if defaulted {
+		if err = interactionmode.CheckDefault(request, static.Catalog.ValidateRequest); err != nil {
+			return commandfailure.Result(response, err, 2)
+		}
+	}
+	observed, err := admissionstatic.Preflight(static, root, request)
 	return result(response, observed, err)
 }

@@ -3,6 +3,7 @@ package existingtask
 import (
 	"context"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	supervisorretry "github.com/hishamkaram/delegation-layer/internal/supervisor/retry"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
@@ -37,7 +38,7 @@ func DispatchLoadedContext(ctx context.Context, options ExistingTaskOptions, sto
 		return result
 	}
 
-	if !replay.MatchesExistingDispatch(options.RequestedBudget, options.Selection.ConfigPath, &req, oldReq, oldMeta) {
+	if !replay.MatchesExistingDispatch(options.RequestedBudget, options.InteractionOmitted, options.Selection.ConfigPath, &req, oldReq, oldMeta) {
 		return existingFailure(result, ExistingPreparation, td.ProvePreparedConflict(task.ErrRequestConflict))
 	}
 	// The queue is repaired and reconciled on a submission found here, so it
@@ -48,6 +49,7 @@ func DispatchLoadedContext(ctx context.Context, options ExistingTaskOptions, sto
 	if inspectErr != nil {
 		return existingFailure(result, ExistingPreparation, inspectErr)
 	}
+	result.InteractionMode = interactionmode.Of(oldReq.RequestedConfig.Interactive)
 	// The capture obligation binds this exact saved request. A failed
 	// inspection must leave the reservation available for recovery.
 	if err = recordExistingCapture(ctx, store, *oldReq); err != nil {

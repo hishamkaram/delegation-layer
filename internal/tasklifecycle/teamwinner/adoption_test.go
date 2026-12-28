@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
@@ -84,7 +85,7 @@ func TestTeamCreationRebasesMatchingIntentToPersistedWinner(t *testing.T) {
 		t.Fatal(err)
 	}
 	candidate := teamRaceCandidate(fixture)
-	if err = teamwinner.RebaseExisting(fixture.TaskDir, &candidate); err != nil {
+	if err = teamwinner.RebaseExisting(fixture.TaskDir, &candidate, false); err != nil {
 		t.Fatalf("matching raw intent did not adopt winner: %v", err)
 	}
 	if !reflect.DeepEqual(&candidate, fixture.Request) {
@@ -129,7 +130,7 @@ func TestTeamCreationRebaseRejectsNonDefaultIdentityConflicts(t *testing.T) {
 		t.Run(change.name, func(t *testing.T) {
 			candidate := teamRaceCandidate(fixture)
 			change.edit(&candidate)
-			if err := teamwinner.RebaseExisting(fixture.TaskDir, &candidate); !errors.Is(err, task.ErrRequestConflict) {
+			if err := teamwinner.RebaseExisting(fixture.TaskDir, &candidate, false); !errors.Is(err, task.ErrRequestConflict) {
 				t.Fatalf("conflicting creation error = %v, want ErrRequestConflict", err)
 			}
 			stored, err := fixture.TaskDir.RecordedRequest()
@@ -145,7 +146,7 @@ func TestTeamCreationRebaseClonesWinnerContext(t *testing.T) {
 	old := *fixture.Request
 	old.Team = fixture.Request.Team.Clone()
 	candidate := teamRaceCandidate(fixture)
-	if err := teamintent.Rebase(&candidate, &old); err != nil {
+	if err := teamintent.Rebase(&candidate, false, &old); err != nil {
 		t.Fatal(err)
 	}
 	candidate.Team.Target.Team.Project.Path = filepath.Join(candidate.CanonicalCwd, "candidate")
@@ -338,7 +339,7 @@ func requireTeamCreationWinner(t *testing.T, stores []*taskdir.Store, inputs []t
 	if !teamwinner.Conflict(err) {
 		t.Fatalf("loser did not preserve a pure request conflict: %v", err)
 	}
-	if err = teamintent.Rebase(&inputs[loser].request, saved); err != nil || !reflect.DeepEqual(&inputs[loser].request, saved) {
+	if err = teamintent.Rebase(&inputs[loser].request, false, saved); err != nil || !reflect.DeepEqual(&inputs[loser].request, saved) {
 		t.Fatalf("matching raw intent failed to adopt canonical winner: %+v, %v", inputs[loser].request, err)
 	}
 	after, err := os.ReadFile(filepath.Join(td.Dir, "task.json"))
@@ -391,6 +392,56 @@ func TestTeamCreationReprovesEvidenceLinkedAfterConflict(t *testing.T) {
 	fixture.Store.SetFaultInjector(nil)
 	if err = replay(); !errors.Is(err, controlrecord.ErrDuplicateKey) || !errors.Is(err, task.ErrRequestConflict) || errors.Is(err, prooferr.ErrUncertainDurability) {
 		t.Fatalf("proven winner = %v", err)
+	}
+}
+
+// Two callers can start the same Team task while the provider's default
+// changes. The one that lost keeps the saved mode unless it chose another.
+func TestTeamCreationLoserAcceptsTheWinnersModeOnlyWhenItChoseNone(t *testing.T) {
+	for _, winnerInteractive := range []bool{false, true} {
+		for _, omitted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("winner interactive=%t omitted=%t", winnerInteractive, omitted), func(t *testing.T) {
+				requireModeAdoption(t, winnerInteractive, omitted)
+			})
+		}
+	}
+}
+
+func requireModeAdoption(t *testing.T, winnerInteractive, omitted bool) {
+	t.Helper()
+	fixture := teamfixture.New(t)
+	winner := teamConcurrentInputs(fixture)[0]
+	winner.request.RequestedConfig.Interactive = winnerInteractive
+	winner.meta.RequestedConfig = winner.request.RequestedConfig
+	td, err := fixture.Store.CreateTask(winner.request.TaskID, &winner.request, fixture.Brief, &winner.meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := td.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	teamfixture.Seal(t, teamfixture.Fixture{Store: fixture.Store, TaskDir: td, Request: &winner.request, Meta: &winner.meta, Brief: fixture.Brief})
+
+	loser := winner
+	loser.request.RequestedConfig.Interactive = !winnerInteractive
+	loser.meta.RequestedConfig = loser.request.RequestedConfig
+	other, conflict := fixture.Store.CreateTask(loser.request.TaskID, &loser.request, fixture.Brief, &loser.meta)
+	if other != nil || !teamwinner.Conflict(conflict) {
+		t.Fatalf("loser did not reach a creation conflict: %v", conflict)
+	}
+	request := fixture.Replay()
+	request.InteractionOmitted = omitted
+	got := teamwinner.Adopt(t.Context(), request, dispatchscope.DispatchOptions{}, fixture.Store, loser.request, dispatchresult.DispatchResult{Creation: &taskcreation.CreationResult{Stage: taskcreation.CreationRecord, Failure: conflict}})
+	if !omitted {
+		if got.Existing != nil || !errors.Is(got.Err(), task.ErrRequestConflict) {
+			t.Fatalf("explicit opposite mode adopted the winner: %v", got.Err())
+		}
+		return
+	}
+	if err = got.Err(); err != nil || got.Existing == nil || got.Existing.InteractionMode != interactionmode.Of(winnerInteractive) {
+		t.Fatalf("omitted mode did not adopt the winner: %+v, %v", got.Existing, err)
 	}
 }
 

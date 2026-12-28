@@ -705,8 +705,14 @@ An occupied managed workspace can return `workspace_busy` with
 `task_record: "not_created"` and `watch_workspace` before authorizing a task.
 Observe the owning workspace, then retry the exact original admission command.
 For `continue`, keep `continue --task PREDECESSOR_ID`; never replace it with a
-dispatch. These two workspace responses are narrow exceptions to the generic
-stop rule. Do not invent another recovery code or provider retry.
+dispatch. `workspace.held_by_task_id` names the task that holds the workspace,
+when a task does. If your own earlier admission was interrupted before it
+returned, its saved task may never have started, and then waiting cannot free
+the workspace: repeat that earlier command, unchanged, with
+`--id HELD_BY_TASK_ID`. It completes or observes that task, and is refused as a
+conflict when the request is not the one saved. Do not use the ID to take over
+another caller's task. These two workspace responses are narrow exceptions to
+the generic stop rule. Do not invent another recovery code or provider retry.
 
 Read the acknowledgement before observing or repeating a workspace mutation:
 

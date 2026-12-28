@@ -21,8 +21,12 @@ func ReconcileUnlaunchedAdmission(ctx context.Context, store *taskdir.Store, res
 	if reservation.Subject.Kind != usecontract.SubjectAdmission {
 		return task.ErrEvidenceFault
 	}
-	if err := workspaceAdmissionTaskAbsent(ctx, store, resource, reservation); err != nil {
+	held, err := HeldBySavedTask(ctx, store, resource, reservation)
+	if err != nil {
 		return err
+	}
+	if held {
+		return workspace.ErrPending
 	}
 	ids, err := resource.OperationIDs(ctx)
 	if err != nil {
@@ -47,25 +51,19 @@ func ReconcileUnlaunchedAdmission(ctx context.Context, store *taskdir.Store, res
 	return resource.RecordAdmissionAborted(ctx, reservation)
 }
 
-func workspaceAdmissionTaskAbsent(ctx context.Context, store *taskdir.Store, resource *workspaceresource.Resource, reservation usecontract.Reservation) error {
+// HeldBySavedTask reports whether the admitted task saved a request bound to
+// this exact reservation. Such a reservation is never aborted: only its task can
+// finish the use.
+func HeldBySavedTask(ctx context.Context, store *taskdir.Store, resource *workspaceresource.Resource, reservation usecontract.Reservation) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
-	td, err := store.OpenTask(reservation.Subject.ID)
-	if task.RecordAbsent(err) {
-		return nil
+	request, exists, err := store.SavedRequest(reservation.Subject.ID)
+	if err != nil || !exists {
+		return false, err
 	}
-	if err != nil {
-		return err
-	}
-	request, _, readErr := td.PreparedRecords()
-	if err = errors.Join(readErr, td.Close()); err != nil {
-		return err
-	}
-	if request.Workspace != nil && request.Workspace.ID == resource.Request().WorkspaceID && request.Workspace.Reservation == reservation.Sequence && request.Workspace.RequestSHA256 == reservation.Subject.SHA256 {
-		return workspace.ErrPending
-	}
-	return nil
+	binding := request.Workspace
+	return binding != nil && binding.ID == resource.Request().WorkspaceID && binding.Reservation == reservation.Sequence && binding.RequestSHA256 == reservation.Subject.SHA256, nil
 }
 
 func AdmissionInspectionClosed(ctx context.Context, store *taskdir.Store, resource *workspaceresource.Resource, reservation usecontract.Reservation, recoverInspection wssubmission.InspectionRecovery) (resultErr error) {

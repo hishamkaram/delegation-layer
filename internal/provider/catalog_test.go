@@ -18,6 +18,7 @@ import (
 	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	taskinterpretation "github.com/hishamkaram/delegation-layer/internal/task/interpretation"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
@@ -632,5 +633,22 @@ func TestNewCatalogDiscoverableCommandRequirements(t *testing.T) {
 				t.Fatalf("runtime capability was not retained: %+v", got)
 			}
 		})
+	}
+}
+
+func TestCatalogInteractiveDefaultNeedsInteractionSupport(t *testing.T) {
+	registration := testRegistration("alpha:print", config.ModeReadOnly)
+	registration.Description.DefaultInteractive = true
+	if _, err := NewCatalog(registration); !errors.Is(err, providerdescriptor.ErrInvalidDescriptor) {
+		t.Fatalf("interactive default without interaction support was accepted: %v", err)
+	}
+	registration.Description.SupportedOptions = []string{providercontract.OptionInteractive}
+	registration.Description.Interaction = taskinteraction.InteractionCapabilities{Clarification: true, SupportedModes: []string{config.ModeReadOnly}}
+	catalog, err := NewCatalog(registration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !catalog.DefaultInteractive("alpha:print") || catalog.DefaultInteractive("missing:print") {
+		t.Fatal("catalog did not report exactly the registered default")
 	}
 }

@@ -137,12 +137,17 @@ func describeForget(ctx context.Context, resource *workspaceresource.Resource, r
 // describeAvailability reflects only the current resource use, which may be
 // a successor of the described evidence.
 func describeAvailability(ctx context.Context, resource *workspaceresource.Resource, response *Description) error {
-	if _, err := resource.Reservation(ctx); task.RecordAbsent(err) {
+	reservation, err := resource.Reservation(ctx)
+	if task.RecordAbsent(err) {
 		return nil
-	} else if err != nil {
+	}
+	if err != nil {
 		return err
 	}
 	response.State, response.NextAction = "busy", "watch_workspace"
+	if reservation.Subject.Kind == usecontract.SubjectAdmission {
+		response.HeldByTaskID = reservation.Subject.ID
+	}
 	return nil
 }
 

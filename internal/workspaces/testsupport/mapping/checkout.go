@@ -8,6 +8,7 @@ import (
 
 	supervisorfixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	gitrepocontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/gitrepo"
 	registrationcontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/registration"
 	workspaceresource "github.com/hishamkaram/delegation-layer/internal/workspace/resource"
@@ -19,14 +20,26 @@ func New(t *testing.T) (*workspaceresource.Resource, string) {
 	t.Helper()
 	store, original := resourcefixture.NewResource(t)
 	sourceRoot := filepath.Join(supervisorfixturepaths.CanonicalTempDir(t), "source")
-	source := gitrepocontract.Source{Root: sourceRoot, CommonDir: filepath.Join(sourceRoot, ".git"), GitDir: filepath.Join(sourceRoot, ".git"), RelativeCwd: "nested", BaseOID: strings.Repeat("a", 40), ObjectFormat: "sha1"}
 	request := original.Request()
 	request.WorkspaceID, request.TaskID = strings.Repeat("d", 32), strings.Repeat("e", 32)
 	request.SourceCwd = filepath.Join(sourceRoot, "nested")
-	if err := os.MkdirAll(request.SourceCwd, 0o700); err != nil {
+	return Register(t, store, request, sourceRoot)
+}
+
+// Register establishes request in the caller's store with a registered
+// checkout, as finished provisioning leaves it. No Git command runs. It
+// returns the execution directory of the checkout.
+func Register(t *testing.T, store *taskdir.Store, request registrationcontract.ResourceRequest, sourceRoot string) (*workspaceresource.Resource, string) {
+	t.Helper()
+	relative, err := filepath.Rel(sourceRoot, request.SourceCwd)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(source.CommonDir, 0o700); err != nil {
+	source := gitrepocontract.Source{Root: sourceRoot, CommonDir: filepath.Join(sourceRoot, ".git"), GitDir: filepath.Join(sourceRoot, ".git"), RelativeCwd: relative, BaseOID: strings.Repeat("a", 40), ObjectFormat: "sha1"}
+	if err = os.MkdirAll(request.SourceCwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(source.CommonDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	resource, err := workspaceresource.EstablishResource(t.Context(), store, request)
@@ -56,7 +69,7 @@ func New(t *testing.T) (*workspaceresource.Resource, string) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(anchor, "checkout")
-	checkout := gitrepocontract.Checkout{Source: source, CheckoutPath: path, Workdir: filepath.Join(path, "nested"), AdminDir: filepath.Join(source.CommonDir, "worktrees", "fixture"), AdminBacklink: filepath.Join(source.CommonDir, "worktrees", "fixture")}
+	checkout := gitrepocontract.Checkout{Source: source, CheckoutPath: path, Workdir: filepath.Join(path, relative), AdminDir: filepath.Join(source.CommonDir, "worktrees", "fixture"), AdminBacklink: filepath.Join(source.CommonDir, "worktrees", "fixture")}
 	if err = os.MkdirAll(checkout.Workdir, 0o700); err != nil {
 		t.Fatal(err)
 	}

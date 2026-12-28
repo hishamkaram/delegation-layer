@@ -32,17 +32,41 @@ tool is unavailable, report that blocker and finish instead of waiting."
 Assign the actual work directly; the worker should not start another delegate.
 
 No change is needed for self-contained tasks that do not need mid-turn input.
-Continuation inherits interaction from its predecessor. `continue --task ID
---interactive` can enable it for a previously ordinary task.
-That creates a new eligible turn; it does not enable a channel on an already
-running task. Distinguish an unsupported provider capability from a task that
-was not admitted with `--interactive`, a closed turn, or the absence of a native
+A continuation is a new eligible turn; it does not enable a channel on an
+already running task. Distinguish an unsupported provider capability from a task
+that was not admitted as interactive, a closed turn, or the absence of a native
 question. A printed question alone is not a pending reply request.
 
 Without an interactive channel, a provider can skip a native question and finish
 anyway. Put decisions that matter in the brief. `opencode:run` reports a skipped
 question with the [`question_unshown` diagnostic](result-handling.md#observe-and-collect);
 `antigravity:print` skips it without any report.
+
+## How the mode is chosen
+
+Every task is either `interactive` or `ordinary`. Delegate settles the mode
+before it creates the task, and the mode never changes afterwards.
+
+| Command | `--interactive` | `--interactive=false` | Neither |
+| --- | --- | --- | --- |
+| New `dispatch` | Interactive | Ordinary | The provider's default; ordinary with `--auto` |
+| `continue` | Interactive | Ordinary | The predecessor's mode |
+| `dispatch` repeated with an existing `--id` | Must match the saved task | Must match the saved task | The saved task's mode |
+
+Every provider currently defaults to ordinary. Pass the mode explicitly when it
+matters, because a default can change. Delegate does not infer the mode from the
+terminal, a script or the calling agent.
+
+`dispatch`, `continue` and `preflight` name the mode in `interaction_mode`. After
+a failure the field is either absent or the mode Delegate settled for this
+request; it does not establish which mode a saved task uses.
+
+An unsupported mode is refused before a task is created; it is never changed for
+you. If the provider's default is interactive but this request cannot be, the
+`dispatch` refusal has `failure.reason_code: default_interactive_unsupported` and
+its error names the default. Repeat the request with `--interactive=false` for an
+ordinary task, or choose a supported permission mode. `dispatch --resume-task`
+follows the New `dispatch` row; use `continue` to keep the predecessor's mode.
 
 ## Respond to questions
 

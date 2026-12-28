@@ -26,7 +26,7 @@ PROFILES: dict[str, ProviderProfile] = {
         "authentication_status": ("auth", "status"),
     },
     "codex:exec": {
-        "executable": "codex", "modes": ("read-only", "workspace-write"),
+        "executable": "codex", "modes": ("read-only", "workspace-write", "unrestricted"),
         "default_mode": "read-only",
     },
     "codex:review": {

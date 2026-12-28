@@ -1,6 +1,7 @@
 package continuecmd
 
 import (
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/connectorselect"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	"github.com/hishamkaram/delegation-layer/internal/resourceadmission"
@@ -39,10 +40,12 @@ type ContinuationResult struct {
 	Root, RootID, PredecessorID string
 	Workspace                   *workspacedescription.Description
 	Mode                        providercontract.ContinuationMode
-	SessionSource               sessionref.ContinuationSessionSource
-	Runner                      string
-	Supervisor                  *supervisorref.SupervisorRef
-	Dispatch                    *dispatchresult.DispatchResult
+	// InteractionMode is empty until the successor's mode is settled.
+	InteractionMode interactionmode.Mode
+	SessionSource   sessionref.ContinuationSessionSource
+	Runner          string
+	Supervisor      *supervisorref.SupervisorRef
+	Dispatch        *dispatchresult.DispatchResult
 	// Resources is the continuation's initial invocation-local assessment;
 	// a dispatched successor reports its own latest assessment instead.
 	Resources *resourceadmission.Assessment

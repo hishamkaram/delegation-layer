@@ -1,6 +1,7 @@
 package dispatchview
 
 import (
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
 	"github.com/hishamkaram/delegation-layer/internal/app/creationview"
 	"github.com/hishamkaram/delegation-layer/internal/app/dispatchcustody"
@@ -17,6 +18,7 @@ func Result(observed dispatchresult.DispatchResult) (controlresponse.Envelope, i
 	response := controlresponse.New("dispatch")
 	response.RootID, response.TaskID = observed.RootID, observed.TaskID
 	response.TaskRecord = Record(observed.Record)
+	response.InteractionMode = interactionMode(observed)
 	response.Team = observed.Team.Clone()
 	result, code, cause := primary(response, observed)
 	if observed.Workspace != nil {
@@ -47,6 +49,15 @@ func primary(response controlresponse.Envelope, observed dispatchresult.Dispatch
 		fallback = code
 	}
 	return commandfailure.Result(response, observed.Failure, exitcode.Classify(observed.Failure, fallback))
+}
+
+// interactionMode prefers the saved task a retry found over the mode this
+// request settled, and names none when that task was not accepted.
+func interactionMode(observed dispatchresult.DispatchResult) interactionmode.Mode {
+	if observed.Existing != nil && observed.Existing.Creation == nil {
+		return observed.Existing.InteractionMode
+	}
+	return observed.InteractionMode
 }
 
 func Record(record dispatchresult.TaskRecordPresence) string {

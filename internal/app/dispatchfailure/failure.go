@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	admissionfailure "github.com/hishamkaram/delegation-layer/internal/admission/failure"
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/app/failureview"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorfailure"
 	"github.com/hishamkaram/delegation-layer/internal/app/teamfailure"
@@ -77,11 +78,26 @@ func Classify(err error, taskRecord string) failureview.Failure {
 	if code == "provider_unavailable" && providerrefusal.NativeCapabilityUnavailable(err) {
 		failure.ReasonCode = providerCapabilityChangedReason
 	}
+	failure = explainDefaultRefusal(failure, err)
 	if failure.NextAction == "retry_later" {
 		failure.RetryAfterSeconds = resourceRetryAfterSeconds
 	}
 	if stage == "inspect-provider" {
 		failure.Inspection = inspectionFailureResponse(err)
+	}
+	return failure
+}
+
+// defaultInteractiveReason marks a request that only the provider's interactive
+// default made unsupported. The caller corrects it with --interactive=false, so
+// it needs neither another provider nor another permission.
+const defaultInteractiveReason = "default_interactive_unsupported"
+
+func explainDefaultRefusal(failure failureview.Failure, err error) failureview.Failure {
+	var refused *interactionmode.DefaultRefusedError
+	unsupported := failure.Code == "unsupported_option" || failure.Code == "unsupported_cwd_encoding"
+	if unsupported && errors.As(err, &refused) {
+		failure.ReasonCode, failure.NextAction = defaultInteractiveReason, "correct_request"
 	}
 	return failure
 }
@@ -111,6 +127,8 @@ func continuationFailureReason(err error) string {
 // refusal is a capability the recorded launch requires and the installed CLI
 // no longer offers. Its public detail is fixed and names no provider value.
 const providerCapabilityChangedReason = "provider_capability_changed"
+
+const defaultInteractiveDetail = "This provider starts interactive tasks by default, but this request cannot be interactive. Pass --interactive=false to start an ordinary task."
 
 const runtimeRestartPendingReason = "runtime_restart_pending"
 
@@ -412,6 +430,8 @@ func PublicError(failure failureview.Failure, err error) error {
 		return failureview.Fixed(failureview.Message(failure.Code)+" Check delegate supervisor status --json with the same root. If an upgrade is pending, keep its operation ID. Check the original task ID before resubmitting.", err)
 	case failure.Code == "invalid_request" && runnerRequestDetail(failure.ReasonCode) != "":
 		return failureview.Fixed(failureview.Message(failure.Code)+" "+runnerRequestDetail(failure.ReasonCode), err)
+	case failure.ReasonCode == defaultInteractiveReason:
+		return failureview.Fixed(defaultInteractiveDetail, err)
 	case failure.ReasonCode == providerCapabilityChangedReason:
 		return failureview.Fixed(failureview.Message(failure.Code)+" "+providerCapabilityChangedDetail, err)
 	default:

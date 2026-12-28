@@ -20,6 +20,7 @@ import (
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	providerinspection "github.com/hishamkaram/delegation-layer/internal/provider/inspection"
 	providernative "github.com/hishamkaram/delegation-layer/internal/provider/native"
+	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
@@ -361,6 +362,64 @@ func requireSuccessorMatchesReconstruction(t *testing.T, request taskspec.TaskRe
 	}
 	if skip := slices.Contains(got.Plan.Arguments, "--skip-git-repo-check"); skip != reference.Equal(cxcontract.ReferenceForMode(request.Mode)) {
 		t.Fatalf("git-check flag=%t for predicate %+v", skip, reference)
+	}
+}
+
+// An interactive predicate describes the app-server protocol, so an ordinary
+// turn that follows an interactive task is judged by the current exec
+// predicate. Rebuilding an existing task keeps its own recorded predicate.
+func TestOrdinarySuccessorOfInteractiveTaskUsesTheCurrentExecPredicate(t *testing.T) {
+	for _, mode := range []string{cxcontract.Mode, cxcontract.WorkspaceWriteMode, cxcontract.UnrestrictedMode} {
+		fixture := newSuccessorFixture(t, mode)
+		fresh, err := PrepareCandidate(fixture.request, fixture.providedEnv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := fresh.Admit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, revision := range cxinteraction.Revisions() {
+			source := revision.Reference(mode)
+			t.Run(mode+"/"+source.Version, func(t *testing.T) {
+				meta := snapshotMeta(fixture.meta)
+				meta.Predicate = source
+				requireOrdinarySuccessor(t, fixture, meta, mode, want)
+				requireRecordedPredicate(t, fixture, meta)
+			})
+		}
+	}
+}
+
+func requireOrdinarySuccessor(t *testing.T, fixture successorFixture, meta taskmeta.MetaRecord, mode string, want providerprofile.PreparedProfile) {
+	t.Helper()
+	before := snapshotMeta(meta)
+	successor, err := PrepareSuccessorCandidate(fixture.request, meta, fixture.providedEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireMetaUnchanged(t, meta, before)
+	got, err := successor.Admit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Plan.Predicate.Equal(cxcontract.ReferenceForMode(mode)) || !reflect.DeepEqual(got.Plan, want.Plan) || got.RuntimePreflightSHA256 != want.RuntimePreflightSHA256 {
+		t.Fatalf("successor predicate %+v args %q, want the fresh ordinary admission %+v args %q", got.Plan.Predicate, got.Plan.Arguments, want.Plan.Predicate, want.Plan.Arguments)
+	}
+}
+
+func requireRecordedPredicate(t *testing.T, fixture successorFixture, meta taskmeta.MetaRecord) {
+	t.Helper()
+	existing, err := PrepareExistingCandidate(fixture.request, meta, fixture.providedEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebuilt, err := existing.Admit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rebuilt.Plan.Predicate.Equal(meta.Predicate) {
+		t.Fatalf("reconstruction predicate %+v, want its recorded %+v", rebuilt.Plan.Predicate, meta.Predicate)
 	}
 }
 

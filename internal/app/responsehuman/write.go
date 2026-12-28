@@ -83,6 +83,9 @@ func writeHumanSummary(output *strings.Builder, response controlresponse.Envelop
 	if response.Status != "" {
 		fmt.Fprintf(output, " status=%s", response.Status)
 	}
+	if response.InteractionMode != "" {
+		fmt.Fprintf(output, " interaction_mode=%s", response.InteractionMode)
+	}
 	output.WriteByte('\n')
 	if response.Status == taskview.CancelledBeforeLaunch && response.Error == "" {
 		fmt.Fprintln(output, taskview.CancellationMessage)

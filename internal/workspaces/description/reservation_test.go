@@ -42,6 +42,30 @@ func TestSeededDescribeClosedWorkspaceReservationUsesLatestIdentity(t *testing.T
 	}
 }
 
+func TestDescribeNamesTheTaskThatHoldsABusyWorkspace(t *testing.T) {
+	holder := strings.Repeat("7", 32)
+	for kind, want := range map[string]string{usecontract.SubjectAdmission: holder, usecontract.SubjectOperation: ""} {
+		t.Run(kind, func(t *testing.T) {
+			_, resource := resourcefixture.NewFinalizeFixture(t)
+			reservation, err := resource.Reserve(t.Context(), usecontract.Subject{Kind: kind, ID: holder, SHA256: taskdigest.ComputeSHA256([]byte("use"))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			busy, err := workspacedescription.Describe(t.Context(), resource)
+			if err != nil || busy.State != "busy" || busy.HeldByTaskID != want {
+				t.Fatalf("busy workspace = %+v, %v; want holder %q", busy, err, want)
+			}
+			if err = resource.CloseReservation(t.Context(), reservation, "aborted-not-launched", ""); err != nil {
+				t.Fatal(err)
+			}
+			free, err := workspacedescription.Describe(t.Context(), resource)
+			if err != nil || free.State == "busy" || free.HeldByTaskID != "" {
+				t.Fatalf("free workspace still names a holder: %+v, %v", free, err)
+			}
+		})
+	}
+}
+
 func TestSeededWorkspaceObservationAndForgetIntentSerialize(t *testing.T) {
 	_, resource := resourcefixture.NewFinalizeFixture(t)
 	intent := forgetcontract.ForgetIntent{SchemaVersion: task.SchemaVersion, WorkspaceID: resource.Request().WorkspaceID, OperationID: strings.Repeat("c", 32), BudgetNanos: int64(time.Minute), Deadline: time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)}

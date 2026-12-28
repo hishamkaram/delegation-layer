@@ -13,6 +13,9 @@ func validateInteractionCapability(description providercontract.Description) err
 	if declared != (capability.Clarification || capability.Steering) {
 		return fmt.Errorf("%w: inconsistent interaction options", ErrInvalidDescriptor)
 	}
+	if description.DefaultInteractive && !declared {
+		return fmt.Errorf("%w: interactive default without interaction support", ErrInvalidDescriptor)
+	}
 	if declared && len(capability.SupportedModes) == 0 {
 		return fmt.Errorf("%w: missing interaction permission modes", ErrInvalidDescriptor)
 	}

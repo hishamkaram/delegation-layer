@@ -174,3 +174,70 @@ func TestRecordedRequestRetainsStrictReadBoundary(t *testing.T) {
 		}
 	})
 }
+
+// Any part of the prepared set is a legal interruption until submission or
+// launch begins, but creation makes both locks before the first record.
+func TestSavedRequestSeparatesInterruptedCreationFromDamage(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		missing []string
+		guard   string
+		saved   bool
+		failure error
+	}{
+		{name: "complete", saved: true},
+		{name: "no metadata", missing: []string{"meta.json"}, saved: true},
+		{name: "metadata only", missing: []string{"brief.md", "task.json"}},
+		{name: "no records", missing: []string{"brief.md", "task.json", "meta.json"}},
+		{name: "submitted without a request", missing: []string{"task.json"}, guard: "submit.json", failure: task.ErrInvariantFault},
+		{name: "launched without a request", missing: []string{"task.json"}, guard: "provider.start", failure: task.ErrInvariantFault},
+		{name: "no lock and no records", missing: []string{".admission.lock", ".run.lock", "brief.md", "task.json", "meta.json"}},
+		{name: "one lock and no records", missing: []string{".run.lock", "brief.md", "task.json", "meta.json"}},
+		{name: "records without the admission lock", missing: []string{".admission.lock"}, failure: task.ErrEvidenceFault},
+		{name: "records without the run lock", missing: []string{".run.lock"}, failure: task.ErrEvidenceFault},
+		{name: "only a guard without locks", missing: []string{".admission.lock", ".run.lock", "brief.md", "task.json", "meta.json"}, guard: "submit.json", failure: task.ErrEvidenceFault},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store, td, want := savedRequestTask(t)
+			for _, name := range test.missing {
+				testassert.Must(t, os.Remove(filepath.Join(td.Dir, name)))
+			}
+			if test.guard != "" {
+				testfiles.Write(t, filepath.Join(td.Dir, test.guard), []byte("{}"))
+			}
+			got, exists, err := store.SavedRequest(td.TaskID)
+			if exists != (test.saved || test.failure != nil) || !errors.Is(err, test.failure) {
+				t.Fatalf("saved request exists=%t err=%v", exists, err)
+			}
+			if test.saved && !reflect.DeepEqual(got, want) || !test.saved && got != nil {
+				t.Fatalf("saved request = %+v", got)
+			}
+		})
+	}
+}
+
+func TestSavedRequestReportsUnknownAndDamagedTasks(t *testing.T) {
+	t.Run("unknown task", func(t *testing.T) {
+		store, _, _ := savedRequestTask(t)
+		if got, exists, err := store.SavedRequest(strings.Repeat("9", 32)); got != nil || exists || err != nil {
+			t.Fatalf("unknown task = %+v, %t, %v", got, exists, err)
+		}
+	})
+	t.Run("damaged request", func(t *testing.T) {
+		store, td, _ := savedRequestTask(t)
+		testfiles.Write(t, filepath.Join(td.Dir, "task.json"), []byte("{}"))
+		if got, exists, err := store.SavedRequest(td.TaskID); got != nil || !exists || err == nil {
+			t.Fatalf("damaged request = %+v, %t, %v", got, exists, err)
+		}
+	})
+}
+
+func savedRequestTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *taskspec.TaskRecord) {
+	t.Helper()
+	store := storefixture.Open(t, taskdir.InitStore)
+	request, meta, brief := taskfixture.Input(t, store.RootID)
+	td, err := store.CreateTask(request.TaskID, request, brief, meta)
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, td.Close()) })
+	return store, td, request
+}
