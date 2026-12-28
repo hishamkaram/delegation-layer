@@ -1,24 +1,22 @@
 package transferfixture
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/remote"
 	"github.com/hishamkaram/delegation-layer/internal/remote/intentrecord"
 	remotesnapshot "github.com/hishamkaram/delegation-layer/internal/remote/payload/snapshot"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
 )
 
 func SentOrigin(t *testing.T) (*taskdir.Store, string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	t.Cleanup(cancel)
+	ctx := transferbudget.Context(t)
 	store, _, _ := lifecyclefixture.NewAppTestTask(t, false)
 	id := strings.Repeat("a", 32)
 	source := t.TempDir()

@@ -11,6 +11,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/transferfixture"
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/retirement"
 	remotesnapshot "github.com/hishamkaram/delegation-layer/internal/remote/payload/snapshot"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	filemanifest "github.com/hishamkaram/delegation-layer/internal/remotefiles/manifest"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
@@ -21,19 +22,20 @@ import (
 // records. Loading it and resuming its preparation each prove them: with the
 // proof failing neither returns a manifest or an open snapshot.
 func TestSnapshotProvesItsFrozenManifestBeforeReturningBytes(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, id := transferfixture.SentOrigin(t)
 	fault := prooffixture.ArmReference(t, store, id)
-	manifest, snapshot, err := remotesnapshot.LoadSnapshot(t.Context(), store, id)
+	manifest, snapshot, err := remotesnapshot.LoadSnapshot(ctx, store, id)
 	if !errors.Is(err, prooferr.ErrUncertainDurability) || snapshot != nil || !reflect.DeepEqual(manifest, filemanifest.Manifest{}) || fault.Refused() == 0 {
 		t.Fatalf("load over an unproven frozen manifest = %+v, %v, %v after %d refused proofs; want uncertain durability and nothing returned", manifest, snapshot, err, fault.Refused())
 	}
 	fault.ResetRefusals()
-	manifest, snapshot, err = remotesnapshot.PrepareSnapshot(t.Context(), store, id, t.TempDir(), []string{"input"})
+	manifest, snapshot, err = remotesnapshot.PrepareSnapshot(ctx, store, id, t.TempDir(), []string{"input"})
 	if !errors.Is(err, prooferr.ErrUncertainDurability) || snapshot != nil || !reflect.DeepEqual(manifest, filemanifest.Manifest{}) || fault.Refused() == 0 {
 		t.Fatalf("resumed preparation over an unproven frozen manifest = %+v, %v, %v after %d refused proofs; want uncertain durability and nothing returned", manifest, snapshot, err, fault.Refused())
 	}
 	fault.Disarm()
-	manifest, snapshot, err = remotesnapshot.LoadSnapshot(t.Context(), store, id)
+	manifest, snapshot, err = remotesnapshot.LoadSnapshot(ctx, store, id)
 	if err != nil || len(manifest.Entries) != 1 {
 		t.Fatalf("load over a proven frozen manifest = %+v, %v; want its one entry", manifest, err)
 	}
@@ -45,17 +47,18 @@ func TestSnapshotProvesItsFrozenManifestBeforeReturningBytes(t *testing.T) {
 // A use of a retired snapshot is refused on the tombstone. With the tombstone
 // unproven the refusal is not given; the proof's failure is reported instead.
 func TestRetiredSnapshotRefusalProvesTheTombstone(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, id := transferfixture.SentOrigin(t)
-	if report, err := retirement.Retire(t.Context(), store, id, remotedata.Origin, true); err != nil || !report.Applied {
+	if report, err := retirement.Retire(ctx, store, id, remotedata.Origin, true); err != nil || !report.Applied {
 		t.Fatalf("retire = %+v, %v", report, err)
 	}
 	fault := prooffixture.ArmReference(t, store, id)
-	_, snapshot, err := remotesnapshot.LoadSnapshot(t.Context(), store, id)
+	_, snapshot, err := remotesnapshot.LoadSnapshot(ctx, store, id)
 	if !errors.Is(err, prooferr.ErrUncertainDurability) || errors.Is(err, taskdir.ErrRemoteDataRetired) || snapshot != nil || fault.Refused() == 0 {
 		t.Fatalf("load over an unproven tombstone = %v after %d refused proofs; want uncertain durability and no refusal", err, fault.Refused())
 	}
 	fault.Disarm()
-	if _, _, err = remotesnapshot.LoadSnapshot(t.Context(), store, id); !errors.Is(err, taskdir.ErrRemoteDataRetired) {
+	if _, _, err = remotesnapshot.LoadSnapshot(ctx, store, id); !errors.Is(err, taskdir.ErrRemoteDataRetired) {
 		t.Fatalf("load over a proven tombstone = %v, want retired", err)
 	}
 }
@@ -64,8 +67,9 @@ func TestRetiredSnapshotRefusalProvesTheTombstone(t *testing.T) {
 // read from it. With the manifest unproven nothing is frozen: a file missing
 // from the snapshot stays missing. A retry over a proven manifest freezes it.
 func TestResumedSnapshotProvesItsManifestBeforeFreezingBytes(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, id := transferfixture.SentOrigin(t)
-	_, snapshot, err := remotesnapshot.LoadSnapshot(t.Context(), store, id)
+	_, snapshot, err := remotesnapshot.LoadSnapshot(ctx, store, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +82,7 @@ func TestResumedSnapshotProvesItsManifestBeforeFreezingBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	fault := prooffixture.ArmReference(t, store, id)
-	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(t.Context(), store, id, source, []string{"input"})
+	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(ctx, store, id, source, []string{"input"})
 	if !errors.Is(err, prooferr.ErrUncertainDurability) || snapshot != nil || !reflect.DeepEqual(manifest, filemanifest.Manifest{}) || fault.Refused() == 0 {
 		t.Fatalf("resumed freeze over an unproven manifest = %+v, %v, %v after %d refused proofs; want uncertain durability and nothing returned", manifest, snapshot, err, fault.Refused())
 	}
@@ -86,7 +90,7 @@ func TestResumedSnapshotProvesItsManifestBeforeFreezingBytes(t *testing.T) {
 		t.Fatalf("bytes frozen over an unproven manifest: %v", statErr)
 	}
 	fault.Disarm()
-	if _, snapshot, err = remotesnapshot.PrepareSnapshot(t.Context(), store, id, source, []string{"input"}); err != nil {
+	if _, snapshot, err = remotesnapshot.PrepareSnapshot(ctx, store, id, source, []string{"input"}); err != nil {
 		t.Fatalf("resumed freeze over a proven manifest: %v", err)
 	}
 	data, err := os.ReadFile(frozen)

@@ -15,6 +15,7 @@ import (
 	remotesnapshot "github.com/hishamkaram/delegation-layer/internal/remote/payload/snapshot"
 	remoteupload "github.com/hishamkaram/delegation-layer/internal/remote/payload/upload"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	remotewire "github.com/hishamkaram/delegation-layer/internal/remote/wire"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
@@ -26,6 +27,7 @@ import (
 // manifest the journal holds. With those unproven the chunk is refused before
 // any byte is written, and it is accepted once the barrier succeeds.
 func TestRemoteStageProvesItsJournalBeforeWritingBytes(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	origin := supervisorfixtureinspection.NewInspectionStore(t)
 	destination := supervisorfixtureinspection.NewInspectionStore(t)
 	source := t.TempDir()
@@ -33,7 +35,7 @@ func TestRemoteStageProvesItsJournalBeforeWritingBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := strings.Repeat("b", 32)
-	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(t.Context(), origin, id, source, []string{"input.txt"})
+	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(ctx, origin, id, source, []string{"input.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +46,7 @@ func TestRemoteStageProvesItsJournalBeforeWritingBytes(t *testing.T) {
 	}()
 	intent := transferfixture.Intent(t, origin, destination, id, manifest)
 	begin := remoteprotocol.Request{Version: 1, Operation: remoteprotocol.StageBegin, TaskID: id, IntentSHA256: strings.Repeat("e", 64), Expected: &intent.Destination, Root: destination.Root, Transfer: &remoteprotocol.TransferRequest{Selector: "manifest"}, Manifest: &manifest}
-	if _, err = remoteinputs.Stage(t.Context(), destination, begin, remoteprotocol.Response{}); err != nil {
+	if _, err = remoteinputs.Stage(ctx, destination, begin, remoteprotocol.Response{}); err != nil {
 		t.Fatal(err)
 	}
 	chunk := begin
@@ -59,14 +61,14 @@ func TestRemoteStageProvesItsJournalBeforeWritingBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = remoteinputs.Stage(t.Context(), destination, chunk, remoteprotocol.Response{}); !errors.Is(err, prooferr.ErrUncertainDurability) || fault.Refused() == 0 {
+	if _, err = remoteinputs.Stage(ctx, destination, chunk, remoteprotocol.Response{}); !errors.Is(err, prooferr.ErrUncertainDurability) || fault.Refused() == 0 {
 		t.Fatalf("chunk over an unproven stage journal = %v after %d refused proofs, want uncertain durability from a refused proof", err, fault.Refused())
 	}
 	if _, statErr := os.Lstat(inputs); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("chunk opened its staged bytes at %s before its journal was proven: %v", inputs, statErr)
 	}
 	fault.Disarm()
-	response, err := remoteinputs.Stage(t.Context(), destination, chunk, remoteprotocol.Response{})
+	response, err := remoteinputs.Stage(ctx, destination, chunk, remoteprotocol.Response{})
 	if err != nil || response.Transfer == nil || response.Transfer.Offset != 6 {
 		t.Fatalf("chunk over a proven stage journal = %+v, %v; want offset 6", response.Transfer, err)
 	}
@@ -77,6 +79,7 @@ func TestRemoteStageProvesItsJournalBeforeWritingBytes(t *testing.T) {
 // response carries no completed transfer, on the wire as well; a retry over
 // a proven journal returns the receipt.
 func TestRemoteStageCommitReplayReturnsNoReceiptOverAnUnprovenReadiness(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	destination, commit, identity := committedStageReplay(t)
 	id := commit.TaskID
 	// A successful replay counts this journal's barriers; the transaction's
@@ -84,11 +87,11 @@ func TestRemoteStageCommitReplayReturnsNoReceiptOverAnUnprovenReadiness(t *testi
 	fault := prooffixture.NewFinalBarrier(filepath.Join(destination.Root, "remote-inputs", id))
 	destination.SetFaultInjector(fault)
 	t.Cleanup(func() { destination.SetFaultInjector(nil) })
-	if response, replayErr := remoteinputs.Stage(t.Context(), destination, commit, identity); replayErr != nil || response.Transfer == nil || !response.Transfer.Complete || fault.Barriers() < 2 {
+	if response, replayErr := remoteinputs.Stage(ctx, destination, commit, identity); replayErr != nil || response.Transfer == nil || !response.Transfer.Complete || fault.Barriers() < 2 {
 		t.Fatalf("commit replay = %+v, %v with %d barriers; want the completed receipt after a stage and a final proof", response.Transfer, replayErr, fault.Barriers())
 	}
 	fault.ArmLast()
-	response, err := remoteinputs.Stage(t.Context(), destination, commit, identity)
+	response, err := remoteinputs.Stage(ctx, destination, commit, identity)
 	if !errors.Is(err, prooferr.ErrUncertainDurability) || fault.Refused() != 1 || response.Transfer != nil || response.Identity != identity.Identity {
 		t.Fatalf("commit replay over an unproven readiness = %+v, %v after %d refused proofs; want uncertain durability, the identity and no receipt", response, err, fault.Refused())
 	}
@@ -101,7 +104,7 @@ func TestRemoteStageCommitReplayReturnsNoReceiptOverAnUnprovenReadiness(t *testi
 		t.Fatalf("decoded commit replay = %+v, %v; want no receipt", decoded.Transfer, err)
 	}
 	fault.Disarm()
-	response, err = remoteinputs.Stage(t.Context(), destination, commit, identity)
+	response, err = remoteinputs.Stage(ctx, destination, commit, identity)
 	if err != nil || response.Transfer == nil || !response.Transfer.Complete {
 		t.Fatalf("commit replay over a proven readiness = %+v, %v; want the completed receipt", response.Transfer, err)
 	}
@@ -111,6 +114,7 @@ func TestRemoteStageCommitReplayReturnsNoReceiptOverAnUnprovenReadiness(t *testi
 // request that replays that readiness.
 func committedStageReplay(t *testing.T) (*taskdir.Store, remoteprotocol.Request, remoteprotocol.Response) {
 	t.Helper()
+	ctx := transferbudget.Context(t)
 	origin := supervisorfixtureinspection.NewInspectionStore(t)
 	destination := supervisorfixtureinspection.NewInspectionStore(t)
 	source := t.TempDir()
@@ -118,7 +122,7 @@ func committedStageReplay(t *testing.T) (*taskdir.Store, remoteprotocol.Request,
 		t.Fatal(err)
 	}
 	id := strings.Repeat("b", 32)
-	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(t.Context(), origin, id, source, []string{"input.txt"})
+	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(ctx, origin, id, source, []string{"input.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +132,7 @@ func committedStageReplay(t *testing.T) (*taskdir.Store, remoteprotocol.Request,
 		}
 	}()
 	intent := transferfixture.Intent(t, origin, destination, id, manifest)
-	if _, err = remoteupload.UploadInputs(t.Context(), remote.Coordinator{Exchange: transferfixture.NewExchange(destination, false)}, intent, manifest, snapshot); err != nil {
+	if _, err = remoteupload.UploadInputs(ctx, remote.Coordinator{Exchange: transferfixture.NewExchange(destination, false)}, intent, manifest, snapshot); err != nil {
 		t.Fatal(err)
 	}
 	commit := remoteprotocol.Request{Version: 1, Operation: remoteprotocol.StageCommit, TaskID: id, IntentSHA256: transferfixture.MustDigest(t, intent), Expected: &intent.Destination, Root: destination.Root, Transfer: &remoteprotocol.TransferRequest{Selector: "inputs"}}

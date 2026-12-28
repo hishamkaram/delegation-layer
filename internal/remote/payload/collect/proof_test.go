@@ -9,15 +9,17 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/hishamkaram/delegation-layer/internal/remote"
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/prooffixture"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
-	"golang.org/x/sys/unix"
 )
 
 type downloadProofFixture struct {
@@ -30,9 +32,10 @@ type downloadProofFixture struct {
 
 func newDownloadProofFixture(t *testing.T) downloadProofFixture {
 	t.Helper()
+	ctx := transferbudget.Context(t)
 	store := supervisorfixtureinspection.NewInspectionStore(t)
 	intent := remoteprotocol.Intent{TaskID: strings.Repeat("c", 32), Destination: remoteprotocol.Identity{RootID: strings.Repeat("e", 32)}}
-	journal, err := store.OpenRemoteReferenceContext(t.Context(), intent.TaskID, true)
+	journal, err := store.OpenRemoteReferenceContext(ctx, intent.TaskID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +59,8 @@ func newDownloadProofFixture(t *testing.T) downloadProofFixture {
 
 func (f downloadProofFixture) open(t *testing.T) error {
 	t.Helper()
-	return f.journal.WithLock(t.Context(), func(tx *taskdir.ControlTransaction) error {
+	ctx := transferbudget.Context(t)
+	return f.journal.WithLock(ctx, func(tx *taskdir.ControlTransaction) error {
 		directory, err := openOwnedDownloadDirectory(f.parent, f.out, f.intent, tx)
 		if directory != nil {
 			err = errors.Join(err, directory.Close())
@@ -78,6 +82,7 @@ func (f downloadProofFixture) armJournalProofFault(t *testing.T) *prooffixture.B
 // made. With that proof failing no directory appears; once it succeeds the
 // same reservation creates and claims it.
 func TestRemoteDownloadProvesAnExistingReservationBeforeCreatingTheDirectory(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	fixture := newDownloadProofFixture(t)
 	canonical, err := filepath.EvalSymlinks(fixture.out)
 	if err != nil {
@@ -85,7 +90,7 @@ func TestRemoteDownloadProvesAnExistingReservationBeforeCreatingTheDirectory(t *
 	}
 	hash := sha256.Sum256([]byte(canonical))
 	reservation := remoteDownloadReservation{Path: canonical, Destination: fixture.intent.Destination, TaskID: fixture.intent.TaskID}
-	if _, err = fixture.journal.PutContext(t.Context(), "pending-download-"+hex.EncodeToString(hash[:16])+".json", reservation); err != nil {
+	if _, err = fixture.journal.PutContext(ctx, "pending-download-"+hex.EncodeToString(hash[:16])+".json", reservation); err != nil {
 		t.Fatal(err)
 	}
 	fault := fixture.armJournalProofFault(t)
@@ -107,6 +112,7 @@ func TestRemoteDownloadProvesAnExistingReservationBeforeCreatingTheDirectory(t *
 // CollectFiles opens the owned directory inside its transaction; a final
 // proof failing after that open must not leak the directory handle.
 func TestRemoteCollectFilesClosesTheDirectoryWhenItsOwnerProofFails(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	fixture := newDownloadProofFixture(t)
 	if err := fixture.open(t); err != nil {
 		t.Fatal(err)
@@ -115,7 +121,7 @@ func TestRemoteCollectFilesClosesTheDirectoryWhenItsOwnerProofFails(t *testing.T
 	before := openDescriptorCount(t)
 	const attempts = 16
 	for range attempts {
-		if _, err := CollectFiles(t.Context(), fixture.store, remote.Coordinator{}, fixture.intent, fixture.out); !errors.Is(err, prooferr.ErrUncertainDurability) {
+		if _, err := CollectFiles(ctx, fixture.store, remote.Coordinator{}, fixture.intent, fixture.out); !errors.Is(err, prooferr.ErrUncertainDurability) {
 			t.Fatalf("collect over an unproven download owner = %v; want uncertain durability", err)
 		}
 	}
@@ -168,12 +174,13 @@ func (f *stageUnlockFault) OnFlock(path string, operation int) error {
 // lock; a failed release must not leak that directory handle, and the journal
 // stays usable once the release succeeds again.
 func TestRemoteCollectFilesClosesTheStagingDirectoryWhenItsUnlockFails(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	fixture := newDownloadProofFixture(t)
 	fault := &stageUnlockFault{journal: filepath.Join(fixture.store.Root, "remote-refs", fixture.intent.TaskID)}
 	fixture.store.SetFaultInjector(fault)
 	t.Cleanup(func() { fixture.store.SetFaultInjector(nil) })
 	before := openDescriptorCount(t)
-	_, err := CollectFiles(t.Context(), fixture.store, remote.Coordinator{}, fixture.intent, fixture.out)
+	_, err := CollectFiles(ctx, fixture.store, remote.Coordinator{}, fixture.intent, fixture.out)
 	after := openDescriptorCount(t)
 	if err == nil || fault.refused != 1 || after != before {
 		t.Fatalf("collect with a failed staging unlock = %v after %d refused unlocks, descriptors %d -> %d; want the failure and no leaked handle", err, fault.refused, before, after)

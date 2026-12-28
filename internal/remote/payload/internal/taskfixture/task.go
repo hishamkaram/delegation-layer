@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -39,7 +40,8 @@ func Complete(t *testing.T, td *taskdir.TaskDir) {
 
 func Reader(t *testing.T, store *taskdir.Store) *taskdir.ReadOnlyStore {
 	t.Helper()
-	reader, err := store.RemoteReader(t.Context(), store.Root)
+	ctx := transferbudget.Context(t)
+	reader, err := store.RemoteReader(ctx, store.Root)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,6 +16,7 @@ import (
 	remotesnapshot "github.com/hishamkaram/delegation-layer/internal/remote/payload/snapshot"
 	remoteupload "github.com/hishamkaram/delegation-layer/internal/remote/payload/upload"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	filemanifest "github.com/hishamkaram/delegation-layer/internal/remotefiles/manifest"
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -35,6 +36,7 @@ type stagedInputs struct {
 
 func newStagedInputs(t *testing.T) stagedInputs {
 	t.Helper()
+	ctx := transferbudget.Context(t)
 	origin := supervisorfixtureinspection.NewInspectionStore(t)
 	destination := supervisorfixtureinspection.NewInspectionStore(t)
 	source := t.TempDir()
@@ -42,7 +44,7 @@ func newStagedInputs(t *testing.T) stagedInputs {
 		t.Fatal(err)
 	}
 	id := strings.Repeat("b", 32)
-	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(t.Context(), origin, id, source, []string{"input.txt"})
+	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(ctx, origin, id, source, []string{"input.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +54,7 @@ func newStagedInputs(t *testing.T) stagedInputs {
 		}
 	})
 	intent := transferfixture.Intent(t, origin, destination, id, manifest)
-	if _, err = remoteupload.UploadInputs(t.Context(), remote.Coordinator{Exchange: transferfixture.NewExchange(destination, false)}, intent, manifest, snapshot); err != nil {
+	if _, err = remoteupload.UploadInputs(ctx, remote.Coordinator{Exchange: transferfixture.NewExchange(destination, false)}, intent, manifest, snapshot); err != nil {
 		t.Fatal(err)
 	}
 	digest := transferfixture.MustDigest(t, intent)
@@ -67,12 +69,13 @@ func newStagedInputs(t *testing.T) stagedInputs {
 // replaceRecord swaps a journal record for value, as a different winner.
 func (s stagedInputs) replaceRecord(t *testing.T, name string, value any) {
 	t.Helper()
-	journal, err := s.destination.OpenRemoteInputJournalContext(t.Context(), s.intent.TaskID, false)
+	ctx := transferbudget.Context(t)
+	journal, err := s.destination.OpenRemoteInputJournalContext(ctx, s.intent.TaskID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = os.Remove(filepath.Join(s.journal, name)); err == nil {
-		_, err = journal.PutContext(t.Context(), name, value)
+		_, err = journal.PutContext(ctx, name, value)
 	}
 	if err = errors.Join(err, journal.Close()); err != nil {
 		t.Fatal(err)
@@ -81,7 +84,8 @@ func (s stagedInputs) replaceRecord(t *testing.T, name string, value any) {
 
 func (s stagedInputs) stage(t *testing.T, request remoteprotocol.Request) error {
 	t.Helper()
-	response, err := remoteinputs.Stage(t.Context(), s.destination, request, s.identity)
+	ctx := transferbudget.Context(t)
+	response, err := remoteinputs.Stage(ctx, s.destination, request, s.identity)
 	if err != nil && response.Transfer != nil {
 		t.Errorf("stage returned receipt %+v beside its refusal %v", response.Transfer, err)
 	}
@@ -112,15 +116,16 @@ func TestStageManifestMismatchIsReportedOnlyOnceProven(t *testing.T) {
 // Admission refuses staged inputs of another intent only once the stage owner
 // and readiness are proven.
 func TestStagedInputsMismatchIsReportedOnlyOnceProven(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	staged := newStagedInputs(t)
 	moved := staged.intent
 	moved.RemoteCwd += "-elsewhere"
 	attempts := map[string]func() error{
 		"another intent": func() error {
-			return binding.VerifyInputs(t.Context(), staged.destination, staged.intent, strings.Repeat("f", 64))
+			return binding.VerifyInputs(ctx, staged.destination, staged.intent, strings.Repeat("f", 64))
 		},
 		"another workspace": func() error {
-			return binding.VerifyInputs(t.Context(), staged.destination, moved, staged.digest)
+			return binding.VerifyInputs(ctx, staged.destination, moved, staged.digest)
 		},
 	}
 	for name, attempt := range attempts {

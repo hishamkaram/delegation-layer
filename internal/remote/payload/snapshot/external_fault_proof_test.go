@@ -10,6 +10,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/bytejournal"
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/prooffixture"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	filemanifest "github.com/hishamkaram/delegation-layer/internal/remotefiles/manifest"
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
@@ -23,11 +24,12 @@ import (
 // the caller's files, outside the journal; that fault is kept beside a
 // failed proof of the layout read.
 func TestSnapshotSourceFaultSurvivesAFailedLayoutProof(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store := supervisorfixtureinspection.NewInspectionStore(t)
 	id := strings.Repeat("d", 32)
 	source := t.TempDir()
 	prepare := func() error {
-		_, snapshot, err := PrepareSnapshot(t.Context(), store, id, source, []string{"missing"})
+		_, snapshot, err := PrepareSnapshot(ctx, store, id, source, []string{"missing"})
 		if snapshot != nil {
 			err = errors.Join(err, snapshot.Close())
 		}
@@ -43,9 +45,10 @@ func TestSnapshotSourceFaultSurvivesAFailedLayoutProof(t *testing.T) {
 // Cancel the source read only after the transaction has selected a layout.
 // Cancelling the outer operation earlier could bypass the manifest entirely.
 func TestSnapshotCancellationSurvivesAFailedLayoutProof(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store := supervisorfixtureinspection.NewInspectionStore(t)
 	id := strings.Repeat("d", 32)
-	journal, err := store.OpenRemoteReferenceContext(t.Context(), id, true)
+	journal, err := store.OpenRemoteReferenceContext(ctx, id, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +57,7 @@ func TestSnapshotCancellationSurvivesAFailedLayoutProof(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	if err = journal.WithLock(t.Context(), func(tx *taskdir.ControlTransaction) error {
+	if err = journal.WithLock(ctx, func(tx *taskdir.ControlTransaction) error {
 		_, layoutErr := bytejournal.SnapshotLayout(tx, true)
 		return layoutErr
 	}); err != nil {
@@ -73,13 +76,13 @@ func TestSnapshotCancellationSurvivesAFailedLayoutProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	attempt := func() error {
-		return journal.WithLock(t.Context(), func(tx *taskdir.ControlTransaction) error {
+		return journal.WithLock(ctx, func(tx *taskdir.ControlTransaction) error {
 			if _, layoutErr := bytejournal.SnapshotLayout(tx, false); layoutErr != nil {
 				return layoutErr
 			}
-			ctx, cancel := context.WithCancel(t.Context())
+			canceled, cancel := context.WithCancel(ctx)
 			cancel()
-			_, buildErr := snapshotManifest(ctx, tx, source, []string{"input"})
+			_, buildErr := snapshotManifest(canceled, tx, source, []string{"input"})
 			return buildErr
 		})
 	}
@@ -89,6 +92,7 @@ func TestSnapshotCancellationSurvivesAFailedLayoutProof(t *testing.T) {
 // A valid selector can still name an oversized file. Its structural refusal
 // must wait for proof of the recorded layout, unlike a native source fault.
 func TestSnapshotSizeRefusalRequiresLayoutProof(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store := supervisorfixtureinspection.NewInspectionStore(t)
 	id := strings.Repeat("d", 32)
 	source := t.TempDir()
@@ -100,7 +104,7 @@ func TestSnapshotSizeRefusalRequiresLayoutProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	prepare := func() error {
-		manifest, snapshot, err := PrepareSnapshot(t.Context(), store, id, source, []string{"input"})
+		manifest, snapshot, err := PrepareSnapshot(ctx, store, id, source, []string{"input"})
 		if snapshot != nil || len(manifest.Entries) != 0 {
 			t.Fatalf("unexpected snapshot or manifest on refused input: %v", errors.Join(err, closeRoot(snapshot)))
 		}
@@ -126,10 +130,11 @@ func TestSnapshotSizeRefusalRequiresLayoutProof(t *testing.T) {
 
 func assertCorrectedSnapshot(t *testing.T, store *taskdir.Store, id, source string) {
 	t.Helper()
+	ctx := transferbudget.Context(t)
 	if err := os.WriteFile(filepath.Join(source, "input"), []byte("corrected"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	manifest, snapshot, err := PrepareSnapshot(t.Context(), store, id, source, []string{"input"})
+	manifest, snapshot, err := PrepareSnapshot(ctx, store, id, source, []string{"input"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +176,7 @@ func TestSnapshotOpenFaultSurvivesAFailedManifestProof(t *testing.T) {
 			}
 			broken.damage(t, snapshot)
 			prooffixture.AssertExternalFault(t, store, id, broken.external, func() error {
-				_, loaded, loadErr := LoadSnapshot(t.Context(), store, id)
+				_, loaded, loadErr := LoadSnapshot(transferbudget.Context(t), store, id)
 				return errors.Join(loadErr, closeRoot(loaded))
 			})
 		})
@@ -181,13 +186,14 @@ func TestSnapshotOpenFaultSurvivesAFailedManifestProof(t *testing.T) {
 // frozenSnapshot prepares one snapshot of a single input file.
 func frozenSnapshot(t *testing.T) (*taskdir.Store, string) {
 	t.Helper()
+	ctx := transferbudget.Context(t)
 	store := supervisorfixtureinspection.NewInspectionStore(t)
 	id := strings.Repeat("d", 32)
 	source := t.TempDir()
 	if err := os.WriteFile(filepath.Join(source, "input"), []byte("frozen"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, snapshot, err := PrepareSnapshot(t.Context(), store, id, source, []string{"input"})
+	_, snapshot, err := PrepareSnapshot(ctx, store, id, source, []string{"input"})
 	if err = errors.Join(err, closeRoot(snapshot)); err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/bootid"
@@ -37,31 +38,32 @@ import (
 )
 
 func TestRemoteOriginPreviewPreservesSnapshotAndUploadLease(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, id := transferfixture.SentOrigin(t)
 	reader := taskfixture.Reader(t, store)
-	usage, err := remoteusage.Usage(t.Context(), reader, id, remotedata.Origin)
+	usage, err := remoteusage.Usage(ctx, reader, id, remotedata.Origin)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if usage.LayoutVersion != 2 || len(usage.Families) != 1 || usage.Families[0].Bytes < 12 {
 		t.Fatalf("usage=%+v", usage)
 	}
-	preview, err := PreviewRetirement(t.Context(), reader, id, remotedata.Origin)
+	preview, err := PreviewRetirement(ctx, reader, id, remotedata.Origin)
 	if err != nil || !preview.Retirable || preview.Applied {
 		t.Fatalf("preview=%+v %v", preview, err)
 	}
-	_, snapshot, err := remotesnapshot.LoadSnapshot(t.Context(), store, id)
+	_, snapshot, err := remotesnapshot.LoadSnapshot(ctx, store, id)
 	if err != nil {
 		t.Fatal("preview removed bytes", err)
 	}
 	if err = snapshot.Close(); err != nil {
 		t.Fatal(err)
 	}
-	lease, err := store.AcquireRemoteByteUse(t.Context(), id, true, false)
+	lease, err := store.AcquireRemoteByteUse(ctx, id, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = Retire(t.Context(), store, id, remotedata.Origin, true); !errors.Is(err, task.ErrLockBusy) {
+	if _, err = Retire(ctx, store, id, remotedata.Origin, true); !errors.Is(err, task.ErrLockBusy) {
 		t.Fatalf("retire during upload=%v", err)
 	}
 	if err = lease.Close(); err != nil {
@@ -70,28 +72,29 @@ func TestRemoteOriginPreviewPreservesSnapshotAndUploadLease(t *testing.T) {
 }
 
 func TestRemoteOriginRetirementIsExplicitIdempotentAndKeepsHistory(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, id := transferfixture.SentOrigin(t)
 	reader := taskfixture.Reader(t, store)
-	report, err := Retire(t.Context(), store, id, remotedata.Origin, true)
+	report, err := Retire(ctx, store, id, remotedata.Origin, true)
 	if err != nil || !report.Applied {
 		t.Fatalf("apply=%+v %v", report, err)
 	}
-	again, err := Retire(t.Context(), store, id, remotedata.Origin, true)
+	again, err := Retire(ctx, store, id, remotedata.Origin, true)
 	if err != nil || !again.AlreadyDone {
 		t.Fatalf("repeat=%+v %v", again, err)
 	}
-	if _, _, err = remotesnapshot.LoadSnapshot(t.Context(), store, id); !errors.Is(err, taskdir.ErrRemoteDataRetired) {
+	if _, _, err = remotesnapshot.LoadSnapshot(ctx, store, id); !errors.Is(err, taskdir.ErrRemoteDataRetired) {
 		t.Fatalf("retired snapshot loaded %v", err)
 	}
-	usage, err := remoteusage.Usage(t.Context(), reader, id, remotedata.Origin)
+	usage, err := remoteusage.Usage(ctx, reader, id, remotedata.Origin)
 	if err != nil || !usage.Retired || usage.Families[0].Availability != "retired" {
 		t.Fatalf("retired usage=%+v %v", usage, err)
 	}
-	reference, err := remote.OpenReference(t.Context(), store, id, false)
+	reference, err := remote.OpenReference(ctx, store, id, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = reference.Intent(t.Context()); err != nil {
+	if _, err = reference.Intent(ctx); err != nil {
 		t.Fatal("history removed", err)
 	}
 	if err = reference.Close(); err != nil {
@@ -100,6 +103,7 @@ func TestRemoteOriginRetirementIsExplicitIdempotentAndKeepsHistory(t *testing.T)
 }
 
 func TestRemoteOriginRetirementBlocksUncreatedCrossRootConsumer(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	owner, id := transferfixture.SentOrigin(t)
 	consumer, _, original := lifecyclefixture.NewAppTestTask(t, false)
 	req := *original
@@ -109,21 +113,21 @@ func TestRemoteOriginRetirementBlocksUncreatedCrossRootConsumer(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.CanonicalCwd = filepath.Join(path, "workspace")
-	use, err := consumer.BeginRemoteDataUse(t.Context(), req)
+	use, err := consumer.BeginRemoteDataUse(ctx, req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = use.Register(t.Context()); err != nil {
+	if err = use.Register(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err = use.Close(); err != nil {
 		t.Fatal(err)
 	}
-	report, err := Retire(t.Context(), owner, id, remotedata.Origin, true)
+	report, err := Retire(ctx, owner, id, remotedata.Origin, true)
 	if !errors.Is(err, eligibility.ErrRetirementBlocked) || report.Applied || len(report.Blockers) != 1 {
 		t.Fatalf("unknown consumer=%+v %v", report, err)
 	}
-	_, snapshot, err := remotesnapshot.LoadSnapshot(t.Context(), owner, id)
+	_, snapshot, err := remotesnapshot.LoadSnapshot(ctx, owner, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +137,7 @@ func TestRemoteOriginRetirementBlocksUncreatedCrossRootConsumer(t *testing.T) {
 }
 
 func TestRemoteDestinationRetirementKeepsWorkspaceAndReceipts(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, seed, original := lifecyclefixture.NewAppTestTask(t, false)
 	_, meta, err := seed.PreparedRecords()
 	if err != nil {
@@ -155,21 +160,21 @@ func TestRemoteDestinationRetirementKeepsWorkspaceAndReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskfixture.Complete(t, td)
-	if report, e := Retire(t.Context(), store, req.TaskID, remotedata.Destination, true); !errors.Is(e, eligibility.ErrRetirementBlocked) || !reflect.DeepEqual(report.Blockers, []string{"capture_pending"}) {
+	if report, e := Retire(ctx, store, req.TaskID, remotedata.Destination, true); !errors.Is(e, eligibility.ErrRetirementBlocked) || !reflect.DeepEqual(report.Blockers, []string{"capture_pending"}) {
 		t.Fatalf("uncaptured output=%+v %v", report, e)
 	}
-	receipt, err := remotecapture.CaptureOutputs(t.Context(), store, td)
+	receipt, err := remotecapture.CaptureOutputs(ctx, store, td)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report, e := Retire(t.Context(), store, req.TaskID, remotedata.Destination, true); e != nil || !report.Applied {
+	if report, e := Retire(ctx, store, req.TaskID, remotedata.Destination, true); e != nil || !report.Applied {
 		t.Fatalf("retire destination=%+v %v", report, e)
 	}
 	if data, e := os.ReadFile(filepath.Join(req.CanonicalCwd, "result.txt")); e != nil || string(data) != "selected result" {
 		t.Fatalf("prepared cwd removed: %q %v", data, e)
 	}
 	assertRetirementFamiliesRemoved(t, store, req.TaskID)
-	repeated, err := remotecapture.CaptureOutputs(t.Context(), store, td)
+	repeated, err := remotecapture.CaptureOutputs(ctx, store, td)
 	if err != nil || !reflect.DeepEqual(receipt, repeated) {
 		t.Fatalf("retired capture changed: %+v %v", repeated, err)
 	}
@@ -177,6 +182,7 @@ func TestRemoteDestinationRetirementKeepsWorkspaceAndReceipts(t *testing.T) {
 }
 
 func TestRemoteDestinationRetirementBlocksLegacyInputConsumers(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, seed, original := lifecyclefixture.NewAppTestTask(t, false)
 	_, meta, err := seed.PreparedRecords()
 	if err != nil {
@@ -196,7 +202,7 @@ func TestRemoteDestinationRetirementBlocksLegacyInputConsumers(t *testing.T) {
 		}
 	})
 	taskfixture.Complete(t, td)
-	report, err := Retire(t.Context(), store, req.TaskID, remotedata.Destination, true)
+	report, err := Retire(ctx, store, req.TaskID, remotedata.Destination, true)
 	if !errors.Is(err, eligibility.ErrRetirementBlocked) || !reflect.DeepEqual(report.Blockers, []string{"legacy_inputs_consumers_unknown"}) {
 		t.Fatalf("legacy consumer=%+v %v", report, err)
 	}
@@ -218,32 +224,34 @@ func (f *retirementInterruption) OnAfterLinkDirBarrier(path string) error {
 }
 
 func TestRemoteOriginRetirementResumesAfterDurableTombstone(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, id := transferfixture.SentOrigin(t)
 	injected := errors.New("interruption after tombstone publication")
 	hook := &retirementInterruption{target: filepath.Join(store.Root, "remote-refs", id, "retirement.json"), failure: injected}
 	store.SetFaultInjector(hook)
-	if report, err := Retire(t.Context(), store, id, remotedata.Origin, true); !hook.fired || !errors.Is(err, injected) || report.Applied {
+	if report, err := Retire(ctx, store, id, remotedata.Origin, true); !hook.fired || !errors.Is(err, injected) || report.Applied {
 		t.Fatalf("interruption=%+v %v fired=%v", report, err, hook.fired)
 	}
 	store.SetFaultInjector(nil)
 	reader := taskfixture.Reader(t, store)
-	before, present, err := remotetombstone.ReadRetirement(t.Context(), reader, id, remotedata.Origin)
+	before, present, err := remotetombstone.ReadRetirement(ctx, reader, id, remotedata.Origin)
 	if err != nil || !present {
 		t.Fatalf("tombstone missing: %+v %v", before, err)
 	}
-	if _, _, err = remotesnapshot.LoadSnapshot(t.Context(), store, id); !errors.Is(err, taskdir.ErrRemoteDataRetired) {
+	if _, _, err = remotesnapshot.LoadSnapshot(ctx, store, id); !errors.Is(err, taskdir.ErrRemoteDataRetired) {
 		t.Fatalf("interrupted retirement admitted new use: %v", err)
 	}
-	if report, e := Retire(t.Context(), store, id, remotedata.Origin, true); e != nil || !report.Applied || report.AlreadyDone {
+	if report, e := Retire(ctx, store, id, remotedata.Origin, true); e != nil || !report.Applied || report.AlreadyDone {
 		t.Fatalf("resume=%+v %v", report, e)
 	}
-	after, present, err := remotetombstone.ReadRetirement(t.Context(), reader, id, remotedata.Origin)
+	after, present, err := remotetombstone.ReadRetirement(ctx, reader, id, remotedata.Origin)
 	if err != nil || !present || !reflect.DeepEqual(before, after) {
 		t.Fatalf("tombstone changed: before=%+v after=%+v %v", before, after, err)
 	}
 }
 
 func TestRemoteOriginRetirementWaitsForCanonicalConsumerClosure(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	owner, id := transferfixture.SentOrigin(t)
 	consumer, seed, original := lifecyclefixture.NewAppTestTask(t, false)
 	_, meta, err := seed.PreparedRecords()
@@ -257,7 +265,7 @@ func TestRemoteOriginRetirementWaitsForCanonicalConsumerClosure(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.CanonicalCwd = filepath.Join(path, "workspace")
-	use, err := consumer.BeginRemoteDataUse(t.Context(), req)
+	use, err := consumer.BeginRemoteDataUse(ctx, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +274,7 @@ func TestRemoteOriginRetirementWaitsForCanonicalConsumerClosure(t *testing.T) {
 			t.Error(e)
 		}
 	})
-	if err = use.Register(t.Context()); err != nil {
+	if err = use.Register(ctx); err != nil {
 		t.Fatal(err)
 	}
 	meta.TaskID, meta.SpecSHA256 = req.TaskID, ""
@@ -282,12 +290,12 @@ func TestRemoteOriginRetirementWaitsForCanonicalConsumerClosure(t *testing.T) {
 	if err = use.Close(); err != nil {
 		t.Fatal(err)
 	}
-	report, err := Retire(t.Context(), owner, id, remotedata.Origin, true)
+	report, err := Retire(ctx, owner, id, remotedata.Origin, true)
 	if !errors.Is(err, eligibility.ErrRetirementBlocked) || len(report.Blockers) != 1 {
 		t.Fatalf("live consumer=%+v %v", report, err)
 	}
 	taskfixture.Complete(t, td)
-	report, err = Retire(t.Context(), owner, id, remotedata.Origin, true)
+	report, err = Retire(ctx, owner, id, remotedata.Origin, true)
 	if err != nil || !report.Applied {
 		t.Fatalf("closed consumer=%+v %v", report, err)
 	}
@@ -310,14 +318,16 @@ func assertRetirementFamiliesRemoved(t *testing.T, store *taskdir.Store, id stri
 
 func assertRetiredOutputDownload(t *testing.T, store *taskdir.Store, req *taskspec.TaskRecord) {
 	t.Helper()
+	ctx := transferbudget.Context(t)
 	reader := taskfixture.Reader(t, store)
-	response := remotedownload.Download(t.Context(), reader, remoteprotocol.Request{Operation: remoteprotocol.Download, Root: store.Root, TaskID: req.TaskID, IntentSHA256: req.Remote.IntentSHA256, Expected: &remoteprotocol.Identity{RootID: store.RootID}, Transfer: &remoteprotocol.TransferRequest{Selector: "output:result.txt"}}, remoteprotocol.Response{})
+	response := remotedownload.Download(ctx, reader, remoteprotocol.Request{Operation: remoteprotocol.Download, Root: store.Root, TaskID: req.TaskID, IntentSHA256: req.Remote.IntentSHA256, Expected: &remoteprotocol.Identity{RootID: store.RootID}, Transfer: &remoteprotocol.TransferRequest{Selector: "output:result.txt"}}, remoteprotocol.Response{})
 	if response.Failure != nil || response.Transfer == nil || response.Transfer.Availability != "retired" {
 		t.Fatalf("retired download=%+v", response)
 	}
 }
 
 func TestOperatorDispositionDoesNotAuthorizeRemotePayloadRetirement(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, seed, original := lifecyclefixture.NewAppTestTask(t, false)
 	_, meta, err := seed.PreparedRecords()
 	requireDispositionRetirementTest(t, err)
@@ -338,7 +348,7 @@ func TestOperatorDispositionDoesNotAuthorizeRemotePayloadRetirement(t *testing.T
 	requireDispositionRetirementTest(t, err)
 	self, err := processwatch.ObserveProcess(os.Getpid())
 	requireDispositionRetirementTest(t, err)
-	owner, err := ownerlease.Acquire(t.Context(), t, td.AcquireLifetimeOwner)
+	owner, err := ownerlease.Acquire(ctx, t, td.AcquireLifetimeOwner)
 	requireDispositionRetirementTest(t, err)
 	t.Cleanup(func() {
 		if closeErr := owner.Release(); closeErr != nil {
@@ -346,11 +356,11 @@ func TestOperatorDispositionDoesNotAuthorizeRemotePayloadRetirement(t *testing.T
 		}
 	})
 	deadline := time.Now().Add(time.Hour)
-	_, err = td.RecordLifetimeIntentContext(t.Context(), lifetimefacts.LifetimeIntentFacts{ScopeKind: lifetimerecord.LifetimeScopeProcessGroup, Assurance: lifetimerecord.LifetimeAssuranceCooperative, ScopePlan: "retire-settlement", BootID: boot, Deadline: deadline})
+	_, err = td.RecordLifetimeIntentContext(ctx, lifetimefacts.LifetimeIntentFacts{ScopeKind: lifetimerecord.LifetimeScopeProcessGroup, Assurance: lifetimerecord.LifetimeAssuranceCooperative, ScopePlan: "retire-settlement", BootID: boot, Deadline: deadline})
 	requireDispositionRetirementTest(t, err)
-	_, err = td.RecordLifetimeRegistrationContext(t.Context(), lifetimefacts.LifetimeRegistrationFacts{ScopeKind: lifetimerecord.LifetimeScopeProcessGroup, Assurance: lifetimerecord.LifetimeAssuranceCooperative, ScopeID: "retire-settlement", BootID: boot, Deadline: deadline})
+	_, err = td.RecordLifetimeRegistrationContext(ctx, lifetimefacts.LifetimeRegistrationFacts{ScopeKind: lifetimerecord.LifetimeScopeProcessGroup, Assurance: lifetimerecord.LifetimeAssuranceCooperative, ScopeID: "retire-settlement", BootID: boot, Deadline: deadline})
 	requireDispositionRetirementTest(t, err)
-	_, err = td.RecordLifetimeWorkerContext(t.Context(), lifetimefacts.LifetimeWorkerFacts{PID: 1 << 30, ProcessStart: self.StartToken(), BootID: boot})
+	_, err = td.RecordLifetimeWorkerContext(ctx, lifetimefacts.LifetimeWorkerFacts{PID: 1 << 30, ProcessStart: self.StartToken(), BootID: boot})
 	requireDispositionRetirementTest(t, err)
 	if err = owner.Release(); err != nil {
 		t.Fatal(err)
@@ -358,11 +368,11 @@ func TestOperatorDispositionDoesNotAuthorizeRemotePayloadRetirement(t *testing.T
 	receipt, err := td.ReadSupervisorReceipt()
 	requireDispositionRetirementTest(t, err)
 	queue := taskdisposition.OperatorDispositionQueue{NumericTaskID: receipt.NumericTaskID, Label: receipt.Label, Ended: true}
-	_, challenge, err := td.PrepareOperatorDispositionContext(t.Context(), queue, processwatch.NativeObservation{})
+	_, challenge, err := td.PrepareOperatorDispositionContext(ctx, queue, processwatch.NativeObservation{})
 	requireDispositionRetirementTest(t, err)
-	_, err = td.ConfirmOperatorDispositionContext(t.Context(), queue, challenge, processwatch.NativeObservation{})
+	_, err = td.ConfirmOperatorDispositionContext(ctx, queue, challenge, processwatch.NativeObservation{})
 	requireDispositionRetirementTest(t, err)
-	report, err := Retire(t.Context(), store, td.TaskID, remotedata.Destination, true)
+	report, err := Retire(ctx, store, td.TaskID, remotedata.Destination, true)
 	if !errors.Is(err, eligibility.ErrRetirementBlocked) || report.Applied {
 		t.Fatalf("maintenance permission retired payloads: %+v %v", report, err)
 	}

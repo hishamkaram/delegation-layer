@@ -14,11 +14,13 @@ import (
 	remotesnapshot "github.com/hishamkaram/delegation-layer/internal/remote/payload/snapshot"
 	remoteupload "github.com/hishamkaram/delegation-layer/internal/remote/payload/upload"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	supervisorfixturestore "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/store"
 )
 
 func TestRemoteStageIdentityCannotReplaceReadyInput(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	origin := supervisorfixtureinspection.NewInspectionStore(t)
 	destination := supervisorfixtureinspection.NewInspectionStore(t)
 	source := t.TempDir()
@@ -26,7 +28,7 @@ func TestRemoteStageIdentityCannotReplaceReadyInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := strings.Repeat("c", 32)
-	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(t.Context(), origin, id, source, []string{"input.txt"})
+	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(ctx, origin, id, source, []string{"input.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +39,7 @@ func TestRemoteStageIdentityCannotReplaceReadyInput(t *testing.T) {
 	}()
 	intent := transferfixture.Intent(t, origin, destination, id, manifest)
 	coordinator := remote.Coordinator{Exchange: transferfixture.NewExchange(destination, false)}
-	cwd, err := remoteupload.UploadInputs(t.Context(), coordinator, intent, manifest, snapshot)
+	cwd, err := remoteupload.UploadInputs(ctx, coordinator, intent, manifest, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +55,7 @@ func TestRemoteStageIdentityCannotReplaceReadyInput(t *testing.T) {
 			wrong.Transfer = &remoteprotocol.TransferRequest{Selector: "inputs"}
 			wrong.Data = nil
 		}
-		if _, err = remoteinputs.Stage(t.Context(), destination, wrong, remoteprotocol.Response{}); err == nil {
+		if _, err = remoteinputs.Stage(ctx, destination, wrong, remoteprotocol.Response{}); err == nil {
 			t.Fatalf("different stage owner accepted for %s", operation)
 		}
 	}
@@ -64,12 +66,13 @@ func TestRemoteStageIdentityCannotReplaceReadyInput(t *testing.T) {
 	if err != nil || string(content) != "retained" {
 		t.Fatalf("ready bytes changed: %q %v", content, err)
 	}
-	if err = binding.VerifyInputs(t.Context(), destination, intent, strings.Repeat("e", 64)); err == nil {
+	if err = binding.VerifyInputs(ctx, destination, intent, strings.Repeat("e", 64)); err == nil {
 		t.Fatal("different intent verified staged inputs")
 	}
 }
 
 func TestRemoteStageMissingOwnerCannotAdoptRetainedBytes(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	origin := supervisorfixtureinspection.NewInspectionStore(t)
 	destination := supervisorfixtureinspection.NewInspectionStore(t)
 	source := t.TempDir()
@@ -77,7 +80,7 @@ func TestRemoteStageMissingOwnerCannotAdoptRetainedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := strings.Repeat("d", 32)
-	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(t.Context(), origin, id, source, []string{"input.txt"})
+	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(ctx, origin, id, source, []string{"input.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +90,7 @@ func TestRemoteStageMissingOwnerCannotAdoptRetainedBytes(t *testing.T) {
 		}
 	}()
 	intent := transferfixture.Intent(t, origin, destination, id, manifest)
-	if _, err = remoteupload.UploadInputs(t.Context(), remote.Coordinator{Exchange: transferfixture.NewExchange(destination, false)}, intent, manifest, snapshot); err != nil {
+	if _, err = remoteupload.UploadInputs(ctx, remote.Coordinator{Exchange: transferfixture.NewExchange(destination, false)}, intent, manifest, snapshot); err != nil {
 		t.Fatal(err)
 	}
 	ownerPath := filepath.Join(destination.Root, "remote-inputs", id, "stage-owner.json")
@@ -96,7 +99,7 @@ func TestRemoteStageMissingOwnerCannotAdoptRetainedBytes(t *testing.T) {
 	}
 	before := supervisorfixturestore.SnapshotStore(t, destination.Root)
 	request := remoteprotocol.Request{Version: 1, Operation: remoteprotocol.StageBegin, IntentSHA256: strings.Repeat("e", 64), Root: destination.Root, TaskID: id, Expected: &intent.Destination, Manifest: &manifest, Transfer: &remoteprotocol.TransferRequest{Selector: "manifest"}}
-	if _, err = remoteinputs.Stage(t.Context(), destination, request, remoteprotocol.Response{}); err == nil {
+	if _, err = remoteinputs.Stage(ctx, destination, request, remoteprotocol.Response{}); err == nil {
 		t.Fatal("retained bytes adopted after owner deletion")
 	}
 	if !reflect.DeepEqual(before, supervisorfixturestore.SnapshotStore(t, destination.Root)) {
