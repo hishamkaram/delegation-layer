@@ -4,28 +4,22 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
+	"fmt"
 
-	isolatedcmd "github.com/hishamkaram/delegation-layer/internal/execution/isolated"
-	cmdreceipt "github.com/hishamkaram/delegation-layer/internal/execution/isolated/receipt"
-	installedrunner "github.com/hishamkaram/delegation-layer/internal/supervisor/installation/runner"
-
+	"github.com/hishamkaram/delegation-layer/internal/callback"
 	schedulehookcontract "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/hook"
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
-// Runner owns only this bounded invocation and its temporary input.
+// Runner turns a schedule notification into one bounded callback.
 // The scheduler store owns the durable launch claim and notification result.
 type Runner struct {
 	RunnerExecutable string
 	Environment      []string
 }
 
-func (hooks Runner) RunHook(ctx context.Context, hook schedulehookcontract.FailureHook, notice schedulehookcontract.Notification) (result string, resultErr error) {
+func (hooks Runner) RunHook(ctx context.Context, hook schedulehookcontract.FailureHook, notice schedulehookcontract.Notification) (string, error) {
 	if err := schedulehookcontract.ValidateFailureHook(&hook); err != nil {
 		return "unavailable", errors.New("invalid failure hook configuration")
 	}
@@ -33,49 +27,12 @@ func (hooks Runner) RunHook(ctx context.Context, hook schedulehookcontract.Failu
 	if err != nil {
 		return "unavailable", err
 	}
-	if info, statErr := os.Stat(hook.Executable); statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return "unavailable", nil
-	}
-	runner, err := installedrunner.ResolveRunner("", hooks.RunnerExecutable)
+	runner := callback.Runner{RunnerExecutable: hooks.RunnerExecutable, Environment: hooks.Environment}
+	outcome, err := runner.Run(ctx, callback.Command{Executable: hook.Executable, Timeout: hook.Timeout, Input: data})
 	if err != nil {
-		return "unavailable", errors.New("failure hook installed runner is unavailable")
+		err = fmt.Errorf("failure hook %w", err)
 	}
-	input, err := os.CreateTemp("", "delegate-schedule-hook-*")
-	if err != nil {
-		return "unavailable", errors.New("failure hook context creation failed")
-	}
-	defer func() {
-		if closeErr := input.Close(); closeErr != nil {
-			resultErr = errors.Join(resultErr, errors.New("failure hook context close failed"))
-		}
-		if removeErr := os.Remove(input.Name()); removeErr != nil {
-			resultErr = errors.Join(resultErr, errors.New("failure hook context removal failed"))
-		}
-	}()
-	if _, err = input.Write(data); err != nil {
-		return "unavailable", errors.New("failure hook context write failed")
-	}
-	if _, err = input.Seek(0, 0); err != nil {
-		return "unavailable", errors.New("failure hook context rewind failed")
-	}
-	command := exec.Command(hook.Executable)
-	command.Dir = filepath.Dir(hook.Executable)
-	command.Env = hookEnvironment(hooks.Environment)
-	command.Stdin = input
-	bounded, cancel := context.WithTimeout(ctx, hook.Timeout)
-	defer cancel()
-	err = isolatedcmd.RunNullOutput(bounded, runner, command)
-	if err == nil {
-		return "succeeded", nil
-	}
-	if cmdreceipt.TimedOut(err) {
-		return "timed_out", nil
-	}
-	if _, exited := cmdreceipt.ExitCode(err); exited {
-		return "failed", nil
-	}
-	// Helper or cleanup loss does not prove whether the callback completed.
-	return "uncertain", nil
+	return string(outcome), err
 }
 
 func hookContext(notice schedulehookcontract.Notification) ([]byte, error) {
@@ -110,15 +67,4 @@ func hookContext(notice schedulehookcontract.Notification) ([]byte, error) {
 		return nil, errors.New("failure hook context exceeds its bound")
 	}
 	return data, nil
-}
-
-func hookEnvironment(environment []string) []string {
-	selected := make([]string, 0)
-	for _, entry := range environment {
-		name, _, ok := strings.Cut(entry, "=")
-		if ok && (name == "PATH" || name == "HOME" || name == "TMPDIR" || name == "LANG" || strings.HasPrefix(name, "LC_")) {
-			selected = append(selected, entry)
-		}
-	}
-	return selected
 }

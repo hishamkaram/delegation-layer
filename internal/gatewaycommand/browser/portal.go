@@ -3,13 +3,10 @@ package browser
 import (
 	"context"
 	"errors"
-	"net"
-	"os"
-	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/hishamkaram/delegation-layer/internal/desktopbus"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
 )
 
@@ -23,22 +20,19 @@ const (
 )
 
 type portalConnection struct {
-	conn       *dbus.Conn
-	socket     *portalSocket
-	signals    *portalSignals
-	stopCancel func() bool
-	cancelDone chan struct{}
-	cancelErr  error
-	owner      string
-	handle     dbus.ObjectPath
-	issued     bool
-	completed  bool
+	bus       *desktopbus.Connection
+	conn      *dbus.Conn
+	signals   *portalSignals
+	owner     string
+	handle    dbus.ObjectPath
+	issued    bool
+	completed bool
 }
 
 func openPortal(ctx context.Context, environment []string, uri string) (result error) {
-	address, err := socketAddress(environment)
+	address, err := desktopbus.Address(environment)
 	if err != nil {
-		return err
+		return errActivation
 	}
 	client, err := connectPortal(ctx, address)
 	if err != nil {
@@ -49,50 +43,12 @@ func openPortal(ctx context.Context, environment []string, uri string) (result e
 }
 
 func connectPortal(ctx context.Context, address string) (*portalConnection, error) {
-	if ctx == nil {
-		return nil, errActivation
-	}
-	if _, bounded := ctx.Deadline(); !bounded {
-		return nil, errActivation
-	}
-	raw, err := (&net.Dialer{}).DialContext(ctx, "unix", address)
-	if err != nil {
-		return nil, err
-	}
-	client, err := configurePortalConnection(ctx, raw)
-	if err != nil {
-		return nil, err
-	}
-	if err = client.conn.Auth([]dbus.Auth{dbus.AuthExternal(strconv.Itoa(os.Geteuid()))}); err == nil {
-		err = client.conn.Hello()
-	}
-	if err != nil {
-		return nil, errors.Join(err, client.close(ctx))
-	}
-	return client, nil
-}
-
-func configurePortalConnection(ctx context.Context, raw net.Conn) (*portalConnection, error) {
-	deadline, bounded := ctx.Deadline()
-	if !bounded {
-		return nil, errors.Join(errActivation, raw.Close())
-	}
-	socket := &portalSocket{Conn: raw}
-	if err := socket.SetDeadline(deadline); err != nil {
-		return nil, errors.Join(err, socket.Close())
-	}
 	signals := newPortalSignals()
-	conn, err := dbus.NewConn(socket, dbus.WithContext(ctx), dbus.WithSignalHandler(signals))
+	bus, err := desktopbus.Connect(ctx, address, signals)
 	if err != nil {
-		return nil, errors.Join(err, socket.Close())
+		return nil, err
 	}
-	client := &portalConnection{conn: conn, socket: socket, signals: signals, cancelDone: make(chan struct{})}
-	client.stopCancel = context.AfterFunc(ctx, func() {
-		// Close caches its error; owner cleanup joins it after this callback.
-		client.cancelErr = socket.Close()
-		close(client.cancelDone)
-	})
-	return client, nil
+	return &portalConnection{bus: bus, conn: bus.Conn, signals: signals}, nil
 }
 
 func (c *portalConnection) open(ctx context.Context, uri string) error {
@@ -157,23 +113,5 @@ func (c *portalConnection) close(ctx context.Context) error {
 	if c.issued && !c.completed && ctx.Err() == nil {
 		requestErr = c.conn.Object(c.owner, c.handle).CallWithContext(ctx, requestClose, 0).Err
 	}
-	// Raw close precedes Conn.Close: godbus holds its output lock across writes.
-	// Closing only Conn while a write stalls can otherwise deadlock cleanup.
-	rawErr := c.socket.Close()
-	connErr := c.conn.Close()
-	if !c.stopCancel() {
-		<-c.cancelDone
-	}
-	return errors.Join(requestErr, rawErr, connErr, c.cancelErr)
-}
-
-type portalSocket struct {
-	net.Conn
-	once sync.Once
-	err  error
-}
-
-func (s *portalSocket) Close() error {
-	s.once.Do(func() { s.err = s.Conn.Close() })
-	return s.err
+	return errors.Join(requestErr, c.bus.Close())
 }

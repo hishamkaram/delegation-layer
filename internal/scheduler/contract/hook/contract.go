@@ -3,9 +3,9 @@ package hook
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"time"
-	"unicode"
+
+	"github.com/hishamkaram/delegation-layer/internal/callback/limits"
 )
 
 // FailureHook belongs to the immutable schedule header, never the task request.
@@ -19,18 +19,16 @@ func ValidateFailureHook(h *FailureHook) error {
 	if h == nil {
 		return nil
 	}
-	if !filepath.IsAbs(h.Executable) || filepath.Clean(h.Executable) != h.Executable || len(h.Executable) > 4096 {
+	if !limits.CleanAbsolutePath(h.Executable) {
 		return errors.New("failure hook requires a clean absolute executable path")
 	}
-	for _, r := range h.Executable {
-		if unicode.IsControl(r) {
-			return errors.New("invalid failure hook path")
-		}
+	if !limits.PlainPath(h.Executable) {
+		return errors.New("invalid failure hook path")
 	}
 	if h.Threshold < 1 {
 		return errors.New("failure threshold must be positive")
 	}
-	if h.Timeout <= 0 || h.Timeout > time.Minute {
+	if !limits.ValidTimeout(h.Timeout) {
 		return errors.New("failure hook timeout must be positive and at most 1m")
 	}
 	return nil

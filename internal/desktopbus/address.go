@@ -1,7 +1,8 @@
-package browser
+package desktopbus
 
 import (
 	"encoding/hex"
+	"errors"
 	"path/filepath"
 	"strings"
 
@@ -9,25 +10,27 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/envsnapshot"
 )
 
-// socketAddress accepts only one selected local bus, never bus autolaunch,
+var errAddress = errors.New("no usable desktop session bus address")
+
+// Address accepts only one selected local bus, never bus autolaunch,
 // transport fallback or environment mutation.
-func socketAddress(environment []string) (string, error) {
+func Address(environment []string) (string, error) {
 	raw := envsnapshot.Value(environment, "DBUS_SESSION_BUS_ADDRESS")
 	if len(raw) > 4096 || !strings.HasPrefix(raw, "unix:") || strings.Contains(raw, ";") {
-		return "", errActivation
+		return "", errAddress
 	}
 	values := make(map[string]string, 3)
 	for field := range strings.SplitSeq(strings.TrimPrefix(raw, "unix:"), ",") {
 		key, encoded, ok := strings.Cut(field, "=")
 		if !ok || (key != "path" && key != "abstract" && key != "guid") {
-			return "", errActivation
+			return "", errAddress
 		}
 		if _, duplicate := values[key]; duplicate {
-			return "", errActivation
+			return "", errAddress
 		}
 		value, err := dbus.UnescapeBusAddressValue(encoded)
 		if err != nil || value == "" || strings.ContainsAny(value, "\x00\r\n") {
-			return "", errActivation
+			return "", errAddress
 		}
 		values[key] = value
 	}
@@ -37,22 +40,22 @@ func socketAddress(environment []string) (string, error) {
 func selectedSocket(values map[string]string) (string, error) {
 	if guid, supplied := values["guid"]; supplied {
 		if _, err := hex.DecodeString(guid); err != nil || len(guid) != 32 {
-			return "", errActivation
+			return "", errAddress
 		}
 	}
 	path, file := values["path"]
 	abstract, named := values["abstract"]
 	if file == named {
-		return "", errActivation
+		return "", errAddress
 	}
 	if file {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-			return "", errActivation
+			return "", errAddress
 		}
 		return path, nil
 	}
 	if len(abstract) > 107 {
-		return "", errActivation
+		return "", errAddress
 	}
 	return "@" + abstract, nil
 }
