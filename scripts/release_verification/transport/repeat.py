@@ -10,6 +10,31 @@ from scripts.release_verification.ports import ConsumerRun
 from scripts.release_verification.transport.failure import read_failure, retry_delay
 
 
+def _command_name(name: str, attempt: object) -> str:
+    return name if attempt == 1 else f"{name}-attempt-{attempt}"
+
+
+def settled_attempts(receipt: dict) -> frozenset[str]:
+    """Name the interrupted commands whose own read later succeeded; no other failure is settled."""
+    rows = receipt.get("github_source_reads")
+    settled: set[str] = set()
+    interrupted: list[str] = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            return frozenset()
+        name, attempt = str(row.get("stage")), row.get("attempt")
+        if interrupted != [_command_name(name, number) for number in range(1, len(interrupted) + 1)] \
+                or attempt != len(interrupted) + 1:
+            return frozenset()
+        if row.get("retry") is True:
+            interrupted.append(_command_name(name, attempt))
+            continue
+        if row.get("category") == "command_succeeded":
+            settled.update(interrupted)
+        interrupted = []
+    return frozenset(settled)
+
+
 def repeatable_read(run: ConsumerRun, receipt: dict, name: str,
                     argv: list[str], env: dict[str, str], *, budget: float) -> bytes:
     """Return one read's output, with one total execution/backoff deadline of ``budget`` seconds.
@@ -36,9 +61,8 @@ def repeatable_read(run: ConsumerRun, receipt: dict, name: str,
         row = {"stage": name, "attempt": attempt, "category": "command_pending",
                "http_status": None, "retry": False}
         rows.append(row)
-        stage = name if attempt == 1 else f"{name}-attempt-{attempt}"
         try:
-            output = run(receipt, stage, argv, env, capture=True,
+            output = run(receipt, _command_name(name, attempt), argv, env, capture=True,
                          capture_stderr=True, timeout=remaining)
         except CommandExitError as error:
             failure = read_failure(error.exit_code, error.stderr)
