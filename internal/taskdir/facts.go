@@ -23,7 +23,26 @@ import (
 // locks or granting a TaskDir handle to the consumer. Records can advance while
 // reading; missing dependencies are faults, never a new absence witness. A
 // task absent or vanished under a valid retirement record is ErrTaskPruned.
-func (r *ReadOnlyStore) ReadTaskEvidence(ctx context.Context, id string) (_ taskfacts.TaskEvidence, resultErr error) {
+func (r *ReadOnlyStore) ReadTaskEvidence(ctx context.Context, id string) (taskfacts.TaskEvidence, error) {
+	return r.readTaskEvidence(ctx, id, readOutput)
+}
+
+// ReportTaskEvidence is ReadTaskEvidence for a report of current state, such
+// as a task list. It checks output as TaskDir.ReportContext does, and leaves
+// out Logs and OutcomeSHA256, whose readers always read the output.
+func (r *ReadOnlyStore) ReportTaskEvidence(ctx context.Context, id string) (taskfacts.TaskEvidence, error) {
+	return r.readTaskEvidence(ctx, id, compareOutputSizes)
+}
+
+// outputCheck says how evidence checks output against its records.
+type outputCheck int
+
+const (
+	readOutput outputCheck = iota
+	compareOutputSizes
+)
+
+func (r *ReadOnlyStore) readTaskEvidence(ctx context.Context, id string, output outputCheck) (_ taskfacts.TaskEvidence, resultErr error) {
 	if ctx == nil {
 		return taskfacts.TaskEvidence{TaskID: id}, context.Canceled
 	}
@@ -32,7 +51,7 @@ func (r *ReadOnlyStore) ReadTaskEvidence(ctx context.Context, id string) (_ task
 	if err != nil {
 		return taskfacts.TaskEvidence{TaskID: id}, err
 	}
-	evidence, err := r.readTaskEvidenceWithPin(ctx, id, pin)
+	evidence, err := r.readTaskEvidenceWithPin(ctx, id, pin, output)
 	if err != nil {
 		return evidence, err
 	}
@@ -43,7 +62,7 @@ func (r *ReadOnlyStore) ReadTaskEvidence(ctx context.Context, id string) (_ task
 	return evidence, err
 }
 
-func (r *ReadOnlyStore) readTaskEvidenceWithPin(ctx context.Context, id string, pin RootPin) (taskfacts.TaskEvidence, error) {
+func (r *ReadOnlyStore) readTaskEvidenceWithPin(ctx context.Context, id string, pin RootPin, output outputCheck) (taskfacts.TaskEvidence, error) {
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 	evidence := taskfacts.TaskEvidence{TaskID: id}
@@ -66,11 +85,15 @@ func (r *ReadOnlyStore) readTaskEvidenceWithPin(ctx context.Context, id string, 
 	if err != nil {
 		return evidence, err
 	}
-	evidence.Inspection, err = td.InspectContext(ctx)
+	if output == compareOutputSizes {
+		evidence.Inspection, err = td.ReportContext(ctx)
+	} else {
+		evidence.Inspection, err = td.InspectContext(ctx)
+	}
 	if err != nil {
 		return evidence, err
 	}
-	if err = readTaskEvidenceRecords(ctx, td, &evidence); err != nil {
+	if err = readTaskEvidenceRecords(ctx, td, &evidence, output); err != nil {
 		return evidence, err
 	}
 	readDisposition, closureErr := disposition.ShouldRead(evidence.Inspection, evidence.Lifetime)
@@ -87,14 +110,14 @@ func (r *ReadOnlyStore) readTaskEvidenceWithPin(ctx context.Context, id string, 
 		}
 	}
 	evidence.Stops, err = td.ReadStopRecords()
-	if err != nil {
-		return evidence, err
+	if err != nil || output == compareOutputSizes {
+		return evidence, errors.Join(err, ctx.Err())
 	}
 	evidence.Logs, err = td.LogDescriptorsContext(ctx)
 	return evidence, errors.Join(err, ctx.Err())
 }
 
-func readTaskEvidenceRecords(ctx context.Context, td *TaskDir, evidence *taskfacts.TaskEvidence) error {
+func readTaskEvidenceRecords(ctx context.Context, td *TaskDir, evidence *taskfacts.TaskEvidence, output outputCheck) error {
 	var err error
 	evidence.Submission, err = optionalTaskEvidenceRecord(ctx, td, "submit.json", td.ReadSubmission)
 	if err != nil {
@@ -113,12 +136,16 @@ func readTaskEvidenceRecords(ctx context.Context, td *TaskDir, evidence *taskfac
 		if readErr != nil {
 			return readErr
 		}
-		evidence.Seal, err = td.readSealContext(ctx, meta.Predicate, specHash, metaHash)
+		if output == compareOutputSizes {
+			evidence.Seal, err = td.reportSealContext(ctx, meta.Predicate, specHash, metaHash)
+		} else {
+			evidence.Seal, err = td.readSealContext(ctx, meta.Predicate, specHash, metaHash)
+		}
 		if err != nil {
 			return err
 		}
 	}
-	if evidence.Inspection.Outcome != nil {
+	if evidence.Inspection.Outcome != nil && output == readOutput {
 		evidence.OutcomeSHA256, err = td.OutcomeReferenceContext(ctx)
 	}
 	return errors.Join(err, ctx.Err())

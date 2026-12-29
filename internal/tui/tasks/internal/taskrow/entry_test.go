@@ -19,12 +19,12 @@ func TestTaskEntryDistinguishesAbsentObservationAndRetainedFaultedEvidence(t *te
 		CreatedAtKnown: true, CreatedAt: time.Date(2026, 1, 2, 10, 0, 0, 0, time.FixedZone("fixture", 7*60*60)),
 	}}
 	entry := Entry(row)
-	for _, cell := range entry.Cells[2:5] {
+	for _, cell := range entry.Cells[2:6] {
 		if cell.Text != "not observed" || cell.Fault || cell.Role != ui.RoleNeutral {
 			t.Fatalf("missing observation became an observed enum: %+v", entry.Cells)
 		}
 	}
-	if entry.Cells[5].Text != "2026-01-02T03:00:00Z" || rowfixture.Fields(entry)["Identity/Created"] != "2026-01-02T03:00:00Z" {
+	if entry.Cells[6].Text != "2026-01-02T03:00:00Z" || rowfixture.Fields(entry)["Identity/Created"] != "2026-01-02T03:00:00Z" {
 		t.Fatalf("known creation instant was not retained in UTC: %+v", entry)
 	}
 	for field, value := range map[string]string{"Provider": "claude:print", "Requested model": "selected", "Requested effort": "high", "Working directory": "/chosen/work", "Workspace": "workspace", "Team/member": "team/member"} {
@@ -36,7 +36,7 @@ func TestTaskEntryDistinguishesAbsentObservationAndRetainedFaultedEvidence(t *te
 	row.Fault = "metadata read unavailable"
 	row.ObservationFault = "visible passive refresh unavailable; previous evidence retained"
 	entry = Entry(row)
-	wantCells := []ui.Cell{{Text: row.Handle(), Fault: true}, {Text: "claude:print"}, {Text: "unknown", Fault: true}, {Text: "undetermined", Fault: true}, {Text: "pending", Fault: true, Role: ui.RoleWarning}, {Text: "2026-01-02T03:00:00Z"}}
+	wantCells := []ui.Cell{{Text: row.Handle(), Fault: true}, {Text: "claude:print"}, {Text: "not observed"}, {Text: "unknown", Fault: true}, {Text: "undetermined", Fault: true}, {Text: "pending", Fault: true, Role: ui.RoleWarning}, {Text: "2026-01-02T03:00:00Z"}}
 	if !slices.Equal(entry.Cells, wantCells) {
 		t.Fatalf("retained observation was hidden or presented as fresh: %+v", entry.Cells)
 	}
@@ -82,7 +82,7 @@ func TestTaskDisplayRolesKeepLifecycleDimensionsIndependent(t *testing.T) {
 				t.Fatal("lifecycle evidence fields missing")
 			}
 			for i, role := range tc.roles {
-				cell := entry.Cells[i+2]
+				cell := entry.Cells[i+3]
 				if cell.Role != role || evidence[i].Role != role || evidence[i].Value != cell.Text {
 					t.Fatalf("dimension %d diverged across table and detail: cell=%+v detail=%+v want role=%d", i, cell, evidence[i], role)
 				}

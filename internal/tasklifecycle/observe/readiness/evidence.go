@@ -5,6 +5,7 @@ package readiness
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
@@ -12,6 +13,7 @@ import (
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	lifetimeclosure "github.com/hishamkaram/delegation-layer/internal/task/lifetime/closure"
 	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
+	"github.com/hishamkaram/delegation-layer/internal/task/stoprecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/taskfacts"
 )
 
@@ -58,6 +60,13 @@ func ReadPassiveTaskObservation(ctx context.Context, reader PassiveTaskReader, i
 	observation, err := ClassifyPassiveTaskEvidence(facts, "")
 	if err != nil || observation.Ready || observation.StopWatching || !facts.Exists || facts.Started != nil || facts.Lifetime.Intent != nil || facts.Lifetime.Registration != nil {
 		return facts, observation, err
+	}
+	// Only a permanent refusal can be proven. Without one the proof would take
+	// the run lock for nothing and could compete with a runner that is starting.
+	if !slices.ContainsFunc(facts.Stops, func(stop taskfacts.StopRecord) bool {
+		return stoprecord.PermanentLaunchRefusalCause(stop.Request.Cause)
+	}) {
+		return facts, observation, nil
 	}
 	proven, reference, err := reader.ReadNeverStartedTaskContext(ctx, id)
 	if err != nil {

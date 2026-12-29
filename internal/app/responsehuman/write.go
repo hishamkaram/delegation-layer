@@ -7,6 +7,7 @@ import (
 
 	sessionhuman "github.com/hishamkaram/delegation-layer/internal/app/runtimesession/human"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/activityview"
 	"github.com/hishamkaram/delegation-layer/internal/app/artifactview"
 	"github.com/hishamkaram/delegation-layer/internal/app/checkpointview"
 	"github.com/hishamkaram/delegation-layer/internal/app/hostview"
@@ -32,6 +33,7 @@ func Write(w io.Writer, response controlresponse.Envelope) error {
 	if response.Command != "schedule" {
 		writeHumanSummary(&output, response)
 	}
+	activityview.WriteHuman(&output, response.Activity)
 	if saved := response.Saved; saved != nil {
 		fmt.Fprintf(&output, "saved path=%q length=%d sha256=%s\n", saved.Path, saved.Length, saved.SHA256)
 	}

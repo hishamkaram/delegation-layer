@@ -107,6 +107,22 @@ func (r *ReadOnlyStore) ReadTaskRunnerReleased(ctx context.Context, id string) (
 	return released, resultErr
 }
 
+// ReadLaunchedTaskRunnerReleased reports that a launched task lost its runner.
+// It leaves the run lock alone until the launch guard exists, because the
+// probe would otherwise compete with a runner that is just starting.
+func (r *ReadOnlyStore) ReadLaunchedTaskRunnerReleased(ctx context.Context, id string) (released bool, resultErr error) {
+	var launched bool
+	resultErr = r.readTaskView(ctx, id, func(td *TaskDir) error {
+		var err error
+		launched, err = td.store.entryExists(filepath.Join(td.Dir, "provider.start"))
+		return err
+	})
+	if resultErr != nil || !launched {
+		return false, resultErr
+	}
+	return r.ReadTaskRunnerReleased(ctx, id)
+}
+
 func (r *ReadOnlyStore) ReadTaskManagedRunnerMigration(ctx context.Context, id string) (migrated bool, resultErr error) {
 	resultErr = r.readTaskView(ctx, id, func(td *TaskDir) error {
 		var err error

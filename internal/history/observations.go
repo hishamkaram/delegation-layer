@@ -48,7 +48,8 @@ func (c *Catalog) refreshObservationBatch(ctx context.Context, limit int) error 
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		value, readErr := observeSource(ctx, c.reader, id)
+		result := observeSource(ctx, c.reader, id)
+		value, readErr := result.Observation, result.Err
 		if prooferr.DecisionIs(readErr, taskretirement.ErrTaskPruned) {
 			// A retired task is absent: drop its entry as the scan sweep would.
 			_, err = c.db.ExecContext(ctx, "DELETE FROM entries WHERE kind=? AND id=?", string(id.Kind), id.TaskID)

@@ -8,7 +8,7 @@ import (
 )
 
 // NewStore opens an isolated production store and registers its close.
-func NewStore(t *testing.T) *taskdir.Store {
+func NewStore(t testing.TB) *taskdir.Store {
 	t.Helper()
 	store, err := taskdir.InitStore(filepath.Join(t.TempDir(), "state"))
 	if err != nil {

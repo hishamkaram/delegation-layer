@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/maintenancewake"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/activityview"
 	"github.com/hishamkaram/delegation-layer/internal/app/assurance"
 	"github.com/hishamkaram/delegation-layer/internal/app/tasktarget"
 
@@ -51,6 +52,7 @@ func statusContext(ctx context.Context, a Arguments, deps Dependencies) (result 
 	// Runs before td.Close. Only the caller's interruption changes the result.
 	defer func() {
 		if a.Connector.ExpectedRoot == "" && !storecustody.Retained(result.err, store) {
+			result.response.Activity = activityview.Observe(ctx, root, a.TaskID, deps.storeDependencies().registry(), deps.remoteRootPin, deps.ReportDiagnostic)
 			observeContinuedBy(ctx, store, td, deps.remoteRootPin, deps.ReportDiagnostic, &result)
 			maintenancewake.Report(ctx, maintenancewake.NewObserver(root, deps.supervisorControlScope(), deps.supervisorLookup(), nil), td, deps.ReportDiagnostic)
 		}

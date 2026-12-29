@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -29,6 +30,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 )
 
 func require(t testing.TB, err error) {
@@ -433,23 +435,12 @@ func TestCatalogObservationBatchPreservesEntryFaultsAndRejectsBindingChange(t *t
 func TestCatalogRemoteDatesAndPassiveCachedObservation(t *testing.T) {
 	f := newSource(t)
 	id := f.task(t, 1, "2026-01-01T00:00:00Z")
-	brief := []byte("brief")
-	identity := remoteprotocol.Identity{Host: "fixture", Port: 22, User: "fixture", HostKey: "pinned", Root: f.cwd, RootID: strings.Repeat("b", 32)}
-	intent := remoteprotocol.Intent{
-		Version: remoteprotocol.ProtocolVersion, OriginRootID: f.store.RootID, TaskID: id, Device: "fixture-device", Executable: "delegate", Destination: identity,
-		Provider: "fixture:test", Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: f.cwd,
-		Brief: remoteprotocol.Descriptor{Name: "brief.md", Length: int64(len(brief)), SHA256: taskdigest.ComputeSHA256(brief)},
-	}
-	reference, err := remote.OpenReference(t.Context(), f.store, id, true)
-	require(t, err)
-	require(t, reference.SaveIntent(t.Context(), intent, brief))
-	envelope, err := json.Marshal(map[string]string{"task_id": id, "root_id": identity.RootID, "admission": "admitted", "liveness": "undetermined", "publication": "committed", "private_payload": "do-not-index-provider-content"})
-	require(t, err)
-	require(t, reference.Observe(t.Context(), remoteprotocol.Response{Version: remoteprotocol.ProtocolVersion, Identity: identity, Envelope: envelope}))
+	reference, identity := f.remote(t, id)
+	observeRemoteReply(t, reference, identity, id, map[string]any{"private_payload": "do-not-index-provider-content"})
 	require(t, reference.Close())
 	before := snapshot(t, f.store.Root)
 	c := openCatalog(t, f.options)
-	_, err = c.Scan(t.Context())
+	_, err := c.Scan(t.Context())
 	require(t, err)
 	_, err = c.RefreshObservations(t.Context(), 10)
 	require(t, err)
@@ -465,6 +456,59 @@ func TestCatalogRemoteDatesAndPassiveCachedObservation(t *testing.T) {
 	}
 	if !reflect.DeepEqual(before, snapshot(t, f.store.Root)) {
 		t.Fatal("cached remote observation wrote origin state")
+	}
+}
+
+func (f sourceFixture) remote(t *testing.T, id string) (*remote.Reference, remoteprotocol.Identity) {
+	t.Helper()
+	brief := []byte("brief")
+	identity := remoteprotocol.Identity{Host: "fixture", Port: 22, User: "fixture", HostKey: "pinned", Root: f.cwd, RootID: strings.Repeat("b", 32)}
+	intent := remoteprotocol.Intent{
+		Version: remoteprotocol.ProtocolVersion, OriginRootID: f.store.RootID, TaskID: id, Device: "fixture-device", Executable: "delegate", Destination: identity,
+		Provider: "fixture:test", Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: f.cwd,
+		Brief: remoteprotocol.Descriptor{Name: "brief.md", Length: int64(len(brief)), SHA256: taskdigest.ComputeSHA256(brief)},
+	}
+	reference, err := remote.OpenReference(t.Context(), f.store, id, true)
+	require(t, err)
+	require(t, reference.SaveIntent(t.Context(), intent, brief))
+	return reference, identity
+}
+
+func observeRemoteReply(t *testing.T, reference *remote.Reference, identity remoteprotocol.Identity, id string, extra map[string]any) {
+	t.Helper()
+	reply := map[string]any{"task_id": id, "root_id": identity.RootID, "admission": "admitted", "liveness": "undetermined", "publication": "committed"}
+	maps.Copy(reply, extra)
+	envelope, err := json.Marshal(reply)
+	require(t, err)
+	require(t, reference.Observe(t.Context(), remoteprotocol.Response{Version: remoteprotocol.ProtocolVersion, Identity: identity, Envelope: envelope}))
+}
+
+// A remote task shows what its own device said. A device that predates the
+// state, or sends one this build does not know, said nothing about it.
+func TestRemoteTaskShowsTheStateItsDeviceReported(t *testing.T) {
+	unreported := activity.State{Name: activity.Unknown, Reason: activity.NotReported}
+	for name, tc := range map[string]struct {
+		reply map[string]any
+		want  activity.State
+	}{
+		"reported":                 {reply: map[string]any{"activity": map[string]any{"state": "ended", "reason": "timed_out"}}, want: activity.State{Name: activity.Ended, Reason: activity.TimedOut}},
+		"older device":             {reply: map[string]any{"publication": "pending"}, want: unreported},
+		"state from future":        {reply: map[string]any{"publication": "pending", "activity": map[string]any{"state": "dreaming"}}, want: unreported},
+		"older device, final":      {want: activity.State{Name: activity.Ended}},
+		"older device, no success": {reply: map[string]any{"publication": "rejected"}, want: activity.State{Name: activity.Ended}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSource(t)
+			id := fmt.Sprintf("%032x", 1)
+			reference, identity := f.remote(t, id)
+			observeRemoteReply(t, reference, identity, id, tc.reply)
+			require(t, reference.Close())
+			results, err := openCatalog(t, f.options).ObserveBatch(t.Context(), []Identity{{Kind: indexrecord.IndexRemote, TaskID: id}})
+			require(t, err)
+			if results[0].Err != nil || results[0].Activity == nil || *results[0].Activity != tc.want {
+				t.Fatalf("remote state = %+v, %v; want %+v", results[0].Activity, results[0].Err, tc.want)
+			}
+		})
 	}
 }
 

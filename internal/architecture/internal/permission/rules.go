@@ -204,10 +204,12 @@ func authorityRestrictions() []Restriction {
 				symbol.ReadOnly+"RemoteTaskClosed",
 				// Migration and removal select InspectDurableContext instead.
 				"(internal/supervisor/scanread.Mode).InspectEndedTask",
-				// Offers only. Admission reads the predecessor with proof.
-				"internal/tasklifecycle/observe/interruption.closureInterruptionFrom",
-				"internal/tasklifecycle/observe/offerread.observeSilenceContinuation",
 			)...),
+		},
+		{
+			Rule: "authority/inspection-reader", Objects: []string{symbol.TaskDir + "ReportContext"},
+			Why:     "a state report does not read the output. Use another inspection to act on a task or serve its bytes",
+			Callers: callers(reading.StateReports()...),
 		},
 		{
 			Rule: "authority/submission-ack", Objects: []string{"internal/pueue.AcknowledgePrivateSubmissionAuthority"},

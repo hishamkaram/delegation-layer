@@ -23,6 +23,7 @@ import (
 	supervisormaintenance "github.com/hishamkaram/delegation-layer/internal/supervisor/maintenance"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/logdescriptor"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/outputactivity"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 	taskcurrentview "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/currentview"
 	taskqueueview "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/queueview"
 	checkpointdescription "github.com/hishamkaram/delegation-layer/internal/workspaces/description/checkpoint"
@@ -95,6 +96,8 @@ type Envelope struct {
 	Team            *taskteam.TeamContext `json:"team,omitempty"`
 	ParentTaskID    string                `json:"parent_task_id,omitempty"`
 	Status          string                `json:"status,omitempty"`
+	// Activity is what the task is doing now. Only status reports it.
+	Activity *activity.State `json:"activity,omitempty"`
 	// History is "pruned" only for a task whose history retention retired.
 	History           string                               `json:"history,omitempty"`
 	Retirement        *Retirement                          `json:"retirement,omitempty"`

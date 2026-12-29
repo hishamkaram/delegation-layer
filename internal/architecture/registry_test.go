@@ -8,6 +8,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/architecture/internal/reading"
 	"github.com/hishamkaram/delegation-layer/internal/architecture/internal/storescope"
 	"github.com/hishamkaram/delegation-layer/internal/architecture/internal/symbol"
+	"slices"
 )
 
 // registry is the explicit, typed inventory the durability rules enforce.
@@ -185,7 +186,7 @@ func durabilityRegistry() *registry {
 		effectOwner:   "internal/taskdir",
 		exceptions:    exceptions(),
 		restrictions:  permission.Restrictions(),
-		observers:     append(reading.Observers(), reading.InspectionReports()...),
+		observers:     slices.Concat(reading.Observers(), reading.InspectionReports(), reading.StateReports()),
 		modeSelectors: reading.ModeSelectors(),
 		proveMode:     symbol.TaskdirPkg + "ProveControlReads",
 		writers:       reading.Writers(),

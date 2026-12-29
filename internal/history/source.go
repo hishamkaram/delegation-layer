@@ -15,7 +15,7 @@ import (
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
-	taskreadiness "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/readiness"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 )
 
 func (c *Catalog) readMetadata(ctx context.Context, id Identity) (Row, error) {
@@ -85,14 +85,13 @@ func (c *Catalog) ObserveBatch(ctx context.Context, ids []Identity) ([]Observati
 	}
 	results := make([]ObservationResult, len(ids))
 	for index, id := range ids {
-		observed, err := observeSource(ctx, c.viewer, id)
-		if errors.Is(err, ErrRootChanged) {
+		results[index] = observeSource(ctx, c.viewer, id)
+		if err := results[index].Err; errors.Is(err, ErrRootChanged) {
 			return nil, err
 		}
 		if cancelErr := ctx.Err(); cancelErr != nil {
 			return nil, cancelErr
 		}
-		results[index] = ObservationResult{Observation: observed, Err: err}
 	}
 	if err := c.check(ctx); err != nil {
 		return nil, err
@@ -100,61 +99,91 @@ func (c *Catalog) ObserveBatch(ctx context.Context, ids []Identity) ([]Observati
 	return results, nil
 }
 
-func observeSource(ctx context.Context, reader *taskdir.ReadOnlyStore, id Identity) (Observation, error) {
+func observeSource(ctx context.Context, reader *taskdir.ReadOnlyStore, id Identity) ObservationResult {
 	if id.Kind == indexrecord.IndexRemote {
 		return observeRemote(ctx, reader, id.TaskID)
 	}
-	facts, observed, err := taskreadiness.ReadPassiveTaskObservation(ctx, reader, id.TaskID)
+	read, err := activity.Read(ctx, reader, id.TaskID)
+	if err == nil && !read.Evidence.Exists {
+		err = os.ErrNotExist
+	}
+	var result ObservationResult
+	if read.Evidence.Exists {
+		result.Activity = &read.State
+	}
 	if err != nil {
-		return Observation{}, err
+		result.Err = err
+		return result
 	}
-	if !facts.Exists {
-		return Observation{}, os.ErrNotExist
-	}
-	return Observation{
+	observed := read.Passive
+	result.Observation = Observation{
 		At: time.Now().UTC(), Admission: observed.Admission, Liveness: observed.Liveness,
 		Publication: observed.Publication, Status: observed.Status, FailureCode: observed.FailureCode, Source: "passive",
-	}, nil
+	}
+	return result
 }
 
-func observeRemote(ctx context.Context, reader *taskdir.ReadOnlyStore, id string) (Observation, error) {
+func observeRemote(ctx context.Context, reader *taskdir.ReadOnlyStore, id string) ObservationResult {
+	observation, state, err := readRemoteObservation(ctx, reader, id)
+	if err != nil {
+		return ObservationResult{Err: err}
+	}
+	return ObservationResult{Observation: observation, Activity: &state}
+}
+
+func readRemoteObservation(ctx context.Context, reader *taskdir.ReadOnlyStore, id string) (Observation, activity.State, error) {
 	intent, err := readIntent(ctx, reader, id)
 	if err != nil {
-		return Observation{}, err
+		return Observation{}, activity.State{}, err
 	}
 	value, err := obscache.ReadLast(ctx, reader, id, intent)
 	if err != nil {
-		return Observation{}, err
+		return Observation{}, activity.State{}, err
 	}
 	at, err := time.Parse(time.RFC3339Nano, value.ObservedAt)
 	if err != nil {
-		return Observation{}, err
+		return Observation{}, activity.State{}, err
 	}
 	var envelope struct {
-		TaskID      string `json:"task_id"`
-		RootID      string `json:"root_id"`
-		Admission   string `json:"admission"`
-		Liveness    string `json:"liveness"`
-		Publication string `json:"publication"`
-		Status      string `json:"status"`
+		TaskID      string          `json:"task_id"`
+		RootID      string          `json:"root_id"`
+		Admission   string          `json:"admission"`
+		Liveness    string          `json:"liveness"`
+		Publication string          `json:"publication"`
+		Status      string          `json:"status"`
+		Activity    *activity.State `json:"activity"`
 		Failure     *struct {
 			Code string `json:"code"`
 		} `json:"failure"`
 	}
 	if err = json.Unmarshal(value.Response.Envelope, &envelope); err != nil {
-		return Observation{}, err
+		return Observation{}, activity.State{}, err
 	}
 	if envelope.TaskID != intent.TaskID || envelope.RootID != intent.Destination.RootID {
-		return Observation{}, taskfault.ErrIdentityMismatch
+		return Observation{}, activity.State{}, taskfault.ErrIdentityMismatch
 	}
 	observation := Observation{At: at, Status: envelope.Status, Source: "origin-cache"}
 	if envelope.Failure != nil {
 		observation.FailureCode = envelope.Failure.Code
 	}
 	if err = parseObservation(&observation, envelope.Admission, envelope.Liveness, envelope.Publication); err != nil {
-		return Observation{}, err
+		return Observation{}, activity.State{}, err
 	}
-	return observation, nil
+	return observation, reportedActivity(envelope.Activity, observation.Publication), nil
+}
+
+// reportedActivity reads what a remote said about its task. A remote that
+// predates the state, or knows one this build does not, has still said that
+// the task ended when it names a final result.
+func reportedActivity(reported *activity.State, publication task.Publication) activity.State {
+	switch {
+	case reported != nil && reported.Known():
+		return *reported
+	case publication == task.PublicationCommitted || publication == task.PublicationRejected:
+		return activity.State{Name: activity.Ended}
+	default:
+		return activity.State{Name: activity.Unknown, Reason: activity.NotReported}
+	}
 }
 
 func parseObservation(value *Observation, admission, liveness, publication string) error {

@@ -311,6 +311,8 @@ is absent.
     (`authority/passive-reader`).
   - Raw task inspection (`authority/inspection-reader`) is confined to named
     observers and the preview branches of the remote and supervisor checks.
+    `ReportContext`, which shows current state without reading the output, is
+    confined to its own named state reports.
     The context-free entry point is fixture-only. A mutating command uses
     durable inspection or, when only publication matters, proves a visible
     publication or a refusal based on a record it read.

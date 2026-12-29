@@ -37,6 +37,7 @@ func Load(ctx context.Context, request ui.PageRequest, catalog *history.Catalog,
 		return page, err
 	}
 	for i, row := range result.Rows {
+		row.Activity = observations[i].Activity
 		// A row fault retains its prior evidence; source rebinding or cancelled
 		// reads fail the entire page through the catalog's top-level error.
 		if observations[i].Err == nil {
