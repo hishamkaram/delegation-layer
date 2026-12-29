@@ -55,6 +55,13 @@ func classify(err error) error {
 	}
 }
 
+// interrupted reports SQLite's interrupted result. The driver interrupts a
+// connection only for the ended context of a statement running on it.
+func interrupted(err error) bool {
+	var result interface{ Code() int }
+	return errors.As(err, &result) && result.Code()&0xff == sqlite3.SQLITE_INTERRUPT
+}
+
 // Compatibility is a passive assessment, not permission to migrate or execute.
 type Compatibility string
 

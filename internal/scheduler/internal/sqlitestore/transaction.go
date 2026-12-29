@@ -6,6 +6,8 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
 // txStep is one step of an operation transaction. It must close every Rows it
@@ -40,6 +42,7 @@ func (s *Store) transact(ctx context.Context, guard, body txStep) (resultErr err
 		stepErr = body(ctx, tx)
 	}
 	if stepErr != nil {
+		stepErr = stepFailure(ctx, stepErr)
 		ended = true
 		rollbackErr := tx.Rollback()
 		clean = rollbackErr == nil
@@ -52,10 +55,41 @@ func (s *Store) transact(ctx context.Context, guard, body txStep) (resultErr err
 	}
 	ended = true
 	if commitErr := tx.Commit(); commitErr != nil {
-		return fmt.Errorf("%w: %w", errCommitOutcomeUnknown, classify(commitErr))
+		return commitFailure(ctx, commitErr)
 	}
 	clean = true
 	return nil
+}
+
+// stepFailure reports a step that only its ended context stopped as that
+// context's error. The transaction is rolled back, so nothing was stored.
+func stepFailure(ctx context.Context, err error) error {
+	if endedByContext(ctx, err, func(cause error) bool { return errors.Is(cause, sql.ErrTxDone) || interrupted(cause) }) {
+		return ctx.Err()
+	}
+	return err
+}
+
+// commitFailure separates a commit that was never sent from one whose outcome
+// is unknown. database/sql refuses to send COMMIT once the operation context
+// has ended, so nothing was stored and that is only a cancellation. The driver
+// commits outside the operation context, so every error of its own is unknown.
+func commitFailure(ctx context.Context, err error) error {
+	if endedByContext(ctx, err, func(cause error) bool { return errors.Is(cause, sql.ErrTxDone) }) {
+		return ctx.Err()
+	}
+	return fmt.Errorf("%w: %w", errCommitOutcomeUnknown, classify(err))
+}
+
+// endedByContext reports whether every cause of err is the operation context's
+// own error or a consequence of its end. ErrTxDone is one: transact alone ends
+// its transaction, so only database/sql's rollback for that context can precede
+// it. Any other cause keeps the whole error.
+func endedByContext(ctx context.Context, err error, consequence func(error) bool) bool {
+	ctxErr := ctx.Err()
+	return ctxErr != nil && prooferr.AllErrorCauses(err, func(cause error) bool {
+		return prooferr.ExactCause(cause, ctxErr) || consequence(cause)
+	})
 }
 
 // releaseConnection returns a clean connection to the pool or retires it.

@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import time
+import traceback
 import unittest
 from unittest.mock import patch
 
@@ -65,6 +66,7 @@ if family == "schedule":
     response["schedule"] = schedule
 elif action == "serve":
     if mode == "early-exit":
+        print("dropped beginning" + "." * 4096 + "early exit cause", file=sys.stderr, flush=True)
         sys.exit(17)
     (root / "started").write_text(json.dumps({"pid": os.getpid(), "sid": os.getsid(0)}))
     print("finite foreground fixture", flush=True)
@@ -209,9 +211,13 @@ class SchedulerHostTests(DriverFixture):
         host = self.host("early-exit")
         with self.assertRaisesRegex(RuntimeError, "exited"):
             host.start()
-        with self.assertRaises(BaseExceptionGroup):
+        with self.assertRaises(BaseExceptionGroup) as raised:
             host.stop()
         self.assertEqual(host.process.result["exit_code"], 17)
+        report = "".join(traceback.format_exception(raised.exception))
+        self.assertIn("unexpected exit 17", report)
+        self.assertIn("early exit cause", report)
+        self.assertNotIn("dropped beginning", report)
         self.assertNotIn(["scheduler", "stop"], self.calls())
 
     def test_readiness_requires_public_object_and_live_host(self):

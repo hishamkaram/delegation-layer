@@ -3,6 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 import time
+import traceback
 import uuid
 
 from scripts.acceptance.private_cli.fixture.lifetime import FixtureLifetime
@@ -45,7 +46,7 @@ def run_release(args: UpgradeArguments, output: Path, release: Release) -> None:
     except BaseException as error:
         failure = error
         receipt.add_details(failure_phase=receipt.current_phase)
-        (directory / "failure.txt").write_text(type(error).__name__ + ": " + str(error) + "\n")
+        (directory / "failure.txt").write_text("".join(traceback.format_exception(error)))
     finally:
         if case is not None:
             case.deadline = time.monotonic() + 45
