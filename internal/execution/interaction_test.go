@@ -121,6 +121,17 @@ func TestInteractionDeliveryAndNaturalInputClosure(t *testing.T) {
 	runfixture.Require(t, c.td.SealInteraction())
 }
 
+// The runner, not an adapter, declares which journal fields it can read.
+func TestRunnerDeclaresItsJournalVersionWhenReady(t *testing.T) {
+	_, c := preparedInteraction(t)
+	runfixture.Require(t, c.consume([]byte("ready\n")))
+	state, err := c.td.InteractionState()
+	runfixture.Require(t, err)
+	if state.Capabilities.Version != taskinteraction.CurrentVersion {
+		t.Fatalf("ready declared version %d", state.Capabilities.Version)
+	}
+}
+
 func TestInteractionProtocolFailureClosesInputAndDrainsFurtherCapture(t *testing.T) {
 	invocation, c := preparedInteraction(t)
 	budget, _ := armBudget(expiry.RealClock{}, time.Minute, Options{})

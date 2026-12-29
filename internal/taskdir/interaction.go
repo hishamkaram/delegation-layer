@@ -211,41 +211,80 @@ func (td *TaskDir) interactionDeadlineOpen(req *taskspec.TaskRecord, state taski
 	return interactiondeadline.Open(req, state, started, time.Now)
 }
 
+// InteractionReceipt reports one admitted message. AuthorDropped means the
+// task's runner predates author labels, so the message was stored without one.
+type InteractionReceipt struct {
+	Delivery      taskinteraction.InteractionDelivery
+	AuthorDropped bool
+}
+
 // SubmitInteraction is idempotent by message ID and does not contact a provider.
 func (td *TaskDir) SubmitInteraction(message taskinteraction.InteractionMessage) (taskinteraction.InteractionDelivery, error) {
-	return td.SubmitInteractionContext(context.Background(), message)
+	receipt, err := td.SubmitInteractionContext(context.Background(), message)
+	return receipt.Delivery, err
 }
 
 // SubmitInteractionContext retains the caller lifetime while recording an idempotent inbox message.
-func (td *TaskDir) SubmitInteractionContext(ctx context.Context, message taskinteraction.InteractionMessage) (receipt taskinteraction.InteractionDelivery, resultErr error) {
+func (td *TaskDir) SubmitInteractionContext(ctx context.Context, message taskinteraction.InteractionMessage) (receipt InteractionReceipt, resultErr error) {
 	resultErr = td.withInteractionContext(ctx, func() error {
 		events, state, err := td.interactionRecords()
 		if err != nil {
 			return err
 		}
-		existing, exists, replayErr := interactionqueue.Replay(message, events, state.InteractionState)
-		if exists || replayErr != nil {
-			receipt = existing
-			if replayErr != nil {
-				return replayErr
-			}
-			// A previously visible link may have survived a failed directory barrier.
-			// Re-establish durability before acknowledging a retry.
-			return td.store.barrierDir(filepath.Join(td.Dir, "interaction"))
+		if message.Author != "" && !state.Capabilities.AcceptsVersion2() {
+			message.Author, receipt.AuthorDropped = "", true
+		}
+		settled := false
+		if receipt.Delivery, settled, err = td.settledInteraction(message, events, state.InteractionState); settled || err != nil {
+			return err
 		}
 		if err = td.interactionOpen(state.InteractionState); err != nil {
 			return err
 		}
-		if err = interactionqueue.Prepare(&message, events, state.InteractionState); err != nil {
+		if err = interactionqueue.Prepare(&message, state.InteractionState); err != nil {
 			return err
 		}
 		if err = td.appendInteractionContext(ctx, state, taskinteraction.InteractionEvent{Kind: "message", Message: &message}); err != nil {
 			return err
 		}
-		receipt = taskinteraction.InteractionDelivery{MessageID: message.ID, State: "queued"}
+		receipt.Delivery = taskinteraction.InteractionDelivery{MessageID: message.ID, State: "queued"}
 		return nil
 	})
 	return receipt, resultErr
+}
+
+// settledInteraction answers a message from what the journal already holds: the
+// first receipt of the same message, or the reply that won its request.
+func (td *TaskDir) settledInteraction(message taskinteraction.InteractionMessage, events []taskinteraction.InteractionEvent, state taskinteraction.InteractionState) (taskinteraction.InteractionDelivery, bool, error) {
+	existing, replayed, err := interactionqueue.Replay(message, events, state)
+	if err != nil {
+		return existing, true, err
+	}
+	winner := ""
+	if !replayed {
+		if winner = interactionqueue.Winner(message, events); winner == "" {
+			return existing, false, nil
+		}
+	}
+	if err = td.confirmInteractions(); err != nil {
+		return existing, true, err
+	}
+	if winner != "" {
+		return existing, true, &taskinteraction.ReplyConflictError{RequestID: message.RequestID, WinnerMessageID: winner}
+	}
+	return existing, true, nil
+}
+
+// confirmInteractions proves earlier messages durable before a caller acts on
+// them. A visible link may have survived a failed directory barrier.
+func (td *TaskDir) confirmInteractions() error {
+	directory := filepath.Join(td.Dir, "interaction")
+	if td.store.faultInjector != nil {
+		if err := td.store.faultInjector.OnDirBarrier(directory); err != nil {
+			return err
+		}
+	}
+	return td.store.barrierDir(directory)
 }
 
 // NextInteraction reserves a single delivery before any bytes enter native stdin.

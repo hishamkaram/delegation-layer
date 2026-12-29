@@ -13,8 +13,13 @@ import (
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 )
 
-func Read(a commandinput.Values) (taskinteraction.InteractionMessage, error) {
-	message := taskinteraction.InteractionMessage{ID: a.MessageID, Kind: a.Command, RequestID: a.RequestID}
+// Read builds the message a caller asked to send. Without a chosen label its
+// author is the surface it came through.
+func Read(a commandinput.Values, surface string) (taskinteraction.InteractionMessage, error) {
+	message := taskinteraction.InteractionMessage{ID: a.MessageID, Kind: a.Command, RequestID: a.RequestID, Author: a.Author}
+	if message.Author == "" {
+		message.Author = surface
+	}
 	if a.Command == "steer" {
 		data, err := briefinput.ReadBriefInput(a.Brief, a.BriefBytes)
 		message.Text = string(data)

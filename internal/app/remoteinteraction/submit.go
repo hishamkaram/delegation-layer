@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/interactionview"
 	"github.com/hishamkaram/delegation-layer/internal/app/remoteview"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 
@@ -30,8 +31,8 @@ func Submit(ctx context.Context, request remoteprotocol.Request, response remote
 	receipt, err := td.SubmitInteractionContext(ctx, *request.Control.Message)
 	envelope := controlresponse.New(string(request.Operation))
 	envelope.RootID, envelope.TaskID = store.RootID, request.TaskID
-	envelope.Delivery = &receipt
 	err = errors.Join(err, td.Close(), store.Close())
+	interactionview.FillSubmission(&envelope, receipt, err)
 	if err != nil {
 		envelope.SetError(err)
 	}

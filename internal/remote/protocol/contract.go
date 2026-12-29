@@ -190,6 +190,19 @@ type Control struct {
 	Message *taskinteraction.InteractionMessage `json:"message,omitempty"`
 }
 
+// HasAuthor reports whether the control carries a labelled message.
+func (c Control) HasAuthor() bool { return c.Message != nil && c.Message.Author != "" }
+
+// WithoutAuthor copies a control for a journal or machine that has no author.
+func (c Control) WithoutAuthor() Control {
+	if c.Message != nil {
+		message := *c.Message
+		message.Author = ""
+		c.Message = &message
+	}
+	return c
+}
+
 type TransferRequest struct {
 	Cursor   string `json:"cursor,omitempty"`
 	Selector string `json:"selector"`

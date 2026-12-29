@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/resourceadmission"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
@@ -125,7 +127,8 @@ func (c Coordinator) Observe(ctx context.Context, reference *Reference, operatio
 }
 
 func (c Coordinator) Control(ctx context.Context, reference *Reference, operation protocol.Operation, control protocol.Control) (protocol.Response, error) {
-	if err := reference.SaveControl(ctx, operation, control); err != nil {
+	control, err := reference.SaveControl(ctx, operation, control)
+	if err != nil {
 		return protocol.Response{}, err
 	}
 	intent, err := reference.Intent(ctx)
@@ -136,11 +139,32 @@ func (c Coordinator) Control(ctx context.Context, reference *Reference, operatio
 	if err != nil {
 		return protocol.Response{}, err
 	}
-	response, err := c.Call(ctx, protocol.Request{IntentSHA256: digest, Version: protocol.ProtocolVersion, Operation: operation, Expected: &intent.Destination, Root: intent.Destination.Root, TaskID: intent.TaskID, Control: &control})
+	sent, err := c.sendableControl(ctx, intent.Destination, control)
+	if err != nil {
+		return protocol.Response{}, err
+	}
+	response, err := c.Call(ctx, protocol.Request{IntentSHA256: digest, Version: protocol.ProtocolVersion, Operation: operation, Expected: &intent.Destination, Root: intent.Destination.Root, TaskID: intent.TaskID, Control: &sent})
 	if err != nil {
 		return response, err
 	}
-	return cacheRemoteObservation(ctx, reference, response), nil
+	response = cacheRemoteObservation(ctx, reference, response)
+	if control.HasAuthor() && !sent.HasAuthor() {
+		response.Diagnostics = append(response.Diagnostics, author.NotRecorded)
+	}
+	return response, nil
+}
+
+// sendableControl drops the author for a destination of the previous release,
+// which rejects the field. The saved control keeps it.
+func (c Coordinator) sendableControl(ctx context.Context, destination protocol.Identity, control protocol.Control) (protocol.Control, error) {
+	if !control.HasAuthor() {
+		return control, nil
+	}
+	err := peercheck.Require(ctx, c, destination, peercheck.InteractionVersionCapability)
+	if errors.Is(err, peercheck.ErrCapabilityUnsupported) {
+		return control.WithoutAuthor(), nil
+	}
+	return control, err
 }
 
 // recordAcceptance validates the destination's exact acceptance before writing

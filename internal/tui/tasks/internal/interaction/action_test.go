@@ -132,9 +132,9 @@ func replyExample(t *testing.T, action ui.Action) string {
 }
 
 func TestReplyFormExampleQueuesExactIdempotentNativeAnswers(t *testing.T) {
-	backend, base, td := newInteractionView(t, taskinteraction.InteractionCapabilities{Clarification: true, Steering: true})
+	backend, base, td := newInteractionView(t, taskinteraction.InteractionCapabilities{Version: taskinteraction.CurrentVersion, Clarification: true, Steering: true})
 	action := Reply(backend, base, td.TaskID)
-	a := formfixture.Prepare(t, action, map[string]string{"Request ID": "native-request", "Answers JSON": replyExample(t, action)})
+	a := formfixture.Prepare(t, action, map[string]string{"Request ID": "native-request", "Answers JSON": replyExample(t, action), "Author": "Lead"})
 	if action.Kind != session.Effect || !action.Confirm || recordid.ValidateTaskID(a.MessageID) != nil {
 		t.Fatal("reply lost explicit effect confirmation or captured message identity")
 	}
@@ -144,7 +144,7 @@ func TestReplyFormExampleQueuesExactIdempotentNativeAnswers(t *testing.T) {
 		}
 	}
 	events := interactionJournal(t, td)
-	want := taskinteraction.InteractionMessage{ID: a.MessageID, Kind: "reply", RequestID: "native-request", TurnID: "native-turn", Answers: map[string][]string{"color": {"Blue"}}}
+	want := taskinteraction.InteractionMessage{Author: "Lead", ID: a.MessageID, Kind: "reply", RequestID: "native-request", TurnID: "native-turn", Answers: map[string][]string{"color": {"Blue"}}}
 	if len(events) != 3 || events[2].Message == nil || !reflect.DeepEqual(*events[2].Message, want) {
 		t.Fatalf("form did not queue one exact reply: %+v", events)
 	}
@@ -158,7 +158,7 @@ func TestReplyFormExampleQueuesExactIdempotentNativeAnswers(t *testing.T) {
 }
 
 func TestSteerFormQueuesExactIdempotentNativeGuidance(t *testing.T) {
-	backend, base, td := newInteractionView(t, taskinteraction.InteractionCapabilities{Clarification: true, Steering: true})
+	backend, base, td := newInteractionView(t, taskinteraction.InteractionCapabilities{Version: taskinteraction.CurrentVersion, Clarification: true, Steering: true})
 	action := Steer(backend, base, td.TaskID)
 	a := formfixture.Prepare(t, action, map[string]string{"Brief text": "Keep the requested read-only scope."})
 	if action.Kind != session.Effect || !action.Confirm || recordid.ValidateTaskID(a.MessageID) != nil {
@@ -170,7 +170,7 @@ func TestSteerFormQueuesExactIdempotentNativeGuidance(t *testing.T) {
 		}
 	}
 	events := interactionJournal(t, td)
-	want := taskinteraction.InteractionMessage{ID: a.MessageID, Kind: "steer", TurnID: "native-turn", Text: "Keep the requested read-only scope."}
+	want := taskinteraction.InteractionMessage{Author: "tui", ID: a.MessageID, Kind: "steer", TurnID: "native-turn", Text: "Keep the requested read-only scope."}
 	if len(events) != 3 || events[2].Message == nil || !reflect.DeepEqual(*events[2].Message, want) {
 		t.Fatalf("form did not queue one exact steering message: %+v", events)
 	}

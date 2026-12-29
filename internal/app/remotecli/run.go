@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/remoteexit"
 	"github.com/hishamkaram/delegation-layer/internal/remote"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 )
 
 func Run(a commandinput.Values, client remotecommands.Client, input io.Reader, stdout, stderr io.Writer) int {
@@ -46,7 +47,7 @@ func Origin(ctx context.Context, a commandinput.Values, client remotecommands.Cl
 		var message *taskinteraction.InteractionMessage
 		var messageError error
 		if a.Command == "reply" || a.Command == "steer" {
-			value, err := interactioninput.Read(a)
+			value, err := interactioninput.Read(a, author.CLI)
 			messageError = err
 			message = &value
 		}

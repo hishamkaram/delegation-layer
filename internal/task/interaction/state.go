@@ -8,7 +8,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordtext"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordtime"
@@ -21,12 +23,32 @@ var (
 	ErrInteractionRequest     = errors.New("interaction request is stale or invalid")
 )
 
+// CurrentVersion is the journal version this release's runner declares in its
+// ready event. A journal without a version belongs to a runner of the previous
+// release, which rejects any field added since.
+const CurrentVersion = 2
+
+// ReplyConflictError refuses a reply to a request that already has one.
+type ReplyConflictError struct{ RequestID, WinnerMessageID string }
+
+func (e *ReplyConflictError) Error() string {
+	return fmt.Sprintf("request %q was already answered by message %s", e.RequestID, e.WinnerMessageID)
+}
+
+func (*ReplyConflictError) Unwrap() error { return ErrInteractionConflict }
+
 // InteractionCapabilities describes native interaction, not live readiness.
+// Only the runner sets Version, in the ready event.
 type InteractionCapabilities struct {
+	Version        int      `json:"interaction_version,omitempty"`
 	SupportedModes []string `json:"supported_modes,omitempty"`
 	Clarification  bool     `json:"clarification"`
 	Steering       bool     `json:"steering"`
 }
+
+// AcceptsVersion2 reports whether the task's runner can read the fields added in
+// journal version 2.
+func (c InteractionCapabilities) AcceptsVersion2() bool { return c.Version >= CurrentVersion }
 
 type InteractionQuestion struct {
 	ID       string   `json:"id"`
@@ -43,8 +65,10 @@ type InteractionRequest struct {
 	Blocking  bool                  `json:"blocking"`
 }
 
-// InteractionMessage is immutable once admitted to a task inbox.
+// InteractionMessage is immutable once admitted to a task inbox. An empty
+// Author means the author is unknown.
 type InteractionMessage struct {
+	Author    string              `json:"author,omitempty"`
 	ID        string              `json:"id"`
 	Kind      string              `json:"kind"`
 	RequestID string              `json:"request_id,omitempty"`
@@ -99,16 +123,7 @@ func ApplyInteractionEvent(state *InteractionState, event InteractionEvent) erro
 func applyInteractionEvent(state *InteractionState, event InteractionEvent) error {
 	switch event.Kind {
 	case "ready":
-		if event.TurnID == "" || event.Capabilities == nil || state.TurnID != "" {
-			return ErrInteractionConflict
-		}
-		if event.Deadline != "" {
-			if err := recordtime.Validate(event.Deadline); err != nil {
-				return err
-			}
-		}
-		state.TurnID, state.Capabilities = event.TurnID, *event.Capabilities
-		state.Deadline = event.Deadline
+		return applyInteractionReady(state, event)
 	case "request":
 		return applyInteractionRequest(state, event.Request)
 	case "resolved":
@@ -132,6 +147,23 @@ func applyInteractionEvent(state *InteractionState, event InteractionEvent) erro
 	default:
 		return ErrInteractionRequest
 	}
+	return nil
+}
+
+func applyInteractionReady(state *InteractionState, event InteractionEvent) error {
+	if event.TurnID == "" || event.Capabilities == nil || state.TurnID != "" {
+		return ErrInteractionConflict
+	}
+	if version := event.Capabilities.Version; version != 0 && version != CurrentVersion {
+		return fmt.Errorf("%w: interaction version %d", recordfault.ErrUnsupportedSchema, version)
+	}
+	if event.Deadline != "" {
+		if err := recordtime.Validate(event.Deadline); err != nil {
+			return err
+		}
+	}
+	state.TurnID, state.Capabilities = event.TurnID, *event.Capabilities
+	state.Deadline = event.Deadline
 	return nil
 }
 
@@ -219,6 +251,12 @@ func ValidateInteractionMessage(message InteractionMessage, state InteractionSta
 	}
 	if message.TurnID == "" || message.TurnID != state.TurnID {
 		return ErrInteractionUnavailable
+	}
+	if err := author.Validate(message.Author); err != nil {
+		return fmt.Errorf("%w: %w", ErrInteractionRequest, err)
+	}
+	if message.Author != "" && !state.Capabilities.AcceptsVersion2() {
+		return ErrInteractionRequest
 	}
 	switch message.Kind {
 	case "steer":

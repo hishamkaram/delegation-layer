@@ -156,7 +156,7 @@ func TestControlIDPayloadConflictPersistsAcrossHandles(t *testing.T) {
 	ref, store := testReference(t)
 	id := strings.Repeat("d", 32)
 	first := protocol.Control{ID: id, Message: &taskinteraction.InteractionMessage{ID: id, Kind: "steer", Text: "first"}}
-	if err := ref.SaveControl(context.Background(), protocol.Steer, first); err != nil {
+	if _, err := ref.SaveControl(context.Background(), protocol.Steer, first); err != nil {
 		t.Fatal(err)
 	}
 	second, err := OpenReference(context.Background(), store, remotetest.BriefIntent().TaskID, false)
@@ -169,7 +169,7 @@ func TestControlIDPayloadConflictPersistsAcrossHandles(t *testing.T) {
 		}
 	}()
 	first.Message.Text = "different"
-	if err = second.SaveControl(context.Background(), protocol.Steer, first); !errors.Is(err, protocol.ErrConflict) {
+	if _, err = second.SaveControl(context.Background(), protocol.Steer, first); !errors.Is(err, protocol.ErrConflict) {
 		t.Fatalf("error=%v", err)
 	}
 }
@@ -452,21 +452,21 @@ func TestIdenticalControlReplayOverAFailedProofIsNotAConflict(t *testing.T) {
 	ref, store := testReference(t)
 	id := strings.Repeat("d", 32)
 	control := protocol.Control{ID: id, Message: &taskinteraction.InteractionMessage{ID: id, Kind: "steer", Text: "first"}}
-	if err := ref.SaveControl(t.Context(), protocol.Steer, control); err != nil {
+	if _, err := ref.SaveControl(t.Context(), protocol.Steer, control); err != nil {
 		t.Fatal(err)
 	}
 	fault := &controlJournalFault{journal: filepath.Join(store.Root, "remote-refs", remotetest.BriefIntent().TaskID), armed: true}
 	store.SetFaultInjector(fault)
 	t.Cleanup(func() { store.SetFaultInjector(nil) })
-	if err := ref.SaveControl(t.Context(), protocol.Steer, control); !errors.Is(err, prooferr.ErrUncertainDurability) || errors.Is(err, protocol.ErrConflict) || fault.refused != 1 {
+	if _, err := ref.SaveControl(t.Context(), protocol.Steer, control); !errors.Is(err, prooferr.ErrUncertainDurability) || errors.Is(err, protocol.ErrConflict) || fault.refused != 1 {
 		t.Fatalf("identical replay over an unproven record = %v after %d refused proofs; want uncertainty without conflict", err, fault.refused)
 	}
 	fault.armed = false
-	if err := ref.SaveControl(t.Context(), protocol.Steer, control); err != nil {
+	if _, err := ref.SaveControl(t.Context(), protocol.Steer, control); err != nil {
 		t.Fatalf("identical replay over a proven record = %v; want acceptance", err)
 	}
 	different := protocol.Control{ID: id, Message: &taskinteraction.InteractionMessage{ID: id, Kind: "steer", Text: "different"}}
-	if err := ref.SaveControl(t.Context(), protocol.Steer, different); !errors.Is(err, protocol.ErrConflict) {
+	if _, err := ref.SaveControl(t.Context(), protocol.Steer, different); !errors.Is(err, protocol.ErrConflict) {
 		t.Fatalf("different payload under the same ID = %v; want conflict", err)
 	}
 }

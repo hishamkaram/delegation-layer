@@ -36,6 +36,29 @@ func TestGatewayAcceptsEveryBindingField(t *testing.T) {
 	requireAccepted(t, projected, "internal/connector", "cliResponse")
 }
 
+// A Gateway without a binding, and every task-read call, get the full reply.
+// Only the interaction and failure parts are checked: the rest of a local reply
+// never reaches these calls.
+func TestGatewayAcceptsInteractionFieldsWithoutABinding(t *testing.T) {
+	var response controlresponse.Envelope
+	setNonZero(t, reflect.ValueOf(&response).Elem())
+	source, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projected := responsejson.ProjectConnectorOutput(response, connectorview.Legacy)
+	if projected.Interaction == nil || len(projected.Events) == 0 || projected.TaskObservation == nil || projected.TaskRead == nil || projected.Failure == nil {
+		t.Fatal("projection dropped the fields under test; the check proves nothing")
+	}
+	requireAccepted(t, controlresponse.Envelope{
+		Interaction: projected.Interaction, Events: projected.Events, Delivery: projected.Delivery,
+		TaskObservation: projected.TaskObservation, TaskRead: projected.TaskRead, Failure: projected.Failure,
+	}, "internal/connector", "cliResponse")
+	if after, err := json.Marshal(response); err != nil || string(after) != string(source) {
+		t.Fatalf("projection changed the caller's response: %v", err)
+	}
+}
+
 func TestGatewayAcceptsAWorkspaceHeldByATask(t *testing.T) {
 	store, resource := resourcefixture.NewResource(t)
 	if _, err := resource.Reserve(t.Context(), usecontract.Subject{Kind: usecontract.SubjectAdmission, ID: strings.Repeat("7", 32), SHA256: taskdigest.ComputeSHA256([]byte("use"))}); err != nil {

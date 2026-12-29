@@ -6,6 +6,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/guardedtask"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/catalogread"
+	"github.com/hishamkaram/delegation-layer/internal/app/connectorview"
 	"github.com/hishamkaram/delegation-layer/internal/app/nativeview"
 	"github.com/hishamkaram/delegation-layer/internal/app/taskreadcommand"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
@@ -27,7 +28,10 @@ func nativeReadCommandContext(ctx context.Context, a Arguments, deps Dependencie
 }
 
 func taskReadCommandContext(ctx context.Context, a Arguments, deps Dependencies) commandResult {
-	return commandOutcome(deps.taskReader().Read(ctx, a.Values))
+	result := commandOutcome(deps.taskReader().Read(ctx, a.Values))
+	// Only a Gateway calls task-read, and it rejects fields it does not know.
+	result.connectorOutput = connectorview.Legacy
+	return result
 }
 
 func (deps Dependencies) taskReader() taskreadcommand.Runtime {

@@ -7,6 +7,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 )
 
 func WriteHuman(output *strings.Builder, state *taskinteraction.InteractionState, delivery *taskinteraction.InteractionDelivery, events []taskinteraction.InteractionEvent, cursor *uint64) error {
@@ -22,6 +23,9 @@ func WriteHuman(output *strings.Builder, state *taskinteraction.InteractionState
 			return err
 		}
 		fmt.Fprintf(output, "event=%s\n", encoded)
+		if event.Message != nil {
+			fmt.Fprintf(output, "message_id=%q author=%q\n", event.Message.ID, author.Display(event.Message.Author))
+		}
 	}
 	if cursor != nil {
 		fmt.Fprintf(output, "cursor=%d\n", *cursor)

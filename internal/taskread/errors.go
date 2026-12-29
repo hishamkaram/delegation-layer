@@ -41,6 +41,9 @@ const (
 	ObservationFailed         Code = "observation_failed"
 )
 
+// RequestAlreadyAnswered is the reason code of a reply that lost to another.
+const RequestAlreadyAnswered = "request_already_answered"
+
 // Error keeps the actionable public category and the original local cause.
 // Unknown faults never acquire retry permission through string matching.
 type Error struct {
@@ -48,7 +51,9 @@ type Error struct {
 	Code       Code   `json:"code"`
 	Stage      string `json:"stage"`
 	NextAction string `json:"next_action"`
-	cause      error
+	// WinnerMessageID names the reply that already answered the request.
+	WinnerMessageID string `json:"winner_message_id,omitempty"`
+	cause           error
 }
 
 func (e *Error) Error() string { return string(e.Code) + ": " + e.Stage }
@@ -73,6 +78,10 @@ func Classify(stage string, err error) *Error {
 	if code == ControlBusy || code == ObservationTimeout || (code == ObservationFailed && prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, commandstatus.ErrStatusTransient) })) {
 		result.NextAction = "retry_later"
 	}
+	var answered *taskinteraction.ReplyConflictError
+	if code == InteractionConflict && errors.As(err, &answered) {
+		result.ReasonCode, result.WinnerMessageID = RequestAlreadyAnswered, answered.WinnerMessageID
+	}
 	return result
 }
 
@@ -80,7 +89,7 @@ func classifyReadFault(stage string, err error) Code {
 	switch {
 	case errors.Is(err, taskinteraction.ErrInteractionUnavailable):
 		return InteractionUnavailable
-	case prooferr.DecisionIs(err, taskinteraction.ErrInteractionConflict):
+	case interactionConflictOnly(err):
 		return InteractionConflict
 	case prooferr.DecisionIs(err, taskinteraction.ErrInteractionClosed):
 		return InteractionClosed
@@ -103,6 +112,14 @@ func classifyReadFault(stage string, err error) Code {
 	default:
 		return ObservationFailed
 	}
+}
+
+// interactionConflictOnly keeps a storage or cleanup fault beside a conflict
+// from being reported as a plain conflict.
+func interactionConflictOnly(err error) bool {
+	return prooferr.AllErrorCauses(err, func(cause error) bool {
+		return errors.Is(cause, taskinteraction.ErrInteractionConflict)
+	})
 }
 
 func typedReadFailure(err error) *Error {

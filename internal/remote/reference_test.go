@@ -34,7 +34,7 @@ func observationCacheNames(t *testing.T, reference *Reference) []string {
 
 func TestObservationCacheRetainsOnlyNewestTwo(t *testing.T) {
 	reference, _ := testReference(t)
-	if err := reference.SaveControl(t.Context(), protocol.Cancel, protocol.Control{ID: strings.Repeat("d", 32)}); err != nil {
+	if _, err := reference.SaveControl(t.Context(), protocol.Cancel, protocol.Control{ID: strings.Repeat("d", 32)}); err != nil {
 		t.Fatal(err)
 	}
 	response := remotetest.ResponseFor(protocol.Request{})

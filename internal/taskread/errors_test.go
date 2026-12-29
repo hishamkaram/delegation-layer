@@ -9,6 +9,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/commandstatus"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -89,5 +90,15 @@ func TestTaskReadFailedProofDecidesNoEvidenceClass(t *testing.T) {
 		if failure := taskread.Classify(test.stage, unproven); failure.Code != taskread.ObservationFailed || !errors.Is(failure, prooferr.ErrUncertainDurability) {
 			t.Fatalf("unproven %v at %s = %+v, want %s", test.cause, test.stage, failure, taskread.ObservationFailed)
 		}
+	}
+}
+
+func TestAnsweredRequestNamesItsWinnerOnlyWithoutAnotherFault(t *testing.T) {
+	lost := &taskinteraction.ReplyConflictError{RequestID: "question", WinnerMessageID: "winner"}
+	if got := taskread.Classify("observe", lost); got.Code != taskread.InteractionConflict || got.ReasonCode != taskread.RequestAlreadyAnswered || got.WinnerMessageID != "winner" {
+		t.Fatalf("lost reply = %+v", got)
+	}
+	if got := taskread.Classify("observe", errors.Join(lost, errors.New("close failed"))); got.Code != taskread.ObservationFailed || got.WinnerMessageID != "" {
+		t.Fatalf("lost reply beside another fault = %+v", got)
 	}
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	"github.com/hishamkaram/delegation-layer/internal/app/remoteinteraction"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/responsehuman"
 	"github.com/hishamkaram/delegation-layer/internal/app/responsejson"
@@ -23,6 +25,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
@@ -156,6 +159,49 @@ func TestInteractionCollectionReturnsQuestionAndReplyIsIdempotent(t *testing.T) 
 	}
 }
 
+func TestLateAnswerIsToldWhichMessageWon(t *testing.T) {
+	store, td, _ := newAppInteractiveTask(t)
+	file := filepath.Join(t.TempDir(), "answers.json")
+	testfile.Write(t, file, []byte(`{"color":["Blue"]}`))
+	winner := strings.Repeat("b", 32)
+	args := Arguments{Values: commandinput.Values{Command: "reply", Root: store.Root, TaskID: td.TaskID, MessageOptions: commandinput.MessageOptions{RequestID: "question", MessageID: winner, Answers: file}}}
+	if first := interactionCommand(args, storeDependencies{}); first.err != nil || first.response.Failure != nil {
+		t.Fatalf("first answer: %+v", first)
+	}
+	args.MessageID = strings.Repeat("c", 32)
+	late := interactionCommand(args, storeDependencies{})
+	failure := late.response.Failure
+	if late.code != 2 || late.response.Delivery != nil || failure == nil || failure.WinnerMessageID != winner || failure.Code != "interaction_conflict" || failure.ReasonCode != "request_already_answered" || failure.NextAction != "stop_and_report" {
+		t.Fatalf("late answer: %+v failure=%+v", late, failure)
+	}
+}
+
+func TestRemoteLateAnswerIsToldWhichMessageWon(t *testing.T) {
+	store, td, _ := newAppInteractiveTask(t)
+	submit := func(id string) controlresponse.Envelope {
+		t.Helper()
+		message := &taskinteraction.InteractionMessage{ID: id, Kind: "reply", RequestID: "question", Author: "lead", Answers: map[string][]string{"color": {"Blue"}}}
+		response := remoteinteraction.Submit(t.Context(), remoteprotocol.Request{Operation: remoteprotocol.Reply, Root: store.Root, TaskID: td.TaskID, Control: &remoteprotocol.Control{ID: id, Message: message}}, remoteprotocol.Response{}, storeDependencies{}.openContext)
+		var envelope controlresponse.Envelope
+		if response.Failure != nil {
+			t.Fatalf("remote reply: %+v", response.Failure)
+		}
+		if err := json.Unmarshal(response.Envelope, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		return envelope
+	}
+	winner := strings.Repeat("b", 32)
+	first := submit(winner)
+	// This fixture's ready event names no version, as the previous release's does.
+	if first.Delivery == nil || len(first.Diagnostics) != 1 || first.Diagnostics[0].Code != "author_not_recorded" {
+		t.Fatalf("first answer: %+v", first)
+	}
+	if late := submit(strings.Repeat("c", 32)); late.Delivery != nil || late.Error == "" || late.Failure == nil || late.Failure.WinnerMessageID != winner {
+		t.Fatalf("late answer: %+v", late)
+	}
+}
+
 func TestInteractionJournalCannotHideTerminalOutcome(t *testing.T) {
 	store, td, permit := newAppInteractiveTask(t)
 	if err := td.WriteRawFiles("answer\n", ""); err != nil {
@@ -227,12 +273,16 @@ func TestInteractionHumanOutputIncludesQuestionsReceiptsAndCursor(t *testing.T) 
 	response.Cursor = &cursor
 	response.Delivery = &delivery
 	response.Interaction = &taskinteraction.InteractionState{TurnID: "turn", PendingRequests: []taskinteraction.InteractionRequest{{ID: "request", Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose a color", Options: []string{"Blue", "Red"}}}}}}
-	response.Events = []taskinteraction.InteractionEvent{{Sequence: 3, Kind: "delivery", Delivery: &delivery}}
+	response.Events = []taskinteraction.InteractionEvent{
+		{Sequence: 1, Kind: "message", Message: &taskinteraction.InteractionMessage{ID: strings.Repeat("b", 32), Kind: "steer", Text: "old"}},
+		{Sequence: 2, Kind: "message", Message: &taskinteraction.InteractionMessage{ID: delivery.MessageID, Kind: "steer", Text: "new", Author: "lead"}},
+		{Sequence: 3, Kind: "delivery", Delivery: &delivery},
+	}
 	var output bytes.Buffer
 	if err := responsehuman.Write(&output, response); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`turn_id="turn"`, `request="request"`, `question="color"`, `text="Choose a color"`, `options=["Blue" "Red"]`, `state=sent`, `event={`, `"message_id":"` + delivery.MessageID + `"`, `cursor=3`} {
+	for _, want := range []string{`turn_id="turn"`, `request="request"`, `question="color"`, `text="Choose a color"`, `options=["Blue" "Red"]`, `state=sent`, `event={`, `"message_id":"` + delivery.MessageID + `"`, `cursor=3`, `message_id="` + delivery.MessageID + `" author="lead"`, `message_id="` + strings.Repeat("b", 32) + `" author="unknown author"`} {
 		if !strings.Contains(output.String(), want) {
 			t.Fatalf("human response omitted %q: %s", want, output.String())
 		}

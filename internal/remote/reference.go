@@ -134,7 +134,8 @@ func (r *Reference) recordAcceptance(ctx context.Context, intent protocol.Intent
 	return err
 }
 
-func (r *Reference) SaveControl(ctx context.Context, operation protocol.Operation, control protocol.Control) error {
+// SaveControl records a control before it is sent and returns the one to send.
+func (r *Reference) SaveControl(ctx context.Context, operation protocol.Operation, control protocol.Control) (protocol.Control, error) {
 	return controlentry.Save(ctx, r.records, operation, control)
 }
 

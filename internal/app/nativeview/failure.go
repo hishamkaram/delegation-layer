@@ -20,9 +20,23 @@ func Clear(response *controlresponse.Envelope) {
 	response.Admission, response.Liveness, response.Publication = task.AdmissionUnknown.String(), task.LivenessUndetermined.String(), task.PublicationUnknown.String()
 }
 
+func project(failure *taskread.Error) *failureview.Failure {
+	return &failureview.Failure{Code: string(failure.Code), ReasonCode: failure.ReasonCode, Stage: failure.Stage, NextAction: failure.NextAction, WinnerMessageID: failure.WinnerMessageID}
+}
+
+// AnsweredFailure describes a reply that lost to an earlier one. It returns nil
+// for any other error, including a lost reply that also met another fault.
+func AnsweredFailure(err error) *failureview.Failure {
+	failure := taskread.Classify("observe", err)
+	if failure.WinnerMessageID == "" {
+		return nil
+	}
+	return project(failure)
+}
+
 func Failure(response controlresponse.Envelope, err error) (controlresponse.Envelope, int, error) {
 	failure := taskread.Classify("observe", err)
-	response.Failure = &failureview.Failure{Code: string(failure.Code), ReasonCode: failure.ReasonCode, Stage: failure.Stage, NextAction: failure.NextAction}
+	response.Failure = project(failure)
 	return commandfailure.Result(response, failure, 1)
 }
 
@@ -31,7 +45,7 @@ func AfterClose(result controlresponse.Envelope, code int, cause, err error) (co
 		Clear(&result)
 		failure := taskread.Classify("close", err)
 		result, code, cause = commandfailure.AfterClose(result, code, cause, failure)
-		result.Failure = &failureview.Failure{Code: string(failure.Code), ReasonCode: failure.ReasonCode, Stage: failure.Stage, NextAction: failure.NextAction}
+		result.Failure = project(failure)
 	}
 	return result, code, cause
 }

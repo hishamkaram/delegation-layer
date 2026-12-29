@@ -96,7 +96,7 @@ func (c Client) Execute(ctx context.Context, request remoteprotocol.Request) (re
 		return response
 	}
 	c.pin = &pin
-	response.Capabilities = []string{"remote-v1", "existing-only-reconcile", "five-attempt-recovery", "declared-files", peercheck.OutputSilenceCapability, connectorfeature.ExecutionBudgetFeature, peercheck.ResourceGuardCapability, remoteprotocol.DataLayoutCapability, remoteprotocol.LogsCapability, remoteprotocol.RetirementCapability}
+	response.Capabilities = []string{"remote-v1", "existing-only-reconcile", "five-attempt-recovery", "declared-files", peercheck.OutputSilenceCapability, peercheck.InteractionVersionCapability, connectorfeature.ExecutionBudgetFeature, peercheck.ResourceGuardCapability, remoteprotocol.DataLayoutCapability, remoteprotocol.LogsCapability, remoteprotocol.RetirementCapability}
 	request.Root = response.Identity.Root
 	if remoteTaskOperation(request.Operation) {
 		stored, readErr := reader.ReadTaskRequest(ctx, request.TaskID)

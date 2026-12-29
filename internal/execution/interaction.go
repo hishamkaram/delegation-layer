@@ -342,10 +342,8 @@ func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error 
 // recordEvents journals each event before the silence pause follows from it.
 func (c *interactiveInvocation) recordEvents(events []taskinteraction.InteractionEvent) error {
 	for _, event := range events {
-		if event.Kind == "ready" && c.budget != nil {
-			if !c.budget.deadline.IsZero() {
-				event.Deadline = c.budget.deadline.UTC().Format(time.RFC3339Nano)
-			}
+		if event.Kind == "ready" {
+			event = c.stampReady(event)
 		}
 		if err := c.td.RecordInteraction(event); err != nil {
 			return err
@@ -359,6 +357,20 @@ func (c *interactiveInvocation) recordEvents(events []taskinteraction.Interactio
 	}
 	c.syncSilencePause()
 	return nil
+}
+
+// stampReady adds what the runner, not the adapter, owns: the journal version
+// it can read and the budget deadline.
+func (c *interactiveInvocation) stampReady(event taskinteraction.InteractionEvent) taskinteraction.InteractionEvent {
+	if event.Capabilities != nil {
+		capabilities := *event.Capabilities
+		capabilities.Version = taskinteraction.CurrentVersion
+		event.Capabilities = &capabilities
+	}
+	if c.budget != nil && !c.budget.deadline.IsZero() {
+		event.Deadline = c.budget.deadline.UTC().Format(time.RFC3339Nano)
+	}
+	return event
 }
 
 // applyMachine validates every record, including those after Done. Events are

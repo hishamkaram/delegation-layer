@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
 	taskfeedback "github.com/hishamkaram/delegation-layer/internal/tui/tasks/internal/feedback"
@@ -27,6 +28,15 @@ func captureMessageID(a *app.Arguments) error {
 	return err
 }
 
+func authorField() ui.Field {
+	return uifield.Text("Author", "label naming who wrote this; not proof of identity", author.TUI, func(a *app.Arguments, label string) {
+		if label == "" {
+			label = author.TUI
+		}
+		a.Author = label
+	})
+}
+
 func Reply(backend Backend, base app.Arguments, id string) ui.Action {
 	a := scope.Defaults(base, "reply")
 	a.TaskID = id
@@ -41,6 +51,7 @@ func Reply(backend Backend, base app.Arguments, id string) ui.Action {
 				}
 				return nil
 			}},
+			authorField(),
 		}, Reconciliation: func(a app.Arguments) []string { return readback.Command(a, "events", a.TaskID) },
 		Run: func(ctx context.Context, a app.Arguments) ui.Feedback {
 			return taskfeedback.Describe(backend.Reply(ctx, a))
@@ -52,7 +63,7 @@ func Steer(backend Backend, base app.Arguments, id string) ui.Action {
 	a := scope.Defaults(base, "steer")
 	a.TaskID = id
 	return taskfield.ExactID(ui.Action{
-		ID: "task-steer", Label: "Steer active turn", Description: "Send guidance only where the recorded active provider supports steering. No provider substitution.", Arguments: a, Fields: taskfield.Brief(), Kind: session.Effect, Confirm: true, Capture: captureMessageID,
+		ID: "task-steer", Label: "Steer active turn", Description: "Send guidance only where the recorded active provider supports steering. No provider substitution.", Arguments: a, Fields: append(taskfield.Brief(), authorField()), Kind: session.Effect, Confirm: true, Capture: captureMessageID,
 		Reconciliation: func(a app.Arguments) []string { return readback.Command(a, "events", a.TaskID) },
 		Run: func(ctx context.Context, a app.Arguments) ui.Feedback {
 			return taskfeedback.Describe(backend.Steer(ctx, a))
