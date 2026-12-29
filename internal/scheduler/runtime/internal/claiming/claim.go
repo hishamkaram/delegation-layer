@@ -108,7 +108,7 @@ func (a Authority) resolveUnknown(ctx context.Context, claim scheduleoccurrence.
 		return false, nil // A readback NEVER authorizes dispatch.
 	}
 	if !runfailure.OnlyCauses(readErr, fs.ErrNotExist) {
-		return false, runfailure.StoreError("claim readback", scheduleoccurrence.ClaimedOccurrence(claim), readErr)
+		return false, runfailure.StoreError("claim readback", scheduleoccurrence.ClaimedOccurrence(claim), runfailure.Unresolved(claimErr, readErr))
 	}
 	if claimErr != nil && runfailure.OnlyCauses(claimErr, contract.ErrConflict) {
 		_, readErr = a.Store.GetSchedule(ctx, claim.ScheduleID)
@@ -118,7 +118,7 @@ func (a Authority) resolveUnknown(ctx context.Context, claim scheduleoccurrence.
 		return false, fmt.Errorf("%w: unknown claim without error", task.ErrInvariantFault)
 	}
 	if ctx.Err() != nil {
-		return false, ctx.Err()
+		return false, runfailure.Unresolved(claimErr, ctx.Err())
 	}
 	now := a.Clock.Now().UTC()
 	if !tick.WithinClaimWindow(now, claim.Due) {

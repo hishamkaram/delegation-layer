@@ -123,7 +123,11 @@ class SchedulerHost:
 
     @staticmethod
     def _report_tail(process: Process) -> str:
-        """The host's own bounded last words; its exit code alone names no cause."""
+        """The host's own bounded last words, which separate its faults from its child's.
+
+        A failed child is named only by its exit status: the host discards the
+        child's output, so the child's own reason is not available here.
+        """
         try:
             return process.stderr_path.read_bytes()[-HOST_REPORT_BYTES:].decode("utf-8", "replace")
         except OSError as error:

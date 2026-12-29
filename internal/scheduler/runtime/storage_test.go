@@ -11,6 +11,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
 	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
+	runfailure "github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/failure"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testclock"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/internal/testsupport/storefixture"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -168,5 +169,60 @@ func TestSchedulerInvariantFaultRemainsFatalAfterMatchingReadback(t *testing.T) 
 	err = l.finish(ctx, taskResult{occurrence: prior, state: absent(clock.Now())})
 	if !errors.Is(err, task.ErrInvariantFault) {
 		t.Fatalf("invariant fault hidden by matching release: %v", err)
+	}
+}
+
+// A stop ends the readback too, so the readback alone cannot tell a cancelled
+// write from one that failed. Only the failed write must survive the stop.
+func TestSchedulerStopDuringReadbackKeepsTheWriteFault(t *testing.T) {
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	due := created.Add(time.Minute)
+	type run func(t *testing.T, ctx context.Context, store contract.Store, prior scheduleoccurrence.Occurrence, write func() error) error
+	// Each operation stops the scheduler at one write, which returns write().
+	operations := map[string]struct {
+		claimed bool
+		run     run
+	}{
+		"claim": {run: func(t *testing.T, ctx context.Context, store contract.Store, _ scheduleoccurrence.Occurrence, write func() error) error {
+			clock := testclock.New(created.Add(30 * time.Second))
+			l, _ := testLoop(t, Config{Clock: clock, Store: mutationfixture.Store{Store: store, OnClaim: func(context.Context, scheduleoccurrence.Claim) (scheduleoccurrence.ClaimResult, error) {
+				return scheduleoccurrence.ClaimResult{Outcome: scheduleoccurrence.ClaimUnknown}, write()
+			}}})
+			clock.Set(due)
+			return l.scan(ctx)
+		}},
+		"skip": {run: func(t *testing.T, ctx context.Context, store contract.Store, _ scheduleoccurrence.Occurrence, write func() error) error {
+			l, _ := testLoop(t, Config{Clock: testclock.New(due), Store: mutationfixture.Store{Store: store, OnSkip: func(context.Context, contract.Skip) error { return write() }}})
+			return l.scan(ctx)
+		}},
+		"observation": {claimed: true, run: func(t *testing.T, ctx context.Context, store contract.Store, prior scheduleoccurrence.Occurrence, write func() error) error {
+			l, _ := testLoop(t, Config{Clock: testclock.New(due), Store: mutationfixture.Store{Store: store, OnObservation: func(context.Context, scheduleoccurrence.OccurrenceObservation) error { return write() }}})
+			return l.finish(ctx, taskResult{occurrence: prior, state: pending(due, task.AdmissionUnknown)})
+		}},
+		"release": {claimed: true, run: func(t *testing.T, ctx context.Context, store contract.Store, prior scheduleoccurrence.Occurrence, write func() error) error {
+			l, _ := testLoop(t, Config{Clock: testclock.New(due), Store: mutationfixture.Store{Store: store, OnRelease: func(context.Context, scheduleoccurrence.OccurrenceRelease) error { return write() }}})
+			return l.finish(ctx, taskResult{occurrence: prior, state: absent(due)})
+		}},
+	}
+	fault := errors.New("scheduler commit outcome is unknown")
+	for name, operation := range operations {
+		for _, writeErr := range []error{fault, context.Canceled, contract.ErrConflict} {
+			t.Run(name+"/"+writeErr.Error(), func(t *testing.T) {
+				store := storefixture.Database(t)
+				storefixture.Create(t, store, 1, created)
+				var prior scheduleoccurrence.Occurrence
+				if operation.claimed {
+					prior = storefixture.ClaimPrior(t, store, 1, 90, created, due)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				writes := 0
+				err := operation.run(t, ctx, store, prior, func() error { writes++; cancel(); return writeErr })
+				failed := errors.Is(writeErr, fault)
+				if writes != 1 || !errors.Is(err, context.Canceled) || errors.Is(err, fault) != failed || runfailure.CancellationOnly(err) == failed {
+					t.Fatalf("writes=%d error=%v", writes, err)
+				}
+			})
+		}
 	}
 }

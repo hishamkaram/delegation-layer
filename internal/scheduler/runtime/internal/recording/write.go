@@ -56,7 +56,7 @@ func (w Writer) Observation(ctx context.Context, occurrence scheduleoccurrence.O
 		}
 		stored, readErr := w.readback(ctx, occurrence)
 		if readErr != nil {
-			return readErr
+			return runfailure.Unresolved(err, readErr)
 		}
 		if prooferr.DecisionIs(err, task.ErrInvariantFault) {
 			return runfailure.StoreError("observation", occurrence, err)
@@ -69,7 +69,7 @@ func (w Writer) Observation(ctx context.Context, occurrence scheduleoccurrence.O
 			return nil
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return runfailure.Unresolved(err, ctx.Err())
 		}
 		if attempt == 1 {
 			return runfailure.StoreError("observation", occurrence, err)
@@ -91,7 +91,7 @@ func (w Writer) recordRelease(ctx context.Context, occurrence scheduleoccurrence
 		}
 		stored, readErr := w.readback(ctx, occurrence)
 		if readErr != nil {
-			return readErr
+			return runfailure.Unresolved(err, readErr)
 		}
 		if prooferr.DecisionIs(err, task.ErrInvariantFault) {
 			return runfailure.StoreError("release", occurrence, err)

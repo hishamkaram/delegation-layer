@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -242,6 +243,55 @@ type interruptedError struct{}
 
 func (interruptedError) Error() string { return "interrupted (9)" }
 func (interruptedError) Code() int     { return sqlite3.SQLITE_INTERRUPT }
+
+// unwatchedStop is an operation context whose end database/sql has not noticed
+// yet, so transact's own rollback always comes first.
+type unwatchedStop struct {
+	context.Context
+	stopped atomic.Bool
+}
+
+func (c *unwatchedStop) Err() error {
+	if c.stopped.Load() {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
+func TestInterruptedStatementIsOnlyACancellation(t *testing.T) {
+	cases := map[string]struct {
+		fault    txfixture.Fault
+		undone   bool
+		canceled bool
+	}{
+		"transaction still open":       {canceled: true},
+		"write undone by SQLite":       {undone: true, canceled: true},
+		"rollback failed for its part": {fault: txfixture.Rollback},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			store, connector, root := faultStore(t)
+			createMarker(t, store)
+			connector.Inject(tc.fault)
+			operation := &unwatchedStop{Context: testContext(t)}
+			err := store.transact(operation, store.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
+				if tc.undone { // What SQLite does itself when it interrupts a write.
+					if _, err := tx.ExecContext(ctx, "ROLLBACK"); err != nil {
+						return err
+					}
+				}
+				operation.stopped.Store(true)
+				return interruptedError{}
+			})
+			if !errors.Is(err, context.Canceled) || prooferr.ContextInterruptionOnly(err) != tc.canceled || errors.Is(err, txfixture.ErrInjected) == tc.canceled {
+				t.Fatalf("err=%v, want only context.Canceled: %t", err, tc.canceled)
+			}
+			requireWritable(t, root)
+			requireMarker(t, store, false)
+			requireOpens(t, connector, 2)
+		})
+	}
+}
 
 func TestOnlyTheEndedContextIsReportedAsCanceled(t *testing.T) {
 	live := testContext(t)

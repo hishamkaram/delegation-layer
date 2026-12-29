@@ -46,9 +46,9 @@ func (s *Store) transact(ctx context.Context, guard, body txStep) (resultErr err
 		ended = true
 		rollbackErr := tx.Rollback()
 		clean = rollbackErr == nil
-		if errors.Is(rollbackErr, sql.ErrTxDone) && ctx.Err() != nil {
-			// database/sql already rolled back for the done context; the
-			// connection is still retired because clean is false.
+		if ctx.Err() != nil && alreadyRolledBack(rollbackErr) {
+			// database/sql or SQLite already rolled back for the done context;
+			// the connection is still retired because clean is false.
 			rollbackErr = nil
 		}
 		return errors.Join(stepErr, classify(rollbackErr))

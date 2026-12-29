@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
 	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
@@ -37,6 +38,17 @@ func OnlyCauses(err error, allowed ...error) bool {
 		}
 		return false
 	})
+}
+
+// Unresolved reports a write whose readback could not settle it. A write that
+// itself failed keeps that fault: the readback's own error, often only the stop
+// that ended both, must not hide it. A cancelled or conflicting write adds
+// nothing, so the readback's error alone still describes it.
+func Unresolved(writeErr, readErr error) error {
+	if OnlyCauses(writeErr, context.Canceled, context.DeadlineExceeded, contract.ErrConflict) {
+		return readErr
+	}
+	return errors.Join(writeErr, readErr)
 }
 
 func StoreError(operation string, occurrence scheduleoccurrence.Occurrence, err error) error {

@@ -9,9 +9,17 @@ import (
 
 type Store struct {
 	contract.Store
+	OnClaim       func(context.Context, scheduleoccurrence.Claim) (scheduleoccurrence.ClaimResult, error)
 	OnRelease     func(context.Context, scheduleoccurrence.OccurrenceRelease) error
 	OnObservation func(context.Context, scheduleoccurrence.OccurrenceObservation) error
 	OnSkip        func(context.Context, contract.Skip) error
+}
+
+func (s Store) ClaimAndArm(ctx context.Context, claim scheduleoccurrence.Claim) (scheduleoccurrence.ClaimResult, error) {
+	if s.OnClaim != nil {
+		return s.OnClaim(ctx, claim)
+	}
+	return s.Store.ClaimAndArm(ctx, claim)
 }
 
 func (s Store) Release(ctx context.Context, candidate scheduleoccurrence.OccurrenceRelease) error {
