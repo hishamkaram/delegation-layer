@@ -9,6 +9,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/history"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 	"github.com/hishamkaram/delegation-layer/internal/tui/tasks/internal/rowfixture"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
 )
@@ -89,5 +90,21 @@ func TestTaskDisplayRolesKeepLifecycleDimensionsIndependent(t *testing.T) {
 				t.Fatalf("table %+v differs from the details %+v", entry.Cells[3:5], table)
 			}
 		})
+	}
+}
+
+// A failed refresh puts a two-cell mark before the lifecycle values it kept.
+func TestColumnsShowEveryStateInFull(t *testing.T) {
+	columns := Columns()
+	for index, values := range map[int][]string{
+		2: {"not observed", stateText(activity.WaitingForYou), "! " + stateText(activity.Unknown)},
+		3: {"! not observed", "! " + task.AdmissionNotAdmitted.String(), "! " + task.AdmissionAdmitted.String()},
+		4: {"! not observed", "! " + task.PublicationCommitted.String(), "! " + task.PublicationRejected.String()},
+	} {
+		for _, value := range values {
+			if len(value) > columns[index].Width {
+				t.Errorf("%s is %d wide and cuts %q", columns[index].Title, columns[index].Width, value)
+			}
+		}
 	}
 }

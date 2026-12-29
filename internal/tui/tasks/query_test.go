@@ -63,7 +63,7 @@ func TestTaskEmptyHistoryHasTableAndDatedCoverage(t *testing.T) {
 	if err != nil || len(page.Entries) != 0 {
 		t.Fatalf("empty history page failed: %+v %v", page, err)
 	}
-	want := []ui.Column{{Title: "Task ID", Width: 16}, {Title: "Provider", Width: 18}, {Title: "State", Width: 16}, {Title: "Admission", Width: 12}, {Title: "Publication", Width: 14}, {Title: "Created", Width: 20}}
+	want := []ui.Column{{Title: "Task ID", Width: 16}, {Title: "Provider", Width: 17}, {Title: "State", Width: 15}, {Title: "Admission", Width: 14}, {Title: "Publication", Width: 14}, {Title: "Created", Width: 20}}
 	if !slices.Equal(page.Columns, want) {
 		t.Fatalf("empty available history lost the table contract: %+v", page.Columns)
 	}

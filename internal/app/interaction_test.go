@@ -12,6 +12,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/remoteinteraction"
+	"github.com/hishamkaram/delegation-layer/internal/app/remoteview"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/responsehuman"
 	"github.com/hishamkaram/delegation-layer/internal/app/responsejson"
@@ -190,7 +191,7 @@ func TestRemoteLateAnswerIsToldWhichMessageWon(t *testing.T) {
 	submit := func(id string) controlresponse.Envelope {
 		t.Helper()
 		message := &taskinteraction.InteractionMessage{ID: id, Kind: "reply", RequestID: "question", Author: "lead", Answers: map[string][]string{"color": {"Blue"}}}
-		response := remoteinteraction.Submit(t.Context(), remoteprotocol.Request{Operation: remoteprotocol.Reply, Root: store.Root, TaskID: td.TaskID, Control: &remoteprotocol.Control{ID: id, Message: message}}, remoteprotocol.Response{}, storeDependencies{}.openContext)
+		response := remoteinteraction.Submit(t.Context(), remoteprotocol.Request{Operation: remoteprotocol.Reply, Root: store.Root, TaskID: td.TaskID, Control: &remoteprotocol.Control{ID: id, Message: message}}, remoteprotocol.Response{}, storeDependencies{}.openContext, remoteview.Encode)
 		var envelope controlresponse.Envelope
 		if response.Failure != nil {
 			t.Fatalf("remote reply: %+v", response.Failure)
@@ -221,7 +222,7 @@ func TestAnswerWithAnOptionLabelIsToldToSendTheValue(t *testing.T) {
 	testfile.Write(t, file, []byte(`{"speed":["Fast"]}`))
 	local := interactionCommand(Arguments{Values: commandinput.Values{Command: "reply", Root: fixture.store.Root, TaskID: fixture.td.TaskID, MessageOptions: commandinput.MessageOptions{RequestID: "question", MessageID: id, Answers: file}}}, storeDependencies{}).response
 	message := &taskinteraction.InteractionMessage{ID: id, Kind: "reply", RequestID: "question", Author: "lead", Answers: map[string][]string{"speed": {"Fast"}}}
-	response := remoteinteraction.Submit(t.Context(), remoteprotocol.Request{Operation: remoteprotocol.Reply, Root: fixture.store.Root, TaskID: fixture.td.TaskID, Control: &remoteprotocol.Control{ID: id, Message: message}}, remoteprotocol.Response{}, storeDependencies{}.openContext)
+	response := remoteinteraction.Submit(t.Context(), remoteprotocol.Request{Operation: remoteprotocol.Reply, Root: fixture.store.Root, TaskID: fixture.td.TaskID, Control: &remoteprotocol.Control{ID: id, Message: message}}, remoteprotocol.Response{}, storeDependencies{}.openContext, remoteview.Encode)
 	var remote controlresponse.Envelope
 	if err := json.Unmarshal(response.Envelope, &remote); err != nil {
 		t.Fatal(err)

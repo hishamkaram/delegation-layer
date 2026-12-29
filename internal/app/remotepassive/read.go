@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/activityview"
 	"github.com/hishamkaram/delegation-layer/internal/app/remoteview"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/taskview"
@@ -17,13 +18,13 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/taskfacts"
 )
 
-func Observe(ctx context.Context, request remoteprotocol.Request, response remoteprotocol.Response, expected *taskdir.RootPin, open func(context.Context, string, *taskdir.RootPin) (*taskdir.ReadOnlyStore, error)) remoteprotocol.Response {
+func Observe(ctx context.Context, request remoteprotocol.Request, response remoteprotocol.Response, expected *taskdir.RootPin, open func(context.Context, string, *taskdir.RootPin) (*taskdir.ReadOnlyStore, error), report func(error)) remoteprotocol.Response {
 	reader, err := open(ctx, request.Root, expected)
 	if err != nil {
 		response.Failure = remoteprotocol.FailureResponse("state_unavailable", err)
 		return response
 	}
-	envelope, readErr := read(ctx, reader, request, response)
+	envelope, readErr := read(ctx, reader, request, response, report)
 	readErr = errors.Join(readErr, reader.Close())
 	if readErr != nil {
 		response.Failure = remoteprotocol.FailureResponse("evidence_unavailable", readErr)
@@ -32,7 +33,7 @@ func Observe(ctx context.Context, request remoteprotocol.Request, response remot
 	return remoteview.Encode(response, envelope, nil)
 }
 
-func read(ctx context.Context, reader *taskdir.ReadOnlyStore, request remoteprotocol.Request, response remoteprotocol.Response) (controlresponse.Envelope, error) {
+func read(ctx context.Context, reader *taskdir.ReadOnlyStore, request remoteprotocol.Request, response remoteprotocol.Response, report func(error)) (controlresponse.Envelope, error) {
 	envelope := controlresponse.New(string(request.Operation))
 	saved, err := reader.ReadTaskRequest(ctx, request.TaskID)
 	if err != nil {
@@ -50,6 +51,7 @@ func read(ctx context.Context, reader *taskdir.ReadOnlyStore, request remoteprot
 	}
 	envelope.RootID, envelope.TaskID = response.Identity.RootID, request.TaskID
 	taskview.FillInspection(&envelope, evidence.Inspection)
+	envelope.Activity = activityview.Observe(ctx, reader, request.TaskID, report)
 	switch {
 	case request.Operation == remoteprotocol.Events:
 		state, events, cursor, readErr := reader.ReadTaskInteraction(ctx, request.TaskID, request.After)
@@ -81,13 +83,13 @@ func endedInteraction(ctx context.Context, reader *taskdir.ReadOnlyStore, inspec
 	return nil
 }
 
-func Retired(ctx context.Context, pin taskdir.RootPin, request remoteprotocol.Request, response remoteprotocol.Response, cause error, open func(context.Context, string, *taskdir.RootPin) (*taskdir.ReadOnlyStore, error)) remoteprotocol.Response {
+func Retired(ctx context.Context, pin taskdir.RootPin, request remoteprotocol.Request, response remoteprotocol.Response, cause error, open func(context.Context, string, *taskdir.RootPin) (*taskdir.ReadOnlyStore, error), report func(error)) remoteprotocol.Response {
 	reader, err := open(ctx, request.Root, &pin)
 	envelope := controlresponse.New("dispatch")
 	envelope.RootID, envelope.TaskID, envelope.TaskRecord = response.Identity.RootID, request.TaskID, "created"
 	if err == nil {
 		var readErr error
-		envelope, readErr = read(ctx, reader, request, response)
+		envelope, readErr = read(ctx, reader, request, response, report)
 		err = errors.Join(readErr, reader.Close())
 		envelope.Command = "dispatch"
 		envelope.TaskRecord = "created"

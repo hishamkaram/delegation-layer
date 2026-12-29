@@ -4,14 +4,18 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/rebootjournal"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/rebootrunner"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/wireenvelope"
 	"github.com/hishamkaram/delegation-layer/internal/history"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
@@ -136,4 +140,41 @@ func finishedAppTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir) {
 		t.Fatalf("fixture publication: %v %v", cleanup, err)
 	}
 	return store, td
+}
+
+// The origin keeps only the newest answer of a remote device. Any of them must
+// therefore say what the task is doing, not only the answer to status.
+func TestEveryRemoteAnswerAboutATaskCarriesItsState(t *testing.T) {
+	fixture := remoteInteractiveBoundaryFixture(t)
+	question := taskinteraction.InteractionRequest{ID: "question", TurnID: "turn-1", Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose", FreeText: true}}}
+	if err := fixture.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &question}); err != nil {
+		t.Fatal(err)
+	}
+	message := &taskinteraction.InteractionMessage{ID: strings.Repeat("b", 32), Kind: "reply", RequestID: "question", Answers: map[string][]string{"color": {"Blue"}}}
+	for _, operation := range []remoteprotocol.Operation{remoteprotocol.Status, remoteprotocol.Collect, remoteprotocol.Events, remoteprotocol.Reconcile, remoteprotocol.Reply} {
+		request := fixture.request(operation)
+		if operation == remoteprotocol.Reply {
+			request.Control = &remoteprotocol.Control{ID: message.ID, Message: message}
+		}
+		doing := wireenvelope.Decode(t, remoteFeature(fixture.deps).Execute(t.Context(), request)).Activity
+		if doing == nil || doing.Name != activity.WaitingForYou {
+			t.Errorf("%s: state = %+v; want %s", operation, doing, activity.WaitingForYou)
+		}
+	}
+}
+
+// A replaced root is only read, never controlled, and still says the state.
+func TestRemoteAnswerFromAReplacedRootCarriesTheState(t *testing.T) {
+	fixture := newRemoteServerFixture(t, true)
+	request := fixture.request(remoteprotocol.Status)
+	changed := *request.Expected
+	changed.RootInode++
+	request.Expected = &changed
+	for _, operation := range []remoteprotocol.Operation{remoteprotocol.Status, remoteprotocol.Collect} {
+		request.Operation = operation
+		response := remoteFeature(fixture.deps).Execute(t.Context(), request)
+		if doing := wireenvelope.Decode(t, response).Activity; !response.RootPinChanged || doing == nil || doing.Name != activity.Ended {
+			t.Errorf("%s: state = %+v, root replaced %v; want %s", operation, doing, response.RootPinChanged, activity.Ended)
+		}
+	}
 }

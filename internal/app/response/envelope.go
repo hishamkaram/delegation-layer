@@ -99,7 +99,8 @@ type Envelope struct {
 	Team            *taskteam.TeamContext `json:"team,omitempty"`
 	ParentTaskID    string                `json:"parent_task_id,omitempty"`
 	Status          string                `json:"status,omitempty"`
-	// Activity is what the task is doing now. Only status reports it.
+	// Activity is what the task is doing now. Locally only status reports it; a
+	// remote device says it in every answer about a task.
 	Activity *activity.State `json:"activity,omitempty"`
 	// Alerts is what became of the task's question alerts. Only status reports it.
 	Alerts *alertsummary.View `json:"alerts,omitempty"`

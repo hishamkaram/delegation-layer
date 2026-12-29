@@ -144,8 +144,9 @@ terminal workbench shows the same state for the same records:
 `queue_unconfirmed`, `not_submitted` or `not_reported`. The state is read from the
 task's records each time and is never saved. It is not publication authority:
 keep using `outcome` for the result. Silence alone never changes it. Gateway
-responses omit the field. A task on a remote machine with an earlier release
-does not report it.
+responses omit the field. A remote machine sends it in every answer about a task,
+so `collect` and `events` of a remote task show it too. One with an earlier
+release does not report it.
 
 `status` checks a finished task's output by its recorded size and identity, not
 by reading it all again, so its cost does not grow with the output. `collect`,
