@@ -7,6 +7,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/capability"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/responsejson"
+	"github.com/hishamkaram/delegation-layer/internal/app/successorview"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/currentview"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/connectorview"
@@ -19,23 +20,24 @@ func TestBindingProjectionRetainsNegotiatedTaskReadFields(t *testing.T) {
 	view := &currentview.CurrentTaskObservation{Version: 1, Source: "native_current"}
 	interaction := &taskinteraction.InteractionState{Cursor: 7}
 	read := &taskread.Response{Version: 1, Operation: taskread.Events}
-	projected := responsejson.ProjectConnectorOutput(controlresponse.Envelope{TaskObservation: view, Interaction: interaction, TaskRead: read, InteractionMode: interactionmode.Interactive}, connectorview.Binding)
+	projected := responsejson.ProjectConnectorOutput(controlresponse.Envelope{TaskObservation: view, Interaction: interaction, TaskRead: read, InteractionMode: interactionmode.Interactive, ContinuedBy: &successorview.Response{}}, connectorview.Binding)
 	if projected.TaskObservation != view || projected.Interaction != interaction || projected.TaskRead != read {
 		t.Fatal("binding output stripped negotiated read facts")
 	}
-	if projected.InteractionMode != "" {
+	if projected.InteractionMode != "" || projected.ContinuedBy != nil {
 		t.Fatal("binding output names a field that installed Gateways reject")
 	}
 }
 
-func TestOnlyLocalCallersReceiveTheInteractionMode(t *testing.T) {
+func TestOnlyLocalCallersReceiveFieldsThatInstalledGatewaysReject(t *testing.T) {
 	report := &capability.Report{}
-	response := controlresponse.Envelope{InteractionMode: interactionmode.Interactive, Capability: report}
-	if local := responsejson.ProjectConnectorOutput(response, connectorview.Local); local.InteractionMode != interactionmode.Interactive {
-		t.Fatal("local output lost the mode")
+	continued := &successorview.Response{}
+	response := controlresponse.Envelope{InteractionMode: interactionmode.Interactive, ContinuedBy: continued, Capability: report}
+	if local := responsejson.ProjectConnectorOutput(response, connectorview.Local); local.InteractionMode != interactionmode.Interactive || local.ContinuedBy != continued {
+		t.Fatal("local output lost the mode or the continuing tasks")
 	}
 	legacy := responsejson.ProjectConnectorOutput(response, connectorview.Legacy)
-	if legacy.InteractionMode != "" {
+	if legacy.InteractionMode != "" || legacy.ContinuedBy != nil {
 		t.Fatal("output for a Gateway without a binding names a field that installed Gateways reject")
 	}
 	if legacy.Capability != report {

@@ -105,7 +105,7 @@
   },
   {
     "path": "internal/taskdir/retirement.go",
-    "sha256": "9f46a774badb6752d52c7b374dc6b3b55535ccf374abb68ea40eb368048a6e45",
+    "sha256": "569cc91a89588db1005668b38b12a1d5776d2967f54ccd93ca101c6a010fbb82",
     "owner": "taskdir.Store task retirement commit and recovery",
     "invariant": "A tombstone must describe the exact task moved under namespace and session exclusion. An ambiguous commit must be provable on retry.",
     "consumers": "Retention assessment, retirement, task lookup and session recovery",

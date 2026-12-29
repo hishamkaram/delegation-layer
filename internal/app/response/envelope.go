@@ -30,6 +30,7 @@ import (
 	workspacedescription "github.com/hishamkaram/delegation-layer/internal/workspaces/description"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/settlementview"
+	"github.com/hishamkaram/delegation-layer/internal/app/successorview"
 	"github.com/hishamkaram/delegation-layer/internal/app/taskwait"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/assurance"
@@ -112,6 +113,7 @@ type Envelope struct {
 	Pending           *Pending                             `json:"pending,omitempty"`
 	Capability        *capability.Report                   `json:"capability,omitempty"`
 	Continuation      *Continuation                        `json:"continuation,omitempty"`
+	ContinuedBy       *successorview.Response              `json:"continued_by,omitempty"`
 	Failure           *failureview.Failure                 `json:"failure,omitempty"`
 	ResourceAdmission *resourceview.Response               `json:"resource_admission,omitempty"`
 	RuntimeSession    *runtimesession.Response             `json:"runtime_session,omitempty"`
