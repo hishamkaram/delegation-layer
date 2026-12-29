@@ -360,7 +360,7 @@ func checkRestartAuthority(t *testing.T, ctx context.Context, query hostclient.Q
 func loginSession(t *testing.T, config Config, last hostclient.Snapshot, action, op string) hostclient.Snapshot {
 	t.Helper()
 	home := t.TempDir()
-	child := exec.Command(config.Executable, "-test.run=^TestUpgradeLoginHelper$", "-test.timeout=30s")
+	child := exec.Command(config.Executable, "-test.run=^TestUpgradeLoginHelper$", hanglimit.ChildTimeout)
 	child.Dir = home
 	child.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "DL_LOGIN_ROOT=" + config.Store.Root, "DL_LOGIN_OPERATION=" + op, "DL_LOGIN_PRIOR=" + last.Epoch, "DL_LOGIN_ACTION=" + action}
 	if out, err := child.CombinedOutput(); err != nil {

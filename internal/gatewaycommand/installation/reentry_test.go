@@ -41,7 +41,7 @@ func TestManualGatewayReentersSelectedExecutableAfterRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(program, "-test.run=^TestGatewayReentryHelper$", "-test.timeout=20s")
+	cmd := exec.Command(program, "-test.run=^TestGatewayReentryHelper$", hanglimit.ChildTimeout)
 	cmd.Dir = home
 	cmd.Env = raceenv.Prepare([]string{"HOME=" + home, "DL_REENTRY_HOME=" + home, "PATH=/usr/bin:/bin"})
 	out, err := cmd.CombinedOutput()

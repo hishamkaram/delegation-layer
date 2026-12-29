@@ -193,7 +193,7 @@ func (p *independentStartupProbe) start(mode string, abrupt bool) error {
 	if err != nil {
 		return err
 	}
-	command := exec.Command(executable, "-test.run=^TestIndependentStartupFixture$", "-test.timeout=2m")
+	command := exec.Command(executable, "-test.run=^TestIndependentStartupFixture$", hanglimit.ChildTimeout)
 	command.Dir = p.directory.Path()
 	command.Env = append(os.Environ(), independentFixtureMode+"="+mode,
 		"DELEGATE_INDEPENDENT_FIXTURE_DIRECTORY="+p.directory.Path(),

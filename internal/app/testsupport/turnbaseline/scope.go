@@ -245,7 +245,7 @@ func (f *nativeBaselineTask) guardian(t *testing.T, budget time.Duration) *basel
 		t.Fatal(err)
 	}
 	fixture := &baselineGuardian{owner: f.lineage.Guardian, workerInput: writer, done: make(chan struct{})}
-	ctx, cancel := context.WithTimeout(f.lineage.Scope.Context, time.Minute)
+	ctx, cancel := context.WithCancel(context.WithoutCancel(f.lineage.Scope.Context))
 	go func() { fixture.err = owner.Run(ctx); close(fixture.done) }()
 	t.Cleanup(func() {
 		testpipe.CheckClose(t, writer.Close())
@@ -262,8 +262,8 @@ func (f *nativeBaselineTask) guardian(t *testing.T, budget time.Duration) *basel
 	case <-ready:
 	case <-fixture.done:
 		t.Fatalf("guardian setup: %v", fixture.err)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+	case <-time.After(hanglimit.Duration):
+		t.Fatal("native guardian never started its worker")
 	}
 	fixture.child, fixture.witness, fixture.client = f.connectBaselineWorker(t, connection)
 	return fixture
@@ -511,7 +511,7 @@ func (f *nativeBaselineTask) runDeadlineGuardian(t *testing.T, worker *exec.Cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(f.lineage.Scope.Context, time.Minute)
+	ctx, cancel := context.WithCancel(context.WithoutCancel(f.lineage.Scope.Context))
 	done := make(chan struct{})
 	f.lineage.Guardian.SetActive(true)
 	go func() { err = owner.Run(ctx); close(done) }()
@@ -528,8 +528,8 @@ func (f *nativeBaselineTask) runDeadlineGuardian(t *testing.T, worker *exec.Cmd)
 		case <-time.After(hanglimit.Duration):
 			t.Fatal("deadline guardian did not finalize after worker exit")
 		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+	case <-time.After(hanglimit.Duration):
+		t.Fatal("deadline guardian never joined its worker")
 	}
 	t.Logf("deadline guardian joined: %v", err)
 	return deadline

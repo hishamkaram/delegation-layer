@@ -38,7 +38,7 @@ func Maintenance(t *testing.T, root string, store *taskdir.Store, registry func(
 	if err != nil {
 		t.Fatal(errors.Join(err, lease.Close()))
 	}
-	command := exec.Command(runner, "-test.run=^TestSupervisorMaintenanceTransportResidentProcess$", "-test.timeout=40s", "--", "--maintenance-transport-resident", "--infrastructure-owner", "--root", root, "--root-id", store.RootID, "--sequence", "1", "--epoch", reference.Epoch, "--intent-sha256", reference.IntentSHA256)
+	command := exec.Command(runner, "-test.run=^TestSupervisorMaintenanceTransportResidentProcess$", hanglimit.ChildTimeout, "--", "--maintenance-transport-resident", "--infrastructure-owner", "--root", root, "--root-id", store.RootID, "--sequence", "1", "--epoch", reference.Epoch, "--intent-sha256", reference.IntentSHA256)
 	var output bytes.Buffer
 	command.Stdout, command.Stderr = &output, &output
 	done := make(chan error, 1)

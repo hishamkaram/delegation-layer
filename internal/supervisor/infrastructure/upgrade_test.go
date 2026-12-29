@@ -355,7 +355,7 @@ func TestUpgradeLostAcknowledgmentDoesNotCancelOrReplayAcceptedWork(t *testing.T
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	defer unblock()
 	var calls atomic.Int32
-	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*hanglimit.Duration)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	f.server.host = upgradeTestHost{EntryHost: f.server.host, execute: func(accepted context.Context, _ Operation, _ infralaunch.LaunchContext, _ infraupgrade.UpgradeRequest, _ ResidentGuards, _ DaemonWaitOwner) (infraupgrade.UpgradeOutcome, error) {
@@ -390,7 +390,7 @@ func TestUpgradeLostAcknowledgmentDoesNotCancelOrReplayAcceptedWork(t *testing.T
 	defer func() { cancel(); unblock(); <-clientDone }()
 	select {
 	case <-entered:
-	case <-ctx.Done():
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("upgrade did not reach the accepted mutation edge")
 	}
 	cancel()

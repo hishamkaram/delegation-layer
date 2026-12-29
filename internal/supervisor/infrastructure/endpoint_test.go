@@ -655,7 +655,7 @@ func launchSequenceEndpointChild(t *testing.T, fixture *componentEntryFixture, m
 			t.Error(closeErr)
 		}
 	}()
-	args := []string{"-test.run=^TestSequenceEndpointCrashChild$", "-test.timeout=15s", "--", "--owner-entry-component-test", mode}
+	args := []string{"-test.run=^TestSequenceEndpointCrashChild$", hanglimit.ChildTimeout, "--", "--owner-entry-component-test", mode}
 	args = append(args, componentArguments(t, fixture)...)
 	child.command = exec.Command(binary, args...)
 	child.command.Stdout, child.command.Stderr = &child.output, &child.output

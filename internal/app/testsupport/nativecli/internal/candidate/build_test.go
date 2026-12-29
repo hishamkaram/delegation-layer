@@ -39,7 +39,7 @@ func TestRuntimeRestartCLICompilerRejectsExpiredWorkBudget(t *testing.T) {
 	if err = os.WriteFile(compiler, []byte(program), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(owner, "-test.run=^TestRuntimeRestartCLIExpiredCompilerProcess$", "-test.timeout=20s", "--", directory, compiler)
+	command := exec.Command(owner, "-test.run=^TestRuntimeRestartCLIExpiredCompilerProcess$", hanglimit.ChildTimeout, "--", directory, compiler)
 	command.Env = environment.Merge(os.Environ(), map[string]string{"DELEGATE_TEST_EXPIRED_COMPILER_MARKER": marker})
 	var output bytes.Buffer
 	command.Stdout, command.Stderr = &output, &output

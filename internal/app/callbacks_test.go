@@ -385,7 +385,7 @@ func TestAwaitInspectionDoesNotWaitForBlockedPrivateCleanup(t *testing.T) {
 	)
 	operation, job := admissioncleanupfixture.NewTerminalInspectionCleanupOperation(t, store, supervisor, inspectioncontract.ResultEligible, true)
 	pollfixture.CompleteInspectionPollTestLifetime(t, operation, lifetimerecord.LifetimeTerminationCompleted)
-	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	seedBlockedTerminalInspectionEvent(t, ctx, store, blockPath, supervisor, operation, job)
@@ -424,8 +424,6 @@ func TestAwaitInspectionDoesNotWaitForBlockedPrivateCleanup(t *testing.T) {
 		}
 	case <-admissionTimer.C:
 		t.Fatal("admission waited for root-wide cleanup")
-	case <-ctx.Done():
-		t.Fatalf("admission context ended before blocked cleanup returned: %v", ctx.Err())
 	}
 	if err := os.WriteFile(releasePath, nil, 0o600); err != nil {
 		t.Fatal(err)

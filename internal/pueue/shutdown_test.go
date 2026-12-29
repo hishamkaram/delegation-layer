@@ -22,6 +22,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/pathcontext"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	"golang.org/x/sys/unix"
 )
@@ -145,7 +146,7 @@ func runQualifiedControlCommand(ctx context.Context, root, binary, owner, role, 
 			}
 			_, commandErr = client.command(ctx, nil, args...)
 		default:
-			command := exec.Command(helper, "-test.run=^TestManagedShutdownLeaseFixture$", "-test.timeout=45s")
+			command := exec.Command(helper, "-test.run=^TestManagedShutdownLeaseFixture$", hanglimit.ChildTimeout)
 			command.Dir = root
 			command.Env = raceenv.Prepare([]string{"DELEGATE_MANAGED_SHUTDOWN_ROLE=1", "DELEGATE_MANAGED_SHUTDOWN_BASE=" + base, "DELEGATE_MANAGED_SHUTDOWN_SECRET=" + os.Getenv("DELEGATE_MANAGED_SHUTDOWN_SECRET"), "DELEGATE_MANAGED_SHUTDOWN_DEADLINE=" + strconv.FormatInt(deadline.UnixNano(), 10)})
 			pending := startControlOwnedCapturedWithConsume(ctx, owner, command, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", client.options.Observer, "", nil, nil)

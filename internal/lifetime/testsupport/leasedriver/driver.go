@@ -54,7 +54,7 @@ func (host Host) Interrupt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(executable, "-test.run=^TestShutdownLeaseNativeProof$/^shutdown$", "-test.timeout=1m", "-test.v")
+	command := exec.Command(executable, "-test.run=^TestShutdownLeaseNativeProof$/^shutdown$", hanglimit.ChildTimeout, "-test.v")
 	command.Env = append(raceenv.Prepare(os.Environ()), "DELEGATE_SHUTDOWN_LEASE_DRIVER_GATE="+probe.directory.Path())
 	command.Stdout, command.Stderr = &probe.output, &probe.output
 	if err = lifetimesession.ConfigureIndependentSession(command); err != nil {

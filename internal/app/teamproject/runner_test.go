@@ -52,6 +52,14 @@ type teamsProjectRunResult struct {
 	err   error // Read only after done closes; the runner goroutine is its writer.
 }
 
+// teamsProjectCancelContext is for commands that only a cancellation may stop.
+// The runner requires a deadline and its helper process enforces it alone, so
+// this one outlasts every wait of a test and cannot pass for the cancellation.
+func teamsProjectCancelContext(t *testing.T) (context.Context, context.CancelFunc) {
+	t.Helper()
+	return context.WithTimeout(t.Context(), 5*hanglimit.Duration)
+}
+
 func startBlockedTeamsProjectCommand(t *testing.T, ctx context.Context) (*teamsProjectRunResult, <-chan struct{}) {
 	t.Helper()
 	executable, err := os.Executable()
@@ -86,9 +94,9 @@ func startBlockedTeamsProjectCommand(t *testing.T, ctx context.Context) (*teamsP
 }
 
 func TestTeamsProjectRunnerConcurrentReadsKeepSeparateScopes(t *testing.T) {
-	firstContext, cancelFirst := context.WithTimeout(t.Context(), hanglimit.Duration)
+	firstContext, cancelFirst := teamsProjectCancelContext(t)
 	defer cancelFirst()
-	secondContext, cancelSecond := context.WithTimeout(t.Context(), hanglimit.Duration)
+	secondContext, cancelSecond := teamsProjectCancelContext(t)
 	defer cancelSecond()
 	first, firstReady := startBlockedTeamsProjectCommand(t, firstContext)
 	waitTeamsProjectReady(t, first, firstReady)
@@ -125,7 +133,7 @@ func waitTeamsProjectReady(t *testing.T, result *teamsProjectRunResult, ready <-
 }
 
 func TestTeamsProjectRunnerCancellationJoinsNativeCommand(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
+	ctx, cancel := teamsProjectCancelContext(t)
 	defer cancel()
 	result, ready := startBlockedTeamsProjectCommand(t, ctx)
 	select {

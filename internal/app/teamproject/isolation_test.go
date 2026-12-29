@@ -129,7 +129,7 @@ func startTeamsIsolationProcess(t *testing.T, isolated, descendant bool) *teamsI
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
+	ctx, cancel := teamsProjectCancelContext(t)
 	ready := &teamsProjectReadyWriter{ready: make(chan struct{}), probe: make(chan struct{})}
 	ids := &teamsIsolationPIDWriter{ids: make(chan teamsIsolationPIDs, 1)}
 	process := &teamsIsolationProcess{ready: ready, ids: ids.ids, input: writer, done: make(chan struct{}), stop: cancel}
@@ -195,9 +195,9 @@ func requireTeamsIsolationResponsive(t *testing.T, process *teamsIsolationProces
 
 func TestTeamsProjectIsolationConcurrentCancellationLeavesUnrelatedProcessResponsive(t *testing.T) {
 	unrelated := startTeamsIsolationProcess(t, false, false)
-	firstContext, cancelFirst := context.WithTimeout(t.Context(), hanglimit.Duration)
+	firstContext, cancelFirst := teamsProjectCancelContext(t)
 	defer cancelFirst()
-	secondContext, cancelSecond := context.WithTimeout(t.Context(), hanglimit.Duration)
+	secondContext, cancelSecond := teamsProjectCancelContext(t)
 	defer cancelSecond()
 	first, firstReady := startBlockedTeamsProjectCommand(t, firstContext)
 	waitTeamsProjectReady(t, first, firstReady)

@@ -75,7 +75,7 @@ func newOwnerServerOwnedChild(t *testing.T, fixture *ownerServerFixture) *ownerS
 	if err != nil {
 		t.Fatal(err)
 	}
-	child.command = exec.Command(executable, "-test.run=^TestOwnerServerFiniteWaitChild$", "-test.timeout=30s")
+	child.command = exec.Command(executable, "-test.run=^TestOwnerServerFiniteWaitChild$", hanglimit.ChildTimeout)
 	child.command.Env = append(os.Environ(), ownerServerWaitChild+"=1")
 	child.command.ExtraFiles = []*os.File{child.gateRead}
 	child.output, child.outputWrite, err = os.Pipe()

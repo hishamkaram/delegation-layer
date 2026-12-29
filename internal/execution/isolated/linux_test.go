@@ -67,7 +67,7 @@ func nativeWaitHelper(t *testing.T, role string) *exec.Cmd {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(executable, "-test.run=^TestNativeCommandTerminationPreservesDirectWait$", "-test.timeout=45s")
+	command := exec.Command(executable, "-test.run=^TestNativeCommandTerminationPreservesDirectWait$", hanglimit.ChildTimeout)
 	command.Env = append(os.Environ(), nativeWaitRole+"="+role)
 	command.Dir = "."
 	return command

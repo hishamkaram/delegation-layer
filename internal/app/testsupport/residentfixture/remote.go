@@ -46,7 +46,7 @@ func (r *Remote) Start(t *testing.T, store *taskdir.Store, registry func() predi
 	if err != nil {
 		t.Fatal(errors.Join(err, lease.Close()))
 	}
-	command := exec.Command(runner, "-test.run=^TestRemoteResourceResidentProcess$", "-test.timeout=30s", "--", "--remote-resource-resident", "--infrastructure-owner", "--root", store.Root, "--root-id", store.RootID, "--sequence", "1", "--epoch", reference.Epoch, "--intent-sha256", reference.IntentSHA256)
+	command := exec.Command(runner, "-test.run=^TestRemoteResourceResidentProcess$", hanglimit.ChildTimeout, "--", "--remote-resource-resident", "--infrastructure-owner", "--root", store.Root, "--root-id", store.RootID, "--sequence", "1", "--epoch", reference.Epoch, "--intent-sha256", reference.IntentSHA256)
 	var output bytes.Buffer
 	command.Stdout, command.Stderr = &output, &output
 	done := make(chan error, 1)
