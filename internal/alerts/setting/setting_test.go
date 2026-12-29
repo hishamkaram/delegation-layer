@@ -89,3 +89,31 @@ func TestDamagedChoiceIsAnError(t *testing.T) {
 		}
 	}
 }
+
+// The lock is created before the first choice, so losing it is damage too.
+func TestChoiceWithoutItsLockIsAnErrorUntilItIsChangedAgain(t *testing.T) {
+	store := newStore(t)
+	keep := func(saved Setting) (Setting, error) { return saved, nil }
+	if _, err := Change(t.Context(), store, func(Setting) (Setting, error) { return Setting{}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	lock, choice := filepath.Join(store.Root, "alerts", ".operation.lock"), filepath.Join(store.Root, "alerts", "setting.json")
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := Load(t.Context(), store); err == nil {
+		t.Fatalf("a choice without its lock loaded as %+v", saved)
+	}
+	if saved, err := Change(t.Context(), store, keep); err != nil || saved.Desktop {
+		t.Fatalf("changing it again gave %+v, %v; want the saved choice", saved, err)
+	}
+	// A first change that stopped before it saved leaves neither file, or only the lock.
+	for _, path := range []string{choice, lock} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if saved, err := Load(t.Context(), store); err != nil || !saved.Desktop {
+			t.Fatalf("without a saved choice: %+v, %v", saved, err)
+		}
+	}
+}
