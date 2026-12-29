@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -129,6 +130,8 @@ func shortAgentSocket(t *testing.T) string {
 }
 
 func TestAgentListHonorsContextCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	path := shortAgentSocket(t)
 	listener, err := net.Listen("unix", path)
 	if err != nil {
@@ -141,10 +144,15 @@ func TestAgentListHonorsContextCancellation(t *testing.T) {
 		if acceptErr != nil {
 			return
 		}
+		defer closeConnection(socket)
+		var request [1]byte
+		if _, readErr := io.ReadFull(socket, request[:]); readErr != nil {
+			return
+		}
+		cancel()
 		if _, readErr := io.Copy(io.Discard, socket); readErr != nil {
 			return
 		}
-		closeConnection(socket)
 	}()
 	t.Cleanup(func() {
 		if closeErr := listener.Close(); closeErr != nil {
@@ -152,18 +160,17 @@ func TestAgentListHonorsContextCancellation(t *testing.T) {
 		}
 		<-done
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
-	defer cancel()
 	started := time.Now()
-	_, socket, err := agentSigners(ctx, path, time.Second)
+	_, socket, err := agentSigners(ctx, path, hanglimit.Duration)
 	if socket != nil {
 		closeConnection(socket)
 	}
 	if err == nil {
 		t.Fatal("silent agent list succeeded")
 	}
-	if time.Since(started) > 500*time.Millisecond {
-		t.Fatal("agent list exceeded caller deadline")
+	// Only the caller's cancellation can end the list before its own limit.
+	if time.Since(started) >= hanglimit.Duration {
+		t.Fatal("agent list ignored caller cancellation")
 	}
 }
 
@@ -183,7 +190,7 @@ func TestCertificateAuthorityPrefersHostCertificate(t *testing.T) {
 	if err = os.WriteFile(trust, []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	client, err := Dial(ctx, connection, Options{KnownHostsFile: trust})
 	if err != nil {
@@ -198,39 +205,24 @@ func TestCertificateAuthorityPrefersHostCertificate(t *testing.T) {
 }
 
 // stalledSigningAgent returns its identity normally, then leaves a signature
-// request pending until the caller's deadline. This exercises authentication,
-// not merely cancellation while listing agent identities.
+// request pending until its own release, never the caller's cancellation. This
+// exercises authentication, not merely cancellation while listing identities.
 type stalledSigningAgent struct {
 	agent.Agent
-	ctx       context.Context
-	requested chan struct{}
+	requested, release chan struct{}
 }
 
 func (a *stalledSigningAgent) Sign(_ ssh.PublicKey, _ []byte) (*ssh.Signature, error) {
 	close(a.requested)
-	<-a.ctx.Done()
-	return nil, a.ctx.Err()
+	<-a.release
+	return nil, errors.New("fixture agent never signs")
 }
 
-func signingHandshakeFailureState(err error, requested <-chan struct{}) (string, bool) {
-	var transportFailure *Error
-	transportCode := ""
-	if errors.As(err, &transportFailure) {
-		transportCode = transportFailure.Code
-	}
-	signatureRequested := false
-	select {
-	case <-requested:
-		signatureRequested = true
-	default:
-	}
-	return transportCode, signatureRequested
-}
-
-func TestAgentSigningHonorsHandshakeContext(t *testing.T) {
-	host := key(t)
-	connection, dir := server(t, host)
-	content, err := os.ReadFile(connection.IdentityFiles[0])
+// serveStalledSigningAgent offers the identity in identityFile on a socket that
+// it closes and joins with the test.
+func serveStalledSigningAgent(t *testing.T, identityFile string) (*stalledSigningAgent, string) {
+	t.Helper()
+	content, err := os.ReadFile(identityFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,10 +234,7 @@ func TestAgentSigningHonorsHandshakeContext(t *testing.T) {
 	if err = ring.Add(agent.AddedKey{PrivateKey: private}); err != nil {
 		t.Fatal(err)
 	}
-	deadlineStarted := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancel()
-	stalled := &stalledSigningAgent{Agent: ring, ctx: ctx, requested: make(chan struct{})}
+	stalled := &stalledSigningAgent{Agent: ring, requested: make(chan struct{}), release: make(chan struct{})}
 	path := shortAgentSocket(t)
 	listener, err := net.Listen("unix", path)
 	if err != nil {
@@ -264,44 +253,63 @@ func TestAgentSigningHonorsHandshakeContext(t *testing.T) {
 		}
 	}()
 	t.Cleanup(func() {
-		cancel()
 		if closeErr := listener.Close(); closeErr != nil {
 			t.Error(closeErr)
 		}
 		<-done
 	})
+	return stalled, path
+}
+
+func TestAgentSigningHonorsHandshakeContext(t *testing.T) {
+	host := key(t)
+	connection, dir := server(t, host)
+	stalled, path := serveStalledSigningAgent(t, connection.IdentityFiles[0])
 	connection.IdentityAgent = path
 	connection.IdentityFiles = nil
 	trust := filepath.Join(dir, "known_hosts")
-	if err = os.WriteFile(trust, []byte(knownhosts.Line([]string{address(connection)}, host.PublicKey())+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(trust, []byte(knownhosts.Line([]string{address(connection)}, host.PublicKey())+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	started := time.Now()
-	beforeDialErr := ctx.Err()
-	client, err := Dial(ctx, connection, Options{KnownHostsFile: trust})
-	dialElapsed := time.Since(started)
-	if client != nil {
-		if closeErr := client.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
+	ctx, cancel := context.WithCancel(t.Context())
+	// Neither product timeout may end the handshake before the watchdog does, or
+	// a lost cancellation would still look like a prompt failure.
+	options := Options{KnownHostsFile: trust, DialTimeout: 2 * hanglimit.Duration, HandshakeTimeout: 2 * hanglimit.Duration}
+	type dialed struct {
+		client *Client
+		err    error
 	}
-	logHandshakeFailure := func() {
-		transportCode, signatureRequested := signingHandshakeFailureState(err, stalled.requested)
-		t.Logf("handshake failure: setup_elapsed=%s dial_elapsed=%s error_type=%T code=%s before_dial_deadline=%t deadline=%t canceled=%t context_deadline=%t signature_requested=%t fixture_directory=%s agent_socket=%s", started.Sub(deadlineStarted), dialElapsed, err, transportCode, errors.Is(beforeDialErr, context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled), errors.Is(ctx.Err(), context.DeadlineExceeded), signatureRequested, dir, path)
-	}
-	if err == nil {
-		logHandshakeFailure()
-		t.Fatal("stalled agent unexpectedly authenticated")
-	}
+	result, returned := make(chan dialed, 1), make(chan struct{})
+	go func() {
+		defer close(returned)
+		client, dialErr := Dial(ctx, connection, options)
+		result <- dialed{client, dialErr}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		close(stalled.release)
+		<-returned
+	})
+	watchdog := time.NewTimer(hanglimit.Duration)
+	defer watchdog.Stop()
 	select {
 	case <-stalled.requested:
-	default:
-		logHandshakeFailure()
+	case early := <-result:
+		t.Fatalf("handshake ended before its signature request: client=%t err=%v", early.client != nil, early.err)
+	case <-watchdog.C:
 		t.Fatal("test never reached signature request")
 	}
-	if time.Since(started) > time.Second {
-		logHandshakeFailure()
-		t.Fatal("signature request exceeded caller deadline")
+	cancel()
+	select {
+	case ended := <-result:
+		if ended.client != nil {
+			t.Error(ended.client.Close())
+		}
+		if ended.err == nil {
+			t.Fatal("stalled agent unexpectedly authenticated")
+		}
+	case <-watchdog.C:
+		t.Fatal("canceled handshake kept waiting for its signature")
 	}
 }
 
@@ -348,7 +356,7 @@ func TestHostCertificateRenewalPreservesPinnedHostIdentity(t *testing.T) {
 	if err = os.WriteFile(trust, []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	client, err := Dial(ctx, connection, Options{KnownHostsFile: trust})
 	if err != nil {
@@ -399,7 +407,7 @@ func TestUnknownHostWithCertificateEnrollsExplicitBareKey(t *testing.T) {
 	connection, dir := server(t, host, signer)
 	trust := filepath.Join(dir, "known_hosts")
 	expected := ssh.FingerprintSHA256(host.PublicKey())
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	options := Options{KnownHostsFile: trust, WithTrustLock: trustLock(t)}
 	if err = Enroll(ctx, connection, options, expected); err != nil {

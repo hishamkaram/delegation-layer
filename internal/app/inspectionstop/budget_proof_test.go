@@ -14,6 +14,7 @@ import (
 	workerproof "github.com/hishamkaram/delegation-layer/internal/app/inspectionworker/testsupport"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/inspectionresult"
 	"github.com/hishamkaram/delegation-layer/internal/app/inspectionstop"
@@ -253,7 +254,7 @@ func TestInspectionBudgetStopProofFailurePublishesNoCompletion(t *testing.T) {
 	}()
 	select {
 	case <-entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("inspection did not enter work")
 	}
 	fault := &workerproof.FailingProofs{}

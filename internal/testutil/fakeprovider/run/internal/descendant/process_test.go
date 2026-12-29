@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/testutil/fakeprovider/internal/testsupport/configfixture"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/fakeprovider/run/internal/descendant/internal/processfixture"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/fakeprovider/run/internal/invocation"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestCompiledParentExitTracksChildUntilNaturalClose(t *testing.T) {
@@ -33,7 +34,7 @@ func TestCompiledParentExitTracksChildUntilNaturalClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err = p.AwaitParent(ctx); err != nil {
 		t.Fatalf("provider parent: %v", err)
@@ -42,7 +43,7 @@ func TestCompiledParentExitTracksChildUntilNaturalClose(t *testing.T) {
 	if err = p.Release(); err != nil {
 		t.Fatal(err)
 	}
-	outputCtx, stop := context.WithTimeout(t.Context(), 2*time.Second)
+	outputCtx, stop := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer stop()
 	output, err := p.Output(outputCtx)
 	if err != nil {
@@ -81,7 +82,7 @@ func TestInterruptedObservationKeepsWaitAndBothDrains(t *testing.T) {
 	if _, err := os.Stat(p.Dir()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("fixture survived completed cleanup: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err := p.AwaitParent(ctx); err != nil {
 		t.Fatal(err)

@@ -15,12 +15,14 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
 	"github.com/hishamkaram/delegation-layer/internal/execution/isolated/receipt"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/goroutinecheck"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
 func TestMain(m *testing.M) {
 	if code, handled := RunOwnerMode(os.Args[1:]); handled {
 		os.Exit(code)
 	}
+	raceenv.ShortenChildExits()
 	os.Exit(goroutinecheck.Run(m))
 }
 

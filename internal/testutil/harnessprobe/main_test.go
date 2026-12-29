@@ -8,6 +8,7 @@ import (
 	"time"
 
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"golang.org/x/sys/unix"
 )
@@ -81,7 +82,7 @@ func TestParseRefusesFIFOWithoutBlocking(t *testing.T) {
 		if parseErr == nil {
 			t.Fatal("FIFO was accepted as a config")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("FIFO config read blocked")
 	}
 }

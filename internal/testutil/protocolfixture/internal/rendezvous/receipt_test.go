@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/testfile"
 )
 
@@ -20,7 +21,7 @@ type rendezvousObservation struct {
 
 func TestRendezvousWaitsForCompleteReceipt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "receipt")
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	ticks := make(chan time.Time)
 	observed := make(chan rendezvousObservation, 1)
@@ -84,7 +85,7 @@ func TestRendezvousRejectsMalformedCompletedReceipt(t *testing.T) {
 		t.Run(data[:min(len(data), 30)], func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "receipt")
 			testfile.Write(t, path, []byte(data))
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 			defer cancel()
 			read := func() (int, bool, error) { return readRendezvous(path, "waiting", 123) }
 			pid, err := pollRendezvous(ctx, read, nil)

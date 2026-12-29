@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestBoundLoginDistinguishesSessionLossFromCallerShutdown(t *testing.T) {
@@ -19,7 +20,7 @@ func TestBoundLoginDistinguishesSessionLossFromCallerShutdown(t *testing.T) {
 		{name: "command cancelled", stop: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
+			ctx, stop := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer stop()
 			observe := func(watch context.Context) error {
 				if test.stop {

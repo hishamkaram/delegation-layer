@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func connectedPeers(t *testing.T) (*net.UnixConn, *net.UnixConn) {
@@ -43,7 +45,7 @@ func connectedPeers(t *testing.T) (*net.UnixConn, *net.UnixConn) {
 		t.Fatal(err)
 	}
 	registerPeerCleanup(t, &cleanupFailed, listener.Close)
-	if err = listener.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err = listener.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	client, err := net.DialUnix("unix", nil, address)

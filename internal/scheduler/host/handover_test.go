@@ -19,6 +19,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 	hostretention "github.com/hishamkaram/delegation-layer/internal/scheduler/host/retention"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/jonboulle/clockwork"
 )
 
@@ -206,7 +208,7 @@ func checkUpgradeHost(t *testing.T, test string) {
 	done := runLocalHost(t, config, clock)
 	query := queryFor(t, config)
 	ready := eventuallyStatus(t, query, func(status protocol.Status) bool { return status.Ready })
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	captured, err := query.InspectUpgrade(ctx)
 	if err != nil {
@@ -241,16 +243,38 @@ func checkUpgradeHost(t *testing.T, test string) {
 		pending.Store(false)
 		// The fixture deliberately supplies no new foreground process.
 		// Acknowledgement alone must not prove a healthy replacement.
-		wait, stop := context.WithTimeout(ctx, time.Second)
-		defer stop()
-		if _, err = query.ResumeUpgrade(wait, captured, config.Executable); !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, protocol.ErrPending) {
-			t.Fatalf("did not wait for a replacement epoch until the caller deadline: %v", err)
-		}
-		if err = hostgate.Receive(t, done); err != nil || !restart.Load() {
-			t.Fatalf("missing restart: %v", err)
+		assertWaitsForReplacement(t, query, captured, done)
+		if !restart.Load() {
+			t.Fatal("missing restart")
 		}
 	}
 	assertLeasesFree(t, config)
+}
+
+func assertWaitsForReplacement(t *testing.T, query hostclient.Query, captured hostclient.Snapshot, done <-chan error) {
+	t.Helper()
+	wait, stop := deadlinefixture.NewControllableDeadlineContext(t.Context(), hanglimit.Duration)
+	joined := make(chan struct{})
+	var resumeErr error
+	go func() {
+		defer close(joined)
+		_, resumeErr = query.ResumeUpgrade(wait, captured, captured.Executable)
+	}()
+	t.Cleanup(func() { stop(); hostgate.Receive(t, joined) })
+	if err := hostgate.Receive(t, done); err != nil {
+		t.Fatalf("old host did not exit cleanly: %v", err)
+	}
+	// The old host is gone. Leave time for a false success to be returned.
+	time.AfterFunc(200*time.Millisecond, wait.Expire)
+	hostgate.Receive(t, joined)
+	if !errors.Is(resumeErr, context.DeadlineExceeded) || !errors.Is(resumeErr, protocol.ErrPending) {
+		t.Fatalf("did not wait for a replacement epoch until the caller deadline: %v", resumeErr)
+	}
+	// The deadline can also expire while the journal is being read.
+	_, err := query.AwaitReady(wait, captured, captured.Executable, true)
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, protocol.ErrPending) || errors.Is(err, protocol.ErrIdentity) {
+		t.Fatalf("expired journal read was not reported as pending: %v", err)
+	}
 }
 
 func assertPaused(t *testing.T, config Config, clock *clockwork.FakeClock, ready protocol.Status) {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/procstat"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestLinuxProcessCensusBrokerCoalescesTwoHundredConcurrentObservers(t *testing.T) {
@@ -49,7 +50,7 @@ func TestLinuxProcessCensusBrokerCoalescesTwoHundredConcurrentObservers(t *testi
 	close(begin)
 	select {
 	case <-started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("process census did not start")
 	}
 	waitForLinuxCensusWaiters(t, broker, observers)
@@ -92,7 +93,7 @@ func TestLinuxProcessCensusBrokerCancelsWhenLastObserverLeaves(t *testing.T) {
 	}
 	select {
 	case <-stopped:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("orphaned process census did not stop")
 	}
 }

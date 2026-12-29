@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/commandstatus"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // This is scripted completed status-command error DATA, grounded in the
@@ -31,7 +32,7 @@ func completedSnapshotTransient() error {
 
 func snapshotWaitContext(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	t.Cleanup(cancel)
 	return ctx
 }

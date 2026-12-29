@@ -8,9 +8,9 @@ import (
 	"os/exec"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -43,7 +43,7 @@ func TestWorkerExitBeforeAndAfterReap(t *testing.T) {
 	if err = release(); err != nil {
 		t.Fatal(err)
 	}
-	guard, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	guard, stop := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer stop()
 	if err = Wait(guard, pid); err != nil {
 		t.Fatalf("observe unreaped exit: %v", err)

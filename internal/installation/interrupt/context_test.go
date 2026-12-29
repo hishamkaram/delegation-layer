@@ -7,6 +7,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestOnlyTerminalInterruptRequestsStop(t *testing.T) {
@@ -21,7 +23,7 @@ func TestOnlyTerminalInterruptRequestsStop(t *testing.T) {
 				if ctx.Err() != context.Canceled || Requested(ctx) != (s == os.Interrupt) || errors.Is(context.Cause(ctx), ErrTerminated) != (s != os.Interrupt) {
 					t.Fatalf("signal %v cause %v", s, context.Cause(ctx))
 				}
-			case <-time.After(5 * time.Second):
+			case <-time.After(hanglimit.Duration):
 				t.Fatal("notification did not reach service")
 			}
 		})

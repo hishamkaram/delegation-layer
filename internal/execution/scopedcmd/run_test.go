@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type commandTestScope struct {
@@ -122,12 +124,12 @@ func TestRunScopedCommandFinishesLifetimeBeforeJoiningCapture(t *testing.T) {
 		if err != nil {
 			t.Fatalf("scoped command failed: %v", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		destination.releaseCapture()
 		select {
 		case err := <-result:
 			t.Fatalf("scoped command reached capture join before FinishCommand: %v", err)
-		case <-time.After(2 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Fatal("scoped command did not reach FinishCommand before capture join")
 		}
 	}

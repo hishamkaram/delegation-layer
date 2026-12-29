@@ -27,6 +27,7 @@ import (
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
 	"github.com/hishamkaram/delegation-layer/internal/task/controlfact"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type upgradeTestHost struct {
@@ -210,7 +211,7 @@ func checkUpgradeInitialGate(t *testing.T, initial infrastartup.InitialOperation
 		t.Fatal(err)
 	}
 	reader := contextPassiveReader(t, f.entry.journal)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if passed, err := infraclient.ProbeBoundUpgrade(ctx, reader, request.Owner); err != nil || passed.State != infraupgrade.UpgradePreflightPassed || calls.Load() != 0 {
 		t.Fatalf("status was effectful or failed: %+v err=%v", passed, err)
@@ -397,7 +398,7 @@ func TestUpgradeLostAcknowledgmentDoesNotCancelOrReplayAcceptedWork(t *testing.T
 	unblock()
 	select {
 	case <-completed:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("accepted work was not completed")
 	}
 	if err = f.server.stopAcceptAndDrain(t.Context()); err != nil {
@@ -415,7 +416,7 @@ func requireCanceledUpgradeClient(t *testing.T, returned <-chan error) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("lost acknowledgement did not remain unknown/canceled: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("canceled client was not joined")
 	}
 }
@@ -471,7 +472,7 @@ func checkUpgradeHostFault(t *testing.T, test upgradeHostFaultCase) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	outcome, err := infraclient.RequestBoundUpgrade(ctx, reader, reference, infraupgrade.UpgradeRequest{Action: infraupgrade.UpgradeEnsure})
 	if err != nil || outcome.Condition != test.want || outcome.Report != progress {

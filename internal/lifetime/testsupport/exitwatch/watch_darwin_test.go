@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestShutdownLeaseKeventInterruptedWait(t *testing.T) {
@@ -32,13 +34,15 @@ func TestShutdownLeaseKeventInterruptedWait(t *testing.T) {
 func TestShutdownLeaseKeventInterruptRespectsOriginalContext(t *testing.T) {
 	for _, deadline := range []bool{false, true} {
 		t.Run(fmt.Sprint(deadline), func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+			ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), hanglimit.Duration)
 			defer cancel()
 			watch := &Watch{fd: 123}
 			calls := 0
 			err := watch.waitWithKevent(ctx, func(int, []unix.Kevent_t, []unix.Kevent_t, *unix.Timespec) (int, error) {
 				calls++
-				if !deadline {
+				if deadline {
+					ctx.Expire()
+				} else {
 					cancel()
 				}
 				return -1, unix.EINTR

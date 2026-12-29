@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/profilefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/managerstate"
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/servicefault"
@@ -292,7 +293,7 @@ func newServiceFixture(t *testing.T, platform servicedef.Platform) *serviceFixtu
 	layout := profilefixture.New(t)
 	f := &serviceFixture{runner: &recordingRunner{uid: os.Getuid(), guiName: "Aqua"}}
 	f.inactive.Store(true)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	f.ctx = ctx
 	t.Cleanup(cancel)
 	manager, err := New(Config{Platform: platform, ProfileDirectory: layout.Profile, Executable: layout.Executable, Directory: layout.Units, ManagerExecutable: layout.Executable, UID: os.Getuid(), Path: profilefixture.RuntimePath, Runner: f.runner, RuntimeInactive: func(context.Context) (bool, error) { return f.inactive.Load(), nil }})

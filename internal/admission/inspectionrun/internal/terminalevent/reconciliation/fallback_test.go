@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	admissionfailure "github.com/hishamkaram/delegation-layer/internal/admission/failure"
 	"github.com/hishamkaram/delegation-layer/internal/admission/inspectionqueue"
@@ -19,6 +18,7 @@ import (
 	inspectioncontract "github.com/hishamkaram/delegation-layer/internal/inspection/contract"
 	inspectionop "github.com/hishamkaram/delegation-layer/internal/inspection/operation"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestAwaitInspectionRejectsFailedPrivateTerminalEventAfterCurrentQueueReconciliation(t *testing.T) {
@@ -116,7 +116,7 @@ func testInspectionTerminalEventFallback(t *testing.T, registrationKnown, regist
 		probe := newTerminalEventClockInspection(t, supervisor, 0, registered)
 		admissioneventfixture.WriteTerminalEventStatus(t, supervisor.store, probe.job, admissioneventfixture.TerminalEventDoneState(probe.job.Succeeded))
 		baseline := requireTerminalEventClockBaseline(t, supervisor, probe.job.ID)
-		ctx, cancel := context.WithTimeout(scope.ctx, 2*time.Second)
+		ctx, cancel := context.WithTimeout(scope.ctx, hanglimit.Duration)
 		defer cancel()
 		facts, err := observation.Await(ctx, probe.operation, supervisor.client, inspectionqueue.Submission{
 			TerminalEventRegistrationKnown: registrationKnown,

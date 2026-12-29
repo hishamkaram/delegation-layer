@@ -32,6 +32,7 @@ import (
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 	"golang.org/x/sys/unix"
 )
@@ -580,7 +581,7 @@ func bindSequenceCrashBeforePublication(t *testing.T, invocation ownerargs.Invoc
 
 func serveSequenceEndpointContact(t *testing.T, entry *ownedResidentEntry, reference infrastartup.StartupReference) {
 	t.Helper()
-	if err := entry.endpoint.listener.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err := entry.endpoint.listener.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	connection, err := entry.endpoint.listener.AcceptUnix()
@@ -592,7 +593,7 @@ func serveSequenceEndpointContact(t *testing.T, entry *ownedResidentEntry, refer
 			t.Error(closeErr)
 		}
 	}()
-	if err = connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err = connection.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	request, err := ownerframe.ReadOwnerFrame[ownerframe.OwnerRequest](bufio.NewReader(connection))

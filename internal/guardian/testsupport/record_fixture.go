@@ -20,6 +20,7 @@ import (
 	launchidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/launch"
 	lifetimeplan "github.com/hishamkaram/delegation-layer/internal/lifetime/plan"
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func (f *RecordFixture) CloseTask(t *testing.T) {
@@ -33,7 +34,7 @@ func (f *RecordFixture) CloseTask(t *testing.T) {
 // the termination transition to refuse acknowledgement.
 func (f *RecordFixture) CloseTaskResult(t *testing.T) error {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	return f.client.CloseTask(ctx)
 }
@@ -59,7 +60,7 @@ func (f *RecordFixture) RunCommand(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err := f.client.FinishCommand(ctx, command); err != nil {
 		t.Fatalf("finish: %v", err)
@@ -71,7 +72,7 @@ func (f *RecordFixture) WaitRun(t *testing.T) error {
 	select {
 	case err := <-f.runDone:
 		return err
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("production record guardian did not finish")
 		return nil
 	}
@@ -169,7 +170,7 @@ func NewRecordFixture(
 		CloseConnection(t, parent)
 		select {
 		case <-exited:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("production record guardian did not finish cleanup")
 			// Store cleanup must not race an owner that is still finalizing.
 			<-exited

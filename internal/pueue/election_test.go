@@ -17,11 +17,11 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/queuefixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/fixturefiles"
-	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/transporttest"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type privateTerminalTriggerScenario struct {
@@ -381,7 +381,7 @@ func TestScheduledPrivateMaintenanceSharesStableGenerationLease(t *testing.T) {
 		if closeErr != nil {
 			t.Fatal(closeErr)
 		}
-	case <-time.After(transporttest.HangLimit):
+	case <-time.After(hanglimit.Duration):
 		lease.finish(t)
 		t.Fatal("scheduled maintenance starved behind a stable generation lease")
 	}
@@ -414,7 +414,7 @@ func TestScheduledPrivateMaintenanceWaitsForGenerationTransition(t *testing.T) {
 		if closeErr != nil {
 			t.Fatal(closeErr)
 		}
-	case <-time.After(transporttest.HangLimit):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("scheduled maintenance did not finish after the generation transition")
 	}
 }
@@ -477,7 +477,7 @@ func TestScheduledPrivateMaintenanceAllowsQueueIdentityLeasesDuringAuthorization
 	}
 	select {
 	case <-authorizationEntered:
-	case <-time.After(transporttest.HangLimit):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("private maintenance did not reach authorization")
 	}
 
@@ -491,7 +491,7 @@ func TestScheduledPrivateMaintenanceAllowsQueueIdentityLeasesDuringAuthorization
 	}()
 	select {
 	case <-leaseEntered:
-	case <-time.After(transporttest.HangLimit):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("slow maintenance authorization blocked a new queue identity lease")
 	}
 	if err := <-leaseDone; err != nil {
@@ -527,14 +527,14 @@ func waitForNonOwnerMaintenanceClient(t *testing.T, closed <-chan error, name st
 		if closeErr != nil {
 			t.Fatalf("%s close: %v", name, closeErr)
 		}
-	case <-time.After(transporttest.HangLimit):
+	case <-time.After(hanglimit.Duration):
 		t.Fatalf("%s maintenance client did not finish after release", name)
 	}
 }
 
 func waitForPrivateMaintenanceCompletion(t *testing.T, scenario *privateTerminalTriggerScenario, closed <-chan error) maintenancewake.Record {
 	t.Helper()
-	watchdog := time.NewTimer(transporttest.HangLimit)
+	watchdog := time.NewTimer(hanglimit.Duration)
 	defer watchdog.Stop()
 	poll := time.NewTicker(10 * time.Millisecond)
 	defer poll.Stop()
@@ -567,7 +567,7 @@ func waitForPrivateMaintenanceCompletion(t *testing.T, scenario *privateTerminal
 
 func waitForPrivateMaintenanceCommands(t *testing.T, scenario *privateTerminalTriggerScenario, wantStatus, wantRemove int64) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), transporttest.HangLimit)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	for {
 		status := scenario.statusCommands.Load()

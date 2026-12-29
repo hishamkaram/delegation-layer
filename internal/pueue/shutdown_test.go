@@ -22,6 +22,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/pathcontext"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	"golang.org/x/sys/unix"
 )
 
@@ -118,7 +119,7 @@ func qualifiedCallerConfig(base string) error {
 
 func runQualifiedControlCommand(ctx context.Context, root, binary, owner, role, helper string, deadline time.Time) error {
 	base := filepath.Join(root, privatepath.SupervisorDirectory)
-	options := Options{ControlOwnerExecutable: owner, ObservationTimeout: time.Second, Environment: []string{"HOME=" + root, "PATH=/usr/bin:/bin", "LANG=C"}}
+	options := Options{ControlOwnerExecutable: owner, ObservationTimeout: time.Second, Environment: raceenv.Prepare([]string{"HOME=" + root, "PATH=/usr/bin:/bin", "LANG=C"})}
 	client, err := Bind(ctx, binary, filepath.Join(base, "pueue.yml"), options)
 	if err != nil {
 		return errors.Join(err, client.CloseAfterPending(err))
@@ -146,7 +147,7 @@ func runQualifiedControlCommand(ctx context.Context, root, binary, owner, role, 
 		default:
 			command := exec.Command(helper, "-test.run=^TestManagedShutdownLeaseFixture$", "-test.timeout=45s")
 			command.Dir = root
-			command.Env = []string{"DELEGATE_MANAGED_SHUTDOWN_ROLE=1", "DELEGATE_MANAGED_SHUTDOWN_BASE=" + base, "DELEGATE_MANAGED_SHUTDOWN_SECRET=" + os.Getenv("DELEGATE_MANAGED_SHUTDOWN_SECRET"), "DELEGATE_MANAGED_SHUTDOWN_DEADLINE=" + strconv.FormatInt(deadline.UnixNano(), 10), "GORACE=atexit_sleep_ms=0"}
+			command.Env = raceenv.Prepare([]string{"DELEGATE_MANAGED_SHUTDOWN_ROLE=1", "DELEGATE_MANAGED_SHUTDOWN_BASE=" + base, "DELEGATE_MANAGED_SHUTDOWN_SECRET=" + os.Getenv("DELEGATE_MANAGED_SHUTDOWN_SECRET"), "DELEGATE_MANAGED_SHUTDOWN_DEADLINE=" + strconv.FormatInt(deadline.UnixNano(), 10)})
 			pending := startControlOwnedCapturedWithConsume(ctx, owner, command, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", client.options.Observer, "", nil, nil)
 			_, commandErr = transport.AwaitPending(ctx, pending)
 		}

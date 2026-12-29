@@ -30,6 +30,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
 	"github.com/hishamkaram/delegation-layer/internal/task/rootrecord"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	"golang.org/x/sys/unix"
 )
 
@@ -149,7 +150,7 @@ func (p *managedShutdownLeaseProof) prepare(ctx context.Context) error {
 	command := exec.Command(p.fixture, "--test-qualified-control-caller", p.root.Path(), p.proof.binary, p.owner, p.role, helper, strconv.FormatInt(p.proof.deadline.UnixNano(), 10))
 	command.Dir = p.root.Path()
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
-	command.Env = []string{"HOME=" + p.root.Path(), "PATH=/usr/bin:/bin", "LANG=C", "GORACE=atexit_sleep_ms=0", "DELEGATE_MANAGED_SHUTDOWN_SECRET=" + leasewire.Secret}
+	command.Env = raceenv.Prepare([]string{"HOME=" + p.root.Path(), "PATH=/usr/bin:/bin", "LANG=C", "DELEGATE_MANAGED_SHUTDOWN_SECRET=" + leasewire.Secret})
 	command.ExtraFiles = []*os.File{statusWrite, controlRead}
 	p.proof.caller, err = p.proof.host.Kill.Start(command)
 	closeErr := leasewire.CloseFiles([]*os.File{statusWrite, controlRead})

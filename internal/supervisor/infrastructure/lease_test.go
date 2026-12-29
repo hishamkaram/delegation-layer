@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/instanceprobe"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/leasefixture"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -210,7 +211,7 @@ func awaitLeaseBorrowerEntry(t *testing.T, entered, borrowed <-chan struct{}, re
 	case <-entered:
 	case <-borrowed:
 		t.Fatalf("borrower returned before entry: %v", *result)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("borrower did not enter")
 	}
 }
@@ -226,7 +227,7 @@ func leaseTestCallJoined(done <-chan struct{}) bool {
 	select {
 	case <-done:
 		return true
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		return false
 	}
 }

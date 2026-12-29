@@ -24,6 +24,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/restartstate"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/goroutinecheck"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	"golang.org/x/sys/unix"
 )
 
@@ -50,6 +51,7 @@ func TestMain(m *testing.M) {
 	if code, handled := RunControlOwnerMode(os.Args[1:]); handled {
 		os.Exit(code)
 	}
+	raceenv.ShortenChildExits()
 	os.Exit(goroutinecheck.Run(m))
 }
 

@@ -21,6 +21,7 @@ import (
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	fixturestore "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/store"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // This component test protects the server's serving/initial-result boundary.
@@ -59,7 +60,7 @@ func TestRuntimeRestartInitialPendingKeepsExactReconciliationCallable(t *testing
 	t.Cleanup(func() { close(done); cancel(); join() })
 	select {
 	case <-f.server.result.Done():
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("initial pending result did not settle")
 	}
 	assertRuntimeRestartReconciliation(t, f, &calls, &ordinary)
@@ -72,7 +73,7 @@ func assertRuntimeRestartReconciliation(t *testing.T, f *ownerServerFixture, cal
 		t.Fatalf("initial expiry retired the matching owner: initial=%+v calls=%d", initial, calls.Load())
 	}
 	assertRuntimeRestartOrdinaryDenied(t, f, ordinary)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	owner := f.request(t, ownerframe.OwnerStatus).Owner
 	reader := contextPassiveReader(t, f.entry.journal)
@@ -90,7 +91,7 @@ func assertRuntimeRestartOrdinaryDenied(t *testing.T, f *ownerServerFixture, ord
 	if stop := f.server.commitOwnerStop(); stop != ownerframe.OwnerStopBusy {
 		t.Fatalf("pending live Wait custody was abandoned: %s", stop)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	owner := f.request(t, ownerframe.OwnerStatus).Owner
 	reader := contextPassiveReader(t, f.entry.journal)
@@ -168,7 +169,7 @@ func checkRuntimeRestartEmptyPending(t *testing.T, condition infradisposition.Pr
 		t.Fatal("safe empty-report result lost the validated restart purpose")
 	}
 	f.start()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	owner := f.request(t, ownerframe.OwnerStatus).Owner
 	reader := contextPassiveReader(t, f.entry.journal)

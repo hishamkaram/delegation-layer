@@ -10,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/installerfixture"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/terminal"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
 // This owner-local fixture needs private identity-verified signal primitives.
@@ -47,5 +48,6 @@ func TestMain(m *testing.M) {
 	if code, handled := lifetime.RunProcessGroupPinMode(os.Args[1:]); handled {
 		os.Exit(code)
 	}
+	raceenv.ShortenChildExits()
 	os.Exit(m.Run())
 }

@@ -18,6 +18,7 @@ import (
 	launchidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/launch"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/orphan"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/pidfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestLinuxPIDCollisionPreservesAdoptedIdentity(t *testing.T) {
@@ -87,7 +88,7 @@ func (f *linuxOrphanFixture) assertReaped(t *testing.T) {
 
 func settleAdoption(t *testing.T, scope *Scope) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	if err := scopepoll.UntilEmpty(ctx, scopepoll.Interval, func() (bool, error) {
 		return scope.EmptyContext(ctx, nil)
@@ -121,7 +122,7 @@ func (f *linuxOrphanFixture) run(cmd *exec.Cmd) (error, error) {
 }
 
 func readAdoptedIdentity(reader *os.File) (launchidentity.LaunchRef, error) {
-	if err := reader.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err := reader.SetReadDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		return launchidentity.LaunchRef{}, err
 	}
 	var pid int

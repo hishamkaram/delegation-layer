@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/procstat"
 	launchidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/launch"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/orphan"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -61,7 +62,7 @@ func assertLinuxOrphanRetainedAndTerminated(t *testing.T, fixture linuxOrphanFix
 		t.Fatal("marked reparented child was not retained by the Linux process scope")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	if err = fixture.scope.Terminate(ctx, []launchidentity.LaunchRef{fixture.rootRef}); err != nil {
 		t.Fatal(err)
@@ -84,7 +85,7 @@ func cleanupLinuxOrphanFixture(t *testing.T, fixture linuxOrphanFixture) {
 	if fixture.childRef.PID() > 0 {
 		refs = append(refs, fixture.childRef)
 	}
-	cleanupCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	if fixture.started {
 		if err := fixture.scope.Terminate(cleanupCtx, refs); err != nil {

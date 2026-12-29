@@ -7,10 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/lockcontention"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	journaltest "github.com/hishamkaram/delegation-layer/internal/workspace/internal/testsupport"
 )
 
@@ -65,14 +66,16 @@ func TestObserveWorkspaceLifetimeDoesNotWaitAndPreservesPreparation(t *testing.T
 			t.Error(closeErr)
 		}
 	}()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	called := false
 	err = ObserveLifetimeContext(ctx, store, operation.Request().OperationID, taskdir.ProveControlReads, func(lifetimeread.ControlLifetimeObservation) error {
 		called = true
 		return nil
 	})
-	if called || !errors.Is(err, task.ErrLockBusy) || ctx.Err() != nil {
+	// A wait that its own time limit cut short also reports contention, so
+	// contention must be the only cause.
+	if called || !lockcontention.Only(err) || ctx.Err() != nil {
 		t.Fatalf("owned observation: called=%v err=%v ctx=%v", called, err, ctx.Err())
 	}
 }

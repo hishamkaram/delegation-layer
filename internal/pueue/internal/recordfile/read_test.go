@@ -9,6 +9,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/recordfile"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -28,7 +29,7 @@ func TestOpenRegularRefusesRacedPipeAndFinalSymlink(t *testing.T) {
 		if !errors.Is(err, protocol.ErrConfiguration) {
 			t.Fatalf("FIFO refusal lost configuration error: %v", err)
 		}
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("FIFO read blocked instead of refusing")
 	}
 	target := filepath.Join(base, "target")

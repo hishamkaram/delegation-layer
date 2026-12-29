@@ -9,6 +9,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/clockfixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/runfixture"
 	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestUnlimitedBudgetDoesNotArmExpiryOrExpireAfterFormerDefault(t *testing.T) {
@@ -43,7 +44,7 @@ func TestUnlimitedBudgetRetainsExplicitOutputSilenceStop(t *testing.T) {
 		if cause != silencepolicy.StopCauseOutputSilence {
 			t.Fatalf("unlimited execution selected %q instead of output silence", cause)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("explicit output silence did not stop unlimited work")
 	}
 }

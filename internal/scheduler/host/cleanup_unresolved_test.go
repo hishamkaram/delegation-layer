@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
@@ -88,7 +89,7 @@ func exerciseHostTerminalDrain(t *testing.T, buffered, wrong bool, kind string) 
 		// The unbuffered send proves the still-running reader drain consumed it.
 		select {
 		case s.child.control.events <- event:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Fatal("reader drain did not accept terminal frame")
 		}
 		finishReader()

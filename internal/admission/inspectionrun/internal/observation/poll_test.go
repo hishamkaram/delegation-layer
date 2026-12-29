@@ -21,7 +21,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/admission/internal/queuefixture"
 	admissionterminal "github.com/hishamkaram/delegation-layer/internal/admission/terminal"
 	admissioncleanupfixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/cleanupfixture"
-	admissiondeadlinefixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/deadlinefixture"
 	admissioneventfixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/eventfixture"
 	admissionpollfixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/pollfixture"
 	admissionruntimefixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/runtimefixture"
@@ -37,6 +36,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
 	"golang.org/x/sys/unix"
 )
 
@@ -369,7 +369,7 @@ func TestObserveCompletedInspectionRetainsGraceProbeAfterCallerExpiry(t *testing
 	fixture := newGraceProbeFixture(t, gate)
 	// Arm the finite caller deadline only after every fixture is published, so
 	// slow setup cannot consume the window this probe exercises.
-	ctx, cancel := admissiondeadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
+	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
 	done := fixture.startGraceProbe(t, ctx, cancel)
 	if err := gate.AwaitEntered(done, 5*time.Second); err != nil {
 		t.Fatalf("%v; caller context: %v", err, ctx.Err())
@@ -388,7 +388,7 @@ func TestObserveCompletedInspectionRetainsGraceProbeAfterCallerExpiry(t *testing
 func TestGraceProbeHandshakeReportsEarlyProbeReturn(t *testing.T) {
 	gate := heldstatusfixture.New()
 	fixture := newGraceProbeFixture(t, gate)
-	ctx, cancel := admissiondeadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
+	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
 	// A caller deadline spent before observation starts must surface as the
 	// probe's own error, not as a watchdog miss that hides it.
 	ctx.Expire()
@@ -416,7 +416,7 @@ func TestHeldStatusCleanupReleasesBeforeClientClose(t *testing.T) {
 func holdGraceProbeStatus(t *testing.T, gate *heldstatusfixture.Gate) {
 	t.Helper()
 	fixture := newGraceProbeFixture(t, gate)
-	ctx, cancel := admissiondeadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
+	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
 	done := fixture.startGraceProbe(t, ctx, cancel)
 	if err := gate.AwaitEntered(done, 5*time.Second); err != nil {
 		t.Fatal(err)
@@ -448,7 +448,7 @@ func newGraceProbeFixture(t *testing.T, gate *heldstatusfixture.Gate) graceProbe
 	return graceProbeFixture{operation: operation, client: client, logPath: logPath, gate: gate}
 }
 
-func (fixture graceProbeFixture) startGraceProbe(t *testing.T, ctx *admissiondeadlinefixture.ControllableDeadlineContext, cancel func()) <-chan heldstatusfixture.Result {
+func (fixture graceProbeFixture) startGraceProbe(t *testing.T, ctx *deadlinefixture.ControllableDeadlineContext, cancel func()) <-chan heldstatusfixture.Result {
 	t.Helper()
 	return fixture.gate.Start(t, cancel, func() (json.RawMessage, error) {
 		return observeCompletedInspection(ctx, fixture.operation, fixture.client, nil)

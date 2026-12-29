@@ -15,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/goroutinecheck"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/tui/presentation/closing"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
@@ -31,7 +32,7 @@ func fixtureModel(t *testing.T) *model {
 	tracker := session.New(t.Context())
 	t.Cleanup(func() {
 		tracker.Stop()
-		deadline := time.After(2 * time.Second)
+		deadline := time.After(hanglimit.Duration)
 		for len(tracker.Pending()) > 0 {
 			select {
 			case <-tracker.Changed():
@@ -181,7 +182,7 @@ func TestFinishedEffectAfterRendererStopRetainsReferenceAndCleanupWarning(t *tes
 	m.beginQuit()
 	select {
 	case <-m.tracker.Changed():
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("effect never settled")
 	}
 	m.exitCode = 3
@@ -244,7 +245,7 @@ func TestClosingDeliveredEffectKeepsErrorForPostTerminalWriter(t *testing.T) {
 			t.Fatalf("completion=%T", message)
 		}
 		m.actionDone(action)
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("completion was not delivered")
 	}
 	var output bytes.Buffer
@@ -427,7 +428,7 @@ func TestCancelledSearchDoesNotReachRefreshOrReusePageCursor(t *testing.T) {
 		if request.Search != "" || request.After != "saved-page" {
 			t.Fatalf("cancelled edit changed active query/page: %+v", request)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("refresh request not delivered")
 	}
 }
@@ -773,7 +774,7 @@ func (loads controlledPageLoads) take(want ui.PageRequest) pageLoadAttempt {
 			loads.t.Fatalf("page request = %+v, want %+v", attempt.request, want)
 		}
 		return attempt
-	case <-time.After(2 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		loads.t.Fatalf("page request did not arrive: %+v", want)
 		return pageLoadAttempt{}
 	}
@@ -785,7 +786,7 @@ func (loads controlledPageLoads) finish(attempt pageLoadAttempt, page ui.Page, e
 	select {
 	case result := <-loads.results:
 		loads.model.Update(result)
-	case <-time.After(2 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		loads.t.Fatalf("page completion did not arrive: %+v", attempt.request)
 	}
 }

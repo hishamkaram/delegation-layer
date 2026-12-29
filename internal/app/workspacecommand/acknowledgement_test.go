@@ -10,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/commandcapture"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	"github.com/hishamkaram/delegation-layer/internal/app/workspacecommand"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/workspaces/testsupport/forgetfixture"
 
 	workspaceacknowledgement "github.com/hishamkaram/delegation-layer/internal/workspaces/acknowledgement"
@@ -179,7 +180,7 @@ func TestWorkspaceKnownAcknowledgementDoesNotRequireAnotherAuthorizationRead(t *
 			if lockErr != nil {
 				t.Error(lockErr)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("workspace lock fixture did not finish")
 		}
 	}()
@@ -192,7 +193,7 @@ func TestWorkspaceKnownAcknowledgementDoesNotRequireAnotherAuthorizationRead(t *
 	}()
 	select {
 	case <-entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("workspace lock fixture did not enter")
 	}
 	result := commandcapture.Of(workspacecommand.ActionResponse(t.Context(), store, resource, "forget", false, ack, controlresponse.New("workspace"), workspace.ErrPending))

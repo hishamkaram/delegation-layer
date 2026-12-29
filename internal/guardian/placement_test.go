@@ -22,6 +22,7 @@ import (
 	lifetimeplacement "github.com/hishamkaram/delegation-layer/internal/task/lifetime/placement"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func lifetimeGuardianTestPlacement(fill string) *lifetimeplacement.LifetimeCustodyPlacement {
@@ -290,7 +291,7 @@ func testLifetimeGuardianForeignPlacementResident(t *testing.T, writeErr, want e
 	case err := <-f.runDone:
 		t.Fatalf("guardian returned while a foreign placement named its scope: %v", err)
 	case <-retryEntered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("guardian did not keep the registered scope in its resident retry")
 	}
 	requireLifetimeGuardianResidentScope(t, f)
@@ -416,7 +417,7 @@ func TestWorkspaceGuardianRegistersWithoutPlacement(t *testing.T) {
 	case <-f.worker.WaitEntered():
 	case err := <-f.runDone:
 		t.Fatalf("workspace guardian returned before starting its worker: %v", err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("workspace guardian did not start its worker")
 	}
 	registration, err := operation.ReadLifetimeRegistrationContext(t.Context())

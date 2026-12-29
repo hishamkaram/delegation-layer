@@ -6,13 +6,13 @@ import (
 	"errors"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/ownerstatus"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/shutdown"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // Decode the consumer's JSON contract so absence is distinguishable from a
@@ -43,7 +43,7 @@ func TestOwnerStopProcessProjectionIdentifiesReleasedWaiter(t *testing.T) {
 	if released, releaseErr := f.entry.releaseServingContext(t.Context()); releaseErr != nil || !released {
 		t.Fatalf("owned serving release: %t %v", released, releaseErr)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := shutdown.StopOwnerServing(ctx, reader)
 	if err != nil || result.State != ownerstatus.OwnerServingReleased || result.ProcessClosure != ownerstatus.OwnerProcessPending {
@@ -68,7 +68,7 @@ func checkOwnerStopHistoricalProcessProjection(t *testing.T, inert bool) {
 	f := newOwnerContactFixture(t)
 	self := prepareAbsentOwnerStopEndpoint(t, f, inert)
 	before := stopRecordSnapshot(t, f.reader)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := shutdown.StopOwnerServing(ctx, f.reader)
 	if inert {
@@ -98,7 +98,7 @@ func TestOwnerStopProcessProjectionOmitsUnselectedOwner(t *testing.T) {
 			if residue {
 				createOwnerStopResidue(t, reader.Root(), "empty lease")
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			result, err := shutdown.StopOwnerServing(ctx, reader)
 			if residue && (err == nil || result.State != ownerstatus.OwnerStopUnknown) {

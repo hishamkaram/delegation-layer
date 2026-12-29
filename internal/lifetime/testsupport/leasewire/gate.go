@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"strconv"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
 const (
@@ -23,11 +25,11 @@ func Command(directory, mode, role, binary string, deadline time.Time) (*exec.Cm
 	}
 	command := exec.Command(executable, "-test.run=^TestShutdownLeaseFixture$", "-test.timeout=45s")
 	command.Dir = directory
-	command.Env = []string{
-		"HOME=" + directory, "PATH=/usr/bin:/bin", "GORACE=atexit_sleep_ms=0", Mode + "=" + mode,
+	command.Env = raceenv.Prepare([]string{
+		"HOME=" + directory, "PATH=/usr/bin:/bin", Mode + "=" + mode,
 		"DELEGATE_SHUTDOWN_LEASE_DIRECTORY=" + directory, "DELEGATE_SHUTDOWN_LEASE_ROLE=" + role,
 		"DELEGATE_SHUTDOWN_LEASE_BINARY=" + binary, "DELEGATE_SHUTDOWN_LEASE_DEADLINE=" + strconv.FormatInt(deadline.UnixNano(), 10),
-	}
+	})
 	return command, nil
 }
 

@@ -15,9 +15,9 @@ import (
 	"strconv"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/sshconfig"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -207,7 +207,7 @@ func TestVerifiedChannelAndTrust(t *testing.T) {
 	connection, dir := server(t, host)
 	trust := filepath.Join(dir, "known_hosts")
 	options := Options{KnownHostsFile: trust, WithTrustLock: trustLock(t)}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	_, err := Dial(ctx, connection, options)
 	var classified *Error
@@ -257,7 +257,7 @@ func TestChangedAndRevokedHosts(t *testing.T) {
 		if err := os.WriteFile(trust, []byte(test.line+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 		_, err := Dial(ctx, connection, Options{KnownHostsFile: trust})
 		cancel()
 		var classified *Error
@@ -291,7 +291,7 @@ func TestKnownHostAlgorithmPreference(t *testing.T) {
 	if err = os.WriteFile(trust, []byte(line+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	client, err := Dial(ctx, connection, Options{KnownHostsFile: trust})
 	if err != nil {
@@ -312,7 +312,7 @@ func TestChannelContextClosesBlockedRead(t *testing.T) {
 	if err := os.WriteFile(trust, []byte(knownhosts.Line([]string{address(connection)}, host.PublicKey())+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	client, err := Dial(ctx, connection, Options{KnownHostsFile: trust})
 	if err != nil {

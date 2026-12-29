@@ -23,6 +23,8 @@ import (
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestDarwinProcessGroupRegistrationUsesPlanAndPrivateSession(t *testing.T) {
@@ -196,9 +198,9 @@ func TestDarwinProcessGroupPinRequestCancellationClosesConnectedSocket(t *testin
 }
 
 func TestDarwinProcessGroupPinRequestDeadlineClosesConnectedSocket(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(context.Background(), hanglimit.Duration)
 	t.Cleanup(cancel)
-	assertDarwinProcessGroupPinRequestInterrupted(t, ctx, func() {}, context.DeadlineExceeded)
+	assertDarwinProcessGroupPinRequestInterrupted(t, ctx, ctx.Expire, context.DeadlineExceeded)
 }
 
 func assertDarwinProcessGroupPinRequestInterrupted(
@@ -236,7 +238,7 @@ func assertDarwinProcessGroupPinRequestInterrupted(
 			t.Errorf("close accepted test connection: %v", closeErr)
 		}
 	})
-	if err = connection.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err = connection.SetReadDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = bufio.NewReader(connection).ReadString('\n'); err != nil {
@@ -251,7 +253,7 @@ func assertDarwinProcessGroupPinRequestInterrupted(
 		if !errors.Is(requestErr, want) {
 			t.Fatalf("interrupted pin request error = %v, want %v", requestErr, want)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("canceled pin request did not release the connected socket")
 	}
 }

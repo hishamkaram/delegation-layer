@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/execution"
@@ -73,44 +74,49 @@ func TestRunSupervisedContextInheritsValuesAndRevokesStart(t *testing.T) {
 	}
 }
 
+func requireDeadline(t *testing.T, ctx context.Context, want time.Time, message string) {
+	t.Helper()
+	if actual, present := ctx.Deadline(); !present || !actual.Equal(want) {
+		t.Error(message)
+	}
+}
+
 func TestRunSupervisedContextEarlierParentDeadlineReachesStopOwnerDuringWork(t *testing.T) {
-	parent, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
-	defer cancel()
-	deadline, ok := parent.Deadline()
-	if !ok {
-		t.Fatal("parent deadline is missing")
-	}
-	stopped := make(chan time.Time, 1)
-	watchdog := time.NewTimer(3 * time.Second)
-	defer watchdog.Stop()
-	stopper := stopfixture.Prepare(func(observed time.Time) (expiry.BudgetRequest, error) {
-		stopped <- observed
-		return func(ctx context.Context) error {
-			if actual, hasDeadline := ctx.Deadline(); !hasDeadline || !actual.Equal(deadline) {
-				t.Error("normal stop observation lost inherited deadline")
-			}
-			return nil
-		}, nil
-	})
-	workErr, stopErr := execution.RunSupervisedContext(parent, deadline.Add(time.Hour), execution.SupervisedOptions{Stopper: stopper}, func(scope execution.PreflightScope) error {
-		if actual, hasDeadline := scope.Context().Deadline(); !hasDeadline || !actual.Equal(deadline) {
-			t.Error("work advertised the later deadline")
+	synctest.Test(t, func(t *testing.T) {
+		parent, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
+		defer cancel()
+		deadline, ok := parent.Deadline()
+		if !ok {
+			t.Fatal("parent deadline is missing")
 		}
-		// Work remains blocked until the real clock invokes the stop owner. Its
-		// own context cancellation cannot make this test accidentally pass.
-		select {
-		case observed := <-stopped:
-			if !observed.Equal(deadline) {
-				t.Errorf("stop prepared for %s, want parent deadline %s", observed, deadline)
+		stopped := make(chan time.Time, 1)
+		watchdog := time.NewTimer(3 * time.Second)
+		defer watchdog.Stop()
+		stopper := stopfixture.Prepare(func(observed time.Time) (expiry.BudgetRequest, error) {
+			stopped <- observed
+			return func(ctx context.Context) error {
+				requireDeadline(t, ctx, deadline, "normal stop observation lost inherited deadline")
+				return nil
+			}, nil
+		})
+		workErr, stopErr := execution.RunSupervisedContext(parent, deadline.Add(time.Hour), execution.SupervisedOptions{Stopper: stopper}, func(scope execution.PreflightScope) error {
+			requireDeadline(t, scope.Context(), deadline, "work advertised the later deadline")
+			// Work remains blocked until the deadline timer invokes the stop owner. Its
+			// own context cancellation cannot make this test accidentally pass.
+			select {
+			case observed := <-stopped:
+				if !observed.Equal(deadline) {
+					t.Errorf("stop prepared for %s, want parent deadline %s", observed, deadline)
+				}
+				return nil
+			case <-watchdog.C:
+				return errors.New("inherited deadline did not reach the stop owner during work")
 			}
-			return nil
-		case <-watchdog.C:
-			return errors.New("inherited deadline did not reach the stop owner during work")
+		})
+		if !errors.Is(workErr, budgetctx.ErrExpiredBeforeStart) || stopErr != nil {
+			t.Fatalf("earlier parent deadline did not own actual expiry: work=%v stop=%v", workErr, stopErr)
 		}
 	})
-	if !errors.Is(workErr, budgetctx.ErrExpiredBeforeStart) || stopErr != nil {
-		t.Fatalf("earlier parent deadline did not own actual expiry: work=%v stop=%v", workErr, stopErr)
-	}
 }
 
 func TestRunSupervisedContextJoinsCanceledWorkAndCleanupFault(t *testing.T) {

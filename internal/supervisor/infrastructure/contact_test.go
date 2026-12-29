@@ -30,6 +30,7 @@ import (
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // Same-process native socket/store composition proves contact fencing, not an
@@ -125,7 +126,7 @@ func (f ownerContactFixture) beginAccept(t *testing.T) {
 	t.Helper()
 	// Authentication setup has its own completed accept. Start this turn's
 	// existing I/O bound after durable fixture preparation, not before it.
-	if err := f.auth.Listener.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err := f.auth.Listener.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -141,7 +142,7 @@ func (f ownerContactFixture) serve(t *testing.T, handle func(*net.UnixConn, owne
 			done <- err
 			return
 		}
-		if err = connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		if err = connection.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 			done <- errors.Join(err, connection.Close())
 			return
 		}
@@ -383,7 +384,7 @@ func TestOwnerContactAuthenticatesPeerBeforeSending(t *testing.T) {
 			observed <- err
 			return
 		}
-		if err = connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		if err = connection.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 			observed <- errors.Join(err, connection.Close())
 			return
 		}
@@ -612,7 +613,7 @@ func exerciseInitialContactCase(t *testing.T, row initialContactCase) {
 	go func() { got, contactErr = ownerrpc.Contact(t.Context(), f.reader, f.journal.pin, request); close(done) }()
 	select {
 	case <-received:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("native request never reached reply mutation boundary")
 	}
 	mutateInitialContactEndpoint(t, f, row.mutation)

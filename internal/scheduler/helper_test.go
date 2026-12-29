@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/testsupport/statefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/testsupport/clistate"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/testsupport/testchild"
@@ -37,6 +38,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 4 && os.Args[1] == helperFlag {
 		os.Exit(runHelper(os.Args[2], os.Args[3]))
 	}
+	raceenv.ShortenChildExits()
 	os.Exit(m.Run())
 }
 

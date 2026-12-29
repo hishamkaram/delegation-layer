@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -89,7 +90,7 @@ func awaitBootstrapCleanup(t *testing.T, owner *BootstrapCleanupError) {
 	t.Helper()
 	select {
 	case <-owner.Done():
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("bootstrap natural cleanup did not complete")
 	}
 }
@@ -276,7 +277,7 @@ func TestBootstrapCleanupReleaseFaultIsOwnedAndReported(t *testing.T) {
 		if !errors.Is(err, os.ErrClosed) {
 			t.Fatalf("legacy report lost native close fault: %v", err)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("legacy release report was dropped")
 	}
 	if !errors.Is(owner.Close(), os.ErrClosed) {

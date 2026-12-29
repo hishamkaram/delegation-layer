@@ -34,11 +34,12 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestReadOwnerArtifactsRequiresCurrentCanonicalSelection(t *testing.T) {
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	before := stopRecordSnapshot(t, f.reader)
 	artifacts, err := infraclient.ReadOwnerArtifacts(ctx, f.reader, f.auth.Request.Owner)
@@ -70,7 +71,7 @@ func TestReadOwnerArtifactsDoesNotTurnMissingEvidenceIntoArtifacts(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			artifacts, err := infraclient.ReadOwnerArtifacts(ctx, f.reader, f.auth.Request.Owner)
 			if err == nil || artifacts != (infrastartup.Artifacts{}) {
@@ -83,7 +84,7 @@ func TestReadOwnerArtifactsDoesNotTurnMissingEvidenceIntoArtifacts(t *testing.T)
 
 func TestOwnerStopAtBusyPreservesExactOwner(t *testing.T) {
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	join := serveOwnerStopFixture(t, f, func(connection *net.UnixConn) error {
 		request, err := ownerframe.ReadOwnerFrame[ownerframe.OwnerStopRequest](bufio.NewReader(connection))
@@ -105,7 +106,7 @@ func TestOwnerStopAtBusyPreservesExactOwner(t *testing.T) {
 
 func TestOwnerStopAtRefusesStaleSubjectBeforeContact(t *testing.T) {
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	before := stopRecordSnapshot(t, f.reader)
 	stale := f.auth.Request.Owner
@@ -156,7 +157,7 @@ func TestOwnerStopAtDoesNotContactConcurrentSuccessor(t *testing.T) {
 	publication.Endpoint.SocketDev, publication.Endpoint.SocketInode = uint64(socket.Dev), uint64(socket.Ino)
 	writeOwnerEvidenceFixture(t, f.journal, recordpath.AssumptionName(2), assumption)
 	writeOwnerEvidenceFixture(t, f.journal, recordpath.PublicationName(2), publication)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	before := stopRecordSnapshot(t, f.reader)
 	result, err := shutdown.StopOwnerServingAt(ctx, f.reader, original.Reference)
@@ -204,7 +205,7 @@ func serveOwnerStopFixture(t *testing.T, f ownerContactFixture, handle func(*net
 			done <- err
 			return
 		}
-		if err = connection.SetDeadline(time.Now().Add(2 * time.Second)); err == nil {
+		if err = connection.SetDeadline(time.Now().Add(hanglimit.Duration)); err == nil {
 			err = handle(connection)
 		}
 		done <- errors.Join(err, connection.Close())
@@ -236,7 +237,7 @@ func ownerStopFixtureReply(request ownerframe.OwnerStopRequest, code ownerframe.
 
 func TestOwnerStopClientBusyPreservesOwnerServing(t *testing.T) {
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	join := serveOwnerStopFixture(t, f, func(connection *net.UnixConn) error {
 		request, err := ownerframe.ReadOwnerFrame[ownerframe.OwnerStopRequest](bufio.NewReader(connection))
@@ -267,7 +268,7 @@ func TestOwnerStopClientAcknowledgementDoesNotEstablishClosure(t *testing.T) {
 	// The finite context is a watchdog. Wait for ACK and same-connection EOF
 	// before canceling; the held lease still forbids serving closure.
 	before := stopRecordSnapshot(t, f.reader)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	join := serveOwnerStopFixture(t, f, func(connection *net.UnixConn) error {
 		reader := bufio.NewReader(connection)
@@ -305,7 +306,7 @@ func TestOwnerStopClientAcknowledgementDoesNotEstablishClosure(t *testing.T) {
 
 func TestOwnerStopClientLostReplyDoesNotReplay(t *testing.T) {
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var received atomic.Int32
 	join := serveOwnerStopFixture(t, f, func(connection *net.UnixConn) error {
@@ -332,7 +333,7 @@ func TestOwnerStopClientRequiresExactReplyEcho(t *testing.T) {
 	for _, changed := range []string{"root", "owner", "publication"} {
 		t.Run(changed, func(t *testing.T) {
 			f := newOwnerContactFixture(t)
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			join := serveOwnerStopFixture(t, f, func(connection *net.UnixConn) error {
 				request, err := ownerframe.ReadOwnerFrame[ownerframe.OwnerStopRequest](bufio.NewReader(connection))
@@ -364,7 +365,7 @@ func TestOwnerStopClientRequiresExactReplyEcho(t *testing.T) {
 
 func TestOwnerStopClientAuthenticatesNativePeerBeforeSending(t *testing.T) {
 	f := ownerContactFixtureWithPeer(t, true)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	join := serveOwnerStopFixture(t, f, func(connection *net.UnixConn) error {
 		var first [1]byte
@@ -444,7 +445,7 @@ func TestOwnerStopClientNoIntentDoesNotMeanNoOwner(t *testing.T) {
 		t.Run(residue, func(t *testing.T) {
 			reader := newOwnerStopEmptyReader(t)
 			createOwnerStopResidue(t, reader.Root(), residue)
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			result, err := shutdown.StopOwnerServing(ctx, reader)
 			if err == nil || result.State != ownerstatus.OwnerStopUnknown || result.ProcessClosure != ownerstatus.OwnerProcessUnknown {
@@ -485,7 +486,7 @@ func TestOwnerStopClientContextRecordsAloneDoNotClaimBirth(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(directory, name), contextData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := shutdown.StopOwnerServing(ctx, reader)
 	if err != nil || result.State != ownerstatus.OwnerNotInitialized || result.ProcessClosure != ownerstatus.OwnerProcessUnknown {

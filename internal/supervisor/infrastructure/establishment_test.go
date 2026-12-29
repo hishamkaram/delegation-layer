@@ -28,6 +28,7 @@ import (
 	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
 	infrapreparation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/preparation"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestWarmOwnerOtherRootUnknownContactNeverFallsBack(t *testing.T) {
@@ -35,7 +36,7 @@ func TestWarmOwnerOtherRootUnknownContactNeverFallsBack(t *testing.T) {
 	selected := warmOwnerContactRequestContext(t, b, runtime.GOOS)
 	a := newOwnerServerFixture(t, &ownerServerTestHost{})
 	work := warmOtherWork(t, a, b.auth.Intent, selected, b.auth.Intent.Inputs.Artifacts)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	before := producerBudgetTree(t, filepath.Join(b.journal.pin.Root(), "infrastructure"))
 	var received atomic.Int32
@@ -99,7 +100,7 @@ func TestWarmOwnerOtherRootForeignSelectedContextNeverContacts(t *testing.T) {
 	selected := warmOwnerContactRequestContext(t, b, foreignOS)
 	a := newOwnerServerFixture(t, &ownerServerTestHost{})
 	work := warmOtherWork(t, a, b.auth.Intent, selected, b.auth.Intent.Inputs.Artifacts)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	before := producerBudgetTree(t, filepath.Join(b.journal.pin.Root(), "infrastructure"))
 	established, err := a.server.prepareOtherRoot(ctx, work)
@@ -124,7 +125,7 @@ func TestWarmOwnerOtherRootNativeAuthenticationFailureNeverFallsBack(t *testing.
 	b := warmOwnerWrongUIDFixture(t)
 	a := newOwnerServerFixture(t, &ownerServerTestHost{})
 	work := warmOtherWork(t, a, b.auth.Intent, b.auth.Intent.Inputs.Context, b.auth.Intent.Inputs.Artifacts)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	before := producerBudgetTree(t, filepath.Join(b.journal.pin.Root(), "infrastructure"))
 	join := warmOwnerNoRequestBytes(t, b.auth.Listener)
@@ -210,7 +211,7 @@ func warmOwnerNoRequestBytes(t *testing.T, listener *net.UnixListener) func() {
 			done <- err
 			return
 		}
-		if err = connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		if err = connection.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 			done <- errors.Join(err, connection.Close())
 			return
 		}
@@ -365,7 +366,7 @@ func assertWarmPendingContextReply(t *testing.T, a *ownerServerFixture, request 
 		if written.Code != expected {
 			t.Fatalf("A did not retain same-attempt wait until deadline: %s want %s", written.Code, expected)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("A did not finish bounded observation")
 	}
 }

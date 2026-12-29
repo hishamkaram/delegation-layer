@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // terminalClient exercises actual SSH channel EOF, status and close ordering.
@@ -113,7 +116,7 @@ func TestTerminalExitClassification(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			client := terminalClient(t, func(stream ssh.Channel, _ <-chan *ssh.Request) { sendExit(t, stream, test.status) })
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			stream, err := client.Open(ctx)
 			if err != nil {
@@ -140,6 +143,20 @@ func TestTerminalExitClassification(t *testing.T) {
 	}
 }
 
+// eofObserver reports the EOF that its reader returns.
+type eofObserver struct {
+	reader   io.Reader
+	observed func()
+}
+
+func (o *eofObserver) Read(data []byte) (int, error) {
+	n, err := o.reader.Read(data)
+	if errors.Is(err, io.EOF) {
+		o.observed()
+	}
+	return n, err
+}
+
 func TestTerminalEOFWaitHonorsContext(t *testing.T) {
 	eof := make(chan struct{})
 	client := terminalClient(t, func(stream ssh.Channel, requests <-chan *ssh.Request) {
@@ -151,13 +168,22 @@ func TestTerminalEOFWaitHonorsContext(t *testing.T) {
 		for range requests {
 		}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Millisecond)
+	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), hanglimit.Duration)
 	defer cancel()
 	stream, err := client.Open(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	<-eof
+	exchange, ok := stream.(*channel)
+	if !ok {
+		t.Fatalf("exchange is %T", stream)
+	}
+	// Start the expiry only once Read has its EOF, so the deadline passes while
+	// Read waits for the exit status that never arrives.
+	exchange.reader = &eofObserver{reader: exchange.reader, observed: func() {
+		time.AfterFunc(50*time.Millisecond, ctx.Expire)
+	}}
 	var data [1]byte
 	if _, err = stream.Read(data[:]); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("EOF-only peer ignored deadline: %v", err)
@@ -178,7 +204,7 @@ func TestTerminalWaitConcurrentClose(t *testing.T) {
 		for range requests {
 		}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	stream, err := client.Open(ctx)
 	if err != nil {
@@ -215,7 +241,7 @@ func TestFullResponseDoesNotWaitForEndpointExit(t *testing.T) {
 		for range requests {
 		}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	stream, err := client.Open(ctx)
 	if err != nil {
@@ -240,7 +266,7 @@ func TestSingleExchangeOpenIsAtomic(t *testing.T) {
 	if _, err := client.Open(canceled); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled open: %v", err)
 	}
-	ctx, stop := context.WithTimeout(t.Context(), time.Second)
+	ctx, stop := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer stop()
 	type opened struct {
 		stream io.ReadWriteCloser
@@ -278,7 +304,7 @@ func TestTerminalWithoutFailedExitPreservesEOF(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			stream, err := client.Open(ctx)
 			if err != nil {
@@ -305,7 +331,7 @@ func TestFullResponsePrecedesFailedExit(t *testing.T) {
 		}
 		sendExit(t, stream, 2)
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	stream, err := client.Open(ctx)
 	if err != nil {

@@ -17,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/testsupport/acceptedtarget"
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/testsupport/stoppeer"
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/testsupport/upgradejournal"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/helperrefresh"
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/ownerrefresh"
@@ -268,7 +269,7 @@ func exerciseMissingHelperBeforeStart(t *testing.T, state string) {
 
 func assertMissingHelperBootstrapUnlocked(t *testing.T, ctx context.Context, root string) {
 	t.Helper()
-	unlocked, release := context.WithTimeout(ctx, time.Second)
+	unlocked, release := context.WithTimeout(ctx, hanglimit.Duration)
 	defer release()
 	if err := pueue.WithExistingBootstrapLockContext(unlocked, root, func(context.Context) error { return nil }); err != nil {
 		t.Fatalf("ReleaseServing retained EX or failed legacy lock provisioning: %v", err)

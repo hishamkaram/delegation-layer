@@ -11,15 +11,16 @@ import (
 	"testing"
 	"time"
 
-	admissiondeadlinefixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/deadlinefixture"
 	"github.com/hishamkaram/delegation-layer/internal/admission/testsupport/pollfixture"
 	"github.com/hishamkaram/delegation-layer/internal/admission/testsupport/runtimefixture"
 	"github.com/hishamkaram/delegation-layer/internal/app/inspectionclient"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/queuewindow"
+	inspectioncontract "github.com/hishamkaram/delegation-layer/internal/inspection/contract"
 	inspectionop "github.com/hishamkaram/delegation-layer/internal/inspection/operation"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	inspectionfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
 )
 
 func TestReconcileInspectionWorkerUsesInspectionObservationWindow(t *testing.T) {
@@ -59,7 +60,7 @@ func TestReconcileInspectionWorkerUsesInspectionObservationWindow(t *testing.T) 
 func TestReconcileInspectionWorkerRetainsPendingAtContextDeadline(t *testing.T) {
 	fixture := newInspectionWorkerTimeoutFixture(t)
 	deadline := fixture.operation.Deadline()
-	ctx, cancel := admissiondeadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
+	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
 	defer cancel()
 	call := fixture.start(t, ctx)
 	readyContext, cancelReady := context.WithTimeout(t.Context(), 10*time.Second)
@@ -136,7 +137,7 @@ func TestReconcileInspectionWorkerPreservesReturnedClientStopTimeout(t *testing.
 	// A client accidentally widened to the inspection timeout can return only
 	// when this fault deadline expires. The original 25ms client must return
 	// with a pending owner while the caller still has time remaining.
-	stopContext, cancelStop := context.WithTimeout(ctx, 500*time.Millisecond)
+	stopContext, cancelStop := context.WithTimeout(ctx, inspectioncontract.AdmissionTimeout/2)
 	defer cancelStop()
 	var stopErr error
 	stopped, stopErr = call.client.StopInspection(stopContext, permit, call.identity)

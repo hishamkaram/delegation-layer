@@ -89,3 +89,18 @@ func TestDefaultEnvironmentFromUsesSelectedSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestRaceOptionsPassOnlyInRaceBuilds(t *testing.T) {
+	selected := []string{"GORACE=exitcode=73", "LANG=C"}
+	want := []string{"LANG=C"}
+	if raceOptionsPass {
+		want = selected
+	}
+	if got := From(selected); !slices.Equal(got, want) {
+		t.Fatalf("control environment = %q, want %q", got, want)
+	}
+	t.Setenv("GORACE", "exitcode=73")
+	if got := From([]string{"LANG=C"}); !slices.Equal(got, []string{"LANG=C"}) {
+		t.Fatalf("supplied snapshot gained ambient race options: %q", got)
+	}
+}

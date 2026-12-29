@@ -25,6 +25,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/interrupt"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
 )
 
@@ -42,7 +43,7 @@ func TestManualGatewayReentersSelectedExecutableAfterRelease(t *testing.T) {
 	}
 	cmd := exec.Command(program, "-test.run=^TestGatewayReentryHelper$", "-test.timeout=20s")
 	cmd.Dir = home
-	cmd.Env = []string{"HOME=" + home, "DL_REENTRY_HOME=" + home, "PATH=/usr/bin:/bin"}
+	cmd.Env = raceenv.Prepare([]string{"HOME=" + home, "DL_REENTRY_HOME=" + home, "PATH=/usr/bin:/bin"})
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("foreground handoff: %v %s", err, out)

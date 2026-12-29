@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
@@ -18,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/taskfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type inventoryFixtureBinding struct {
@@ -45,7 +45,7 @@ func TestTaskInventoryFixture(t *testing.T) {
 	if err := errors.Join(deviceErr, inodeErr); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	observation, err := readInventoryFixture(ctx, os.Getenv("DELEGATE_TASK_INVENTORY_ROOT"), inventoryFixtureBinding{
 		rootID: os.Getenv("DELEGATE_TASK_INVENTORY_ROOT_ID"), device: device, inode: inode,

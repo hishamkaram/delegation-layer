@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestShutdownLeaseCleanupKeepsExitGateThroughFailedSettlement(t *testing.T) {
@@ -22,7 +24,7 @@ func TestShutdownLeaseCleanupKeepsExitGateThroughFailedSettlement(t *testing.T) 
 		closeShutdownLeaseCleanupEndpoint(t, actor)
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("exit-gated actor did not join")
 		}
 	})
@@ -47,7 +49,7 @@ func TestShutdownLeaseCleanupKeepsExitGateThroughFailedSettlement(t *testing.T) 
 		if actorErr != nil {
 			t.Fatalf("actor exit: %v", actorErr)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("gate was not released after failed settlement")
 	}
 	probe, dialErr := net.DialTimeout("unix", proof.listener.Addr().String(), time.Second)

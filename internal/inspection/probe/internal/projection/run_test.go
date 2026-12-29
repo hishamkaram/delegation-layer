@@ -13,6 +13,7 @@ import (
 	"time"
 
 	projected "github.com/hishamkaram/delegation-layer/internal/inspection/contract/projection"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	providerinspection "github.com/hishamkaram/delegation-layer/internal/provider/inspection"
 )
@@ -237,7 +238,7 @@ func TestRunProjectionRemoteCancellationUsesCallerContext(t *testing.T) {
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("projection did not stop after cancellation")
 		}
 	})
@@ -261,14 +262,14 @@ func TestRunProjectionRemoteCancellationUsesCallerContext(t *testing.T) {
 	case <-started:
 	case err := <-result:
 		t.Fatalf("projection returned before reaching the transport: %v", err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("projection did not reach the transport")
 	}
 	cancel()
 	var err error
 	select {
 	case err = <-result:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("projection did not return after cancellation")
 	}
 	if !errors.Is(err, projected.ErrProjectionCanceled) || !errors.Is(err, context.Canceled) {

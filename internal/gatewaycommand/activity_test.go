@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer-gateway/deviceclient"
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/connectorlease"
@@ -12,6 +11,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/sdk"
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/testsupport/testcontext"
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/servicefault"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestGatewayIdentityOnlyIsNotAnActiveConnector(t *testing.T) {
@@ -82,11 +82,19 @@ func (f *upgradeFixture) checkUnconfirmed(t *testing.T, saved installation.Snaps
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			bounded, stop := context.WithTimeout(t.Context(), time.Second)
-			defer stop()
-			if err := observe(bounded); !errors.Is(err, servicefault.ErrPending) {
-				t.Errorf("accepted an unconfirmed connector or lost the pending state: %v", err)
+			var err error
+			for budget := range hanglimit.Budgets {
+				bounded, stop := context.WithTimeout(t.Context(), budget)
+				err = observe(bounded)
+				stop()
+				if errors.Is(err, servicefault.ErrPending) {
+					return
+				}
+				if !errors.Is(err, context.DeadlineExceeded) {
+					break
+				}
 			}
+			t.Errorf("accepted an unconfirmed connector or lost the pending state: %v", err)
 		})
 	}
 }

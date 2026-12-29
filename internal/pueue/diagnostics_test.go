@@ -15,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/transporttest"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestInvocationDiagnosticSinkPreservesCauseWithoutChangingClient(t *testing.T) {
@@ -58,7 +59,7 @@ func TestRetainedCleanupUsesOneCausalSinkAfterEveryCommandSettles(t *testing.T) 
 		}
 		select {
 		case <-cleanupDone:
-		case <-time.After(time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("deferred cleanup did not finish")
 		}
 	})
@@ -81,7 +82,7 @@ func TestRetainedCleanupUsesOneCausalSinkAfterEveryCommandSettles(t *testing.T) 
 		if !errors.Is(got, want) || cleanupCount.Load() != 1 {
 			t.Fatalf("cleanup cause/count = %v/%d", got, cleanupCount.Load())
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("original invocation lost deferred cleanup telemetry")
 	}
 	select {
@@ -149,7 +150,7 @@ func TestBootstrapCleanupLateFaultUsesPendingInvocationReporter(t *testing.T) {
 		if !errors.Is(got, os.ErrClosed) || !errors.Is(owner.Err(), os.ErrClosed) {
 			t.Fatalf("release fault lost its concrete cause: report=%v owner=%v", got, owner.Err())
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("late native release fault bypassed invocation reporter")
 	}
 	for range 2 {
@@ -215,7 +216,7 @@ func TestDaemonWaitCompletesBeforeBlockedInvocationReporter(t *testing.T) {
 		releaseOnce.Do(func() { close(releaseCallback) })
 		select {
 		case <-callbackDone:
-		case <-time.After(time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("finite daemon diagnostic callback did not finish")
 		}
 	})
@@ -244,7 +245,7 @@ func TestDaemonWaitCompletesBeforeBlockedInvocationReporter(t *testing.T) {
 		if !errors.As(got, &exitErr) || exitErr.ExitCode() != 23 {
 			t.Fatalf("daemon Wait/report ordering or cause changed: %v", got)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("finite daemon did not report its Wait result")
 	}
 	select {

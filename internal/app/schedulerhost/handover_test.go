@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/interrupt"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
@@ -86,7 +87,7 @@ func TestHostEpochHelper(t *testing.T) {
 	if root == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	store, err := taskdir.OpenStoreWithPredicatesContext(ctx, root, predicate.Default())
 	if err != nil {

@@ -252,16 +252,9 @@ func (q Query) AwaitReady(ctx context.Context, snapshot Snapshot, executable str
 
 func (q Query) awaitReady(ctx context.Context, snapshot Snapshot, executable string, mode readyMode) (Snapshot, error) {
 	for {
-		epoch, present, err := journal.ReadLatest(ctx, q.Store, q.Store.RootID())
-		if err != nil || !present || epoch.Kind != journal.Managed {
-			return snapshot, errors.Join(protocol.ErrIdentity, err)
-		}
-		if mode == returnToHost && epoch.Epoch != snapshot.Epoch {
-			return snapshot, protocol.ErrIdentity
-		}
-		stopped, stopErr := journal.StopRequested(ctx, q.Store, epoch)
-		if stopped || stopErr != nil {
-			return snapshot, stopErr
+		epoch, stopped, err := q.readUnstopped(ctx, snapshot, mode)
+		if stopped || err != nil {
+			return snapshot, err
 		}
 		ready, checkErr := q.replacementReady(ctx, epoch, executable, snapshot, mode)
 		if checkErr != nil {
@@ -274,6 +267,25 @@ func (q Query) awaitReady(ctx context.Context, snapshot Snapshot, executable str
 			return snapshot, err
 		}
 	}
+}
+
+// readUnstopped reads the latest epoch and whether its stop was requested.
+func (q Query) readUnstopped(ctx context.Context, snapshot Snapshot, mode readyMode) (journal.Epoch, bool, error) {
+	epoch, present, err := journal.ReadLatest(ctx, q.Store, q.Store.RootID())
+	if err != nil && ctx.Err() != nil {
+		return epoch, false, waitExpired(ctx, err)
+	}
+	if err != nil || !present || epoch.Kind != journal.Managed {
+		return epoch, false, errors.Join(protocol.ErrIdentity, err)
+	}
+	if mode == returnToHost && epoch.Epoch != snapshot.Epoch {
+		return epoch, false, protocol.ErrIdentity
+	}
+	stopped, err := journal.StopRequested(ctx, q.Store, epoch)
+	if err != nil && ctx.Err() != nil {
+		return epoch, false, waitExpired(ctx, err)
+	}
+	return epoch, stopped, err
 }
 
 func (q Query) confirmReady(ctx context.Context, epoch journal.Epoch, snapshot Snapshot, executable string, replacing bool) (Snapshot, error) {
@@ -333,8 +345,14 @@ func waitPoll(ctx context.Context) error {
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		return errors.Join(protocol.ErrPending, ctx.Err())
+		return waitExpired(ctx, nil)
 	case <-timer.C:
 		return nil
 	}
+}
+
+// waitExpired reports a wait that its caller ended. A read cut short by that
+// end proves nothing about the replacement.
+func waitExpired(ctx context.Context, readErr error) error {
+	return errors.Join(protocol.ErrPending, ctx.Err(), readErr)
 }

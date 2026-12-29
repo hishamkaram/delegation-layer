@@ -28,6 +28,7 @@ import (
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestOwnerInitialDispatcherAndExplicitReplay(t *testing.T) {
@@ -80,7 +81,7 @@ func exerciseOwnerInitialReplay(t *testing.T, kind infrastartup.InitialOperation
 	f.start()
 	expectedOwner := f.request(t, ownerframe.OwnerStatus).Owner
 	request := infrapreparation.PreparationRequest{Operation: f.entry.operation.Intent().Inputs.Initial, InitialResultFor: expectedOwner}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var first infrapreparation.PreparationOutcome
 	for _, selected := range []infralaunch.LaunchContextReference{{}, f.entry.operation.defaultContextReference()} {
@@ -113,7 +114,7 @@ func TestOwnerFreshSavedAfterFailureRunsAgain(t *testing.T) {
 	}
 	f.start()
 	owner := f.request(t, ownerframe.OwnerStatus).Owner
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	request := infrapreparation.PreparationRequest{Operation: f.entry.operation.Intent().Inputs.Initial}
 	for _, condition := range []infradisposition.PreparationCondition{infradisposition.PreparationFault, infradisposition.PreparationOK} {
@@ -129,7 +130,7 @@ func TestOwnerFreshSavedAfterFailureRunsAgain(t *testing.T) {
 
 func TestOwnerReplaySelectorRefusedBeforeDialOrHost(t *testing.T) {
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	wrong := f.auth.Request.Owner
 	wrong.Sequence++
@@ -166,7 +167,7 @@ func TestOwnerEarlyInitialExitClosesReplayCompletion(t *testing.T) {
 	}
 	f.start()
 	owner := f.request(t, ownerframe.OwnerStatus).Owner
-	replay, cancelReplay := context.WithTimeout(t.Context(), 5*time.Second)
+	replay, cancelReplay := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelReplay()
 	outcome, err := infraclient.RequestBoundPreparation(replay, contextPassiveReader(t, f.entry.journal), owner, infrapreparation.PreparationRequest{Operation: f.entry.operation.Intent().Inputs.Initial, InitialResultFor: owner})
 	if err != nil || outcome.Condition != infradisposition.PreparationFault || outcome.Failure.Causes&infrapreparation.PreparationCauseCanceled == 0 {
@@ -243,7 +244,7 @@ func TestOwnerReplayTimeoutDoesNotCancelInitial(t *testing.T) {
 	}
 	select {
 	case <-expired:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("request did not reach the initial-outcome wait boundary")
 	}
 	if initial.Err() != nil || calls.Load() != 1 {
@@ -272,7 +273,7 @@ func TestOwnerOwnInitialSuccessSelectorRetainsLegacyRerun(t *testing.T) {
 	}
 	f.start()
 	owner := f.request(t, ownerframe.OwnerStatus).Owner
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	outcome, err := infraclient.RequestBoundPreparation(ctx, contextPassiveReader(t, f.entry.journal), owner, infrapreparation.PreparationRequest{InitialResultFor: owner})
 	if err != nil || outcome.Condition != infradisposition.PreparationOK || calls.Load() != 2 {
@@ -338,7 +339,7 @@ func exerciseOwnerBufferedTerminalReply(t *testing.T, failure infrapreparation.P
 	if reply.Code != ownerframe.OwnerFault || reply.Failure != failure || !reply.Failure.IndependentFault || calls.Load() != 1 {
 		t.Fatalf("classified initial failure lost: calls=%d reply=%v", calls.Load(), reply)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err = ownerrpc.VerifyReplyRecords(ctx, reader, pin, request, reply); err != nil {
 		t.Fatalf("verified failure incorrectly requires a retired endpoint: %v", err)
@@ -390,7 +391,7 @@ func TestOwnerTerminalHandoffRejectsFreshMismatchAndStatusWithoutHost(t *testing
 	}
 	f.start()
 	owner := f.request(t, ownerframe.OwnerStatus).Owner
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	reader := contextPassiveReader(t, f.entry.journal)
 	selection := infrapreparation.PreparationRequest{Operation: f.entry.operation.Intent().Inputs.Initial}
@@ -435,7 +436,7 @@ func TestOwnerUndeliveredHandoffEndsAtOriginalDeadline(t *testing.T) {
 	}
 	select {
 	case <-done:
-	case <-time.After(6 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("undelivered initial failure outlived original deadline")
 	}
 	if err := join(); !errors.Is(err, io.ErrUnexpectedEOF) || time.Now().Before(deadline) || calls.Load() != 1 {
@@ -455,7 +456,7 @@ func TestOwnerInvalidInitialClassificationClosesWithoutHandoff(t *testing.T) {
 	_, done, join := startOwnerRuntimeTest(t, f)
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("invalid classification entered terminal handoff")
 	}
 	if err := join(); !errors.Is(err, infraorigin.ErrIdentity) || !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -473,7 +474,7 @@ func TestOwnerRetainedInitialBusyClosesAndRetainsActualGraph(t *testing.T) {
 	_, done, join := startOwnerRuntimeTest(t, f)
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("retained busy entered terminal handoff")
 	}
 	err := join()
@@ -645,7 +646,7 @@ func TestOwnerFailedReplayWriteDoesNotConsumeTerminalDelivery(t *testing.T) {
 	f.start()
 	owner := f.request(t, ownerframe.OwnerStatus).Owner
 	request := infrapreparation.PreparationRequest{Operation: f.entry.operation.Intent().Inputs.Initial, InitialResultFor: owner}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	reader := contextPassiveReader(t, f.entry.journal)
 	outcome, err := infraclient.RequestBoundPreparation(ctx, reader, owner, request)

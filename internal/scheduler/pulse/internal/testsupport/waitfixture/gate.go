@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func Await[T any](t *testing.T, channel <-chan T) T {
@@ -12,7 +14,7 @@ func Await[T any](t *testing.T, channel <-chan T) T {
 	select {
 	case value := <-channel:
 		return value
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("timed out waiting for pulse ownership gate")
 	}
 	var zero T
@@ -21,7 +23,7 @@ func Await[T any](t *testing.T, channel <-chan T) T {
 
 func Context(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	t.Cleanup(cancel)
 	return ctx
 }

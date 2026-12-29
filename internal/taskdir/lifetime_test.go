@@ -26,6 +26,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testfiles"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestLifetimeLegacyRegistrationReadRemainsCompatible(t *testing.T) {
@@ -943,7 +944,7 @@ func TestRecordLifetimeLaunchContextRetainsMaintenanceDeadline(t *testing.T) {
 	case got = <-completed:
 		testassert.Must(t, store.maintLock.Unlock())
 		locked = false
-	case <-time.After(2 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		testassert.Must(t, store.maintLock.Unlock())
 		locked = false
 		<-completed
