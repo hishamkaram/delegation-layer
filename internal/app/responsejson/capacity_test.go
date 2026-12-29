@@ -165,7 +165,7 @@ func TestConnectorOutputMeasuredEncoderRemainderAndExplicitOverflow(t *testing.T
 }
 
 func TestContinuingTasksNeverCostTheResult(t *testing.T) {
-	response := controlresponse.Envelope{Command: "collect", Outcome: connectorOutputBudgetOutcome(t, controlrecord.MaxControlRecordSize/2)}
+	response := controlresponse.Envelope{Command: "collect", Error: strings.Repeat("e", 300), Outcome: connectorOutputBudgetOutcome(t, controlrecord.MaxControlRecordSize/2)}
 	want := boundresponse.Encode(t, response)
 	response.ContinuedBy = &successorview.Response{TaskIDs: []string{}, Error: "session_claims_unreadable"}
 	full := boundresponse.Encode(t, response)

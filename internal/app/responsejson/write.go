@@ -50,6 +50,11 @@ func WriteWithLimit(w io.Writer, response controlresponse.Envelope, limit int) e
 	if err != nil {
 		return err
 	}
+	if len(data) > limit && response.ContinuedBy != nil {
+		// A side observation must not cost the caller the result or its errors.
+		response.ContinuedBy = nil
+		return WriteWithLimit(w, response, limit)
+	}
 	if len(data) > limit {
 		for budget := 4096; budget >= 0; budget /= 2 {
 			candidate := truncateDiagnostics(response, budget)
@@ -59,11 +64,6 @@ func WriteWithLimit(w io.Writer, response controlresponse.Envelope, limit int) e
 			}
 			if len(data) <= limit {
 				break
-			}
-			if budget == 0 && response.ContinuedBy != nil {
-				// A side observation must not cost the caller the result.
-				response.ContinuedBy = nil
-				return WriteWithLimit(w, response, limit)
 			}
 			if budget == 0 {
 				return commandoutput.ErrJSONResponseTooLarge

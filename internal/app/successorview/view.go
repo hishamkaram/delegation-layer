@@ -14,8 +14,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/successors"
 )
 
-// maxListed bounds each list so that this secondary view can never push the
-// task's own result over the response limit.
+// maxListed bounds each list, so this secondary view stays small beside the
+// task's own result. The JSON writer drops the view when it still does not fit.
 const maxListed = 100
 
 // Reasons a task stays unverified.
@@ -30,8 +30,9 @@ const (
 	errorClaimsUnreadable       = "session_claims_unreadable"
 )
 
-// Response is absent when no other task is known to have continued the task, and
-// for every caller except local status and collect.
+// Response is absent when no other task is known to have continued the task,
+// when a full response has no room for it, and for every caller except local
+// status and collect.
 // Both lists run from the oldest claim to the newest.
 type Response struct {
 	TaskIDs    []string     `json:"task_ids"`
