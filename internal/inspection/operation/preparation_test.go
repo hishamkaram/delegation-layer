@@ -8,11 +8,12 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/inspection/operation/testsupport/opfixture"
+	"github.com/hishamkaram/delegation-layer/internal/task/lockcontention"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	settlementrecord "github.com/hishamkaram/delegation-layer/internal/inspection/contract/maintenance"
 
 	"github.com/hishamkaram/delegation-layer/internal/inspection/contract"
-	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
@@ -62,14 +63,16 @@ func TestObserveInspectionLifetimeDoesNotWaitForOwnerOrOperation(t *testing.T) {
 	opfixture.OwnLifetime(t, owner)
 	opfixture.Must(t, err)
 	assertBusy := func() {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 		defer cancel()
 		called := false
 		readErr := observeInspectionLifetime(ctx, store, request.TaskID, func(lifetimeread.ControlLifetimeObservation) error {
 			called = true
 			return nil
 		})
-		if called || !errors.Is(readErr, task.ErrLockBusy) || ctx.Err() != nil {
+		// A wait that its own time limit cut short also reports contention, so
+		// contention must be the only cause.
+		if called || !lockcontention.Only(readErr) || ctx.Err() != nil {
 			t.Fatalf("busy observation: called=%v err=%v ctx=%v", called, readErr, ctx.Err())
 		}
 	}

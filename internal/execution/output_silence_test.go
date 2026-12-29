@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/tracefixture"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type silenceTestTimer struct {
@@ -75,7 +76,7 @@ func awaitSilenceTimer(t *testing.T, c *silenceTestClock) time.Time {
 	select {
 	case d := <-c.created:
 		return d
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("timer was not armed")
 		return time.Time{}
 	}
@@ -153,7 +154,7 @@ func newSilenceRunFixture(t *testing.T, beforeRelease func()) *silenceRunFixture
 	go func() { f.result = Run(td, permit, plan, opts); close(f.done) }()
 	select {
 	case <-f.started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("Run did not record an actual provider start")
 	}
 	return f
@@ -172,7 +173,7 @@ func (f *silenceRunFixture) join() (outcome.Result, error) {
 	select {
 	case <-f.done:
 		return f.result, nil
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		return outcome.Result{}, fmt.Errorf("Run did not complete within 5s: phases=%v gates(readOutput=%s finish=%s done=%s)", f.events.Snapshot(), silenceGateState(f.readOutput), silenceGateState(f.finish), silenceGateState(f.done))
 	}
 }
@@ -216,7 +217,7 @@ func TestRunCaptureActivityExtendsOutputSilenceDeadline(t *testing.T) {
 	select {
 	case err := <-f.captured:
 		runfixture.Require(t, err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("Run capture did not read the released provider byte")
 	}
 	if extended := awaitSilenceTimer(t, f.clock); !extended.Equal(start.Add(15 * time.Second)) {
@@ -234,7 +235,7 @@ func TestRunCaptureActivityExtendsOutputSilenceDeadline(t *testing.T) {
 		if stop.cause != silencepolicy.StopCauseOutputSilence || !stop.deadline.Equal(start.Add(15*time.Second)) {
 			t.Fatalf("Run selected the wrong stop after captured output: %+v", stop)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("Run did not stop at the extended silence deadline")
 	}
 	result, err := f.join()
@@ -260,7 +261,7 @@ func TestSilenceRunStopAcknowledgesReleasedFixtureGates(t *testing.T) {
 	f.clock.advance(10 * time.Second)
 	select {
 	case <-beforeRelease:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("stop callback did not reach the fixture release gate")
 	}
 	select {
@@ -277,7 +278,7 @@ func TestSilenceRunStopAcknowledgesReleasedFixtureGates(t *testing.T) {
 		if read, finish := silenceGateState(f.readOutput), silenceGateState(f.finish); read != "closed" || finish != "closed" {
 			t.Fatalf("stop acknowledged with fixture gates readOutput=%s finish=%s", read, finish)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("stop callback did not acknowledge released fixture gates")
 	}
 	result, err := f.join()
@@ -313,7 +314,7 @@ func TestOutputSilenceActivityExtendsOnlySilenceDeadline(t *testing.T) {
 		if cause != silencepolicy.StopCauseOutputSilence {
 			t.Fatalf("cause=%s", cause)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("silence did not expire")
 	}
 	b.complete(opts)
@@ -335,7 +336,7 @@ func TestProviderWaitDisarmsSilenceBeforeCaptureCompletion(t *testing.T) {
 	b.providerWaited()
 	select {
 	case <-c.stopped:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("silence timer was not disarmed after provider Wait")
 	}
 	c.advance(2 * time.Second)
@@ -366,7 +367,7 @@ func TestSilencePreparationFailureCannotRunReturnedOperation(t *testing.T) {
 	c.advance(time.Second)
 	select {
 	case <-b.done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("failed preparation did not settle")
 	}
 	b.complete(opts)

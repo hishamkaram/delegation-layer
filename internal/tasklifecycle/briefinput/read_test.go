@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -48,7 +49,7 @@ func TestReadBriefUsesNoFollowNonblockingOpen(t *testing.T) {
 		if !errors.Is(err, config.ErrBriefNotRegular) {
 			t.Fatalf("FIFO result=%v", err)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("FIFO open blocked")
 	}
 }

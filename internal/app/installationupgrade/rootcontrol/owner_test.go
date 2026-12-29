@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/task/rootbinding"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/componentrouting"
 	supervisorcontrol "github.com/hishamkaram/delegation-layer/internal/supervisor/control"
@@ -108,7 +109,7 @@ func TestBeginWaitsOnlyForCleanPassivePreflight(t *testing.T) {
 			r := Runtime{Registry: predicate.Default(), Control: func(string, string) supervisorcontrol.ControlRuntime {
 				return supervisorcontrol.ControlRuntime{Routing: route, Lookup: installation.ExecutableLookup{InitialExecutable: client}}
 			}}
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			_, err := r.Apply(ctx, request)
 			if !errors.Is(err, tc.wantErr) || !slices.Equal(route.steps, tc.want) {

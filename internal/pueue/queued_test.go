@@ -24,12 +24,13 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/rootrecord"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestQueuedRunnerCommandProbeCurrentSharesLease(t *testing.T) {
 	fixture := newRunnerUpgradeProbeFixture(t)
 	lease := supervisorLeaseTestHold(t, fixture.replacement.RootPath, WithSupervisorLease)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	err := fixture.supervisor.client.ReplaceQueuedRunnerCommands(ctx, []protocol.RunnerCommandReplacement{fixture.replacement})
 	supervisorLeaseTestSettleClient(t, fixture.supervisor.client, err)
@@ -281,7 +282,7 @@ func startRunnerUpgradeProbeCall(t *testing.T, fixture runnerUpgradeProbeFixture
 
 func (call *runnerUpgradeProbeCall) wait(t *testing.T) error {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	select {
 	case <-call.done:

@@ -25,6 +25,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/launchstamp"
 	"github.com/hishamkaram/delegation-layer/internal/task/startedrecord"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestPreflightRefusalSealsStartFailedWithoutLaunching(t *testing.T) {
@@ -360,7 +361,7 @@ func TestTimerExpiryDuringSuccessfulPreflightCannotLaunch(t *testing.T) {
 		unblock()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("preflight runner did not join after release")
 		}
 	})
@@ -369,13 +370,13 @@ func TestTimerExpiryDuringSuccessfulPreflightCannotLaunch(t *testing.T) {
 	case <-entered:
 	case result := <-resultCh:
 		t.Fatalf("runner returned before preflight: %+v", result)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("runner did not reach preflight")
 	}
 	clock.Tick(time.Minute)
 	select {
 	case <-deadlineObserved:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("timer expiry was not observed during preflight")
 	}
 	unblock()
@@ -427,7 +428,7 @@ func TestClockExpiryBeforeTimerObservationCannotLaunch(t *testing.T) {
 		unblock()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("preflight runner did not join after release")
 		}
 	})
@@ -436,7 +437,7 @@ func TestClockExpiryBeforeTimerObservationCannotLaunch(t *testing.T) {
 	case <-entered:
 	case result := <-resultCh:
 		t.Fatalf("runner returned before preflight: %+v", result)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("runner did not reach preflight")
 	}
 	clock.Advance(time.Minute)

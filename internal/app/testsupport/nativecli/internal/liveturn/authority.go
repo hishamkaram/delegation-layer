@@ -5,13 +5,14 @@ import (
 	"errors"
 	"os"
 	"testing"
-	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func AssertRootGuard(t *testing.T, fixture Host, taskID, marker string, replace func()) {
 	t.Helper()
 	live := &Turn{fixture: fixture, taskID: taskID, evidenceDir: t.TempDir(), state: runtimeRestartLiveCodexCreated}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	assertRuntimeRestartLiveCodexOriginalRoot(t, ctx, live, marker)
 

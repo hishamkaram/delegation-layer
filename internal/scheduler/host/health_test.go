@@ -7,10 +7,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/installationfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	hostclient "github.com/hishamkaram/delegation-layer/internal/scheduler/host/client"
 	hostcontrol "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/control"
@@ -98,7 +98,7 @@ func assertProbeStopPending(t *testing.T, config Config, query hostclient.Query)
 	if err != nil || !present {
 		t.Fatalf("epoch: %t %v", present, err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	response, err := hostcontrol.Contact(ctx, epoch, "stop")
 	if err != nil || !response.Accepted {

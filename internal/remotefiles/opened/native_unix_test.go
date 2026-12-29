@@ -12,6 +12,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/remotefiles/internal/fixture"
 	"github.com/hishamkaram/delegation-layer/internal/remotefiles/internal/transferfault"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestReadOpenDoesNotBlockOnConcurrentFIFOReplacement(t *testing.T) {
@@ -83,7 +84,7 @@ func boundedFIFOOpen(t *testing.T, path string, open func() (*os.File, error)) (
 	var observed result
 	select {
 	case observed = <-opened:
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		// Release a defective blocking open before failing; the test owns this FIFO.
 		peer, openErr := syscall.Open(path, syscall.O_RDWR|syscall.O_NONBLOCK, 0)
 		if openErr != nil {

@@ -1,3 +1,4 @@
+// Package deadlinefixture lets a test choose when a caller deadline expires.
 package deadlinefixture
 
 import (
@@ -6,7 +7,7 @@ import (
 	"time"
 )
 
-// controllableDeadlineContext lets a test place a command in a controlled
+// ControllableDeadlineContext lets a test place a command in a controlled
 // pending state before delivering the same DeadlineExceeded signal that a real
 // finite caller deadline would provide.
 type ControllableDeadlineContext struct {

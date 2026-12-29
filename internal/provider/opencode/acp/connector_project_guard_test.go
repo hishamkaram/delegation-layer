@@ -34,6 +34,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/projectdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
 // This finite agent only negotiates initialize. Its second read distinguishes
@@ -193,7 +194,7 @@ func acpProjectGuardTask(t *testing.T, method string) (*taskdir.TaskDir, *taskdi
 	acpBindProject(t, store, request)
 	meta := &taskmeta.MetaRecord{SchemaVersion: task.SchemaVersion, RootID: store.RootID, TaskID: id, RequestedConfig: config, EffectiveConfig: effectivepolicy.EffectiveConfig{Containment: "fixture-only", Approval: "never", Digest: taskdigest.ComputeSHA256([]byte("acp-project-guard"))}, Containment: "fixture-only", Approval: "never", ProviderExecutable: executable, ProviderVersion: "fixture", PublisherBuild: "test", PublisherVersion: "test", Predicate: ReferenceForMode(opconfig.ModeReadOnly), SupervisorConfig: supervisorref.SupervisorRef{ConfigPath: "/fake/pueue.yml", ConfigDigest: taskdigest.ComputeSHA256([]byte("fixture")), Endpoint: "/fake/socket", ObservedVersion: "fixture"}, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	marker := filepath.Join(t.TempDir(), "stdin.jsonl")
-	plan := execution.Plan{Executable: executable, Arguments: []string{"-test.run=^TestACPProjectGuardHelper$"}, Directory: cwd, Environment: append(os.Environ(), "DELEGATE_ACP_PROJECT_GUARD_MARKER="+marker), Predicate: meta.Predicate}
+	plan := execution.Plan{Executable: executable, Arguments: []string{"-test.run=^TestACPProjectGuardHelper$"}, Directory: cwd, Environment: raceenv.Prepare(append(os.Environ(), "DELEGATE_ACP_PROJECT_GUARD_MARKER="+marker)), Predicate: meta.Predicate}
 	directory, err := store.CreateTaskContext(t.Context(), id, request, brief, meta)
 	acpProjectRequire(t, err)
 	t.Cleanup(func() { acpProjectRequire(t, directory.Close()) })

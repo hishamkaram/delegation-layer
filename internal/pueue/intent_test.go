@@ -23,6 +23,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // The bootstrap record owns the exact A -> B restart. Migration and identity
@@ -251,7 +252,7 @@ func TestRestartAuthorityDoesNotReplayLivePrepublicationStart(t *testing.T) {
 	fixturefiles.AssertUnchanged(t, bootstraprecord.Path(fixture.StateRoot), before, true)
 	// This is a hang watchdog, not absence evidence. Native identity checks on
 	// both sides prove the original child survives the entire retry.
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	err := WithBootstrapLockContext(ctx, fixture.StateRoot, func(ctx context.Context) error {
 		outcome, resumeErr := resumePrivatePairRestart(ctx, fixture.StateRoot, predecessor, intent, options)
@@ -278,7 +279,7 @@ func assertPrivateRestartAbsentForTest(t *testing.T, stateRoot string) {
 
 func assertPrivateRestartDaemonStartRefused(t *testing.T, stateRoot string, target supervisorref.SupervisorRef, options Options, childOwner *daemonWaitFixture) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	err := startDaemon(ctx, stateRoot, target.DaemonExecutable, target.ConfigPath, filepath.Dir(target.ConfigPath), options)
 	if !errors.Is(err, protocol.ErrPrivateSupervisorMigrationRequired) || !errors.Is(err, protocol.ErrBinding) || privateRecoveryReason(err) != "transition_pending" || errors.Is(err, context.DeadlineExceeded) {

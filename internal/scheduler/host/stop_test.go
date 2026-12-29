@@ -12,6 +12,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/prooffixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
 	hostclient "github.com/hishamkaram/delegation-layer/internal/scheduler/host/client"
@@ -69,9 +70,7 @@ func TestHostStopWaitsForPriorExecutionAndAnswersControls(t *testing.T) {
 	eventuallyStatus(t, query, func(status protocol.Status) bool {
 		return status.LastError == "waiting_for_prior_runtime" && status.Child == nil
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	pending, err := hostclient.Stop(ctx, query)
+	pending, err := stopWithinBudget(t, query)
 	stopassert.AcceptedPending(t, pending, err)
 	assertStoppingControls(t, query)
 	select {
@@ -148,6 +147,21 @@ func TestRefusedStopRetainsLifecycleReadinessWithoutClaimingInstallationHealth(t
 	}
 }
 
+// stopWithinBudget stops a host whose closure cannot be proven, so every call
+// lasts until its deadline. Repeating an accepted stop changes nothing.
+func stopWithinBudget(t *testing.T, query hostclient.Query) (result protocol.StopResult, err error) {
+	t.Helper()
+	for budget := range hanglimit.Budgets {
+		ctx, cancel := context.WithTimeout(t.Context(), budget)
+		result, err = hostclient.Stop(ctx, query)
+		cancel()
+		if result.Accepted || !errors.Is(err, context.DeadlineExceeded) {
+			break
+		}
+	}
+	return result, err
+}
+
 func TestHostDeathBeforeClosureReceiptKeepsAcceptedStopPending(t *testing.T) {
 	config := testConfig(t, "hold")
 	execution := holdPriorExecution(t, config)
@@ -157,9 +171,7 @@ func TestHostDeathBeforeClosureReceiptKeepsAcceptedStopPending(t *testing.T) {
 	eventuallyStatus(t, query, func(status protocol.Status) bool {
 		return status.LastError == "waiting_for_prior_runtime" && status.Child == nil
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	pending, err := hostclient.Stop(ctx, query)
+	pending, err := stopWithinBudget(t, query)
 	stopassert.AcceptedPending(t, pending, err)
 	epoch, present, err := hostjournal.ReadLatest(t.Context(), query.Store, query.Store.RootID())
 	if err != nil || !present {
@@ -174,9 +186,7 @@ func TestHostDeathBeforeClosureReceiptKeepsAcceptedStopPending(t *testing.T) {
 	if !errors.As(process.err, &exit) || exit.ExitCode() != 23 {
 		t.Fatalf("fixture did not take abrupt exit: %v", process.err)
 	}
-	ctx, cancelAgain := context.WithTimeout(t.Context(), time.Second)
-	defer cancelAgain()
-	recovered, err := hostclient.Stop(ctx, query)
+	recovered, err := stopWithinBudget(t, query)
 	stopassert.AcceptedPending(t, recovered, err)
 }
 
@@ -202,9 +212,7 @@ func TestStopProvesTheEpochBeforeContactingItsHost(t *testing.T) {
 	fault.Armed = false
 	// This host runs inside the test process, which never becomes absent, so
 	// the proven stop is accepted and its completion stays pending.
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	stopped, err := hostclient.Stop(ctx, query)
+	stopped, err := stopWithinBudget(t, query)
 	if !stopped.Accepted || !errors.Is(err, protocol.ErrPending) {
 		t.Fatalf("stop over a proven epoch = %+v, %v; want an accepted stop pending process absence", stopped, err)
 	}
@@ -237,9 +245,7 @@ func TestHostStatusReportsIssueNoBarrier(t *testing.T) {
 		t.Fatalf("stop over failing barriers = %v after %d barriers; want uncertain durability", err, fault.Count())
 	}
 	query.Store.SetFaultInjector(nil)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	if stopped, stopErr := hostclient.Stop(ctx, query); !stopped.Accepted || !errors.Is(stopErr, protocol.ErrPending) {
+	if stopped, stopErr := stopWithinBudget(t, query); !stopped.Accepted || !errors.Is(stopErr, protocol.ErrPending) {
 		t.Fatalf("stop over working barriers = %+v, %v; want an accepted stop", stopped, stopErr)
 	}
 	if err = hostgate.Receive(t, done); err != nil {

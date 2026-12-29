@@ -20,6 +20,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/startupfixture"
 	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestUpgradeClientReplyLossAndValidationNeverReplay(t *testing.T) {
@@ -40,7 +41,7 @@ func exerciseUpgradeClientReplyFailure(t *testing.T, variant string) {
 			t.Error(err)
 		}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	outcome, err := infraclient.RequestBoundUpgrade(ctx, f.reader, f.auth.Request.Owner, infraupgrade.UpgradeRequest{Action: infraupgrade.UpgradeEnsure})
 	if err == nil || outcome != (infraupgrade.UpgradeOutcome{}) {
@@ -87,7 +88,7 @@ func serveUpgradeClientReplyFailure(f ownerContactFixture, variant string, mutat
 }
 
 func replyUpgradeClientFailure(conn *net.UnixConn, variant string, index int, mutations *atomic.Int32) error {
-	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		return err
 	}
 	request, err := ownerframe.ReadOwnerFrame[ownerframe.OwnerUpgradeRequest](bufio.NewReader(conn))

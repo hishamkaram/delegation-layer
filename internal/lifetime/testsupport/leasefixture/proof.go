@@ -28,6 +28,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/leasewire"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/placementobs"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/pueuefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -386,7 +387,7 @@ func (p *shutdownLeaseProof) ipcClosed() error {
 	if err := shutdownLeaseRequirePresent(p.refs["cli"]); err != nil {
 		return err
 	}
-	if err := p.status.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+	if err := p.status.SetReadDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		return err
 	}
 	var value [1]byte
@@ -552,7 +553,7 @@ func (host Host) testShutdownLeaseCancellation(t *testing.T) {
 	directory, err := fixturepath.New()
 	var child *leasechild.Child
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 		defer cancel()
 		var closeErr error
 		if child != nil {
@@ -591,7 +592,7 @@ func (host Host) testShutdownLeaseCancellation(t *testing.T) {
 	default:
 		t.Fatal("canceled version executor returned without exact child Wait")
 	}
-	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), time.Second)
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cleanupCancel()
 	if err = processwatch.WaitProcessAbsent(cleanupCtx, child.Reference()); err != nil {
 		t.Fatal(err)

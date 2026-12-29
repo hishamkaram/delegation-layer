@@ -13,6 +13,7 @@ import (
 	launchidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/launch"
 	lifetimeplan "github.com/hishamkaram/delegation-layer/internal/lifetime/plan"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/proofreceipt"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func exerciseNativeProcessGroup(t *testing.T, plan lifetimeplan.Plan, primitive string, receipt *proofreceipt.Receipt) proofreceipt.Observation {
@@ -100,7 +101,7 @@ func terminateNativeProcessGroupFixture(t *testing.T, fixture *nativeProcessGrou
 func cleanupNativeProcessGroupFixture(t *testing.T, fixture *nativeProcessGroupFixture) {
 	t.Helper()
 	if fixture.cmd.Process != nil && !fixture.waited {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 		refs := []launchidentity.LaunchRef(nil)
 		if fixture.launchObserved {
 			refs = []launchidentity.LaunchRef{fixture.launchRef}

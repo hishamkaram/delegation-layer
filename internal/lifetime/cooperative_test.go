@@ -9,12 +9,12 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	lifetimebackend "github.com/hishamkaram/delegation-layer/internal/lifetime/backend"
 	launchidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/launch"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeenv"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func cleanupProcessGroupTestScope(t *testing.T, scope *Scope) {
@@ -101,7 +101,7 @@ func TestProcessGroupRejectsStaleLaunchIdentityBeforeSignal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	staleCtx, cancelStale := context.WithTimeout(context.Background(), 6*time.Second)
+	staleCtx, cancelStale := context.WithTimeout(context.Background(), hanglimit.Duration)
 	if termErr := scope.Terminate(staleCtx, []launchidentity.LaunchRef{staleRef}); !errors.Is(termErr, scopeerr.ErrUnverifiableLaunch) {
 		cancelStale()
 		t.Fatalf("stale Terminate error = %v, want ErrUnverifiableLaunch", termErr)
@@ -114,7 +114,7 @@ func TestProcessGroupRejectsStaleLaunchIdentityBeforeSignal(t *testing.T) {
 	if !exists {
 		t.Fatal("stale identity termination removed the process group")
 	}
-	validCtx, cancelValid := context.WithTimeout(context.Background(), 6*time.Second)
+	validCtx, cancelValid := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancelValid()
 	if termErr := scope.Terminate(validCtx, []launchidentity.LaunchRef{launchRef}); termErr != nil {
 		t.Fatalf("valid Terminate error = %v", termErr)
@@ -140,13 +140,13 @@ func TestProcessGroupTerminateIsIdempotentAfterEmpty(t *testing.T) {
 	if waitErr := cmd.Wait(); waitErr != nil {
 		t.Fatal(waitErr)
 	}
-	firstCtx, cancelFirst := context.WithTimeout(context.Background(), 6*time.Second)
+	firstCtx, cancelFirst := context.WithTimeout(context.Background(), hanglimit.Duration)
 	if termErr := scope.Terminate(firstCtx, []launchidentity.LaunchRef{launchRef}); termErr != nil {
 		cancelFirst()
 		t.Fatalf("first empty Terminate error = %v", termErr)
 	}
 	cancelFirst()
-	secondCtx, cancelSecond := context.WithTimeout(context.Background(), 6*time.Second)
+	secondCtx, cancelSecond := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancelSecond()
 	if termErr := scope.Terminate(secondCtx, []launchidentity.LaunchRef{launchRef}); termErr != nil {
 		t.Fatalf("second empty Terminate error = %v", termErr)

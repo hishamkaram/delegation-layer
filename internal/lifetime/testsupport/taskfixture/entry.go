@@ -8,11 +8,11 @@ import (
 	"os"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/nativecatalog"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // The external test package can call the task-store owner without creating a
@@ -26,7 +26,7 @@ func Run(t *testing.T) {
 	if mode != "task-absence" && mode != "task-identity" {
 		t.Skip("entrypoint for canonical never-launched acceptance observation")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	store, err := taskdir.OpenStoreWithPredicatesContext(ctx, os.Getenv("DELEGATE_NESTED_FIXTURE_ROOT"), nativecatalog.Predicates())
 	if err != nil {
@@ -97,7 +97,7 @@ func runNestedTaskEntryFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal("invalid original root inode")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	expected := nestedTaskEntryBinding{rootID: os.Getenv("DELEGATE_NESTED_FIXTURE_ROOT_ID"), device: device, inode: inode}
 	observation, err := readNestedTaskEntry(ctx, os.Getenv("DELEGATE_NESTED_FIXTURE_ROOT"), os.Getenv("DELEGATE_NESTED_FIXTURE_TASK"), expected)

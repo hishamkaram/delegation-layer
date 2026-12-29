@@ -17,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/orphan"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/placementobs"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func Run(t *testing.T, observe placementobs.Observe) {
@@ -72,7 +73,7 @@ func observeNestedScope() error {
 	}
 	result := placementobs.Observation{}
 	if kind == lifetimebackend.KindCgroupV2 {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 		defer cancel()
 		scope, openErr := lifetime.OpenRegisteredContext(ctx, plan, ref)
 		if openErr != nil && !errors.Is(openErr, scopeerr.ErrScopeAbsent) {

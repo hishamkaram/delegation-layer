@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/connectorfixture"
@@ -76,7 +77,7 @@ func startConnectorInventoryDirectoryCreation(t *testing.T, f *connectorfixture.
 	}()
 	select {
 	case <-gate.entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("creator did not publish the paused directory")
 	}
 	return join

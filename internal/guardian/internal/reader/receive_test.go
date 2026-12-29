@@ -8,6 +8,7 @@ import (
 
 	guardianwiretest "github.com/hishamkaram/delegation-layer/internal/guardian/internal/testsupport/wiretest"
 	guardianwire "github.com/hishamkaram/delegation-layer/internal/guardian/internal/wire"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestLifetimeGuardianReaderUsesTaskDeadlineAndCancellation(t *testing.T) {
@@ -31,13 +32,13 @@ func TestLifetimeGuardianReaderUsesTaskDeadlineAndCancellation(t *testing.T) {
 		if got.Before(taskDeadline.Add(-time.Second)) || got.After(taskDeadline.Add(time.Second)) {
 			t.Fatalf("receive deadline = %v, want task deadline %v", got, taskDeadline)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("reader did not establish the task deadline")
 	}
 	cancel()
 	select {
 	case <-reader.done:
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("reader did not stop when its context was canceled")
 	}
 }

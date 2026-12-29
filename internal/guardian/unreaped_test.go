@@ -22,6 +22,7 @@ import (
 	lifetimeclosure "github.com/hishamkaram/delegation-layer/internal/task/lifetime/closure"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // The worker cannot be identified, its one pre-Wait kill is refused, and
@@ -81,7 +82,7 @@ func TestGuardianUnobservedFailedWaitCannotReleaseCustody(t *testing.T) {
 		requireUnreapedWorkerRetained(t, f, operation)
 	case err := <-f.runDone:
 		t.Fatalf("guardian released custody without worker exit evidence: %v", err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("guardian did not retry denied vacancy proof")
 	}
 	release()

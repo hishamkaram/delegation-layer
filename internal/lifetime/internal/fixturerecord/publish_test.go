@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestNativeFixtureRecordDoesNotExposePartialEncoding(t *testing.T) {
@@ -27,11 +29,11 @@ func TestNativeFixtureRecordDoesNotExposePartialEncoding(t *testing.T) {
 	case <-partial:
 	case err := <-done:
 		t.Fatalf("publisher exited before partial encoding: %v", err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		close(finish)
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Fatal("publisher did not exit after release")
 		}
 		t.Fatal("publisher did not enter encoding")

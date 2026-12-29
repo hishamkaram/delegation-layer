@@ -20,6 +20,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/shutdown"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestReadyCurrentRequiresExactCompletedOperation(t *testing.T) {
@@ -81,7 +82,7 @@ func TestReadyCurrentUnsupportedOwnerHasNoOrdinaryFallback(t *testing.T) {
 	}
 	f.start()
 	reader := contextPassiveReader(t, f.entry.journal)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	request := upgradeRequestFixture(t, f, infraupgrade.UpgradeReadyCurrent)
 	request.Request.OperationID = infraupgrade.UpgradeOperationID("upgrade-v1:" + strings.Repeat("a", 32))

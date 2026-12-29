@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
 const fixtureMode = "DELEGATE_GOROUTINECHECK_FIXTURE"
@@ -34,7 +36,7 @@ func VerifyInstalled(t *testing.T) {
 	}{{mode: "clean"}, {mode: "leak", code: 1}} {
 		// This is a fixture hang watchdog, not a runtime latency requirement.
 		command := exec.Command(executable, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.timeout=15s")
-		command.Env = append(os.Environ(), fixtureMode+"="+fixture.mode)
+		command.Env = append(raceenv.Prepare(os.Environ()), fixtureMode+"="+fixture.mode)
 		output, runErr := command.CombinedOutput()
 		code := 0
 		if runErr != nil {

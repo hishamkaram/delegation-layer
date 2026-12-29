@@ -5,10 +5,10 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer-gateway/deviceclient"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type reconnecting struct {
@@ -54,7 +54,7 @@ func TestPauseWhileReconnectingRequiresCleanRuntimeClose(t *testing.T) {
 		{name: "close", closeErr: deviceclient.ErrPersistence},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			connector := &reconnecting{fail: test.fail, closeErr: test.closeErr}
 			operation, runErr := run(ctx, root, filepath.Join(root, "gateway"), connector)

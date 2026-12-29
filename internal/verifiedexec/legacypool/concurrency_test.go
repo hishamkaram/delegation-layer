@@ -23,6 +23,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/legacypool/testsupport/failureoutput"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/legacypool/testsupport/handshake"
 )
@@ -528,7 +529,7 @@ func selfCommand(t *testing.T, test string, env ...string) *exec.Cmd {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(executable, "-test.run=^"+test+"$")
-	cmd.Env = append([]string{"TMPDIR=" + os.TempDir()}, env...)
+	cmd.Env = raceenv.Prepare(append([]string{"TMPDIR=" + os.TempDir()}, env...))
 	if scratchDir := os.Getenv(proofScratchEnv); scratchDir != "" {
 		cmd.Env = append(cmd.Env, proofScratchEnv+"="+scratchDir)
 	}

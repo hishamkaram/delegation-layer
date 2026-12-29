@@ -176,6 +176,7 @@ func TestNativeLaunchGateAbortReleasesTransferredLeaseWithoutGit(t *testing.T) {
 
 func TestNativeGitFixtureDeadlineStopsBlockedCommandAndReleasesLease(t *testing.T) {
 	scope := New(t)
+	// The blocked command always lasts until this deadline.
 	ctx, cancel := context.WithTimeout(scope.Context, 5*time.Second)
 	defer cancel()
 	scope.Context = ctx

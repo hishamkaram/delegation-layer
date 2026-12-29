@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	hostclient "github.com/hishamkaram/delegation-layer/internal/scheduler/host/client"
 	hostjournal "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/journal"
@@ -25,7 +26,7 @@ func serveHistoricalStatus(e *endpoint, epoch hostjournal.Epoch, state, code str
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, conn.Close()) }()
-	if err = conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err = conn.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		return err
 	}
 	var request hostwire.Request

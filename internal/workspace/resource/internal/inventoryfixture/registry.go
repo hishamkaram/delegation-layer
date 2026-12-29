@@ -11,6 +11,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	registrationcontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/registration"
 	journaltest "github.com/hishamkaram/delegation-layer/internal/workspace/internal/testsupport"
 )
@@ -89,7 +90,7 @@ func (f *Fixture[R]) Load(t *testing.T, load func(context.Context, *taskdir.Stor
 
 func (f *Fixture[R]) ProbeRegistry(t *testing.T) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	registry, err := f.store.OpenWorkspaceRegistry(ctx, false)
 	if registry != nil {

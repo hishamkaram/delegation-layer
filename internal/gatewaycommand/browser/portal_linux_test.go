@@ -21,6 +21,7 @@ import (
 	"github.com/godbus/dbus/v5"
 	isolatedcmd "github.com/hishamkaram/delegation-layer/internal/execution/isolated"
 	commandreceipt "github.com/hishamkaram/delegation-layer/internal/execution/isolated/receipt"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/pathsearch"
 )
 
@@ -67,6 +68,8 @@ func newPrivatePortalFixture(t *testing.T, mode string) *privatePortalFixture {
 	// cancellation is deliberately not interpreted as fixture closure proof.
 	// testing.T cancels its Context before Cleanup. This bounded owner deadline
 	// must survive that transition so cleanup observes Native's expiry proof.
+	// The broker always runs until this deadline, which must stay below the time
+	// that close allows for the join.
 	brokerContext, brokerCancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 	go func() {
 		defer brokerCancel()
@@ -153,6 +156,7 @@ type portalFixture struct {
 	mu         sync.Mutex
 	uri        string
 	closed     atomic.Int32
+	requested  func()
 }
 
 func (p *portalFixture) OpenURI(sender dbus.Sender, parent, uri string, options map[string]dbus.Variant) (dbus.ObjectPath, *dbus.Error) {
@@ -163,7 +167,11 @@ func (p *portalFixture) OpenURI(sender dbus.Sender, parent, uri string, options 
 	}
 	p.mu.Lock()
 	p.uri = uri
+	requested := p.requested
 	p.mu.Unlock()
+	if requested != nil {
+		requested()
+	}
 	name := strings.ReplaceAll(strings.TrimPrefix(string(sender), ":"), ".", "_")
 	handle := dbus.ObjectPath(requestPrefix + name + "/" + token)
 	if err := p.connection.Export(&portalRequestFixture{closed: &p.closed}, handle, requestResponse); err != nil {
@@ -205,12 +213,15 @@ func TestPrivatePortalRequiresAuthenticatedExactResponse(t *testing.T) {
 	for _, mode := range []string{"success", "missing-response", "wrong-sender", "wrong-path", "wrong-body", "wrong-handle", "cancelled"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newPrivatePortalFixture(t, mode)
-			budget := 3 * time.Second
-			if mode == "missing-response" || mode == "wrong-sender" || mode == "wrong-path" {
-				budget = 200 * time.Millisecond
-			}
-			ctx, cancel := context.WithTimeout(f.ctx, budget)
+			ctx, cancel := context.WithTimeout(f.ctx, 3*time.Second)
 			defer cancel()
+			if mode == "missing-response" || mode == "wrong-sender" || mode == "wrong-path" {
+				// These modes never answer. Wait only after the request arrived,
+				// long enough for a foreign signal to be accepted by mistake.
+				f.portal.mu.Lock()
+				f.portal.requested = func() { time.AfterFunc(200*time.Millisecond, cancel) }
+				f.portal.mu.Unlock()
+			}
 			environment := []string{"DBUS_SESSION_BUS_ADDRESS=unix:path=" + dbus.EscapeBusAddressValue(f.address)}
 			before := os.Environ()
 			err := openPortal(ctx, environment, "https://issuer.example/activate")
@@ -261,7 +272,7 @@ func newStalledAuthentication(t *testing.T) *stalledAuthentication {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	f := &stalledAuthentication{directory: directory, ctx: ctx, cancel: cancel}
 	t.Cleanup(func() { f.close(t) })
 	f.listener, err = net.Listen("unix", filepath.Join(directory, "bus"))
@@ -322,7 +333,7 @@ func (f *stalledAuthentication) close(t *testing.T) {
 				t.Errorf("stalled peer cleanup failed: %v; retained %s", f.err, f.directory)
 				return
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Errorf("stalled peer join unconfirmed; retained %s", f.directory)
 			return
 		}
@@ -367,7 +378,7 @@ func TestPortalCancellationBreaksBlockedGodbusOutputLock(t *testing.T) {
 		}
 		select {
 		case <-done:
-		case <-time.After(3 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("blocked D-Bus writer join unconfirmed")
 		}
 	})
@@ -377,7 +388,7 @@ func TestPortalCancellationBreaksBlockedGodbusOutputLock(t *testing.T) {
 	}()
 	select {
 	case <-observed.started:
-	case <-time.After(3 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("writer did not reach transport")
 	}
 	cancel()
@@ -386,7 +397,7 @@ func TestPortalCancellationBreaksBlockedGodbusOutputLock(t *testing.T) {
 		if callErr == nil {
 			t.Fatal("blocked write was accepted")
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("cancellation could not break D-Bus output lock")
 	}
 }

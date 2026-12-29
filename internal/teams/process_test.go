@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
 // The helper process owns its database connection. Crash mode exits only after
@@ -56,11 +58,11 @@ func catalogProcess(t *testing.T, catalog *Catalog, mode, team string) *exec.Cmd
 		t.Fatal(err)
 	}
 	command := exec.Command(executable, "-test.run=^TestCatalogProcessHelper$", "-test.timeout=20s")
-	command.Env = []string{
+	command.Env = raceenv.Prepare([]string{
 		"DELEGATE_TEAMS_TEST_MODE=" + mode,
 		"DELEGATE_TEAMS_TEST_PATH=" + catalog.path,
 		"DELEGATE_TEAMS_TEST_TEAM=" + team,
-	}
+	})
 	return command
 }
 

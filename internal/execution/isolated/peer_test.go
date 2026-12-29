@@ -17,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/execution/internal/commandipc"
 	"github.com/hishamkaram/delegation-layer/internal/execution/isolated/internal/wire"
 	"github.com/hishamkaram/delegation-layer/internal/execution/isolated/receipt"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"golang.org/x/sys/unix"
 )
@@ -76,7 +77,7 @@ func TestNativeCommandPeerRetainedWithoutCompletionTimesOut(t *testing.T) {
 				if !errors.As(read.err, &timeout) || !timeout.Timeout() || !errors.Is(read.err, os.ErrDeadlineExceeded) {
 					t.Fatalf("retained-peer result read = %+v, %v; want a typed deadline error", read.result, read.err)
 				}
-			case <-time.After(5 * time.Second):
+			case <-time.After(hanglimit.Duration):
 				// This watchdog is not the read's latency contract. Release
 				// only the test's endpoint and join the reader before failing.
 				closeErr := connection.Close()

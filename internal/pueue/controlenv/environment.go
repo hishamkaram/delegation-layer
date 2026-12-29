@@ -73,6 +73,6 @@ func defaultEnvironmentKey(key string) bool {
 	case "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR":
 		return runtime.GOOS == "linux"
 	default:
-		return false
+		return buildEnvironmentKey(key)
 	}
 }

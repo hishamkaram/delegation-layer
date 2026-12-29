@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	admissiondeadlinefixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/deadlinefixture"
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/preparationworker"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/lifetimelease"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
@@ -20,6 +19,8 @@ import (
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type testStores struct{}
@@ -73,7 +74,7 @@ func TestInfrastructurePreparationDeadlineRetainsCanonicalResources(t *testing.T
 		Protocol: infraprotocol.RecordProtocolVersion, Root: store.Root, RootID: store.RootID, OS: runtime.GOOS,
 		ControlEnvironment: []string{"CONTROL=accepted"}, MaintenanceEnvironment: []string{"MAINTENANCE=accepted"}, SupervisorExecutable: filepath.Join(store.Root, "pueue"),
 	}
-	ctx, cancel := admissiondeadlinefixture.NewControllableDeadlineContext(t.Context(), time.Minute)
+	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), time.Minute)
 	defer cancel()
 	started, actionDone := make(chan struct{}), make(chan struct{})
 	gate, callbackDone := make(chan struct{}), make(chan struct{})
@@ -155,7 +156,7 @@ func awaitPreparationFixture(t *testing.T, done <-chan struct{}) {
 	t.Helper()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("owned preparation fixture did not join")
 	}
 }

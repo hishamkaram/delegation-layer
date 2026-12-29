@@ -33,6 +33,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 )
 
@@ -223,7 +224,7 @@ func TestEnsureInspectionGroupHonorsBootstrapLockDeadline(t *testing.T) {
 		unblock()
 		select {
 		case <-finished:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("bootstrap lock holder did not join")
 		}
 	})
@@ -239,7 +240,7 @@ func TestEnsureInspectionGroupHonorsBootstrapLockDeadline(t *testing.T) {
 	case <-locked:
 	case err := <-lockErr:
 		t.Fatalf("bootstrap holder exited before lock: %v", err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("bootstrap holder did not acquire lock")
 	}
 	err := supervisorgroup.EnsureInspectionGroup(store, client, 25*time.Millisecond)
@@ -249,7 +250,7 @@ func TestEnsureInspectionGroupHonorsBootstrapLockDeadline(t *testing.T) {
 		if lockResult != nil {
 			t.Fatalf("bootstrap lock holder failed: %v", lockResult)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("bootstrap lock holder did not return")
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/stoprpc"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/bootid"
@@ -450,7 +451,7 @@ func TestOwnerStopSnapshotAcceptsSameOwnerServingReleasePublishedAfterCapture(t 
 	if _, err = f.server.prepareInitial(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	snapshot, err := stoprecord.ReadSnapshot(ctx, reader, f.entry.journal.pin, f.entry.operation.Intent().Sequence)
 	if err != nil {

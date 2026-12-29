@@ -12,6 +12,7 @@ import (
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -104,7 +105,7 @@ func TestPIDAbortProgressWhileWaitidBlocks(t *testing.T) {
 	case <-blocked:
 	case <-f.handed:
 		t.Fatal("transient waitid error granted the reap")
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("waitid was not retried")
 	}
 	if err := f.g.abort(t.Context(), f.ref); err != nil {
@@ -139,7 +140,7 @@ func TestPIDAbortCannotRaceReapHandoff(t *testing.T) {
 			})
 			select {
 			case <-f.handed:
-			case <-time.After(5 * time.Second):
+			case <-time.After(hanglimit.Duration):
 				t.Fatal("the sole Wait did not receive custody")
 			}
 			// The live token and nonblocking probe both still match. Only the

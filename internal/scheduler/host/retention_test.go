@@ -9,6 +9,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/retentionfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	hostclient "github.com/hishamkaram/delegation-layer/internal/scheduler/host/client"
 	hostcontrol "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/control"
@@ -169,7 +170,7 @@ func observeHistoricalRetention(t *testing.T, code string, legacy *hostwire.Rete
 	if _, err = hostjournal.Publish(t.Context(), journalForStore(t, config.Store), hostjournal.EpochName(1), epoch); err != nil {
 		t.Fatal(err)
 	}
-	if err := endpoint.listener.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err := endpoint.listener.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -185,7 +186,7 @@ func observeHistoricalRetention(t *testing.T, code string, legacy *hostwire.Rete
 		}
 		done <- err
 	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	return hostclient.ObserveRetention(ctx, queryFor(t, config))
 }
@@ -196,7 +197,7 @@ func serveLegacyRetention(e *endpoint, epoch hostjournal.Epoch, legacy *hostwire
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, conn.Close()) }()
-	if err = conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err = conn.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		return err
 	}
 	var request hostwire.Request

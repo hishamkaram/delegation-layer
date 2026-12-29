@@ -21,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type lifetimeWireScope struct {
@@ -99,7 +100,7 @@ func startLifetimeWireServer(t *testing.T, guardianConn net.Conn, taskID string,
 		}
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("wire server did not join after connection closure")
 		}
 	})
@@ -344,7 +345,7 @@ func TestLifetimeWorkerClientTerminationDoesNotWaitForBlockedStart(t *testing.T)
 	}()
 	select {
 	case <-startEntered:
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("StartCommand did not enter the native start callback")
 	}
 
@@ -357,7 +358,7 @@ func TestLifetimeWorkerClientTerminationDoesNotWaitForBlockedStart(t *testing.T)
 		if err != nil {
 			t.Fatalf("terminate while native start was blocked: %v", err)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		releaseStart()
 		<-startDone
 		<-terminateDone

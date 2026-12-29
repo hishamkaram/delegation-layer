@@ -19,6 +19,7 @@ import (
 	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
 	infraobservation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/observation"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestOwnerStopAndOperationAdmissionAreAtomic(t *testing.T) {
@@ -158,7 +159,7 @@ func TestOwnerStopFullControlCapacityReturnsAuthenticatedBusy(t *testing.T) {
 	if reply := stopServerFixture(t, f); reply.Code != ownerframe.OwnerStopAccepted {
 		t.Fatalf("released control capacity did not admit stop: %+v", reply)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err := f.server.stopAcceptAndDrain(ctx); err != nil {
 		t.Fatalf("stop did not drain its actual connections: %v", err)
@@ -307,7 +308,7 @@ func TestOwnerStopBusyPreservesServingUntilInitialCompletes(t *testing.T) {
 	unblock()
 	select {
 	case <-f.server.result.Done():
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("initial preparation did not settle")
 	}
 	if reply := stopServerFixture(t, f); reply.Code != ownerframe.OwnerStopAccepted {
@@ -315,7 +316,7 @@ func TestOwnerStopBusyPreservesServingUntilInitialCompletes(t *testing.T) {
 	}
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("accepted stop did not drain")
 	}
 	if err := join(); err != nil {

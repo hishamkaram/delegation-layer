@@ -22,6 +22,7 @@ import (
 	lifetimesession "github.com/hishamkaram/delegation-layer/internal/lifetime/session"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/orphan"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/pidfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -173,7 +174,7 @@ func TestDarwinProcessScopeCleansNestedSessionAndPreservesUnrelatedProcess(t *te
 	}
 	fixture := startDarwinNestedSessionFixture(t)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	if err := fixture.scope.Terminate(ctx, []launchidentity.LaunchRef{fixture.root.ref}); err != nil {
 		t.Fatalf("nested-session Terminate: %v", err)
@@ -485,7 +486,7 @@ func registerDarwinScopeProcessCleanup(t *testing.T, scope *Scope, refs []launch
 
 func terminateDarwinTestScope(t *testing.T, scope *Scope, refs []launchidentity.LaunchRef, label string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	if err := scope.Terminate(ctx, refs); err != nil {
 		t.Errorf("terminate %s: %v", label, err)

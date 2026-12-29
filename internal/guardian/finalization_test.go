@@ -19,6 +19,7 @@ import (
 	lifetimebackend "github.com/hishamkaram/delegation-layer/internal/lifetime/backend"
 	lifetimeplan "github.com/hishamkaram/delegation-layer/internal/lifetime/plan"
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestLifetimeGuardianProofBatchResidesBetweenBatches(t *testing.T) {
@@ -31,7 +32,7 @@ func TestLifetimeGuardianProofBatchResidesBetweenBatches(t *testing.T) {
 		release()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("proof retry did not join after backoff release")
 		}
 	})
@@ -40,7 +41,7 @@ func TestLifetimeGuardianProofBatchResidesBetweenBatches(t *testing.T) {
 	case err := <-result:
 		t.Fatalf("proof retry escaped before the next batch: %v", err)
 	case <-f.backoffEntered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("proof retry did not reach backoff")
 	}
 	empty, terminate, _ := f.scope.Counts()
@@ -167,7 +168,7 @@ func TestLifetimeGuardianResidentProofRetryHoldsAuthority(t *testing.T) {
 	case err := <-f.runDone:
 		t.Fatalf("guardian returned while the next proof batch was blocked: %v", err)
 	case <-backoffEntered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("guardian did not reach resident proof backoff")
 	}
 	if destroy, release := f.scope.DisposalCounts(); destroy != 0 || release != 0 {

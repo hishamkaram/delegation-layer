@@ -17,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/fixtureturn"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/wireenvelope"
 	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/runnerqueue"
@@ -573,7 +574,7 @@ func TestRemoteReconcileRacesOriginalSubmissionWithoutAnotherAdd(t *testing.T) {
 		return fixtureturn.ExecutionProfile(&saved, "/usr/bin/true", nil), nil
 	}}
 	incoming := remoteprotocol.Request{Version: 1, Operation: remoteprotocol.Reconcile, Root: identity.Root, Expected: &identity, TaskID: intent.TaskID, Intent: &intent, Data: brief}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result := remoteFeature(deps).Execute(ctx, incoming)
 	envelope := wireenvelope.Decode(t, result)

@@ -27,6 +27,7 @@ import (
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestOwnerClientRejectsLivePreviousCodecWithoutRewritingRecords(t *testing.T) {
@@ -45,7 +46,7 @@ func TestOwnerClientRejectsLivePreviousCodecWithoutRewritingRecords(t *testing.T
 		_, err = connection.Write([]byte(previous))
 		return err
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	owner, err := infraclient.ProbeOwner(ctx, f.reader)
 	if !errors.Is(err, infraprotocol.ErrOwnerIncompatible) || owner != (infrastartup.StartupReference{}) {
@@ -60,7 +61,7 @@ func TestOwnerClientPreservesManualReportAlongsidePreparationFault(t *testing.T)
 	for _, code := range []ownerframe.OwnerReplyCode{ownerframe.OwnerOK, ownerframe.OwnerFault, ownerframe.OwnerTimeout} {
 		t.Run(string(code), func(t *testing.T) {
 			f := newOwnerContactFixture(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			selected := infralaunch.LaunchContextReference{SHA256: wirefixture.OwnerWireDigest}
 			report := infrapreparation.ManualMigrationReport{State: infrapreparation.ManualMigrationMigrated, Legacy: infrapreparation.ManualMigrationLegacyRecovered, Active: infrapreparation.ManualMigrationActiveNone}
@@ -85,7 +86,7 @@ func TestOwnerClientPreservesManualReportAlongsidePreparationFault(t *testing.T)
 
 func TestOwnerClientProbesAuthenticatedResidentAfterStartupDeadline(t *testing.T) {
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	join := f.serve(t, func(connection *net.UnixConn, request ownerframe.OwnerRequest) error {
 		if request.Action != ownerframe.OwnerStatus || request.Owner != f.auth.Request.Owner {
@@ -142,7 +143,7 @@ func TestOwnerClientOwnPreparationPreservesSelectedContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	join := f.serve(t, func(connection *net.UnixConn, request ownerframe.OwnerRequest) error {
 		if request.Context != reference || request.Action != ownerframe.OwnerEnsureOwn {
@@ -176,7 +177,7 @@ func TestOwnerClientDoesNotReplayBusyOrUnknownContact(t *testing.T) {
 func exerciseOwnerClientContactOutcome(t *testing.T, unknown bool) {
 	t.Helper()
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var received atomic.Int32
 	join := f.serve(t, func(connection *net.UnixConn, request ownerframe.OwnerRequest) error {
@@ -220,7 +221,7 @@ func TestOwnerClientRequiresFiniteContextBeforeContact(t *testing.T) {
 func TestOwnerClientPreservesSavedSubject(t *testing.T) {
 	t.Helper()
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	expected := wirefixture.PreparationSubject(ownerframe.OwnerRecoverSaved)
 	expected.Source.RootID = f.journal.pin.RootID()
@@ -251,7 +252,7 @@ func TestOwnerClientPreservesOtherRootSelectionWithoutBirth(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	join := f.serve(t, func(connection *net.UnixConn, request ownerframe.OwnerRequest) error {
 		if request.Action != ownerframe.OwnerEnsureOther || request.Target != (infraorigin.Record{Root: target.Root(), RootID: target.RootID()}) || request.Context != selected {
@@ -287,7 +288,7 @@ func TestWarmOwnerBoundContactRejectsReplacementBeforeOwnerRecords(t *testing.T)
 			}
 			reader := contextPassiveReader(t, f.journal)
 			before := producerBudgetTree(t, f.journal.pin.Root())
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			outcome, err := infraclient.RequestBoundPreparation(ctx, reader, expected, infrapreparation.PreparationRequest{Context: current.Inputs.Context})
 			if !errors.Is(err, task.ErrLockBusy) || task.RecordAbsent(err) || outcome != (infrapreparation.PreparationOutcome{}) {
@@ -302,7 +303,7 @@ func TestWarmOwnerBoundContactRejectsReplacementBeforeOwnerRecords(t *testing.T)
 
 func TestWarmOwnerBoundContactRejectsStaleReferenceBeforeDial(t *testing.T) {
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	stale := f.auth.Request.Owner
 	stale.Sequence++
@@ -321,7 +322,7 @@ func TestWarmOwnerBoundContactRejectsStaleReferenceBeforeDial(t *testing.T) {
 
 func TestWarmOwnerRetainedAttemptTypedCauseNeverContacts(t *testing.T) {
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	// This isolated cleanup fault has no native child. Production-store reader
 	// closure is completed by finishProducerFailure; its sticky error retains the
@@ -355,7 +356,7 @@ func TestWarmOwnerJoinedPostObservationRefusesReplacedStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if ready, observeErr := joined.Observe(ctx); observeErr != nil || !ready || joined.NativeCompletion() != nil {
 		t.Fatalf("joined native S1 observation: ready=%t err=%v", ready, observeErr)
@@ -380,7 +381,7 @@ func TestWarmOwnerJoinedPostObservationRefusesReplacedStartup(t *testing.T) {
 	})
 	// This is a fresh caller after native closure and successor setup. Keep its
 	// contact budget independent of the earlier passive observation's deadline.
-	contact, cancelContact := context.WithTimeout(t.Context(), 5*time.Second)
+	contact, cancelContact := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelContact()
 	outcome, err := infraclient.RequestBoundPreparation(contact, joined.reader, expected, infrapreparation.PreparationRequest{Context: current.Inputs.Context})
 	if !errors.Is(err, task.ErrLockBusy) || task.RecordAbsent(err) || outcome != (infrapreparation.PreparationOutcome{}) {

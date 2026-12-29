@@ -13,6 +13,7 @@ import (
 	pueueenv "github.com/hishamkaram/delegation-layer/internal/pueue/controlenv"
 	queueprocess "github.com/hishamkaram/delegation-layer/internal/supervisor/queuemaintenance/process"
 	testpaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestQueueMaintenanceOwnerSurvivesInitiatingProcessExit(t *testing.T) {
@@ -61,7 +62,7 @@ func waitForFailedQueueMaintenanceOwner(t *testing.T, done <-chan error) {
 		if waitErr == nil {
 			t.Fatal("maintenance helper without a supervisor binding exited successfully")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("maintenance helper was not reaped")
 	}
 }

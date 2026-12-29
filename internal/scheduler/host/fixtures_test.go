@@ -16,6 +16,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/statefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
@@ -40,6 +41,7 @@ func TestMain(m *testing.M) {
 			os.Exit(fixtureFDProbeResult())
 		}
 	}
+	raceenv.ShortenChildExits()
 	os.Exit(goroutinecheck.Run(m))
 }
 

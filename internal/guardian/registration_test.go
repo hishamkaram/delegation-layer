@@ -27,6 +27,7 @@ import (
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestLifetimeGuardianOwnerBindingFailurePreventsWorkerStart(t *testing.T) {
@@ -562,12 +563,12 @@ func TestLifetimeGuardianOwnsWaitBeforeWorkerRecordPersistence(t *testing.T) {
 	)
 	select {
 	case <-recordEntered:
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("worker record persistence did not start")
 	}
 	select {
 	case <-f.worker.WaitEntered():
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("guardian did not own Wait before worker persistence")
 	}
 	f.worker.Release()
@@ -605,7 +606,7 @@ func TestLifetimeGuardianFixtureCleanupReleasesBlockedWorkerRecord(t *testing.T)
 		)
 		select {
 		case <-entered:
-		case <-time.After(time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Fatal("worker record persistence did not start")
 		}
 	}); !ok {
@@ -679,7 +680,7 @@ func TestLifetimeGuardianWaitPublicationRetriesBeforeReleasingAuthority(t *testi
 	f.worker.Release()
 	select {
 	case <-retryEntered:
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("guardian did not retry Wait publication")
 	}
 	if destroy, release := f.scope.DisposalCounts(); destroy != 0 || release != 0 {
@@ -746,7 +747,7 @@ func TestLifetimeGuardianUnboundWaitPublicationRetriesBeforeReleasingAuthority(t
 	f.worker.Release()
 	select {
 	case <-retryEntered:
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("guardian did not retry unbound Wait publication")
 	}
 	if destroy, release := f.scope.DisposalCounts(); destroy != 0 || release != 0 {
@@ -835,7 +836,7 @@ func TestReleaseLifetimeScopeRetriesTransientFailure(t *testing.T) {
 	wantErr := errors.New("transient release failure")
 	scope := new(scopefixture.Scope)
 	scope.SetReleaseErrors([]error{wantErr, nil})
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err := guardiancontainment.Release(ctx, scope); err != nil {
 		t.Fatalf("release retry: %v", err)

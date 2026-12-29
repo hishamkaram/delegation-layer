@@ -4,16 +4,16 @@ package lifetime
 
 import (
 	"context"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/darwinproc"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/placementobs"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
 func ObserveFixturePlacement(ctx context.Context, pid int, scope string) (placementobs.Observation, error) {
 	result := placementobs.Observation{PID: pid}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, hanglimit.Duration)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return result, err

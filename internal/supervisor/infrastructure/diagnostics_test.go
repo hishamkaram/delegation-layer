@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/workslots"
 	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
 	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestOwnerServerRequestDiagnosticDoesNotPoisonClosure(t *testing.T) {
@@ -194,7 +195,7 @@ func exerciseOwnerEmptyProbe(t *testing.T, payload string) {
 	t.Helper()
 	f := newOwnerServerFixture(t, &ownerServerTestHost{})
 	client := f.dial(t)
-	if err := f.server.listener.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err := f.server.listener.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	server, err := f.server.listener.AcceptUnix()

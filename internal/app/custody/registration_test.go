@@ -21,6 +21,7 @@ import (
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	lifetimeplacement "github.com/hishamkaram/delegation-layer/internal/task/lifetime/placement"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/guardian/testsupport"
@@ -227,7 +228,7 @@ func testLifetimeCustodySameScopeForeignPlacement(t *testing.T, s custodyContrac
 	})
 	select {
 	case <-entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("guardian did not keep the published scope in its resident retry")
 	}
 	registration, _ := readCustodyContractRegistration(t, s)

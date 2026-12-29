@@ -14,6 +14,7 @@ import (
 	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/waitcustody"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func daemonWaitOwnerFixture(t *testing.T) *daemonWaitOwner {
@@ -140,7 +141,7 @@ func TestDaemonWaitBirthPendingAndCanceledObservationRetainFuture(t *testing.T) 
 	if err := w.RegisterDaemonWaitBirth(f.root, expected.PID(), done, birth); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err := w.RequireDaemonWaitCustody(ctx, f.root, expected); !errors.Is(err, infraprotocol.ErrOwnerBusy) {
 		t.Fatalf("pending birth was awaited or treated as custody: %v", err)

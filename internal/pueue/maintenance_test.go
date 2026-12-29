@@ -20,6 +20,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 const (
@@ -193,7 +194,7 @@ func TestPrivateQueueMaintenancePendingCompletionWaitsForElectionRelease(t *test
 	}()
 	select {
 	case <-held:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("maintenance election holder did not start")
 	}
 
@@ -247,7 +248,7 @@ func TestElectedPrivateQueueMaintenanceReturnsWhenElectionFailsBeforeSelectingWa
 		if err == nil || errors.Is(err, context.Canceled) {
 			t.Fatalf("pre-election failure=%v, want immediate lock error", err)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		cancel()
 		<-done
 		t.Fatal("pre-election failure retried instead of returning")
@@ -412,7 +413,7 @@ func waitForPrivateQueueMaintenanceHandoffBarrier(
 	ownerDone <-chan privateQueueMaintenanceElectionResult,
 ) {
 	t.Helper()
-	waitContext, cancelWait := context.WithTimeout(t.Context(), 5*time.Second)
+	waitContext, cancelWait := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelWait()
 	select {
 	case <-ownerFinishedPass:
@@ -428,7 +429,7 @@ func waitForPrivateQueueMaintenanceHandoffContender(
 	contenderDone, ownerDone <-chan privateQueueMaintenanceElectionResult,
 ) privateQueueMaintenanceElectionResult {
 	t.Helper()
-	waitContext, cancelWait := context.WithTimeout(t.Context(), 5*time.Second)
+	waitContext, cancelWait := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelWait()
 	select {
 	case contenderResult := <-contenderDone:
@@ -446,7 +447,7 @@ func waitForPrivateQueueMaintenanceHandoffOwner(
 	ownerDone <-chan privateQueueMaintenanceElectionResult,
 ) privateQueueMaintenanceElectionResult {
 	t.Helper()
-	waitContext, cancelWait := context.WithTimeout(t.Context(), 5*time.Second)
+	waitContext, cancelWait := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelWait()
 	select {
 	case ownerResult := <-ownerDone:
@@ -680,7 +681,7 @@ func startPrivateQueueMaintenanceCrashProcess(t *testing.T, stateRoot, marker st
 		t.Fatal(err)
 	}
 	process := &privateQueueMaintenanceCrashProcess{scope: scope}
-	cleanupContext, cancelCleanup := context.WithTimeout(context.Background(), 5*time.Second)
+	cleanupContext, cancelCleanup := context.WithTimeout(context.Background(), hanglimit.Duration)
 	t.Cleanup(func() {
 		defer cancelCleanup()
 		cleanupPrivateQueueMaintenanceCrashProcess(t, cleanupContext, process)
@@ -711,7 +712,7 @@ func startPrivateQueueMaintenanceCrashProcess(t *testing.T, stateRoot, marker st
 
 func terminatePrivateQueueMaintenanceCrashProcess(t *testing.T, process *privateQueueMaintenanceCrashProcess) {
 	t.Helper()
-	terminateContext, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	terminateContext, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err := process.scope.Terminate(terminateContext, process.launchRefs()); err != nil {
 		t.Fatal(err)

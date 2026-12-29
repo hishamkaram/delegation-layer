@@ -11,6 +11,7 @@ import (
 
 	isolatedcmd "github.com/hishamkaram/delegation-layer/internal/execution/isolated"
 	guardianlaunchgate "github.com/hishamkaram/delegation-layer/internal/guardian/launchgate"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	"golang.org/x/sys/unix"
 )
 
@@ -26,6 +27,7 @@ func TestMain(m *testing.M) {
 	if code, handled := isolatedcmd.RunOwnerMode(os.Args[1:]); handled {
 		os.Exit(code)
 	}
+	raceenv.ShortenChildExits()
 	os.Exit(m.Run())
 }
 

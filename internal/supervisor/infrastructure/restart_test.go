@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	infraclient "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/client"
@@ -24,6 +23,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/restarthistory"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestRuntimeRestartReferenceReadsExactPinnedIntent(t *testing.T) {
@@ -87,7 +87,7 @@ func TestRuntimeRestartOwnerProducerRefusedBeforeRootEffects(t *testing.T) {
 
 func TestRuntimeRestartUnsupportedResidentRefusedBeforeContact(t *testing.T) {
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	before := producerBudgetTree(t, f.journal.pin.Root())
 	_, _, err := ownerrpc.Select(ctx, f.reader, ownerframe.OwnerRuntimeRestart, f.auth.Request.Owner)
@@ -123,7 +123,7 @@ func exerciseRuntimeRestartPreflight(t *testing.T, fault bool) {
 	}})
 	f.start()
 	before := producerBudgetTree(t, f.root)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	owner := f.request(t, ownerframe.OwnerStatus).Owner
 	observed, err := infraclient.ReadRuntimeRestartPreflight(ctx, contextPassiveReader(t, f.entry.journal), owner)
@@ -144,7 +144,7 @@ func exerciseRuntimeRestartPreflight(t *testing.T, fault bool) {
 
 func TestRuntimeRestartPreflightLegacyCapabilityRefusesBeforeContact(t *testing.T) {
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	before := producerBudgetTree(t, f.journal.pin.Root())
 	if observed, err := infraclient.ReadRuntimeRestartPreflight(ctx, f.reader, f.auth.Request.Owner); !errors.Is(err, infraprotocol.ErrOwnerIncompatible) || observed != (infrarestart.RuntimeRestartPreflight{}) {

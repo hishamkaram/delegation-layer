@@ -11,6 +11,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	lifetimeclosure "github.com/hishamkaram/delegation-layer/internal/task/lifetime/closure"
+	"github.com/hishamkaram/delegation-layer/internal/task/lockcontention"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/executionclosure"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/taskfixture"
@@ -18,6 +19,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/treefixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestTryControlObservationRefusesContendedOperationWithoutWaiting(t *testing.T) {
@@ -32,14 +34,16 @@ func TestTryControlObservationRefusesContendedOperationWithoutWaiting(t *testing
 	before := treefixture.Snapshot(t, store.Root)
 
 	testassert.Must(t, owner.WithLock(t.Context(), func(*ControlTransaction) error {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 		defer cancel()
 		called := false
 		readErr := observer.TryWithLock(ctx, func(*ControlTransaction) error {
 			called = true
 			return nil
 		})
-		if called || !errors.Is(readErr, task.ErrLockBusy) || ctx.Err() != nil {
+		// A wait that its own time limit cut short also reports contention, so
+		// contention must be the only cause.
+		if called || !lockcontention.Only(readErr) || ctx.Err() != nil {
 			t.Fatalf("contended observation: called=%v err=%v context=%v", called, readErr, ctx.Err())
 		}
 		return nil

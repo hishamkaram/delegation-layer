@@ -13,13 +13,14 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
 func TestObservePrivateRestoreCancellationDuringNativeReadIsOperational(t *testing.T) {
 	f := newPrivateRestoreFixture(t, false)
 	writePrivateRestoreBytes(t, f.state, privateRestoreLargeQueue(t, f.bytes))
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	notified := cancelPrivateRestoreOnRead(t, f.state, cancel)
 	got, err := ObservePrivateRestore(ctx, f.pin, f.binding, f.resolution)

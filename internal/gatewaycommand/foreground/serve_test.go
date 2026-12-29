@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/testsupport/commandfixture"
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/testsupport/sdkfixture"
@@ -41,7 +41,7 @@ func (r *commandRuntime) Serve(ctx context.Context) error {
 	if _, deadline := ctx.Deadline(); deadline {
 		return errors.New("foreground runtime inherited login deadline")
 	}
-	probe, cancel := context.WithTimeout(ctx, time.Second)
+	probe, cancel := context.WithTimeout(ctx, hanglimit.Duration)
 	defer cancel()
 	if err := profilelock.WithProfileLock(probe, r.profile, func() error { return nil }); err != nil {
 		return err

@@ -16,11 +16,11 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/privatepath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/queuefixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/fixturefiles"
-	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/transporttest"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // privateCustodyRecorder keeps every scope handed to the custody port and the
@@ -48,7 +48,7 @@ func (r *privateCustodyRecorder) snapshot() ([]PrivateTerminalCustodyScope, erro
 // enterPrivateLockWithin proves that a lock is free now. A held lock turns the
 // bounded wait into a deadline fault instead of blocking the pass forever.
 func enterPrivateLockWithin(ctx context.Context, acquire func(context.Context, func(context.Context) error) error) error {
-	lockContext, cancel := context.WithTimeout(ctx, transporttest.HangLimit)
+	lockContext, cancel := context.WithTimeout(ctx, hanglimit.Duration)
 	defer cancel()
 	entered := false
 	err := acquire(lockContext, func(context.Context) error {

@@ -25,6 +25,7 @@ import (
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/supervisorroot"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	socketroot "github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
 
@@ -507,7 +508,7 @@ func (fixture nativePrivateSupervisorFixture) labelQueryClient(t *testing.T, pat
 		PrivateGenerationGuard: allowPrivateGenerationForTest{},
 		DaemonStartGuard:       allowDaemonStartForTest{},
 		ObservationTimeout:     testsupport.NativeObservationTimeout,
-		Environment:            []string{"PATH=/usr/bin:/bin", "LANG=C"},
+		Environment:            raceenv.Prepare([]string{"PATH=/usr/bin:/bin", "LANG=C"}),
 		Observer:               recorder.observe,
 	}
 	if path == "owner" {
@@ -522,7 +523,7 @@ func (fixture nativePrivateSupervisorFixture) labelQueryClient(t *testing.T, pat
 			t.Errorf("native %s label query client close failed: %v", path, closeErr)
 		}
 	})
-	allowed := []string{"PATH", "LANG", "HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR"}
+	allowed := []string{"PATH", "LANG", "GORACE", "HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR"}
 	keys := make([]string, 0, len(client.options.Environment))
 	for _, entry := range client.options.Environment {
 		key, _, _ := strings.Cut(entry, "=")

@@ -130,9 +130,20 @@ transition IDs, matrix, handoff schema or source-symbol inventory is needed.
 
 Concurrency tests synchronize at the owner's boundary. Sleeps and launch
 barriers do not prove internal overlap. Separate hang watchdogs from latency
-requirements and join owned children/goroutines on failure. Running capacity
+requirements and join owned children/goroutines on failure. A limit that only
+detects stuck work is `hanglimit.Duration`, never a few seconds that a busy host
+can use up. A test whose subject is an expiry reaches the blocked state first and
+then expires: use `deadlinefixture`, `testing/synctest`, or `hanglimit.Budgets`
+when the operation always lasts until its deadline. Running capacity
 requires live tasks/leases/scopes together; queue depth and dispatch-burst
 throughput are different measurements.
+
+A race-built process sleeps for a second at exit by default. A package that
+executes its own test binary or other race-built children calls
+`raceenv.ShortenChildExits` in `TestMain`, after its child roles are dispatched;
+a fixture that builds a child environment from a literal list uses
+`raceenv.Prepare`. Races found while the child runs are still reported; a child
+whose subject is a race during its own exit keeps the default.
 
 ## Public error contract
 

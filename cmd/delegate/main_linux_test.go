@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
 const cliStartupHelperMode = "DELEGATE_TEST_CLI_STARTUP_MODE"
@@ -54,7 +56,7 @@ func TestCLIStartupDoesNotReadHostCPUStatistics(t *testing.T) {
 	}
 	for _, mode := range []string{"help", "version"} {
 		child := exec.Command(executable, "-test.run=^TestCLIStartupHelper$")
-		child.Env = append(os.Environ(), cliStartupHelperMode+"="+mode, "HOST_PROC="+hostProc)
+		child.Env = append(raceenv.Prepare(os.Environ()), cliStartupHelperMode+"="+mode, "HOST_PROC="+hostProc)
 		if output, runErr := child.CombinedOutput(); runErr != nil {
 			t.Fatalf("CLI %s child failed: %v output=%q", mode, runErr, output)
 		}

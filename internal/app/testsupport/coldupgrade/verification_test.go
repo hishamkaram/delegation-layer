@@ -37,6 +37,7 @@ func TestNativeReleaseVerificationRefusesInvalidRoles(t *testing.T) {
 			dir := releaseWithRole(t, tc.file, tc.script)
 			ctx := t.Context()
 			if tc.code == "release_probe_timeout" {
+				// The probe sleeps past this deadline, so it always expires.
 				bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
 				defer cancel()
 				ctx = bounded

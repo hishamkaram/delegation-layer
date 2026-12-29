@@ -24,6 +24,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
 	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestRecoverPrivateRestoresMissingLogicalBindingForStoppedSupervisor(t *testing.T) {
@@ -431,7 +432,7 @@ func TestPreparePrivateForMigrationDoesNotProbeChangedEndpoint(t *testing.T) {
 		"PRIVATE_STATUS_STARTED="+statusStarted,
 		"PRIVATE_STATUS_RELEASE="+releaseStatus,
 	)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	if err := WithBootstrapLock(ctx, stateRoot, func() error {
 		current, err := PreparePrivateForMigrationWithLock(ctx, clientPath, daemonPath, stateRoot, Options{

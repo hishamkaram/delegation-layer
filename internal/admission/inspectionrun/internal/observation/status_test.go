@@ -20,7 +20,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/admission/inspectionqueue"
 	"github.com/hishamkaram/delegation-layer/internal/admission/inspectionrun/internal/terminalevent"
 	admissioncleanupfixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/cleanupfixture"
-	admissiondeadlinefixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/deadlinefixture"
 	admissionpollfixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/pollfixture"
 	admissionruntimefixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/runtimefixture"
 	admissionstagefixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/stagefixture"
@@ -32,6 +31,7 @@ import (
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
 )
 
 func TestAwaitInspectionPollRetainsPendingWithoutAnotherObservation(t *testing.T) {
@@ -253,7 +253,7 @@ func TestAwaitInspectionPollReturnsAtCallerDeadlineWithPendingCommand(t *testing
 
 // startAwaitPollHeldStatus starts admission polling against a running worker
 // whose status command gate holds; the caller deadline is armed after setup.
-func startAwaitPollHeldStatus(t *testing.T, gate *heldstatusfixture.Gate) (*admissiondeadlinefixture.ControllableDeadlineContext, string, <-chan heldstatusfixture.Result) {
+func startAwaitPollHeldStatus(t *testing.T, gate *heldstatusfixture.Gate) (*deadlinefixture.ControllableDeadlineContext, string, <-chan heldstatusfixture.Result) {
 	t.Helper()
 	store := supervisorfixtureinspection.NewInspectionStore(t)
 	bound, logPath, _ := admissionruntimefixture.NewUncertainGroupSupervisor(t, store.RootID)
@@ -262,7 +262,7 @@ func startAwaitPollHeldStatus(t *testing.T, gate *heldstatusfixture.Gate) (*admi
 	admissionpollfixture.WriteInspectionPollTestStatus(t, statusPath, operation, false)
 	client := gate.Client(t, bound, logPath, nil)
 
-	ctx, cancel := admissiondeadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
+	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
 	done := gate.Start(t, cancel, func() (json.RawMessage, error) {
 		return Await(ctx, operation, client, inspectionqueue.Submission{}, admissionstagefixture.DiscardStageCleanup)
 	})

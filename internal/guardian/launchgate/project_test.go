@@ -12,6 +12,7 @@ import (
 	guardianlaunchproject "github.com/hishamkaram/delegation-layer/internal/guardian/launchproject"
 	taskdirectory "github.com/hishamkaram/delegation-layer/internal/task/directory"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	"golang.org/x/sys/unix"
 )
 
@@ -25,6 +26,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	raceenv.ShortenChildExits()
 	os.Exit(m.Run())
 }
 

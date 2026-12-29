@@ -21,12 +21,12 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/rootfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/fixturefiles"
-	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/transporttest"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/supervisorroot"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/terminalcallback"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestAuthorizedTerminalRemovalClearsCallbackAfterSuccessfulRemove(t *testing.T) {
@@ -397,7 +397,7 @@ func waitForRequestedPrivateMaintenanceContenders(
 	ownerDone <-chan bool,
 ) {
 	t.Helper()
-	waitContext, cancelWait := context.WithTimeout(t.Context(), transporttest.HangLimit)
+	waitContext, cancelWait := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelWait()
 	select {
 	case <-contendersDone:
@@ -440,7 +440,7 @@ func assertRequestedPrivateMaintenanceContenders(
 
 func waitForRequestedPrivateMaintenanceOwner(t *testing.T, ownerDone <-chan bool) {
 	t.Helper()
-	waitContext, cancelWait := context.WithTimeout(t.Context(), transporttest.HangLimit)
+	waitContext, cancelWait := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelWait()
 	select {
 	case started := <-ownerDone:
@@ -570,7 +570,7 @@ func startPrivateTerminalTriggerCallers(client *Client, trigger func(*Client)) (
 }
 
 func waitForPrivateTerminalTriggerCallers(t *testing.T, scenario *privateTerminalTriggerScenario, operation string, callersDone, leaderDone <-chan struct{}) {
-	callerContext, cancelCallers := context.WithTimeout(t.Context(), transporttest.HangLimit)
+	callerContext, cancelCallers := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelCallers()
 	select {
 	case <-callersDone:
@@ -582,7 +582,7 @@ func waitForPrivateTerminalTriggerCallers(t *testing.T, scenario *privateTermina
 }
 
 func waitForPrivateTerminalTriggerLeader(t *testing.T, operation string, leaderDone <-chan struct{}) {
-	leaderContext, cancelLeader := context.WithTimeout(t.Context(), transporttest.HangLimit)
+	leaderContext, cancelLeader := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelLeader()
 	select {
 	case <-leaderDone:
@@ -626,7 +626,7 @@ func testPrivateMaintenanceProbe(t *testing.T, acquire func(context.Context, str
 	// Callback entry in the holder proves contention before the fault call.
 	// Returning before this deadline distinguishes skipping from waiting for
 	// maintenance's observation timeout and suppressing that error.
-	faultContext, cancelFault := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	faultContext, cancelFault := context.WithTimeout(t.Context(), client.options.ObservationTimeout/2)
 	client.MaintainPrivateQueue(faultContext)
 	faultErr := faultContext.Err()
 	cancelFault()
