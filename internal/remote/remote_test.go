@@ -433,11 +433,17 @@ type controlJournalFault struct {
 	faultfixture.BaseFaultInjector
 	journal string
 	armed   bool
+	// allowed barriers pass before the first refused one.
+	allowed int
 	refused int
 }
 
 func (f *controlJournalFault) OnDirBarrier(path string) error {
 	if !f.armed || path != f.journal {
+		return nil
+	}
+	if f.allowed > 0 {
+		f.allowed--
 		return nil
 	}
 	f.refused++

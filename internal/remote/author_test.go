@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
 func labelledControl(label string) protocol.Control {
@@ -81,5 +83,24 @@ func TestControlSavedByThePreviousReleaseIsRepeatedWithoutAnAuthor(t *testing.T)
 	}
 	if _, err := destination(true, &sent).Control(t.Context(), reference, protocol.Steer, labelledControl("lead")); !errors.Is(err, protocol.ErrConflict) {
 		t.Fatalf("a chosen author matched an unlabelled control: %v", err)
+	}
+}
+
+// The labelled record is a proven mismatch; the unlabelled one that would match
+// could not be proven. That is uncertainty, repeated as the same control.
+func TestUnprovenControlOfThePreviousReleaseIsNotAConflict(t *testing.T) {
+	reference, store := testReference(t)
+	if _, err := reference.SaveControl(t.Context(), protocol.Steer, labelledControl("")); err != nil {
+		t.Fatal(err)
+	}
+	fault := &controlJournalFault{journal: filepath.Join(store.Root, "remote-refs", remotetest.BriefIntent().TaskID), armed: true, allowed: 1}
+	store.SetFaultInjector(fault)
+	t.Cleanup(func() { store.SetFaultInjector(nil) })
+	if _, err := reference.SaveControl(t.Context(), protocol.Steer, labelledControl(author.CLI)); !errors.Is(err, prooferr.ErrUncertainDurability) || errors.Is(err, protocol.ErrConflict) || fault.refused != 1 {
+		t.Fatalf("unproven repeat = %v after %d refused proofs; want uncertainty without conflict", err, fault.refused)
+	}
+	fault.armed = false
+	if _, err := reference.SaveControl(t.Context(), protocol.Steer, labelledControl(author.CLI)); err != nil {
+		t.Fatalf("proven repeat = %v; want acceptance", err)
 	}
 }

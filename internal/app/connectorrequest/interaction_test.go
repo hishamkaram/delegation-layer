@@ -21,6 +21,7 @@ import (
 
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 )
 
 func interactiveConnectorFixture(t *testing.T) *connectorfixture.State {
@@ -100,6 +101,26 @@ func assertGuardedDelivery(t *testing.T, response controlresponse.Envelope, code
 	t.Helper()
 	if code != 0 || response.Delivery == nil || response.Delivery.MessageID != id || response.Delivery.State != "queued" {
 		t.Fatalf("guarded inbox did not preserve idempotent delivery: %+v exit=%d", response, code)
+	}
+}
+
+// The Gateway sees only labels. "Fast" is the first option's label and the
+// second one's value, so accepting it would choose the option not meant.
+func TestGatewayCannotAnswerAQuestionItSawWithoutValues(t *testing.T) {
+	f := interactiveConnectorFixture(t)
+	choices := []choice.Choice{{Label: "Fast", Value: "slow-id"}, {Label: "Slow", Value: "Fast"}}
+	if err := f.Task.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "valued", TurnID: "turn", Questions: []taskinteraction.InteractionQuestion{{ID: "mode", Text: "Choose", Choices: choices}}}}); err != nil {
+		t.Fatal(err)
+	}
+	answers := filepath.Join(t.TempDir(), "answers.json")
+	testfile.Write(t, answers, []byte(`{"mode":["Fast"]}`))
+	before := taskfiles.Snapshot(t, f.Task.Dir)
+	refused, code := f.Public(t, invoke, "reply", f.Request.TaskID, "--request", "valued", "--answers", answers, "--id", strings.Repeat("a", 32))
+	if code == 0 || refused.Delivery != nil || refused.Failure == nil || refused.Failure.Code != "interaction_request_invalid" {
+		t.Fatalf("ambiguous label was not refused: %+v failure=%+v exit=%d", refused, refused.Failure, code)
+	}
+	if after := taskfiles.Snapshot(t, f.Task.Dir); !reflect.DeepEqual(before, after) {
+		t.Fatal("refused answer changed the task")
 	}
 }
 

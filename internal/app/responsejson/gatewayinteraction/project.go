@@ -1,9 +1,10 @@
-// Package gatewayinteraction removes the interaction fields that installed
-// Gateways do not declare. A Gateway rejects a whole reply that has one. It can
-// show the labels of a question whose options have values, but not answer it.
+// Package gatewayinteraction owns what installed Gateways see of an interaction
+// and what they may answer. A Gateway rejects a whole reply that has a field it
+// does not declare, so newer fields are removed.
 package gatewayinteraction
 
 import (
+	"fmt"
 	"slices"
 
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
@@ -22,6 +23,23 @@ func State(state *taskinteraction.InteractionState) *taskinteraction.Interaction
 	projection.UnansweredRequests = nil
 	projection.PendingRequests = projectRequests(state.PendingRequests)
 	return &projection
+}
+
+// CheckReply refuses an answer to a question that was shown without its values.
+// One option's label can be another's value, so the label a Gateway sends back
+// could silently choose the wrong option.
+func CheckReply(requestID string, state taskinteraction.InteractionState) error {
+	for _, request := range state.PendingRequests {
+		if request.ID != requestID {
+			continue
+		}
+		for _, question := range request.Questions {
+			if len(question.Choices) != 0 {
+				return fmt.Errorf("%w: this Gateway cannot answer question %s, whose options have values; use the Delegate CLI", taskinteraction.ErrInteractionRequest, question.ID)
+			}
+		}
+	}
+	return nil
 }
 
 func projectRequests(requests []taskinteraction.InteractionRequest) []taskinteraction.InteractionRequest {

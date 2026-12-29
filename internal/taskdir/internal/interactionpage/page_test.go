@@ -10,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/interactionfixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/interactionpage"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/scenario"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
 )
@@ -84,6 +85,59 @@ func TestLargestAcceptedInteractionCanStillBeRefusedAndClosed(t *testing.T) {
 	for _, delivery := range state.Deliveries {
 		if delivery.State != "rejected" || !strings.HasSuffix(delivery.Reason, "…") {
 			t.Fatalf("delivery = %+v", delivery)
+		}
+	}
+}
+
+// The previous release's runner measures the open state after every delivery it
+// writes. A message it could not follow with one would end its interaction.
+func TestPreviousRunnerCanStillDeliverEveryAcceptedMessage(t *testing.T) {
+	_, td := interactionfixture.StartPrevious(t, interactionfixture.DefaultBudget)
+	testassert.Must(t, td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{
+		ID: "large", TurnID: "turn-1", Questions: []taskinteraction.InteractionQuestion{{ID: "q", Text: strings.Repeat("x", 253*1024), FreeText: true}},
+	}}))
+	const attempts = 50
+	accepted := 0
+	for ; accepted < attempts; accepted++ {
+		_, err := td.SubmitInteraction(taskinteraction.InteractionMessage{ID: fmt.Sprintf("%032x", accepted), Kind: "steer", Text: "x"})
+		if errors.Is(err, controlrecord.ErrControlRecordTooBig) {
+			break
+		}
+		testassert.Must(t, err)
+	}
+	if accepted == 0 || accepted == attempts {
+		t.Fatalf("accepted %d messages; the limit was not reached", accepted)
+	}
+	state, err := td.InteractionState()
+	testassert.Must(t, err)
+	for index := range state.Deliveries {
+		state.Deliveries[index].State, state.Deliveries[index].Reason = "unknown", "delivery attempted; native acknowledgement pending"
+	}
+	data, err := controlrecord.MarshalCanonical(state)
+	testassert.Must(t, err)
+	if limit := controlrecord.MaxControlRecordSize / 4; len(data) > limit {
+		t.Fatalf("its open state would take %d of %d bytes after %d deliveries", len(data), limit, accepted)
+	}
+}
+
+// Closing adds a record, and so can add a digit to the cursor.
+func TestFullestOpenInteractionStillFitsOnceItCloses(t *testing.T) {
+	const lastSequence = 8192
+	for _, cursor := range []uint64{1, 9, 99, 999} {
+		state := taskinteraction.InteractionState{Capabilities: taskinteraction.InteractionCapabilities{Version: taskinteraction.CurrentVersion, Clarification: true}, TurnID: "turn-1", Cursor: cursor}
+		for size := controlrecord.MaxControlRecordSize / 4; ; size-- {
+			state.PendingRequests = []taskinteraction.InteractionRequest{{ID: "q", TurnID: "turn-1", Questions: []taskinteraction.InteractionQuestion{{ID: "q", Text: strings.Repeat("x", size), FreeText: true}}}}
+			err := interactionpage.CheckSize(nil, state, lastSequence)
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, controlrecord.ErrControlRecordTooBig) {
+				t.Fatal(err)
+			}
+		}
+		testassert.Must(t, taskinteraction.ApplyInteractionEvent(&state, taskinteraction.InteractionEvent{Sequence: cursor + 1, Kind: "closed"}))
+		if err := interactionpage.CheckSize(nil, state, lastSequence); err != nil {
+			t.Fatalf("a full interaction at cursor %d cannot close: %v", cursor, err)
 		}
 	}
 }

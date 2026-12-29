@@ -65,7 +65,8 @@ func read(ctx context.Context, reader *taskdir.ReadOnlyStore, request remoteprot
 
 // endedInteraction adds the interaction once saved records prove that it ended.
 // This root is a copy, so an open journal says nothing about a live task. As in
-// a local read, a damaged journal cannot hide a published outcome.
+// a local read, a damaged journal cannot hide a published outcome. Tasks of the
+// previous release keep the output they had, which has no interaction here.
 func endedInteraction(ctx context.Context, reader *taskdir.ReadOnlyStore, inspection *taskfacts.TaskInspection, envelope *controlresponse.Envelope) error {
 	state, _, _, err := reader.ReadTaskInteraction(ctx, envelope.TaskID, 0)
 	if err != nil {
@@ -74,7 +75,7 @@ func endedInteraction(ctx context.Context, reader *taskdir.ReadOnlyStore, inspec
 		}
 		return err
 	}
-	if state.Closed {
+	if state.Closed && state.Capabilities.AcceptsVersion2() {
 		envelope.Interaction = &state
 	}
 	return nil

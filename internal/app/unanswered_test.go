@@ -54,9 +54,9 @@ func observeRemote(t *testing.T, fixture *remoteServerFixture, operation remotep
 	return envelope
 }
 
-func endRemoteWithQuestionOpen(t *testing.T) *remoteServerFixture {
+func endRemoteWithQuestionOpen(t *testing.T, version int) *remoteServerFixture {
 	t.Helper()
-	fixture := remoteInteractiveBoundaryFixture(t)
+	fixture := remoteInteractiveFixture(t, version)
 	askRemote(t, fixture, "left-open", "Which?")
 	if err := fixture.td.WriteRawFiles("answer\n", ""); err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func endRemoteWithQuestionOpen(t *testing.T) *remoteServerFixture {
 }
 
 func TestRemoteReadsShowTheQuestionAnEndedTaskLeftOpen(t *testing.T) {
-	fixture := endRemoteWithQuestionOpen(t)
+	fixture := endRemoteWithQuestionOpen(t, taskinteraction.CurrentVersion)
 	for _, movedPin := range []bool{false, true} {
 		for _, operation := range []remoteprotocol.Operation{remoteprotocol.Status, remoteprotocol.Collect, remoteprotocol.Events} {
 			envelope := observeRemote(t, fixture, operation, movedPin)
@@ -85,6 +85,15 @@ func TestRemoteReadsShowTheQuestionAnEndedTaskLeftOpen(t *testing.T) {
 			if envelope.Pending != nil || state == nil || !state.Closed || len(state.PendingRequests) != 0 || len(state.UnansweredRequests) != 1 || state.UnansweredRequests[0].ID != "left-open" {
 				t.Errorf("%s after a moved pin %t: pending=%+v interaction=%+v", operation, movedPin, envelope.Pending, state)
 			}
+		}
+	}
+}
+
+func TestCopiedRootReadsATaskOfThePreviousReleaseAsBefore(t *testing.T) {
+	fixture := endRemoteWithQuestionOpen(t, 0)
+	for _, operation := range []remoteprotocol.Operation{remoteprotocol.Status, remoteprotocol.Collect} {
+		if envelope := observeRemote(t, fixture, operation, true); envelope.Outcome == nil || envelope.Interaction != nil {
+			t.Errorf("%s: outcome=%+v interaction=%+v", operation, envelope.Outcome, envelope.Interaction)
 		}
 	}
 }
@@ -98,7 +107,7 @@ func TestCopiedRootDoesNotPresentAnOpenJournalAsALiveTask(t *testing.T) {
 }
 
 func TestDamagedJournalCannotHideAnOutcomeInACopiedRoot(t *testing.T) {
-	fixture := endRemoteWithQuestionOpen(t)
+	fixture := endRemoteWithQuestionOpen(t, taskinteraction.CurrentVersion)
 	testfile.Write(t, filepath.Join(fixture.td.Dir, "interaction", "00000000000000000001.json"), []byte("damaged"))
 	envelope := observeRemote(t, fixture, remoteprotocol.Status, true)
 	if envelope.Outcome == nil || envelope.Interaction != nil {

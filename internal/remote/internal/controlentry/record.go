@@ -34,8 +34,12 @@ func Save(ctx context.Context, records *taskdir.ControlDir, operation protocol.O
 	_, err := records.PutContext(ctx, name, Record{Operation: operation, Control: control})
 	if prooferr.DecisionIs(err, task.ErrEvidenceFault) && control.Message != nil && author.IsSurface(control.Message.Author) {
 		unlabelled := control.WithoutAuthor()
-		if _, savedErr := records.PutContext(ctx, name, Record{Operation: operation, Control: unlabelled}); savedErr == nil {
+		_, savedErr := records.PutContext(ctx, name, Record{Operation: operation, Control: unlabelled})
+		if savedErr == nil {
 			return unlabelled, nil
+		}
+		if !prooferr.DecisionIs(savedErr, task.ErrEvidenceFault) {
+			return control, savedErr
 		}
 	}
 	// Only an established incompatible record is a conflict. An identical

@@ -2,6 +2,7 @@ package interactioncommand
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
@@ -9,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/interactioninput"
 	"github.com/hishamkaram/delegation-layer/internal/app/interactionview"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/app/responsejson/gatewayinteraction"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/connectorrequest"
@@ -73,9 +75,19 @@ func Run(ctx context.Context, a commandinput.Values, origin *taskorigin.GatewayO
 	if origin != nil || a.Connector.HasGuards() {
 		surface = author.Gateway
 	}
+	return submit(ctx, a, td, surface, response)
+}
+
+func submit(ctx context.Context, a commandinput.Values, td *taskdir.TaskDir, surface string, response controlresponse.Envelope) (controlresponse.Envelope, int, error) {
 	message, err := interactioninput.Read(a, surface)
 	if err != nil {
 		return commandfailure.Result(response, err, 2)
+	}
+	if surface == author.Gateway && message.Kind == "reply" {
+		state, stateErr := td.InteractionState()
+		if err = errors.Join(stateErr, gatewayinteraction.CheckReply(message.RequestID, state)); err != nil {
+			return commandfailure.Result(response, err, 2)
+		}
 	}
 	receipt, err := td.SubmitInteractionContext(ctx, message)
 	interactionview.FillSubmission(&response, receipt, err)
