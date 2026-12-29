@@ -5,14 +5,15 @@ from __future__ import annotations
 from scripts.acceptance.evidence.source import command
 from scripts.acceptance.evidence.source import REVISION_RE
 from scripts.acceptance.evidence.source import VerificationError
+from scripts.release_verification.transport.repeat import repeatable_read
 
 
 def resolve_release_identity(repo: str, tag: str, receipt: dict, env: dict[str, str]) -> dict[str, str]:
     ref = f"refs/tags/{tag}"
-    raw = command(receipt, "github-release-ref", [
+    raw = repeatable_read(command, receipt, "github-release-ref", [
         "gh", "api", f"repos/{repo}/git/ref/tags/{tag}",
         "--jq", ".ref + \"\\t\" + .object.type + \"\\t\" + .object.sha",
-    ], env, capture=True, timeout=30)
+    ], env, budget=30)
     try:
         observed_ref, object_type, object_sha = raw.decode("ascii").strip().split("\t")
     except (UnicodeError, ValueError):
@@ -24,10 +25,10 @@ def resolve_release_identity(repo: str, tag: str, receipt: dict, env: dict[str, 
         depth += 1
         if depth > 3:
             raise VerificationError("release_tag_chain_too_deep", "resolve-release-identity")
-        raw = command(receipt, "github-release-tag-object", [
+        raw = repeatable_read(command, receipt, "github-release-tag-object", [
             "gh", "api", f"repos/{repo}/git/tags/{object_sha}",
             "--jq", ".object.type + \"\\t\" + .object.sha",
-        ], env, capture=True, timeout=30)
+        ], env, budget=30)
         try:
             object_type, object_sha = raw.decode("ascii").strip().split("\t")
         except (UnicodeError, ValueError):

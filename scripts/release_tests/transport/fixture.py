@@ -29,6 +29,16 @@ with open(os.environ["FIXTURE_LOG"], "w") as sink:
     json.dump(log, sink)
 mode, total = os.environ["FIXTURE_MODE"], int(os.environ.get("FIXTURE_BYTES", "0"))
 out = sys.stdout.buffer
+drops = int(os.environ.get("FIXTURE_DROPS", "0"))
+if drops:
+    with open(os.environ["FIXTURE_LOG"] + ".attempts", "a") as attempts:
+        attempts.write("x")
+        attempt = attempts.tell()
+    if attempt <= drops:
+        out.write(os.environ.get("FIXTURE_BODY", "PK\\x03\\x04cut").encode())
+        out.flush()
+        sys.stderr.write(os.environ["FIXTURE_DIAGNOSTIC"])
+        sys.exit(1)
 if mode == "json":
     out.write(b'{{"ok":true}}')
 elif mode == "bad-header":

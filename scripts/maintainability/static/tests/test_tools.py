@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from scripts.maintainability.static import tools, python as pytools, runtime
+from scripts.maintainability.static import jactionlint, tools, python as pytools, runtime
 
 
 class InstallationBoundaryTests(unittest.TestCase):
@@ -40,6 +40,16 @@ class InstallationBoundaryTests(unittest.TestCase):
                     self.assertNotIn(command[0], ("go", "node", "npm", "curl"))
                     self.assertIn(str(root / "bin/diagnostics"), " ".join(command))
                 self.assertEqual(commands.call_count, 2 if action == "install" else 0)
+
+    def test_network_installs_run_through_the_shared_retry(self):
+        with mock.patch.object(runtime, "checked") as commands, \
+                mock.patch.object(pytools, "require_ty_version"), mock.patch.object(runtime, "require_banner"):
+            jactionlint.install_jactionlint()
+            pytools.python_tools("diagnostics", install=True)
+        installs = [call.args[0] for call in commands.call_args_list if "install" in call.args[0]]
+        self.assertEqual([install[0] for install in installs], [str(runtime.ROOT / "scripts/tooling/retry.sh")] * 2)
+        self.assertEqual(installs[0][1:3], ["go", "install"])
+        self.assertEqual(commands.call_args_list[0].kwargs["environment"]["GOTOOLCHAIN"], "local")
 
     def test_failed_install_is_reported_and_stops_downstream_work(self):
         for diagnostic in (False, True):

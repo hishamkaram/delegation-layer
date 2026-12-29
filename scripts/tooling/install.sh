@@ -161,12 +161,12 @@ echo "Installed GoReleaser v${GORELEASER_VERSION}"
 
 # 3. gofumpt 0.12.0
 echo "Installing gofumpt v0.12.0..."
-GOBIN="${BIN_DIR}" go install mvdan.cc/gofumpt@v0.12.0
+GOBIN="${BIN_DIR}" "${SCRIPT_DIR}/retry.sh" go install mvdan.cc/gofumpt@v0.12.0
 echo "Installed gofumpt v0.12.0"
 
 # 4. govulncheck 1.8.0
 echo "Installing govulncheck v1.8.0..."
-GOBIN="${BIN_DIR}" go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+GOBIN="${BIN_DIR}" "${SCRIPT_DIR}/retry.sh" go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
 echo "Installed govulncheck v1.8.0"
 
 # Verify all installed tools

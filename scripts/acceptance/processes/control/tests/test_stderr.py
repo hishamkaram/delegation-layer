@@ -65,6 +65,17 @@ class StderrCaptureTests(unittest.TestCase):
             self.assertIs(caught.exception.reason, CommandFailure.OUTPUT_EXCEEDED)
             self.assertIsInstance(caught.exception.exit_code, int)
 
+    def test_a_separate_stderr_bound_never_takes_room_from_stdout(self):
+        exact = self.run_child(out="b'o' * 100", err="b'e' * 60", maximum=100, capture_stderr=True, max_stderr=60)
+        self.assertEqual(exact, BoundedCommandResult(0, b"o" * 100, b"e" * 60))
+        for out, err in (("b'o' * 101", "b''"), ("b''", "b'e' * 61")):
+            with self.subTest(out=out, err=err), self.assertRaises(BoundedCommandError) as caught:
+                self.run_child(out=out, err=err, maximum=100, capture_stderr=True, max_stderr=60)
+            self.assertIs(caught.exception.reason, CommandFailure.OUTPUT_EXCEEDED)
+        for options in ({"max_stderr": 60}, {"capture_stderr": True, "max_stderr": -1}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                self.run_child(maximum=100, **options)
+
     def test_sink_delivered_bytes_count_against_the_shared_bound(self):
         chunks = []
         with self.assertRaises(BoundedCommandError) as caught:

@@ -17,6 +17,7 @@ from scripts.release_verification.host import platform_identity
 from scripts.release_verification.archive.location import release_paths
 from scripts.release_verification.receipt import remember_directory
 from scripts.release_verification.tag import resolve_release_identity
+from scripts.release_verification.transport.repeat import repeatable_read
 from scripts.release_verification.archive.checksum import verify_checksum
 from scripts.release_verification.recovery import _replay_prepared_cleanup
 from scripts.release_verification.cleanup import finish_gate
@@ -72,10 +73,11 @@ def _verify_locked(args: argparse.Namespace, receipt_path: Path) -> int:
             token = owner.adopt_created("release assets", assets, runner)
         remember_directory(receipt, token)
         if args.mode == "archive-smoke":
-            command(receipt, "github-release-download", [
-                "gh", "release", "download", args.tag, "--repo", args.repo,
+            # A repeated download replaces what an interrupted one left in this gate's own directory.
+            repeatable_read(command, receipt, "github-release-download", [
+                "gh", "release", "download", args.tag, "--repo", args.repo, "--clobber",
                 "--pattern", name, "--pattern", "checksums.txt", "--dir", str(assets),
-            ], gh_environment(auth_mode=auth_mode), timeout=120)
+            ], gh_environment(auth_mode=auth_mode), budget=120)
         receipt["stage"] = "verify-checksum"
         archive = verify_checksum(assets, name, receipt)
         receipt["stage"] = "extract-archive"

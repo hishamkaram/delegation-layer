@@ -35,13 +35,14 @@ def archive_digest(total: int) -> str:
 class GitHubArtifactDownloadTests(FakeGhCase):
     @contextlib.contextmanager
     def refused_by_writer(self, error: BoundedCommandError):
-        """The owner delivers a bad header, then fails with ``error`` (no real child)."""
+        """The owner delivers bytes that cannot be stored, then fails with ``error`` (no real child)."""
         def run(argv, environment, *, sink, **options):
             with self.assertRaises(OSError):
-                sink(b"<html>")
+                sink(b"PK\x03\x04")
             raise error
 
-        with patch.object(github, "run_bounded_command", side_effect=run):
+        with patch.object(github, "run_bounded_command", side_effect=run), \
+                patch.object(github, "write_all", side_effect=OSError(errno.ENOSPC, "private-disk-detail")):
             yield
 
     def download(self, mode: str, *, total: int = 0, limit: int = 64 * _MIB,
@@ -175,7 +176,7 @@ class GitHubArtifactDownloadTests(FakeGhCase):
         self.assertEqual(caught.exception.__notes__, ["download file close failed: EIO"])
         record = self.receipt["commands"][0]
         self.assertEqual((record["exit_code"], record["writer_failure"], record["close_failed"],
-                          record["sha256"]), (None, "github_artifact_header_invalid", True, None))
+                          record["sha256"]), (None, "github_download_write_failed", True, None))
         self.assert_retained_then_removed(launches)
 
     def assert_retained_then_removed(self, launches: Mock) -> None:
@@ -207,7 +208,7 @@ class GitHubArtifactDownloadTests(FakeGhCase):
 
     def test_writer_refusal_is_named_when_the_wait_is_proven_and_the_tree_is_removed(self):
         self.assert_refusal(CommandFailure.CAPTURE_UNAVAILABLE, -9,
-                            "github_artifact_header_invalid", retained=False)
+                            "github_download_write_failed", retained=False)
 
     def test_output_exceeded_with_a_proven_wait_removes_the_tree(self):
         self.assert_refusal(CommandFailure.OUTPUT_EXCEEDED, -9, "command_output_exceeded",

@@ -83,8 +83,9 @@ def _read_bounded_command_chunk(
 
 def drain_and_wait(
         process: subprocess.Popen[bytes], max_output: int, deadline: float,
-        sink: OutputSink | None = None, *, capture_stderr: bool = False) -> BoundedCommandResult:
-    """Drain every captured pipe to its EOF under one shared bound and deadline, then Wait."""
+        sink: OutputSink | None = None, *, capture_stderr: bool = False,
+        max_stderr: int | None = None) -> BoundedCommandResult:
+    """Drain every captured pipe to its EOF within its bound and the one deadline, then Wait."""
     stdout, stderr = process.stdout, (process.stderr if capture_stderr else None)
     if stdout is None or (capture_stderr and stderr is None):
         raise BoundedCommandError(CommandFailure.CAPTURE_UNAVAILABLE)
@@ -100,7 +101,7 @@ def drain_and_wait(
         selector = selectors.DefaultSelector()
         for pipe, _receive in receivers.values():
             selector.register(pipe, selectors.EVENT_READ)
-        total = 0
+        used = dict.fromkeys(receivers, 0)
         while receivers:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -112,10 +113,14 @@ def drain_and_wait(
                 continue
             for key, _mask in events:
                 pipe, receive = receivers[key.fd]
-                chunk = _read_bounded_command_chunk(process, pipe, max_output - total)
+                if max_stderr is None:
+                    room = max_output - sum(used.values())
+                else:
+                    room = (max_output if pipe is stdout else max_stderr) - used[key.fd]
+                chunk = _read_bounded_command_chunk(process, pipe, room)
                 if chunk:
                     receive(chunk)
-                    total += len(chunk)
+                    used[key.fd] += len(chunk)
                 else:
                     selector.unregister(pipe)
                     del receivers[key.fd]

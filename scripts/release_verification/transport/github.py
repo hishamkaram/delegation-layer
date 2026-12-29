@@ -9,6 +9,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic, sleep
 
 from scripts.acceptance.processes.control.contracts import BoundedCommandError
 from scripts.acceptance.processes.control.contracts import BoundedCommandResult
@@ -21,6 +22,7 @@ from scripts.acceptance.evidence.source import VerificationError
 from scripts.release_verification.filesystem import create_new_file
 from scripts.acceptance.evidence.byteio import write_all
 from scripts.release_verification.filesystem import write_new_file
+from scripts.release_verification.transport.failure import ReadFailure, read_failure, retry_delay
 from scripts.release_verification.transport.pages import RELEASES_STAGE, iter_releases
 from scripts.release_verification.transport.payload import _encode_body, _json_response
 from scripts.release_verification.transport.request import _api_argv, _require_endpoint
@@ -29,6 +31,7 @@ from scripts.release_verification.transport.values import object_value, positive
 
 REQUEST_TIMEOUT = 120
 DOWNLOAD_TIMEOUT = 600
+MAX_DIAGNOSTIC = 64 * 1024
 
 
 # Neither segment may be a dot path that would leave the repository's endpoint.
@@ -49,22 +52,38 @@ class ArtifactDownload:
 class _ArchiveWriter:
     """Own one new file and its running digest; the first refusal is kept in ``failure``.
 
-    The bounded command owner delivers chunks here and never retains them.
+    The bounded command owner delivers chunks here and never retains them. ``gh`` also
+    streams the body of an HTTP error, so a reply that is not an archive is discarded,
+    never stored, until the exit code and diagnostic say what it was.
     """
 
     def __init__(self, descriptor: int):
         self.descriptor = descriptor
+        self._expect_archive()
+
+    def _expect_archive(self) -> None:
+        self.failure: str | None = None
         self.digest = hashlib.sha256()
         self.size = 0
-        self.failure: str | None = None
         self._prefix = b""
+
+    def restart(self) -> None:
+        """Drop an interrupted archive so that the next one is written and hashed from its first byte."""
+        try:
+            os.lseek(self.descriptor, 0, os.SEEK_SET)
+            os.ftruncate(self.descriptor, 0)
+        except OSError:
+            self.failure = "github_download_write_failed"
+            raise VerificationError(self.failure, "github-api") from None
+        self._expect_archive()
 
     def __call__(self, chunk: bytes) -> None:
         if len(self._prefix) < 4:
             self._prefix += chunk[:4 - len(self._prefix)]
             if len(self._prefix) == 4 and self._prefix not in _ZIP_SIGNATURES:
                 self.failure = "github_artifact_header_invalid"
-                raise OSError("artifact header invalid")
+        if self.failure is not None:
+            return
         try:
             write_all(self.descriptor, chunk)
         except OSError:
@@ -76,7 +95,9 @@ class _ArchiveWriter:
     def finish(self) -> None:
         """Require a recognized header and a durable file of exactly the streamed size."""
         if len(self._prefix) < 4:
-            raise VerificationError("github_artifact_header_invalid", "github-api")
+            self.failure = "github_artifact_header_invalid"
+        if self.failure is not None:
+            raise VerificationError(self.failure, "github-api")
         try:
             os.fsync(self.descriptor)
             stored = os.fstat(self.descriptor).st_size
@@ -92,7 +113,7 @@ class GitHubClient:
         self.environment = environment
 
     def _begin(self, endpoint: str, method: str) -> dict[str, object]:
-        """Validate the endpoint and append this request's single receipt record."""
+        """Validate the endpoint and append one receipt record for the child about to run."""
         _require_endpoint(endpoint)
         commands = self.receipt.get("commands")
         if not isinstance(commands, list):
@@ -103,36 +124,56 @@ class GitHubClient:
         return record
 
     def _execute(self, argv: list[str], record: dict[str, object], *, limit: int,
-                 timeout: float, sink: OutputSink | None = None) -> BoundedCommandResult:
+                 timeout: float, sink: OutputSink | None = None) -> BoundedCommandResult | ReadFailure:
         """Run through the canonical owner; its typed failure and exit-code fact pass through."""
         try:
             result = run_bounded_command(
                 argv, self.environment, max_output=limit, capture=True, timeout=timeout,
-                sink=sink,
+                sink=sink, capture_stderr=True, max_stderr=MAX_DIAGNOSTIC,
             )
         except BoundedCommandError as error:
             record["exit_code"] = error.exit_code
             raise
         record["exit_code"] = result.exit_code
-        return result
+        if result.exit_code == 0:
+            return result
+        # The private diagnostic ends here; only its category leaves this owner.
+        failure = read_failure(result.exit_code, result.stderr)
+        record["failure_category"] = failure.category
+        return failure
 
     def _run(self, argv: list[str], record: dict[str, object], *, limit: int,
-             timeout: float) -> builtins.bytes:
+             timeout: float) -> builtins.bytes | ReadFailure:
         try:
-            result = self._execute(argv, record, limit=limit, timeout=timeout)
+            outcome = self._execute(argv, record, limit=limit, timeout=timeout)
         except BoundedCommandError as error:
             raise VerificationError(error.reason.value, "github-api") from error
-        if result.exit_code != 0:
+        return outcome if isinstance(outcome, ReadFailure) else outcome.output
+
+    def _write(self, argv: list[str], record: dict[str, object], *, limit: int) -> builtins.bytes:
+        """Send one mutation once: an interrupted reply does not prove that GitHub did nothing."""
+        outcome = self._run(argv, record, limit=limit, timeout=REQUEST_TIMEOUT)
+        if isinstance(outcome, ReadFailure):
             raise VerificationError("github_request_failed", "github-api")
-        return result.output
+        return outcome
+
+    def _read(self, endpoint: str, argv: list[str], *, limit: int) -> builtins.bytes:
+        """Repeat an interrupted GET inside the one deadline a single request already had."""
+        deadline, remaining, attempt = monotonic() + REQUEST_TIMEOUT, float(REQUEST_TIMEOUT), 1
+        while isinstance(outcome := self._run(argv, self._begin(endpoint, "GET"), limit=limit,
+                                              timeout=remaining), ReadFailure):
+            remaining = _wait_to_repeat(outcome, attempt, deadline)
+            attempt += 1
+        return outcome
 
     def _request(self, endpoint: str, *, method: str, accept: str,
                  fields: dict[str, str] | None, limit: int) -> builtins.bytes:
-        record = self._begin(endpoint, method)
         argv = _api_argv(endpoint, method, accept)
         for name, value in (fields or {}).items():
             argv.extend(["-f", f"{name}={value}"])
-        return self._run(argv, record, limit=limit, timeout=REQUEST_TIMEOUT)
+        if method == "GET":
+            return self._read(endpoint, argv, limit=limit)
+        return self._write(argv, self._begin(endpoint, method), limit=limit)
 
     def json(self, endpoint: str, *, method: str = "GET",
              fields: dict[str, str] | None = None,
@@ -159,7 +200,7 @@ class GitHubClient:
                        write_code="github_request_body_write_failed", stage="github-api")
         argv = _api_argv(endpoint, method, "application/vnd.github+json")
         argv.extend(["-H", "Content-Type: application/json", "--input", str(body_path)])
-        return _json_response(self._run(argv, record, limit=limit, timeout=REQUEST_TIMEOUT))
+        return _json_response(self._write(argv, record, limit=limit))
 
     def bytes(self, endpoint: str, *, limit: int) -> builtins.bytes:
         return self._request(endpoint, method="GET", accept="application/octet-stream",
@@ -188,8 +229,10 @@ class GitHubClient:
         """Stream one Actions artifact archive into a new file and hash it as it arrives.
 
         ``destination`` must not exist; it is created owner-only in a caller-owned
-        directory. Any failure raises and leaves whatever arrived at ``destination``
-        as partial evidence, never as a result: the caller owns its retention.
+        directory. An interrupted transfer starts again from an empty file inside the
+        one ``timeout``, with its own receipt record. Any other failure raises and
+        leaves whatever arrived at ``destination`` as partial evidence, never as a
+        result: the caller owns its retention.
         The receipt record keeps ``bytes`` (the stored file size, read from the file),
         ``writer_failure`` (the writer's own refusal, if any), ``close_failed``, and
         ``sha256`` only after the file was fully written and closed.
@@ -201,14 +244,19 @@ class GitHubClient:
             raise VerificationError("github_download_invalid", "github-api")
         positive_id(artifact_id, "github-api")
         endpoint = f"repos/{repo}/actions/artifacts/{artifact_id}/zip"
-        record = self._begin(endpoint, "GET")
-        record.update({"limit": limit, "bytes": 0, "sha256": None,
-                       "writer_failure": None, "close_failed": False})
+        record = self._begin_download(endpoint, limit)
         descriptor = create_new_file(destination, "github_download_destination_invalid", stage="github-api")
         writer = _ArchiveWriter(descriptor)
         failure: BaseException | None = None
         try:
-            self._stream_archive(endpoint, record, writer, limit=limit, timeout=timeout)
+            deadline, remaining, attempt = monotonic() + timeout, timeout, 1
+            while (interrupted := self._stream_archive(endpoint, record, writer, limit=limit,
+                                                       timeout=remaining)) is not None:
+                remaining = _wait_to_repeat(interrupted, attempt, deadline)
+                attempt += 1
+                record.update(bytes=writer.size, writer_failure=writer.failure)
+                writer.restart()
+                record = self._begin_download(endpoint, limit)
         except BaseException as error:
             failure = error
             raise
@@ -218,16 +266,24 @@ class GitHubClient:
         record["sha256"] = digest
         return ArtifactDownload(destination, writer.size, digest)
 
+    def _begin_download(self, endpoint: str, limit: int) -> dict[str, object]:
+        record = self._begin(endpoint, "GET")
+        record.update({"limit": limit, "bytes": 0, "sha256": None,
+                       "writer_failure": None, "close_failed": False})
+        return record
+
     def _stream_archive(self, endpoint: str, record: dict[str, object], writer: _ArchiveWriter,
-                        *, limit: int, timeout: float) -> None:
+                        *, limit: int, timeout: float) -> ReadFailure | None:
+        """Finish one complete archive, or return why ``gh`` stopped before the end."""
         argv = _api_argv(endpoint, "GET", "application/vnd.github+json")
         try:
-            result = self._execute(argv, record, limit=limit, timeout=timeout, sink=writer)
+            outcome = self._execute(argv, record, limit=limit, timeout=timeout, sink=writer)
         except BoundedCommandError as error:
             raise _download_failure(error, writer) from error
-        if result.exit_code != 0:
-            raise VerificationError("github_request_failed", "github-api")
+        if isinstance(outcome, ReadFailure):
+            return outcome
         writer.finish()
+        return None
 
     def release(self, repo: str, tag: str) -> dict[str, object]:
         """Find one exact release, including drafts visible to this caller.
@@ -246,6 +302,17 @@ class GitHubClient:
         if found is None:
             raise VerificationError("github_release_not_found", RELEASES_STAGE)
         return found
+
+
+def _wait_to_repeat(failure: ReadFailure, attempt: int, deadline: float) -> float:
+    """Wait before the next read and return the time it may take, or report this failure as final."""
+    delay = retry_delay(failure, attempt, deadline - monotonic())
+    if delay is not None:
+        sleep(delay)
+        remaining = deadline - monotonic()
+        if remaining > 0:
+            return remaining
+    raise VerificationError("github_request_failed", "github-api")
 
 
 def _download_failure(error: BoundedCommandError, writer: _ArchiveWriter) -> VerificationError:

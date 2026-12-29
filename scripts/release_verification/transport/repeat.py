@@ -1,4 +1,4 @@
-"""Bounded GitHub source reads with a per-read retry budget."""
+"""Repeat one recorded, idempotent ``gh`` read inside the time that a single attempt already had."""
 
 from __future__ import annotations
 
@@ -6,24 +6,19 @@ from time import monotonic, sleep
 
 from scripts.acceptance.evidence.source import CommandExitError
 from scripts.acceptance.evidence.source import VerificationError
-from scripts.release_verification.ports import ConsumerPorts
-from scripts.release_verification.published.http import _http_failure
+from scripts.release_verification.ports import ConsumerRun
+from scripts.release_verification.transport.failure import read_failure, retry_delay
 
 
-_SOURCE_READ_SECONDS = 60
+def repeatable_read(run: ConsumerRun, receipt: dict, name: str,
+                    argv: list[str], env: dict[str, str], *, budget: float) -> bytes:
+    """Return one read's output, with one total execution/backoff deadline of ``budget`` seconds.
 
-
-_SOURCE_READ_ATTEMPTS = 3
-
-
-def _source_read(ports: ConsumerPorts, receipt: dict, name: str,
-                 argv: list[str], env: dict[str, str]) -> bytes:
-    """Read one immutable tree/blob with one total execution/backoff deadline.
-
+    ``argv`` must only read GitHub and must be safe to start again from the beginning.
     This module owns only derived source-read facts. The canonical command
     owner retains every child's Start, capture, termination and exact Wait.
     """
-    deadline = monotonic() + _SOURCE_READ_SECONDS
+    deadline = monotonic() + budget
     attempt = 1
     last_error: CommandExitError | None = None
     last_row: dict | None = None
@@ -43,19 +38,17 @@ def _source_read(ports: ConsumerPorts, receipt: dict, name: str,
         rows.append(row)
         stage = name if attempt == 1 else f"{name}-attempt-{attempt}"
         try:
-            output = ports.run(receipt, stage, argv, env, capture=True,
-                               capture_stderr=True, timeout=remaining)
+            output = run(receipt, stage, argv, env, capture=True,
+                         capture_stderr=True, timeout=remaining)
         except CommandExitError as error:
-            category, status = _http_failure(error)
-            row.update(category=category, http_status=status)
-            retry = (category == "server_error" and attempt < _SOURCE_READ_ATTEMPTS
-                     and deadline - monotonic() > attempt)
-            row["retry"] = retry
-            if not retry:
+            failure = read_failure(error.exit_code, error.stderr)
+            delay = retry_delay(failure, attempt, deadline - monotonic())
+            row.update(category=failure.category, http_status=failure.http_status, retry=delay is not None)
+            if delay is None:
                 raise
             last_error, last_row = error, row
             try:
-                sleep(attempt)
+                sleep(delay)
             except BaseException:
                 row["retry"] = False
                 raise

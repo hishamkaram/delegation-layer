@@ -10,7 +10,8 @@ JACTIONLINT_VERSION = "2.4.0"
 
 def install_jactionlint() -> None:
     environment = dict(os.environ, GOBIN=str(runtime.ROOT / "bin"), GOTOOLCHAIN="local")
-    runtime.checked(["go", "install", f"github.com/jdx/jactionlint/v2/cmd/jactionlint@v{JACTIONLINT_VERSION}"],
+    runtime.checked([str(runtime.ROOT / "scripts/tooling/retry.sh"),
+                     "go", "install", f"github.com/jdx/jactionlint/v2/cmd/jactionlint@v{JACTIONLINT_VERSION}"],
                     environment=environment)
 
 
