@@ -122,6 +122,10 @@ func (tx *ControlTransaction) ReplaceSchedulerRetention(_ any) error {
 	return tx.prove()
 }
 
+func (tx *ControlTransaction) ReplaceAlertSetting(_ any) error {
+	return tx.prove()
+}
+
 // WithLock runs fn and proves what it read.
 func (d *ControlDir) WithLock(_ context.Context, fn func(*ControlTransaction) error) error {
 	tx := &ControlTransaction{}

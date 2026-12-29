@@ -8,6 +8,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/admission"
+	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/alerts"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/capabilities"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/connector"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/filesystem"
@@ -59,6 +60,10 @@ func registerCommandFlags(fs *flag.FlagSet, a *Arguments, watch *string) {
 	}
 	if a.Command == "tasks" {
 		prune.Register(fs, &a.Values)
+		return
+	}
+	if a.Command == "alerts" {
+		alerts.Register(fs, &a.Values)
 		return
 	}
 	if connector.Register(fs, &a.Values, &a.RemoteCancelID) {
@@ -127,6 +132,8 @@ func (a *Arguments) validateCommand(positional []string, watch string) error {
 		return settlement.Validate(&a.Values, positional)
 	case "tasks":
 		return prune.Validate(a.Values, positional, &a.PruneAge)
+	case "alerts":
+		return alerts.Validate(a.Values, positional)
 	}
 	return nil
 }

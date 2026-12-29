@@ -120,6 +120,66 @@ reassign them in each shell invocation if your tool does not preserve variables.
 A pending response without questions means keep collecting, not inspect OS
 processes or dispatch a replacement task.
 
+## Question alerts
+
+When a task asks a question, Delegate shows one desktop alert on the machine
+that runs the task. It is on by default and needs no setup. Each question gets
+one alert, without reminders, and the alert can stay on screen after the answer.
+
+The alert holds fixed words, the task ID, the question's request ID and number,
+the provider and the answer deadline. It never holds the question, a path or
+provider output. Read the question with `collect` or `events`.
+
+```sh
+delegate alerts show --json
+delegate alerts set --desktop off
+delegate alerts set --command /absolute/program --timeout 10s
+delegate alerts set --clear-command
+```
+
+The choice is one record per state root and covers every provider. `set` changes
+only what it names. A task keeps the choice it started with. These are the
+user's settings: change them only when the user asks.
+
+`--command` also runs the user's own program once per question. It runs directly,
+without arguments or a shell, from its parent directory, under a time limit of
+at most `1m` (`10s` when not chosen). It receives one JSON object on standard
+input: `schema_version`, `kind: question_waiting`, `message`, `task_id`,
+`request_id`, `question`, `provider` and, for a task with a time limit,
+`deadline`. Only the PATH, HOME, TMPDIR, LANG and LC_* environment entries are
+passed on, and its output is discarded.
+
+`status` reports each channel under `alerts`. `alerts.desktop` and
+`alerts.command` say whether the task uses the channel. `alerts.questions` lists
+the newest 16 questions; `omitted_questions` counts older ones:
+
+| Delivery | Meaning |
+| --- | --- |
+| `off` | The task does not use this channel. |
+| `pending`, `sending` | Not tried yet, or being tried now. |
+| `accepted` | The system or the program took the alert. This does not prove that a person saw it. |
+| `failed`, `timed_out` | It was refused, or it did not finish in time. |
+| `unavailable` | There is no desktop to show it on, or the program could not be started. |
+| `not_sent` | The task ended before the alert was tried. |
+| `may_not_have_arrived` | It was tried, but nothing proves the outcome, for example after a crash. |
+
+Delegate records an attempt before it sends, so it never sends the same alert
+twice, even after a restart. An alert never changes the task: when one fails, the
+question stays open and the task keeps waiting for the answer. `alerts.problem`
+is `setting_unreadable` when the saved choice could not be read, so the task
+sent nothing, or `not_recorded` when the task's records name no alerts, for
+example because an earlier release started it.
+
+`alerts set` exits 2 and changes nothing when a value is not allowed, for example
+a command that is not an absolute path or a `--timeout` without a command. Fix
+the value and repeat it. Both commands exit 1 when the saved choice cannot be
+read; the error says which file to remove to return to the default choice. The
+commands are local; run them on the machine that runs the tasks.
+
+On macOS the alert comes from Script Editor, whose notifications the user can
+allow or silence in System Settings. On Linux it needs a desktop session with a
+notification service.
+
 ## Guide active work
 
 When `interaction.capabilities.steering` is true and the task is active, put

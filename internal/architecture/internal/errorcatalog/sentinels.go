@@ -40,6 +40,7 @@ func Classes() []string {
 		symbol.TaskPkg + "ErrStopAlreadyRequested",
 		"internal/task/retirement.ErrTaskPruned",
 		"internal/inspection/contract.ErrStopAlreadyClaimed",
+		"internal/task/alertrecord.ErrClaimed",
 		symbol.TaskdirPkg + "ErrNamespaceRefused",
 		symbol.TaskdirPkg + "ErrOriginClosed",
 		symbol.TaskdirPkg + "ErrRemoteDataRetired",

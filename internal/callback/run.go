@@ -32,6 +32,7 @@ const (
 // Command is one run. The caller has validated its path and timeout.
 type Command struct {
 	Executable string
+	Args       []string
 	Timeout    time.Duration
 	Input      []byte
 }
@@ -69,7 +70,7 @@ func (r Runner) Run(ctx context.Context, request Command) (result Result, result
 	if _, err = input.Seek(0, 0); err != nil {
 		return Unavailable, errors.New("context rewind failed")
 	}
-	command := exec.Command(request.Executable)
+	command := exec.Command(request.Executable, request.Args...)
 	command.Dir = filepath.Dir(request.Executable)
 	command.Env = environment(r.Environment)
 	command.Stdin = input

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
 )
@@ -32,14 +33,18 @@ func TestFailedReadIsReportedBesideAnUnknownState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(td.Dir, "provider.exit"), []byte("damaged"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	reader, err := taskdir.OpenReadOnlyStoreContext(t.Context(), store.Root, predicate.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := reader.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	var reports []error
-	report := func(err error) { reports = append(reports, err) }
-	state := Observe(t.Context(), store.Root, td.TaskID, predicate.Default(), nil, report)
+	state := Observe(t.Context(), reader, td.TaskID, func(err error) { reports = append(reports, err) })
 	if state == nil || state.Name != activity.Unknown || state.Reason != activity.RecordsUnreadable || len(reports) != 1 {
 		t.Fatalf("damaged task = %+v with reports %v; want unknown and one report", state, reports)
-	}
-	reports = nil
-	if state = Observe(t.Context(), filepath.Join(t.TempDir(), "absent"), td.TaskID, predicate.Default(), nil, report); state != nil || len(reports) != 1 {
-		t.Fatalf("missing store = %+v with reports %v; want no state and one report", state, reports)
 	}
 }

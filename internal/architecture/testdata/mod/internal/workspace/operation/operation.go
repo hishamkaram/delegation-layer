@@ -28,3 +28,5 @@ func (o *Operation) SubmissionPermit(ctx context.Context) (bool, error) {
 var MethodReference = (*taskdir.ControlTransaction).RemoveCacheRecord // want "ownership/journal taskdir.ControlTransaction).RemoveCacheRecord referenced outside its owners: control writes belong to the journal owner"
 
 var RetentionWrite = (*taskdir.ControlTransaction).ReplaceSchedulerRetention // want "ownership/journal taskdir.ControlTransaction).ReplaceSchedulerRetention referenced outside its owners: control writes belong to the journal owner"
+
+var AlertSettingWrite = (*taskdir.ControlTransaction).ReplaceAlertSetting // want "ownership/journal taskdir.ControlTransaction).ReplaceAlertSetting referenced outside its owners: control writes belong to the journal owner"

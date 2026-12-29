@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/execution/plan"
 	"github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	taskconnector "github.com/hishamkaram/delegation-layer/internal/task/connector"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 )
 
 // Plan is the immutable launch plan constructed by a trusted compiled adapter.
@@ -78,6 +79,29 @@ type Hooks struct {
 	Capture func(string, io.Writer, io.Reader) error
 }
 
+// QuestionAlerts reports its own faults: an alert never changes the task.
+// Begin and Asked must not block, because the protocol engine calls them.
+type QuestionAlerts interface {
+	Begin()
+	// Asked follows the saved request. A zero deadline means no time limit.
+	Asked(request taskinteraction.InteractionRequest, deadline time.Time)
+	// Stop ends and joins all sending. It may be called without Begin.
+	Stop()
+}
+
+type noAlerts struct{}
+
+func (noAlerts) Begin()                                              {}
+func (noAlerts) Asked(taskinteraction.InteractionRequest, time.Time) {}
+func (noAlerts) Stop()                                               {}
+
+func (o Options) alerts() QuestionAlerts {
+	if o.Alerts == nil {
+		return noAlerts{}
+	}
+	return o.Alerts
+}
+
 type Options struct {
 	project       ProjectDirectory
 	strictProject bool
@@ -86,6 +110,8 @@ type Options struct {
 	// non-interactive task; see transport.ValidateProtocolSelection.
 	Protocol    transport.Protocol
 	Interaction transport.InteractionProtocol
+	// Alerts tells a person about saved questions. Nil sends nothing.
+	Alerts QuestionAlerts
 	// Preflight performs finite policy validation at the last boundary before
 	// provider Start; it has no provider-start authority. Any native inspection
 	// remains core-owned inside this runner's supervisor lifetime and budget.

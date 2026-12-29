@@ -113,7 +113,7 @@ when applicable, and three separate dimensions:
 
 Queue state is not a liveness value. Optional `status` describes
 `timed_out`, `idle_timed_out`, `interrupted`, or `blocked`. Responses can also include
-`task_record`, `parent_task_id`, `capability`, `continuation`, `continued_by`,
+`activity`, `alerts`, `task_record`, `parent_task_id`, `capability`, `continuation`, `continued_by`,
 `supervisor`, `raw`, `pending`, `stops`, `stop`, `failure`,
 `resource_admission`, `diagnostics`, `recheck`, `workspace`, `team`, and `error`
 with `error_truncated` where applicable.
@@ -124,6 +124,36 @@ owner. It retains scope/project, catalog ID, Team revision, names, purpose,
 Member, Roles and original caller intent after catalog edits/deletion. See
 [Team inspection](command-reference.md#team-task-context). Its presence is not
 admission, readiness, liveness or publication authority.
+
+Optional `activity` on `status` says in one word what the task is doing now. The
+terminal workbench shows the same state for the same records:
+
+| `activity.state` | Meaning |
+| --- | --- |
+| `queued` | Submitted and waiting for its turn to start. |
+| `starting` | Started, but the provider is not ready yet. |
+| `working` | The provider is running. |
+| `waiting_for_you` | The provider is running and at least one question is open. |
+| `finishing` | The provider is done, or a stop was requested, and the result is being saved. `reason: collect_required` means `collect` must save it. |
+| `ended` | The task is over. A `reason` appears when it ended without a final result. |
+| `unknown` | The records do not say. `reason` names why, and `last_output_at` shows the last output when there was any. |
+
+`activity.reason` is one of `stop_requested`, `collect_required`, `timed_out`,
+`idle_timed_out`, `cancelled`, `cancelled_before_launch`, `interrupted`,
+`records_unreadable`, `administratively_settled`, `runner_gone`,
+`queue_unconfirmed`, `not_submitted` or `not_reported`. The state is read from the
+task's records each time and is never saved. It is not publication authority:
+keep using `outcome` for the result. Silence alone never changes it. Gateway
+responses omit the field. A task on a remote machine with an earlier release
+does not report it.
+
+`status` checks a finished task's output by its recorded size and identity, not
+by reading it all again, so its cost does not grow with the output. `collect`,
+`result read`, `result save`, `logs`, `continue` and `recheck` still verify the
+content they use.
+
+Optional `alerts` on `status` says what became of the
+[question alerts](interaction.md#question-alerts) of an interactive task.
 
 Optional `continued_by` on local `status` and `collect` names the tasks that
 continued this one, so an old task ID leads to the newer task:

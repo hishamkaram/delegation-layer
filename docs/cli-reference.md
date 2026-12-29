@@ -32,6 +32,7 @@ input. Invalid requests keep exit `2` with scoped usage on the error stream.
 | `continue` | [Exact-session continuation](../skills/agent-integration/references/continuation.md) |
 | `recheck` | [Offline evidence recovery](../skills/agent-integration/references/result-handling.md#offline-recovery) |
 | `reply`, `steer`, `events` | [Interaction](../skills/agent-integration/references/interaction.md) |
+| `alerts show`, `alerts set` | [Question alerts](../skills/agent-integration/references/interaction.md#question-alerts) |
 | `workspace`, `checkpoint` | [Workspaces and checkpoints](../skills/agent-integration/references/workspaces.md) |
 | `teams register/update/delete/list/show`, `teams default show/set/clear` | [Team syntax and responses](../skills/agent-integration/references/command-reference.md#teams) · [Teams guide](teams.md) |
 | `schedule create/list/show/pause/resume/delete` | [Saved recurring definitions](../skills/agent-integration/references/command-reference.md#schedules) |
@@ -333,6 +334,7 @@ See [capabilities](../skills/agent-integration/references/command-reference.md#p
 
 See [interaction](../skills/agent-integration/references/interaction.md) and
 [how the mode is chosen](../skills/agent-integration/references/interaction.md#how-the-mode-is-chosen).
+`delegate alerts` owns the [question alerts](../skills/agent-integration/references/interaction.md#question-alerts).
 
 ## Observation commands
 

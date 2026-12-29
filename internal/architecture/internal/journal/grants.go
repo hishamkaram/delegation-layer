@@ -37,6 +37,7 @@ func Grants() []Grant {
 		}},
 		{transaction + "RemoveCacheRecord", []string{"internal/remote/observation"}},
 		{transaction + "ReplaceSchedulerRetention", []string{"internal/scheduler/host/internal/maintenance"}},
+		{transaction + "ReplaceAlertSetting", []string{"internal/alerts/setting"}},
 		{directory + "PutContext", []string{
 			"internal/taskdir",
 			"internal/inspection/operation",

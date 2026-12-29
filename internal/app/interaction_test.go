@@ -94,6 +94,16 @@ func TestDispatchRequestCarriesAnOmittedMode(t *testing.T) {
 
 func newAppInteractiveTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *taskdir.StartPermit) {
 	t.Helper()
+	store, td, permit := newReadyInteractiveTask(t)
+	if err := td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "question", TurnID: "turn", Blocking: true, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose", Options: []string{"Blue", "Red"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	return store, td, permit
+}
+
+// newReadyInteractiveTask has a ready provider that asked nothing yet.
+func newReadyInteractiveTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *taskdir.StartPermit) {
+	t.Helper()
 	store, source, _ := lifecyclefixture.NewAppTestTask(t, false)
 	req, meta, err := source.PreparedRecords()
 	if err != nil {
@@ -129,8 +139,6 @@ func newAppInteractiveTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *tas
 	})
 	for _, fn := range []func() error{func() error { return td.RecordStarted(0) }, td.BeginInteraction, func() error {
 		return td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn", Capabilities: &taskinteraction.InteractionCapabilities{Clarification: true}})
-	}, func() error {
-		return td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "question", TurnID: "turn", Blocking: true, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose", Options: []string{"Blue", "Red"}}}}})
 	}} {
 		if err = fn(); err != nil {
 			t.Fatal(err)

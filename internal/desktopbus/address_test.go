@@ -22,3 +22,21 @@ func TestAddressRequiresOneExplicitLocalTransport(t *testing.T) {
 		}
 	}
 }
+
+func TestUserAddressFallsBackOnlyWhenNoneIsNamed(t *testing.T) {
+	for _, tc := range []struct {
+		environment []string
+		want        string
+	}{
+		{[]string{"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/named", "XDG_RUNTIME_DIR=/run/user/1000"}, "/run/named"},
+		{[]string{"XDG_RUNTIME_DIR=/run/user/1000"}, "/run/user/1000/bus"},
+		{[]string{"DBUS_SESSION_BUS_ADDRESS=tcp:host=example", "XDG_RUNTIME_DIR=/run/user/1000"}, ""},
+		{[]string{"XDG_RUNTIME_DIR=run/user/1000"}, ""},
+		{nil, ""},
+	} {
+		got, err := UserAddress(tc.environment)
+		if got != tc.want || (err == nil) != (tc.want != "") {
+			t.Errorf("%v = %q, %v; want %q", tc.environment, got, err, tc.want)
+		}
+	}
+}

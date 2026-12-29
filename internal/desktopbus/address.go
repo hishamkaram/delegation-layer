@@ -37,6 +37,20 @@ func Address(environment []string) (string, error) {
 	return selectedSocket(values)
 }
 
+// UserAddress is Address, or the bus systemd gives each user when the
+// environment names none. Delegate's queue drops the bus variable but keeps
+// XDG_RUNTIME_DIR, so a task runner needs this.
+func UserAddress(environment []string) (string, error) {
+	if envsnapshot.Value(environment, "DBUS_SESSION_BUS_ADDRESS") != "" {
+		return Address(environment)
+	}
+	runtime := envsnapshot.Value(environment, "XDG_RUNTIME_DIR")
+	if runtime == "" || strings.ContainsAny(runtime, "\x00\r\n") {
+		return "", errAddress
+	}
+	return selectedSocket(map[string]string{"path": filepath.Join(runtime, "bus")})
+}
+
 func selectedSocket(values map[string]string) (string, error) {
 	if guid, supplied := values["guid"]; supplied {
 		if _, err := hex.DecodeString(guid); err != nil || len(guid) != 32 {

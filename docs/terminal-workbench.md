@@ -131,6 +131,11 @@ Choose `order:created` (default) or `order:observed` to sort by validated creati
 time or the original last-observed timestamp. Switching search/order resets the
 page cursor. Observation order never supplies a missing creation date.
 
+The State column shows what each task is doing, with the same
+[states as `delegate status`](../skills/agent-integration/references/result-handling.md#task-control-response).
+It is read with the visible rows and is never stored in the history database, so
+a row that was not refreshed yet says `not observed`.
+
 Supported status filters are `admission:`, `liveness:`, `publication:` and
 `status:`. They match **last-observed catalog values**, which can differ from a
 new visible-row observation. Admission, liveness and publication remain

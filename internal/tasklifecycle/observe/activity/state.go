@@ -64,6 +64,11 @@ type State struct {
 	LastOutputAt string `json:"last_output_at,omitempty"`
 }
 
+// RunnerActive reports whether the task's runner may still write records.
+func (s State) RunnerActive() bool {
+	return s.Name != Ended && s.Name != Unknown && s.Reason != CollectRequired
+}
+
 // Facts are validated task records, read together by Read.
 type Facts struct {
 	Evidence taskfacts.TaskEvidence

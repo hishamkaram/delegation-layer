@@ -8,6 +8,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/providerlaunch/identity"
 	"github.com/hishamkaram/delegation-layer/internal/app/providersession"
 	"github.com/hishamkaram/delegation-layer/internal/app/publicationview"
+	"github.com/hishamkaram/delegation-layer/internal/app/questionalerts"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/runnerstop"
 	"github.com/hishamkaram/delegation-layer/internal/app/sessionexpectation"
@@ -29,7 +30,9 @@ import (
 type Runtime struct {
 	Environment []string
 	Hooks       execution.Hooks
-	Fresh       func(string, taskspec.TaskRecord, metarecord.MetaRecord, execution.PreflightScope) (execution.Plan, error)
+	// RunnerExecutable isolates the programs that alert a person.
+	RunnerExecutable string
+	Fresh            func(string, taskspec.TaskRecord, metarecord.MetaRecord, execution.PreflightScope) (execution.Plan, error)
 }
 
 func (runtime Runtime) Run(response *controlresponse.Envelope, store *taskdir.Store, td *taskdir.TaskDir, req *taskspec.TaskRecord, profile providerprofile.PreparedProfile, client *pueue.Client, lifetimeChild *workerchild.Child) error {
@@ -64,6 +67,7 @@ func (runtime Runtime) Run(response *controlresponse.Envelope, store *taskdir.St
 		Lifetime: lifetimeChild.Lifetime(), Deadline: lifetimeChild.Deadline(), InheritedEnvironment: runtime.Environment,
 		PrepareEnvironment: launchorigin.Prepare(store),
 		Identity:           identityObserver, Hooks: runtime.Hooks,
+		Alerts: questionalerts.ForTask(store, td, req.Provider, runtime.RunnerExecutable, runtime.Environment),
 	})
 	if runResult.Outcome != nil {
 		publicationview.ForRunner(response, runResult.Outcome)

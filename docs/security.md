@@ -79,6 +79,12 @@ metadata and other global resources. Their capture is Git-content evidence,
 not a full filesystem backup or security sandbox. See
 [workspace limits](../skills/agent-integration/references/workspaces.md).
 
+A [question alert](../skills/agent-integration/references/interaction.md#question-alerts)
+holds only fixed words, IDs, the provider and the deadline. The question, paths
+and provider output never leave the task records for it. An alert command is the
+user's own program: Delegate runs it isolated, bounded and without a shell, but
+does not sandbox what it does.
+
 Replies answer specific native questions; steering supplies guidance within
 the existing task. Neither changes permission, model, workspace, or deadline.
 An uncertain delivery is never automatically repeated. The

@@ -17,6 +17,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/alerts"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/checkpoint"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/doctor"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/nativeaccess"
@@ -81,6 +82,7 @@ func commandTree() commandSpec {
 		{Name: "scheduler", AllowActionAfterSeparator: true, Summary: "Inspect or explicitly control the independent scheduler host", Children: []commandSpec{
 			{Name: "serve", Summary: "Run the independent host in this foreground terminal", ExitNotes: "  3 host shutdown/cleanup is still pending; inspect scheduler status.\n", Operands: "", Notes: "\nThis stays in the foreground. Start it in an independent terminal or tmux pane.\n"}, {Name: "status", Summary: "Inspect host readiness", ExitNotes: "  3 host readiness observation pending; inspect the response, not schedule success.\n"}, {Name: "stop", Summary: "Stop the host without cancelling admitted tasks", ExitNotes: "  3 host shutdown is pending; stop acceptance does not prove completed shutdown.\n"}, {Name: "run", Summary: "Run the foreground compatibility runtime", Operands: "", Notes: "\nThis stays in the foreground. Start it in an independent terminal or tmux pane.\n"}, {Name: "migrate", Summary: "Explicitly migrate a stopped scheduler", Operands: "", Notes: "\nStop the scheduler host before migration. Observation commands never migrate automatically.\n"},
 		}},
+		alerts.Spec[argumentParser](),
 		{Name: "teams", Register: func(fs *flag.FlagSet, p *argumentParser) error { return teamargs.Register(fs, &p.arguments.Values) }, Summary: "Manage optional scoped Teams and explicit member selection", Children: teamargs.Actions[argumentParser]()},
 		{Name: "devices", AllowActionAfterSeparator: true, Register: valueFlags(remote.Register), Summary: "Inspect configured SSH aliases and explicit trust", Children: []commandSpec{
 			leaf("list", "List SSH aliases without connecting", ""), {Name: "probe", Summary: "Explicitly probe a remote installation", ExitNotes: "  3 connectivity/observation uncertain; inspect the reported probe stages.\n", Notes: "\nRequired: --device SSH_ALIAS naming an existing SSH configuration alias. This explicitly connects; browsing does not.\n", Example: []string{"delegate", "devices", "probe", "--device", "review-mac", "--json"}}, {Name: "trust", Summary: "Enroll an explicitly verified host fingerprint", ExitNotes: "  3 connectivity/enrollment uncertain; inspect trust before repeating enrollment.\n", Notes: "\nRequired: --device SSH_ALIAS and --fingerprint VERIFIED_FINGERPRINT. Independently verify the exact host key before enrollment; trust is never automatic.\n", Example: []string{"delegate", "devices", "trust", "--device", "review-mac", "--fingerprint", "SHA256:VERIFIED_FINGERPRINT", "--json"}},
@@ -110,7 +112,7 @@ func argumentsForPath(path []string) Arguments {
 		a.Connector.Action = path[1]
 	case "filesystem", "task-read", "native-read":
 		reads.Configure(&a.Values, path)
-	case "supervisor", "scheduler", "tasks":
+	case "supervisor", "scheduler", "tasks", "alerts":
 		configureMaintenancePath(&a, path[1])
 	case "workspace":
 		a.WorkspaceAction = path[1]
@@ -141,6 +143,8 @@ func configureMaintenancePath(a *Arguments, action string) {
 		a.SchedulerAction = action
 	case "tasks":
 		a.TasksAction = action
+	case "alerts":
+		a.AlertsAction = action
 	}
 }
 

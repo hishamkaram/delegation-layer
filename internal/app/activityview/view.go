@@ -8,8 +8,6 @@ import (
 	"strings"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/observationdiag"
-	"github.com/hishamkaram/delegation-layer/internal/app/storeaccess"
-	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 )
@@ -17,15 +15,9 @@ import (
 // Observe reads the state through the same reader as the task list, so both
 // show the same one. It is secondary to the command: a failed read is reported
 // and leaves the state Unknown, or absent when the task cannot be found.
-// A remote command passes the root it was sent to as expected.
-func Observe(ctx context.Context, root, id string, registry predicate.Registry, expected *taskdir.RootPin, report func(error)) *activity.State {
-	reader, err := storeaccess.ReadRemote(ctx, root, registry, expected)
-	if err != nil {
-		observationdiag.Report(report, fmt.Errorf("delegate: task activity observation deferred: %w", err))
-		return nil
-	}
+func Observe(ctx context.Context, reader *taskdir.ReadOnlyStore, id string, report func(error)) *activity.State {
 	observed, err := activity.Read(ctx, reader, id)
-	if err = errors.Join(err, observed.Fault, reader.Close()); err != nil {
+	if err = errors.Join(err, observed.Fault); err != nil {
 		observationdiag.Report(report, fmt.Errorf("delegate: task activity observation deferred: %w", err))
 	}
 	if observed.State.Name == "" {

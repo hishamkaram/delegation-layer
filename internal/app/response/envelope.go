@@ -2,6 +2,8 @@ package response
 
 import (
 	"errors"
+	alertsetting "github.com/hishamkaram/delegation-layer/internal/alerts/setting"
+	alertsummary "github.com/hishamkaram/delegation-layer/internal/alerts/summary"
 
 	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/app/capability"
@@ -98,6 +100,10 @@ type Envelope struct {
 	Status          string                `json:"status,omitempty"`
 	// Activity is what the task is doing now. Only status reports it.
 	Activity *activity.State `json:"activity,omitempty"`
+	// Alerts is what became of the task's question alerts. Only status reports it.
+	Alerts *alertsummary.View `json:"alerts,omitempty"`
+	// AlertSetting is the saved choice. Only the alerts command reports it.
+	AlertSetting *alertsetting.Setting `json:"alert_setting,omitempty"`
 	// History is "pruned" only for a task whose history retention retired.
 	History           string                               `json:"history,omitempty"`
 	Retirement        *Retirement                          `json:"retirement,omitempty"`
