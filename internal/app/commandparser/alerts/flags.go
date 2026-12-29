@@ -9,6 +9,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/alerts/setting"
 	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	"github.com/hishamkaram/delegation-layer/internal/callback/limits"
 )
 
 func Spec[P any]() command.Spec[P] {
@@ -33,9 +34,26 @@ func Register(fs *flag.FlagSet, a *commandinput.Values) {
 	if a.AlertsAction != "set" {
 		return
 	}
-	fs.StringVar(&a.AlertDesktop, "desktop", "", "desktop alert: on or off")
-	fs.StringVar(&a.AlertCommand, "command", "", "clean absolute `PATH` of your own program, run once per question")
-	fs.DurationVar(&a.AlertTimeout, "timeout", 0, "time limit of your program, at most 1m (a new program starts with 10s)")
+	// Each value is checked here, so an empty one always means "not named".
+	fs.Func("desktop", "desktop alert: `on|off`", func(value string) error {
+		if value != "on" && value != "off" {
+			return errors.New("must be on or off")
+		}
+		a.AlertDesktop = value
+		return nil
+	})
+	fs.Func("command", "clean absolute `PATH` of your own program, run once per question", func(value string) error {
+		a.AlertCommand = value
+		return setting.Command{Executable: value, Timeout: setting.DefaultTimeout}.Validate()
+	})
+	fs.Func("timeout", "time limit `DURATION` of your program, at most 1m (a new program starts with 10s)", func(value string) error {
+		timeout, err := time.ParseDuration(value)
+		if err == nil && !limits.ValidTimeout(timeout) {
+			err = errors.New("must be positive and at most 1m")
+		}
+		a.AlertTimeout = timeout
+		return err
+	})
 	fs.BoolVar(&a.AlertClearCommand, "clear-command", false, "stop running your program")
 }
 
@@ -56,21 +74,13 @@ func Validate(a commandinput.Values, positional []string) error {
 }
 
 func validateChange(a commandinput.Values) error {
-	switch a.AlertDesktop {
-	case "", "on", "off":
-	default:
-		return errors.New("alerts set --desktop must be on or off")
-	}
 	if a.AlertClearCommand && (a.AlertCommand != "" || a.AlertTimeout != 0) {
 		return errors.New("alerts set --clear-command cannot be combined with --command or --timeout")
 	}
 	if a.AlertDesktop == "" && a.AlertCommand == "" && a.AlertTimeout == 0 && !a.AlertClearCommand {
 		return errors.New("alerts set requires --desktop, --command, --timeout or --clear-command")
 	}
-	if a.AlertCommand == "" {
-		return nil
-	}
-	return setting.Command{Executable: a.AlertCommand, Timeout: timeoutOrDefault(a)}.Validate()
+	return nil
 }
 
 // Change applies the validated flags to the saved choice.

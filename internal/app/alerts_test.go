@@ -149,6 +149,58 @@ func TestStatusSaysTheAlertFailedAndTheTaskStillWaits(t *testing.T) {
 	}
 }
 
+func TestStoppedTaskNoLongerAsksForAnAnswer(t *testing.T) {
+	store, td, _ := alertedTask(t, "exit 1")
+	stop, err := td.PrepareStop(strings.Repeat("c", 32), "user", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = errors.Join(stop.Consume(), stop.Release()); err != nil {
+		t.Fatal(err)
+	}
+	result := status(Arguments{Values: commandinput.Values{Root: store.Root, TaskID: td.TaskID}}, Dependencies{ResourceChecker: resourcecheck.Clear()})
+	if want := (activity.State{Name: activity.Finishing, Reason: activity.StopRequested}); result.err != nil || *result.response.Activity != want {
+		t.Fatalf("status = %+v, %v; want %+v", result.response.Activity, result.err, want)
+	}
+	if question := result.response.Alerts.Questions[0]; question.Waiting || question.Command != summary.Failed {
+		t.Fatalf("question = %+v; want an unanswerable question with its failed alert", question)
+	}
+}
+
+type logLines chan string
+
+func (l logLines) Write(line []byte) (int, error) {
+	l <- string(line)
+	return len(line), nil
+}
+
+func TestFailedAlertRecordIsReportedWithoutThePrivatePath(t *testing.T) {
+	reported := make(logLines, 10)
+	log.SetOutput(reported)
+	defer log.SetOutput(os.Stderr)
+	store, td, _ := newReadyInteractiveTask(t)
+	alerts := filepath.Join(td.Dir, "alerts")
+	if err := os.Mkdir(alerts, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(alerts, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
+	courier := questionalerts.ForTask(store, td, "codex:exec", "", nil)
+	courier.Begin()
+	defer courier.Stop()
+	select {
+	case line := <-reported:
+		if !strings.Contains(line, "record could not be opened") || !strings.Contains(line, "<state root>") || strings.Contains(line, store.Root) {
+			t.Fatalf("diagnostic = %q; want the cause without the state root's path", line)
+		}
+	case <-time.After(hanglimit.Duration):
+		t.Fatal("the failure was not reported")
+	}
+}
+
 func requireNoPrivateText(t *testing.T, td *taskdir.TaskDir, directory, diagnostics string) {
 	t.Helper()
 	received, err := os.ReadFile(filepath.Join(directory, "received"))

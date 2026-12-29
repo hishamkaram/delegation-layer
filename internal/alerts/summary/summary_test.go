@@ -31,7 +31,7 @@ func TestDeliveryIsDerivedFromRecordsAndTheRunner(t *testing.T) {
 			}
 			view := Resolve(&alertrecord.History{Session: &alertrecord.Session{Desktop: !tc.off}, Questions: []alertrecord.Saved{saved}}, tc.running)
 			question := view.Questions[0]
-			if question.Desktop != tc.want || question.Command != ChannelOff || question.Waiting != tc.running {
+			if question.Desktop != tc.want || question.Command != ChannelOff || !question.Waiting {
 				t.Fatalf("question = %+v, want desktop %q", question, tc.want)
 			}
 		})

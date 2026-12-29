@@ -87,7 +87,7 @@ func Resolve(history *alertrecord.History, running bool) *View {
 	}
 	for _, saved := range history.Questions {
 		view.Questions = append(view.Questions, Question{
-			RequestID: saved.Question.RequestID, Question: saved.Question.Number, Waiting: saved.Waiting && running,
+			RequestID: saved.Question.RequestID, Question: saved.Question.Number, Waiting: saved.Waiting,
 			Desktop: delivery(*session, saved, alertrecord.Desktop, running),
 			Command: delivery(*session, saved, alertrecord.Command, running),
 		})

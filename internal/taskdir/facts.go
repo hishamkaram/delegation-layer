@@ -78,19 +78,7 @@ func (r *ReadOnlyStore) readTaskEvidenceWithPin(ctx context.Context, id string, 
 		return evidence, r.store.requireTaskNotRetiredContext(ctx, id)
 	}
 	td := &TaskDir{store: r.store, TaskID: id, Dir: filepath.Join(r.store.Root, "tasks", id)}
-	// The lifetime owner records native worker Wait after the runner seals or
-	// publishes normal completion. Read closure first, then publication: an
-	// advancing writer must not pair new closure with an older no-seal view.
-	evidence.Lifetime, err = lifetimeread.LoadEvidence(ctx, td)
-	if err != nil {
-		return evidence, err
-	}
-	if output == compareOutputSizes {
-		evidence.Inspection, err = td.ReportContext(ctx)
-	} else {
-		evidence.Inspection, err = td.InspectContext(ctx)
-	}
-	if err != nil {
+	if err = readClosureAndPublication(ctx, td, &evidence, output); err != nil {
 		return evidence, err
 	}
 	if err = readTaskEvidenceRecords(ctx, td, &evidence, output); err != nil {
@@ -115,6 +103,25 @@ func (r *ReadOnlyStore) readTaskEvidenceWithPin(ctx context.Context, id string, 
 	}
 	evidence.Logs, err = td.LogDescriptorsContext(ctx)
 	return evidence, errors.Join(err, ctx.Err())
+}
+
+// readClosureAndPublication reads closure first, then publication. The lifetime
+// owner records native worker Wait after the runner seals or publishes normal
+// completion: an advancing writer must not pair new closure with an older
+// no-seal view.
+func readClosureAndPublication(ctx context.Context, td *TaskDir, evidence *taskfacts.TaskEvidence, output outputCheck) error {
+	var lifetimeErr, err error
+	evidence.Lifetime, lifetimeErr = lifetimeread.LoadEvidence(ctx, td)
+	if output == compareOutputSizes && ctx.Err() == nil {
+		// A report still names a published outcome beside a damaged lifetime.
+		evidence.Inspection, err = td.ReportContext(ctx)
+		return errors.Join(lifetimeErr, err)
+	}
+	if lifetimeErr != nil {
+		return lifetimeErr
+	}
+	evidence.Inspection, err = td.InspectContext(ctx)
+	return err
 }
 
 func readTaskEvidenceRecords(ctx context.Context, td *TaskDir, evidence *taskfacts.TaskEvidence, output outputCheck) error {

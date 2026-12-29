@@ -187,6 +187,13 @@ func TestSilentDesktopEndsAtTheLimitOrWithTheTask(t *testing.T) {
 	}
 }
 
+func TestSocketDeadlineBeforeTheContextTimerIsStillTheLimit(t *testing.T) {
+	expired := &net.OpError{Op: "read", Net: "unix", Err: os.ErrDeadlineExceeded}
+	if state := notified(t.Context(), expired); state != alertrecord.TimedOut {
+		t.Fatalf("state = %q, want %q", state, alertrecord.TimedOut)
+	}
+}
+
 func TestHostWithoutABusIsUnavailable(t *testing.T) {
 	for _, environment := range [][]string{nil, {"XDG_RUNTIME_DIR=" + t.TempDir()}, {"DBUS_SESSION_BUS_ADDRESS=tcp:host=example"}} {
 		state, err := Sender{Environment: environment}.notify(t.Context(), testNotice(t))

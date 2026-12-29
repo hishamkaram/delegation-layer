@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -61,6 +62,17 @@ func TestStatusAndTaskListShowTheSameState(t *testing.T) {
 		"finished": {
 			prepare: func(t *testing.T) (string, string, Dependencies) {
 				store, td := finishedAppTask(t)
+				return store.Root, td.TaskID, idle
+			},
+			want: activity.State{Name: activity.Ended},
+		},
+		"finished beside a damaged lifetime record": {
+			prepare: func(t *testing.T) (string, string, Dependencies) {
+				store, td := finishedAppTask(t)
+				if err := os.MkdirAll(filepath.Join(td.Dir, "lifetime"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				testfile.Write(t, filepath.Join(td.Dir, "lifetime", "worker-wait.json"), []byte("damaged"))
 				return store.Root, td.TaskID, idle
 			},
 			want: activity.State{Name: activity.Ended},

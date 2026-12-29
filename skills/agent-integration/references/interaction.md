@@ -159,9 +159,9 @@ the newest 16 questions; `omitted_questions` counts older ones:
 | `pending`, `sending` | Not tried yet, or being tried now. |
 | `accepted` | The system or the program took the alert. This does not prove that a person saw it. |
 | `failed`, `timed_out` | It was refused, or it did not finish in time. |
-| `unavailable` | There is no desktop to show it on, or the program could not be started. |
+| `unavailable` | There is no desktop to show it on, or the program is missing or not executable. |
 | `not_sent` | The task ended before the alert was tried. |
-| `may_not_have_arrived` | It was tried, but nothing proves the outcome, for example after a crash. |
+| `may_not_have_arrived` | It was tried, but nothing proves the outcome: for example after a crash, or when the system could not run the program. |
 
 Delegate records an attempt before it sends, so it never sends the same alert
 twice, even after a restart. An alert never changes the task: when one fails, the

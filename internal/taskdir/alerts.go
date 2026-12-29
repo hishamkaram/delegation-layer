@@ -91,11 +91,8 @@ func (td *TaskDir) recordAlert(ctx context.Context, name string, record any) err
 // ReadTaskAlerts reads what a task recorded about its question alerts. It
 // returns nil for a task that cannot ask questions.
 func (r *ReadOnlyStore) ReadTaskAlerts(ctx context.Context, id string) (history *alertrecord.History, resultErr error) {
-	resultErr = r.readTaskView(ctx, id, func(td *TaskDir) error {
-		request, err := td.RecordedRequest()
-		if err != nil || !request.RequestedConfig.Interactive {
-			return err
-		}
+	resultErr = r.readInteractiveTask(ctx, id, func(td *TaskDir) error {
+		var err error
 		history, err = td.alertHistory()
 		return err
 	})
@@ -117,7 +114,7 @@ func (td *TaskDir) alertHistory() (*alertrecord.History, error) {
 	case !task.RecordAbsent(err):
 		return nil, err
 	}
-	events, state, err := td.interactionRecords()
+	events, state, err := td.observedInteraction()
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +122,7 @@ func (td *TaskDir) alertHistory() (*alertrecord.History, error) {
 	history.Omitted = max(0, len(asked)-shownAlertQuestions)
 	for _, question := range asked[history.Omitted:] {
 		saved := alertrecord.Saved{Question: question, Claimed: map[alertrecord.Channel]bool{}, Results: map[alertrecord.Channel]alertrecord.State{}}
-		saved.Waiting = !state.Closed && slices.ContainsFunc(state.PendingRequests, func(pending taskinteraction.InteractionRequest) bool { return pending.ID == question.RequestID })
+		saved.Waiting = slices.ContainsFunc(state.PendingRequests, func(pending taskinteraction.InteractionRequest) bool { return pending.ID == question.RequestID })
 		for _, channel := range alertrecord.Channels() {
 			if err = td.readAttempt(&saved, channel); err != nil {
 				return nil, err

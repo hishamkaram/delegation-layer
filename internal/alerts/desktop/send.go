@@ -5,6 +5,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"os"
 	"runtime"
 	"time"
 
@@ -93,7 +94,8 @@ func notified(ctx context.Context, err error) alertrecord.State {
 			return alertrecord.Uncertain
 		}
 		return alertrecord.Failed
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+	// The socket and ctx share one deadline, and either can report it first.
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
 		return alertrecord.TimedOut
 	}
 	return alertrecord.Uncertain
