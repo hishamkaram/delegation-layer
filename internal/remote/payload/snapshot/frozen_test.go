@@ -8,11 +8,13 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/bytejournal"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
 func TestResumeFreezeRefusesLinkedSourceAfterManifest(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store := supervisorfixtureinspection.NewInspectionStore(t)
 	id := strings.Repeat("d", 32)
 	source := t.TempDir()
@@ -24,16 +26,16 @@ func TestResumeFreezeRefusesLinkedSourceAfterManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	journal, err := store.OpenRemoteReferenceContext(t.Context(), id, true)
+	journal, err := store.OpenRemoteReferenceContext(ctx, id, true)
 	if err != nil {
 		t.Fatal(errors.Join(err, root.Close()))
 	}
 	// Persist exactly the production manifest, stopping before any stage exists.
-	err = journal.WithLock(t.Context(), func(tx *taskdir.ControlTransaction) error {
+	err = journal.WithLock(ctx, func(tx *taskdir.ControlTransaction) error {
 		if _, layoutErr := bytejournal.SnapshotLayout(tx, true); layoutErr != nil {
 			return layoutErr
 		}
-		_, manifestErr := snapshotManifest(t.Context(), tx, root, []string{"input"})
+		_, manifestErr := snapshotManifest(ctx, tx, root, []string{"input"})
 		return manifestErr
 	})
 	if err = errors.Join(err, journal.Close(), root.Close()); err != nil {
@@ -43,7 +45,7 @@ func TestResumeFreezeRefusesLinkedSourceAfterManifest(t *testing.T) {
 	if err = os.Link(input, alias); err != nil {
 		t.Fatal(err)
 	}
-	manifest, snapshot, err := PrepareSnapshot(t.Context(), store, id, source, []string{"input"})
+	manifest, snapshot, err := PrepareSnapshot(ctx, store, id, source, []string{"input"})
 	if err == nil || snapshot != nil || len(manifest.Entries) != 0 {
 		t.Fatalf("resumed freeze accepted linked input: manifest=%+v snapshot=%v err=%v", manifest, snapshot, errors.Join(err, closeRoot(snapshot)))
 	}

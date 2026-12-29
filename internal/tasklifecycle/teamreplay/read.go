@@ -1,8 +1,6 @@
 package teamreplay
 
 import (
-	"errors"
-
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
@@ -13,27 +11,16 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/teamintent"
 )
 
+// Recorded returns the saved request a Team dispatch repeats. exists is false
+// while creation can still save one; the caller then selects the Member again.
 func Recorded(store *taskdir.Store, id string, request dispatchrequest.DispatchRequest) (record *taskspec.TaskRecord, exists bool, resultErr error) {
-	td, err := store.OpenTask(id)
-	if task.RecordAbsent(err) {
-		present, inspectErr := store.TaskEntryExists(id)
-		if inspectErr != nil || present {
-			return nil, present, prooferr.Classify(task.ErrEvidenceFault, err, inspectErr)
-		}
-		return nil, false, nil
+	record, exists, err := store.SavedRequest(id)
+	if err != nil || !exists {
+		return nil, exists, err
 	}
-	if err != nil {
-		return nil, false, err
-	}
-	defer func() { resultErr = errors.Join(resultErr, td.Close()) }()
-	record, err = td.RecordedRequest()
-	if err != nil {
-		return nil, true, td.ProvePreparedRefusal(err)
-	}
-	// Only a conflict depends on the saved intent. Path resolution and
-	// parsing the caller's budget may fail independently.
+	// The read above proved the saved intent this comparison refuses on.
 	if err = Validate(request, record); err != nil {
-		return nil, true, Refusal(td, err)
+		return nil, true, err
 	}
 	return record, true, nil
 }
@@ -61,9 +48,5 @@ func Validate(request dispatchrequest.DispatchRequest, old *taskspec.TaskRecord)
 		}
 	}
 	intent := taskteam.TeamIntent{Provider: request.Provider, Auto: request.Auto, Config: request.Config}
-	budget, err := old.ExecutionBudget()
-	if err != nil {
-		return err
-	}
-	return teamintent.Compare(intent, old.Team.Intent, old.Provider, budget)
+	return teamintent.Compare(intent, request.InteractionOmitted, old)
 }

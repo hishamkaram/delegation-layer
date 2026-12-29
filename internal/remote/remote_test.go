@@ -176,6 +176,10 @@ func TestControlIDPayloadConflictPersistsAcrossHandles(t *testing.T) {
 
 func TestBriefExceedingControlLimitRetainsExactBytes(t *testing.T) {
 	ref, _ := testReference(t)
+	// The brief spans many durable records. Without a caller deadline they all
+	// share the task store's short fallback, which a slow host can exceed.
+	ctx, cancel := context.WithTimeout(t.Context(), DefaultTransferTimeout)
+	defer cancel()
 	// A distinct reference stores a brief that cannot fit one control record.
 	intent := remotetest.BriefIntent()
 	intent.TaskID = strings.Repeat("e", 32)
@@ -188,7 +192,7 @@ func TestBriefExceedingControlLimitRetainsExactBytes(t *testing.T) {
 			t.Error(closeErr)
 		}
 	}()
-	large, err := OpenReference(context.Background(), store, intent.TaskID, true)
+	large, err := OpenReference(ctx, store, intent.TaskID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,16 +203,16 @@ func TestBriefExceedingControlLimitRetainsExactBytes(t *testing.T) {
 	}()
 	data := bytes.Repeat([]byte("q"), protocol.MaxControlBytes+5)
 	intent.Brief = protocol.Descriptor{Name: "brief", Length: int64(len(data)), SHA256: taskdigest.ComputeSHA256(data)}
-	if err = large.SaveIntent(context.Background(), intent, data); err != nil {
+	if err = large.SaveIntent(ctx, intent, data); err != nil {
 		t.Fatal(err)
 	}
-	read, err := large.readAdmission(t.Context(), true, false)
+	read, err := large.readAdmission(ctx, true, false)
 	if err != nil || !bytes.Equal(read.brief, data) {
 		t.Fatalf("brief differs: %v", err)
 	}
 	changed := remotetest.BriefIntent()
 	changed.Provider = "codex:exec"
-	if err = ref.SaveIntent(context.Background(), changed, []byte("hello")); !errors.Is(err, protocol.ErrConflict) {
+	if err = ref.SaveIntent(ctx, changed, []byte("hello")); !errors.Is(err, protocol.ErrConflict) {
 		t.Fatalf("conflicting immutable intent accepted: %v", err)
 	}
 }

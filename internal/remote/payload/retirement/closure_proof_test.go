@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/transferfixture"
 	remotesnapshot "github.com/hishamkaram/delegation-layer/internal/remote/payload/snapshot"
 	remotetombstone "github.com/hishamkaram/delegation-layer/internal/remote/payload/tombstone"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskremote "github.com/hishamkaram/delegation-layer/internal/task/remotebinding"
@@ -41,25 +42,26 @@ func taskRetirementWitnesses(root string, td *taskdir.TaskDir) []retirementWitne
 // and no tombstone. With every proof succeeding the same apply retires them.
 func requireRetirementProvesWitnesses(t *testing.T, store *taskdir.Store, id string, role remotedata.Role, witnesses []retirementWitness, present func(*testing.T)) {
 	t.Helper()
+	ctx := transferbudget.Context(t)
 	reader := taskfixture.Reader(t, store)
 	for _, witness := range witnesses {
 		fault := prooffixture.NewBarrier(witness.directory, true)
 		reader.SetFaultInjector(fault)
-		preview, err := PreviewRetirement(t.Context(), reader, id, role)
+		preview, err := PreviewRetirement(ctx, reader, id, role)
 		if err != nil || !preview.Retirable || len(preview.Blockers) != 0 || fault.Barriers() != 0 {
 			t.Fatalf("%s: preview = %+v, %v after %d barriers; want retirable and no barrier", witness.name, preview, err, fault.Barriers())
 		}
-		report, err := applyRetirement(t.Context(), store, reader, id, role)
+		report, err := applyRetirement(ctx, store, reader, id, role)
 		if !errors.Is(err, prooferr.ErrUncertainDurability) || report.Applied || fault.Refused() != 1 {
 			t.Fatalf("%s: apply over an unproven record = %+v, %v after %d refused proofs; want uncertain durability from one", witness.name, report, err, fault.Refused())
 		}
-		if _, retired, readErr := remotetombstone.ReadRetirement(t.Context(), reader, id, role); readErr != nil || retired {
+		if _, retired, readErr := remotetombstone.ReadRetirement(ctx, reader, id, role); readErr != nil || retired {
 			t.Fatalf("%s: tombstone published over an unproven record: retired=%v %v", witness.name, retired, readErr)
 		}
 		present(t)
 	}
 	reader.SetFaultInjector(nil)
-	if report, err := applyRetirement(t.Context(), store, reader, id, role); err != nil || !report.Applied {
+	if report, err := applyRetirement(ctx, store, reader, id, role); err != nil || !report.Applied {
 		t.Fatalf("apply over proven records = %+v, %v; want applied", report, err)
 	}
 }
@@ -68,6 +70,7 @@ func requireRetirementProvesWitnesses(t *testing.T, store *taskdir.Store, id str
 // terminal records, its closure and its capture receipt, so each is proven
 // durable first. A preview reads the same records and syncs nothing.
 func TestRetirementApplyProvesOwnTaskRecordsAndPreviewSyncsNothing(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, seed, original := lifecyclefixture.NewAppTestTask(t, false)
 	_, meta, err := seed.PreparedRecords()
 	if err != nil {
@@ -90,7 +93,7 @@ func TestRetirementApplyProvesOwnTaskRecordsAndPreviewSyncsNothing(t *testing.T)
 		t.Fatal(err)
 	}
 	taskfixture.Complete(t, td)
-	if _, err = remotecapture.CaptureOutputs(t.Context(), store, td); err != nil {
+	if _, err = remotecapture.CaptureOutputs(ctx, store, td); err != nil {
 		t.Fatal(err)
 	}
 	requireRetirementProvesWitnesses(t, store, req.TaskID, remotedata.Destination, taskRetirementWitnesses(store.Root, td), func(t *testing.T) {
@@ -115,6 +118,7 @@ func TestRetirementApplyProvesOwnTaskRecordsAndPreviewSyncsNothing(t *testing.T)
 // records, closure and capture receipt are each proven before the owner's
 // bytes are deleted.
 func TestRetirementApplyProvesConsumerRecordsAndPreviewSyncsNothing(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	owner, id := transferfixture.SentOrigin(t)
 	consumer, seed, original := lifecyclefixture.NewAppTestTask(t, false)
 	_, meta, err := seed.PreparedRecords()
@@ -129,7 +133,7 @@ func TestRetirementApplyProvesConsumerRecordsAndPreviewSyncsNothing(t *testing.T
 		t.Fatal(err)
 	}
 	req.CanonicalCwd = filepath.Join(path, "workspace")
-	use, err := consumer.BeginRemoteDataUse(t.Context(), req)
+	use, err := consumer.BeginRemoteDataUse(ctx, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +142,7 @@ func TestRetirementApplyProvesConsumerRecordsAndPreviewSyncsNothing(t *testing.T
 			t.Error(e)
 		}
 	})
-	if err = use.Register(t.Context()); err != nil {
+	if err = use.Register(ctx); err != nil {
 		t.Fatal(err)
 	}
 	meta.TaskID, meta.SpecSHA256 = req.TaskID, ""
@@ -155,12 +159,12 @@ func TestRetirementApplyProvesConsumerRecordsAndPreviewSyncsNothing(t *testing.T
 		t.Fatal(err)
 	}
 	taskfixture.Complete(t, td)
-	if _, err = remotecapture.CaptureOutputs(t.Context(), consumer, td); err != nil {
+	if _, err = remotecapture.CaptureOutputs(ctx, consumer, td); err != nil {
 		t.Fatal(err)
 	}
 	requireRetirementProvesWitnesses(t, owner, id, remotedata.Origin, taskRetirementWitnesses(consumer.Root, td), func(t *testing.T) {
 		t.Helper()
-		_, snapshot, loadErr := remotesnapshot.LoadSnapshot(t.Context(), owner, id)
+		_, snapshot, loadErr := remotesnapshot.LoadSnapshot(ctx, owner, id)
 		if loadErr != nil {
 			t.Fatalf("owner bytes deleted over an unproven consumer record: %v", loadErr)
 		}
@@ -168,7 +172,7 @@ func TestRetirementApplyProvesConsumerRecordsAndPreviewSyncsNothing(t *testing.T
 			t.Error(closeErr)
 		}
 	})
-	if _, _, err = remotesnapshot.LoadSnapshot(t.Context(), owner, id); !errors.Is(err, taskdir.ErrRemoteDataRetired) {
+	if _, _, err = remotesnapshot.LoadSnapshot(ctx, owner, id); !errors.Is(err, taskdir.ErrRemoteDataRetired) {
 		t.Fatalf("snapshot after the proven retirement = %v, want retired", err)
 	}
 }

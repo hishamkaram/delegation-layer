@@ -25,7 +25,7 @@ func Capabilities() *Support {
 }
 
 func ListSummary(description workspacedescription.Description) workspacedescription.Description {
-	return workspacedescription.Description{ID: description.ID, Isolation: description.Isolation, State: description.State, BaseOID: description.BaseOID, SourceChangesExcluded: description.SourceChangesExcluded, EvidenceState: description.EvidenceState, NextAction: description.NextAction}
+	return workspacedescription.Description{ID: description.ID, Isolation: description.Isolation, State: description.State, HeldByTaskID: description.HeldByTaskID, BaseOID: description.BaseOID, SourceChangesExcluded: description.SourceChangesExcluded, EvidenceState: description.EvidenceState, NextAction: description.NextAction}
 }
 
 func WriteHuman(output *strings.Builder, item *workspacedescription.Description, entries []workspacedescription.Description, cursor string) {
@@ -42,6 +42,9 @@ func WriteHuman(output *strings.Builder, item *workspacedescription.Description,
 
 func writeHumanWorkspace(output *strings.Builder, workspace workspacedescription.Description) {
 	fmt.Fprintf(output, "workspace=%s state=%s evidence=%s", workspace.ID, workspace.State, workspace.EvidenceState)
+	if workspace.HeldByTaskID != "" {
+		fmt.Fprintf(output, " held_by_task=%s", workspace.HeldByTaskID)
+	}
 	if workspace.CanonicalCwd != "" {
 		fmt.Fprintf(output, " cwd=%q", workspace.CanonicalCwd)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/capturerecord"
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/prooffixture"
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/taskfixture"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	filereceipt "github.com/hishamkaram/delegation-layer/internal/remotefiles/capture/receipt"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
@@ -38,22 +39,23 @@ func requireNoCaptureRecord(t *testing.T, store *taskdir.Store, id, name string)
 // repeated capture proves the completion and its file records: with the proof
 // failing it returns no receipt, and a retry returns the same one.
 func TestRemoteCaptureProvesACompletedReceiptBeforeReturningIt(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, td, request := newRemoteCaptureTask(t)
 	if err := os.WriteFile(filepath.Join(request.CanonicalCwd, "result.txt"), []byte("sealed output"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	taskfixture.SeedClosure(t, td)
-	first, err := CaptureOutputs(t.Context(), store, td)
+	first, err := CaptureOutputs(ctx, store, td)
 	if err != nil {
 		t.Fatal(err)
 	}
 	fault := armCaptureProofFault(t, store, request.TaskID)
-	refused, err := CaptureOutputs(t.Context(), store, td)
+	refused, err := CaptureOutputs(ctx, store, td)
 	if !errors.Is(err, prooferr.ErrUncertainDurability) || !reflect.DeepEqual(refused, filereceipt.Receipt{}) || fault.Refused() == 0 {
 		t.Fatalf("repeat over an unproven completion = %+v, %v after %d refused proofs; want uncertain durability and no receipt", refused, err, fault.Refused())
 	}
 	fault.Disarm()
-	repeated, err := CaptureOutputs(t.Context(), store, td)
+	repeated, err := CaptureOutputs(ctx, store, td)
 	if err != nil || !reflect.DeepEqual(repeated, first) {
 		t.Fatalf("repeat over a proven completion = %+v, %v; want the first receipt", repeated, err)
 	}
@@ -63,18 +65,19 @@ func TestRemoteCaptureProvesACompletedReceiptBeforeReturningIt(t *testing.T) {
 // outside the journal. With the start unproven nothing is captured: no output
 // directory and no file record exist. A retry over a proven start captures.
 func TestRemoteCaptureProvesAResumedStartBeforeCapturingBytes(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, td, request := newRemoteCaptureTask(t)
 	if err := os.WriteFile(filepath.Join(request.CanonicalCwd, "result.txt"), []byte("sealed output"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	taskfixture.SeedClosure(t, td)
-	journal, err := store.OpenRemoteCaptureContext(t.Context(), request.TaskID, true)
+	journal, err := store.OpenRemoteCaptureContext(ctx, request.TaskID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	began := time.Now().UTC()
 	start := capturerecord.Start{Provenance: filereceipt.Provenance{OriginRootID: request.Remote.OriginRootID, RootID: request.RootID, TaskID: request.TaskID}, CapturedAt: began.Format(time.RFC3339Nano), Deadline: began.Add(window.Budget).Format(time.RFC3339Nano), Count: len(request.Remote.OutputPaths)}
-	_, err = journal.PutContext(t.Context(), "started.json", start)
+	_, err = journal.PutContext(ctx, "started.json", start)
 	if err = errors.Join(err, journal.Close()); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +87,7 @@ func TestRemoteCaptureProvesAResumedStartBeforeCapturingBytes(t *testing.T) {
 	}
 
 	fault := armCaptureProofFault(t, store, request.TaskID)
-	refused, err := CaptureOutputs(t.Context(), store, td)
+	refused, err := CaptureOutputs(ctx, store, td)
 	if !errors.Is(err, prooferr.ErrUncertainDurability) || !reflect.DeepEqual(refused, filereceipt.Receipt{}) || fault.Refused() == 0 {
 		t.Fatalf("resume over an unproven start = %+v, %v after %d refused proofs; want uncertain durability and no receipt", refused, err, fault.Refused())
 	}
@@ -93,7 +96,7 @@ func TestRemoteCaptureProvesAResumedStartBeforeCapturingBytes(t *testing.T) {
 	}
 	requireNoCaptureRecord(t, store, request.TaskID, "file-00000.json")
 	fault.Disarm()
-	receipt, err := CaptureOutputs(t.Context(), store, td)
+	receipt, err := CaptureOutputs(ctx, store, td)
 	if err != nil || len(receipt.Files) != 2 || receipt.Files[1].Status != "captured" || receipt.CapturedAt != start.CapturedAt {
 		t.Fatalf("resume over a proven start = %+v, %v; want the saved start's capture", receipt, err)
 	}
@@ -102,12 +105,13 @@ func TestRemoteCaptureProvesAResumedStartBeforeCapturingBytes(t *testing.T) {
 // A resumed capture that retained every file record publishes its completion
 // from them. With those records unproven no completion is published.
 func TestRemoteCaptureProvesRetainedFilesBeforePublishingCompletion(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, td, request := newRemoteCaptureTask(t)
 	if err := os.WriteFile(filepath.Join(request.CanonicalCwd, "result.txt"), []byte("sealed output"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	taskfixture.SeedClosure(t, td)
-	first, err := CaptureOutputs(t.Context(), store, td)
+	first, err := CaptureOutputs(ctx, store, td)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,13 +120,13 @@ func TestRemoteCaptureProvesRetainedFilesBeforePublishingCompletion(t *testing.T
 		t.Fatal(err)
 	}
 	fault := armCaptureProofFault(t, store, request.TaskID)
-	refused, err := CaptureOutputs(t.Context(), store, td)
+	refused, err := CaptureOutputs(ctx, store, td)
 	if !errors.Is(err, prooferr.ErrUncertainDurability) || !reflect.DeepEqual(refused, filereceipt.Receipt{}) || fault.Refused() == 0 {
 		t.Fatalf("completion over unproven file records = %+v, %v after %d refused proofs; want uncertain durability and no receipt", refused, err, fault.Refused())
 	}
 	requireNoCaptureRecord(t, store, request.TaskID, "complete.json")
 	fault.Disarm()
-	receipt, err := CaptureOutputs(t.Context(), store, td)
+	receipt, err := CaptureOutputs(ctx, store, td)
 	if err != nil || !reflect.DeepEqual(receipt.Files, first.Files) || receipt.CapturedAt != first.CapturedAt {
 		t.Fatalf("completion over proven file records = %+v, %v; want the retained files", receipt, err)
 	}

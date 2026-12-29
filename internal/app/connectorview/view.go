@@ -42,20 +42,22 @@ func Barrier(state *originadmission.Record) *OriginBarrier {
 	return &OriginBarrier{GatewayID: state.GatewayID, RecoveryID: state.RecoveryID, Generation: state.Generation, AdmissionOpen: state.AdmissionOpen}
 }
 
-// Policy is invocation-local presentation state. Only a
-// successfully validated Origin load may select the binding projection.
+// Policy is invocation-local presentation state. Only a successfully validated
+// Origin load may select a Gateway projection. An Origin without a binding
+// still identifies a Gateway, which selects Legacy.
 type Policy uint8
 
 const (
-	Legacy Policy = iota
+	Local Policy = iota
+	Legacy
 	Binding
 )
 
 func (policy Policy) WithOrigin(origin taskorigin.GatewayOrigin) Policy {
-	if origin.Binding != "" {
+	if origin.Binding != "" || policy == Binding {
 		return Binding
 	}
-	return policy
+	return Legacy
 }
 
 // BindingCopy deduplicates features on the output copy only.

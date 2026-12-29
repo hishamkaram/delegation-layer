@@ -3,6 +3,7 @@ package response
 import (
 	"errors"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/app/capability"
 	"github.com/hishamkaram/delegation-layer/internal/app/checkpointview"
 	"github.com/hishamkaram/delegation-layer/internal/app/connectorview"
@@ -87,9 +88,12 @@ type Envelope struct {
 	RootID                 string                                  `json:"root_id,omitempty"`
 	TaskID                 string                                  `json:"task_id,omitempty"`
 	TaskRecord             string                                  `json:"task_record,omitempty"`
-	Team                   *taskteam.TeamContext                   `json:"team,omitempty"`
-	ParentTaskID           string                                  `json:"parent_task_id,omitempty"`
-	Status                 string                                  `json:"status,omitempty"`
+	// InteractionMode is the mode a dispatch, continue or preflight settled, or
+	// the saved mode of the task a retry found. It is absent before that.
+	InteractionMode interactionmode.Mode  `json:"interaction_mode,omitempty"`
+	Team            *taskteam.TeamContext `json:"team,omitempty"`
+	ParentTaskID    string                `json:"parent_task_id,omitempty"`
+	Status          string                `json:"status,omitempty"`
 	// History is "pruned" only for a task whose history retention retired.
 	History           string                               `json:"history,omitempty"`
 	Retirement        *Retirement                          `json:"retirement,omitempty"`

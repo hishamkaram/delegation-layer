@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,6 +19,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/connectorrequest"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/connectorfixture"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/gatewayschema"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/preparedbytes"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/recordedcase"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/recordedoutput"
@@ -220,6 +222,67 @@ func TestGuardedContinuationPublicRoundTripAndStableIDReplay(t *testing.T) {
 	assertGuardedRoundTripResult(t, fixture.deps, predecessor, successor, fresh)
 	fixture.assertPredecessorUnchanged(t)
 	assertOrdinarySubmissionCommandCount(t, fixture.commandLog, "add", 1)
+}
+
+// The pinned Gateway sends an origin with a binding or, for a project alias,
+// without one. It must be able to read either reply after the task exists.
+func TestGatewayReadsAdmissionRepliesWithAndWithoutABinding(t *testing.T) {
+	reply := gatewayschema.Load(t, "internal/connector", "cliResponse")
+	for _, binding := range []string{"", "opaque"} {
+		for _, mode := range []string{"ordinary", "interactive"} {
+			t.Run("binding="+binding+"/"+mode, func(t *testing.T) {
+				for name, response := range gatewayAdmissionReplies(t, binding, mode == "interactive") {
+					if rejected := gatewayschema.Rejected(t, response, reply); len(rejected) != 0 {
+						t.Errorf("%s created a task, but the pinned Gateway rejects the reply for %v", name, rejected)
+					}
+				}
+			})
+		}
+	}
+}
+
+func gatewayAdmissionReplies(t *testing.T, binding string, interactive bool) map[string][]byte {
+	t.Helper()
+	testCase, found := recordedcase.Named("codex/read-only")
+	if !found {
+		t.Fatal("Codex read-only fixture is unavailable")
+	}
+	fixture := newRecordedEnvironmentFixture(t, testCase)
+	predecessor := newGuardedRoundTripPredecessor(t, fixture)
+	fresh := predecessor.Origin
+	fresh.OperationID, fresh.GatewayRequestSHA256, fresh.Binding = "fresh", strings.Repeat("b", 64), binding
+	successor := fresh
+	successor.OperationID = "successor"
+	replies := map[string][]byte{}
+	for name, arguments := range map[string][]string{
+		"dispatch": guardedDispatchCLIArguments(t, fixture, predecessor, fresh),
+		"continue": guardedContinuationCLIArguments(t, predecessor, predecessor.Origin, successor),
+	} {
+		var stdout, stderr bytes.Buffer
+		code := Run(append(arguments, fmt.Sprintf("--interactive=%t", interactive)), &stdout, &stderr, fixture.deps)
+		if code != 0 || !strings.Contains(stdout.String(), `"task_record":"created"`) {
+			t.Fatalf("%s: exit %d, stdout %s, stderr %s", name, code, stdout.String(), stderr.String())
+		}
+		replies[name] = stdout.Bytes()
+	}
+	return replies
+}
+
+func guardedDispatchCLIArguments(t *testing.T, fixture *recordedEnvironmentFixture, f *connectorFixture, origin taskorigin.GatewayOrigin) []string {
+	t.Helper()
+	brief, originFile := filepath.Join(t.TempDir(), "brief"), filepath.Join(t.TempDir(), "origin.json")
+	data, err := controlrecord.MarshalCanonical(origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testfile.Write(t, brief, []byte("fresh brief\n"))
+	testfile.Write(t, originFile, data)
+	return []string{
+		"dispatch", "--budget", "1m", "--id", strings.Repeat("1", 32), "--provider", fixture.testCase.Provider, "--permission", fixture.testCase.Mode,
+		"--model", "fixture-model", "--effort", "high", "--cwd", fixture.workspace, "--brief", brief, "--root", fixture.root,
+		"--expected-root", f.RootToken, "--expected-project", f.ProjectToken, "--origin", originFile,
+		"--pueue-config", fixture.supervisor.Binding().ConfigPath, "--json",
+	}
 }
 
 func requireGuardedRoundTripAdmission(t *testing.T, response controlresponse.Envelope, id string, origin taskorigin.GatewayOrigin) *connectorselect.Receipt {

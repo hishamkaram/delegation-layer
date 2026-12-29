@@ -185,6 +185,13 @@ func NonProtected() []Group {
 			},
 		},
 		{
+			Why: "the fixture stops a task creation at a chosen record or before submission; neither is a verdict",
+			Keys: []string{
+				"internal/tasklifecycle/internal/interruptionfixture.ErrCreationStopped",
+				"internal/tasklifecycle/internal/interruptionfixture.ErrSubmissionBoundary",
+			},
+		},
+		{
 			Why: "workspace and Git filesystem identity or ref observations; journal mismatches carry the separate recordfault.ErrIdentityMismatch verdict",
 			Keys: []string{
 				"internal/workspace/contract.ErrIdentity",

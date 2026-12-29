@@ -1,7 +1,6 @@
 package retirement
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	remotesnapshot "github.com/hishamkaram/delegation-layer/internal/remote/payload/snapshot"
 	remotetombstone "github.com/hishamkaram/delegation-layer/internal/remote/payload/tombstone"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	taskremote "github.com/hishamkaram/delegation-layer/internal/task/remotebinding"
@@ -26,16 +26,17 @@ import (
 // An existing tombstone for another layout refuses the retirement only once
 // its read is proven.
 func TestRetirementTombstoneMismatchIsReportedOnlyOnceProven(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, id := transferfixture.SentOrigin(t)
-	if report, err := Retire(t.Context(), store, id, remotedata.Origin, true); err != nil || !report.Applied {
+	if report, err := Retire(ctx, store, id, remotedata.Origin, true); err != nil || !report.Applied {
 		t.Fatalf("retire = %+v, %v", report, err)
 	}
 	reader := taskfixture.Reader(t, store)
-	published, _, err := remotetombstone.ReadRetirement(t.Context(), reader, id, remotedata.Origin)
+	published, _, err := remotetombstone.ReadRetirement(ctx, reader, id, remotedata.Origin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	journal, err := remotetombstone.OpenJournal(t.Context(), store, id, remotedata.Origin, false)
+	journal, err := remotetombstone.OpenJournal(ctx, store, id, remotedata.Origin, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +52,7 @@ func TestRetirementTombstoneMismatchIsReportedOnlyOnceProven(t *testing.T) {
 	session := retirementSession{store: store, reader: reader, journal: journal, id: id, role: remotedata.Origin, layout: other}
 	prooffixture.AssertReferenceVerdict(t, store, id, taskfault.ErrIdentityMismatch, func() error {
 		var report RetirementReport
-		record, tombstoneErr := session.tombstone(t.Context(), &report)
+		record, tombstoneErr := session.tombstone(ctx, &report)
 		if tombstoneErr != nil && !reflect.DeepEqual(record, remotetombstone.RetirementRecord{}) {
 			t.Errorf("tombstone returned record %+v beside its refusal %v", record, tombstoneErr)
 		}
@@ -62,8 +63,7 @@ func TestRetirementTombstoneMismatchIsReportedOnlyOnceProven(t *testing.T) {
 // A send marker of another intent refuses the origin's tombstone as a
 // conflict only once the transaction that read it proves it.
 func TestOriginTombstoneConflictIsReportedOnlyOnceProven(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	t.Cleanup(cancel)
+	ctx := transferbudget.Context(t)
 	store, _, _ := lifecyclefixture.NewAppTestTask(t, false)
 	id := strings.Repeat("a", 32)
 	source := t.TempDir()

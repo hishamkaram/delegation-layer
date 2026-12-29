@@ -1,17 +1,16 @@
 package snapshot
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/inputmanifest"
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/prooffixture"
 	remotetombstone "github.com/hishamkaram/delegation-layer/internal/remote/payload/tombstone"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
@@ -20,8 +19,7 @@ import (
 // A frozen record that does not match its manifest refuses the snapshot only
 // once the records are proven.
 func TestSnapshotFreezeMismatchIsReportedOnlyOnceProven(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	t.Cleanup(cancel)
+	ctx := transferbudget.Context(t)
 	store, _, _ := lifecyclefixture.NewAppTestTask(t, false)
 	id := strings.Repeat("a", 32)
 	source := t.TempDir()

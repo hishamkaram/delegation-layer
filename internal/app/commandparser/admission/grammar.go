@@ -31,9 +31,37 @@ func (f guardFlag) Set(value string) error {
 	return nil
 }
 
+// interactionFlag records an explicit interaction choice. Until it is set the
+// caller has chosen no mode, so its default is shown as empty.
+type interactionFlag struct{ interactive, omitted *bool }
+
+func (f interactionFlag) String() string {
+	if f.omitted == nil || *f.omitted {
+		return ""
+	}
+	return strconv.FormatBool(*f.interactive)
+}
+func (f interactionFlag) IsBoolFlag() bool { return true }
+func (f interactionFlag) Set(value string) error {
+	interactive, err := strconv.ParseBool(value)
+	if err != nil {
+		return err
+	}
+	*f.interactive, *f.omitted = interactive, false
+	return nil
+}
+
+func interactionUsage(command string) string {
+	if command == "continue" {
+		return "enable native clarification and supported steering; --interactive=false for ordinary (default: the predecessor's mode)"
+	}
+	return "enable native clarification and supported steering; --interactive=false for ordinary (default: the provider's)"
+}
+
 func Register(fs *flag.FlagSet, a *commandinput.Values) {
 	if a.Command == "dispatch" || a.Command == "continue" || a.Command == "preflight" {
-		fs.BoolVar(&a.Config.Interactive, "interactive", false, "enable native clarification and supported steering")
+		a.InteractionOmitted = true
+		fs.Var(interactionFlag{interactive: &a.Config.Interactive, omitted: &a.InteractionOmitted}, "interactive", interactionUsage(a.Command))
 	}
 	if a.Command == "preflight" {
 		preflight.Register(fs, a)

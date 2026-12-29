@@ -10,6 +10,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/inputmanifest"
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/prooffixture"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	filemanifest "github.com/hishamkaram/delegation-layer/internal/remotefiles/manifest"
 	supervisorfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -18,9 +19,10 @@ import (
 )
 
 func TestMissingEntryRequiresProofOfReadyManifest(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store := supervisorfixture.NewInspectionStore(t)
 	id := strings.Repeat("c", 32)
-	journal, err := store.OpenRemoteInputJournalContext(t.Context(), id, true)
+	journal, err := store.OpenRemoteInputJournalContext(ctx, id, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +31,7 @@ func TestMissingEntryRequiresProofOfReadyManifest(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	run := func(fn func(*taskdir.ControlTransaction) error) error { return journal.WithLock(t.Context(), fn) }
+	run := func(fn func(*taskdir.ControlTransaction) error) error { return journal.WithLock(ctx, fn) }
 	read := func() error {
 		return run(func(tx *taskdir.ControlTransaction) error {
 			got, readErr := inputmanifest.Read(tx)

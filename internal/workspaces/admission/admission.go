@@ -2,7 +2,6 @@ package admission
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -134,18 +133,12 @@ func openDispatchResource(ctx context.Context, store *taskdir.Store, a wsdispatc
 	})
 }
 
-func existingDispatch(ctx context.Context, store *taskdir.Store, resource *workspaceresource.Resource, id, requestDigest string) (binding *taskworkspace.WorkspaceBinding, cwd string, exists bool, resultErr error) {
-	td, err := store.OpenTask(id)
-	if task.RecordAbsent(err) {
-		return nil, "", false, nil
-	}
-	if err != nil {
-		return nil, "", false, err
-	}
-	defer func() { resultErr = errors.Join(resultErr, td.Close()) }()
-	request, _, err := td.PreparedRecords()
-	if err != nil {
-		return nil, "", true, err
+func existingDispatch(ctx context.Context, store *taskdir.Store, resource *workspaceresource.Resource, id, requestDigest string) (binding *taskworkspace.WorkspaceBinding, cwd string, exists bool, err error) {
+	// The request record alone binds the workspace. Requiring the metadata too
+	// would block the retry that completes an interrupted creation.
+	request, exists, err := store.SavedRequest(id)
+	if err != nil || !exists {
+		return nil, "", exists, err
 	}
 	if request.Workspace == nil || request.Workspace.ID != resource.Request().WorkspaceID || request.Workspace.RequestSHA256 != requestDigest {
 		return nil, "", true, taskfault.ErrIdentityMismatch

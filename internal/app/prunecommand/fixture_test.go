@@ -25,6 +25,11 @@ func newPruneFixture(t *testing.T) *pruneFixture {
 	return &pruneFixture{State: prunetest.New(t)}
 }
 
+// fixtureBatchDuration never ends a batch, so batchTasks alone decides where
+// batches split. With the product's duration, a slow host splits them earlier
+// and changes which batch a test's injected fault reaches.
+const fixtureBatchDuration = time.Hour
+
 func (f *pruneFixture) environment(observed *atomic.Int32) Environment {
 	return Environment{
 		now:       func() time.Time { return f.Clock },
@@ -37,7 +42,7 @@ func (f *pruneFixture) environment(observed *atomic.Int32) Environment {
 		},
 		transitionPending: privatePruneTransitionPending,
 		batchTasks:        pruneBatchTasks,
-		batchDuration:     pruneBatchDuration,
+		batchDuration:     fixtureBatchDuration,
 	}
 }
 

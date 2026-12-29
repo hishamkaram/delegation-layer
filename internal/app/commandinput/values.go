@@ -39,10 +39,12 @@ type Values struct {
 	BriefBytes      []byte
 	Cwd             string
 	Config          taskrequest.TaskConfig
-	ReviewTarget    string
-	ResumeTask      string
-	JSON            bool
-	Watch           time.Duration
+	// InteractionOmitted means the caller gave no --interactive choice.
+	InteractionOmitted bool
+	ReviewTarget       string
+	ResumeTask         string
+	JSON               bool
+	Watch              time.Duration
 
 	SettlementOptions
 	PruningOptions

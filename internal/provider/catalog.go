@@ -179,6 +179,14 @@ func cloneRegistration(registration Registration) Registration {
 	return registration
 }
 
+// DefaultInteractive reports whether a new task for the provider is interactive
+// when its caller chose no mode. An unknown provider has no default; admission
+// reports it.
+func (c Catalog) DefaultInteractive(id string) bool {
+	registration, err := c.Lookup(id)
+	return err == nil && registration.Description.DefaultInteractive
+}
+
 // Descriptions returns discoverable metadata in deterministic provider-ID
 // order. No executable, policy, authentication, supervisor, or filesystem
 // probe occurs while producing this snapshot.

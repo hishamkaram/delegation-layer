@@ -14,13 +14,9 @@ import (
 )
 
 func (td *TaskDir) prepareSetContext(ctx context.Context, brief, reqData, metaData []byte) error {
-	guarded := false
-	for _, name := range []string{"submit.json", "provider.start"} {
-		found, err := td.store.exists(filepath.Join(td.Dir, name))
-		if err != nil {
-			return err
-		}
-		guarded = guarded || found
+	guarded, err := td.launchGuarded()
+	if err != nil {
+		return err
 	}
 	records := []struct {
 		name   string
@@ -29,9 +25,9 @@ func (td *TaskDir) prepareSetContext(ctx context.Context, brief, reqData, metaDa
 	}{{"brief.md", brief, false}, {"task.json", reqData, false}, {"meta.json", metaData, false}}
 	// Validate all available fragments before adding any missing immutable record.
 	for index, record := range records {
-		exists, err := td.validatePreparedRecord(record.name, record.data, guarded)
-		if err != nil {
-			return td.store.visibleRecordRefusal(td.Dir, err)
+		exists, matchErr := td.validatePreparedRecord(record.name, record.data, guarded)
+		if matchErr != nil {
+			return td.store.visibleRecordRefusal(td.Dir, matchErr)
 		}
 		records[index].exists = exists
 	}
@@ -44,17 +40,32 @@ func (td *TaskDir) prepareSetContext(ctx context.Context, brief, reqData, metaDa
 	if len(missing) > 0 {
 		// The prepared records are independent immutable fragments: validation
 		// above accepts any durable subset, so they share one batch barrier.
-		cleanupErr, err := td.store.publishIndependentRecordsContext(ctx, td.Dir, missing)
-		if err = errors.Join(err, cleanupErr); err != nil {
+		cleanupErr, publishErr := td.store.publishIndependentRecordsContext(ctx, td.Dir, missing)
+		if err = errors.Join(publishErr, cleanupErr); err != nil {
 			return err
 		}
-	} else if err := td.store.acknowledgeDirectory(td.Dir); err != nil {
+	} else if err = td.store.acknowledgeDirectory(td.Dir); err != nil {
 		// Nothing was published, so no barrier of this creation covers the
 		// records it found: the task it reports as created is proven first.
 		return err
 	}
-	_, _, _, _, err := td.loadAndValidatePreparedSetContext(ctx)
+	_, _, _, _, err = td.loadAndValidatePreparedSetContext(ctx)
 	return err
+}
+
+// launchGuarded reports whether submission or launch began. Both follow a
+// complete creation, so a prepared record missing beside a guard is damage,
+// never an interrupted creation.
+func (td *TaskDir) launchGuarded() (bool, error) {
+	guarded := false
+	for _, name := range []string{"submit.json", "provider.start"} {
+		found, err := td.store.exists(filepath.Join(td.Dir, name))
+		if err != nil {
+			return false, err
+		}
+		guarded = guarded || found
+	}
+	return guarded, nil
 }
 
 func (td *TaskDir) validatePreparedRecord(name string, data []byte, guarded bool) (bool, error) {

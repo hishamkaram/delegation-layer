@@ -13,10 +13,10 @@ import (
 )
 
 func PrepareContinuationWorkspace(root string, options dispatchscope.DispatchOptions, predecessor taskspec.TaskRecord) (response *workspacedescription.Description, resultErr error) {
-	return PrepareContinuationWorkspaceContext(context.Background(), root, options, predecessor)
+	return PrepareContinuationWorkspaceContext(context.Background(), root, options, predecessor, "")
 }
 
-func PrepareContinuationWorkspaceContext(ctx context.Context, root string, options dispatchscope.DispatchOptions, predecessor taskspec.TaskRecord) (response *workspacedescription.Description, resultErr error) {
+func PrepareContinuationWorkspaceContext(ctx context.Context, root string, options dispatchscope.DispatchOptions, predecessor taskspec.TaskRecord, successorID string) (response *workspacedescription.Description, resultErr error) {
 	if predecessor.Workspace == nil {
 		return nil, nil
 	}
@@ -32,5 +32,5 @@ func PrepareContinuationWorkspaceContext(ctx context.Context, root string, optio
 		}
 	}()
 	deps := options.Workspace
-	return workspaceadmission.PrepareContinuation(ctx, store, predecessor, deps)
+	return workspaceadmission.PrepareContinuation(ctx, store, predecessor, successorID, deps)
 }

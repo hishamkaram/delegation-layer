@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/dispatchfailure"
 	"github.com/hishamkaram/delegation-layer/internal/app/failureview"
@@ -363,6 +364,21 @@ func TestContinueRejectsIncompatibleSuccessorBeforePrivateSupervisorRecovery(t *
 	present, err := recoveryalias.Present(fixture.Store.Root)
 	if err != nil || !present {
 		t.Fatalf("incompatible continuation changed the recovery alias: present=%t err=%v", present, err)
+	}
+}
+
+func TestRefusedContinuationNamesTheModeItAskedFor(t *testing.T) {
+	fixture := newContinuationSuccessorTestState(t)
+	successorhistory.Seed(t, fixture, [][2]string{{"A", "B"}}, "B")
+	successorhistory.Block(t, fixture, "recovery alias")
+	predecessor := ccrpredecessor.Compatibility(t, fixture, fixture.Binding("A"))
+
+	result := continueTask(Arguments{Values: commandinput.Values{Root: fixture.Store.Root, TaskID: predecessor.TaskID, Config: taskrequest.TaskConfig{Budget: "1m", Interactive: true}}}, Dependencies{ResourceChecker: resourcecheck.Clear(), InitialSupervisorExecutable: filepath.Join(t.TempDir(), "missing-pueue")})
+	if result.code != 2 || !errors.Is(result.err, providerpermission.ErrUnsupportedOption) || result.response.TaskRecord != "not_created" {
+		t.Fatalf("interactive continuation of a provider without interaction: %+v", result)
+	}
+	if result.response.InteractionMode != interactionmode.Interactive {
+		t.Fatalf("refusal names mode %q", result.response.InteractionMode)
 	}
 }
 

@@ -30,6 +30,7 @@ from scripts.acceptance.native.permissions import enabled as permission_checks_e
 from scripts.acceptance.native.permissions import sealed_events
 from scripts.acceptance.native.planning import verify_plan
 from scripts.acceptance.native import extensions
+from scripts.acceptance.native import mode_switch
 from scripts.acceptance.native.failure_diagnostics import authentication_unavailable
 from scripts.acceptance.native.production_acp import OPENCODE_PROVIDER
 from scripts.acceptance.native.production_acp import production_acp_marker
@@ -209,7 +210,7 @@ def collect(owner, name: str, task_id: str) -> dict[str, object]:
         verify_plan(published_payload, acceptance.planning_checkpoint, original)
     elif acceptance.scenario == "interactive" and acceptance.provider == "claude:print":
         verify_interactive_answer(published_payload, name)
-    elif acceptance.mode == "read-only":
+    elif acceptance.mode == "read-only" and acceptance.scenario != mode_switch.SCENARIO:
         if acceptance.provider == "codex:review":
             verify_review_answer(published_payload, name)
         else:

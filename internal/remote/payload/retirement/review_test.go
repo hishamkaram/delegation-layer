@@ -11,6 +11,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/taskfixture"
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/internal/transferfixture"
 	"github.com/hishamkaram/delegation-layer/internal/remote/payload/retirement/eligibility"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskremote "github.com/hishamkaram/delegation-layer/internal/task/remotebinding"
@@ -49,6 +50,7 @@ func (f *retirementBarrierFailure) OnPostLinkDirBarrier(path string) error {
 }
 
 func TestRetirementRetryRequiresDurableTombstoneBeforeDeleting(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, id := transferfixture.SentOrigin(t)
 	fault := errors.New("tombstone directory barrier failed")
 	hook := &retirementBarrierFailure{target: filepath.Join(store.Root, "remote-refs", id, "retirement.json"), cause: fault}
@@ -56,7 +58,7 @@ func TestRetirementRetryRequiresDurableTombstoneBeforeDeleting(t *testing.T) {
 	t.Cleanup(func() { store.SetFaultInjector(nil) })
 	for attempt := range 2 {
 		hook.retry = attempt > 0
-		report, err := Retire(t.Context(), store, id, remotedata.Origin, true)
+		report, err := Retire(ctx, store, id, remotedata.Origin, true)
 		if !errors.Is(err, fault) || report.Applied || hook.hits != attempt+1 {
 			t.Fatalf("attempt %d acknowledged an unbarriered fence: %+v %v hits=%d", attempt, report, err, hook.hits)
 		}
@@ -69,12 +71,13 @@ func TestRetirementRetryRequiresDurableTombstoneBeforeDeleting(t *testing.T) {
 		}
 	}
 	store.SetFaultInjector(nil)
-	if report, err := Retire(t.Context(), store, id, remotedata.Origin, true); err != nil || !report.Applied {
+	if report, err := Retire(ctx, store, id, remotedata.Origin, true); err != nil || !report.Applied {
 		t.Fatalf("durable retry: %+v %v", report, err)
 	}
 }
 
 func TestOriginSnapshotSameTaskIDStillRegistersConsumer(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	owner, id := transferfixture.SentOrigin(t)
 	_, _, template := lifecyclefixture.NewAppTestTask(t, false)
 	request := *template
@@ -84,7 +87,7 @@ func TestOriginSnapshotSameTaskIDStillRegistersConsumer(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.CanonicalCwd = filepath.Join(path, "workspace")
-	use, err := owner.BeginRemoteDataUse(t.Context(), request)
+	use, err := owner.BeginRemoteDataUse(ctx, request)
 	if err != nil || use == nil {
 		t.Fatalf("same-ID ordinary consumer lost its dependency: %v", err)
 	}
@@ -93,19 +96,20 @@ func TestOriginSnapshotSameTaskIDStillRegistersConsumer(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	if err = use.Register(t.Context()); err != nil {
+	if err = use.Register(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err = use.Close(); err != nil {
 		t.Fatal(err)
 	}
-	report, err := Retire(t.Context(), owner, id, remotedata.Origin, true)
+	report, err := Retire(ctx, owner, id, remotedata.Origin, true)
 	if !errors.Is(err, eligibility.ErrRetirementBlocked) || report.Applied || len(report.Blockers) != 1 {
 		t.Fatalf("same-ID uncreated consumer did not fence retirement: %+v %v", report, err)
 	}
 }
 
 func TestRetirementPreviewNeverOpensExecutionLock(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, seed, original := lifecyclefixture.NewAppTestTask(t, false)
 	_, meta, err := seed.PreparedRecords()
 	if err != nil {
@@ -130,11 +134,11 @@ func TestRetirementPreviewNeverOpensExecutionLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := taskfixture.Reader(t, store)
-	preview, err := PreviewRetirement(t.Context(), reader, request.TaskID, remotedata.Destination)
+	preview, err := PreviewRetirement(ctx, reader, request.TaskID, remotedata.Destination)
 	if err != nil || preview.Retirable || len(preview.Blockers) != 1 || preview.Blockers[0] != "task_not_closed" {
 		t.Fatalf("preview inspected execution lock: %+v %v", preview, err)
 	}
-	if report, applyErr := Retire(t.Context(), store, request.TaskID, remotedata.Destination, true); !errors.Is(applyErr, eligibility.ErrRetirementBlocked) || report.Applied {
+	if report, applyErr := Retire(ctx, store, request.TaskID, remotedata.Destination, true); !errors.Is(applyErr, eligibility.ErrRetirementBlocked) || report.Applied {
 		t.Fatalf("unclosed apply inspected execution lock: %+v %v", report, applyErr)
 	}
 }
@@ -144,17 +148,18 @@ func TestRetirementPreviewNeverOpensExecutionLock(t *testing.T) {
 // durable first: a failed proof is uncertain durability and keeps the bytes,
 // and the retry that proves it retires them.
 func TestRetirementResumeProvesExistingTombstoneBeforeDeleting(t *testing.T) {
+	ctx := transferbudget.Context(t)
 	store, id := transferfixture.SentOrigin(t)
 	journal := filepath.Join(store.Root, "remote-refs", id)
 	interrupted := errors.New("interruption after tombstone publication")
 	store.SetFaultInjector(&retirementInterruption{target: filepath.Join(journal, "retirement.json"), failure: interrupted})
 	t.Cleanup(func() { store.SetFaultInjector(nil) })
-	if report, err := Retire(t.Context(), store, id, remotedata.Origin, true); !errors.Is(err, interrupted) || report.Applied {
+	if report, err := Retire(ctx, store, id, remotedata.Origin, true); !errors.Is(err, interrupted) || report.Applied {
 		t.Fatalf("interrupted retirement = %+v, %v; want the interruption", report, err)
 	}
 	fault := prooffixture.NewBarrier(journal, true)
 	store.SetFaultInjector(fault)
-	report, err := Retire(t.Context(), store, id, remotedata.Origin, true)
+	report, err := Retire(ctx, store, id, remotedata.Origin, true)
 	if !errors.Is(err, prooferr.ErrUncertainDurability) || report.Applied || fault.Refused() != 1 {
 		t.Fatalf("resume over an unproven tombstone = %+v, %v after %d refused proofs; want uncertain durability from one", report, err, fault.Refused())
 	}
@@ -166,7 +171,7 @@ func TestRetirementResumeProvesExistingTombstoneBeforeDeleting(t *testing.T) {
 		t.Fatal(err)
 	}
 	fault.Disarm()
-	if report, err = Retire(t.Context(), store, id, remotedata.Origin, true); err != nil || !report.Applied {
+	if report, err = Retire(ctx, store, id, remotedata.Origin, true); err != nil || !report.Applied {
 		t.Fatalf("resume over a proven tombstone = %+v, %v; want applied", report, err)
 	}
 	if _, err = remotedata.Open(2, store.Root, store.RootID, id, remotedata.Snapshot, false); err == nil {

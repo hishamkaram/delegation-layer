@@ -12,6 +12,7 @@ import (
 	remotesnapshot "github.com/hishamkaram/delegation-layer/internal/remote/payload/snapshot"
 	remoteupload "github.com/hishamkaram/delegation-layer/internal/remote/payload/upload"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/remote/testsupport/transferbudget"
 	remotewire "github.com/hishamkaram/delegation-layer/internal/remote/wire"
 	"github.com/hishamkaram/delegation-layer/internal/remotedata"
 	filemanifest "github.com/hishamkaram/delegation-layer/internal/remotefiles/manifest"
@@ -39,11 +40,12 @@ func (e stageExchange) Call(ctx context.Context, request remoteprotocol.Request)
 
 func Stage(t *testing.T, origin, destination *taskdir.Store, id string, brief []byte) remoteprotocol.Intent {
 	t.Helper()
+	ctx := transferbudget.Context(t)
 	source := t.TempDir()
 	if err := os.WriteFile(filepath.Join(source, "input.txt"), []byte("staged"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(t.Context(), origin, id, source, []string{"input.txt"})
+	manifest, snapshot, err := remotesnapshot.PrepareSnapshot(ctx, origin, id, source, []string{"input.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +63,7 @@ func Stage(t *testing.T, origin, destination *taskdir.Store, id string, brief []
 		t.Fatal(err)
 	}
 	intent := remoteprotocol.Intent{Version: remoteprotocol.ProtocolVersion, OriginRootID: origin.RootID, TaskID: id, Device: "worker", Executable: "delegate", Destination: remoteprotocol.Identity{Host: "worker.example", Port: 22, User: "runner", HostKey: "SHA256:fixture", Root: destination.Root, RootID: destination.RootID}, Provider: "claude:print", Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: cwd, Brief: remoteprotocol.Descriptor{Name: "brief", Length: int64(len(brief)), SHA256: taskdigest.ComputeSHA256(brief)}, InputSHA256: inputSHA}
-	if _, err = remoteupload.UploadInputs(t.Context(), remote.Coordinator{Exchange: stageExchange{destination}}, intent, manifest, snapshot); err != nil {
+	if _, err = remoteupload.UploadInputs(ctx, remote.Coordinator{Exchange: stageExchange{destination}}, intent, manifest, snapshot); err != nil {
 		t.Fatal(err)
 	}
 	return intent

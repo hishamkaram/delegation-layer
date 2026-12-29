@@ -7,10 +7,13 @@ import (
 
 // Description is independent from provider outcome and publication.
 // It reports resource availability and Git-content evidence only.
+// HeldByTaskID names the task whose admission holds a busy workspace. It is
+// absent when an operation holds it.
 type Description struct {
 	ID                    string                          `json:"id"`
 	Isolation             string                          `json:"isolation"`
 	State                 string                          `json:"state"`
+	HeldByTaskID          string                          `json:"held_by_task_id,omitempty"`
 	Path                  string                          `json:"path,omitempty"`
 	PathBase64            string                          `json:"path_base64,omitempty"`
 	CanonicalCwd          string                          `json:"canonical_cwd,omitempty"`

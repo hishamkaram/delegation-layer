@@ -28,6 +28,10 @@ func TestTaskDispatchFormsPreserveExplicitSelectionAndCaptureReferences(t *testi
 	if a.ResourceGuards.DisableCPU || a.ResourceGuards.DisableMemory {
 		t.Fatal("guards were not on by default")
 	}
+	// The form shows the mode, so submitting it untouched is an explicit choice.
+	if a.InteractionOmitted || a.Config.Interactive {
+		t.Fatalf("visible ordinary mode was not explicit: omitted=%t interactive=%t", a.InteractionOmitted, a.Config.Interactive)
+	}
 	if err := recordid.ValidateTaskID(a.TaskID); err != nil {
 		t.Fatal(err)
 	}
