@@ -74,8 +74,10 @@ func TestReadTurnsAnyFailedReadIntoUnknownWithItsCause(t *testing.T) {
 		"evidence":    {func(r *readerFake) { r.evidenceErr = broken }, true, unknown},
 		"lease":       {func(r *readerFake) { r.leaseErr = broken }, false, unknown},
 		"interaction": {func(r *readerFake) { r.questionErr = broken }, false, unknown},
-		"output": {func(r *readerFake) { r.released, r.outputErr = true, broken }, false,
-			State{Name: Unknown, Reason: RunnerGone, LastOutputAt: lastOutput}},
+		"output": {
+			func(r *readerFake) { r.released, r.outputErr = true, broken }, false,
+			State{Name: Unknown, Reason: RunnerGone, LastOutputAt: lastOutput},
+		},
 		"evidence after a proven end": {func(r *readerFake) {
 			r.evidenceErr, r.evidence.Inspection.Outcome = broken, &taskoutcome.OutcomeRecord{}
 		}, true, State{Name: Ended}},

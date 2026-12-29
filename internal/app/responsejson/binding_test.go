@@ -1,10 +1,11 @@
 package responsejson_test
 
 import (
-	alertsummary "github.com/hishamkaram/delegation-layer/internal/alerts/summary"
-	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 	"reflect"
 	"testing"
+
+	alertsummary "github.com/hishamkaram/delegation-layer/internal/alerts/summary"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 
 	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/app/capability"

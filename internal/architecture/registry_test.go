@@ -1,6 +1,8 @@
 package architecture
 
 import (
+	"slices"
+
 	"github.com/hishamkaram/delegation-layer/internal/architecture/internal/errorcatalog"
 	"github.com/hishamkaram/delegation-layer/internal/architecture/internal/fixturegrant"
 	"github.com/hishamkaram/delegation-layer/internal/architecture/internal/journal"
@@ -8,7 +10,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/architecture/internal/reading"
 	"github.com/hishamkaram/delegation-layer/internal/architecture/internal/storescope"
 	"github.com/hishamkaram/delegation-layer/internal/architecture/internal/symbol"
-	"slices"
 )
 
 // registry is the explicit, typed inventory the durability rules enforce.
