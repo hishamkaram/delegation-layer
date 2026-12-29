@@ -250,6 +250,7 @@ func (p *probePeer) exchange(channel ssh.Channel, requests <-chan *ssh.Request) 
 	if err = frame.WriteResponse(response); err != nil {
 		return err
 	}
+	// The probe has its answer and may hang up before the exit status is sent.
 	_, err = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
-	return err
+	return settledProbeClose(err)
 }
