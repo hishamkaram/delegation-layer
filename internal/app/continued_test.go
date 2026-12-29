@@ -15,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/responsejson"
 	"github.com/hishamkaram/delegation-layer/internal/app/successorview"
+	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/task/sessionclaim"
@@ -175,32 +176,73 @@ func TestStatusAndCollectNameTheContinuingTasks(t *testing.T) {
 }
 
 func TestContinuingTaskLookupFailureKeepsTheResult(t *testing.T) {
-	s := newContinuedStore(t)
-	before := s.observe()
-	if err := os.RemoveAll(s.claimsFolder()); err != nil {
+	for _, tc := range []struct {
+		code string
+		harm func(*continuedStore) error
+	}{
+		{"session_claims_unreadable", func(s *continuedStore) error {
+			return errors.Join(os.RemoveAll(s.claimsFolder()), os.WriteFile(s.claimsFolder(), nil, 0o600))
+		}},
+		{"conversation_unreadable", func(s *continuedStore) error {
+			return os.WriteFile(filepath.Join(s.observed.Dir, "provider.ref.json"), []byte("{"), 0o600)
+		}},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			s := newContinuedStore(t)
+			before := s.observe()
+			if err := tc.harm(s); err != nil {
+				t.Fatal(err)
+			}
+			for name, observation := range s.observe() {
+				requireFailedLookup(t, name, tc.code, observation, before[name].command)
+			}
+		})
+	}
+}
+
+func requireFailedLookup(t *testing.T, name, code string, observation continuedObservation, want commandResult) {
+	t.Helper()
+	var output bytes.Buffer
+	if err := responsejson.Write(&output, observation.command.response); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(s.claimsFolder(), nil, 0o600); err != nil {
+	var decoded map[string]json.RawMessage
+	if err := json.Unmarshal(output.Bytes(), &decoded); err != nil {
 		t.Fatal(err)
+	}
+	if got := string(decoded["continued_by"]); got != `{"task_ids":[],"error":"`+code+`"}` {
+		t.Errorf("%s continued_by = %s", name, got)
+	}
+	if len(observation.reports) != 1 {
+		t.Errorf("%s reported %q, want the one cause", name, observation.reports)
+	}
+	if got := observation.command; got.code != want.code || !errors.Is(got.err, want.err) || got.response.Status != want.response.Status {
+		t.Errorf("%s = %+v, want the result without the lookup %+v", name, got, want)
+	}
+}
+
+func TestRemoteRepliesOmitTheContinuingTasks(t *testing.T) {
+	s := newContinuedStore(t)
+	s.create("b", "a", continuedConversation)
+	s.claim("b")
+	pin, err := s.PinRootContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter := remoteLocalAdapter{deps: Dependencies{Environment: os.Environ()}}
+	for _, operation := range []remoteprotocol.Operation{remoteprotocol.Status, remoteprotocol.Collect} {
+		response := adapter.Observe(t.Context(), pin, remoteprotocol.Request{Operation: operation, Root: s.Root, TaskID: s.observed.TaskID}, remoteprotocol.Response{}, false)
+		var reply map[string]json.RawMessage
+		if err := json.Unmarshal(response.Envelope, &reply); err != nil {
+			t.Fatal(err)
+		}
+		if string(reply["task_id"]) != `"`+s.observed.TaskID+`"` || reply["continued_by"] != nil {
+			t.Errorf("%s reply = %s", operation, response.Envelope)
+		}
 	}
 	for name, observation := range s.observe() {
-		var output bytes.Buffer
-		if err := responsejson.Write(&output, observation.command.response); err != nil {
-			t.Fatal(err)
-		}
-		var decoded map[string]json.RawMessage
-		if err := json.Unmarshal(output.Bytes(), &decoded); err != nil {
-			t.Fatal(err)
-		}
-		if got := string(decoded["continued_by"]); got != `{"task_ids":[],"error":"session_claims_unreadable"}` {
-			t.Errorf("%s continued_by = %s", name, got)
-		}
-		if len(observation.reports) != 1 {
-			t.Errorf("%s reported %q, want the one cause", name, observation.reports)
-		}
-		observation.command.response.ContinuedBy = nil
-		if want := before[name].command; observation.command.code != want.code || !errors.Is(observation.command.err, want.err) || observation.command.response.Status != want.response.Status {
-			t.Errorf("%s = %+v, want the result without the lookup %+v", name, observation.command, want)
+		if observation.command.response.ContinuedBy == nil {
+			t.Errorf("local %s lost the continuing task", name)
 		}
 	}
 }
@@ -210,7 +252,7 @@ func TestContinuingTaskLookupKeepsTheCallersInterruption(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	result := commandResult{}
-	observeContinuedBy(ctx, s.Store, s.observed, nil, &result)
+	observeContinuedBy(ctx, s.Store, s.observed, nil, nil, &result)
 	if !errors.Is(result.err, context.Canceled) || result.code != 1 || result.response.ContinuedBy != nil {
 		t.Fatalf("interrupted lookup = %+v", result)
 	}

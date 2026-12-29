@@ -60,6 +60,11 @@ func WriteWithLimit(w io.Writer, response controlresponse.Envelope, limit int) e
 			if len(data) <= limit {
 				break
 			}
+			if budget == 0 && response.ContinuedBy != nil {
+				// A side observation must not cost the caller the result.
+				response.ContinuedBy = nil
+				return WriteWithLimit(w, response, limit)
+			}
 			if budget == 0 {
 				return commandoutput.ErrJSONResponseTooLarge
 			}

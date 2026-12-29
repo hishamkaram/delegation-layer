@@ -60,7 +60,7 @@ func collectContext(ctx context.Context, a Arguments, deps storeDependencies) (r
 	// Runs before td.Close. Only the caller's interruption changes the result.
 	defer func() {
 		if a.Connector.ExpectedRoot == "" && !storecustody.Retained(result.err, store) {
-			observeContinuedBy(ctx, store, td, deps.reportDiagnostic, &result)
+			observeContinuedBy(ctx, store, td, deps.remoteRootPin, deps.reportDiagnostic, &result)
 			maintenancewake.Report(ctx, maintenancewake.NewObserver(root, deps.supervisorOptions, deps.supervisorLookup, result.err), td, deps.reportDiagnostic)
 		}
 	}()

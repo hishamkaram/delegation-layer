@@ -135,10 +135,10 @@ continued this one, so an old task ID leads to the newer task:
 | `truncated` | Only the newest 100 entries of each list are shown. |
 | `error` | The lookup failed, so the lists say nothing: `conversation_unreadable` or `session_claims_unreadable`. |
 
-An absent field means no continuation was found. The field never changes this
-task's result, exit code or permission to continue. A lookup `error` is a side
-observation: keep the result, report the code, and use the cause Delegate logs
-on stderr. Saved links exclude earlier tasks of the conversation; once one of
+An absent field means no continuation was found, or that a response at the 1 MiB
+limit had no room for it. The field never changes this task's result, exit code
+or permission to continue. A lookup `error` is a side observation: keep the
+result, report the code, and use the cause Delegate logs on stderr. Saved links exclude earlier tasks of the conversation; once one of
 those links was itself pruned, an older pruned task can appear as `unverified`.
 Remote and Gateway responses omit the field.
 

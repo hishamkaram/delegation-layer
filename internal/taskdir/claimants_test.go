@@ -20,8 +20,8 @@ import (
 const (
 	claimantProvider     = "fixture:test"
 	claimantConversation = "shared-conversation"
-	claimantEarly        = "11111111111111111111111111111111"
-	claimantLate         = "22222222222222222222222222222222"
+	claimantEarly        = "22222222222222222222222222222222"
+	claimantLate         = "11111111111111111111111111111111"
 	claimantDamaged      = "33333333333333333333333333333333"
 )
 
@@ -52,9 +52,9 @@ func claimantIDs(t *testing.T, td *TaskDir) []string {
 func TestSessionClaimantsNameEveryClaimOldestFirst(t *testing.T) {
 	s := storefixture.Open(t, InitStore)
 	td := taskfixture.Prepared(t, s.RootID, s.CreateTask)
-	// The later task has the shorter fraction, which plain text order gets wrong.
+	// Task ID order and plain text order of the times both put the later one first.
 	writeClaim(t, td, claimantLate, "2026-01-01T00:00:00.5Z")
-	writeClaim(t, td, claimantEarly, "2026-01-01T00:00:00.45Z")
+	writeClaim(t, td, claimantEarly, "2026-01-01T00:00:00Z")
 	writeClaim(t, td, claimantDamaged, "2025-01-01T00:00:00Z")
 	dir := td.sessionDirectory(claimantProvider, claimantConversation)
 	testassert.Must(t, os.WriteFile(filepath.Join(dir, claimantDamaged+".claim.json"), []byte("{"), 0o600))

@@ -13,7 +13,7 @@ type SessionClaimant struct {
 }
 
 // CompareSessionClaimants orders by claim time for display, unknown times last.
-// The clock may have moved between claims, so the order decides nothing.
+// The clock may have moved between claims, so the order proves no relation.
 func CompareSessionClaimants(a, b SessionClaimant) int {
 	if a.ClaimedAt.IsZero() != b.ClaimedAt.IsZero() {
 		if a.ClaimedAt.IsZero() {

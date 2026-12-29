@@ -55,7 +55,7 @@ func singleTurn(envelope Envelope) (turn, error) {
 }
 
 func severalTurn(envelope protocol.SeveralEnvelope) (turn, error) {
-	if envelope.Protocol != protocol.SeveralProtocol || envelope.Status != "complete" || len(envelope.Answers) == 0 {
+	if envelope.Protocol != protocol.SeveralProtocol || envelope.Status != "complete" || len(envelope.Answers) < 2 {
 		return turn{}, errors.New("invalid contributor-proof several-answers envelope")
 	}
 	list := make([]answers.Answer, 0, len(envelope.Answers))

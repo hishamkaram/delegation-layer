@@ -15,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/presentation"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/responsejson"
+	"github.com/hishamkaram/delegation-layer/internal/app/successorview"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/boundresponse"
 
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/logdescriptor"
@@ -160,6 +161,23 @@ func TestConnectorOutputMeasuredEncoderRemainderAndExplicitOverflow(t *testing.T
 	output.Reset()
 	if err = responsejson.WriteWithPolicy(&output, response.Command, &response, nil, policy); !errors.Is(err, commandoutput.ErrJSONResponseTooLarge) || output.Len() != 0 {
 		t.Fatalf("untrimmable overflow was not explicit and atomic: %v bytes=%d", err, output.Len())
+	}
+}
+
+func TestContinuingTasksNeverCostTheResult(t *testing.T) {
+	response := controlresponse.Envelope{Command: "collect", Outcome: connectorOutputBudgetOutcome(t, controlrecord.MaxControlRecordSize/2)}
+	want := boundresponse.Encode(t, response)
+	response.ContinuedBy = &successorview.Response{TaskIDs: []string{}, Error: "session_claims_unreadable"}
+	full := boundresponse.Encode(t, response)
+	for _, tc := range []struct {
+		name  string
+		limit int
+		want  []byte
+	}{{"enough room", len(full), full}, {"no room", len(full) - 1, want}} {
+		var output bytes.Buffer
+		if err := responsejson.WriteWithLimit(&output, response, tc.limit); err != nil || !bytes.Equal(output.Bytes(), tc.want) {
+			t.Errorf("%s: %v, wrote %d bytes, want %d", tc.name, err, output.Len(), len(tc.want))
+		}
 	}
 }
 

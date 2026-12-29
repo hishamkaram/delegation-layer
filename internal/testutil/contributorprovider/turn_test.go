@@ -42,14 +42,11 @@ func TestSeveralAnswersKeepOrderOriginAndEmptyText(t *testing.T) {
 	if got.Verdict != task.VerdictCommitted || got.Session == nil || result != want {
 		t.Fatalf("interpretation=%+v result=%q", got, result)
 	}
-	got, result = evaluateTurn(t, NewInterpreter(), severalEnvelope(t, protocol.Answer{Origin: "guidance", Text: "only"}), nil)
-	if got.Verdict != task.VerdictCommitted || result != "only" {
-		t.Fatalf("one answer gained sections: %+v %q", got, result)
-	}
 }
 
 func TestSeveralAnswersRejectInvalidTurns(t *testing.T) {
-	valid := severalEnvelope(t, protocol.Answer{Origin: "caller", Text: "first"})
+	first := protocol.Answer{Origin: "caller", Text: "first"}
+	valid := severalEnvelope(t, first, protocol.Answer{Origin: "guidance", Text: "second"})
 	for _, tc := range []struct {
 		name     string
 		stdout   []byte
@@ -57,7 +54,9 @@ func TestSeveralAnswersRejectInvalidTurns(t *testing.T) {
 		want     string
 	}{
 		{"no answers", severalEnvelope(t), nil, refusalMalformed},
-		{"unknown origin", severalEnvelope(t, protocol.Answer{Origin: "someone", Text: "x"}), nil, refusalMalformed},
+		// One empty answer would be an empty result, which no task can publish.
+		{"one answer", severalEnvelope(t, protocol.Answer{Origin: "caller", Text: ""}), nil, refusalMalformed},
+		{"unknown origin", severalEnvelope(t, first, protocol.Answer{Origin: "someone", Text: "x"}), nil, refusalMalformed},
 		{"unexpected artifact", valid, []byte("first"), refusalOutputConflict},
 		{"wrong protocol", bytes.Replace(valid, []byte("proof/v2"), []byte("proof/v3"), 1), nil, refusalMalformed},
 	} {

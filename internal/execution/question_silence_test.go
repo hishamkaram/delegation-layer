@@ -78,6 +78,15 @@ func (f *questionFixture) reply(messageID, requestID string) {
 	f.inbox.Tick(0)
 }
 
+// cancelTask records a person's stop request, which closes the inbox.
+func (f *questionFixture) cancelTask() {
+	f.t.Helper()
+	permit, err := f.engine.td.PrepareStop(strings.Repeat("c", 32), "user", time.Time{})
+	runfixture.Require(f.t, err)
+	runfixture.Require(f.t, permit.Release())
+	f.inbox.Tick(0)
+}
+
 func (f *questionFixture) requireDelivered(requestID string) {
 	f.t.Helper()
 	line, err := f.input.ReadString('\n')
@@ -185,6 +194,7 @@ func TestSilenceRestartsWhenAQuestionCanNoLongerBeAnswered(t *testing.T) {
 		{"reply refused by the adapter", errors.New("unsupported answer"), func(f *questionFixture) { f.reply("a", "q1") }},
 		{"turn completed", nil, func(f *questionFixture) { f.provider("done") }},
 		{"protocol failed", nil, func(f *questionFixture) { f.provider("malformed") }},
+		{"task cancelled", nil, (*questionFixture).cancelTask},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newQuestionFixture(t, tc.encodeFault)
