@@ -21,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/rootfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/fixturefiles"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/transporttest"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/supervisorroot"
@@ -396,7 +397,7 @@ func waitForRequestedPrivateMaintenanceContenders(
 	ownerDone <-chan bool,
 ) {
 	t.Helper()
-	waitContext, cancelWait := context.WithTimeout(t.Context(), 20*time.Second)
+	waitContext, cancelWait := context.WithTimeout(t.Context(), transporttest.HangLimit)
 	defer cancelWait()
 	select {
 	case <-contendersDone:
@@ -439,7 +440,7 @@ func assertRequestedPrivateMaintenanceContenders(
 
 func waitForRequestedPrivateMaintenanceOwner(t *testing.T, ownerDone <-chan bool) {
 	t.Helper()
-	waitContext, cancelWait := context.WithTimeout(t.Context(), 20*time.Second)
+	waitContext, cancelWait := context.WithTimeout(t.Context(), transporttest.HangLimit)
 	defer cancelWait()
 	select {
 	case started := <-ownerDone:
@@ -569,7 +570,7 @@ func startPrivateTerminalTriggerCallers(client *Client, trigger func(*Client)) (
 }
 
 func waitForPrivateTerminalTriggerCallers(t *testing.T, scenario *privateTerminalTriggerScenario, operation string, callersDone, leaderDone <-chan struct{}) {
-	callerContext, cancelCallers := context.WithTimeout(t.Context(), 5*time.Second)
+	callerContext, cancelCallers := context.WithTimeout(t.Context(), transporttest.HangLimit)
 	defer cancelCallers()
 	select {
 	case <-callersDone:
@@ -581,7 +582,7 @@ func waitForPrivateTerminalTriggerCallers(t *testing.T, scenario *privateTermina
 }
 
 func waitForPrivateTerminalTriggerLeader(t *testing.T, operation string, leaderDone <-chan struct{}) {
-	leaderContext, cancelLeader := context.WithTimeout(t.Context(), 20*time.Second)
+	leaderContext, cancelLeader := context.WithTimeout(t.Context(), transporttest.HangLimit)
 	defer cancelLeader()
 	select {
 	case <-leaderDone:

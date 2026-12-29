@@ -2,31 +2,35 @@ package socketfixture
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
 )
 
-// Home resolves the native home directory before creation. Fixtures needing
-// short socket paths use this parent and keep cleanup with their resource owner.
-func Home() (string, error) {
-	home, err := os.UserHomeDir()
+// Parent resolves the native directory that holds short fixture roots. Each
+// platform selects one whose path leaves room for Unix socket names.
+func Parent() (string, error) {
+	directory, err := shortDirectory()
 	if err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(home)
+	return filepath.EvalSymlinks(directory)
 }
 
 // Acquire transfers a pinned short root to the owner of the listener or
 // command. Call Finish with true only after all users of the path have closed.
 func Acquire(prefix string) (*fixturepath.Directory, error) {
-	home, err := Home()
+	parent, err := Parent()
 	if err != nil {
 		return nil, err
 	}
-	root, err := fixturepath.TemporaryAt(home, prefix)
+	return AcquireAt(parent, prefix)
+}
+
+// AcquireAt is Acquire below a parent that the caller owns.
+func AcquireAt(parent, prefix string) (*fixturepath.Directory, error) {
+	root, err := fixturepath.TemporaryAt(parent, prefix)
 	if err != nil {
 		return nil, errors.Join(err, root.Finish(true))
 	}

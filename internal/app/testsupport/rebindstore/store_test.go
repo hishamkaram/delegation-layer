@@ -9,14 +9,14 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/lifetimelease"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
 
-func TestFixtureUsesNativeHomeAndRemovesFailedInitialization(t *testing.T) {
-	home, err := filepath.EvalSymlinks(t.TempDir())
+func TestFixtureUsesShortRootAndRemovesFailedInitialization(t *testing.T) {
+	parent, err := socketfixture.Parent()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", home)
 	var created string
 	t.Run("invalid root record", func(t *testing.T) {
 		_, initErr := open(t, func(root string) (*taskdir.Store, error) {
@@ -31,8 +31,8 @@ func TestFixtureUsesNativeHomeAndRemovesFailedInitialization(t *testing.T) {
 			t.Fatalf("expected missing maintenance lock, got %v", initErr)
 		}
 	})
-	if filepath.Dir(created) != home {
-		t.Errorf("fixture %q outside the native home %q", created, home)
+	if filepath.Dir(created) != parent {
+		t.Errorf("fixture %q outside the short root directory %q", created, parent)
 	}
 	if _, statErr := os.Stat(created); !errors.Is(statErr, os.ErrNotExist) {
 		t.Errorf("failed initialization retained %q: %v", created, statErr)

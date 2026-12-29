@@ -16,6 +16,7 @@ import (
 	"time"
 
 	processplacement "github.com/hishamkaram/delegation-layer/internal/lifetime/placement"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/restartstate"
 	infrabinding "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/binding"
@@ -156,13 +157,18 @@ type componentEntryFixture struct {
 
 func newComponentEntryFixture(t *testing.T, kind string) *componentEntryFixture {
 	t.Helper()
+	return newComponentEntryFixtureFrom(t, kind, socketfixture.Acquire)
+}
+
+func newComponentEntryFixtureFrom(t *testing.T, kind string, acquire func(string) (*fixturepath.Directory, error)) *componentEntryFixture {
+	t.Helper()
 	switch kind {
 	case "task-contained", "foreign-descriptor", "wrong-descriptor", "bare-descriptor":
 		// These negative cases refuse at/before placement and need no outside host.
 	default:
 		requireComponentEntryTestHost(t)
 	}
-	directory, err := socketfixture.Acquire(".ie-")
+	directory, err := acquire(".ie-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -639,18 +645,22 @@ func TestOwnerEntryFixturePreflightChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Deferred code observes the directory before testing runs fixture Cleanup.
+	acquired := false
+	// Deferred code observes both before testing runs fixture Cleanup.
 	defer func() {
 		entries, readErr := os.ReadDir(home)
 		if readErr != nil {
 			t.Error(readErr)
 			return
 		}
-		if len(entries) != 0 {
+		if acquired || len(entries) != 0 {
 			t.Error("preflight created fixture resources before refusal")
 		}
 	}()
-	newComponentEntryFixture(t, "")
+	newComponentEntryFixtureFrom(t, "", func(prefix string) (*fixturepath.Directory, error) {
+		acquired = true
+		return socketfixture.Acquire(prefix)
+	})
 	t.Fatal("contained success fixture was not blocked")
 }
 

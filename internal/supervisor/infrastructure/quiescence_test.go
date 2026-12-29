@@ -92,7 +92,7 @@ func TestRootDaemonWaitQuiescenceAcceptsSettledPriorBootDifferentDevice(t *testi
 
 func newPriorBootQuiescenceFixture(t *testing.T) *ownerServerFixture {
 	t.Helper()
-	f := newOwnerServerRoot(t, ".qw-")
+	f := newOwnerServerRoot(t, "", ".qw-")
 	root := f.root
 	entry := f.entry
 	var err error

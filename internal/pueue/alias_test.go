@@ -530,11 +530,11 @@ func foreignResolution(t *testing.T, saved pathcontext.Context) pathcontext.Cont
 // newHomeRelativePreparedAlias prepares an alias whose paths depend on the
 // resolver home, and proves its same bytes resolve to the saved effective
 // config under the recorded saved context but differently under another. The
-// fixture's saved home is the canonical test temporary directory, so the
+// fixture's saved home is the parent of every canonical test directory, so the
 // private paths sit below it.
 func newHomeRelativePreparedAlias(t *testing.T) (preparedPrivateObservationFixture, protocol.Identity, pathcontext.Context) {
 	t.Helper()
-	t.Setenv("HOME", testsupport.CanonicalTemp(t))
+	t.Setenv("HOME", filepath.Dir(testsupport.CanonicalTemp(t)))
 	fixture, identity := newPreparedPrivateTaskStatus(t)
 	saved := fixture.legacy.Binding()
 	resolution, present, err := pathcontext.FromBinding(saved)

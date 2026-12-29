@@ -19,12 +19,14 @@ import (
 	processplacement "github.com/hishamkaram/delegation-layer/internal/lifetime/placement"
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/instancefile"
 	ownerargs "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/invocation"
 	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 	"golang.org/x/sys/unix"
 )
 
@@ -54,6 +56,7 @@ func (o *producerOutput) Write(data []byte) (int, error) {
 func (o *producerOutput) String() string { o.mu.Lock(); defer o.mu.Unlock(); return o.data.String() }
 
 type producerNativeFixture struct {
+	directory   *fixturepath.Directory
 	parent      string
 	store       *taskdir.Store
 	host        *producerTestHost
@@ -74,20 +77,12 @@ func newProducerNativeFixture(t *testing.T) *producerNativeFixture {
 	requireComponentEntryTestHost(t)
 	f := &producerNativeFixture{raw: os.Environ(), output: &producerOutput{ready: make(chan struct{})}}
 	t.Cleanup(func() { f.cleanup(t) })
-	home, err := os.UserHomeDir()
+	directory, err := socketfixture.Acquire(".ip-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.parent, err = os.MkdirTemp(home, ".ip-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	parent, err := filepath.EvalSymlinks(f.parent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.parent = parent
-	f.store, err = taskdir.InitStore(filepath.Join(parent, "state"))
+	f.directory, f.parent = directory, directory.Path()
+	f.store, err = taskdir.InitStore(filepath.Join(f.parent, "state"))
 	if err != nil {
 		f.retain = true
 		t.Fatal(err)
@@ -176,8 +171,8 @@ func (f *producerNativeFixture) cleanup(t *testing.T) {
 		f.retain = true
 	}
 	f.closeStore(t, cleanupCtx)
-	if !f.retain && f.parent != "" {
-		if err := os.RemoveAll(f.parent); err != nil {
+	if f.directory != nil {
+		if err := f.directory.Finish(!f.retain); err != nil {
 			t.Error(err)
 		}
 	}

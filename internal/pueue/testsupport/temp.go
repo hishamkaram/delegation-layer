@@ -1,6 +1,7 @@
 package testsupport
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
@@ -16,9 +17,19 @@ func CanonicalTemp(t *testing.T) string {
 func PinnedTemp(t *testing.T, retained *bool) *fixturepath.Directory {
 	t.Helper()
 	// Leave room for the longer successor and recovery socket names.
-	dir, err := socketfixture.Acquire("py-")
+	parent, err := socketfixture.Parent()
 	if err != nil {
 		t.Fatal(err)
+	}
+	return PinnedTempAt(t, parent, retained)
+}
+
+// PinnedTempAt is PinnedTemp below a parent that the caller owns.
+func PinnedTempAt(t *testing.T, parent string, retained *bool) *fixturepath.Directory {
+	t.Helper()
+	dir, err := fixturepath.TemporaryAt(parent, "py-")
+	if err != nil {
+		t.Fatal(errors.Join(err, dir.Finish(true)))
 	}
 	t.Cleanup(func() {
 		keep := retained != nil && *retained

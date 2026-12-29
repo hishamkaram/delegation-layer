@@ -220,6 +220,11 @@ Do not hard-code shared temp roots, host separators or null devices. An explicit
 state root or observed absolute artifact path is valid; absolute paths are not
 inherently wrong, and shared parents are never disposable.
 
+Exception: on macOS, internal/testutil/socketfixture places short socket
+fixtures in the shared root. Unix socket names do not fit below the per-user
+temporary directory, and Finder writes files into fixtures below the home
+directory. Linux keeps the home directory.
+
 Canonicalize filesystem identity at its owner and carry that form through
 comparisons. Test macOS aliases using a test-owned symlink and canonical control,
 not fixed /tmp or /var spellings. Preserve intentional no-symlink boundaries.
