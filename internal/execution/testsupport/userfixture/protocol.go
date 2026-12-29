@@ -6,10 +6,12 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 )
 
-// Protocol is a line protocol: "ask ID" opens a question, "resolved ID"
-// confirms it and "done" ends the turn.
+// Protocol is a line protocol: "ask ID" opens a question, "offer ID" opens one
+// whose options have values, "resolved ID" confirms either and "done" ends the
+// turn.
 type Protocol struct {
 	Done bool
 	// EncodeFault refuses every message the provider would be sent.
@@ -22,6 +24,9 @@ func (p *Protocol) Receive(line []byte) (transport.InteractionUpdate, error) {
 	switch command {
 	case "ask":
 		request := taskinteraction.InteractionRequest{ID: id, TurnID: "turn-1", Questions: []taskinteraction.InteractionQuestion{{ID: "choice", Text: "Which?", FreeText: true}}}
+		return transport.InteractionUpdate{Events: []taskinteraction.InteractionEvent{{Kind: "request", Request: &request}}}, nil
+	case "offer":
+		request := taskinteraction.InteractionRequest{ID: id, TurnID: "turn-1", Questions: []taskinteraction.InteractionQuestion{{ID: "mode", Text: "Which mode?", Choices: []choice.Choice{{Label: "Fast mode", Value: "opt-7"}, {Label: "Safe mode", Value: "opt-9"}}}}}
 		return transport.InteractionUpdate{Events: []taskinteraction.InteractionEvent{{Kind: "request", Request: &request}}}, nil
 	case "resolved":
 		return transport.InteractionUpdate{Events: []taskinteraction.InteractionEvent{{Kind: "resolved", RequestID: id}}}, nil
@@ -40,7 +45,7 @@ func (p *Protocol) Encode(message taskinteraction.InteractionMessage) ([]byte, e
 		return nil, p.EncodeFault
 	}
 	if message.Kind == "reply" {
-		return []byte("answer " + message.RequestID), nil
+		return []byte(strings.Join(append([]string{"answer", message.RequestID}, message.Answers["mode"]...), " ")), nil
 	}
 	return []byte(message.Text), nil
 }

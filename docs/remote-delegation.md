@@ -197,6 +197,10 @@ delegate logs remote:ID --json
 
 Clarification replies and steering use the existing commands with that handle
 and their original message IDs. Support remains provider-capability dependent.
+A destination that runs an earlier release accepts a reply without its
+[author label](../skills/agent-integration/references/interaction.md#name-who-wrote-a-message)
+and the response says so. Each reply or steer first asks the destination what it
+supports, which adds one exchange.
 Remote continuation and offline recheck are not exposed. Teams,
 schedules and local-workspace options do not implicitly target remote machines.
 

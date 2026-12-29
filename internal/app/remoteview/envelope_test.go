@@ -57,7 +57,8 @@ func TestRemoteEnvelopeInspectorProjectsWatchFacts(t *testing.T) {
 		{"timeout", `{"status":"timed_out"}`, watch.Facts{TimedOut: true}},
 		{"interruption", `{"status":"interrupted"}`, watch.Facts{Interrupted: true}},
 		{"events", `{"events":[{}]}`, watch.Facts{Events: true}},
-		{"interaction", `{"interaction":{"closed":true,"pending_requests":[{}]}}`, watch.Facts{InteractionClosed: true, InteractionPending: true}},
+		{"interaction", `{"interaction":{"closed":true,"pending_requests":[{}]}}`, watch.Facts{InteractionClosed: true}},
+		{"open_question", `{"interaction":{"closed":false,"pending_requests":[{}]}}`, watch.Facts{InteractionPending: true}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			facts, err := (Inspector{}).Inspect([]byte(test.data))

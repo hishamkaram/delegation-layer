@@ -28,6 +28,7 @@ import (
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -272,7 +273,7 @@ func TestInteractionHumanOutputIncludesQuestionsReceiptsAndCursor(t *testing.T) 
 	response := controlresponse.New("events")
 	response.Cursor = &cursor
 	response.Delivery = &delivery
-	response.Interaction = &taskinteraction.InteractionState{TurnID: "turn", PendingRequests: []taskinteraction.InteractionRequest{{ID: "request", Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose a color", Options: []string{"Blue", "Red"}}}}}}
+	response.Interaction = &taskinteraction.InteractionState{TurnID: "turn", PendingRequests: []taskinteraction.InteractionRequest{{ID: "request", Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose a color", Options: []string{"Blue", "Red"}}}}}, UnansweredRequests: []taskinteraction.InteractionRequest{{ID: "left-open", Questions: []taskinteraction.InteractionQuestion{{ID: "mode", Text: "Choose a mode", Choices: []choice.Choice{{Label: "Fast mode", Value: "opt-7"}}}}}}}
 	response.Events = []taskinteraction.InteractionEvent{
 		{Sequence: 1, Kind: "message", Message: &taskinteraction.InteractionMessage{ID: strings.Repeat("b", 32), Kind: "steer", Text: "old"}},
 		{Sequence: 2, Kind: "message", Message: &taskinteraction.InteractionMessage{ID: delivery.MessageID, Kind: "steer", Text: "new", Author: "lead"}},
@@ -282,7 +283,7 @@ func TestInteractionHumanOutputIncludesQuestionsReceiptsAndCursor(t *testing.T) 
 	if err := responsehuman.Write(&output, response); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`turn_id="turn"`, `request="request"`, `question="color"`, `text="Choose a color"`, `options=["Blue" "Red"]`, `state=sent`, `event={`, `"message_id":"` + delivery.MessageID + `"`, `cursor=3`, `message_id="` + delivery.MessageID + `" author="lead"`, `message_id="` + strings.Repeat("b", 32) + `" author="unknown author"`} {
+	for _, want := range []string{`turn_id="turn"`, `request="request"`, `question="color"`, `text="Choose a color"`, `options=["Blue" "Red"]`, `state=sent`, `event={`, `"message_id":"` + delivery.MessageID + `"`, `cursor=3`, `unanswered_request="left-open"`, `choice label="Fast mode" value="opt-7"`, `message_id="` + delivery.MessageID + `" author="lead"`, `message_id="` + strings.Repeat("b", 32) + `" author="unknown author"`} {
 		if !strings.Contains(output.String(), want) {
 			t.Fatalf("human response omitted %q: %s", want, output.String())
 		}

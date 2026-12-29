@@ -19,6 +19,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 )
 
@@ -208,6 +209,33 @@ func TestInteractionCompletionPreservesUncertainConcurrentDelivery(t *testing.T)
 	if !errors.Is(c.completionError(), io.ErrShortWrite) {
 		t.Fatal("unrelated writer failure hidden")
 	}
+}
+
+// A label sent as the answer could be read by a provider as "skipped".
+func TestChosenValueReachesTheProviderUnchanged(t *testing.T) {
+	invocation, c := preparedInteraction(t)
+	runfixture.Require(t, c.consume([]byte("ready\n")))
+	runfixture.Require(t, c.consume([]byte("offer question\n")))
+	reply := taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "reply", RequestID: "question", Answers: map[string][]string{"mode": {"Fast mode"}}}
+	if _, err := c.td.SubmitInteraction(reply); !errors.Is(err, choice.ErrLabel) {
+		t.Fatalf("label accepted as an answer: %v", err)
+	}
+	reply.Answers = map[string][]string{"mode": {"opt-7"}}
+	_, err := c.td.SubmitInteraction(reply)
+	runfixture.Require(t, err)
+	budget, _ := armBudget(expiry.RealClock{}, time.Minute, Options{})
+	clock := clockfixture.NewManual()
+	c.start(budget, clock, nil)
+	clock.Tick(0)
+	line, err := bufio.NewReader(invocation.stdin).ReadString('\n')
+	runfixture.Require(t, err)
+	if line != "answer question opt-7\n" {
+		t.Fatalf("provider received %q", line)
+	}
+	c.Observe([]byte("done\n"))
+	runfixture.Require(t, c.Complete())
+	budget.complete(Options{})
+	runfixture.Require(t, budget.await())
 }
 
 // Expected input closure after native completion leaves only user delivery

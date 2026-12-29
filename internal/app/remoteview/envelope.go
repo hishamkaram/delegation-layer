@@ -10,7 +10,12 @@ import (
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/responsejson"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/interactionview"
 )
+
+// maxEnvelopeBytes leaves room in one frame for the fields around the envelope.
+// It holds the largest interaction state with a full page of its events.
+const maxEnvelopeBytes = remoteprotocol.MaxControlBytes - 128*1024
 
 type Inspector struct{}
 
@@ -22,7 +27,7 @@ func (Inspector) Inspect(data json.RawMessage) (watch.Facts, error) {
 	facts := watch.Facts{Error: response.Error != "", Outcome: response.Outcome != nil, TimedOut: response.Status == "timed_out", Interrupted: response.Status == "interrupted", Events: len(response.Events) > 0, Pending: response.Pending != nil}
 	if response.Interaction != nil {
 		facts.InteractionClosed = response.Interaction.Closed
-		facts.InteractionPending = len(response.Interaction.PendingRequests) > 0
+		facts.InteractionPending = interactionview.InteractionWaiting(response.Interaction)
 	}
 	return facts, nil
 }
@@ -39,7 +44,13 @@ func Encode(response remoteprotocol.Response, envelope controlresponse.Envelope,
 		response.Failure = remoteprotocol.FailureResponse(code, err)
 		return response
 	}
-	if data.Len() > remoteprotocol.MaxControlBytes/2 {
+	// The wire escapes <, > and & again, so the bound applies to that form.
+	wire, err := json.Marshal(json.RawMessage(data.Bytes()))
+	if err != nil {
+		response.Failure = remoteprotocol.FailureResponse("response_encoding", err)
+		return response
+	}
+	if len(wire) > maxEnvelopeBytes {
 		response.Failure = remoteprotocol.FailureResponse("response_too_large", commandoutput.ErrJSONResponseTooLarge)
 		return response
 	}

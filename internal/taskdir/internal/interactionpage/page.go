@@ -1,8 +1,12 @@
 package interactionpage
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/reason"
 )
 
 const (
@@ -38,23 +42,29 @@ func CheckSize(data []byte, state taskinteraction.InteractionState) error {
 }
 
 // Reserve response space for the full state, an event page and the CLI envelope.
-// Check closure as well: rejecting queued messages must remain observable.
+// An accepted request or message must also fit as it will end: every delivery
+// that can still change with its longest reason, and then the closed state.
 func validateInteractionSnapshotSize(state taskinteraction.InteractionState) error {
-	state.Deliveries = append([]taskinteraction.InteractionDelivery(nil), state.Deliveries...)
-	for range 2 {
-		encoded, err := controlrecord.MarshalCanonical(state)
-		if err != nil {
-			return err
-		}
-		if len(encoded) > interactionStateBytes {
-			return controlrecord.ErrControlRecordTooBig
-		}
-		if state.Closed {
-			return nil
-		}
-		if err = taskinteraction.ApplyInteractionEvent(&state, taskinteraction.InteractionEvent{Sequence: state.Cursor + 1, Kind: "closed"}); err != nil {
-			return err
-		}
+	if !state.Closed {
+		state.Deliveries = longestDeliveries(state.Deliveries)
+		state = taskinteraction.Ended(state)
+	}
+	encoded, err := controlrecord.MarshalCanonical(state)
+	if err != nil {
+		return err
+	}
+	if len(encoded) > interactionStateBytes {
+		return controlrecord.ErrControlRecordTooBig
 	}
 	return nil
+}
+
+func longestDeliveries(deliveries []taskinteraction.InteractionDelivery) []taskinteraction.InteractionDelivery {
+	longest := slices.Clone(deliveries)
+	for index := range longest {
+		if !longest[index].Final() {
+			longest[index].State, longest[index].Reason = "acknowledged", strings.Repeat("x", reason.MaxBytes)
+		}
+	}
+	return longest
 }

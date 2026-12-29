@@ -10,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/reason"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/task/startedrecord"
@@ -109,6 +110,14 @@ func (td *TaskDir) appendInteraction(state interactionjournal.Snapshot, event ta
 }
 
 func (td *TaskDir) appendInteractionContext(ctx context.Context, state interactionjournal.Snapshot, event taskinteraction.InteractionEvent) error {
+	if event.Delivery != nil {
+		delivery := *event.Delivery
+		var err error
+		if delivery.Reason, err = reason.Bound(delivery.Reason); err != nil {
+			return err
+		}
+		event.Delivery = &delivery
+	}
 	name, data, err := state.Encode(td.store.RootID, td.TaskID, event)
 	if err != nil {
 		return err
@@ -141,13 +150,22 @@ func (td *TaskDir) InteractionState() (taskinteraction.InteractionState, error) 
 	_, state, err := td.interactionRecords()
 	if err == nil && !state.Closed {
 		if openErr := td.interactionOpen(state.InteractionState); prooferr.DecisionIs(openErr, taskinteraction.ErrInteractionClosed) {
-			state.Closed = true
-			state.PendingRequests = nil
+			state.InteractionState = endedByRecords(state.InteractionState)
 		} else if openErr != nil && !errors.Is(openErr, taskinteraction.ErrInteractionUnavailable) {
 			return state.InteractionState, openErr
 		}
 	}
 	return state.InteractionState, err
+}
+
+// endedByRecords ends a state whose journal has no closed event. The previous
+// release left queued messages as they were here and wrote no pending list.
+func endedByRecords(state taskinteraction.InteractionState) taskinteraction.InteractionState {
+	if state.Capabilities.AcceptsVersion2() {
+		return taskinteraction.Ended(state)
+	}
+	state.Closed, state.PendingRequests = true, nil
+	return state
 }
 
 // InteractionEvents returns a bounded page. The cursor advances only over returned records.
@@ -159,25 +177,47 @@ func (td *TaskDir) InteractionEvents(after uint64) ([]taskinteraction.Interactio
 	return interactionpage.Events(events, state.InteractionState, after)
 }
 
-func (td *TaskDir) interactionOpen(state taskinteraction.InteractionState) error {
+// interactionEndRecorded reports whether saved records alone prove the end.
+// They stay valid in a copied root, where leases and clocks do not.
+func (td *TaskDir) interactionEndRecorded() (bool, error) {
+	if finished, err := td.interactionFinished(); err != nil || finished {
+		return finished, err
+	}
+	return td.interactionStopped()
+}
+
+func (td *TaskDir) interactionFinished() (bool, error) {
 	for _, name := range []string{"provider.exit", "outcome.json"} {
 		exists, err := td.store.entryExists(filepath.Join(td.Dir, name))
-		if err != nil {
-			return err
+		if err != nil || exists {
+			return exists, err
 		}
-		if exists {
-			return taskinteraction.ErrInteractionClosed
-		}
+	}
+	return false, nil
+}
+
+func (td *TaskDir) interactionStopped() (bool, error) {
+	stops, err := td.ReadStopRecords()
+	return len(stops) > 0, err
+}
+
+func (td *TaskDir) interactionOpen(state taskinteraction.InteractionState) error {
+	finished, err := td.interactionFinished()
+	if err != nil {
+		return err
+	}
+	if finished {
+		return taskinteraction.ErrInteractionClosed
 	}
 	req, err := td.configuredInteractionRequest()
 	if err != nil {
 		return err
 	}
-	stops, err := td.ReadStopRecords()
+	stopped, err := td.interactionStopped()
 	if err != nil {
 		return err
 	}
-	if len(stops) > 0 {
+	if stopped {
 		return taskinteraction.ErrInteractionClosed
 	}
 	// A queued task has no runner yet. Once the launch guard exists, loss of

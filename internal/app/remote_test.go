@@ -54,6 +54,8 @@ type remoteServerFixture struct {
 	digest string
 	store  *taskdir.Store
 	td     *taskdir.TaskDir
+	// permit is held by the runner of a fixture that is still running.
+	permit *taskdir.StartPermit
 	intent remoteprotocol.Intent
 	brief  []byte
 	deps   Dependencies

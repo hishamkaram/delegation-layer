@@ -50,3 +50,40 @@ func TestInteractionOversizedQuestionNeverEntersJournal(t *testing.T) {
 	}
 	testassert.Must(t, td.SealInteraction())
 }
+
+// Whatever the journal accepts must still be readable once the task ends with
+// every question open and every message refused for the longest reason.
+func TestLargestAcceptedInteractionCanStillBeRefusedAndClosed(t *testing.T) {
+	_, td := interactionfixture.Start(t, interactionfixture.DefaultBudget)
+	testassert.Must(t, td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{
+		ID: "large", TurnID: "turn-1", Questions: []taskinteraction.InteractionQuestion{{ID: "q", Text: strings.Repeat("x", 253*1024), FreeText: true}},
+	}}))
+	const attempts = 50
+	var accepted []string
+	for index := range attempts {
+		message := taskinteraction.InteractionMessage{ID: fmt.Sprintf("%032x", index), Kind: "steer", Text: "x"}
+		_, err := td.SubmitInteraction(message)
+		if errors.Is(err, controlrecord.ErrControlRecordTooBig) {
+			break
+		}
+		testassert.Must(t, err)
+		accepted = append(accepted, message.ID)
+	}
+	if len(accepted) == 0 || len(accepted) == attempts {
+		t.Fatalf("accepted %d messages; the limit was not reached", len(accepted))
+	}
+	for _, id := range accepted {
+		testassert.Must(t, td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: id, State: "rejected", Reason: strings.Repeat("<", 4096)}}))
+	}
+	testassert.Must(t, td.SealInteraction())
+	state, err := td.InteractionState()
+	testassert.Must(t, err)
+	if !state.Closed || len(state.UnansweredRequests) != 1 || len(state.Deliveries) != len(accepted) {
+		t.Fatalf("closed=%t unanswered=%d deliveries=%d", state.Closed, len(state.UnansweredRequests), len(state.Deliveries))
+	}
+	for _, delivery := range state.Deliveries {
+		if delivery.State != "rejected" || !strings.HasSuffix(delivery.Reason, "…") {
+			t.Fatalf("delivery = %+v", delivery)
+		}
+	}
+}

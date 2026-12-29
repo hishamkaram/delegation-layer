@@ -181,10 +181,10 @@ func remoteInteractiveBoundaryFixture(t *testing.T) *remoteServerFixture {
 	if err = td.BeginInteraction(); err != nil {
 		t.Fatal(err)
 	}
-	if err = td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn-1", Capabilities: &taskinteraction.InteractionCapabilities{Clarification: true, Steering: true}}); err != nil {
+	if err = td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn-1", Capabilities: &taskinteraction.InteractionCapabilities{Version: taskinteraction.CurrentVersion, Clarification: true, Steering: true}}); err != nil {
 		t.Fatal(err)
 	}
-	fixture.td = td
+	fixture.td, fixture.permit = td, permit
 	return fixture
 }
 
