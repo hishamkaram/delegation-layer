@@ -128,7 +128,7 @@ delegate dispatch [--auto | --provider ID] --brief FILE \
 | `--effort VALUE` | Advertised effort selector; omitted or `default` preserves native defaults. |
 | `--native-timeout DURATION` | Positive Antigravity print timeout; see [execution budgets](continuation.md#execution-budgets). |
 | `--output-silence-timeout DURATION` | Optional provider-output silence limit; see [policy](continuation.md#output-silence-policy). |
-| `--interactive[=false]` | `--interactive` enables the profile's advertised native interaction; steering is a separate capability. `--interactive=false` asks for an ordinary task. Omit both to use the provider's default, or ordinary with `--auto`. See [interaction](interaction.md#how-the-mode-is-chosen). |
+| `--interactive[=false]` | `--interactive` enables the profile's advertised native interaction; steering is a separate capability. `--interactive=false` asks for an ordinary task. Omit both to use the provider's default; remote tasks and schedules are then ordinary. See [interaction](interaction.md#how-the-mode-is-chosen). |
 | `--review-target TARGET` | Required only for native [Codex review](#codex-review). |
 | `--resume-task TASK_ID` | Compatibility form for exact-predecessor continuation; prefer [continue](continuation.md). |
 | `--cpu-guard`, `--memory-guard` | Independent fresh-admission checks, both default `true`. Set `=false` to opt out for this dispatch or continuation only. |

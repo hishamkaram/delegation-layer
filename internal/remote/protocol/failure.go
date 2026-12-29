@@ -2,7 +2,9 @@ package protocol
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
@@ -13,6 +15,41 @@ import (
 // FailureResponse projects a classified operation error onto the protocol.
 func FailureResponse(code string, cause error) *Failure {
 	return &Failure{Code: code, Message: cause.Error()}
+}
+
+// maxRefusalMessageBytes bounds the refusal text an origin keeps.
+const maxRefusalMessageBytes = 4096
+
+// Refusal explains a request the destination did not admit. A protocol failure
+// comes first; otherwise the public code and text of the Delegate response are
+// used. A part that is absent or malformed keeps its value from fallback.
+func (r Response) Refusal(fallback Failure) Failure {
+	if r.Failure != nil {
+		return *r.Failure
+	}
+	var reported struct {
+		Error   string `json:"error"`
+		Failure struct {
+			Code string `json:"code"`
+		} `json:"failure"`
+	}
+	if json.Unmarshal(r.Envelope, &reported) != nil {
+		return fallback
+	}
+	if reported.Failure.Code != "" {
+		fallback.Code = reported.Failure.Code
+	}
+	if reported.Error != "" {
+		fallback.Message = boundedMessage(reported.Error)
+	}
+	return fallback
+}
+
+func boundedMessage(message string) string {
+	if len(message) <= maxRefusalMessageBytes {
+		return message
+	}
+	return strings.ToValidUTF8(message[:maxRefusalMessageBytes], "") + "..."
 }
 
 // BindingFailure classifies one passive request read for an existing task.

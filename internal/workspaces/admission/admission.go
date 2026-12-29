@@ -56,7 +56,7 @@ func PrepareDispatchContext(parent context.Context, a wsdispatch.DispatchRequest
 	if err != nil {
 		return nil, "", err
 	}
-	requestDigest, err := wsdispatch.DispatchDigest(a, id, cwd, brief, budget, nil)
+	requestDigest, err := admissionDigest(store, a, id, cwd, brief, budget, nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -75,7 +75,7 @@ func prepareDispatchUse(ctx context.Context, a wsdispatch.DispatchRequest, deps 
 	if a.WorkspaceID != "" && a.WorkspaceBudget == "" {
 		budget = time.Duration(managed.resource.Request().BudgetNanos)
 	}
-	requestDigest, err := wsdispatch.DispatchDigest(a, id, cwd, brief, budget, managed.resource)
+	requestDigest, err := admissionDigest(store, a, id, cwd, brief, budget, managed.resource)
 	if err != nil {
 		return "", err
 	}
@@ -92,6 +92,31 @@ func prepareDispatchUse(ctx context.Context, a wsdispatch.DispatchRequest, deps 
 		return existingCwd, lookupErr
 	}
 	return reserveDispatch(ctx, a, deps, store, id, requestDigest, budget, managed)
+}
+
+// admissionDigest is the request identity its workspace recorded. A workspace is
+// bound before automatic selection settles an omitted mode, so the identity of
+// that task holds the ordinary form even when the picked provider then made it
+// interactive. Only that saved task is recognized by the ordinary form; every
+// other input must still match. A Team identity holds the raw option instead.
+func admissionDigest(store *taskdir.Store, a wsdispatch.DispatchRequest, id, cwd string, brief []byte, budget time.Duration, resource *workspaceresource.Resource) (string, error) {
+	digest, err := wsdispatch.DispatchDigest(a, id, cwd, brief, budget, resource)
+	if err != nil || !a.Auto || !a.Config.Interactive || a.Team != nil {
+		return digest, err
+	}
+	saved, exists, err := store.SavedRequest(id)
+	if err != nil {
+		return "", err
+	}
+	if !exists || saved.Workspace == nil || !saved.RequestedConfig.Interactive {
+		return digest, nil
+	}
+	a.Config.Interactive = false
+	unsettled, err := wsdispatch.DispatchDigest(a, id, cwd, brief, budget, resource)
+	if err != nil || saved.Workspace.RequestSHA256 != unsettled {
+		return digest, err
+	}
+	return unsettled, nil
 }
 
 func reserveDispatch(ctx context.Context, a wsdispatch.DispatchRequest, deps wssubmission.OperationOptions, store *taskdir.Store, id, requestDigest string, budget time.Duration, managed *Admission) (string, error) {

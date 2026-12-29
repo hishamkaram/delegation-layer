@@ -340,6 +340,46 @@ func TestDefiniteRejectionIsRetainedWithoutReconciliation(t *testing.T) {
 	}
 }
 
+// A destination that refuses in its Delegate response names the reason there. A
+// repeat never asks it again, so the origin must have kept that reason.
+func TestRepeatedDispatchReportsTheReasonOfItsRejection(t *testing.T) {
+	generic := protocol.Failure{Code: "admission_rejected", Message: ErrAdmissionRejected.Error()}
+	for _, tc := range []struct {
+		name, envelope string
+		failure        *protocol.Failure
+		want           protocol.Failure
+	}{
+		{"response reason", `{"error":"interactive is unsupported","failure":{"code":"unsupported_option","stage":"validate-request","next_action":"correct_request"}}`, nil, protocol.Failure{Code: "unsupported_option", Message: "interactive is unsupported"}},
+		{"protocol failure wins", `{"error":"response text","failure":{"code":"unsupported_option"}}`, &protocol.Failure{Code: "resident_not_ready", Message: "refused"}, protocol.Failure{Code: "resident_not_ready", Message: "refused"}},
+		{"code without text", `{"failure":{"code":"unsupported_option"}}`, nil, protocol.Failure{Code: "unsupported_option", Message: generic.Message}},
+		{"text without code", `{"error":"interactive is unsupported"}`, nil, protocol.Failure{Code: generic.Code, Message: "interactive is unsupported"}},
+		{"unknown shape", `{"error":7,"failure":[]}`, nil, generic},
+		{"no response", ``, nil, generic},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reference, _ := testReference(t)
+			calls := 0
+			coordinator := Coordinator{Exchange: exchangeFunc(func(_ context.Context, request protocol.Request) (protocol.Response, error) {
+				calls++
+				response := remotetest.ResponseFor(request)
+				response.Existing, response.TaskRecord = false, "not_created"
+				response.Envelope, response.Failure = []byte(tc.envelope), tc.failure
+				return response, nil
+			})}
+			if _, err := coordinator.Dispatch(t.Context(), reference); !errors.Is(err, ErrAdmissionRejected) {
+				t.Fatalf("first dispatch error = %v", err)
+			}
+			repeated, err := coordinator.Dispatch(t.Context(), reference)
+			if !errors.Is(err, ErrAdmissionRejected) || calls != 1 || repeated.TaskRecord != "not_created" {
+				t.Fatalf("repeat asked again or lost the rejection: calls=%d %+v %v", calls, repeated, err)
+			}
+			if repeated.Failure == nil || *repeated.Failure != tc.want {
+				t.Fatalf("repeated reason = %+v, want %+v", repeated.Failure, tc.want)
+			}
+		})
+	}
+}
+
 // recordedAcceptance reads the acceptance receipt as a report and checks it
 // against the recorded intent: its task, intent digest and destination.
 // Production never reads it back: recordAcceptance only publishes it

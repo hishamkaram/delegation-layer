@@ -12,11 +12,13 @@ import (
 )
 
 // Resolve records the settled mode in the request and result. A caller that
-// chose no mode gets the mode saved for this task ID, then ordinary under
-// automatic provider selection, then the provider's default. fromDefault
-// reports that only the provider's default made the request interactive. Such a
-// request is refused here when its declared options cannot be interactive. The
-// execution directory is not known yet, so the caller checks that part later.
+// chose no mode gets the mode saved for this task ID, then ordinary for a
+// Gateway request, then the provider's default. Automatic selection has no
+// provider yet: it settles the mode itself, and the result names none until
+// then. fromDefault reports that only the provider's default made the request
+// interactive. Such a request is refused here when its declared options cannot
+// be interactive. The execution directory is not known yet, so the caller
+// checks that part later.
 func Resolve(request dispatchrequest.DispatchRequest, options dispatchscope.DispatchOptions, store *taskdir.Store, result dispatchresult.DispatchResult) (settled dispatchrequest.DispatchRequest, observed dispatchresult.DispatchResult, fromDefault bool, err error) {
 	if request.InteractionOmitted {
 		saved, exists, lookupErr := store.SavedRequest(result.TaskID)
@@ -24,8 +26,15 @@ func Resolve(request dispatchrequest.DispatchRequest, options dispatchscope.Disp
 		if lookupErr != nil {
 			return request, dispatchresult.Failure(result, dispatchresult.DispatchOpenTask, "open-task-record", lookupErr), false, lookupErr
 		}
-		fallback := exists && saved.RequestedConfig.Interactive
-		if !exists && !request.Auto {
+		fallback := false
+		switch {
+		case exists:
+			fallback = saved.RequestedConfig.Interactive
+		case request.Origin != nil:
+			// The Gateway cannot say that its caller chose no mode.
+		case request.Auto:
+			return request, result, false, nil
+		default:
 			fallback = options.Catalog.DefaultInteractive(request.Provider)
 			fromDefault = fallback
 		}

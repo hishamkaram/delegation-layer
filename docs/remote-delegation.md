@@ -129,6 +129,11 @@ user SSH files untouched, and serializes conflicting enrollments.
 
 ## Dispatch and files
 
+A remote task is ordinary unless dispatch names `--interactive`; the
+destination's provider default is not used. The mode is saved with the intent.
+Repeating the dispatch without a mode finds the saved task, and naming the
+opposite mode is a request conflict.
+
 Fresh remote dispatches check destination CPU and memory pressure by default.
 The independent `--cpu-guard=false` and `--memory-guard=false` overrides require
 the destination's advertised support before upload or admission. They are not
@@ -209,14 +214,19 @@ response remains evidence even if the entry point exits unsuccessfully later.
 Uncertain acceptance returns exit 3. When the destination explicitly reports
 `not_created`, such as an early missing-resident refusal, the origin records a
 definite rejection. Correcting that refusal requires a new reference. Repeating
-a rejected reference never admits it again.
+a rejected reference never admits it again and reports the destination's reason.
 
-A destination resource refusal can instead preserve `task_record: unknown`
-because remote requests carry an explicit task ID. Its nested envelope reports
-`resource_pressure` and `stop_and_report`; exit 3 does not make it a pending-only
-response. Report the failure and stop this attempt. Do not loop reconciliation
-or create another reference automatically. Reconciliation remains existing-only
-and cannot turn that refusal into a new admission.
+Other destination refusals, such as resource pressure or an `--interactive` the
+provider does not support, can instead preserve `task_record: unknown` because
+remote requests carry an explicit task ID. The nested envelope reports the
+reason, for example `resource_pressure` or `unsupported_option`, and
+`stop_and_report`; exit 3 does not make it a pending-only response. Report the
+failure and stop this attempt. Do not loop reconciliation or create another
+reference automatically. Reconciliation remains existing-only and cannot turn
+that refusal into a new admission. The origin keeps the answer it received, so a
+repeat shows it under `last_observation`. If the connection was lost before a
+refusal arrived, its reason is not known. The copy never proves that no task
+exists.
 
 After admission might have been sent, reconnection only reconciles the original
 immutable request. The origin records acceptance for an existing task only

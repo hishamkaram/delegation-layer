@@ -1,7 +1,9 @@
 package originintent
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,7 +24,7 @@ import (
 // collect --out creates local download ownership from the recorded intent,
 // so it proves the intent; a plain collect only reports and issues no proof.
 func TestRemoteCollectWithOutputDirectoryProvesTheIntent(t *testing.T) {
-	store, reference, id, fault := savedRemoteIntentFixture(t, nil)
+	store, reference, id, fault := savedRemoteIntentFixture(t, nil, false)
 	handle := remoteprotocol.Handle(id)
 
 	report := Request{Command: "collect", Input: dispatch.Input{TaskID: handle}}
@@ -42,12 +44,12 @@ func TestRemoteCollectWithOutputDirectoryProvesTheIntent(t *testing.T) {
 
 // savedRemoteIntentFixture saves one intent and arms a proof fault on its
 // journal that fails with cause, or a plain failure when cause is nil.
-func savedRemoteIntentFixture(t *testing.T, cause error) (*taskdir.Store, *remote.Reference, string, *intentProofFault) {
+func savedRemoteIntentFixture(t *testing.T, cause error, interactive bool) (*taskdir.Store, *remote.Reference, string, *intentProofFault) {
 	t.Helper()
 	store := supervisorfixtureinspection.NewInspectionStore(t)
 	id := strings.Repeat("d", 32)
 	brief := []byte("hello")
-	intent := remoteprotocol.Intent{Version: remoteprotocol.ProtocolVersion, OriginRootID: store.RootID, TaskID: id, Device: "worker", Executable: "delegate", Destination: remoteprotocol.Identity{Host: "worker.example", Port: 22, User: "runner", HostKey: "SHA256:fixture", Root: "/var/state/delegate", RootID: strings.Repeat("e", 32)}, Provider: "claude:print", Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}, RemoteCwd: "/work", Brief: remoteprotocol.Descriptor{Name: "brief", Length: int64(len(brief)), SHA256: taskdigest.ComputeSHA256(brief)}}
+	intent := remoteprotocol.Intent{Version: remoteprotocol.ProtocolVersion, OriginRootID: store.RootID, TaskID: id, Device: "worker", Executable: "delegate", Destination: remoteprotocol.Identity{Host: "worker.example", Port: 22, User: "runner", HostKey: "SHA256:fixture", Root: "/var/state/delegate", RootID: strings.Repeat("e", 32)}, Provider: "claude:print", Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m", Interactive: interactive}, RemoteCwd: "/work", Brief: remoteprotocol.Descriptor{Name: "brief", Length: int64(len(brief)), SHA256: taskdigest.ComputeSHA256(brief)}}
 	reference, err := remote.OpenReference(t.Context(), store, id, true)
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +91,7 @@ func (f *intentProofFault) OnDirBarrier(path string) error {
 // returned as uncertainty, with no preparation and no intent, and a retry
 // over the proven intent replays it.
 func TestRemoteDispatchReplayDoesNotTreatAFailedIntentProofAsAbsence(t *testing.T) {
-	store, reference, id, fault := savedRemoteIntentFixture(t, os.ErrNotExist)
+	store, reference, id, fault := savedRemoteIntentFixture(t, os.ErrNotExist, false)
 	replay := dispatch.Input{TaskID: id, Device: "worker", RemoteExecutable: "delegate", Provider: "claude:print", BriefBytes: []byte("hello"), RemoteCwd: "/work", Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}}
 	// No SSH configuration is given: a replay never resolves a device, so
 	// only a wrongly started fresh preparation could reach one.
@@ -100,5 +102,30 @@ func TestRemoteDispatchReplayDoesNotTreatAFailedIntentProofAsAbsence(t *testing.
 	fault.armed = false
 	if replayed, replayErr := prepareRemoteReference(t.Context(), replay, store, id, nil, reference, nil); replayErr != nil || replayed.TaskID != id {
 		t.Fatalf("replay over a proven intent = %+v, %v; want the recorded intent", replayed, replayErr)
+	}
+}
+
+// The mode of a remote task is settled where it is sent from, and the saved
+// intent keeps it. A repeat that names no mode finds that task; one that names
+// the opposite mode is refused.
+func TestRemoteDispatchReplayAcceptsAnOmittedOrMatchingMode(t *testing.T) {
+	// Older versions saved no mode for an ordinary task. That is still its form.
+	if saved, err := json.Marshal(taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}); err != nil || strings.Contains(string(saved), "interactive") {
+		t.Fatalf("ordinary task is saved as %s, %v", saved, err)
+	}
+	for _, saved := range []bool{false, true} {
+		for _, choice := range []struct{ interactive, omitted, conflict bool }{
+			{omitted: true}, {interactive: saved}, {interactive: !saved, conflict: true},
+		} {
+			t.Run(fmt.Sprintf("saved=%t interactive=%t omitted=%t", saved, choice.interactive, choice.omitted), func(t *testing.T) {
+				store, reference, id, fault := savedRemoteIntentFixture(t, nil, saved)
+				fault.armed = false
+				replay := dispatch.Input{TaskID: id, Device: "worker", RemoteExecutable: "delegate", Provider: "claude:print", BriefBytes: []byte("hello"), RemoteCwd: "/work", Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m", Interactive: choice.interactive}, InteractionOmitted: choice.omitted}
+				intent, err := prepareRemoteReference(t.Context(), replay, store, id, nil, reference, nil)
+				if errors.Is(err, remoteprotocol.ErrConflict) != choice.conflict || (err != nil) != choice.conflict || intent.Config.Interactive != saved {
+					t.Fatalf("replay = interactive %t, %v; want the saved mode and conflict=%t", intent.Config.Interactive, err, choice.conflict)
+				}
+			})
+		}
 	}
 }

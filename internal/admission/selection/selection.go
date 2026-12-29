@@ -2,63 +2,93 @@ package selection
 
 import (
 	"errors"
-	"fmt"
 	"slices"
-	"strings"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	admissionrequest "github.com/hishamkaram/delegation-layer/internal/admission/request"
 	admissionstatic "github.com/hishamkaram/delegation-layer/internal/admission/static"
 	"github.com/hishamkaram/delegation-layer/internal/config/policy"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
 	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
-func SelectAutoProvider(options admissionstatic.StaticOptions, root, rootID, taskID, cwd string, requested taskrequest.TaskConfig, brief []byte, intent policy.BudgetIntent) (string, error) {
-	requested, err := taskrequest.ResolveRequestedPermission(requested)
+// Request is one automatic dispatch before it has a provider.
+type Request struct {
+	Root, RootID, TaskID, Cwd string
+	Config                    taskrequest.TaskConfig
+	// InteractionUnsettled leaves the mode to each provider's default. The zero
+	// value uses Config.Interactive as the choice.
+	InteractionUnsettled bool
+	Brief                []byte
+	BudgetIntent         policy.BudgetIntent
+}
+
+// Choice is the picked provider and the interaction mode its task starts in.
+type Choice struct {
+	Provider    string
+	Interactive bool
+}
+
+// SelectAutoProvider picks the first provider that is ready for the request. A
+// provider whose interactive default cannot serve the request is skipped, never
+// started as ordinary.
+func SelectAutoProvider(options admissionstatic.StaticOptions, request Request) (Choice, error) {
+	requested, err := taskrequest.ResolveRequestedPermission(request.Config)
 	if err != nil {
-		return "", err
+		return Choice{}, err
 	}
-	providers := options.Catalog.Descriptions()
-	var reasons []string
-	considered := 0
-	authenticationBlocked := true
-	var supportedModes []string
-	for _, description := range providers {
-		supportedModes = append(supportedModes, description.SupportedModes...)
-		if requested.Interactive && !slices.Contains(description.SupportedOptions, providercontract.OptionInteractive) {
+	request.Config = requested
+	var refused refusals
+	for _, description := range options.Catalog.Descriptions() {
+		refused.supportedModes = append(refused.supportedModes, description.SupportedModes...)
+		if !declares(description, requested) {
 			continue
 		}
-		if !slices.Contains(description.SupportedModes, requested.Permission) {
+		candidate, err := request.candidate(description)
+		if err != nil {
+			return Choice{}, err
+		}
+		if err = validateCandidate(options, request, candidate); err != nil {
+			refused.add(description.ID, err)
 			continue
 		}
-		considered++
-		budget, err := policy.ResolveExecutionBudget(description.ID, requested.Budget, intent)
-		if err != nil {
-			return "", err
-		}
-		resolved := requested
-		resolved.Budget = budget.String()
-		request, err := admissionrequest.BuildRequest(rootID, taskID, description.ID, cwd, resolved, brief, nil)
-		if err != nil {
-			return "", err
-		}
-		err = admissionstatic.ValidateStatic(options, root, request)
-		if err != nil {
-			if !errors.Is(err, providercontract.ErrAuthenticationBlocked) {
-				authenticationBlocked = false
-			}
-			reasons = append(reasons, boundedSelectionReason(description.ID, err))
-			continue
-		}
-		return description.ID, nil
+		return Choice{Provider: description.ID, Interactive: candidate.RequestedConfig.Interactive}, nil
 	}
-	if len(reasons) == 0 {
-		slices.Sort(supportedModes)
-		return "", errors.Join(errNoReadyProvider, &providerpermission.UnsupportedPermissionError{Provider: "auto", Requested: requested.Permission, Supported: slices.Compact(supportedModes)})
+	return Choice{}, refused.err(requested.Permission)
+}
+
+// declares reports whether a provider offers the permission and an explicitly
+// chosen interaction at all.
+func declares(description providercontract.Description, requested taskrequest.TaskConfig) bool {
+	if requested.Interactive && !slices.Contains(description.SupportedOptions, providercontract.OptionInteractive) {
+		return false
 	}
-	if considered > 0 && authenticationBlocked {
-		return "", fmt.Errorf("%w: %w: %s", providercontract.ErrAuthenticationBlocked, errNoReadyProvider, strings.Join(reasons, "; "))
+	return slices.Contains(description.SupportedModes, requested.Permission)
+}
+
+// candidate builds the task record this provider would start.
+func (r Request) candidate(description providercontract.Description) (taskspec.TaskRecord, error) {
+	budget, err := policy.ResolveExecutionBudget(description.ID, r.Config.Budget, r.BudgetIntent)
+	if err != nil {
+		return taskspec.TaskRecord{}, err
 	}
-	return "", fmt.Errorf("%w: %s", errNoReadyProvider, strings.Join(reasons, "; "))
+	config := r.Config
+	config.Budget = budget.String()
+	config.Interactive = interactionmode.Settle(config.Interactive, r.InteractionUnsettled, description.DefaultInteractive)
+	return admissionrequest.BuildRequest(r.RootID, r.TaskID, description.ID, r.Cwd, config, r.Brief, nil)
+}
+
+func validateCandidate(options admissionstatic.StaticOptions, request Request, candidate taskspec.TaskRecord) error {
+	validate := func(record taskspec.TaskRecord) error {
+		return admissionstatic.ValidateStatic(options, request.Root, record)
+	}
+	err := validate(candidate)
+	defaulted := request.InteractionUnsettled && candidate.RequestedConfig.Interactive
+	unsupported := errors.Is(err, providerpermission.ErrUnsupportedOption) || errors.Is(err, providerpermission.ErrUnsupportedCwdEncoding)
+	if defaulted && unsupported {
+		return interactionmode.CheckDefault(candidate, validate)
+	}
+	return err
 }

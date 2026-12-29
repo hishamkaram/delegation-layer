@@ -41,7 +41,7 @@ func Origin(ctx context.Context, a commandinput.Values, client remotecommands.Cl
 	case a.Command == "devices":
 		return client.Device(ctx, a.Root, remotecommands.DeviceInput{Action: a.RemoteAction, Device: a.Device, SSHConfig: a.SSHConfig, Fingerprint: a.Fingerprint, RemoteExecutable: a.RemoteExecutable, RemoteRoot: a.RemoteRoot, Provider: a.Provider, RemoteCwd: a.RemoteCwd})
 	case a.Command == "dispatch":
-		return client.Dispatch(ctx, a.Root, dispatch.Input{TaskID: a.TaskID, Device: a.Device, SSHConfig: a.SSHConfig, RemoteExecutable: a.RemoteExecutable, RemoteRoot: a.RemoteRoot, RemoteCwd: a.RemoteCwd, Provider: a.Provider, Brief: a.Brief, BriefBytes: a.BriefBytes, InputManifest: a.InputManifest, OutputManifest: a.OutputManifest, Config: a.Config, ResourceGuards: a.ResourceGuards})
+		return client.Dispatch(ctx, a.Root, dispatch.Input{TaskID: a.TaskID, Device: a.Device, SSHConfig: a.SSHConfig, RemoteExecutable: a.RemoteExecutable, RemoteRoot: a.RemoteRoot, RemoteCwd: a.RemoteCwd, Provider: a.Provider, Brief: a.Brief, BriefBytes: a.BriefBytes, InputManifest: a.InputManifest, OutputManifest: a.OutputManifest, Config: a.Config, InteractionOmitted: a.InteractionOmitted, ResourceGuards: a.ResourceGuards})
 	default:
 		var message *taskinteraction.InteractionMessage
 		var messageError error

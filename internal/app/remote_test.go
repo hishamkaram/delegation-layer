@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -584,6 +585,53 @@ func TestRemoteDispatchOverAnUnprovenSendMarkerExitsPending(t *testing.T) {
 
 func assertUnprovenSendMarkerExitsPending(t *testing.T, markerDigest func(own string) string) {
 	t.Helper()
+	f := newUnprovenDispatch(t, taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}, markerDigest)
+	before := remoteJournalInventory(t, f.journal)
+	report, err := remotecli.Origin(t.Context(), f.values, f.client)
+	if err != nil {
+		report.Error = err.Error()
+	}
+	code := remoteexit.Code("dispatch", report, err)
+	if code != 3 || !errors.Is(err, remoteprotocol.ErrAcceptanceUnknown) || !errors.Is(err, prooferr.ErrUncertainDurability) || errors.Is(err, remoteprotocol.ErrConflict) || f.fault.refused == 0 {
+		t.Fatalf("dispatch over an unproven send marker exited %d with %v after %d refused proofs; want pending exit 3 with acceptance unknown beside uncertainty and no conflict", code, err, f.fault.refused)
+	}
+	assertUnsentDispatchReport(t, report)
+	if connections := f.destination.connections.Load(); connections != 0 {
+		t.Fatalf("dispatch over an unproven send marker made %d destination connections; want none", connections)
+	}
+	if after := remoteJournalInventory(t, f.journal); after != before {
+		t.Fatalf("dispatch over an unproven send marker changed the reference:\n%s\nwant\n%s", after, before)
+	}
+}
+
+// The command says whether its caller named a mode. A repeat without one is
+// the saved task's request and gets as far as its send marker; an explicit
+// opposite mode is another request.
+func TestRepeatedRemoteDispatchCommandKeepsAnOmittedMode(t *testing.T) {
+	for _, omitted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("omitted=%t", omitted), func(t *testing.T) {
+			f := newUnprovenDispatch(t, taskrequest.TaskConfig{Permission: "read-only", Budget: "1m", Interactive: true}, func(own string) string { return own })
+			f.values.Config.Interactive, f.values.InteractionOmitted = false, omitted
+			_, err := remotecli.Origin(t.Context(), f.values, f.client)
+			if errors.Is(err, remoteprotocol.ErrAcceptanceUnknown) != omitted || errors.Is(err, remoteprotocol.ErrConflict) == omitted {
+				t.Fatalf("repeat of an interactive task = %v; want a conflict only for an explicit ordinary mode", err)
+			}
+		})
+	}
+}
+
+// unprovenDispatch repeats a recorded dispatch whose send marker cannot be
+// proven, so the command stops before it connects.
+type unprovenDispatch struct {
+	values      commandinput.Values
+	client      remotecommands.Client
+	destination *destinationListener
+	journal     string
+	fault       *laterJournalProofFault
+}
+
+func newUnprovenDispatch(t *testing.T, saved taskrequest.TaskConfig, markerDigest func(own string) string) unprovenDispatch {
+	t.Helper()
 	t.Setenv("HOME", filepath.Join(t.TempDir(), "home"))
 	origin := inspectionfixture.NewInspectionStore(t)
 	destination := countingDestination(t)
@@ -591,31 +639,18 @@ func assertUnprovenSendMarkerExitsPending(t *testing.T, markerDigest func(own st
 	if err := os.WriteFile(sshConfig, []byte("Host worker\n  HostName 127.0.0.1\n  User runner\n  Port "+strconv.Itoa(destination.port)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	input := remotedispatch.Input{TaskID: strings.Repeat("d", 32), Device: "worker", SSHConfig: sshConfig, RemoteExecutable: "delegate", RemoteCwd: "/work", Provider: "claude:print", BriefBytes: []byte("brief"), Config: taskrequest.TaskConfig{Permission: "read-only", Budget: "1m"}}
+	input := remotedispatch.Input{TaskID: strings.Repeat("d", 32), Device: "worker", SSHConfig: sshConfig, RemoteExecutable: "delegate", RemoteCwd: "/work", Provider: "claude:print", BriefBytes: []byte("brief"), Config: saved}
 	recordedSendFixture(t, origin, input, destination.port, markerDigest)
 	journal := filepath.Join(origin.Root, "remote-refs", input.TaskID)
-	before := remoteJournalInventory(t, journal)
 	// The command's journal barriers are, in order: opening the reference,
 	// proving the recorded intent, and proving the send marker its dispatch
 	// preparation finds. Only the marker proof fails.
 	fault := &laterJournalProofFault{journal: journal, permit: 2}
 	adapter := remoteLocalAdapter{deps: Dependencies{ResourceChecker: resourcecheck.Clear()}}
-	client := remotecommands.Client{Stores: faultedRemoteStores{remoteLocalAdapter: adapter, fault: fault}, Local: adapter, Envelopes: remoteview.Inspector{}}
-
-	report, err := remotecli.Origin(t.Context(), commandinput.Values{Command: "dispatch", Root: origin.Root, TaskID: input.TaskID, Device: input.Device, SSHConfig: input.SSHConfig, RemoteExecutable: input.RemoteExecutable, RemoteCwd: input.RemoteCwd, Provider: input.Provider, BriefBytes: input.BriefBytes, Config: input.Config}, client)
-	if err != nil {
-		report.Error = err.Error()
-	}
-	code := remoteexit.Code("dispatch", report, err)
-	if code != 3 || !errors.Is(err, remoteprotocol.ErrAcceptanceUnknown) || !errors.Is(err, prooferr.ErrUncertainDurability) || errors.Is(err, remoteprotocol.ErrConflict) || fault.refused == 0 {
-		t.Fatalf("dispatch over an unproven send marker exited %d with %v after %d refused proofs; want pending exit 3 with acceptance unknown beside uncertainty and no conflict", code, err, fault.refused)
-	}
-	assertUnsentDispatchReport(t, report)
-	if connections := destination.connections.Load(); connections != 0 {
-		t.Fatalf("dispatch over an unproven send marker made %d destination connections; want none", connections)
-	}
-	if after := remoteJournalInventory(t, journal); after != before {
-		t.Fatalf("dispatch over an unproven send marker changed the reference:\n%s\nwant\n%s", after, before)
+	return unprovenDispatch{
+		values:      commandinput.Values{Command: "dispatch", Root: origin.Root, TaskID: input.TaskID, Device: input.Device, SSHConfig: input.SSHConfig, RemoteExecutable: input.RemoteExecutable, RemoteCwd: input.RemoteCwd, Provider: input.Provider, BriefBytes: input.BriefBytes, Config: input.Config},
+		client:      remotecommands.Client{Stores: faultedRemoteStores{remoteLocalAdapter: adapter, fault: fault}, Local: adapter, Envelopes: remoteview.Inspector{}},
+		destination: destination, journal: journal, fault: fault,
 	}
 }
 
