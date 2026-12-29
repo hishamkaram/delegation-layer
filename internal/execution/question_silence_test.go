@@ -15,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 const questionSilence = 10 * time.Second
@@ -100,7 +101,7 @@ func (f *questionFixture) requirePaused() {
 	f.t.Helper()
 	select {
 	case <-f.clock.stopped:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		f.t.Fatal("an open question left the silence timer armed")
 	}
 }
@@ -133,7 +134,7 @@ func (f *questionFixture) requireStop(cause string, deadline time.Time) {
 		if stop.cause != cause || !stop.deadline.Equal(deadline) {
 			f.t.Fatalf("stop=%+v, want %s at %s", stop, cause, deadline)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		f.t.Fatalf("no %s stop", cause)
 	}
 }
@@ -153,9 +154,9 @@ func TestQuestionLongerThanSilenceLimitIsStillAnswered(t *testing.T) {
 
 func TestSilenceRestartsOnlyAfterTheLastOpenQuestion(t *testing.T) {
 	f := newQuestionFixture(t, nil)
-	f.provider("ask q1")
+	// One chunk opens both questions before the engine can take a reply.
+	f.provider("ask q1\nask q2")
 	f.requirePaused()
-	f.provider("ask q2")
 	f.reply("a", "q1")
 	f.requireDelivered("q1")
 	f.clock.advance(3 * questionSilence)
