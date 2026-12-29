@@ -67,6 +67,9 @@ func (s Sender) notify(ctx context.Context, message notice.Notice) (state alertr
 	ctx, cancel := context.WithTimeout(ctx, busTimeout)
 	defer cancel()
 	bus, err := desktopbus.Connect(ctx, address, nil)
+	if expired(ctx, err) {
+		return alertrecord.TimedOut, nil
+	}
 	if err != nil {
 		return alertrecord.Unavailable, nil
 	}
@@ -94,9 +97,14 @@ func notified(ctx context.Context, err error) alertrecord.State {
 			return alertrecord.Uncertain
 		}
 		return alertrecord.Failed
-	// The socket and ctx share one deadline, and either can report it first.
-	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
+	case expired(ctx, err):
 		return alertrecord.TimedOut
 	}
 	return alertrecord.Uncertain
+}
+
+// expired reports a failure caused by the limit. The socket and ctx share one
+// deadline, and either can report it first.
+func expired(ctx context.Context, err error) bool {
+	return err != nil && (errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded))
 }

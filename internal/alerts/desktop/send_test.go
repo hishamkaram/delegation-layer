@@ -194,6 +194,27 @@ func TestSocketDeadlineBeforeTheContextTimerIsStillTheLimit(t *testing.T) {
 	}
 }
 
+func TestBusThatNeverAnswersEndsAtTheLimit(t *testing.T) {
+	runtime, err := os.MkdirTemp("", "delegate-bus-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", filepath.Join(runtime, "bus"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := errors.Join(listener.Close(), os.RemoveAll(runtime)); err != nil {
+			t.Error(err)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if state, err := (Sender{Environment: []string{"XDG_RUNTIME_DIR=" + runtime}}).notify(ctx, testNotice(t)); err != nil || state != alertrecord.TimedOut {
+		t.Fatalf("state %q, error %v; want %q", state, err, alertrecord.TimedOut)
+	}
+}
+
 func TestHostWithoutABusIsUnavailable(t *testing.T) {
 	for _, environment := range [][]string{nil, {"XDG_RUNTIME_DIR=" + t.TempDir()}, {"DBUS_SESSION_BUS_ADDRESS=tcp:host=example"}} {
 		state, err := Sender{Environment: environment}.notify(t.Context(), testNotice(t))

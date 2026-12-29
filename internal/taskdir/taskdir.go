@@ -90,7 +90,8 @@ func (td *TaskDir) Close() error {
 
 // RunnerLeaseReleased checks the run lease without waiting. A busy run lease
 // means a budget-stop handoff is durable but the runner has not finished
-// releasing its execution authority yet.
+// releasing its execution authority yet. The probe is shared, so two readers at
+// the same moment do not take each other for the runner.
 func (td *TaskDir) RunnerLeaseReleased() (released bool, resultErr error) {
 	if td == nil || td.runLock == nil || td.store == nil || td.store.maintLock == nil {
 		return false, task.ErrInvalidPermit
@@ -102,7 +103,7 @@ func (td *TaskDir) RunnerLeaseReleased() (released bool, resultErr error) {
 		return false, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, td.store.maintLock.Unlock()) }()
-	if err := td.runLock.LockEXNonblocking(); err != nil {
+	if err := td.runLock.LockSHNonblocking(); err != nil {
 		if errors.Is(err, task.ErrLockBusy) {
 			return false, nil
 		}

@@ -165,7 +165,9 @@ the newest 16 questions; `omitted_questions` counts older ones:
 
 Delegate records an attempt before it sends, so it never sends the same alert
 twice, even after a restart. An alert never changes the task: when one fails, the
-question stays open and the task keeps waiting for the answer. `alerts.problem`
+question stays open and the task keeps waiting for the answer. If Delegate cannot
+save an attempt or its result, for example on a full disk, the alert stays
+`pending` or `sending` while the question is open. `alerts.problem`
 is `setting_unreadable` when the saved choice could not be read, so the task
 sent nothing, or `not_recorded` when the task's records name no alerts, for
 example because an earlier release started it.

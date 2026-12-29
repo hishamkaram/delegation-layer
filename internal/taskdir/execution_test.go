@@ -14,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/controlfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/executionfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/persisttime"
@@ -61,6 +62,15 @@ func TestRunnerLeaseReleasedReportsExecutionOwnership(t *testing.T) {
 	testassert.Must(t, err)
 	if !released {
 		t.Fatal("released runner lease was reported as active")
+	}
+	reader, err := filelease.OpenLockFile(filepath.Join(td.Dir, ".run.lock"), filelease.LockLevelRun)
+	testassert.Must(t, err)
+	defer func() { testassert.Must(t, reader.Close()) }()
+	testassert.Must(t, reader.LockSHNonblocking())
+	released, err = td.RunnerLeaseReleased()
+	testassert.Must(t, err)
+	if !released {
+		t.Fatal("another reader was reported as the runner")
 	}
 }
 
