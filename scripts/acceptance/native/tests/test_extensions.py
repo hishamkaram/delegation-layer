@@ -6,7 +6,9 @@ from argparse import Namespace
 from copy import deepcopy
 from io import BytesIO
 import json
+from pathlib import Path
 import sys
+import tomllib
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -21,6 +23,7 @@ from scripts.acceptance.native.compatibility.server import Protocol, serve
 from scripts.acceptance.native.errors import BlockedFailure
 from scripts.acceptance.testing.record_fixtures import object_at
 from scripts.acceptance.native.tests.extension import ExtensionFixture, SESSION, native_mcp_events
+from scripts.acceptance.native.tests.support import configured_words
 
 
 class ExtensionConsumerTests(ExtensionFixture):
@@ -219,13 +222,12 @@ class ExtensionConsumerTests(ExtensionFixture):
             owner = self.owner(provider)
             path = owner.workspace / (".mcp.json" if provider == "claude:print" else ".codex/config.toml")
             text = path.read_text()
-            self.assertIn("delegate_compatibility", text)
-            # Where the host keeps these files is not a setting, and any of the words may occur there.
-            for location in (owner.extension_fixture.path, server.__file__, sys.executable):
-                self.assertIn(str(location), text)
-                text = text.replace(str(location), "")
+            document = json.loads(text) if provider == "claude:print" else tomllib.loads(text)
+            words = configured_words(document, {str(Path(sys.executable)), str(Path(server.__file__)),
+                                                str(owner.extension_fixture.path)})
+            self.assertIn("delegate_compatibility", words)
             for forbidden in ("auth", "token", "trust_level", "bypass", "api_key"):
-                self.assertNotIn(forbidden, text.lower())
+                self.assertNotIn(forbidden, "\n".join(words).lower())
 
     def test_absent_native_activation_blocks_instead_of_accepting_model_prose(self):
         owner = self.owner()
