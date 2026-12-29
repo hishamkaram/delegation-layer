@@ -6,6 +6,7 @@ from argparse import Namespace
 from copy import deepcopy
 from io import BytesIO
 import json
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -13,6 +14,7 @@ from unittest.mock import Mock, patch
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.native import cli, discovery, extensions, hooks, operations, preparation, workflow
 from scripts.acceptance.native.selection import _scenario
+from scripts.acceptance.native.compatibility import server
 from scripts.acceptance.native.compatibility.fixture import FixtureEvent
 from scripts.acceptance.native.compatibility.journal import Journal
 from scripts.acceptance.native.compatibility.server import Protocol, serve
@@ -218,7 +220,10 @@ class ExtensionConsumerTests(ExtensionFixture):
             path = owner.workspace / (".mcp.json" if provider == "claude:print" else ".codex/config.toml")
             text = path.read_text()
             self.assertIn("delegate_compatibility", text)
-            self.assertIn(str(owner.extension_fixture.path), text)
+            # Where the host keeps these files is not a setting, and any of the words may occur there.
+            for location in (owner.extension_fixture.path, server.__file__, sys.executable):
+                self.assertIn(str(location), text)
+                text = text.replace(str(location), "")
             for forbidden in ("auth", "token", "trust_level", "bypass", "api_key"):
                 self.assertNotIn(forbidden, text.lower())
 

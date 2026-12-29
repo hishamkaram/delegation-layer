@@ -63,6 +63,11 @@ This document specifies the non-negotiable engineering floor for the repository.
   removed or explicitly re-exported. ty targets Python 3.12 and all platforms,
   with both repository and scripts import roots; explicit input paths and
   negative fixtures prove coverage. This is static analysis, not native-host proof.
+- **Absence Assertions**: Never search a whole serialized value for a short
+  lowercase word: a random temporary name can contain it. Compare the parsed
+  fields, or remove the random path first.
+  [One rule](../../scripts/maintainability/assertions/absence.py) refuses the
+  direct form during Python discovery; it does not follow variables.
 - **Workflows**: jactionlint uses its correctness profile for the actionlint
   checks plus current GitHub syntax. It checks every workflow, including release,
   with no ignores, baselines or network access. zizmor checks workflow security
