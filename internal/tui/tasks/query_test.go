@@ -19,6 +19,7 @@ import (
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/tui/presentation"
 	"github.com/hishamkaram/delegation-layer/internal/tui/tasks/internal/rowfixture"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
 )
@@ -62,9 +63,14 @@ func TestTaskEmptyHistoryHasTableAndDatedCoverage(t *testing.T) {
 	if err != nil || len(page.Entries) != 0 {
 		t.Fatalf("empty history page failed: %+v %v", page, err)
 	}
-	want := []ui.Column{{Title: "Task ID", Width: 16}, {Title: "Provider", Width: 18}, {Title: "State", Width: 16}, {Title: "Admission", Width: 14}, {Title: "Liveness", Width: 14}, {Title: "Publication", Width: 14}, {Title: "Created", Width: 20}}
+	want := []ui.Column{{Title: "Task ID", Width: 16}, {Title: "Provider", Width: 18}, {Title: "State", Width: 16}, {Title: "Admission", Width: 12}, {Title: "Publication", Width: 14}, {Title: "Created", Width: 20}}
 	if !slices.Equal(page.Columns, want) {
 		t.Fatalf("empty available history lost the table contract: %+v", page.Columns)
+	}
+	// docs/terminal-workbench.md promises the whole table at 110 columns, which
+	// is 108 inside the border, and the details beside it from 155.
+	if split := presentation.Measure(155, 20, 5, 3, page.Columns); !split.Split || split.ListWidth != 108 {
+		t.Fatalf("155 columns: %+v; want the list at full width beside the details", split)
 	}
 	if strings.Contains(page.Strip, "\n") || !strings.HasPrefix(page.Strip, "Dated • ") || !strings.Contains(page.Strip, "0 indexed") || !strings.Contains(page.Coverage, "Last full metadata scan:") || !strings.Contains(page.Coverage, "not current global status") || page.Summary != "" {
 		t.Fatalf("empty table lost dated scan qualification: %+v", page)
@@ -86,7 +92,7 @@ func TestTaskPageClearsRecoveredObservationFault(t *testing.T) {
 	section := NewSection(nil, app.Arguments{Values: commandinput.Values{Root: store.Root}}, "", catalog)
 	faulted := loadRemoteTaskObservation(t, section, id, at)
 	const metadataFault = "source metadata unavailable or invalid"
-	for _, cell := range faulted.Cells[3:6] {
+	for _, cell := range faulted.Cells[3:5] {
 		if !cell.Fault {
 			t.Fatalf("failed read did not mark retained lifecycle evidence: %+v", faulted.Cells)
 		}
@@ -99,7 +105,7 @@ func TestTaskPageClearsRecoveredObservationFault(t *testing.T) {
 		t.Fatal(err)
 	}
 	recovered := loadRemoteTaskObservation(t, section, id, at)
-	for _, cell := range recovered.Cells[3:6] {
+	for _, cell := range recovered.Cells[3:5] {
 		if cell.Fault {
 			t.Errorf("successful read left stale lifecycle fault markers: %+v", recovered.Cells)
 			break

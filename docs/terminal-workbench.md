@@ -45,8 +45,8 @@ provider, requested model, permission and budget before `Enter` submits.
 Task dispatch, continuation and schedule forms require a positive budget duration
 or `unlimited`; leaving the budget blank is rejected.
 `Esc` returns to editing. Text inputs keep `q` as text. Long previews scroll
-with arrow keys. Tasks use an aligned table with Task ID, Provider, Admission,
-Liveness, Publication and Created columns. Rounded single-line borders frame
+with arrow keys. Tasks use an aligned table with Task ID, Provider, State,
+Admission, Publication and Created columns; Liveness is in the row details. Rounded single-line borders frame
 each view, with a continuous divider beside the selected-task pane. At 110
 columns the table fits at its full column widths; at 155 columns and at least
 20 rows it shows a grouped detail pane.

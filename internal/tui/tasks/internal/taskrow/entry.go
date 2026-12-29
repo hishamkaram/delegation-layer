@@ -9,8 +9,10 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
 )
 
+// Columns fits a 110-column terminal, and leaves room for the detail pane from
+// 155. Liveness is in the details; the state says what a reader needs from it.
 func Columns() []ui.Column {
-	return []ui.Column{{Title: "Task ID", Width: 16}, {Title: "Provider", Width: 18}, {Title: "State", Width: 16}, {Title: "Admission", Width: 14}, {Title: "Liveness", Width: 14}, {Title: "Publication", Width: 14}, {Title: "Created", Width: 20}}
+	return []ui.Column{{Title: "Task ID", Width: 16}, {Title: "Provider", Width: 18}, {Title: "State", Width: 16}, {Title: "Admission", Width: 12}, {Title: "Publication", Width: 14}, {Title: "Created", Width: 20}}
 }
 
 func Entry(row history.Row) ui.Entry {
@@ -19,9 +21,9 @@ func Entry(row history.Row) ui.Entry {
 	if m.CreatedAtKnown {
 		created = m.CreatedAt.UTC().Format(time.RFC3339)
 	}
-	cells := []ui.Cell{{Text: row.Handle()}, {Text: m.Provider}, stateCell(row.Activity), {Text: "not observed"}, {Text: "not observed"}, {Text: "not observed"}, {Text: created}}
+	cells := []ui.Cell{{Text: row.Handle()}, {Text: m.Provider}, stateCell(row.Activity), {Text: "not observed"}, {Text: "not observed"}, {Text: created}}
 	cells[0].Fault = row.Fault != ""
-	for i := 3; i <= 5; i++ {
+	for i := 3; i <= 4; i++ {
 		cells[i].Fault = row.ObservationFault != ""
 	}
 	groups := []ui.DetailGroup{
@@ -30,14 +32,14 @@ func Entry(row history.Row) ui.Entry {
 	}
 	evidence := ui.DetailGroup{Title: "Evidence", Fields: []ui.DetailField{{Label: "Observation", Value: "not observed"}}}
 	if observed := row.Observation; observed != nil {
-		cells[3].Text, cells[4].Text, cells[5].Text = observed.Admission.String(), observed.Liveness.String(), observed.Publication.String()
-		cells[3].Role, cells[4].Role, cells[5].Role = admissionRole(observed.Admission), livenessRole(observed.Liveness), publicationRole(observed.Publication)
+		cells[3].Text, cells[4].Text = observed.Admission.String(), observed.Publication.String()
+		cells[3].Role, cells[4].Role = admissionRole(observed.Admission), publicationRole(observed.Publication)
 		// Current nonempty statuses are stop causes; publication carries committed/rejected outcomes.
 		failureRole := ui.RoleNeutral
 		if observed.Status != "" || observed.FailureCode != "" {
 			failureRole = ui.RoleNegative
 		}
-		evidence.Fields = []ui.DetailField{{Label: "Admission", Value: cells[3].Text, Role: cells[3].Role}, {Label: "Liveness", Value: cells[4].Text, Role: cells[4].Role}, {Label: "Publication", Value: cells[5].Text, Role: cells[5].Role}, {Label: "Status", Value: observed.Status, Role: failureRole}, {Label: "Failure code", Value: observed.FailureCode, Role: failureRole}, {Label: "Observed", Value: observed.At.Format(time.RFC3339)}, {Label: "Source", Value: observed.Source}}
+		evidence.Fields = []ui.DetailField{{Label: "Admission", Value: cells[3].Text, Role: cells[3].Role}, {Label: "Liveness", Value: observed.Liveness.String(), Role: livenessRole(observed.Liveness)}, {Label: "Publication", Value: cells[4].Text, Role: cells[4].Role}, {Label: "Status", Value: observed.Status, Role: failureRole}, {Label: "Failure code", Value: observed.FailureCode, Role: failureRole}, {Label: "Observed", Value: observed.At.Format(time.RFC3339)}, {Label: "Source", Value: observed.Source}}
 	}
 	groups = append(groups, stateDetail(row.Activity), evidence)
 	limitations := ui.DetailGroup{Title: "Faults/limitations"}
