@@ -18,6 +18,7 @@ import (
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/scheduleview"
 	"github.com/hishamkaram/delegation-layer/internal/app/settlementview"
+	"github.com/hishamkaram/delegation-layer/internal/app/successorview"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorguidance"
 	"github.com/hishamkaram/delegation-layer/internal/app/taskview"
 	waithuman "github.com/hishamkaram/delegation-layer/internal/app/taskwait/human"
@@ -52,6 +53,7 @@ func Write(w io.Writer, response controlresponse.Envelope) error {
 	sessionhuman.WriteHuman(&output, response.RuntimeSession)
 	ownerstop.WriteHuman(&output, response.SupervisorOwner)
 	writeHumanContinuation(&output, response.Continuation)
+	successorview.WriteHuman(&output, response.ContinuedBy)
 	artifactview.Payload(&output, response.Payload)
 	writeHumanOutputDiagnostics(&output, response.Diagnostics)
 	sessionhuman.WriteRecoveryGuidance(&output, response.Failure)

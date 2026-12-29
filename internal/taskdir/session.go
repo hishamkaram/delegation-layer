@@ -25,6 +25,9 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordfault"
 )
 
+// sessionClaimSuffix follows the claimant's task ID in a claim file name.
+const sessionClaimSuffix = ".claim.json"
+
 func (td *TaskDir) sessionDirectory(provider, conversation string) string {
 	return filepath.Join(td.store.Root, "sessions", taskdigest.ComputeSHA256([]byte(provider+":"+conversation)))
 }
@@ -63,7 +66,7 @@ func (td *TaskDir) withSessionContext(ctx context.Context, provider, conversatio
 
 func (td *TaskDir) readClaim(dir, id, provider, conversation string) (*sessionclaim.SessionClaimRecord, error) {
 	var claim sessionclaim.SessionClaimRecord
-	if err := td.store.readRecord(filepath.Join(dir, id+".claim.json"), &claim); err != nil {
+	if err := td.store.readRecord(filepath.Join(dir, id+sessionClaimSuffix), &claim); err != nil {
 		return nil, err
 	}
 	if err := sessionclaim.ValidateSessionClaimRecord(&claim); err != nil {
@@ -131,11 +134,11 @@ func (td *TaskDir) activeSessionOwnerContext(ctx context.Context, dir, provider,
 		return "", false, err
 	}
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".claim.json") {
+		if !strings.HasSuffix(entry.Name(), sessionClaimSuffix) {
 			continue
 		}
 		claimed = true
-		id := strings.TrimSuffix(entry.Name(), ".claim.json")
+		id := strings.TrimSuffix(entry.Name(), sessionClaimSuffix)
 		claim, e := td.readClaim(dir, id, provider, conversation)
 		if e != nil {
 			return "", false, td.store.visibleRecordRefusal(dir, e)
@@ -510,6 +513,6 @@ func (td *TaskDir) claimSessionRecordContext(ctx context.Context, dir string, re
 	if e != nil {
 		return e
 	}
-	_, cleanup, e := td.store.stageReaderContext(ctx, dir, td.TaskID+".claim.json", bytes.NewReader(data), td.store.faultInjector)
+	_, cleanup, e := td.store.stageReaderContext(ctx, dir, td.TaskID+sessionClaimSuffix, bytes.NewReader(data), td.store.faultInjector)
 	return errors.Join(e, cleanup)
 }

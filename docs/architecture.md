@@ -160,6 +160,7 @@ cache or transfer receipt grants another launch or renews the execution budget.
 | `internal/projecttoken` / `internal/connectorselect` | Encode and parse project identity / match recorded connector receipts and execution choices. The store owns the frozen bytes. |
 | `internal/retention` | Pure task-retirement eligibility and per-invocation tallies; no I/O or clock. |
 | `internal/provider` | Prepare provider launches and interpret native evidence through pure contracts. |
+| `internal/provider/answers` | The one result format for a turn that gave several answers. Each provider decides what counts as an answer. |
 | `internal/inspection/group` | Group journal, generation chain and migration. The operation journal owns individual inspection attempts. |
 | `internal/admission` | Coordinate required inspections. `inspectionbinding` matches saved requests, `inspectioncompletion` decides completion eligibility and `inspectionpoll` owns retries and polling deadlines. |
 | `internal/tasklifecycle` | Create, submit, reconcile, collect and continue ordinary turns. |
@@ -1098,6 +1099,11 @@ recorded compatibility, and never silently selects a fresh session. Adapter-owne
 successor rules may advance eligible historical contracts; predecessor records
 remain unchanged. Native Codex review does not support continuation.
 
+A predecessor therefore never records who continued it. Local `status` and
+`collect` derive that view: TaskDir lists the claimants of the one conversation
+without a lock, and `internal/tasklifecycle/observe/successors` accepts a claimant
+only when its own immutable request names the observed task.
+
 Exact eligibility and caller actions belong to the
 [continuation reference](../skills/agent-integration/references/continuation.md).
 
@@ -1348,7 +1354,9 @@ become compact skips without catch-up. Existing positive policies do not alter
 already admitted tasks.
 
 The existing runner budget owner also arbitrates optional output silence from
-monotonic positive capture reads. Guardian termination, stop receipts and
+monotonic positive capture reads. The interaction engine tells it when a question
+opens or the last one closes, and the limit is paused in between; the wall budget
+is not. Guardian termination, stop receipts and
 continuation use the same cause-aware lifecycle path. Native Wait disarms only
 the silence timer before stream joins; wall-budget cleanup remains enforced.
 Status timestamps are approximate capture metadata, not another timeout owner.

@@ -7,6 +7,8 @@ package protocol
 const (
 	SchemaVersion = 1
 	Protocol      = "contributor-proof/v1"
+	// SeveralProtocol identifies a turn that gave more than one answer.
+	SeveralProtocol = "contributor-proof/v2"
 
 	RuntimeInputName = "runtime.json"
 	ToolsInputName   = "tools.json"
@@ -22,6 +24,7 @@ const (
 	CaseWrongSession = "wrong-session"
 	CaseResume       = "resume"
 	CaseNonzero      = "nonzero"
+	CaseSeveral      = "several"
 )
 
 // MaxEnvelopeBytes stays within the shared strict JSON decoder's bound.
@@ -37,10 +40,18 @@ const MaxBriefBytes = (MaxEnvelopeBytes - 512) / 6
 // Brief is the finite JSON request sent to the fixture over stdin. Answer and
 // nonce are omitted on a resume case so the provider must recover the nonce
 // from its private runtime session file.
+// Answers belongs to the several-answers case alone.
 type Brief struct {
-	Case   string `json:"case"`
-	Answer string `json:"answer,omitempty"`
-	Nonce  string `json:"nonce,omitempty"`
+	Case    string   `json:"case"`
+	Answer  string   `json:"answer,omitempty"`
+	Nonce   string   `json:"nonce,omitempty"`
+	Answers []Answer `json:"answers,omitempty"`
+}
+
+// Answer is one of several answers, with what it responds to.
+type Answer struct {
+	Origin string `json:"origin"`
+	Text   string `json:"text"`
 }
 
 // Envelope is the complete one-turn stdout record. Strict decoding rejects
@@ -51,6 +62,15 @@ type Envelope struct {
 	SessionID string `json:"session_id"`
 	Status    string `json:"status"`
 	Answer    string `json:"answer"`
+}
+
+// SeveralEnvelope is the complete stdout record of a several-answers turn.
+type SeveralEnvelope struct {
+	Protocol  string   `json:"protocol"`
+	TaskID    string   `json:"task_id"`
+	SessionID string   `json:"session_id"`
+	Status    string   `json:"status"`
+	Answers   []Answer `json:"answers"`
 }
 
 // RuntimeConfig is the non-secret provider runtime configuration materialized

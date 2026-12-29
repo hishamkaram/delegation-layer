@@ -48,9 +48,10 @@ func statusContext(ctx context.Context, a Arguments, deps Dependencies) (result 
 		return failed(response, targetErr, 1)
 	}
 	defer func() { mergeCommandClose(&result, td.Close) }()
-	// Runs before td.Close; it never changes the command result.
+	// Runs before td.Close. Only the caller's interruption changes the result.
 	defer func() {
 		if a.Connector.ExpectedRoot == "" && !storecustody.Retained(result.err, store) {
+			observeContinuedBy(ctx, store, td, deps.remoteRootPin, deps.ReportDiagnostic, &result)
 			maintenancewake.Report(ctx, maintenancewake.NewObserver(root, deps.supervisorControlScope(), deps.supervisorLookup(), nil), td, deps.ReportDiagnostic)
 		}
 	}()

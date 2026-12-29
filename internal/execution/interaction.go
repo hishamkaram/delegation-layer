@@ -51,11 +51,14 @@ type interactiveInvocation struct {
 	budget       *budgetOwner
 	clock        expiry.Clock
 	pending      []byte
-	finished     bool
-	fault        error
-	writeFault   error
-	closeFault   error
-	closeOnce    sync.Once
+	// awaiting holds the questions a person can still answer. Only the engine
+	// goroutine uses it; the budget owner derives its silence pause from it.
+	awaiting   map[string]struct{}
+	finished   bool
+	fault      error
+	writeFault error
+	closeFault error
+	closeOnce  sync.Once
 	// The runner lease owns mismatch latching; this callback only borrows it.
 	validateProject func(context.Context) error
 	// outboundOnce closes the frame queue: at machine Done, or when the engine ends.
@@ -93,7 +96,8 @@ func (i *invocation) prepareInteraction(protocol transport.Protocol, user transp
 func newInteractiveInvocation(td *taskdir.TaskDir, protocol transport.Protocol, user transport.InteractionProtocol, input *os.File, brief []byte) *interactiveInvocation {
 	return &interactiveInvocation{
 		td: td, protocol: protocol, user: user, input: input, brief: brief,
-		records: make(chan providerjson.Value, 16), chunks: make(chan []byte, 16), outbound: make(chan interactionFrame, outboundFrames), written: make(chan string, 16),
+		awaiting: map[string]struct{}{},
+		records:  make(chan providerjson.Value, 16), chunks: make(chan []byte, 16), outbound: make(chan interactionFrame, outboundFrames), written: make(chan string, 16),
 		protocolDone: make(chan struct{}), writerDone: make(chan struct{}), closerDone: make(chan struct{}), done: make(chan struct{}),
 	}
 }
@@ -125,6 +129,7 @@ func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, s
 		defer close(c.done)
 		if startErr == nil {
 			c.fault = c.run()
+			c.stopAwaiting()
 		}
 		close(c.protocolDone)
 		// A clean Done leaves input to the writer, which closes it after the last
@@ -309,15 +314,8 @@ func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error 
 	if c.finished {
 		return nil
 	}
-	for _, event := range update.Events {
-		if event.Kind == "ready" && c.budget != nil {
-			if !c.budget.deadline.IsZero() {
-				event.Deadline = c.budget.deadline.UTC().Format(time.RFC3339Nano)
-			}
-		}
-		if err := c.td.RecordInteraction(event); err != nil {
-			return err
-		}
+	if err := c.recordEvents(update.Events); err != nil {
+		return err
 	}
 	for _, frame := range update.Outbound {
 		if err := c.queue(interactionFrame{data: frame}); err != nil {
@@ -326,6 +324,7 @@ func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error 
 	}
 	if update.Done && !c.finished {
 		c.finished = true
+		c.stopAwaiting()
 		if err := c.flushWritten(); err != nil {
 			return err
 		}
@@ -337,6 +336,28 @@ func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error 
 		c.closeInput()
 		return c.closeFault
 	}
+	return nil
+}
+
+// recordEvents journals each event before the silence pause follows from it.
+func (c *interactiveInvocation) recordEvents(events []taskinteraction.InteractionEvent) error {
+	for _, event := range events {
+		if event.Kind == "ready" && c.budget != nil {
+			if !c.budget.deadline.IsZero() {
+				event.Deadline = c.budget.deadline.UTC().Format(time.RFC3339Nano)
+			}
+		}
+		if err := c.td.RecordInteraction(event); err != nil {
+			return err
+		}
+		switch event.Kind {
+		case "request":
+			c.awaiting[event.Request.ID] = struct{}{}
+		case "resolved":
+			delete(c.awaiting, event.RequestID)
+		}
+	}
+	c.syncSilencePause()
 	return nil
 }
 
@@ -384,6 +405,7 @@ func (c *interactiveInvocation) deliver() error {
 	message, err := c.td.NextInteraction()
 	if prooferr.DecisionIs(err, taskinteraction.ErrInteractionClosed) {
 		c.finished = true
+		c.stopAwaiting()
 		c.closeInput()
 		return c.closeFault
 	}
@@ -396,11 +418,29 @@ func (c *interactiveInvocation) deliver() error {
 	if err = c.budget.authorize(Options{}, "interaction-delivery-authorized"); err != nil {
 		return err
 	}
+	if message.Kind == "reply" {
+		// A request takes one reply ever. The person's part ends here, even if
+		// the adapter refuses the reply or the provider never reads it.
+		delete(c.awaiting, message.RequestID)
+		c.syncSilencePause()
+	}
 	frame, err := c.user.Encode(*message)
 	if err != nil {
 		return c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: message.ID, State: "rejected", Reason: err.Error()}})
 	}
 	return c.queue(interactionFrame{data: frame, messageID: message.ID})
+}
+
+// syncSilencePause tells the budget owner whether a person's answer is awaited.
+func (c *interactiveInvocation) syncSilencePause() {
+	if c.budget != nil {
+		c.budget.setSilencePaused(len(c.awaiting) > 0)
+	}
+}
+
+func (c *interactiveInvocation) stopAwaiting() {
+	clear(c.awaiting)
+	c.syncSilencePause()
 }
 
 func (c *interactiveInvocation) recordSent(id string) error {

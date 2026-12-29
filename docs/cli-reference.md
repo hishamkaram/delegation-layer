@@ -1417,5 +1417,6 @@ migration. It preserves old definitions, occurrences and task evidence.
 
 Dispatch, schedule creation and continuation support
 `--output-silence-timeout DURATION`; default off, explicit `0` disables, and
-continuation inherits otherwise. Waiting for background work or a reply counts
-as silence. The normal wall budget remains in force.
+continuation inherits otherwise. Waiting for background work counts as silence;
+an open question [pauses the limit](../skills/agent-integration/references/continuation.md#output-silence-policy).
+The normal wall budget remains in force.

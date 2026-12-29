@@ -661,7 +661,7 @@ func (s *Store) acquireRetirementSessionContext(ctx context.Context, td *TaskDir
 		return nil, nil
 	}
 	dir := td.sessionDirectory(request.Provider, request.PriorSession.ConversationID)
-	present, err := s.entryExists(filepath.Join(dir, td.TaskID+".claim.json"))
+	present, err := s.entryExists(filepath.Join(dir, td.TaskID+sessionClaimSuffix))
 	if task.RecordAbsent(err) || (err == nil && !present) {
 		return nil, nil
 	}

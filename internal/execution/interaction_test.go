@@ -70,7 +70,13 @@ func TestConsumeRecordUsesCurrentCaptureOnlyWhenProtocolOptsIn(t *testing.T) {
 
 func preparedInteraction(t *testing.T) (*invocation, *interactiveInvocation) {
 	t.Helper()
-	td, permit, _, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) { meta.RequestedConfig.Interactive = true })
+	td, permit, _, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) {
+		meta.RequestedConfig.Interactive = true
+		// A stop request can only be recorded against a complete supervisor reference.
+		meta.SupervisorConfig.ClientExecutable = "/fake/pueue"
+		meta.SupervisorConfig.ClientSHA256 = meta.SupervisorConfig.ConfigDigest
+		meta.SupervisorConfig.ResolvedConfigSHA256 = meta.SupervisorConfig.ConfigDigest
+	})
 	runfixture.Require(t, permit.Consume())
 	t.Cleanup(func() { runfixture.Require(t, permit.Release()) })
 	runfixture.Require(t, td.RecordStarted(0))

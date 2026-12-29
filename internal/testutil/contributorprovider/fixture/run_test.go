@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -287,6 +288,27 @@ func TestRunOptionalOutputCasesAndNonzeroExit(t *testing.T) {
 				assertAbsent(t, outputPath)
 			}
 		})
+	}
+}
+
+func TestRunSeveralAnswersEmitsThemWithoutAnArtifact(t *testing.T) {
+	list := []protocol.Answer{{Origin: "caller", Text: "first"}, {Origin: "guidance", Text: ""}}
+	fixture := newRunFixture(t, strings.Repeat("e", 32))
+	code, stdout, stderr := runFixtureOnce(t, fixture, protocol.Brief{Case: protocol.CaseSeveral, Answers: list}, false)
+	var envelope protocol.SeveralEnvelope
+	if err := controlrecord.DecodeStrict(stdout.Bytes(), &envelope); err != nil || code != 0 {
+		t.Fatalf("code=%d stderr=%q err=%v", code, stderr.String(), err)
+	}
+	want := protocol.SeveralEnvelope{Protocol: protocol.SeveralProtocol, TaskID: fixture.taskID, SessionID: fixture.sessionID, Status: "complete", Answers: list}
+	if !reflect.DeepEqual(envelope, want) {
+		t.Fatalf("envelope=%+v", envelope)
+	}
+	assertAbsent(t, fixture.output)
+	for _, brief := range []protocol.Brief{{Case: protocol.CaseSeveral}, {Case: protocol.CasePresent, Answers: list}} {
+		refused := newRunFixture(t, strings.Repeat("f", 32))
+		if code, _, _ := runFixtureOnce(t, refused, brief, false); code == 0 {
+			t.Fatalf("mismatched brief %+v was accepted", brief)
+		}
 	}
 }
 

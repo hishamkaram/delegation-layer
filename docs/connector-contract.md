@@ -530,10 +530,11 @@ Binding-present control output keeps full Outcome, receipts, descriptors/ranges,
 closure, fresh stop and structured failure data in a 4 MiB response envelope.
 Auxiliary fields and the human `failure.recovery_command` hint are omitted.
 Every reply to a Gateway origin, with or without a binding, omits
-`interaction_mode`, which the Gateway strict DTO does not accept. The receipt's
-`execution_options.interactive` carries the same choice. A Gateway dispatch that
-names no mode is ordinary, whatever the provider's default is; a continuation
-that names none keeps its predecessor's mode.
+`interaction_mode` and `continued_by`, which the Gateway strict DTO does not
+accept. The receipt's `execution_options.interactive` carries the same mode
+choice. A Gateway dispatch that names no mode is ordinary, whatever the
+provider's default is; a continuation that names none keeps its predecessor's
+mode.
 Overflow reports a fixed diagnostic with nonzero exit and no partial JSON.
 Ordinary and schedule limits stay unchanged. Native retains top-level
 `execution_assurance` and `result_range` for its own CLI consumers; the current

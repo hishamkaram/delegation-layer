@@ -63,12 +63,15 @@ func (o *identityObserver) Complete() error {
 	}
 	o.completed = true
 	defer func() { o.data = nil }()
-	var envelope Envelope
 	// Invalid semantic evidence remains available to the sealed interpreter.
 	// Only persistence failures are observer errors.
-	if o.overflow || decodeEnvelope(o.data, &envelope) != nil || envelope.TaskID != o.taskID || envelope.SessionID != o.sessionID {
+	if o.overflow {
 		return nil
 	}
-	o.err = o.record(tasksession.SessionIdentity{Provider: Provider, ConversationID: envelope.SessionID})
+	observed, err := decodeTurn(o.data, true)
+	if err != nil || observed.taskID != o.taskID || observed.sessionID != o.sessionID {
+		return nil
+	}
+	o.err = o.record(tasksession.SessionIdentity{Provider: Provider, ConversationID: observed.sessionID})
 	return o.err
 }

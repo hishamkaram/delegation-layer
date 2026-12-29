@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/hishamkaram/delegation-layer/internal/boundedio"
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/provider/answers"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	taskinterpretation "github.com/hishamkaram/delegation-layer/internal/task/interpretation"
@@ -27,21 +27,31 @@ const (
 	refusalProviderFailure = "provider-failed"
 )
 
-type interpreter struct{}
+// interpreter serves one immutable revision. Only the current one accepts a
+// turn with several answers.
+type interpreter struct {
+	reference predicateref.PredicateRef
+	several   bool
+}
 
-// NewInterpreter returns the immutable contributor-proof envelope predicate.
-func NewInterpreter() predicate.Interpreter { return interpreter{} }
+// NewInterpreter returns the predicate of new tasks.
+func NewInterpreter() predicate.Interpreter {
+	return interpreter{reference: Reference(), several: true}
+}
+
+// NewFrozenInterpreter replays tasks recorded with version 1.
+func NewFrozenInterpreter() predicate.Interpreter { return interpreter{reference: FrozenReference()} }
 
 // Predicate is an alias convenient for deterministic fixture tests.
 func Predicate() predicate.Interpreter { return NewInterpreter() }
 
-func (interpreter) Reference() predicateref.PredicateRef { return Reference() }
+func (i interpreter) Reference() predicateref.PredicateRef { return i.reference }
 
-func (interpreter) Evaluate(input predicate.Input, raw predicate.Evidence, out io.Writer) (taskinterpretation.Interpretation, error) {
-	if err := validateEvaluationInput(input, raw, out); err != nil {
+func (i interpreter) Evaluate(input predicate.Input, raw predicate.Evidence, out io.Writer) (taskinterpretation.Interpretation, error) {
+	if err := i.validateEvaluationInput(input, raw, out); err != nil {
 		return taskinterpretation.Interpretation{}, err
 	}
-	envelope, malformed, evidenceErr := readEnvelope(raw)
+	observed, malformed, evidenceErr := i.readTurn(raw)
 	if evidenceErr != nil {
 		return taskinterpretation.Interpretation{}, evidenceErr
 	}
@@ -51,11 +61,11 @@ func (interpreter) Evaluate(input predicate.Input, raw predicate.Evidence, out i
 	if malformed {
 		return rejected(refusalMalformed), nil
 	}
-	return interpretEnvelope(input, envelope, raw, out)
+	return interpretTurn(input, observed, raw, out)
 }
 
-func validateEvaluationInput(input predicate.Input, raw predicate.Evidence, out io.Writer) error {
-	if !input.Seal.Predicate.Equal(Reference()) {
+func (i interpreter) validateEvaluationInput(input predicate.Input, raw predicate.Evidence, out io.Writer) error {
+	if !input.Seal.Predicate.Equal(i.reference) {
 		return fmt.Errorf("%w: contributor-proof predicate reference mismatch", taskfault.ErrIdentityMismatch)
 	}
 	if err := exitrecord.ValidateProviderExitRecord(&input.Seal); err != nil {
@@ -83,20 +93,15 @@ func sealRefusal(seal exitrecord.ProviderExitRecord) string {
 	return ""
 }
 
-func interpretEnvelope(input predicate.Input, envelope Envelope, raw predicate.Evidence, out io.Writer) (taskinterpretation.Interpretation, error) {
-	if !identityMatches(input, envelope) {
+func interpretTurn(input predicate.Input, observed turn, raw predicate.Evidence, out io.Writer) (taskinterpretation.Interpretation, error) {
+	if !identityMatches(input, observed) {
 		return rejected(refusalIdentity), nil
 	}
-	if envelope.Status == "rejected" {
-		if strings.TrimSpace(envelope.Answer) == "" {
-			return rejected(refusalMalformed), nil
+	if !observed.several {
+		if refusal := singleRefusal(observed); refusal != "" {
+			return rejected(refusal), nil
 		}
-		return rejected("provider-rejected: " + envelope.Answer), nil
 	}
-	if strings.TrimSpace(envelope.Answer) == "" {
-		return rejected("empty-answer"), nil
-	}
-
 	named, ok := raw.(predicate.NamedEvidence)
 	if !ok {
 		return taskinterpretation.Interpretation{}, errors.New("contributor-proof requires named evidence")
@@ -106,25 +111,47 @@ func interpretEnvelope(input predicate.Input, envelope Envelope, raw predicate.E
 		return taskinterpretation.Interpretation{}, err
 	}
 	if present {
-		if len(artifact) == 0 {
-			return rejected(refusalEmptyOutput), nil
+		if refusal := artifactRefusal(observed, artifact); refusal != "" {
+			return rejected(refusal), nil
 		}
-		if !equalAnswer(artifact, envelope.Answer) {
-			return rejected(refusalOutputConflict), nil
-		}
-		if err = writeAnswer(out, artifact); err != nil {
-			return taskinterpretation.Interpretation{}, err
-		}
-	} else if err = writeAnswer(out, []byte(envelope.Answer)); err != nil {
+	}
+	if err = answers.Write(out, observed.answers); err != nil {
 		return taskinterpretation.Interpretation{}, err
 	}
-
-	session := tasksession.SessionIdentity{Provider: Provider, ConversationID: envelope.SessionID}
+	session := tasksession.SessionIdentity{Provider: Provider, ConversationID: observed.sessionID}
 	return taskinterpretation.Interpretation{Verdict: task.VerdictCommitted, Session: &session}, nil
 }
 
-func readEnvelope(raw predicate.Evidence) (Envelope, bool, error) {
-	var envelope Envelope
+func singleRefusal(observed turn) string {
+	answer := observed.answers[0].Text
+	blank := strings.TrimSpace(answer) == ""
+	switch {
+	case observed.status == "rejected" && blank:
+		return refusalMalformed
+	case observed.status == "rejected":
+		return "provider-rejected: " + answer
+	case blank:
+		return "empty-answer"
+	default:
+		return ""
+	}
+}
+
+func artifactRefusal(observed turn, artifact []byte) string {
+	switch {
+	case observed.several:
+		return refusalOutputConflict
+	case len(artifact) == 0:
+		return refusalEmptyOutput
+	case string(artifact) != observed.answers[0].Text:
+		return refusalOutputConflict
+	default:
+		return ""
+	}
+}
+
+func (i interpreter) readTurn(raw predicate.Evidence) (turn, bool, error) {
+	var observed turn
 	var malformed bool
 	stdoutErr := raw.Read(predicate.Stdout, func(reader io.Reader) error {
 		data, err := boundedio.ReadBounded(reader, MaxEnvelopeBytes)
@@ -135,7 +162,7 @@ func readEnvelope(raw predicate.Evidence) (Envelope, bool, error) {
 		if err != nil {
 			return err
 		}
-		if decodeEnvelope(data, &envelope) != nil {
+		if observed, err = decodeTurn(data, i.several); err != nil {
 			malformed = true
 		}
 		return nil
@@ -144,47 +171,21 @@ func readEnvelope(raw predicate.Evidence) (Envelope, bool, error) {
 		_, err := io.Copy(io.Discard, reader)
 		return err
 	})
-	return envelope, malformed, errors.Join(stdoutErr, stderrErr)
+	return observed, malformed, errors.Join(stdoutErr, stderrErr)
 }
 
-func decodeEnvelope(data []byte, envelope *Envelope) error {
-	// encoding/json replaces invalid UTF-8 inside strings. Validate original
-	// evidence first so malformed provider bytes cannot become a valid answer.
-	if !utf8.Valid(data) {
-		return errors.New("invalid contributor-proof UTF-8 envelope")
-	}
-	if err := controlrecord.DecodeStrict(data, envelope); err != nil {
-		return err
-	}
-	if envelope.Protocol != Protocol {
-		return errors.New("invalid contributor-proof protocol envelope")
-	}
-	if err := recordid.ValidateTaskID(envelope.TaskID); err != nil {
-		return err
-	}
-	if !validSessionID(envelope.SessionID) {
-		return errors.New("invalid contributor-proof session ID")
-	}
-	switch envelope.Status {
-	case "complete", "rejected":
-		return nil
-	default:
-		return fmt.Errorf("invalid contributor-proof status %q", envelope.Status)
-	}
-}
-
-func identityMatches(input predicate.Input, envelope Envelope) bool {
-	if envelope.TaskID != input.Seal.TaskID {
+func identityMatches(input predicate.Input, observed turn) bool {
+	if observed.taskID != input.Seal.TaskID {
 		return false
 	}
 	expected := "session-" + input.Seal.TaskID
 	if input.ExpectedSession.Required {
 		expected = input.ExpectedSession.ID
 	}
-	if envelope.SessionID != expected {
+	if observed.sessionID != expected {
 		return false
 	}
-	if input.RecordedSession != nil && (input.RecordedSession.Provider != Provider || input.RecordedSession.ConversationID != envelope.SessionID) {
+	if input.RecordedSession != nil && (input.RecordedSession.Provider != Provider || input.RecordedSession.ConversationID != observed.sessionID) {
 		return false
 	}
 	return true
@@ -207,18 +208,6 @@ func readOptionalArtifact(named predicate.NamedEvidence) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	return artifact, true, nil
-}
-
-func writeAnswer(out io.Writer, answer []byte) error {
-	n, err := out.Write(answer)
-	if err == nil && n != len(answer) {
-		return io.ErrShortWrite
-	}
-	return err
-}
-
-func equalAnswer(artifact []byte, answer string) bool {
-	return string(artifact) == answer
 }
 
 func rejected(reason string) taskinterpretation.Interpretation {
