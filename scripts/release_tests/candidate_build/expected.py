@@ -8,7 +8,7 @@ PAYLOAD_NAMES = sorted([path for path, _kind, _os, _arch in expected_inventory(s
                         + ["candidate-manifest.json"])
 
 
-# No temporary name can contain a hyphen, so a path never looks like a leaked credential.
+# The random part of a temporary name has no hyphen, so it never looks like this credential.
 DECOY_CREDENTIAL = "decoy-credential"
 DECOY_VARIABLES = {"GITHUB_TOKEN": DECOY_CREDENTIAL, "GH_TOKEN": DECOY_CREDENTIAL, "NODE_AUTH_TOKEN": DECOY_CREDENTIAL,
                    "HOMEBREW_TAP_TOKEN": DECOY_CREDENTIAL, "NPM_TOKEN": DECOY_CREDENTIAL, "GOFLAGS": "-buildvcs=false",

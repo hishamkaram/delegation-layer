@@ -67,7 +67,7 @@ This document specifies the non-negotiable engineering floor for the repository.
   lowercase word: a random temporary name can contain it. Compare the parsed
   fields, or remove the random path first.
   [One rule](../../scripts/maintainability/assertions/absence.py) refuses
-  `assertNotIn` with a word of up to four letters and a direct serializing call
+  `assertNotIn` with a word of up to four characters and a direct serializing call
   during Python discovery; it does not follow variables or judge other forms.
 - **Workflows**: jactionlint uses its correctness profile for the actionlint
   checks plus current GitHub syntax. It checks every workflow, including release,

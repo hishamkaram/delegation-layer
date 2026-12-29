@@ -225,7 +225,8 @@ class ExtensionConsumerTests(ExtensionFixture):
             document = json.loads(text) if provider == "claude:print" else tomllib.loads(text)
             words = configured_words(document, {str(Path(sys.executable)), str(Path(server.__file__)),
                                                 str(owner.extension_fixture.path)})
-            self.assertIn("delegate_compatibility", words)
+            servers = document["mcpServers" if provider == "claude:print" else "mcp_servers"]
+            self.assertIn(str(owner.extension_fixture.path), servers["delegate_compatibility"]["args"])
             for forbidden in ("auth", "token", "trust_level", "bypass", "api_key"):
                 self.assertNotIn(forbidden, "\n".join(words).lower())
 
