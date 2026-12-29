@@ -3,6 +3,7 @@ package taskread_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 
@@ -10,6 +11,8 @@ import (
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -100,5 +103,27 @@ func TestAnsweredRequestNamesItsWinnerOnlyWithoutAnotherFault(t *testing.T) {
 	}
 	if got := taskread.Classify("observe", errors.Join(lost, errors.New("close failed"))); got.Code != taskread.ObservationFailed || got.WinnerMessageID != "" {
 		t.Fatalf("lost reply beside another fault = %+v", got)
+	}
+}
+
+func TestInteractionRefusalNeverHidesAnotherFault(t *testing.T) {
+	for _, refusal := range []struct {
+		err          error
+		code         taskread.Code
+		reason, next string
+	}{
+		{taskinteraction.ErrInteractionUnavailable, taskread.InteractionUnavailable, "", "stop_and_report"},
+		{taskinteraction.ErrInteractionClosed, taskread.InteractionClosed, "", "stop_and_report"},
+		{taskinteraction.ErrInteractionRequest, taskread.InteractionRequestInvalid, "", "stop_and_report"},
+		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, choice.ErrValuesNotShown), taskread.InteractionRequestInvalid, "option_values_not_shown", "stop_and_report"},
+		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, choice.ErrLabel), taskread.InteractionRequestInvalid, "answer_is_option_label", "correct_request"},
+		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, author.ErrInvalid), taskread.InteractionRequestInvalid, "", "stop_and_report"},
+	} {
+		if got := taskread.Classify("observe", refusal.err); got.Code != refusal.code || got.ReasonCode != refusal.reason || got.NextAction != refusal.next {
+			t.Errorf("%v = %+v", refusal.err, got)
+		}
+		if got := taskread.Classify("observe", errors.Join(refusal.err, os.ErrPermission)); got.Code != taskread.ObservationFailed || got.ReasonCode != "" {
+			t.Errorf("%v beside a storage fault = %+v", refusal.err, got)
+		}
 	}
 }

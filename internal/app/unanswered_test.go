@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
@@ -95,6 +96,22 @@ func TestCopiedRootReadsATaskOfThePreviousReleaseAsBefore(t *testing.T) {
 		if envelope := observeRemote(t, fixture, operation, true); envelope.Outcome == nil || envelope.Interaction != nil {
 			t.Errorf("%s: outcome=%+v interaction=%+v", operation, envelope.Outcome, envelope.Interaction)
 		}
+	}
+}
+
+func TestCopiedRootShowsAPreviousReleaseJournalAsItWasRecorded(t *testing.T) {
+	fixture := remoteInteractiveFixture(t, 0)
+	askRemote(t, fixture, "left-open", "Which?")
+	stop, err := fixture.td.PrepareStop(strings.Repeat("e", 32), "user", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = stop.Release(); err != nil {
+		t.Fatal(err)
+	}
+	state := observeRemote(t, fixture, remoteprotocol.Events, true).Interaction
+	if state == nil || state.Closed || len(state.PendingRequests) != 1 {
+		t.Fatalf("stopped task without a closed event: %+v", state)
 	}
 }
 

@@ -203,6 +203,29 @@ func TestRemoteLateAnswerIsToldWhichMessageWon(t *testing.T) {
 	}
 }
 
+func TestAnswerWithAnOptionLabelIsToldToSendTheValue(t *testing.T) {
+	fixture := remoteInteractiveBoundaryFixture(t)
+	request := taskinteraction.InteractionRequest{ID: "question", TurnID: "turn-1", Questions: []taskinteraction.InteractionQuestion{{ID: "speed", Text: "Choose", FreeText: true, Choices: []choice.Choice{{Label: "Fast", Value: "opt-7"}}}}}
+	if err := fixture.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &request}); err != nil {
+		t.Fatal(err)
+	}
+	file, id := filepath.Join(t.TempDir(), "answers.json"), strings.Repeat("b", 32)
+	testfile.Write(t, file, []byte(`{"speed":["Fast"]}`))
+	local := interactionCommand(Arguments{Values: commandinput.Values{Command: "reply", Root: fixture.store.Root, TaskID: fixture.td.TaskID, MessageOptions: commandinput.MessageOptions{RequestID: "question", MessageID: id, Answers: file}}}, storeDependencies{}).response
+	message := &taskinteraction.InteractionMessage{ID: id, Kind: "reply", RequestID: "question", Author: "lead", Answers: map[string][]string{"speed": {"Fast"}}}
+	response := remoteinteraction.Submit(t.Context(), remoteprotocol.Request{Operation: remoteprotocol.Reply, Root: fixture.store.Root, TaskID: fixture.td.TaskID, Control: &remoteprotocol.Control{ID: id, Message: message}}, remoteprotocol.Response{}, storeDependencies{}.openContext)
+	var remote controlresponse.Envelope
+	if err := json.Unmarshal(response.Envelope, &remote); err != nil {
+		t.Fatal(err)
+	}
+	for surface, refused := range map[string]controlresponse.Envelope{"local": local, "remote": remote} {
+		failure := refused.Failure
+		if refused.Delivery != nil || failure == nil || failure.Code != "interaction_request_invalid" || failure.ReasonCode != "answer_is_option_label" || failure.NextAction != "correct_request" || !strings.Contains(refused.Error, "send its value") {
+			t.Errorf("%s: error=%q failure=%+v", surface, refused.Error, failure)
+		}
+	}
+}
+
 func TestInteractionJournalCannotHideTerminalOutcome(t *testing.T) {
 	store, td, permit := newAppInteractiveTask(t)
 	if err := td.WriteRawFiles("answer\n", ""); err != nil {

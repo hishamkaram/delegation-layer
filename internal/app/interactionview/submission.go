@@ -8,10 +8,10 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
-// FillSubmission reports an admitted message, or why another reply won.
+// FillSubmission reports an admitted message, or why it was refused.
 func FillSubmission(response *controlresponse.Envelope, receipt taskdir.InteractionReceipt, err error) {
 	if err != nil {
-		response.Failure = nativeview.AnsweredFailure(err)
+		response.Failure = nativeview.RefusedMessage(err)
 		return
 	}
 	response.Delivery = &receipt.Delivery

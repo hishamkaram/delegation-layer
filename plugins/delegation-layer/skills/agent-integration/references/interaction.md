@@ -90,7 +90,10 @@ row; use `continue` to keep the predecessor's mode.
    array of answer strings. A single-choice question takes one value. Answer
    `options` with the exact option text. Answer `choices` with the `value` of a
    choice and show its `label` to a person; a label sent as the answer is
-   refused, even with `free_text`. `free_text` permits any other answer.
+   refused, even with `free_text`, with
+   `failure.reason_code: answer_is_option_label`. The question is still open:
+   reply with the value under a new message ID. `free_text` permits any other
+   answer.
    Example:
 
    ```json

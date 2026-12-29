@@ -24,11 +24,11 @@ func project(failure *taskread.Error) *failureview.Failure {
 	return &failureview.Failure{Code: string(failure.Code), ReasonCode: failure.ReasonCode, Stage: failure.Stage, NextAction: failure.NextAction, WinnerMessageID: failure.WinnerMessageID}
 }
 
-// AnsweredFailure describes a reply that lost to an earlier one. It returns nil
-// for any other error, including a lost reply that also met another fault.
-func AnsweredFailure(err error) *failureview.Failure {
+// RefusedMessage describes a refusal whose reason the sender can act on. It
+// returns nil for any other error, including a refusal beside another fault.
+func RefusedMessage(err error) *failureview.Failure {
 	failure := taskread.Classify("observe", err)
-	if failure.WinnerMessageID == "" {
+	if failure.ReasonCode == "" {
 		return nil
 	}
 	return project(failure)
