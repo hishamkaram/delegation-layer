@@ -11,6 +11,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/supervisorwait"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestBootstrapCleanupCommandFaultPreservesLifecycleUncertainty(t *testing.T) {
@@ -74,7 +75,7 @@ func awaitBootstrapPolicyOwner(t *testing.T, owner *pueue.BootstrapCleanupError)
 	t.Helper()
 	select {
 	case <-owner.Done():
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("bootstrap policy cleanup did not complete naturally")
 	}
 }

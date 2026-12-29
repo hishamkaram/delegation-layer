@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/remote"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
@@ -20,6 +19,7 @@ import (
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestRemoteDownloadRecoversInterruptedDirectoryReservation(t *testing.T) {
@@ -175,7 +175,7 @@ type remoteDownloadExchange struct{ journal *taskdir.ControlDir }
 
 func (e remoteDownloadExchange) Call(ctx context.Context, request remoteprotocol.Request) (remoteprotocol.Response, error) {
 	if e.journal != nil {
-		bounded, cancel := context.WithTimeout(ctx, time.Second)
+		bounded, cancel := context.WithTimeout(ctx, hanglimit.Duration)
 		err := e.journal.WithLock(bounded, func(_ *taskdir.ControlTransaction) error { return nil })
 		cancel()
 		if err != nil {

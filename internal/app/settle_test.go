@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/historicalqueue"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/queuewindow"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/responseclock"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/settlementcase"
@@ -437,7 +438,7 @@ func TestSettlementAnyFollowsCanonicalPendingPublication(t *testing.T) {
 	after, err := reader.ReadTaskEvidence(t.Context(), pending.TaskID)
 	settlementcase.Require(t, err)
 	snapshots := &settlementPublicationSnapshots{ReadOnlyStore: reader, pendingID: pending.TaskID, before: before, after: after}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	ids := []string{settled.TaskID, pending.TaskID}
 	result := commandOutcome(waitpoll.Run(ctx, commandinput.Values{WaitOptions: commandinput.WaitOptions{WaitTaskIDs: ids}, Watch: 5 * time.Second}, snapshots, controlresponse.New("wait"), time.Nanosecond))
@@ -476,7 +477,7 @@ func TestSettlementPendingObservationRetainsCommandAndLease(t *testing.T) {
 			}
 			call := startSettlementPendingCall(t, args, deps, release)
 			awaitSettlementPendingGate(t, entered, call.done)
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			var event queueprotocol.CommandEvent
 			select {

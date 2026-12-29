@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/legacypool/testsupport/failureoutput"
 )
 
@@ -112,7 +113,7 @@ func startWorker(t *testing.T, mode string, args ...string) *workerProcess {
 	}
 	worker := &workerProcess{cmd: exec.Command(executable, args...)}
 	// A minimal environment: the worker needs no inherited variables.
-	worker.cmd.Env = []string{proofWorkerEnv + "=" + mode}
+	worker.cmd.Env = raceenv.Prepare([]string{proofWorkerEnv + "=" + mode})
 	worker.cmd.Stdout, worker.cmd.Stderr = &worker.stdout, &worker.stderr
 	if err = worker.cmd.Start(); err != nil {
 		t.Fatalf("start worker %s: %v", mode, err)

@@ -13,16 +13,16 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
-	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/transporttest"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
 
 func waitForPrivateFixtureMarker(t *testing.T, marker string) {
 	t.Helper()
-	deadline := time.Now().Add(transporttest.HangLimit)
+	deadline := time.Now().Add(hanglimit.Duration)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(marker); err == nil {
 			return

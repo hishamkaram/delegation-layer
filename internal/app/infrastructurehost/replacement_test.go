@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/testsupport/savedfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/invocationorigin"
 	applaunch "github.com/hishamkaram/delegation-layer/internal/app/testsupport/launch"
@@ -156,7 +157,7 @@ func TestRuntimeRestartRoutingCompletedReceiptNeverStartsAgain(t *testing.T) {
 	invocationorigin.Unset(t)
 	routing := NewRouting(CaptureInvocation(t.Context()), "/must-not-resolve/delegate-run")
 	before := supervisorfixturestore.SnapshotStore(t, fixture.Store.Root)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	for range 2 {
 		disposition, report, err := routing.RestartOwn(ctx, fixture.Store, selected, from)
@@ -176,7 +177,7 @@ func TestRuntimeRestartRoutingMissingReplacementRefusesBeforeContact(t *testing.
 	replacement := filepath.Join(fixture.Store.Root, "missing-delegate-run")
 	routing := NewRouting(CaptureInvocation(t.Context()), replacement)
 	before := supervisorfixturestore.SnapshotStore(t, fixture.Store.Root)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	disposition, report, err := routing.RestartOwn(ctx, fixture.Store, selected, from)
 	var missing *os.PathError
@@ -195,7 +196,7 @@ func TestRuntimeRestartRoutingMissingReferencePreservesRoot(t *testing.T) {
 	invocationorigin.Unset(t)
 	routing := NewRouting(CaptureInvocation(t.Context()), "/must-not-resolve/delegate-run")
 	before := supervisorfixturestore.SnapshotStore(t, store.Root)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if disposition, report, err := routing.RestartOwn(ctx, store, selected, from); err == nil || disposition != (infradisposition.Disposition{}) || report != (infrarestart.RuntimeRestartReport{}) {
 		t.Fatalf("missing startup became restart authority: %+v %+v %v", disposition, report, err)

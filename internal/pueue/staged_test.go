@@ -22,6 +22,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type failFirstEnqueueObserver struct {
@@ -901,7 +902,7 @@ func assertPendingSubmissionLeases(t *testing.T, client *Client, stateRoot strin
 	if !ok || result.Err != nil || result.ExitCode != 0 {
 		t.Fatalf("external enqueue completed unsuccessfully: result=%+v available=%t", result, ok)
 	}
-	releaseContext, cancelRelease := context.WithTimeout(t.Context(), 2*time.Second)
+	releaseContext, cancelRelease := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelRelease()
 	if err := WithBootstrapLock(releaseContext, stateRoot, func() error { return nil }); err != nil {
 		t.Fatalf("supervisor generation did not release after enqueue: %v", err)

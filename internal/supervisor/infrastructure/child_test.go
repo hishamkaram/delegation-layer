@@ -26,6 +26,7 @@ import (
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 	"golang.org/x/sys/unix"
 )
@@ -149,7 +150,7 @@ func (f *producerNativeFixture) nativeForChild(t *testing.T, afterStart func(), 
 
 func (f *producerNativeFixture) cleanup(t *testing.T) {
 	t.Helper()
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), hanglimit.Duration)
 	defer cancel()
 	if f.stop != nil {
 		if err := f.stop.Close(); err != nil {
@@ -267,7 +268,7 @@ func exerciseProducerNative(t *testing.T, mode string) {
 		t.Fatalf("native birth outcome: %v", err)
 	}
 	f.ready(t, attempt)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	ready, observeErr := attempt.Observe(ctx)
 	if observeErr != nil || !ready {

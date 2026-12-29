@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // A report of the create-once intent waits for no transaction: with another
@@ -40,7 +41,7 @@ func TestObserveIntentIsNotBlockedByAHeldOperationLock(t *testing.T) {
 	}
 	t.Cleanup(releaseLock)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if observed, err := reference.ObserveIntent(ctx); err != nil || !reflect.DeepEqual(observed, remotetest.BriefIntent()) {
 		t.Fatalf("reported intent under a held operation lock = %+v, %v; want the intent", observed, err)

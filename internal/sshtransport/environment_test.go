@@ -9,9 +9,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/sshconfig"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -150,7 +150,7 @@ func checkEnvironmentRequests(t *testing.T, test environmentRequestCase) {
 	if err := os.WriteFile(trust, []byte(knownhosts.Line([]string{address(connection)}, host.PublicKey())+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	client, err := Dial(ctx, connection, Options{KnownHostsFile: trust, Environment: test.environment})
 	if err != nil {
@@ -204,7 +204,7 @@ func TestSSHEnvironmentTransportFailureDoesNotExec(t *testing.T) {
 	if err := os.WriteFile(trust, []byte(knownhosts.Line([]string{address(connection)}, host.PublicKey())+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	client, err := Dial(ctx, connection, Options{KnownHostsFile: trust, Environment: []string{"LANG=C"}})
 	if err != nil {

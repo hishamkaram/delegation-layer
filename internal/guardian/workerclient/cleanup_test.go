@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // The test owns one client Close even when it also closes explicitly to assert
@@ -32,7 +34,7 @@ func cleanupLifetimeWireWork(t *testing.T, release func(), connection net.Conn, 
 		}
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Errorf("%s did not join", label)
 		}
 	})

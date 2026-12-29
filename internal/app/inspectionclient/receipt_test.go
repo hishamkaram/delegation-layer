@@ -24,6 +24,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
 	taskreceiptwait "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/receiptwait"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // receiptProofAbsenceFault fails every directory proof with an ENOENT cause,
@@ -57,7 +58,7 @@ func TestResumeManagedInspectionWorkerReturnsUnprovenReceipt(t *testing.T) {
 
 	fault := &receiptProofAbsenceFault{}
 	store.SetFaultInjector(fault)
-	unproven, cancelUnproven := context.WithTimeout(ctx, 4*taskreceiptwait.RunnerReceiptPollInterval)
+	unproven, cancelUnproven := context.WithTimeout(ctx, hanglimit.Duration)
 	client, identity, err := inspectionclient.Resume(unproven, operation, operation.Request().Binding.Supervisor, options)
 	cancelUnproven()
 	store.SetFaultInjector(nil)
@@ -114,7 +115,7 @@ func TestResumeSupervisedInspectionWorkerUsesReceiptWithoutQueueSnapshot(t *test
 
 func TestResumeManagedSupervisedInspectionWorkerWaitsForReceipt(t *testing.T) {
 	fixture := workerstart.New(t, metarecord.RunnerOwnershipManaged)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 
 	type resumeResult struct {

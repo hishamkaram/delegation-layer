@@ -2,7 +2,9 @@ package workerchild
 
 import (
 	"errors"
+	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,6 +27,7 @@ import (
 	inspectionop "github.com/hishamkaram/delegation-layer/internal/inspection/operation"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type nilLifetimeRegistrationReader struct{}
@@ -85,18 +88,10 @@ func TestOpenTaskLifetimeChildRejectsValidTamperedScopeBeforeHello(t *testing.T)
 		t.Fatalf("task registration scope id = %q, want %q", registration.ScopeID, scopeID)
 	}
 
-	parent, childFile, err := lifetimechannel.Pair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { guardianfixture.CloseConnection(t, parent) })
-	t.Cleanup(func() {
-		if closeErr := childFile.Close(); closeErr != nil {
-			t.Errorf("close child file: %v", closeErr)
-		}
-	})
-	assertLifetimeChildRejectsBeforeHello(t, parent, func() (*Child, error) {
-		return OpenTask(runnerargs.Values{TaskID: request.TaskID, LifetimeChild: true, LifetimeFD: int(childFile.Fd())}, td)
+	parent, childFile := newLifetimeChildTestPair(t)
+	childFD := int(childFile.Fd())
+	assertLifetimeChildRejectsBeforeHello(t, parent, childFile, func() (*Child, error) {
+		return OpenTask(runnerargs.Values{TaskID: request.TaskID, LifetimeChild: true, LifetimeFD: childFD}, td)
 	}, scopeerr.ErrInvalidRef)
 }
 
@@ -166,53 +161,65 @@ func TestOpenInspectionLifetimeChildRejectsValidTamperedScopeBeforeHello(t *test
 		t.Fatalf("inspection registration scope id = %q, want %q", registration.ScopeID, scopeID)
 	}
 
-	parent, childFile, err := lifetimechannel.Pair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { guardianfixture.CloseConnection(t, parent) })
-	t.Cleanup(func() {
-		if closeErr := childFile.Close(); closeErr != nil {
-			t.Errorf("close child file: %v", closeErr)
-		}
-	})
-	assertLifetimeChildRejectsBeforeHello(t, parent, func() (*Child, error) {
-		return OpenInspection(runnerargs.Values{TaskID: request.TaskID, LifetimeChild: true, LifetimeFD: int(childFile.Fd())}, operation)
+	parent, childFile := newLifetimeChildTestPair(t)
+	childFD := int(childFile.Fd())
+	assertLifetimeChildRejectsBeforeHello(t, parent, childFile, func() (*Child, error) {
+		return OpenInspection(runnerargs.Values{TaskID: request.TaskID, LifetimeChild: true, LifetimeFD: childFD}, operation)
 	}, scopeerr.ErrInvalidRef)
 }
 
-func assertLifetimeChildRejectsBeforeHello(t *testing.T, parent net.Conn, open func() (*Child, error), want error) {
+// assertLifetimeChildRejectsBeforeHello owns childFile once open has returned.
+// Closing it ends the stream, so the parent sees every byte the child sent and
+// no waiting period stands in for the absence of a hello.
+func assertLifetimeChildRejectsBeforeHello(t *testing.T, parent net.Conn, childFile *os.File, open func() (*Child, error), want error) {
 	t.Helper()
-	result := make(chan error, 1)
+	opened := make(chan error, 1)
 	go func() {
 		child, err := open()
 		if child != nil {
 			err = errors.Join(err, child.Close())
 		}
-		result <- err
+		opened <- err
+	}()
+	type firstRead struct {
+		count int
+		err   error
+	}
+	received := make(chan firstRead, 1)
+	go func() {
+		var firstByte [1]byte
+		count, err := parent.Read(firstByte[:])
+		received <- firstRead{count, err}
 	}()
 
-	if err := parent.SetReadDeadline(time.Now().Add(500 * time.Millisecond)); err != nil {
-		t.Fatal(err)
-	}
-	var firstByte [1]byte
-	_, readErr := parent.Read(firstByte[:])
-	if readErr != nil {
-		var networkErr net.Error
-		if !errors.As(readErr, &networkErr) || !networkErr.Timeout() {
-			t.Fatalf("control read error = %v, want timeout without hello", readErr)
-		}
-	}
-	guardianfixture.CloseConnection(t, parent)
-
+	watchdog := time.NewTimer(hanglimit.Duration)
+	defer watchdog.Stop()
 	var openErr error
+	var first firstRead
+	hung := false
 	select {
-	case openErr = <-result:
-	case <-time.After(time.Second):
-		t.Fatal("lifetime child did not reject tampered scope")
+	case openErr = <-opened:
+		if err := childFile.Close(); err != nil {
+			t.Errorf("close child file: %v", err)
+		}
+		first = <-received
+	case first = <-received:
+		// The child waits for an answer to its hello; closing the parent ends it.
+		guardianfixture.CloseConnection(t, parent)
+		openErr = <-opened
+	case <-watchdog.C:
+		hung = true
+		guardianfixture.CloseConnection(t, parent)
+		openErr, first = <-opened, <-received
 	}
-	if readErr == nil {
+	if hung {
+		t.Fatalf("lifetime child did not reject tampered scope: %v", openErr)
+	}
+	if first.count != 0 {
 		t.Fatal("lifetime child sent a control hello before rejecting tampered scope")
+	}
+	if !errors.Is(first.err, io.EOF) {
+		t.Fatalf("control read error = %v, want the end of an empty stream", first.err)
 	}
 	if !errors.Is(openErr, want) {
 		t.Fatalf("lifetime child error = %v, want %v", openErr, want)

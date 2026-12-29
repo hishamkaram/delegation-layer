@@ -8,7 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func shutdownLeaseBinaryPath(candidate string) (string, error) {
@@ -34,7 +35,7 @@ func Verify(ctx context.Context, runShutdownLeaseCommand func(context.Context, *
 	if err != nil {
 		return "", err
 	}
-	versionCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	versionCtx, cancel := context.WithTimeout(ctx, hanglimit.Duration)
 	defer cancel()
 	command := exec.Command(path, "--version")
 	command.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}

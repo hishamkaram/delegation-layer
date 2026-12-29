@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/sshconfig"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -59,7 +59,7 @@ func TestConfiguredAlgorithmOrderOnWire(t *testing.T) {
 	})
 	connection.Algorithms = policy
 	options := Options{KnownHostsFile: filepath.Join(dir, "known_hosts"), WithTrustLock: trustLock(t)}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err := Enroll(ctx, connection, options, ssh.FingerprintSHA256(host.PublicKey())); err != nil {
 		t.Fatalf("enroll: %v", err)
@@ -103,7 +103,7 @@ func TestDisjointAlgorithmPolicyDoesNotEnroll(t *testing.T) {
 	connection.Algorithms = configuredAlgorithms(t, "Ciphers -aes128-ctr\n")
 	trust := filepath.Join(dir, "known_hosts")
 	options := Options{KnownHostsFile: trust, WithTrustLock: trustLock(t)}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	requireNegotiationFailure(t, Enroll(ctx, connection, options, ssh.FingerprintSHA256(host.PublicKey())))
 	if _, err := os.Stat(trust); !errors.Is(err, os.ErrNotExist) {

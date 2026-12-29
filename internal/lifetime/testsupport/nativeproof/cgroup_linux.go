@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
 	lifetimebackend "github.com/hishamkaram/delegation-layer/internal/lifetime/backend"
@@ -18,6 +17,7 @@ import (
 	lifetimesession "github.com/hishamkaram/delegation-layer/internal/lifetime/session"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/pidfixture"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/proofreceipt"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 const (
@@ -87,7 +87,7 @@ func exerciseLinuxNativeCgroupContainment(t *testing.T, plan lifetimeplan.Plan, 
 	if destroyErr := scope.DestroyEmpty(); !errors.Is(destroyErr, scopeerr.ErrNotEmpty) {
 		t.Fatalf("DestroyEmpty on populated cgroup = %v, want ErrNotEmpty", destroyErr)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	if terminateErr := scope.Terminate(ctx, []launchidentity.LaunchRef{launchRef}); terminateErr != nil {
 		t.Fatalf("Terminate: %v", terminateErr)
@@ -182,7 +182,7 @@ func descendantCommand(t *testing.T, path, target string) *exec.Cmd {
 func cleanupNativeCgroupFixture(t *testing.T, fixture *nativeCgroupFixture) {
 	t.Helper()
 	if fixture.cmd.Process != nil && !fixture.waited {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 		refs := []launchidentity.LaunchRef(nil)
 		if fixture.launchObserved {
 			refs = []launchidentity.LaunchRef{fixture.launchRef}

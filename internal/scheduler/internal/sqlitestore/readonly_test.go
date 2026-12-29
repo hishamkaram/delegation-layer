@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestReadOnlyStoreLeavesHotJournalRecoveryToWriter(t *testing.T) {
@@ -59,7 +60,7 @@ func TestReadOnlyStoreCannotMutateAndDoesNotTakeWriterReservation(t *testing.T) 
 	t.Cleanup(func() { rawExec(t, conn, "ROLLBACK") })
 	// A RESERVED writer lock allows reads. The former immediate connector
 	// would instead wait for that writer and miss this finite read deadline.
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	reader, err := OpenReadOnly(ctx, root, testRootID)
 	if err != nil {

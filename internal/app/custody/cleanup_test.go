@@ -17,6 +17,7 @@ import (
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	lifetimeplacement "github.com/hishamkaram/delegation-layer/internal/task/lifetime/placement"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	inspectionop "github.com/hishamkaram/delegation-layer/internal/inspection/operation"
@@ -340,7 +341,7 @@ func leaveCustodyConflictResident(t *testing.T, probe *custodyContractProbe, req
 	t.Cleanup(func() { *runErr = fixture.WaitRun(t) })
 	select {
 	case <-entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("guardian did not keep the injected same-scope conflict in its resident retry")
 	}
 	if requestAtScope {

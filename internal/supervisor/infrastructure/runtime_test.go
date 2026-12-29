@@ -18,6 +18,7 @@ import (
 	infraobservation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/observation"
 	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
 	residentcleanup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/retained"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -64,7 +65,7 @@ func TestOwnerRuntimeJoinsInitialPreparationBeforeClosingBorrowers(t *testing.T)
 	unblock()
 	select {
 	case <-f.server.drained:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("runtime did not drain accepted handlers")
 	}
 	select {
@@ -283,7 +284,7 @@ func TestResidentRuntimeJoinsCompletionBeforeEntryDisposal(t *testing.T) {
 	case <-completion.entered:
 	case <-finished:
 		t.Fatal("runtime disposed of the entry without joining owned cleanup")
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("runtime did not observe the owned completion")
 	}
 	f.entry.mu.Lock()
@@ -368,7 +369,7 @@ func awaitResidentFixture(t *testing.T, done <-chan struct{}) {
 	t.Helper()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("owned resident completion did not join")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,8 @@ import (
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	supervisorgroup "github.com/hishamkaram/delegation-layer/internal/supervisor/group"
 	inspectionfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestEnsureInspectionGroupRetainsUncertainCreate(t *testing.T) {
@@ -75,9 +78,14 @@ func TestEnsureInspectionGroupRetainsUncertainCreate(t *testing.T) {
 }
 
 func TestStopLegacyInspectionSupervisorPreservesDispatchedOwnership(t *testing.T) {
-	client, logPath, _ := runtimefixture.NewUncertainGroupSupervisor(t, "shutdown-ownership")
-	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	bound, logPath, donePath := runtimefixture.NewUncertainGroupSupervisor(t, "shutdown-ownership")
+	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), hanglimit.Duration)
 	defer cancel()
+	client := runtimefixture.NewObservedInspectionTestClient(t, bound, logPath, hanglimit.Duration, func(event queueprotocol.CommandEvent) {
+		if event.Stage == "started" && slices.Contains(event.Argv, "shutdown") {
+			ctx.Expire()
+		}
+	}, "FAKE_DONE="+donePath)
 
 	dispatched, err := client.ShutdownDispatched(ctx)
 	if !dispatched {

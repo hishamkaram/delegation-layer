@@ -9,6 +9,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/startupfixture"
 	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestProducerWaitForContactPendingPublicationAndNativeExit(t *testing.T) {
@@ -27,7 +28,7 @@ func exerciseProducerWaitForContact(t *testing.T, publish bool) {
 	if err != nil || attempt == nil {
 		t.Fatalf("accept pending native owner: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	ticks := make(chan time.Time)
 	done := startProducerContactWait(t, f, attempt, ctx, cancel, ticks)
@@ -71,7 +72,7 @@ func TestProducerWaitForContactJoinedCancellationAndRecordFailure(t *testing.T) 
 	if err = attempt.Close(); err != nil {
 		t.Fatal(err)
 	}
-	finite, stop := context.WithTimeout(t.Context(), time.Second)
+	finite, stop := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer stop()
 	if err = attempt.WaitForContact(finite); !errors.Is(err, os.ErrClosed) {
 		t.Fatal("closed attempt became contactable")
@@ -89,7 +90,7 @@ func startProducerContactWait(t *testing.T, f *producerNativeFixture, attempt *S
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(6 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			f.retain = true
 			t.Error("contact waiter did not join")
 		}

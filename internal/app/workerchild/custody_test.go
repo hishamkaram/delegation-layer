@@ -1,7 +1,9 @@
 package workerchild
 
 import (
+	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,8 +31,9 @@ func TestOpenTaskLifetimeChildChecksUnplacedScopeBeforeHello(t *testing.T) {
 	store, td, request := lifecyclefixture.NewAppTestTask(t, false)
 	t.Cleanup(func() { lifecyclefixture.CloseAppTestTask(t, store, td) })
 	recordTamperedLifetimeChildRecords(t, td, time.Now().Add(time.Minute).UTC(), nil)
-	parent, childFD := newLifetimeChildTestPair(t)
-	assertLifetimeChildRejectsBeforeHello(t, parent, func() (*Child, error) {
+	parent, childFile := newLifetimeChildTestPair(t)
+	childFD := int(childFile.Fd())
+	assertLifetimeChildRejectsBeforeHello(t, parent, childFile, func() (*Child, error) {
 		return OpenTask(runnerargs.Values{TaskID: request.TaskID, LifetimeChild: true, LifetimeFD: childFD}, td)
 	}, scopeerr.ErrInvalidRef)
 }
@@ -38,8 +41,9 @@ func TestOpenTaskLifetimeChildChecksUnplacedScopeBeforeHello(t *testing.T) {
 func TestOpenInspectionLifetimeChildChecksUnplacedScopeBeforeHello(t *testing.T) {
 	operation := newLifetimeChildTestInspection(t)
 	recordTamperedLifetimeChildRecords(t, operation, operation.Deadline(), nil)
-	parent, childFD := newLifetimeChildTestPair(t)
-	assertLifetimeChildRejectsBeforeHello(t, parent, func() (*Child, error) {
+	parent, childFile := newLifetimeChildTestPair(t)
+	childFD := int(childFile.Fd())
+	assertLifetimeChildRejectsBeforeHello(t, parent, childFile, func() (*Child, error) {
 		return OpenInspection(runnerargs.Values{TaskID: operation.Request().TaskID, LifetimeChild: true, LifetimeFD: childFD}, operation)
 	}, scopeerr.ErrInvalidRef)
 }
@@ -75,7 +79,7 @@ func recordTamperedLifetimeChildRecords(t *testing.T, records lifetimeChildTestR
 	}
 }
 
-func newLifetimeChildTestPair(t *testing.T) (net.Conn, int) {
+func newLifetimeChildTestPair(t *testing.T) (net.Conn, *os.File) {
 	t.Helper()
 	parent, childFile, err := lifetimechannel.Pair()
 	if err != nil {
@@ -83,11 +87,11 @@ func newLifetimeChildTestPair(t *testing.T) (net.Conn, int) {
 	}
 	t.Cleanup(func() { guardianfixture.CloseConnection(t, parent) })
 	t.Cleanup(func() {
-		if closeErr := childFile.Close(); closeErr != nil {
+		if closeErr := childFile.Close(); closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {
 			t.Errorf("close child file: %v", closeErr)
 		}
 	})
-	return parent, int(childFile.Fd())
+	return parent, childFile
 }
 
 func newLifetimeChildTestInspection(t *testing.T) *inspectionop.Operation {

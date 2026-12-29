@@ -151,9 +151,20 @@ have distinct concurrency groups and do not cancel each other. Expensive work
 remains cancellable; bounded evidence handling can still run. Cancellation is
 not a successful check or proof that all fixture resources closed.
 
-Fix actual failures and rerun affected checks. Broaden only for changed inputs
-or a concrete concern. A setup failure is blocked, not a passing test. Reviewers
-can reuse trustworthy unchanged results. Final independent review covers the
+Run the checks in this order, so that a long suite runs once per settled change:
+
+1. While editing and while fixing review findings, run the focused checks of the
+   changed packages and their affected consumers.
+2. Start the required full gates after the integrated review settles the source.
+   Reuse trustworthy results for unchanged inputs, including CI. Do not repeat
+   on another local host what CI already runs there; use one to reproduce a
+   host-specific failure or to check behavior CI does not cover.
+3. After a correction, rerun only the checks it invalidates. Broaden for
+   uncertainty you can name.
+
+Record the scope, results and remaining gates in the review or PR notes. Fix
+actual failures: a rerun that passes does not explain the first failure. A setup
+failure is blocked, not a passing test. Final independent review covers the
 integrated change; do not repeat it separately for every worker. Unrelated
 findings are reported separately, not automatically added to the ticket.
 

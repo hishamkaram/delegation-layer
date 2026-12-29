@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/runfixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/stopfixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/tracefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestBudgetExpiryPersistsBeforeCompletionCancelsObservation(t *testing.T) {
@@ -42,7 +43,7 @@ func TestBudgetExpiryPersistsBeforeCompletionCancelsObservation(t *testing.T) {
 		owner.complete(opts)
 		select {
 		case <-owner.done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("budget observer did not join")
 		}
 	})
@@ -51,14 +52,14 @@ func TestBudgetExpiryPersistsBeforeCompletionCancelsObservation(t *testing.T) {
 	case <-preparing:
 	case <-owner.done:
 		t.Fatalf("budget observer returned before preparation: %v", owner.await())
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("budget observer did not reach preparation")
 	}
 	t.Cleanup(func() {
 		release()
 		select {
 		case <-completed:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("budget completion did not join")
 		}
 	})
@@ -92,7 +93,7 @@ func TestBudgetPreparationFailurePreventsSupervisorOperation(t *testing.T) {
 	// Join first, then check both facts instead of racing their ready channels.
 	select {
 	case <-owner.done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("budget observer did not finish failed preparation")
 	}
 	select {

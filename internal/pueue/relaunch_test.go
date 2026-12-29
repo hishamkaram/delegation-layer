@@ -13,11 +13,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/restartfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/ownerpath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport/waitfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
@@ -944,7 +944,7 @@ func TestRuntimeRestartRetirementSeparatesProcessClosureFromSharedEndpoint(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err = fixture.client.requireRuntimeRestartOldProcessClosed(ctx, record); err != nil {
 		t.Fatalf("live shared endpoint blocked the dead original process proof: %v", err)

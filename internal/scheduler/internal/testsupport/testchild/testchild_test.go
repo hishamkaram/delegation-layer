@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
 const (
@@ -27,6 +29,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == childFlag {
 		os.Exit(runChild(os.Args[2]))
 	}
+	raceenv.ShortenChildExits()
 	os.Exit(m.Run())
 }
 

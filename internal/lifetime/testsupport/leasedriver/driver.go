@@ -23,6 +23,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/leasechild"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/leasewire"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
 type Host struct {
@@ -53,7 +54,7 @@ func (host Host) Interrupt(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := exec.Command(executable, "-test.run=^TestShutdownLeaseNativeProof$/^shutdown$", "-test.timeout=1m", "-test.v")
-	command.Env = append(os.Environ(), "DELEGATE_SHUTDOWN_LEASE_DRIVER_GATE="+probe.directory.Path(), "GORACE=atexit_sleep_ms=0")
+	command.Env = append(raceenv.Prepare(os.Environ()), "DELEGATE_SHUTDOWN_LEASE_DRIVER_GATE="+probe.directory.Path())
 	command.Stdout, command.Stderr = &probe.output, &probe.output
 	if err = lifetimesession.ConfigureIndependentSession(command); err != nil {
 		t.Fatal(err)
@@ -117,6 +118,7 @@ func (p *shutdownLeaseDriverProbe) stopDriver(ctx context.Context) error {
 	default:
 	}
 	signalErr := p.host.Signal(ctx, p.child.Reference(), syscall.SIGTERM)
+	// One stage of the cleanup: closing the recorded actors needs the rest of ctx.
 	cooperativeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	waitErr := p.child.Wait(cooperativeCtx)
 	cancel()

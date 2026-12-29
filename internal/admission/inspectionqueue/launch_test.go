@@ -16,6 +16,7 @@ import (
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestSubmitInspectionOnceRetainsInFlightSupervisorCommand(t *testing.T) {
@@ -105,7 +106,7 @@ func TestSubmitInspectionOnceRejectsWorkerChangedAfterClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	_, err = SubmitOnce(ctx, operation, client, changedRunner, store.Root, admissionstagefixture.DiscardStageCleanup)
 	if !errors.Is(err, taskfault.ErrIdentityMismatch) {

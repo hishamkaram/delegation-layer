@@ -26,6 +26,7 @@ import (
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestOwnerServerDispatchesSavedWithSelectedContext(t *testing.T) {
@@ -107,7 +108,7 @@ func TestOwnerServerOtherRootReadsBContextAndRequiresBPreparation(t *testing.T) 
 	if reply.Code != ownerframe.OwnerOK || reply.Startup != b.request(t, ownerframe.OwnerStatus).Owner || reply.Disposition != (infradisposition.Disposition{}) || calls.Load() != 0 {
 		t.Fatalf("B establishment ran preparation: calls=%d reply=%+v", calls.Load(), reply)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	outcome, err := infraclient.RequestBoundPreparation(ctx, contextPassiveReader(t, b.entry.journal), reply.Startup, infrapreparation.PreparationRequest{Context: request.Context, InitialResultFor: reply.InitialResultFor})
 	if err != nil || outcome.Disposition.Kind != infradisposition.DispositionWarmReuse || calls.Load() != 1 {
@@ -125,7 +126,7 @@ func TestOwnerServerManualReportSurvivesCleanClassifiedFailure(t *testing.T) {
 				return infradisposition.Disposition{Kind: infradisposition.DispositionWarmReuse}, report, cause
 			}})
 			f.start()
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			outcome, err := infraclient.RequestBoundPreparation(ctx, contextPassiveReader(t, f.entry.journal), f.request(t, ownerframe.OwnerStatus).Owner, infrapreparation.PreparationRequest{Operation: infrastartup.InitialOperation{Kind: infrastartup.InitialMigrateOwn}, Context: f.entry.operation.defaultContextReference()})
 			if outcome.Disposition.Kind != infradisposition.DispositionWarmReuse || outcome.Report != report || outcome.Condition != infradisposition.PreparationFault || err != nil || calls.Load() != 1 {
@@ -156,7 +157,7 @@ func exerciseOwnerContinuationSubject(t *testing.T, kind infrabinding.SavedBindi
 	if err := selected.Validate(source.RootID); !errors.Is(err, infraorigin.ErrIdentity) {
 		t.Fatalf("non-metadata initial subject: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	_, err := infraclient.RequestBoundPreparation(ctx, f.reader, f.auth.Request.Owner, infrapreparation.PreparationRequest{Operation: selected})
 	if !errors.Is(err, infraorigin.ErrIdentity) {
@@ -199,7 +200,7 @@ func TestOwnerManualReportSurvivesLateBusyWithoutDisposition(t *testing.T) {
 	}})
 	f.start()
 	owner := f.request(t, ownerframe.OwnerStatus).Owner
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	outcome, err := infraclient.RequestBoundPreparation(ctx, contextPassiveReader(t, f.entry.journal), owner, infrapreparation.PreparationRequest{Operation: infrastartup.InitialOperation{Kind: infrastartup.InitialMigrateOwn}})
 	if err != nil || outcome.Condition != infradisposition.PreparationFault || outcome.Report != report || outcome.Disposition != (infradisposition.Disposition{}) {
@@ -213,7 +214,7 @@ func TestOwnerManualSuccessRequiresReport(t *testing.T) {
 	}})
 	f.start()
 	owner := f.request(t, ownerframe.OwnerStatus).Owner
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	outcome, err := infraclient.RequestBoundPreparation(ctx, contextPassiveReader(t, f.entry.journal), owner, infrapreparation.PreparationRequest{Operation: infrastartup.InitialOperation{Kind: infrastartup.InitialMigrateOwn}})
 	if err != nil || outcome.Condition != infradisposition.PreparationFault || !outcome.Failure.IndependentFault {
@@ -276,7 +277,7 @@ func TestWarmOwnerWireRetainsCleanupBusyAsFault(t *testing.T) {
 	if reply := readServerReply(t, connection); reply.Code != ownerframe.OwnerFault {
 		t.Fatalf("cleanup busy misclassified as clean retryable busy: %s", reply.Code)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	err := f.server.stopAcceptAndDrain(ctx)
 	var actual *retainedPreparationTestError

@@ -19,6 +19,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/stimulus"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/daemonfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/processid"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 const (
@@ -101,7 +102,7 @@ func (owned *privateDaemonHelperWait) cleanup(t *testing.T) {
 	}
 	select {
 	case <-owned.done:
-	case <-time.After(3 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Error("daemon Wait did not finish during helper cleanup")
 		return
 	}
@@ -160,7 +161,7 @@ func TestPrivateDaemonLaunchHelper(t *testing.T) {
 
 	select {
 	case <-owned.done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("daemon did not reach its actual Wait completion")
 	}
 }
@@ -176,7 +177,7 @@ func awaitCallerInterruption(t *testing.T, daemonDone <-chan struct{}) {
 		t.Fatalf("launcher survived the interruption request: %v", err)
 	case <-daemonDone:
 		t.Error("daemon exited before the caller group interruption")
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Error("caller did not receive its interruption in time")
 	}
 	// Reap the sole reader even on early daemon completion. Await also bounds
@@ -264,7 +265,7 @@ func (fixture *privateDaemonTestFixture) startCaller(t *testing.T, release strin
 		select {
 		case <-caller.done:
 			fixture.joined = true
-		case <-time.After(6 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Errorf("caller helper did not join; retaining fixture %s", fixture.base)
 		}
 	})
@@ -316,7 +317,7 @@ func TestPrivateDaemonSurvivesCallerGroupInterruption(t *testing.T) {
 	case <-caller.done:
 		fixture.joined = true
 		requirePrivateDaemonCallerSIGTERM(t, caller.err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("caller did not die from its process-group interruption")
 	}
 	after, err := processid.ObserveNative(pid)

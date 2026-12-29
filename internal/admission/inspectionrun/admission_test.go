@@ -15,6 +15,7 @@ import (
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestRunAdmissionInspectionReplaysRecordedFactsAfterDeadline(t *testing.T) {
@@ -91,7 +92,7 @@ func TestRunAdmissionInspectionInitialReadUsesOperationDeadline(t *testing.T) {
 		unblock()
 		select {
 		case <-lockJoined:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("inspection lock holder did not join")
 		}
 	})
@@ -107,7 +108,7 @@ func TestRunAdmissionInspectionInitialReadUsesOperationDeadline(t *testing.T) {
 	case <-locked:
 	case lockErr := <-lockDone:
 		t.Fatalf("inspection lock failed before acquisition: %v", lockErr)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("inspection lock was not acquired")
 	}
 	result := make(chan error, 1)
@@ -116,7 +117,7 @@ func TestRunAdmissionInspectionInitialReadUsesOperationDeadline(t *testing.T) {
 		unblock()
 		select {
 		case <-joined:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("inspection admission did not join")
 		}
 	})
@@ -130,7 +131,7 @@ func TestRunAdmissionInspectionInitialReadUsesOperationDeadline(t *testing.T) {
 		if !errors.Is(runErr, inspectioncontract.ErrAdmissionExpired) {
 			t.Fatalf("initial evidence read ignored deadline error: %v", runErr)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("initial evidence read outlived the operation deadline")
 	}
 	unblock()

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/callbackfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/bindingrecord"
@@ -860,7 +861,7 @@ func (f *installedCallbackMigrationFixture) cleanup(t *testing.T) {
 	for _, done := range f.waits {
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("finite fixture daemon Wait remained open")
 			f.owned.Retain()
 		}

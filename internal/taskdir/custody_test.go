@@ -25,6 +25,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/treefixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -682,7 +683,7 @@ func TestControlLifetimeOwnerCloseRace(t *testing.T) {
 	go func() { closeResult <- control.Close() }()
 	go func() { releaseResult <- owner.Release() }()
 
-	timer := time.NewTimer(time.Second)
+	timer := time.NewTimer(hanglimit.Duration)
 	defer timer.Stop()
 	for name, result := range map[string]<-chan error{
 		"close":   closeResult,
@@ -787,7 +788,7 @@ func TestControlExistingLifetimeAcquiresExistingAndReportsBusy(t *testing.T) {
 	fixture.own(initial)
 	testassert.Must(t, err)
 	before := treefixture.Snapshot(t, fixture.store.Root)
-	busyCtx, cancelBusy := context.WithTimeout(t.Context(), time.Second)
+	busyCtx, cancelBusy := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelBusy()
 	busy, present, err := second.TryAcquireExistingLifetimeOwnerContext(busyCtx)
 	fixture.own(busy)

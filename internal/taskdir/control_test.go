@@ -23,6 +23,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testfiles"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestControlCanceledWaitDoesNotAbsorbUnlockOrInternalDeadline(t *testing.T) {
@@ -313,7 +314,7 @@ func TestInspectionControlDrainsTransactionOperationsBeforeUnlock(t *testing.T) 
 	testassert.Must(t, <-putDone)
 	select {
 	case <-secondEntered:
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("second transaction did not enter after first operation drained")
 	}
 	testassert.Must(t, <-secondDone)
@@ -575,7 +576,7 @@ func TestOpenInspectionRetainsCallerDeadline(t *testing.T) {
 	select {
 	case got = <-completed:
 		testassert.Must(t, s.maintLock.Unlock())
-	case <-time.After(2 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		testassert.Must(t, s.maintLock.Unlock())
 		<-completed
 		t.Fatal("inspection open ignored caller deadline while maintenance was held")

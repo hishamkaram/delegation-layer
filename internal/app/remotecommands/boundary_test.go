@@ -18,6 +18,7 @@ import (
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestRemoteBindingFailuresKeepAbsenceMismatchAndUnreadableEvidenceDistinct(t *testing.T) {
@@ -111,7 +112,7 @@ func TestPayloadStreamPreservesCallerBoundAndCancelsStalledExchange(t *testing.T
 		if !got.Equal(deadline) {
 			t.Fatalf("transfer replaced caller deadline: got=%s want=%s", got, deadline)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("payload reader never entered the controlled stalled exchange")
 	}
 	stopCaller()
@@ -120,7 +121,7 @@ func TestPayloadStreamPreservesCallerBoundAndCancelsStalledExchange(t *testing.T
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("stalled transfer lost caller cancellation: %v", err)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("stalled transfer retained its reader after caller cancellation")
 	}
 }

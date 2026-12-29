@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/queuewindow"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
-	admissiondeadlinefixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/deadlinefixture"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/runnerargs"
 	"github.com/hishamkaram/delegation-layer/internal/app/runnerobservation"
@@ -41,6 +41,7 @@ import (
 	taskreceiptwait "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/receiptwait"
 	tasksuperroute "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/superroute"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport/prooffixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 )
 
@@ -238,7 +239,7 @@ func TestReconcileRunnerUsesCallerObservationDeadline(t *testing.T) {
 func TestReconcileRunnerRetainsPendingAtCallerDeadline(t *testing.T) {
 	fixture := newRunnerRefreshFixture(t)
 	t.Cleanup(func() { fixture.close(t) })
-	ctx, cancel := admissiondeadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
+	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
 	defer cancel()
 	call := startRunnerObservationTestCall(t, ctx, fixture)
 	readyContext, cancelReady := context.WithTimeout(t.Context(), 10*time.Second)
@@ -509,7 +510,7 @@ func TestRunnerProofRefusalKeepsOnlyPassiveQueueIdentity(t *testing.T) {
 
 func TestResumeSupervisedRunnerWaitsForDurableReceipt(t *testing.T) {
 	fixture := newRunnerRefreshFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 
 	var result struct {
 		client      *pueue.Client

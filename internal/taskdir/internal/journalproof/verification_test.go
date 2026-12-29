@@ -21,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testfiles"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"golang.org/x/sys/unix"
 )
@@ -334,7 +335,7 @@ func TestControlTransactionProvesVerifiedRecordsBeforeUnlock(t *testing.T) {
 		unblock()
 		select {
 		case <-transactionJoined:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("transaction did not join after release")
 		}
 	})
@@ -348,7 +349,7 @@ func TestControlTransactionProvesVerifiedRecordsBeforeUnlock(t *testing.T) {
 	case <-started:
 	case transactionErr := <-transactionDone:
 		t.Fatalf("transaction finished without proving its verification: %v", transactionErr)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("transaction did not reach its proof barrier")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)

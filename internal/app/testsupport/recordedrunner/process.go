@@ -8,10 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/controlenv"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/runnerqueue"
 	"github.com/hishamkaram/delegation-layer/internal/task/metarecord"
-	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/envsnapshot"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
 // helperKey names the environment variable that carries one
@@ -88,10 +87,7 @@ func (r Request) Run(t *testing.T, rootID string, meta *metarecord.MetaRecord) R
 	// The child's own test deadline bounds it; CombinedOutput reaps it.
 	child := exec.Command(r.Runner, "-test.run", "^TestRecordedEnvironmentRunnerHelper$", "-test.count=1",
 		"-test.timeout", timeout.String())
-	environment := os.Environ()
-	raceOptions := controlenv.RaceOptions(envsnapshot.Value(environment, "GORACE"))
-	// exec.Cmd uses the last duplicate key, preserving every launch selector.
-	child.Env = append(environment, "GORACE="+raceOptions, helperKey+"="+string(encoded))
+	child.Env = append(raceenv.Prepare(os.Environ()), helperKey+"="+string(encoded))
 	if output, runErr := child.CombinedOutput(); runErr != nil {
 		t.Fatalf("installed runner: %v: %s", runErr, output)
 	}

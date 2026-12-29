@@ -23,6 +23,7 @@ import (
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/task/lifetime/launchset"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestLifetimeGuardianRefusesFreshExpiredWorkBeforeCreatingScope(t *testing.T) {
@@ -156,7 +157,7 @@ func waitForLifetimeGuardianTerminationRetry(t *testing.T, retryEntered <-chan s
 	t.Helper()
 	select {
 	case <-retryEntered:
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("guardian did not retain authority for termination retry")
 	}
 }
@@ -441,7 +442,7 @@ func TestLifetimeGuardianPendingCooperativeStartUsesBoundOwnerProof(t *testing.T
 		if err == nil {
 			t.Fatal("pending cooperative start was acknowledged")
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("pending start did not close the worker control channel")
 	}
 	f.worker.Release()
@@ -494,7 +495,7 @@ func TestLifetimeGuardianPendingStartFailsClosedWithoutProof(t *testing.T) {
 		if err == nil {
 			t.Fatal("pending start was acknowledged without an emptiness proof")
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("pending start did not close the worker control channel")
 	}
 	f.worker.Release()
@@ -537,7 +538,7 @@ func TestLifetimeGuardianPendingStartTerminatesDiscoveredScopeBeforeRecord(t *te
 		if err == nil {
 			t.Fatal("pending start was acknowledged before scope termination")
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("pending start did not close the worker control channel")
 	}
 	f.worker.Release()
@@ -572,7 +573,7 @@ func TestLifetimeGuardianPendingExactStartRecordsOnlyAfterWorkerExitAndEmptyProo
 		if err == nil {
 			t.Fatal("pending exact start was acknowledged before proof")
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("pending start did not close the worker control channel")
 	}
 	if causes := f.records.TerminationCauses(); len(causes) != 0 {
@@ -606,7 +607,7 @@ func TestLifetimeGuardianPendingStartFinalizesAfterNonzeroWorkerExit(t *testing.
 		if err == nil {
 			t.Fatal("pending start was acknowledged before the worker exited")
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("pending start did not close the worker control channel")
 	}
 	f.worker.Release()
@@ -687,7 +688,7 @@ func TestLifetimeGuardianDoesNotAckBeforeEmptyProof(t *testing.T) {
 	go func() { finishDone <- f.call(t, f.message(guardianwire.Finish, 1, 0)) }()
 	select {
 	case <-emptyEntered:
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("finish did not reach empty observation")
 	}
 	select {
@@ -780,7 +781,7 @@ func TestLifetimeGuardianCloseUsesImmutableWorkDeadline(t *testing.T) {
 	go func() { closeDone <- f.call(t, f.message(guardianwire.Close, 0, 0)) }()
 	select {
 	case <-emptyEntered:
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("close did not reach empty observation")
 	}
 	select {

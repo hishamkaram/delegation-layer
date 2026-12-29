@@ -18,6 +18,7 @@ import (
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	tasksuccessorrequest "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/successorrequest"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/connectorfixture"
@@ -61,7 +62,7 @@ func checkCurrentReadPresentReplacement(t *testing.T, attributed bool) {
 	replacement := prepareCurrentReadReplacement(t, f)
 	gate := newCurrentReadQueueGate()
 	deps.SupervisorOptions.Observer = gate.observe
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	arguments := currentReadDeadlineArguments(t, f, attributed)
 	call := startCurrentReadDeadlineCall(t, ctx, arguments, deps, gate)

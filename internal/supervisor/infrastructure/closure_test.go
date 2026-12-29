@@ -32,6 +32,7 @@ import (
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestWaitOwnerProcessClosedRetainsOriginalAfterSuccessorElection(t *testing.T) {
@@ -57,7 +58,7 @@ func TestWaitOwnerProcessClosedObservesAbsentOriginalAfterSuccessorElection(t *t
 		t.Fatal(err)
 	}
 	publishOwnerStopSuccessorFixture(t, f)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := ownerstatus.WaitOwnerProcessClosed(ctx, f.reader, original)
 	if err != nil || result.Startup != original || result.ProcessClosure != ownerstatus.OwnerProcessClosed || result.Process != f.auth.Assumption.Process {
@@ -74,7 +75,7 @@ func TestWaitOwnerProcessClosedRejectsPreviousBootBeforeAbsence(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("coherent previous-boot fixture failed: found=%t err=%v", found, err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := ownerstatus.WaitOwnerProcessClosed(ctx, f.reader, selected.Reference)
 	if !errors.Is(err, infraorigin.ErrIdentity) || result.ProcessClosure != ownerstatus.OwnerProcessUnknown || result.State != ownerstatus.OwnerStopUnknown {
@@ -88,7 +89,7 @@ func TestOwnerStopClientObservesReleasedServingWhileProcessRemainsWaiter(t *test
 	if released, err := f.entry.releaseServingContext(t.Context()); err != nil || !released {
 		t.Fatalf("owned serving release: %t %v", released, err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := shutdown.StopOwnerServing(ctx, reader)
 	if err != nil || result.State != ownerstatus.OwnerServingReleased || result.ProcessClosure != ownerstatus.OwnerProcessPending || result.Startup.Sequence != 1 {
@@ -108,7 +109,7 @@ func TestOwnerStopClientRequiresFreeExistingLeaseAndAbsentEndpoint(t *testing.T)
 				t.Fatalf("owned serving release: %t %v", released, err)
 			}
 			leasePath := changeOwnerStopReleaseEvidence(t, f.root, changed)
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			result, err := shutdown.StopOwnerServing(ctx, reader)
 			if err == nil || result.State == ownerstatus.OwnerServingReleased || result.ProcessClosure == ownerstatus.OwnerProcessClosed {
@@ -149,7 +150,7 @@ func TestOwnerStopClientFreeLeaseAndSocketAbsenceDoNotCloseLiveOwner(t *testing.
 	if err := f.auth.Listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := shutdown.StopOwnerServing(ctx, f.reader)
 	if err == nil || result.State != ownerstatus.OwnerStopUnknown || result.ProcessClosure != ownerstatus.OwnerProcessPending {
@@ -215,7 +216,7 @@ func TestOwnerStopClientAuthenticatesAndObservesActualServerRelease(t *testing.T
 	if _, err = f.server.prepareInitial(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	f.start()
 	released := make(chan error, 1)
@@ -252,7 +253,7 @@ func TestOwnerStopClientProvesExactProcessAbsenceUnderFreeLease(t *testing.T) {
 	f := newOwnerContactFixture(t)
 	self := prepareAbsentOwnerStopEndpoint(t, f, true)
 	before := stopRecordSnapshot(t, f.reader)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := shutdown.StopOwnerServing(ctx, f.reader)
 	if err != nil || result.State != ownerstatus.OwnerServingReleased || result.ProcessClosure != ownerstatus.OwnerProcessClosed || result.Process != f.auth.Assumption.Process || result.Startup != f.auth.Request.Owner {
@@ -298,7 +299,7 @@ func requireOwnerStopHistoryUnchanged(t *testing.T, f ownerContactFixture, befor
 
 func requireOwnerStopInertnessProbeOnly(t *testing.T, listener *net.UnixListener) {
 	t.Helper()
-	if err := listener.SetDeadline(time.Now().Add(time.Second)); err != nil {
+	if err := listener.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	connection, err := listener.AcceptUnix()
@@ -310,7 +311,7 @@ func requireOwnerStopInertnessProbeOnly(t *testing.T, listener *net.UnixListener
 			t.Error(closeErr)
 		}
 	})
-	if err = connection.SetDeadline(time.Now().Add(time.Second)); err != nil {
+	if err = connection.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	var data [1]byte
@@ -386,7 +387,7 @@ func TestOwnerStopClosurePollingObservesAbsentOriginalAfterSuccessorElection(t *
 			t.Error(closeErr)
 		}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := ownerstatus.AwaitRelease(ctx, f.reader, selected, ownerstatus.OwnerStopResult{State: ownerstatus.OwnerStopUnknown, ProcessClosure: ownerstatus.OwnerProcessUnknown, Startup: selected.Reference})
 	if err != nil || result.State != ownerstatus.OwnerServingReleased || result.ProcessClosure != ownerstatus.OwnerProcessClosed || result.Startup != selected.Reference {
@@ -444,7 +445,7 @@ func releaseOwnerStopFixture(ctx context.Context, f ownerContactFixture) error {
 
 func TestOwnerStopClientAcceptedReleaseSurvivesSuccessorElection(t *testing.T) {
 	f := newOwnerContactFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var successor *Lease
 	// serveOwnerStopFixture registers its join afterward, so every path joins
@@ -482,7 +483,7 @@ func TestOwnerStopClientAcceptedReleaseSurvivesSuccessorElection(t *testing.T) {
 
 func TestOwnerStopClosurePollingSurvivesSuccessorElection(t *testing.T) {
 	f, selected := newOwnerStopReleasedSuccessorFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := ownerstatus.AwaitRelease(ctx, f.reader, selected, ownerstatus.OwnerStopResult{State: ownerstatus.OwnerStopUnknown, ProcessClosure: ownerstatus.OwnerProcessPending, Startup: selected.Reference})
 	if err != nil || result.State != ownerstatus.OwnerServingReleased || result.ProcessClosure != ownerstatus.OwnerProcessPending || result.Startup != selected.Reference {
@@ -610,7 +611,7 @@ func TestObserveOwnerProcessClosedRetainsAbsentOriginalAfterSuccessor(t *testing
 	}
 	publishOwnerStopSuccessorFixture(t, f)
 	before := stopRecordSnapshot(t, f.reader)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := ownerstatus.ObserveOwnerProcessClosed(ctx, f.reader, original)
 	if err != nil || result.Startup != original || result.State != ownerstatus.OwnerServingReleased || result.ProcessClosure != ownerstatus.OwnerProcessClosed || result.Process != f.auth.Assumption.Process {
@@ -625,7 +626,7 @@ func TestObserveOwnerProcessClosedRetainsAbsentOriginalAfterSuccessor(t *testing
 func TestObserveOwnerProcessClosedRefusesUnboundOrCanceledSubject(t *testing.T) {
 	f := newOwnerContactFixture(t)
 	before := stopRecordSnapshot(t, f.reader)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	wrong := f.auth.Request.Owner
 	wrong.IntentSHA256 = strings.Repeat("f", 64)
@@ -674,7 +675,7 @@ func checkOwnerClosureSocketInertness(t *testing.T, afterSuccessor, inert bool) 
 		publishOwnerStopSuccessorFixture(t, f)
 	}
 	before := stopRecordSnapshot(t, f.reader)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := ownerstatus.ObserveOwnerProcessClosed(ctx, f.reader, f.auth.Request.Owner)
 	if inert {

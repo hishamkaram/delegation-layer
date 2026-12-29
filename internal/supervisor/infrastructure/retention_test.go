@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	infradisposition "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/disposition"
@@ -16,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // Component wrapper represents a failed host cleanup while retaining actual
@@ -48,7 +48,7 @@ func TestOwnerServerRetainsLaterCleanupOwnerAfterOrdinaryDiagnostic(t *testing.T
 	if reply := readServerReply(t, connection); reply.Code != ownerframe.OwnerFault {
 		t.Fatalf("resource failure reply: %s", reply.Code)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err := f.server.stopAcceptAndDrain(ctx); !prooferr.AnyErrorNode(err, func(node error) bool {
 		var owner *retainedPreparationTestError

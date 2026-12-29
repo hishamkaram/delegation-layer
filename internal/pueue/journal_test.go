@@ -395,6 +395,8 @@ func TestMigratePrivateKeepsRecoveryAliasUntilSuccessorReady(t *testing.T) {
 	}
 
 	tryMigration := func() error {
+		// The successor never becomes ready, so this always lasts until its
+		// deadline. A slow host can only end it earlier with the same refusal.
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		return WithBootstrapLock(ctx, stateRoot, func() error {

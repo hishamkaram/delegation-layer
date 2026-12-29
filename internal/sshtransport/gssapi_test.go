@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/sshconfig"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -41,7 +41,7 @@ func TestGSSAPISuccessDiagnosticRequiresSelectedMethod(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			connection, options := gssapiFixture(t)
 			connection.PreferredAuthentications = test.preferred
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			client, err := Dial(ctx, connection, options)
 			if err != nil {
@@ -88,7 +88,7 @@ func checkGSSAPIAuthenticationFailure(t *testing.T, test gssapiFailureCase) {
 	default:
 		t.Fatalf("unknown fixture setup %q", test.setup)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	_, err := Dial(ctx, connection, options)
 	var classified *Error

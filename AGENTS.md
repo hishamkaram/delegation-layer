@@ -40,10 +40,12 @@ details.
 7. Tests, fixtures, installers and contributor tools are maintained code. Keep
    architectural boundaries and meaningful checks; never weaken assertions,
    suppress a finding or relabel handwritten code to obtain a pass.
-8. Use focused checks while editing and applicable final checks on stable source.
-   Do not repeat a suite through an aggregate unchanged. Rerun for changed inputs
-   or a concrete concern. Independently review the integrated result and valid
-   corrections; do not add the same review pair to every worker as well.
+8. Run only focused, affected checks while editing and while fixing review
+   findings. Start the full gates once, after the integrated review settles the
+   source, and leave a host that CI already covers to CI. Rerun only checks whose
+   inputs changed or a concrete concern names. Independently review the integrated
+   result and valid corrections, not each worker as well. See
+   [development checks](docs/contributing.md#development-checks).
 9. Include necessary callers/tests/references; report unrelated findings
    separately. If scope must expand, explain the dependency and smallest
    alternative, ask for that decision, and continue independent work.

@@ -18,6 +18,7 @@ import (
 	lifetimebackend "github.com/hishamkaram/delegation-layer/internal/lifetime/backend"
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestLifetimeGuardianDurableUserStopOwnsNativeTermination(t *testing.T) {
@@ -54,7 +55,7 @@ func TestLifetimeGuardianDurableUserStopOwnsNativeTermination(t *testing.T) {
 	close(requested)
 	select {
 	case <-observed:
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("guardian did not observe the durable user stop request")
 	}
 	f.worker.Release()
@@ -114,7 +115,7 @@ func TestLifetimeGuardianKeepsWorkWhileUserStopIsUnproven(t *testing.T) {
 	for range 3 {
 		select {
 		case <-unprovenPolls:
-		case <-time.After(time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Fatal("guardian stopped polling after an unproven user stop")
 		}
 	}
@@ -127,7 +128,7 @@ func TestLifetimeGuardianKeepsWorkWhileUserStopIsUnproven(t *testing.T) {
 	close(proven)
 	select {
 	case <-observed:
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("guardian did not repeat the proof of the user stop")
 	}
 	f.worker.Release()

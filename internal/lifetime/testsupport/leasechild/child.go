@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"os/exec"
 	"syscall"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/incarnation"
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type Kill func(context.Context, processidentity.ProcessRef) error
@@ -70,7 +70,7 @@ func (c *Child) Close(ctx context.Context) error {
 }
 
 func Finalize(ctx context.Context, child *Child) error {
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hanglimit.Duration)
 	defer cancel()
 	return child.Close(cleanupCtx)
 }

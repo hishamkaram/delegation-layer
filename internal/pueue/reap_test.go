@@ -21,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 const (
@@ -190,7 +191,7 @@ func assertDaemonBirthGetterUnready(t *testing.T, birth func() (processidentity.
 		release()
 		select {
 		case <-joined:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("birth getter caller did not join")
 		}
 	})
@@ -199,7 +200,7 @@ func assertDaemonBirthGetterUnready(t *testing.T, birth func() (processidentity.
 		if got.ready || got.err != nil || got.reference.PID() != 0 {
 			t.Fatalf("unobserved birth supplied evidence: ready=%t err=%v", got.ready, got.err)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("birth getter waited for its producer")
 	}
 }
@@ -259,7 +260,7 @@ func TestDaemonWaitHelper(t *testing.T) {
 			t.Error(closeErr)
 		}
 	}()
-	if err = connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err = connection.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = fmt.Fprintf(connection, "%d\n", os.Getpid()); err != nil {
@@ -385,7 +386,7 @@ func (f *daemonWaitFixture) start(ctx context.Context, options Options) error {
 }
 
 func (f *daemonWaitFixture) acceptChild() (err error) {
-	if err = f.listener.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err = f.listener.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		return err
 	}
 	connection, err := f.listener.AcceptTCP()
@@ -399,7 +400,7 @@ func (f *daemonWaitFixture) acceptChild() (err error) {
 			err = errors.Join(err, connection.Close())
 		}
 	}()
-	if err = connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err = connection.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		return err
 	}
 	line, err := bufio.NewReader(connection).ReadString('\n')

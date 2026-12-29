@@ -14,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/prooffixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestControlTransactionVerifyContextMatchesRead(t *testing.T) {
@@ -63,7 +64,7 @@ func TestControlTransactionVerifyRemainsValidWhileClosing(t *testing.T) {
 	closeDone := make(chan error, 1)
 	err = d.WithLock(t.Context(), func(tx *ControlTransaction) error {
 		go func() { closeDone <- d.Close() }()
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 		defer cancel()
 		ticker := time.NewTicker(time.Millisecond)
 		defer ticker.Stop()

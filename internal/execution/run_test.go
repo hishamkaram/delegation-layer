@@ -22,6 +22,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestOwnedInvocationExactStdinAndNoRelaunch(t *testing.T) {
@@ -258,7 +259,7 @@ func TestBudgetCompletionAndExpiryOrder(t *testing.T) {
 				clock.Tick(time.Second)
 				select {
 				case <-called:
-				case <-time.After(5 * time.Second):
+				case <-time.After(hanglimit.Duration):
 					t.Fatal("expiry was not observed")
 				}
 			}
@@ -300,12 +301,12 @@ func TestDeadlineObservedWhileStartOperationIsBlocked(t *testing.T) {
 	clock.Tick(time.Minute)
 	select {
 	case <-deadlineObserved:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("blocked Start disabled deadline observation")
 	}
 	select {
 	case <-stopped:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("blocked Start disabled deadline observation")
 	}
 	close(release)

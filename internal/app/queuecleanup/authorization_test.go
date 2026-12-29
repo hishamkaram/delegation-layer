@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"testing"
-	"time"
 
 	admissioncleanupfixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/cleanupfixture"
 	admissionlifetimefixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/lifetimefixture"
@@ -15,6 +14,7 @@ import (
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestPrivateInspectionAuthorizationCannotPublishItsOwnExitProof(t *testing.T) {
@@ -35,7 +35,7 @@ func TestPrivateInspectionPreparationDoesNotWaitForLiveLifetimeOwner(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err = queuecleanup.PrepareTerminal(ctx, store.Root, operation.Request().Binding.Supervisor, []queuestatus.Job{job}); err != nil {
 		t.Fatalf("preparation waited on a live guardian: %v", err)

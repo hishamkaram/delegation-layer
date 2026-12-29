@@ -20,6 +20,7 @@ import (
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/sshconfig"
 	"github.com/hishamkaram/delegation-layer/internal/sshtransport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -143,7 +144,7 @@ func remoteTrustSigner(t *testing.T) ssh.Signer {
 func serveTrustEnrollment(t *testing.T, socket net.Conn, signer ssh.Signer) {
 	t.Helper()
 	defer func() { closeRemoteTrustConnection(t, socket.Close()) }()
-	if err := socket.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err := socket.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Error(err)
 		return
 	}

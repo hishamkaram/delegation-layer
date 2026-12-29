@@ -24,6 +24,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/queueobservation"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -358,7 +359,7 @@ func TestRetainBootstrapLockReportsDeferredReleaseFailure(t *testing.T) {
 		if releaseErr == nil {
 			t.Fatal("deferred bootstrap lock release reported a nil error")
 		}
-	case <-time.After(time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("deferred bootstrap lock release failure was discarded")
 	}
 }

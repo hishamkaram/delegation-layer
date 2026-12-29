@@ -23,6 +23,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/profilelock"
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/servicefault"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
 )
 
@@ -879,7 +880,7 @@ func TestGUIUpgradePendingSeedSurvivesUninstallAndExplicitReconciliation(t *test
 		}
 		return upgradefixture.Reply(r, 0, operation, "complete", false), nil
 	}
-	short, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	short, cancel := context.WithTimeout(t.Context(), hanglimit.Duration/2)
 	defer cancel()
 	result, err := f.manager.RunGUIUpgrade(short, request)
 	if err != nil || !result.Pending || result.OperationID != operation {

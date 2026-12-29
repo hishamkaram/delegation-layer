@@ -38,6 +38,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/rootrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestUpgradePredecessorPublicPreconditionRefusalIsReadOnly(t *testing.T) {
@@ -536,7 +537,7 @@ func awaitUpgradeBudgetTurn(t *testing.T, g *upgradeBudgetGate, call *upgradeBud
 		return turn
 	case <-call.done:
 		t.Fatalf("observer ended before controlled command: %+v err=%v", call.result.response.SupervisorControl, call.result.err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("observer never entered controlled command")
 	}
 	return upgradeBudgetTurn{}

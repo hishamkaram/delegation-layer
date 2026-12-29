@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	admissionfailure "github.com/hishamkaram/delegation-layer/internal/admission/failure"
 	"github.com/hishamkaram/delegation-layer/internal/admission/inspectionqueue"
@@ -14,6 +13,7 @@ import (
 	inspectioncontract "github.com/hishamkaram/delegation-layer/internal/inspection/contract"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestPrivateInspectionPreparationWorksUnderExistingGenerationOwner(t *testing.T) {
@@ -32,7 +32,7 @@ func verifyPrivatePreparationGenerationOwner(t *testing.T, exclusive bool) {
 	if err := pueue.WithBootstrapLock(t.Context(), store.Root, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	prepare := func(owned context.Context) error {
 		return admissionterminalfixture.NewCleanup().PrepareTerminalEvidence(owned, store.Root, operation.Request().Binding.Supervisor, []queuestatus.Job{job})

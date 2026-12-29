@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/commandoutput"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 
 	isolatedcmd "github.com/hishamkaram/delegation-layer/internal/execution/isolated"
 	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
@@ -43,6 +44,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	raceenv.ShortenChildExits()
 	os.Exit(m.Run())
 }
 

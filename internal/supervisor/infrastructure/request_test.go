@@ -26,6 +26,7 @@ import (
 	infrapreparation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/preparation"
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestOwnerServerInitialPreparationKeepsOriginalDeadline(t *testing.T) {
@@ -47,7 +48,7 @@ func TestOwnerServerInitialPreparationKeepsOriginalDeadline(t *testing.T) {
 	t.Cleanup(func() { cancel(); join() })
 	select {
 	case <-server.result.Done():
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("initial preparation did not settle")
 	}
 	if server.result.Read().Cause != nil || server.result.Read().Outcome.Disposition.Kind != infradisposition.DispositionWarmReuse {
@@ -333,7 +334,7 @@ func TestOwnerReplayRefusesDifferentSubjectWithoutRepeatingHost(t *testing.T) {
 	awaitOwnerServerHost(t, entered)
 	f.start()
 	owner := f.request(t, ownerframe.OwnerStatus).Owner
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	selection := infrapreparation.PreparationRequest{Operation: f.entry.operation.Intent().Inputs.Initial, InitialResultFor: owner}
 	selection.Operation.Source.OwnerID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -368,7 +369,7 @@ func TestOwnerInitialFailureContextMismatchDoesNotConsumeResult(t *testing.T) {
 	}
 	f.start()
 	owner := f.request(t, ownerframe.OwnerStatus).Owner
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	selection := infrapreparation.PreparationRequest{Operation: f.entry.operation.Intent().Inputs.Initial, InitialResultFor: owner, Context: reference}
 	reader := contextPassiveReader(t, f.entry.journal)
@@ -423,7 +424,7 @@ func TestOwnerEstablishmentReusesIndependentTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	established, err := infraclient.RequestOtherEstablishment(ctx, contextPassiveReader(t, a.entry.journal), a.request(t, ownerframe.OwnerStatus).Owner, target, b.entry.operation.defaultContextReference(), infrastartup.InitialOperation{})
 	if err != nil || established.Owner != b.request(t, ownerframe.OwnerStatus).Owner || calls.Load() != 0 {

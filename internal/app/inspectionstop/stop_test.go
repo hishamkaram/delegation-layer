@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/admission/testsupport/workerfixture"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/controlfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/inspectionstop"
 
@@ -152,7 +153,7 @@ func (l *inspectionExpiryLifetime) awaitTermination(t *testing.T, finished <-cha
 		default:
 			t.Fatal("inspection finished without lifetime termination")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("inspection did not terminate")
 	}
 }
@@ -175,7 +176,7 @@ func TestInspectionExpiryPersistsTerminationReplyBeforeLifetimeClose(t *testing.
 		cancel()
 		select {
 		case <-finished:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("supervised inspection did not join")
 		}
 	})
@@ -194,7 +195,7 @@ func TestInspectionExpiryPersistsTerminationReplyBeforeLifetimeClose(t *testing.
 	case <-entered:
 	case got := <-done:
 		t.Fatalf("inspection returned before work entry: %+v", got)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("inspection did not enter work")
 	}
 	clock.expire(operation.Deadline())
@@ -202,7 +203,7 @@ func TestInspectionExpiryPersistsTerminationReplyBeforeLifetimeClose(t *testing.
 	var got result
 	select {
 	case got = <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("inspection did not finish after termination")
 	}
 	if got.workErr == nil || got.stopErr != nil {

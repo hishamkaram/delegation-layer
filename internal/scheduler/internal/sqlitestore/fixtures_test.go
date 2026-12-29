@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/internal/sqlitestore/internal/testsupport/txfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
 	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
@@ -36,6 +37,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == helperFlag {
 		os.Exit(runHelper(os.Args[2:]))
 	}
+	raceenv.ShortenChildExits()
 	os.Exit(m.Run())
 }
 

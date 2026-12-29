@@ -21,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/fixturefiles"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestReadyAcceptsAdditiveQueueSchema(t *testing.T) {
@@ -76,7 +77,7 @@ func TestReachableFailsClosedWhenStatusFailsOnLiveEndpoint(t *testing.T) {
 func TestWaitUnavailableFailsClosedOnBindingError(t *testing.T) {
 	fake := newFakeSupervisor(t, "normal")
 	fake.client.runtimeBinding.Endpoint = "tcp:invalid"
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 
 	err := fake.client.WaitUnavailable(ctx)

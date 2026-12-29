@@ -21,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // Finite shell commands and canonical records model protocol policy only.
@@ -378,7 +379,7 @@ func TestProbeSavedPrivateCompatibleRetainsPendingExceptionAndJoinedFault(t *tes
 	// close, and prove the retained shared generation hold has actually released.
 	t.Cleanup(func() {
 		transport.CompletePending(pending, CommandResult{})
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), hanglimit.Duration)
 		defer cancel()
 		lock, err := acquireBootstrapLock(ctx, filepath.Join(f.stateRoot, privatepath.SupervisorDirectory, "bootstrap.lock"))
 		if closeErr := closeBootstrapLock(lock); closeErr != nil {

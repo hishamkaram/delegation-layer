@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
 func TestRemoteByteLeaseSerializesUploadAndRetirement(t *testing.T) {
@@ -77,7 +78,7 @@ func observeLease(t *testing.T, owner *taskdir.Store) (resultErr error) {
 	}
 	command := exec.Command(self, "-test.run=^TestRemoteByteLeaseProcessExitReleasesOwnership$")
 	command.Dir = owner.Root
-	command.Env = append(os.Environ(), "DELEGATE_REMOTE_BYTE_CHILD=1", "DELEGATE_REMOTE_BYTE_ROOT="+owner.Root)
+	command.Env = append(raceenv.Prepare(os.Environ()), "DELEGATE_REMOTE_BYTE_CHILD=1", "DELEGATE_REMOTE_BYTE_ROOT="+owner.Root)
 	childIn, input, err := os.Pipe()
 	if err != nil {
 		return err

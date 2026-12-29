@@ -15,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestObserveCommandOwnsNaturalStartAndWait(t *testing.T) {
@@ -45,7 +46,7 @@ func TestObserveCommandDetachesCallerWithoutStoppingProcess(t *testing.T) {
 		if pending != nil {
 			select {
 			case <-pending.Done():
-			case <-time.After(2 * time.Second):
+			case <-time.After(hanglimit.Duration):
 				t.Errorf("gated process did not join; retaining fixture %s", base)
 				return
 			}

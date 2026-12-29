@@ -16,6 +16,7 @@ import (
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
 
@@ -67,7 +68,7 @@ func (f *Fixture) connect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = f.Listener.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err = f.Listener.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	f.Client, err = net.DialUnix("unix", nil, address)

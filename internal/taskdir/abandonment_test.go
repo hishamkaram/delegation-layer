@@ -37,6 +37,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testfiles"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestAutomaticFenceCreatedTaskReplaysPermanentRefusal(t *testing.T) {
@@ -454,7 +455,7 @@ func assertAutomaticFenceCriticalSection(t *testing.T, afterLink bool) {
 		release.Do(func() { close(gate.release) })
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("automatic fence did not join after gate release")
 		}
 	})
@@ -467,7 +468,7 @@ func assertAutomaticFenceCriticalSection(t *testing.T, afterLink bool) {
 	case <-gate.entered:
 	case finished := <-result:
 		t.Fatalf("fence returned before the write gate: %+v", finished)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("fence did not reach the write gate")
 	}
 	assertAutomaticFenceExcludesOtherOwners(t, peer)

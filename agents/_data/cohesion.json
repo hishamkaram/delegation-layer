@@ -25,7 +25,7 @@
   },
   {
     "path": "internal/gatewayservice/job_test.go",
-    "sha256": "06f27271457ca1b55df62ba81d3db8b394faa20c9fc9fef4e683ad8405e0e7dc",
+    "sha256": "347e772c74ad0cc07db2e43e2f32dc0d7e155d6dd71061e338a9a63a50b5e08f",
     "owner": "gatewayservice.Manager GUI job lifecycle",
     "invariant": "One invocation can start at most one GUI child. A retry with uncertain evidence must retain the accepted seed.",
     "consumers": "RunGUIUpgrade, ClaimGUIUpgrade and retained-current recovery tests",
@@ -33,7 +33,7 @@
   },
   {
     "path": "internal/pueue/callback_test.go",
-    "sha256": "94ee47d6f4a9cb367adf9b551674d1aacd6b394239b19f9afffc3d089f922a17",
+    "sha256": "a1b16025c57faf29134dc900a4fddba4c09a0c2f7bf3b20cc4f59692637dcaae",
     "owner": "pueue installed callback migration",
     "invariant": "A prepared journal and a stopped predecessor confer different authority. A retry must preserve callback identity until every daemon is accounted for.",
     "consumers": "Historical and installed-pair callback recovery tests",
@@ -41,7 +41,7 @@
   },
   {
     "path": "internal/pueue/relaunch_test.go",
-    "sha256": "0de6901211636c5f9e4ffdba3f7544727f18f8a88a4dc8f3c9bb675191111f69",
+    "sha256": "59b1009df0b7529a4b79210712b7ff37b5b759543e2cab3dc026277ad29fe1f4",
     "owner": "pueue runtime restart integration",
     "invariant": "A restarted daemon may acquire only the accepted generation. Recovery must observe the old daemon's exit before disposing its endpoint.",
     "consumers": "Runtime restart tests with native Pueue processes and restart records",
@@ -81,7 +81,7 @@
   },
   {
     "path": "internal/taskdir/custody_test.go",
-    "sha256": "d36055cce7adbd65602f834663653098d2b76402174c9e1b0049da7e24ea62a8",
+    "sha256": "04ca0722bdb3e76ae69ff01b3c320983bcb6d8bc3a5d1fe3a5265c6be44454e7",
     "owner": "taskdir lifetime owner arbitration",
     "invariant": "Busy, canceled and partially acquired leases must retain all live lock obligations. Only release may unblock a competing owner.",
     "consumers": "Task and control lifetime owner, existing-only acquisition and stop observation tests",
@@ -97,7 +97,7 @@
   },
   {
     "path": "internal/taskdir/lifetime_test.go",
-    "sha256": "6619a27e4e11d26d947d55974ecbeeb3cbea9fb6c30cfcd0b39d18300b95c7d3",
+    "sha256": "9b5cf61678cd0a140cdc939c3549be9ef094dafc11111cae4cc2136923883dcd",
     "owner": "taskdir task lifetime journal tests",
     "invariant": "No record may outlive its required binding or claim a failed proof. Legacy records must remain readable without rewriting them.",
     "consumers": "Task registration, launch, cancellation and worker Wait tests",

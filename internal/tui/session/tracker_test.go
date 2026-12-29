@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestStopCancelsReadsButNeverEffects(t *testing.T) {
@@ -18,7 +20,7 @@ func TestStopCancelsReadsButNeverEffects(t *testing.T) {
 		close(release)
 		select {
 		case <-effectDone:
-		case <-time.After(time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("effect did not settle")
 		}
 	})
