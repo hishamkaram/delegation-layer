@@ -31,6 +31,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // newCompactRefusedPrivateEndpointFixture is the refused-endpoint fixture
@@ -86,7 +87,7 @@ func TestBindPrivateClosesRefusedCompactEndpointOfAbsentRecordedDaemon(t *testin
 func TestRecoverPrivateClosesRefusedCompactEndpoint(t *testing.T) {
 	fixture := newCompactRefusedPrivateEndpointFixture(t)
 	saved := fixture.client.Binding()
-	ctx, cancel := context.WithTimeout(context.Background(), privateTestObservationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 
 	recovery, err := AttemptPrivateRecovery(ctx, fixture.StateRoot, saved, fixture.ClientPath, fixture.DaemonPath, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: privateTestObservationTimeout})
@@ -106,7 +107,7 @@ func TestRecoverPrivateClosesRefusedCompactEndpoint(t *testing.T) {
 
 func TestWaitUnavailableRemovesRefusedCompactEndpoint(t *testing.T) {
 	fixture := newCompactRefusedPrivateEndpointFixture(t)
-	ctx, cancel := context.WithTimeout(context.Background(), privateTestObservationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 
 	err := WithBootstrapLockContext(ctx, fixture.StateRoot, fixture.client.WaitUnavailable)
@@ -157,7 +158,7 @@ func TestRefusedCompactEndpointClosureFailsClosed(t *testing.T) {
 // under the exclusive bootstrap lock with a canonical refusal observation.
 func closeCompactUnderLock(t *testing.T, fixture refusedPrivateEndpointFixture) error {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), privateTestObservationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	observation, exitErr := canonicalRefusedObservation(t, fixture)
 	err := WithBootstrapLockContext(ctx, fixture.StateRoot, func(lockedContext context.Context) error {
@@ -437,7 +438,7 @@ func TestPersistedRecoveryConfigClosesRefusedCompactEndpoint(t *testing.T) {
 	if err := fixture.client.PersistPrivateRecoveryBinding(fixture.StateRoot); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), privateTestObservationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 
 	recovery, err := AttemptPrivateRecovery(ctx, fixture.StateRoot, saved, fixture.ClientPath, fixture.DaemonPath, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: privateTestObservationTimeout})

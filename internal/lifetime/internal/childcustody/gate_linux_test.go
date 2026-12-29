@@ -60,7 +60,7 @@ func launchPIDChild(t *testing.T, probe func(int, int) error) *pidChild {
 	var waitErr error
 	// Keep the child finite even if abort blocks on a lock held across waitid.
 	expired := make(chan error, 1)
-	watchdog := time.AfterFunc(10*time.Second, func() {
+	watchdog := time.AfterFunc(hanglimit.Duration, func() {
 		expired <- f.release()
 	})
 	t.Cleanup(func() {

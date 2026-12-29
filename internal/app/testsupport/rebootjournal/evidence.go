@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // Stage names the durable native-lifetime evidence a predecessor
@@ -53,7 +54,7 @@ func Record(t *testing.T, td *taskdir.TaskDir, stage Stage) {
 	if stage == None {
 		return
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	owner, err := ownerlease.Acquire(ctx, t, td.AcquireLifetimeOwner)
 	if err != nil {

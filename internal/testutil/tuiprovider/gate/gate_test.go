@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestAbsentGateAndProviderProbesNeverWait(t *testing.T) {
@@ -40,7 +42,7 @@ func TestHeldGateRecordsIdentityAndRequiresOwnerRelease(t *testing.T) {
 		}
 		<-done
 	})
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(hanglimit.Duration)
 	for {
 		data, err := os.ReadFile(filepath.Join(root, "admission-entered"))
 		if err == nil && string(data) == "exact-task-id\n" {

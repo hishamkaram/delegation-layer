@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/queueobservation"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -51,7 +52,7 @@ func TestPrivateMaintenanceSerializesSubmissionAndRejectsReusedID(t *testing.T) 
 
 func assertNumericIDRemovalTestReuse(t *testing.T, fixture numericIDRemovalTestFixture) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	// Retrying the same unconsumed permit must now work. The fixture reuses ID
 	// zero only after remove emptied its queue, just as Pueue's allocator does.

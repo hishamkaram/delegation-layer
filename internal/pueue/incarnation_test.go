@@ -300,7 +300,7 @@ func TestRecoverPrivateBoundsHungBootstrapAndRetainsLock(t *testing.T) {
 		t.Fatalf("bootstrap lock was released while readiness was still running: %v", lockErr)
 	}
 	releasePrivateStatus(t, releaseMarker)
-	if !awaitPendingNaturally(inFlight.Pending, 10*time.Second) {
+	if !awaitPendingNaturally(inFlight.Pending, hanglimit.Duration) {
 		t.Fatal("hung readiness process remained in flight")
 	}
 	lock, lockErr := acquireBootstrapLock(context.Background(), filepath.Join(stateRoot, privatepath.SupervisorDirectory, "bootstrap.lock"))

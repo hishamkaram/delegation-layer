@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	infraclient "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/client"
 	infradisposition "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/disposition"
@@ -12,6 +11,7 @@ import (
 	infrapreparation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/preparation"
 	infrarestart "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/restart"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // RuntimeRestartWireForTest connects an external application classifier to the
@@ -48,7 +48,7 @@ func runtimeRestartWireForTest(t *testing.T, cause error, classify func(error) i
 	// expected server fault while still closing the fixture's actual borrowers.
 	f.expectedCleanupFault = cause
 	f.start()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	owner, err := infrastartup.ReferenceStartup(f.entry.operation.Intent())
 	if err != nil {
@@ -86,7 +86,7 @@ func RuntimeRestartCommitGuardDeadlineForTest(t *testing.T, classify func(error)
 		},
 	}, ownerServerFixtureSelection{initial: infrastartup.InitialRuntimeRestart})
 	f.start()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	owner, err := infrastartup.ReferenceStartup(f.entry.operation.Intent())
 	if err != nil {

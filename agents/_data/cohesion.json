@@ -33,7 +33,7 @@
   },
   {
     "path": "internal/pueue/callback_test.go",
-    "sha256": "a1b16025c57faf29134dc900a4fddba4c09a0c2f7bf3b20cc4f59692637dcaae",
+    "sha256": "853a15f8afd128f6e4f22c63d7a2bb422597a4e063f57015b4648898359008a9",
     "owner": "pueue installed callback migration",
     "invariant": "A prepared journal and a stopped predecessor confer different authority. A retry must preserve callback identity until every daemon is accounted for.",
     "consumers": "Historical and installed-pair callback recovery tests",

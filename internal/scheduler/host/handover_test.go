@@ -300,7 +300,7 @@ func TestUpgradeConfirmsReadyReplacementWithoutDuplicateResume(t *testing.T) {
 	restart := false
 	first.Upgrade = &Upgrade{Pending: func(string) (bool, error) { return pending.Load(), nil }, Restart: func(string) { restart = true }}
 	query := queryFor(t, first)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	done := make(chan error, 1)
 	joined := make(chan struct{})

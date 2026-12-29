@@ -15,12 +15,13 @@ import (
 	hostproc "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/process"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // The scheduler borrows an already-running queue. The parent test owns its
 // native lifetime; the scheduler has no authority to start or replace it.
 func fixturePueue(parent context.Context) error {
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	ctx, cancel := context.WithTimeout(parent, hanglimit.Duration)
 	defer cancel()
 	client, reachable, err := pueue.ProbePrivate(ctx, os.Getenv("DELEGATE_TEST_PUEUE"), os.Getenv("DELEGATE_TEST_PUEUED"), os.Getenv("DL_HOST_ROOT"), pueue.Options{ObservationTimeout: 5 * time.Second, WaitForPendingClose: true})
 	if err != nil || client == nil {
@@ -66,7 +67,7 @@ func TestHostEOFReleasesEWithExistingParentOwnedPueue(t *testing.T) {
 	if ready.Child == nil {
 		t.Fatal("ready resident identity is absent")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err = hostproc.WaitAbsent(ctx, *ready.Child); err != nil {
 		t.Fatalf("resident remained after host EOF: %v", err)
@@ -163,7 +164,7 @@ func nativeQueueDirectory(t *testing.T) string {
 
 func (f *nativeQueueFixture) bind(t *testing.T, clientPath, daemonPath string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	f.bindErr = f.prepare(ctx, clientPath, daemonPath, f)
 	if f.bindErr != nil || f.client == nil || len(f.waits) != 1 {
@@ -259,7 +260,7 @@ func (f *nativeQueueFixture) closeQueue(ctx context.Context) (resultErr error) {
 
 func (f *nativeQueueFixture) cleanup(t *testing.T) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), hanglimit.Duration)
 	defer cancel()
 	closeErr := f.closeQueue(ctx)
 	if f.store != nil {
@@ -291,7 +292,7 @@ func TestNativeQueueCleanupAfterPublicationFailure(t *testing.T) {
 	}
 	f := nativeQueue(t)
 	fault := errors.New("fixture publication denied after native Start")
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	f.bindErr = f.prepare(ctx, clientPath, daemonPath, nativeQueuePublicationFault{f, fault})
 	if !errors.Is(f.bindErr, fault) || f.client == nil || len(f.waits) != 1 {

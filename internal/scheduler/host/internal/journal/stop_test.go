@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/statefixture"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // hostProofCounter counts the proofs of the scheduler host record directory.
@@ -158,7 +158,7 @@ func TestStopWaitVerifiesStopBytesThatDifferFromTheProvenOnes(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	replacing := &replacingStopReader{
 		ReadOnlyStore: reader,

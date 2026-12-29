@@ -23,6 +23,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/leasechild"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/leasewire"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
@@ -63,7 +64,7 @@ func (host Host) Interrupt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err = leasewire.WaitFile(ctx, probe.directory.Path(), "ready.json"); err != nil {
 		t.Fatal(err)
@@ -179,7 +180,7 @@ func (p *shutdownLeaseDriverProbe) cleanup(t *testing.T) {
 	if p.directory == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	closeErr := p.release(ctx)
 	if closeErr != nil {
@@ -245,7 +246,7 @@ func (host Host) testShutdownLeaseDriverCleanupFault(t *testing.T, mode string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err = leasewire.WaitFile(ctx, probe.directory.Path(), "entered.json"); err != nil {
 		t.Fatal(err)
@@ -303,7 +304,7 @@ func requireShutdownLeaseRetainedInner(t *testing.T, fault error, inner *fixture
 
 func finishShutdownLeaseCleanupFault(t *testing.T, probe *shutdownLeaseDriverProbe, inner *fixturepath.Directory) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	closeErr := probe.stopDriver(ctx)
 	if probe.child != nil {

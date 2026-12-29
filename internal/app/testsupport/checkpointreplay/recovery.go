@@ -25,6 +25,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	workspace "github.com/hishamkaram/delegation-layer/internal/workspace/contract"
 	checkpointcontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/checkpoint"
 	usecontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/use"
@@ -478,7 +479,7 @@ func FixtureAbortRetainsRecordsUntilGuardianJoin(t *testing.T, harness checkpoin
 
 func requireCheckpointFixtureClosure(t *testing.T, store *taskdir.Store, id string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), hanglimit.Duration)
 	defer cancel()
 	operation, err := workspaceoperation.LoadOperation(ctx, store, id)
 	if err != nil {

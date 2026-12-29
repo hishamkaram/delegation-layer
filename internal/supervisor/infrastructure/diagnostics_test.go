@@ -96,7 +96,7 @@ func TestOwnerServerInjectedDeadlineWakeFaultRemainsClosureFault(t *testing.T) {
 func manuallyAcceptOwnerServerConnection(t *testing.T, f *ownerServerFixture) *net.UnixConn {
 	t.Helper()
 	f.dial(t)
-	if err := f.server.listener.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+	if err := f.server.listener.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	server, err := f.server.listener.AcceptUnix()
@@ -242,7 +242,7 @@ func TestOwnerServerConnectionCloseAndMapRemovalAreOneLockedPhase(t *testing.T) 
 		joinOnce.Do(func() {
 			select {
 			case <-finished:
-			case <-time.After(10 * time.Second):
+			case <-time.After(hanglimit.Duration):
 				f.retain = true
 				t.Error("connection finisher did not join")
 			}
@@ -252,7 +252,7 @@ func TestOwnerServerConnectionCloseAndMapRemovalAreOneLockedPhase(t *testing.T) 
 	go func() { f.server.finishConnection(connection); close(finished) }()
 	select {
 	case <-closed:
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("native connection Close did not execute")
 	}
 	if f.server.mu.TryLock() {
@@ -261,7 +261,7 @@ func TestOwnerServerConnectionCloseAndMapRemovalAreOneLockedPhase(t *testing.T) 
 	}
 	drained := make(chan error, 1)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 		defer cancel()
 		drained <- f.server.stopAcceptAndDrain(ctx)
 	}()
@@ -272,7 +272,7 @@ func TestOwnerServerConnectionCloseAndMapRemovalAreOneLockedPhase(t *testing.T) 
 		if err != nil {
 			t.Fatalf("drain mistook owner close ordering for a cleanup fault: %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		f.retain = true
 		t.Fatal("drain did not join")
 	}
@@ -331,10 +331,10 @@ func exerciseOwnerServerRejectedDrain(t *testing.T, kind string) {
 	}
 	select {
 	case <-closed:
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("rejected native connection did not close")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	attempted := make(chan struct{})
 	drained := make(chan error, 1)

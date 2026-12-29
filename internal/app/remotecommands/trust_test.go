@@ -111,7 +111,7 @@ func TestRemoteTrustRecoversPreKeyEOFAndCommitsOnce(t *testing.T) {
 	root = filepath.Join(canonicalParent, "state")
 	trust := filepath.Join(root, "remote-known_hosts")
 	connection := sshconfig.Connection{HostName: host, Port: port, User: "fixture"}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	options := sshtransport.Options{KnownHostsFile: trust}
 	fingerprint := ssh.FingerprintSHA256(signer.PublicKey())

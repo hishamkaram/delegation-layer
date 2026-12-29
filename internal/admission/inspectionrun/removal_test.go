@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"testing"
-	"time"
 
 	admissionfailure "github.com/hishamkaram/delegation-layer/internal/admission/failure"
 	"github.com/hishamkaram/delegation-layer/internal/admission/inspectionqueue"
@@ -17,6 +16,7 @@ import (
 	inspectioncontract "github.com/hishamkaram/delegation-layer/internal/inspection/contract"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestPrivateSuccessfulCleanupPreservesInspectionExitBeforeRemoval(t *testing.T) {
@@ -61,7 +61,7 @@ func assertCleanupInspectionExitSaved(t *testing.T, reason inspectioncontract.Re
 
 	// Once cleanup authorizes removal, admission must no longer need the queue
 	// row. A nil supervisor makes any queue fallback invalid.
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	facts, awaitErr := observation.Await(ctx, operation, nil, inspectionqueue.Submission{}, admissionstagefixture.DiscardStageCleanup)
 	if !errors.Is(awaitErr, wantErr) {

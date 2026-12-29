@@ -23,6 +23,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/legacypool/testsupport/failureoutput"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/legacypool/testsupport/handshake"
@@ -174,7 +175,7 @@ func (b *arrivalBarrier) hook(point poolPoint, _ string) {
 	select {
 	case <-b.all:
 	case <-b.aborted:
-	case <-time.After(handshakeTimeout):
+	case <-time.After(hanglimit.Duration):
 		b.t.Error("the release callers never all reached their first identity check")
 	}
 }
@@ -211,7 +212,7 @@ func (p *parkedAt) hook(point poolPoint, _ string) {
 	close(p.parked)
 	select {
 	case <-p.resume:
-	case <-time.After(handshakeTimeout):
+	case <-time.After(hanglimit.Duration):
 		p.t.Errorf("the caller parked at %s was never resumed", p.point)
 	}
 }
@@ -289,10 +290,10 @@ func (g *releaseGroup) allJoined() bool {
 // unparks them, still joins them, and only then fails the test.
 func (g *releaseGroup) join(what string) {
 	g.t.Helper()
-	deadline := time.AfterFunc(handshakeTimeout, g.stop)
+	deadline := time.AfterFunc(hanglimit.Duration, g.stop)
 	g.wg.Wait()
 	if !deadline.Stop() {
-		g.t.Fatalf("%s did not finish within %v; the calls were canceled, unparked and joined", what, handshakeTimeout)
+		g.t.Fatalf("%s did not finish within %v; the calls were canceled, unparked and joined", what, hanglimit.Duration)
 	}
 }
 
@@ -305,7 +306,7 @@ func (g *releaseGroup) requireNext(who string) {
 		if result.err != nil {
 			g.t.Fatalf("%s (caller %d) returned %v; want nil", who, result.caller, result.err)
 		}
-	case <-time.After(handshakeTimeout):
+	case <-time.After(hanglimit.Duration):
 		g.t.Fatalf("%s never returned", who)
 	}
 }
@@ -373,7 +374,7 @@ func awaitSignal(t *testing.T, signal <-chan struct{}, what string) {
 	t.Helper()
 	select {
 	case <-signal:
-	case <-time.After(handshakeTimeout):
+	case <-time.After(hanglimit.Duration):
 		t.Fatalf("timed out waiting for %s", what)
 	}
 }
@@ -593,7 +594,7 @@ func (c *releaseChild) awaitReady(t *testing.T) {
 		if err != nil {
 			t.Fatalf("a release child did not become ready: %v", err)
 		}
-	case <-time.After(handshakeTimeout):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("a release child never became ready")
 	}
 }

@@ -43,6 +43,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
 	lifecyclefixturelifetimefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport/lifetimefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // This fixture lends start/publication authority only for its own scratch root.
@@ -270,7 +271,7 @@ func (f *nativeReconciliationFixture) stop(ctx context.Context) error {
 
 func (f *nativeReconciliationFixture) cleanup(t *testing.T) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	stopErr := f.stop(ctx)
 	var closeErr error

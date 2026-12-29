@@ -21,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/jonboulle/clockwork"
 	"golang.org/x/sys/unix"
 )
@@ -284,7 +285,7 @@ func TestBusyObservationCannotWaitForExclusiveMaintenance(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	loop.Start(ctx)
 	loop.Finish(hostgate.Receive(t, loop.Results()))
@@ -432,7 +433,7 @@ func TestCanceledActivationWaitPersistsOnlyInterruption(t *testing.T) {
 func testCanceledActivationWait(t *testing.T, relative string, level filelease.LockLevel) {
 	t.Helper()
 	f := checkpointFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	hook := &cancelBeginWait{path: filepath.Join(f.store.Root, relative), cancel: cancel}
 	held, err := filelease.OpenLockFile(hook.path, level)

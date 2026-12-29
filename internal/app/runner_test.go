@@ -206,7 +206,7 @@ func TestReconcileRunnerUsesCallerObservationDeadline(t *testing.T) {
 	fixture := newRunnerRefreshFixture(t)
 	t.Cleanup(func() { fixture.close(t) })
 	recordRunnerSupervisorReceipt(t, fixture, 7)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	deadline, hasDeadline := ctx.Deadline()
 	if !hasDeadline {
@@ -242,11 +242,11 @@ func TestReconcileRunnerRetainsPendingAtCallerDeadline(t *testing.T) {
 	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
 	defer cancel()
 	call := startRunnerObservationTestCall(t, ctx, fixture)
-	readyContext, cancelReady := context.WithTimeout(t.Context(), 10*time.Second)
+	readyContext, cancelReady := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelReady()
 	queuewindow.Wait(t, readyContext, call.entered, "runner status completion gate")
 	ctx.Expire()
-	joinContext, cancelJoin := context.WithTimeout(t.Context(), 10*time.Second)
+	joinContext, cancelJoin := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelJoin()
 	queuewindow.Wait(t, joinContext, call.done, "expired runner reconciliation")
 
@@ -303,7 +303,7 @@ func TestRunRunnerObservationExpiryNeverStartsProviderAfterLateStatus(t *testing
 		}
 		var stdout, stderr bytes.Buffer
 		var code int
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 		defer cancel()
 		registerRunnerObservationTestCleanup(t, ctx, call)
 		go func() {
@@ -673,7 +673,7 @@ func registerRunnerObservationTestCleanup(t *testing.T, ctx context.Context, cal
 	t.Helper()
 	t.Cleanup(func() {
 		call.release()
-		cleanupContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		cleanupContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), hanglimit.Duration)
 		defer cancel()
 		queuewindow.Wait(t, cleanupContext, call.done, "runner caller cleanup")
 		queuewindow.Wait(t, cleanupContext, call.observerDone, "runner observer cleanup")

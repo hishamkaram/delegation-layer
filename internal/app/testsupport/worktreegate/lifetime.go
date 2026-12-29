@@ -15,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
 
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // The fixture borrows production budget, execution, launch-gate, and native
@@ -126,7 +127,7 @@ func (f *commandLifetime) Terminate(ctx context.Context) error {
 	if f.native == nil {
 		return nil
 	}
-	cleanupContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	cleanupContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), hanglimit.Duration)
 	defer cancel()
 	return f.native.Terminate(cleanupContext, nil)
 }
@@ -144,7 +145,7 @@ func (f *commandLifetime) closeNative(ctx context.Context) error {
 	if f.native == nil {
 		return nil
 	}
-	cleanupContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	cleanupContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), hanglimit.Duration)
 	defer cancel()
 	stopErr := f.native.Terminate(cleanupContext, nil)
 	if cleanupErr := f.native.DestroyEmpty(); cleanupErr != nil {

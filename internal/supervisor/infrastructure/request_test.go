@@ -218,7 +218,7 @@ func TestOwnerServerAcceptFaultRetainsAcceptedWorkAndEntry(t *testing.T) {
 			t.Fatal("unexpected accept fault was hidden")
 		}
 		f.served = nil
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("accept loop did not return")
 	}
 	canceled, cancel := context.WithCancel(t.Context())
@@ -242,7 +242,7 @@ func TestOwnerServerClosingRejectsAfterNativeValidationBeforeAdmission(t *testin
 	f := newOwnerServerFixture(t, &ownerServerTestHost{})
 	request := f.request(t, ownerframe.OwnerEnsureOwn)
 	client := f.dial(t)
-	if err := f.server.listener.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+	if err := f.server.listener.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	connection, err := f.server.listener.AcceptUnix()

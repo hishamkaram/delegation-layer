@@ -90,7 +90,7 @@ func TestParseRefusesFIFOWithoutBlocking(t *testing.T) {
 // A regression may block either opening or reading the FIFO. A nonblocking
 // writer rendezvous followed by EOF releases both without abandoning the worker.
 func releaseFIFOParser(fifo string, done <-chan struct{}) error {
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(hanglimit.Duration)
 	defer deadline.Stop()
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()

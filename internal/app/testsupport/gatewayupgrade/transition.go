@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/gatewayupgrade/internal/connector"
@@ -24,6 +23,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradeview"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func ReadRoot(t *testing.T, f *nativecli.Fixture) []byte {
@@ -126,7 +126,7 @@ func RequireJournal(t *testing.T, ctx context.Context, f *nativecli.Fixture, ope
 
 func Close(parent context.Context, t *testing.T, f *nativecli.Fixture, operation string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), hanglimit.Duration)
 	defer cancel()
 	completed := upgradedriver.Step(t, ctx, f.Root(), f.RootID(), f.Command, operation, infraupgrade.UpgradeMigrating, "ensure-owner", "--complete-upgrade", operation)
 	if !completed.Completed {

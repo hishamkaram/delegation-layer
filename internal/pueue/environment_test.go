@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestCommandUsesBoundedEnvironmentForNilOptions(t *testing.T) {
@@ -125,7 +126,7 @@ func TestControlOwnerChildEnvironmentFollowsCommandEnvironment(t *testing.T) {
 			command.Env = tc.environment
 			pending := startControlOwnerTest(t, command, "ffffffffffffffffffffffffffffffff", "")
 			awaitControlOwnerTest(t, pending)
-			result, err := transport.ObserveCommand(t.Context(), pending, 2*time.Second)
+			result, err := transport.ObserveCommand(t.Context(), pending, hanglimit.Duration)
 			if err != nil {
 				t.Fatalf("external owner result: %+v: %v", result, err)
 			}
@@ -145,7 +146,7 @@ func TestControlOwnerEnvironmentOwnsItsCopy(t *testing.T) {
 	pending := startControlOwnerTest(t, command, "ffffffffffffffffffffffffffffffff", "")
 	environment[0] = ownerMarkerKey + "=mutated-after-start"
 	awaitControlOwnerTest(t, pending)
-	result, err := transport.ObserveCommand(t.Context(), pending, 2*time.Second)
+	result, err := transport.ObserveCommand(t.Context(), pending, hanglimit.Duration)
 	if err != nil {
 		t.Fatalf("external owner result: %+v: %v", result, err)
 	}

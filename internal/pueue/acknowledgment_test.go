@@ -31,6 +31,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestRetriedUpgradeBeginReportsOnlyAnAcknowledgedFence(t *testing.T) {
@@ -217,7 +218,7 @@ func TestMigrationEdgeAuthorizesOnlyAcknowledgedHistory(t *testing.T) {
 	base := filepath.Join(root, privatepath.SupervisorDirectory)
 	generationfixture.SeedHistory(t, root, bindings, [][2]string{{"A", "B"}}, "B")
 	edge := func(check func(context.Context, string, supervisorref.SupervisorRef, supervisorref.SupervisorRef) (bool, error), predecessor string) (granted bool, checkErr error) {
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 		defer cancel()
 		lockErr := WithBootstrapLock(ctx, root, func() error {
 			granted, checkErr = check(ctx, root, bindings[predecessor], bindings["B"])

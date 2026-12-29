@@ -13,6 +13,7 @@ import (
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // reapKilledChild reaps a child this test killed. Its exit by signal is the
@@ -79,7 +80,7 @@ func requireKilled(t *testing.T, done <-chan error) {
 		if !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
 			t.Fatalf("child Wait = %v, want SIGKILL", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("owned child was not killed")
 	}
 }

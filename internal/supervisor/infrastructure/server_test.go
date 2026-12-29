@@ -26,6 +26,7 @@ import (
 	infrarestart "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/restart"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
 
@@ -233,7 +234,7 @@ func ownerServerIntentFixture(t *testing.T, journal *intentJournal, lease *Lease
 
 func (f *ownerServerFixture) cleanup(t *testing.T) bool {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	if f.server != nil {
 		err := f.server.stopAcceptAndDrain(ctx)
@@ -309,7 +310,7 @@ func (f *ownerServerFixture) dial(t *testing.T) *net.UnixConn {
 			t.Error(closeErr)
 		}
 	})
-	if err = connection.SetDeadline(time.Now().Add(12 * time.Second)); err != nil {
+	if err = connection.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	return connection
@@ -418,7 +419,7 @@ func TestOwnerServerDisconnectDoesNotCancelAcceptedWorkAndDrainPreservesRegistra
 		t.Fatalf("Wait registration closed before host drain: %v", err)
 	}
 	unblock()
-	drainCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	drainCtx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err := f.server.stopAcceptAndDrain(drainCtx); err != nil {
 		t.Fatalf("ordinary disconnect poisoned clean drain: %v", err)
@@ -446,7 +447,7 @@ func awaitOwnerServerHost(t *testing.T, entered <-chan context.Context) context.
 	select {
 	case ctx := <-entered:
 		return ctx
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("host did not receive authenticated work")
 		return nil
 	}

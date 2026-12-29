@@ -685,7 +685,7 @@ func (c *sequenceEndpointChild) join(t *testing.T) {
 	select {
 	case c.result = <-c.done:
 		c.joined = true
-	case <-time.After(20 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		c.fixture.retain = true
 		t.Fatalf("retain component PID %d: exact child Wait unresolved", c.command.Process.Pid)
 	}
@@ -708,7 +708,7 @@ func (c *sequenceEndpointChild) close(t *testing.T) {
 
 func (c *sequenceEndpointChild) awaitPublication(t *testing.T) {
 	t.Helper()
-	if err := c.ready.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+	if err := c.ready.SetReadDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	var ready [1]byte

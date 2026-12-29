@@ -17,6 +17,7 @@ import (
 	infraclient "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/client"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func Maintenance(t *testing.T, root string, store *taskdir.Store, registry func() predicate.Registry, trackPending func(<-chan struct{})) {
@@ -27,7 +28,7 @@ func Maintenance(t *testing.T, root string, store *taskdir.Store, registry func(
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	lease, acquired, err := infrastructure.TryAcquireLease(ctx, filepath.Join(root, ".infrastructure-owner.lock"))
 	if err != nil || !acquired {
@@ -53,7 +54,7 @@ func Maintenance(t *testing.T, root string, store *taskdir.Store, registry func(
 		if !started {
 			close(closed)
 		} else {
-			cleanup, finish := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+			cleanup, finish := context.WithTimeout(context.WithoutCancel(t.Context()), hanglimit.Duration)
 			joined := closeRemoteResourceResident(t, cleanup, reader, reference, done, &output)
 			finish()
 			if joined {

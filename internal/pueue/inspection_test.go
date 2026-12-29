@@ -26,6 +26,7 @@ import (
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -434,7 +435,7 @@ func TestReconcileInspectionDoesNotParseTheRetainedQueue(t *testing.T) {
 
 func TestReconcileInspectionRetainsLeaseForPendingStatus(t *testing.T) {
 	owner := newPrivateStatusFixture(t)
-	ctx, cancelBind := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancelBind := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelBind()
 	fixture, client := owner.bind(t, ctx, Options{ObservationTimeout: 10 * time.Second})
 	started, release := filepath.Join(owner.base, "started"), owner.releasePath

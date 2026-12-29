@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-	"time"
 
 	processplacement "github.com/hishamkaram/delegation-layer/internal/lifetime/placement"
 
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // Require selects the original Pueue pair for an outside invocation.
@@ -30,7 +30,7 @@ func RequireWithin(t *testing.T, parent context.Context) (string, string) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("actual public CLI native restart requires a supported Unix host")
 	}
-	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, hanglimit.Duration)
 	defer cancel()
 	source, err := infrastructure.CaptureInvocationSource(ctx)
 	if err != nil {

@@ -210,7 +210,7 @@ func (f *producerNativeFixture) closeAttempts(t *testing.T) {
 					t.Errorf("native child completion failed; retain %s: %v", f.parent, waitErr)
 					f.retain = true
 				}
-			case <-time.After(10 * time.Second):
+			case <-time.After(hanglimit.Duration):
 				t.Errorf("unresolved producer child; retain %s", f.parent)
 				f.retain = true
 			}
@@ -229,7 +229,7 @@ func (f *producerNativeFixture) ready(t *testing.T, attempt *StartupAttempt) {
 	case <-attempt.NativeCompletion():
 		err, _ := attempt.NativeWaitError()
 		t.Fatalf("component child exited before publication: %v\n%s", err, f.output.String())
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		f.retain = true
 		t.Fatal("component child did not publish before fixture deadline")
 	}

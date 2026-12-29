@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	supervisorfixtureexecutable "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/executable"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // This finite fixture owns actual fake-CLI daemon Waits and every borrower.
@@ -38,7 +39,7 @@ func New(t *testing.T) (*taskdir.Store, *pueue.Client, *Owner) {
 	t.Helper()
 	owner := &Owner{}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), hanglimit.Duration)
 		defer cancel()
 		if err := owner.close(ctx); err != nil {
 			t.Errorf("retained preparation probe %s: %v", owner.base, err)
@@ -69,7 +70,7 @@ func New(t *testing.T) (*taskdir.Store, *pueue.Client, *Owner) {
 	clientPath := filepath.Join(owner.base, "bundle", "pueue")
 	daemonPath := filepath.Join(owner.base, "bundle", "pueued")
 	writePreparationProbeExecutables(t, owner.store.RootID, clientPath, daemonPath)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	client, err := pueue.BindPrivate(ctx, clientPath, daemonPath, owner.root, pueue.Options{
 		ObservationTimeout: 10 * time.Second, WaitForPendingClose: true,

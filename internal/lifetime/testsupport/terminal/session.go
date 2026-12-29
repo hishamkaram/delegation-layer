@@ -21,6 +21,7 @@ import (
 	lifetimeplan "github.com/hishamkaram/delegation-layer/internal/lifetime/plan"
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -205,7 +206,7 @@ func (f *terminalUIFixture) start(mode, binary, root string) error {
 }
 
 func (f *terminalUIFixture) finish(receiptPath string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	var resultErr error
 	if f.child != nil {

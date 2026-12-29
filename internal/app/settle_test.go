@@ -551,7 +551,7 @@ func startSettlementPendingCall(t *testing.T, args Arguments, deps Dependencies,
 	call := &settlementPendingCall{done: make(chan struct{})}
 	t.Cleanup(func() {
 		settlementcase.Require(t, release())
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), hanglimit.Duration)
 		defer cancel()
 		queuewindow.Wait(t, ctx, call.done, "settlement caller cleanup")
 		joinSettlementPending(t, call.result.err)
@@ -565,7 +565,7 @@ func startSettlementPendingCall(t *testing.T, args Arguments, deps Dependencies,
 
 func awaitSettlementPendingGate(t *testing.T, entered string, done <-chan struct{}) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
@@ -637,7 +637,7 @@ func requireSettlementBootstrapLease(t *testing.T, root string, held bool) {
 
 func joinSettlementPending(t *testing.T, err error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), hanglimit.Duration)
 	defer cancel()
 	var inFlight *pueue.InFlightError
 	if errors.As(err, &inFlight) && inFlight.Pending != nil {

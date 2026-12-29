@@ -116,7 +116,7 @@ func awaitServingResourceRelease(t *testing.T, entry *ownedResidentEntry, exited
 	t.Helper()
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(hanglimit.Duration)
 	defer deadline.Stop()
 	for {
 		entry.mu.Lock()
@@ -208,7 +208,7 @@ func startRuntimeFixtureExpecting(t *testing.T, f *ownerServerFixture, expected 
 				// Runtime already drained and closed this listener; its own cleanup
 				// must not ask the fixture to wake that disposed native descriptor.
 				f.server = nil
-			case <-time.After(12 * time.Second):
+			case <-time.After(hanglimit.Duration):
 				f.retain = true
 				t.Error("runtime completion owners did not join")
 			}

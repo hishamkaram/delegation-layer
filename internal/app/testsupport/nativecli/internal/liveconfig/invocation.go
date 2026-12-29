@@ -7,11 +7,11 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/nativecli/internal/diagnostic"
 	clienv "github.com/hishamkaram/delegation-layer/internal/app/testsupport/nativecli/internal/environment"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func RequireContext(t *testing.T, parent context.Context) {
@@ -19,7 +19,7 @@ func RequireContext(t *testing.T, parent context.Context) {
 	if os.Getenv("DELEGATE_TEST_PUEUE") == "" || os.Getenv("DELEGATE_TEST_PUEUED") == "" || runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Fatal("explicit live Codex verification requires the supported native Pueue testkit")
 	}
-	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, hanglimit.Duration)
 	defer cancel()
 	source, err := infrastructure.CaptureInvocationSource(ctx)
 	if err != nil {

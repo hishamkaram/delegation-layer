@@ -15,12 +15,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	remotewire "github.com/hishamkaram/delegation-layer/internal/remote/wire"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/tui/system"
 	"github.com/hishamkaram/delegation-layer/internal/tui/system/internal/actionfixture"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
@@ -29,7 +29,7 @@ import (
 )
 
 func TestDeviceProbeActionUsesVerifiedControlledSSH(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	peer, config := startProbePeer(t, ctx)
 	root := filepath.Join(t.TempDir(), "absent-state")

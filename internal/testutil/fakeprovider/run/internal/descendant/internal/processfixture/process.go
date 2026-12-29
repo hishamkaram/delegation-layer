@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // Process retains the parent's one Wait, both file drains and the exact
@@ -44,7 +45,7 @@ func New(t *testing.T) *Process {
 	t.Cleanup(func() {
 		var closureErr error
 		if p.started {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 			defer cancel()
 			closureErr = p.finish(ctx)
 		}
@@ -184,7 +185,7 @@ func (p *Process) Output(ctx context.Context) ([]byte, error) {
 func (p *Process) finish(ctx context.Context) error {
 	// The child has a ten-second backstop. Give it time to finish even
 	// when the release write itself fails.
-	_, identityErr := p.Observe(5 * time.Second)
+	_, identityErr := p.Observe(hanglimit.Duration)
 	parentErr := p.AwaitParent(ctx)
 	releaseErr := p.Release()
 	_, drainErr := p.Output(ctx)

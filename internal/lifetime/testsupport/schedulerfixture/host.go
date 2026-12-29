@@ -22,6 +22,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 const nativeSchedulerCLIEnv = "DELEGATE_TEST_SCHEDULER_CLI"
@@ -141,7 +142,7 @@ func (f *nativeSchedulerFixture) checkSignal(t *testing.T, signal syscall.Signal
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	status, err := f.awaitReady(ctx, command)
 	if err != nil {
@@ -255,7 +256,7 @@ func (f *nativeSchedulerFixture) cleanup(t *testing.T) {
 	if f.directory == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	for _, host := range f.hosts {
 		if !host.closed() {

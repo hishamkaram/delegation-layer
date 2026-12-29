@@ -34,6 +34,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/taskcreation"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/teamintent"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/teamwinner"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	registrationcontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/registration"
 	usecontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/use"
 	workspaceresource "github.com/hishamkaram/delegation-layer/internal/workspace/resource"
@@ -237,7 +238,7 @@ func openTeamCreationStore(t *testing.T, root string) *taskdir.Store {
 func runTeamConcurrentCreates(t *testing.T, stores []*taskdir.Store, inputs []teamCreateInput, brief []byte) []teamCreateResult {
 	t.Helper()
 	// The deadline is a hang watchdog, not a dispatch latency requirement.
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	entered, release := make(chan struct{}, len(stores)), make(chan struct{})
 	results := make([]teamCreateResult, len(stores))

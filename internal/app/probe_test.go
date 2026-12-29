@@ -49,6 +49,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestPreparePrivateAdmissionSupervisorRecoversPendingPublication(t *testing.T) {
@@ -65,7 +66,7 @@ func TestPreparePrivateAdmissionSupervisorRecoversPendingPublication(t *testing.
 	assertSupervisorProbeTestNoAdmissionAuthority(t, store)
 	successor, pendingData := generationrecord.Stage(t, original.Binding(), deps.SupervisorOptions, identityBefore)
 
-	probeContext, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	probeContext, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	probed, err := supervisorprivateadmission.ProbePrivateAdmissionSupervisor(probeContext, store, successor.ClientExecutable, successor.DaemonExecutable, deps.SupervisorOptions)
 	probefixture.SettleSupervisorProbeTestClient(t, probed, err)
@@ -504,7 +505,7 @@ func newOwnedSupervisorProbeTestFixture(t *testing.T) (*taskdir.Store, Dependenc
 	store, deps, owner := newColdSupervisorProbeTestFixture(t)
 	// Preserve the owned namespace in failure output before the first Start.
 	t.Logf("supervisor probe fixture root=%s", store.Root)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	client, err := owner.BindPrivate(ctx, deps.InitialSupervisorExecutable, filepath.Join(filepath.Dir(deps.InitialSupervisorExecutable), "pueued"), deps.SupervisorOptions)
 	if err != nil {

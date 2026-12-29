@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	supervisorfixtureexecutable "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/executable"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TerminalMaintenanceLabelFilter(argument string) bool {
@@ -22,7 +22,7 @@ func TerminalMaintenanceLabelFilter(argument string) bool {
 
 func WaitForTestFileContent(t *testing.T, path, want string) {
 	t.Helper()
-	deadline := time.NewTimer(pueue.DefaultObservationTimeout)
+	deadline := time.NewTimer(hanglimit.Duration)
 	defer deadline.Stop()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()

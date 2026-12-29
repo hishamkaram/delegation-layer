@@ -26,6 +26,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/goroutinecheck"
 
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/jonboulle/clockwork"
 	"golang.org/x/sys/unix"
 )
@@ -248,7 +249,7 @@ func testConfig(t *testing.T, mode string) Config {
 
 func eventuallyStatus(t *testing.T, query hostclient.Query, predicate func(protocol.Status) bool) protocol.Status {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var last protocol.Status
 	var lastErr error

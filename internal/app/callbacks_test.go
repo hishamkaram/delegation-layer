@@ -39,6 +39,7 @@ import (
 	inspectioncontract "github.com/hishamkaram/delegation-layer/internal/inspection/contract"
 	inspectionop "github.com/hishamkaram/delegation-layer/internal/inspection/operation"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestLaterTerminalCallbackRetriesDurablyAuthorizedCleanup(t *testing.T) {
@@ -331,7 +332,7 @@ func TestInspectionObservationCandidateFailureRequestsFullMaintenance(t *testing
 	if !scheduled {
 		t.Fatal("candidate failure did not schedule its durable cleanup owner")
 	}
-	idleContext, cancelIdle := context.WithTimeout(t.Context(), 15*time.Second)
+	idleContext, cancelIdle := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelIdle()
 	if err := pueue.WaitForPrivateQueueMaintenanceIdle(idleContext, store.Root); err != nil {
 		t.Fatal(err)
@@ -384,7 +385,7 @@ func TestAwaitInspectionDoesNotWaitForBlockedPrivateCleanup(t *testing.T) {
 	)
 	operation, job := admissioncleanupfixture.NewTerminalInspectionCleanupOperation(t, store, supervisor, inspectioncontract.ResultEligible, true)
 	pollfixture.CompleteInspectionPollTestLifetime(t, operation, lifetimerecord.LifetimeTerminationCompleted)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 
 	seedBlockedTerminalInspectionEvent(t, ctx, store, blockPath, supervisor, operation, job)
@@ -400,7 +401,7 @@ func TestAwaitInspectionDoesNotWaitForBlockedPrivateCleanup(t *testing.T) {
 			"FAKE_RELEASE_CLEANUP_REMOVE="+releasePath,
 		))
 	}()
-	runtimefixture.WaitForTestPathWithin(t, filepath.Join(store.Root, ".supervisor", "terminal-event-cleanup-blocked"), 15*time.Second)
+	runtimefixture.WaitForTestPathWithin(t, filepath.Join(store.Root, ".supervisor", "terminal-event-cleanup-blocked"), hanglimit.Duration)
 	type result struct {
 		facts []byte
 		err   error
@@ -414,7 +415,7 @@ func TestAwaitInspectionDoesNotWaitForBlockedPrivateCleanup(t *testing.T) {
 		results <- result{facts: facts, err: err}
 	}()
 
-	admissionTimer := time.NewTimer(15 * time.Second)
+	admissionTimer := time.NewTimer(hanglimit.Duration)
 	defer admissionTimer.Stop()
 	select {
 	case observed := <-results:
@@ -432,7 +433,7 @@ func TestAwaitInspectionDoesNotWaitForBlockedPrivateCleanup(t *testing.T) {
 	if callbackErr := <-callbackDone; callbackErr != nil {
 		t.Fatal(callbackErr)
 	}
-	runtimefixture.WaitForTestPathWithin(t, filepath.Join(store.Root, ".supervisor", "terminal-event-removals"), 15*time.Second)
+	runtimefixture.WaitForTestPathWithin(t, filepath.Join(store.Root, ".supervisor", "terminal-event-removals"), hanglimit.Duration)
 	terminalfixture.WaitForPrivateQueueMaintenanceIdle(t, t.Context(), supervisor)
 	if total, unfiltered := statusCalls.Load(), unfilteredStatusCalls.Load(); total != 2 || unfiltered != 2 {
 		t.Fatalf("blocked callback cleanup made status_calls=%d unfiltered_status_calls=%d, want one streamed authorization/revalidation pair and no admission-side cleanup observation", total, unfiltered)
@@ -453,7 +454,7 @@ func TestTerminalInspectionWakeRetriesConcurrentFailedCleanupWithoutAnotherCallb
 	supervisor, statusCalls, unfilteredStatusCalls := terminalfixture.NewSupervisorWithEnvironment(t, store)
 	operation, job := admissioncleanupfixture.NewTerminalInspectionCleanupOperation(t, store, supervisor, inspectioncontract.ResultEligible, true)
 	pollfixture.CompleteInspectionPollTestLifetime(t, operation, lifetimerecord.LifetimeTerminationCompleted)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	for _, path := range []string{blockPath, failOnce} {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
@@ -478,7 +479,7 @@ func TestTerminalInspectionWakeRetriesConcurrentFailedCleanupWithoutAnotherCallb
 			terminalEventMaintenanceDependencies(statusCalls, unfilteredStatusCalls, environment...),
 		)
 	}()
-	runtimefixture.WaitForTestPathWithin(t, filepath.Join(base, "terminal-event-status-blocked"), 15*time.Second)
+	runtimefixture.WaitForTestPathWithin(t, filepath.Join(base, "terminal-event-status-blocked"), hanglimit.Duration)
 	// Closing joins the owner this inspection schedules, which runs on the same
 	// clock.
 	var facts json.RawMessage
@@ -526,7 +527,7 @@ func ownTerminalObservationWork(t *testing.T, owner *componentfixture.Owner, rel
 		}
 		select {
 		case <-finished:
-		case <-time.After(15 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Errorf("terminal observation actor did not join; retain %s", owner.Base())
 		}
 	})

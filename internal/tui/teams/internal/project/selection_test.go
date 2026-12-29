@@ -11,11 +11,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/teamcommand"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/tui/internal/formfixture"
 	"github.com/hishamkaram/delegation-layer/internal/tui/teams"
 	"github.com/hishamkaram/delegation-layer/internal/tui/teams/internal/teamfixture"
@@ -116,7 +116,7 @@ func (f contextBackend) Teams(ctx context.Context, a app.Arguments, input io.Rea
 func TestTeamContextDiscardsLoadStartedBeforeSelection(t *testing.T) {
 	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	var calls atomic.Int32
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	backend := contextBackend(func(ctx context.Context, a app.Arguments, _ io.Reader) (teamcommand.Response, error) {
 		if a.Cwd == "/original" && calls.Add(1) > 1 {

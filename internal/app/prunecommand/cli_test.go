@@ -27,6 +27,7 @@ import (
 	commandoutput "github.com/hishamkaram/delegation-layer/internal/app/output"
 
 	custodyfixture "github.com/hishamkaram/delegation-layer/internal/app/custody/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // prunePublicJSON is the public prune document decoded independently of the
@@ -90,7 +91,7 @@ func TestTasksPruneBusyReturnsGuidanceAndPermitsPreview(t *testing.T) {
 	})
 	before := rootstatus.Snapshot(t, f.Root)
 	args := []string{"tasks", "prune", "--root", f.Root, "--older-than", "1h"}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	stdout, _ := runPruneCLI(t, ctx, append(args, "--apply", "--json"), 3)
 	response := decodePruneResponse(t, stdout)

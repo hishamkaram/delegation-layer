@@ -184,7 +184,7 @@ func startOwnerInitialTest(t *testing.T, f *ownerServerFixture, release func()) 
 		once.Do(func() {
 			select {
 			case result = <-done:
-			case <-time.After(10 * time.Second):
+			case <-time.After(hanglimit.Duration):
 				f.retain = true
 				t.Error("initial actor did not join")
 				result = context.DeadlineExceeded
@@ -320,7 +320,7 @@ func exerciseOwnerBufferedTerminalReply(t *testing.T, failure infrapreparation.P
 	_, done, join := startOwnerRuntimeTest(t, f)
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("terminal initial result did not finish serving")
 	}
 	if err = join(); !errors.Is(err, cause) {
@@ -358,7 +358,7 @@ func startOwnerRuntimeTest(t *testing.T, f *ownerServerFixture) (context.CancelF
 			case <-done:
 				f.expectedCleanupFault = result
 				f.server = nil
-			case <-time.After(12 * time.Second):
+			case <-time.After(hanglimit.Duration):
 				f.retain = true
 				t.Error("runtime actors failed to join")
 				result = context.DeadlineExceeded
@@ -514,7 +514,7 @@ func TestOwnerInitialFailureDrainsBothAdmittedReplayWriters(t *testing.T) {
 		},
 	}
 	f := newOwnerServerFixtureWithSelection(t, host, ownerServerFixtureSelection{initial: infrastartup.InitialRecoverSaved})
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	first, firstServer, firstWork := admitOwnerReplayForTest(t, f, ctx)
 	second, secondServer, secondWork := admitOwnerReplayForTest(t, f, ctx)
@@ -569,7 +569,7 @@ func TestOwnerInitialFailureDrainsBothAdmittedReplayWriters(t *testing.T) {
 func admitOwnerReplayForTest(t *testing.T, f *ownerServerFixture, ctx context.Context) (*net.UnixConn, *net.UnixConn, acceptedOwnerWork) {
 	t.Helper()
 	client := f.dial(t)
-	if err := f.server.listener.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+	if err := f.server.listener.SetDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	server, err := f.server.listener.AcceptUnix()
@@ -606,7 +606,7 @@ func startOwnerResponderForTest(t *testing.T, f *ownerServerFixture, s *ownerSer
 		once.Do(func() {
 			select {
 			case <-done:
-			case <-time.After(10 * time.Second):
+			case <-time.After(hanglimit.Duration):
 				f.retain = true
 				t.Error("accepted replay responder did not join")
 			}

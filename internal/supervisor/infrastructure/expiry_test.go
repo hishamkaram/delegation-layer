@@ -23,6 +23,7 @@ import (
 	residentcleanup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/retained"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // This is a real Pueue/server lifetime regression with fixture authority
@@ -58,12 +59,12 @@ func TestRuntimeRestartNativeInitialExpiryReconcilesSameOwnerWithoutStart(t *tes
 	go func() { native.finished <- runResidentServer(ctx, native.f.server) }()
 	select {
 	case <-native.birthRecorded:
-	case <-time.After(45 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("canonical successor birth was not durably recorded")
 	}
 	select {
 	case <-native.f.server.result.Done():
-	case <-time.After(45 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("initial observation did not expire after recorded native Start")
 	}
 	if native.starts.Load() != 1 || !errors.Is(native.f.server.result.Read().Cause, context.DeadlineExceeded) || native.f.server.result.Read().Outcome.Condition != infradisposition.PreparationPending || !native.f.server.keepsRuntimeReconciliation() {
@@ -74,7 +75,7 @@ func TestRuntimeRestartNativeInitialExpiryReconcilesSameOwnerWithoutStart(t *tes
 
 func (native *runtimeNativeExpiry) assertSameOwnerReconciliation(t *testing.T) {
 	t.Helper()
-	ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, stop := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer stop()
 	if target, err := pueue.ObservePrivateExecutionTarget(ctx, native.f.root, native.options); err == nil || target.State() != pueue.ExecutionTargetUnknown {
 		t.Fatalf("pending real target advertised fresh execution/custody eligibility: state=%v err=%v", target.State(), err)
@@ -123,7 +124,7 @@ func (n *runtimeNativeExpiry) initialize(t *testing.T, clientPath, daemonPath st
 			return pueue.RequireRuntimeRestartBootstrap(ctx, root)
 		},
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	err = pueue.WithBootstrapLockContext(ctx, n.f.root, func(locked context.Context) error {
 		var prepareErr error

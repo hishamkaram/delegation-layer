@@ -65,7 +65,7 @@ func (fixture *privateDaemonTestFixture) cleanup(t *testing.T, permitRemoval fun
 
 func (fixture *privateDaemonTestFixture) daemonClosure() error {
 	if fixture.daemon.PID != 0 {
-		return waitPrivateDaemonTestUnavailable(fixture.daemon, 3*time.Second)
+		return waitPrivateDaemonTestUnavailable(fixture.daemon, hanglimit.Duration)
 	}
 	_, err := os.Stat(filepath.Join(fixture.base, "daemon-closed"))
 	return err
@@ -145,7 +145,7 @@ func TestPrivateDaemonLaunchHelper(t *testing.T) {
 	if err := startDaemon(t.Context(), base, executable, config, base, options); err != nil {
 		t.Fatal(err)
 	}
-	daemonfixture.WaitForMarker(t, os.Getenv(privateDaemonMarker), 3*time.Second)
+	daemonfixture.WaitForMarker(t, os.Getenv(privateDaemonMarker), hanglimit.Duration)
 	if mode == "session-launcher" {
 		select {
 		case <-owned.done:
@@ -300,7 +300,7 @@ func TestPrivateDaemonSurvivesCallerGroupInterruption(t *testing.T) {
 		"PUEUE_PRIVATE_DAEMON_SURVIVED="+survived,
 	)
 	caller := fixture.startCaller(t, release)
-	daemonfixture.WaitForMarker(t, ready, 3*time.Second)
+	daemonfixture.WaitForMarker(t, ready, hanglimit.Duration)
 	pid, err := strconv.Atoi(strings.TrimSpace(daemonfixture.ReadMarker(t, pidMarker)))
 	if err != nil || pid <= 0 {
 		t.Fatalf("invalid daemon PID: %d: %v", pid, err)
@@ -327,10 +327,10 @@ func TestPrivateDaemonSurvivesCallerGroupInterruption(t *testing.T) {
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if closureErr := waitPrivateDaemonTestUnavailable(fixture.daemon, 3*time.Second); closureErr != nil {
+	if closureErr := waitPrivateDaemonTestUnavailable(fixture.daemon, hanglimit.Duration); closureErr != nil {
 		t.Fatalf("daemon did not close after release: %v", closureErr)
 	}
-	daemonfixture.WaitForMarker(t, survived, 3*time.Second)
+	daemonfixture.WaitForMarker(t, survived, hanglimit.Duration)
 }
 
 func requirePrivateDaemonCallerSIGTERM(t *testing.T, err error) {

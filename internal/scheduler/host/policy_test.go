@@ -20,6 +20,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/controlfact"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/jonboulle/clockwork"
 )
 
@@ -216,7 +217,7 @@ func TestUpgradePreservesUnconfirmedRetentionPause(t *testing.T) {
 				eventuallyRetention(t, query, func(st hostretention.Status) bool { return st.State == hostretention.Paused })
 			}
 			eventuallyStatus(t, query, func(st protocol.Status) bool { return st.Ready })
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			s, err := query.InspectUpgrade(ctx)
 			if err != nil || s.RetentionSource != tc.source || s.RetentionOlderThan != "30d" {
@@ -320,7 +321,7 @@ func TestFailedRetentionTransferBlocksPauseAndRestoresHost(t *testing.T) {
 				eventuallyRetention(t, query, func(st hostretention.Status) bool { return st.State == hostretention.Idle })
 			}
 			eventuallyStatus(t, query, func(st protocol.Status) bool { return st.Ready })
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			s := fault.refusePause(t, ctx, query, &pending)
 			pending.Store(false)
@@ -385,7 +386,7 @@ func requireRollbackRefused(t *testing.T, ctx context.Context, query hostclient.
 
 func checkUnprovenRestart(t *testing.T, config Config, query hostclient.Query, clock clockwork.Clock, script *retentionfixture.ScriptedRetention) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	err := Serve(ctx, config)
 	var problem *controlfact.ControlFactError
@@ -442,7 +443,7 @@ func TestNoRetentionUntilReplacementIsVerified(t *testing.T) {
 	config.Retention = retentionRequest(script, "", false)
 	done = runLocalHost(t, config, clock)
 	eventuallyStatus(t, query, func(st protocol.Status) bool { return st.Ready })
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	s, err := query.InspectUpgrade(ctx)
 	if err != nil || s.RetentionSource != hostretention.Saved || s.RetentionOlderThan != "30d" {
@@ -520,7 +521,7 @@ func TestUpgradePauseRequiresJoinedRetentionAndRestoresLatestCheckpoint(t *testi
 	t.Cleanup(unblock)
 	hostgate.Receive(t, started)
 	eventuallyStatus(t, query, func(st protocol.Status) bool { return st.Ready })
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	s, err := query.InspectUpgrade(ctx)
 	if err != nil || s.RetentionSource != hostretention.Saved || s.RetentionOlderThan != "30d" {
@@ -627,7 +628,7 @@ func TestEqualAgeTemporaryHandoffPreservesSavedDeadlineAcrossReplay(t *testing.T
 
 func restartParticipant(t *testing.T, query hostclient.Query, s hostclient.Snapshot, pending *atomic.Bool, done <-chan error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	pending.Store(true)
 	if err := query.PauseUpgrade(ctx, s); err != nil {

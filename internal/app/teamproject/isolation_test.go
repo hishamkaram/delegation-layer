@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type teamsIsolationPIDs struct {
@@ -127,7 +129,7 @@ func startTeamsIsolationProcess(t *testing.T, isolated, descendant bool) *teamsI
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	ready := &teamsProjectReadyWriter{ready: make(chan struct{}), probe: make(chan struct{})}
 	ids := &teamsIsolationPIDWriter{ids: make(chan teamsIsolationPIDs, 1)}
 	process := &teamsIsolationProcess{ready: ready, ids: ids.ids, input: writer, done: make(chan struct{}), stop: cancel}
@@ -178,7 +180,7 @@ func waitTeamsIsolationEvent(t *testing.T, process *teamsIsolationProcess, event
 	case <-event:
 	case <-process.done:
 		t.Fatalf("process ended before %s: %v", name, process.err)
-	case <-time.After(15 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatalf("process did not acknowledge %s", name)
 	}
 }
@@ -193,9 +195,9 @@ func requireTeamsIsolationResponsive(t *testing.T, process *teamsIsolationProces
 
 func TestTeamsProjectIsolationConcurrentCancellationLeavesUnrelatedProcessResponsive(t *testing.T) {
 	unrelated := startTeamsIsolationProcess(t, false, false)
-	firstContext, cancelFirst := context.WithTimeout(t.Context(), 25*time.Second)
+	firstContext, cancelFirst := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelFirst()
-	secondContext, cancelSecond := context.WithTimeout(t.Context(), 25*time.Second)
+	secondContext, cancelSecond := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelSecond()
 	first, firstReady := startBlockedTeamsProjectCommand(t, firstContext)
 	waitTeamsProjectReady(t, first, firstReady)
@@ -207,7 +209,7 @@ func TestTeamsProjectIsolationConcurrentCancellationLeavesUnrelatedProcessRespon
 		if !errors.Is(first.err, context.Canceled) {
 			t.Fatalf("first cancellation lost its cause: %v", first.err)
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("first cancelled probe was not joined")
 	}
 	requireTeamsIsolationResponsive(t, unrelated)
@@ -218,7 +220,7 @@ func TestTeamsProjectIsolationConcurrentCancellationLeavesUnrelatedProcessRespon
 	case <-second.probe:
 	case <-second.done:
 		t.Fatalf("concurrent probe ended with its sibling: %v", second.err)
-	case <-time.After(15 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("concurrent probe stopped responding")
 	}
 	cancelSecond()

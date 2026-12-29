@@ -14,6 +14,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
 
@@ -93,7 +94,7 @@ func (f *darwinEndpointPeerFixture) close(t *testing.T) bool {
 		}
 	}
 	if f.started {
-		cleanup, stop := context.WithTimeout(context.Background(), testsupport.NativeObservationTimeout)
+		cleanup, stop := context.WithTimeout(context.Background(), hanglimit.Duration)
 		defer stop()
 		select {
 		case <-f.done:
@@ -112,7 +113,7 @@ func (f *darwinEndpointPeerFixture) close(t *testing.T) bool {
 // This native test's server is the current process, so PID and effective UID
 // come from an independent oracle. It also verifies no protocol bytes are sent.
 func TestObserveUnixEndpointPeerDarwinNativeCredentials(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), testsupport.NativeObservationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	deadline, finite := ctx.Deadline()
 	if !finite {
@@ -138,7 +139,7 @@ func TestObserveUnixEndpointPeerDarwinNativeCredentials(t *testing.T) {
 
 func TestObserveUnixEndpointPeerDarwinRefusesInvalidCalls(t *testing.T) {
 	path := filepath.Join(testsupport.CanonicalTemp(t), "missing")
-	finite, stop := context.WithTimeout(context.Background(), testsupport.NativeObservationTimeout)
+	finite, stop := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer stop()
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()

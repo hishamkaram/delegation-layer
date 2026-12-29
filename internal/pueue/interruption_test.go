@@ -21,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // callerTermination ends a caller's own context before a supervisor command
@@ -403,7 +404,7 @@ func (p *runningProbe) interrupt(t *testing.T, observe func(context.Context) (*C
 	t.Cleanup(func() {
 		cancel()
 		p.release(t)
-		if !receive(15 * time.Second) {
+		if !receive(hanglimit.Duration) {
 			p.fake.retain = true
 			t.Error("interrupted observation did not return; retaining fixture files its command may still use")
 		}
@@ -418,11 +419,11 @@ func (p *runningProbe) interrupt(t *testing.T, observe func(context.Context) (*C
 		received = true
 		p.fake.cleanupPending = transport.PendingFrom(got.err)
 		t.Fatalf("observation ended before the gated command started: %v", got.err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("gated supervisor command did not start")
 	}
 	cancel()
-	if !receive(10 * time.Second) {
+	if !receive(hanglimit.Duration) {
 		t.Fatal("observation did not return after the caller canceled")
 	}
 	return ctx, got.client, got.err

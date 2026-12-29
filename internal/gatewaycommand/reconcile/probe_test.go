@@ -30,6 +30,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // probeFakeSupervisorScript answers the version probe and an empty status
@@ -276,7 +277,7 @@ func (p *runningGatewayProbe) observe(t *testing.T, ctx context.Context, cancel 
 		}
 		select {
 		case <-done:
-		case <-time.After(30 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			p.fake.retain.Store(true)
 			t.Error("repair-context observation did not close its supervisor commands")
 		}
@@ -294,7 +295,7 @@ func (p *runningGatewayProbe) observe(t *testing.T, ctx context.Context, cancel 
 		default:
 		}
 		t.Fatalf("observation ended before the gated command started: %v", err)
-	case <-time.After(30 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("gated supervisor command did not start")
 	}
 	if cancel != nil {
@@ -304,7 +305,7 @@ func (p *runningGatewayProbe) observe(t *testing.T, ctx context.Context, cancel 
 	case err := <-done:
 		closed = true
 		return err
-	case <-time.After(30 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("repair-context observation did not return after its command started")
 		return nil
 	}

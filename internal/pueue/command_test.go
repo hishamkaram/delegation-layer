@@ -4,11 +4,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/commandclass"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // TestControlOwnerProcessClassifiesStatusCompletion runs real status capture
@@ -40,7 +40,7 @@ func TestControlOwnerProcessClassifiesStatusCompletion(t *testing.T) {
 			t.Run(testCase.name+"/"+path, func(t *testing.T) {
 				command := exec.Command(executable)
 				command.Dir = filepath.Dir(executable)
-				result, err := transport.ObserveCommand(t.Context(), start(t, command), 2*time.Second)
+				result, err := transport.ObserveCommand(t.Context(), start(t, command), hanglimit.Duration)
 				if err == nil || !result.Started || result.ExitCode != 1 {
 					t.Fatalf("status result = %+v, %v", result, err)
 				}

@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestHeldProbeCleanupHoldsResourcesUntilProbeExits(t *testing.T) {
@@ -39,7 +41,7 @@ func TestHeldProbeCleanupHoldsResourcesUntilProbeExits(t *testing.T) {
 		<-cleaned
 	})
 
-	reportTimer := time.NewTimer(2 * heldProbeJoinWatchdog)
+	reportTimer := time.NewTimer(heldProbeJoinWatchdog + hanglimit.Duration)
 	defer reportTimer.Stop()
 	select {
 	case <-owner.reported:
@@ -58,7 +60,7 @@ func TestHeldProbeCleanupHoldsResourcesUntilProbeExits(t *testing.T) {
 	assertClosed(t, cancelled, "probe cleanup reached its watchdog without cancelling the caller")
 	assertClosed(t, gate.released, "probe cleanup did not release the held status after its watchdog")
 	releaseProbe()
-	joinTimer := time.NewTimer(heldProbeJoinWatchdog)
+	joinTimer := time.NewTimer(hanglimit.Duration)
 	defer joinTimer.Stop()
 	select {
 	case sawReturned := <-resourceSawProbeReturned:

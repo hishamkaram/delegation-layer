@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestDaemonGuardStartedChildAlwaysReaped(t *testing.T) {
@@ -107,7 +108,7 @@ func daemonGuardPublishedPID(data []byte) (int, error) {
 
 func waitDaemonGuardChildReaped(t *testing.T, pidPath string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(hanglimit.Duration)
 	for time.Now().Before(deadline) {
 		data, err := os.ReadFile(pidPath)
 		if errors.Is(err, os.ErrNotExist) {

@@ -4,6 +4,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // The heap sampler's owner is the one goroutine that calls stop. That owner
@@ -32,7 +34,7 @@ func TestHeapSamplerStopKeepsItsQuitChannelForTheWorker(t *testing.T) {
 		}
 		sampler.peak = knownPeak
 	}()
-	guard := time.AfterFunc(10*time.Second, func() { close(abort) })
+	guard := time.AfterFunc(hanglimit.Duration, func() { close(abort) })
 	first := sampler.Stop()
 	second := sampler.Stop()
 	guardFired := !guard.Stop()

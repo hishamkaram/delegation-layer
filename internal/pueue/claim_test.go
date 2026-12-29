@@ -14,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // A claimed submission is claimed only after the gate proves: a gate that
@@ -147,7 +148,7 @@ func TestStagedInspectionClaimFollowsTheQueueIdentityLease(t *testing.T) {
 	}()
 	select {
 	case <-held:
-	case <-time.After(30 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("queue writer never held the identity lock")
 	}
 	launch := protocol.Launch{RunnerExecutable: fake.executable, RootPath: store.Root, Supervised: true}

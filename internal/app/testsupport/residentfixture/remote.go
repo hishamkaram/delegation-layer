@@ -18,6 +18,7 @@ import (
 	infraclient "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/client"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // Remote holds the namespace until the child Wait and owner closure both finish.
@@ -35,7 +36,7 @@ func (r *Remote) Start(t *testing.T, store *taskdir.Store, registry func() predi
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	lease, acquired, err := infrastructure.TryAcquireLease(ctx, filepath.Join(store.Root, ".infrastructure-owner.lock"))
 	if err != nil || !acquired {
@@ -54,7 +55,7 @@ func (r *Remote) Start(t *testing.T, store *taskdir.Store, registry func() predi
 		if closeErr := lease.Close(); closeErr != nil {
 			t.Error(closeErr)
 		}
-		cleanup, finish := context.WithTimeout(context.Background(), 30*time.Second)
+		cleanup, finish := context.WithTimeout(context.Background(), hanglimit.Duration)
 		defer finish()
 		if started {
 			if closeRemoteResourceResident(t, cleanup, reader, reference, done, &output) {

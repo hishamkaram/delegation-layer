@@ -97,7 +97,7 @@ func awaitDaemonBirth(t *testing.T, birth func() (processidentity.ProcessRef, bo
 	if birth == nil {
 		t.Fatal("started child has no birth future")
 	}
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(hanglimit.Duration)
 	defer deadline.Stop()
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
@@ -207,7 +207,7 @@ func assertDaemonBirthGetterUnready(t *testing.T, birth func() (processidentity.
 
 func awaitDaemonBirthChildExit(t *testing.T, reference processidentity.ProcessRef) {
 	t.Helper()
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(hanglimit.Duration)
 	defer deadline.Stop()
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
@@ -251,7 +251,7 @@ func TestDaemonWaitHelper(t *testing.T) {
 	if address == "" {
 		return
 	}
-	connection, err := net.DialTimeout("tcp", address, 5*time.Second)
+	connection, err := net.DialTimeout("tcp", address, hanglimit.Duration)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,7 +512,7 @@ func joinDaemonWait(t *testing.T, done <-chan struct{}) bool {
 	select {
 	case <-done:
 		return true
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Error("owned daemon Wait did not finish")
 		return false
 	}

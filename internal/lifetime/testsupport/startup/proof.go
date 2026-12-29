@@ -22,6 +22,7 @@ import (
 	lifetimesession "github.com/hishamkaram/delegation-layer/internal/lifetime/session"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/placementobs"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -345,7 +346,7 @@ func (p *independentStartupProbe) cleanup(t *testing.T) {
 		}
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	stopErr := p.stopFixtures()
 	joinErr := p.joinCreators(ctx)

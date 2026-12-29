@@ -52,6 +52,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	taskworkspace "github.com/hishamkaram/delegation-layer/internal/task/workspacebinding"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	gitrepocontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/gitrepo"
 	registrationcontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/registration"
 	usecontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/use"
@@ -305,7 +306,7 @@ func (g *baselineGuardian) finish(t *testing.T) error {
 	case <-g.done:
 		g.owner.SetActive(false)
 		return g.err
-	case <-time.After(15 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("native guardian did not finalize and join its worker")
 		return nil
 	}
@@ -524,7 +525,7 @@ func (f *nativeBaselineTask) runDeadlineGuardian(t *testing.T, worker *exec.Cmd)
 	case <-waited:
 		select {
 		case <-done:
-		case <-time.After(15 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Fatal("deadline guardian did not finalize after worker exit")
 		}
 	case <-ctx.Done():
@@ -628,7 +629,7 @@ func runBaselineDeadlineWorker(t *testing.T, taskID string, launch Launch) {
 	select {
 	case result = <-done:
 		joined = true
-	case <-time.After(30 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("task deadline did not join baseline Git within the independent watchdog")
 	}
 	assertBaselineDeadlineDisposition(t, result)
@@ -676,7 +677,7 @@ func awaitBaselineGitEntry(t *testing.T, ready *os.File, done <-chan commandcapt
 		}
 	case result := <-done:
 		return result, true
-	case <-time.After(15 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("native baseline Git did not acknowledge entry")
 	}
 	return commandcapture.Result{}, false

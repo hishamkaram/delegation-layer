@@ -135,7 +135,7 @@ func testRunnerUpgradeProbeError(t *testing.T, name string, want error) {
 		replacements = append(replacements, fixture.replacement)
 	}
 	lease := supervisorLeaseTestHold(t, fixture.replacement.RootPath, WithSupervisorLease)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	err := fixture.supervisor.client.ReplaceQueuedRunnerCommands(ctx, replacements)
 	supervisorLeaseTestSettleClient(t, fixture.supervisor.client, err)
@@ -192,7 +192,7 @@ func newRunnerUpgradeProbeFixture(t *testing.T) runnerUpgradeProbeFixture {
 	if err = os.WriteFile(filepath.Join(root, "root.json"), rootRecord, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err = WithBootstrapLock(ctx, root, func() error { return nil }); err != nil {
 		t.Fatal(err)
@@ -263,7 +263,7 @@ type runnerUpgradeProbeCall struct {
 
 func startRunnerUpgradeProbeCall(t *testing.T, fixture runnerUpgradeProbeFixture, release func()) *runnerUpgradeProbeCall {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	call := &runnerUpgradeProbeCall{ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	t.Cleanup(func() {
 		release()

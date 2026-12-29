@@ -3,7 +3,6 @@ package pueue
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/controlpin"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/drainread"
@@ -12,6 +11,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // This fixture owns all daemon Starts in its scratch root. Its closed Wait
@@ -61,7 +61,7 @@ func coldNativeUpgradeFixture(t *testing.T) (nativePrivateSupervisorFixture, *Cl
 
 func TestPrivateSupervisorNativeUpgradeRecoversColdPredecessor(t *testing.T) {
 	f, client, owner, pin := coldNativeUpgradeFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var accepted, advanced upgradestate.PrivateUpgradeObservation
 	err := WithExistingBootstrapLockContext(ctx, f.stateRoot, func(locked context.Context) error {
