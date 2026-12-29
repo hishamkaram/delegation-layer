@@ -34,8 +34,12 @@ type budgetOwner struct {
 	cause           string
 	silenceDuration time.Duration
 	silenceActive   bool
-	lastOutput      time.Time
-	activity        chan struct{}
+	// silencePaused holds while the task waits for a person's answer.
+	silencePaused bool
+	// silenceSince starts the current silence window: the last output, or the
+	// end of the last pause.
+	silenceSince time.Time
+	activity     chan struct{}
 }
 
 func armBudget(clock expiry.Clock, budget time.Duration, opts Options) (*budgetOwner, time.Time) {
@@ -120,7 +124,7 @@ func (b *budgetOwner) prepareExpiry(deadline time.Time, opts Options) (expiry.Bu
 	var err error
 	if b.cause == silencepolicy.StopCauseOutputSilence {
 		if stopper, ok := opts.Stopper.(expiry.CauseStopper); ok {
-			request, err = stopper.PrepareStop(b.lastOutput.Add(b.silenceDuration), b.cause)
+			request, err = stopper.PrepareStop(b.silenceDeadline(), b.cause)
 		} else {
 			err = errors.New("output silence expired without a cause-aware stop capability")
 		}
@@ -279,9 +283,8 @@ func (b *budgetOwner) awaitExpiry(ctx context.Context, opts Options) bool {
 			silenceC = nil
 		}
 		now := b.clock.Now()
-		if !b.completed && !b.expired && b.silenceActive && b.silenceDuration > 0 {
-			deadline := b.lastOutput.Add(b.silenceDuration)
-			if !now.Before(deadline) {
+		if !b.completed && !b.expired && b.silenceCounting() {
+			if b.silenceExpired(now) {
 				b.expired = true
 				if !b.wallExpired(now) {
 					b.cause = silencepolicy.StopCauseOutputSilence
@@ -291,7 +294,7 @@ func (b *budgetOwner) awaitExpiry(ctx context.Context, opts Options) bool {
 				b.mu.Unlock()
 				return true
 			}
-			silence = b.clock.NewTimer(deadline.Sub(now))
+			silence = b.clock.NewTimer(b.silenceDeadline().Sub(now))
 			silenceC = silence.C()
 		}
 		b.mu.Unlock()
@@ -308,8 +311,8 @@ func (b *budgetOwner) providerStarted() {
 	b.mu.Lock()
 	if b.silenceDuration > 0 && !b.completed && !b.expired {
 		b.silenceActive = true
-		if b.lastOutput.IsZero() {
-			b.lastOutput = b.clock.Now()
+		if b.silenceSince.IsZero() {
+			b.silenceSince = b.clock.Now()
 		}
 	}
 	b.mu.Unlock()
@@ -321,8 +324,8 @@ func (b *budgetOwner) outputActivity() {
 	if b.silenceDuration > 0 && !b.completed && !b.expired {
 		now := b.clock.Now()
 		// Delayed timer delivery cannot let overdue output renew an elapsed window.
-		if !b.silenceActive || now.Before(b.lastOutput.Add(b.silenceDuration)) {
-			b.lastOutput = now
+		if !b.silenceExpired(now) {
+			b.silenceSince = now
 		}
 	}
 	b.mu.Unlock()
@@ -333,6 +336,29 @@ func (b *budgetOwner) providerWaited() {
 	b.mu.Lock()
 	b.silenceActive = false
 	b.mu.Unlock()
+	b.wakeActivity()
+}
+
+// setSilencePaused stops counting silence while a person's answer is awaited
+// and starts a full window when the wait ends. The budget keeps running. A
+// limit that already elapsed is recorded first, so a pause cannot revive it.
+func (b *budgetOwner) setSilencePaused(paused bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.silenceDuration == 0 || b.completed || b.expired || b.silencePaused == paused {
+		return
+	}
+	if b.observeClockExpiryLocked(Options{}) {
+		select {
+		case b.wake <- struct{}{}:
+		default:
+		}
+		return
+	}
+	b.silencePaused = paused
+	if !paused {
+		b.silenceSince = b.clock.Now()
+	}
 	b.wakeActivity()
 }
 
@@ -348,7 +374,7 @@ func (b *budgetOwner) wakeActivity() {
 func (b *budgetOwner) observeClockExpiryLocked(opts Options) bool {
 	now := b.clock.Now()
 	wall := b.wallExpired(now)
-	silence := b.silenceActive && b.silenceDuration > 0 && !now.Before(b.lastOutput.Add(b.silenceDuration))
+	silence := b.silenceExpired(now)
 	if !wall && !silence {
 		return false
 	}
@@ -361,6 +387,19 @@ func (b *budgetOwner) observeClockExpiryLocked(opts Options) bool {
 		opts.emit("deadline-observed")
 	}
 	return true
+}
+
+// The silence rules below read state guarded by mu.
+func (b *budgetOwner) silenceCounting() bool {
+	return b.silenceDuration > 0 && b.silenceActive && !b.silencePaused
+}
+
+func (b *budgetOwner) silenceDeadline() time.Time {
+	return b.silenceSince.Add(b.silenceDuration)
+}
+
+func (b *budgetOwner) silenceExpired(now time.Time) bool {
+	return b.silenceCounting() && !now.Before(b.silenceDeadline())
 }
 
 func (b *budgetOwner) wallExpired(now time.Time) bool {
