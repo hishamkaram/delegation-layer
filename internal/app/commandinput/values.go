@@ -103,6 +103,8 @@ type MessageOptions struct {
 	RequestID    string
 	Answers      string
 	AnswersBytes []byte
+	// Author is the label the caller chose, or empty for the surface's name.
+	Author string
 }
 
 type UpgradeOptions struct {

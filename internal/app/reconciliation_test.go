@@ -137,6 +137,13 @@ func TestRemoteChangedPinRetainsInteractionEvents(t *testing.T) {
 
 func remoteInteractiveBoundaryFixture(t *testing.T) *remoteServerFixture {
 	t.Helper()
+	return remoteInteractiveFixture(t, taskinteraction.CurrentVersion)
+}
+
+// remoteInteractiveFixture starts a task whose runner records this journal
+// version; zero is the previous release.
+func remoteInteractiveFixture(t *testing.T, version int) *remoteServerFixture {
+	t.Helper()
 	fixture := newRemoteServerFixture(t, false)
 	request, meta, err := fixture.td.PreparedRecords()
 	if err != nil {
@@ -181,10 +188,10 @@ func remoteInteractiveBoundaryFixture(t *testing.T) *remoteServerFixture {
 	if err = td.BeginInteraction(); err != nil {
 		t.Fatal(err)
 	}
-	if err = td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn-1", Capabilities: &taskinteraction.InteractionCapabilities{Clarification: true, Steering: true}}); err != nil {
+	if err = td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn-1", Capabilities: &taskinteraction.InteractionCapabilities{Version: version, Clarification: true, Steering: true}}); err != nil {
 		t.Fatal(err)
 	}
-	fixture.td = td
+	fixture.td, fixture.permit = td, permit
 	return fixture
 }
 

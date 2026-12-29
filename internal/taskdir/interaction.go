@@ -10,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/reason"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/task/startedrecord"
@@ -109,6 +110,14 @@ func (td *TaskDir) appendInteraction(state interactionjournal.Snapshot, event ta
 }
 
 func (td *TaskDir) appendInteractionContext(ctx context.Context, state interactionjournal.Snapshot, event taskinteraction.InteractionEvent) error {
+	if event.Delivery != nil {
+		delivery := *event.Delivery
+		var err error
+		if delivery.Reason, err = reason.Bound(delivery.Reason); err != nil {
+			return err
+		}
+		event.Delivery = &delivery
+	}
 	name, data, err := state.Encode(td.store.RootID, td.TaskID, event)
 	if err != nil {
 		return err
@@ -141,13 +150,22 @@ func (td *TaskDir) InteractionState() (taskinteraction.InteractionState, error) 
 	_, state, err := td.interactionRecords()
 	if err == nil && !state.Closed {
 		if openErr := td.interactionOpen(state.InteractionState); prooferr.DecisionIs(openErr, taskinteraction.ErrInteractionClosed) {
-			state.Closed = true
-			state.PendingRequests = nil
+			state.InteractionState = endedByRecords(state.InteractionState)
 		} else if openErr != nil && !errors.Is(openErr, taskinteraction.ErrInteractionUnavailable) {
 			return state.InteractionState, openErr
 		}
 	}
 	return state.InteractionState, err
+}
+
+// endedByRecords ends a state whose journal has no closed event. The previous
+// release left queued messages as they were here and wrote no pending list.
+func endedByRecords(state taskinteraction.InteractionState) taskinteraction.InteractionState {
+	if state.Capabilities.AcceptsVersion2() {
+		return taskinteraction.Ended(state)
+	}
+	state.Closed, state.PendingRequests = true, nil
+	return state
 }
 
 // InteractionEvents returns a bounded page. The cursor advances only over returned records.
@@ -159,25 +177,47 @@ func (td *TaskDir) InteractionEvents(after uint64) ([]taskinteraction.Interactio
 	return interactionpage.Events(events, state.InteractionState, after)
 }
 
-func (td *TaskDir) interactionOpen(state taskinteraction.InteractionState) error {
+// interactionEndRecorded reports whether saved records alone prove the end.
+// They stay valid in a copied root, where leases and clocks do not.
+func (td *TaskDir) interactionEndRecorded() (bool, error) {
+	if finished, err := td.interactionFinished(); err != nil || finished {
+		return finished, err
+	}
+	return td.interactionStopped()
+}
+
+func (td *TaskDir) interactionFinished() (bool, error) {
 	for _, name := range []string{"provider.exit", "outcome.json"} {
 		exists, err := td.store.entryExists(filepath.Join(td.Dir, name))
-		if err != nil {
-			return err
+		if err != nil || exists {
+			return exists, err
 		}
-		if exists {
-			return taskinteraction.ErrInteractionClosed
-		}
+	}
+	return false, nil
+}
+
+func (td *TaskDir) interactionStopped() (bool, error) {
+	stops, err := td.ReadStopRecords()
+	return len(stops) > 0, err
+}
+
+func (td *TaskDir) interactionOpen(state taskinteraction.InteractionState) error {
+	finished, err := td.interactionFinished()
+	if err != nil {
+		return err
+	}
+	if finished {
+		return taskinteraction.ErrInteractionClosed
 	}
 	req, err := td.configuredInteractionRequest()
 	if err != nil {
 		return err
 	}
-	stops, err := td.ReadStopRecords()
+	stopped, err := td.interactionStopped()
 	if err != nil {
 		return err
 	}
-	if len(stops) > 0 {
+	if stopped {
 		return taskinteraction.ErrInteractionClosed
 	}
 	// A queued task has no runner yet. Once the launch guard exists, loss of
@@ -211,41 +251,90 @@ func (td *TaskDir) interactionDeadlineOpen(req *taskspec.TaskRecord, state taski
 	return interactiondeadline.Open(req, state, started, time.Now)
 }
 
-// SubmitInteraction is idempotent by message ID and does not contact a provider.
-func (td *TaskDir) SubmitInteraction(message taskinteraction.InteractionMessage) (taskinteraction.InteractionDelivery, error) {
-	return td.SubmitInteractionContext(context.Background(), message)
+// InteractionReceipt reports one admitted message. AuthorDropped means the
+// task's runner predates author labels, so the message was stored without one.
+type InteractionReceipt struct {
+	Delivery      taskinteraction.InteractionDelivery
+	AuthorDropped bool
 }
 
+// SubmitInteraction is idempotent by message ID and does not contact a provider.
+func (td *TaskDir) SubmitInteraction(message taskinteraction.InteractionMessage) (taskinteraction.InteractionDelivery, error) {
+	receipt, err := td.SubmitInteractionContext(context.Background(), message, nil)
+	return receipt.Delivery, err
+}
+
+// AdmissionCheck is a caller's own reason to refuse a message it would newly record.
+type AdmissionCheck func(taskinteraction.InteractionMessage, taskinteraction.InteractionState) error
+
 // SubmitInteractionContext retains the caller lifetime while recording an idempotent inbox message.
-func (td *TaskDir) SubmitInteractionContext(ctx context.Context, message taskinteraction.InteractionMessage) (receipt taskinteraction.InteractionDelivery, resultErr error) {
+// An optional check sees the state the message would join. A repeat of a recorded
+// message still returns its receipt, and a lost reply its winner, without it.
+func (td *TaskDir) SubmitInteractionContext(ctx context.Context, message taskinteraction.InteractionMessage, check AdmissionCheck) (receipt InteractionReceipt, resultErr error) {
 	resultErr = td.withInteractionContext(ctx, func() error {
 		events, state, err := td.interactionRecords()
 		if err != nil {
 			return err
 		}
-		existing, exists, replayErr := interactionqueue.Replay(message, events, state.InteractionState)
-		if exists || replayErr != nil {
-			receipt = existing
-			if replayErr != nil {
-				return replayErr
-			}
-			// A previously visible link may have survived a failed directory barrier.
-			// Re-establish durability before acknowledging a retry.
-			return td.store.barrierDir(filepath.Join(td.Dir, "interaction"))
+		if message.Author != "" && !state.Capabilities.AcceptsVersion2() {
+			message.Author, receipt.AuthorDropped = "", true
+		}
+		settled := false
+		if receipt.Delivery, settled, err = td.settledInteraction(message, events, state.InteractionState); settled || err != nil {
+			return err
 		}
 		if err = td.interactionOpen(state.InteractionState); err != nil {
 			return err
 		}
-		if err = interactionqueue.Prepare(&message, events, state.InteractionState); err != nil {
+		if check != nil {
+			if err = check(message, state.InteractionState); err != nil {
+				return err
+			}
+		}
+		if err = interactionqueue.Prepare(&message, state.InteractionState); err != nil {
 			return err
 		}
 		if err = td.appendInteractionContext(ctx, state, taskinteraction.InteractionEvent{Kind: "message", Message: &message}); err != nil {
 			return err
 		}
-		receipt = taskinteraction.InteractionDelivery{MessageID: message.ID, State: "queued"}
+		receipt.Delivery = taskinteraction.InteractionDelivery{MessageID: message.ID, State: "queued"}
 		return nil
 	})
 	return receipt, resultErr
+}
+
+// settledInteraction answers a message from what the journal already holds: the
+// first receipt of the same message, or the reply that won its request.
+func (td *TaskDir) settledInteraction(message taskinteraction.InteractionMessage, events []taskinteraction.InteractionEvent, state taskinteraction.InteractionState) (taskinteraction.InteractionDelivery, bool, error) {
+	existing, replayed, err := interactionqueue.Replay(message, events, state)
+	if err != nil {
+		return existing, true, err
+	}
+	winner := ""
+	if !replayed {
+		if winner = interactionqueue.Winner(message, events); winner == "" {
+			return existing, false, nil
+		}
+	}
+	if err = td.confirmInteractions(); err != nil {
+		return existing, true, err
+	}
+	if winner != "" {
+		return existing, true, &taskinteraction.ReplyConflictError{RequestID: message.RequestID, WinnerMessageID: winner}
+	}
+	return existing, true, nil
+}
+
+// confirmInteractions proves earlier messages durable before a caller acts on
+// them. A visible link may have survived a failed directory barrier.
+func (td *TaskDir) confirmInteractions() error {
+	directory := filepath.Join(td.Dir, "interaction")
+	if td.store.faultInjector != nil {
+		if err := td.store.faultInjector.OnDirBarrier(directory); err != nil {
+			return err
+		}
+	}
+	return td.store.barrierDir(directory)
 }
 
 // NextInteraction reserves a single delivery before any bytes enter native stdin.

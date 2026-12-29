@@ -6,6 +6,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/content"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
@@ -14,6 +15,9 @@ func Validate(a commandinput.Values) error {
 		return nil
 	}
 	if err := recordid.ValidateTaskID(a.MessageID); err != nil {
+		return err
+	}
+	if err := author.Validate(a.Author); err != nil {
 		return err
 	}
 	if a.Command == "reply" {
@@ -33,6 +37,7 @@ func Validate(a commandinput.Values) error {
 func Register(fs *flag.FlagSet, a *commandinput.Values) bool {
 	if a.Command == "reply" || a.Command == "steer" {
 		fs.StringVar(&a.MessageID, "id", "", "idempotent message ID")
+		fs.StringVar(&a.Author, "author", "", "label naming who wrote the message; not proof of identity (default: cli)")
 		if a.Command == "reply" {
 			fs.StringVar(&a.RequestID, "request", "", "pending request ID")
 			fs.StringVar(&a.Answers, "answers", "", "answers JSON file")

@@ -65,7 +65,7 @@ func (state Snapshot) Encode(root, id string, event taskinteraction.InteractionE
 	if err != nil {
 		return "", nil, err
 	}
-	if err = interactionpage.CheckSize(data, state.InteractionState); err != nil {
+	if err = interactionpage.CheckSize(data, state.InteractionState, maxInteractionRecords); err != nil {
 		return "", nil, err
 	}
 	reserve := interactionCloseReserve

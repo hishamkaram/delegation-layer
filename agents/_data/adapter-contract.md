@@ -204,6 +204,12 @@ A successor may use either mode: `PrepareSuccessorCandidate` selects the output
 rule for the successor's own mode, not the predecessor's. Rebuilding an existing
 task still requires its recorded rule.
 
+A question offers `Options`, answered by their own text, or `Choices`, answered
+by their value; never both. Use `Choices` when the provider identifies an option
+by something other than the text it shows. The core delivers the value unchanged
+and refuses a label. Adapters do not translate labels or set the interaction
+version; the runner stamps it.
+
 Replies never authorize other tools or change permissions. Unknown native
 permission requests are denied rather than converted to clarification.
 Delivery reservation is durable before writing; uncertain messages are never

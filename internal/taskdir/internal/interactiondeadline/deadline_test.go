@@ -11,13 +11,14 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/startedrecord"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/interactionfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/interactionjournal"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
 )
 
-func TestInteractionDeadlineClosesObservationAndSubmission(t *testing.T) {
-	_, td := interactionfixture.Start(t, interactionfixture.DefaultBudget)
+func expireDeadline(t *testing.T, td *taskdir.TaskDir) {
+	t.Helper()
 	path := filepath.Join(td.Dir, "interaction", "00000000000000000001.json")
 	data, err := os.ReadFile(path)
 	testassert.Must(t, err)
@@ -27,6 +28,11 @@ func TestInteractionDeadlineClosesObservationAndSubmission(t *testing.T) {
 	data, err = controlrecord.MarshalCanonical(record)
 	testassert.Must(t, err)
 	testassert.Must(t, os.WriteFile(path, data, 0o600))
+}
+
+func TestInteractionDeadlineClosesObservationAndSubmission(t *testing.T) {
+	_, td := interactionfixture.Start(t, interactionfixture.DefaultBudget)
+	expireDeadline(t, td)
 	state, err := td.InteractionState()
 	testassert.Must(t, err)
 	if !state.Closed || len(state.PendingRequests) != 0 {
@@ -34,6 +40,34 @@ func TestInteractionDeadlineClosesObservationAndSubmission(t *testing.T) {
 	}
 	if _, err = td.SubmitInteraction(taskinteraction.InteractionMessage{ID: strings.Repeat("c", 32), Kind: "steer", Text: "late"}); !errors.Is(err, taskinteraction.ErrInteractionClosed) {
 		t.Fatalf("expired submission: %v", err)
+	}
+}
+
+// No runner writes a closed event here: only the deadline proves the end. The
+// previous release's tasks keep the output they had.
+func TestExpiredTaskNamesItsUnansweredQuestion(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		start func(*testing.T, time.Duration) (*taskdir.Store, *taskdir.TaskDir)
+		want  string
+	}{
+		{name: "this release", start: interactionfixture.Start, want: `"pending_requests":[],"unanswered_requests":[{"id":"question"`},
+		{name: "previous release", start: interactionfixture.StartPrevious, want: `"pending_requests":null,"deliveries":[{"message_id":"` + strings.Repeat("a", 32) + `","state":"queued"}]`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, td := test.start(t, interactionfixture.DefaultBudget)
+			testassert.Must(t, td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "question", TurnID: "turn-1", Questions: []taskinteraction.InteractionQuestion{{ID: "q", Text: "Which?", FreeText: true}}}}))
+			_, err := td.SubmitInteraction(taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", Text: "guidance"})
+			testassert.Must(t, err)
+			expireDeadline(t, td)
+			state, err := td.InteractionState()
+			testassert.Must(t, err)
+			data, err := controlrecord.MarshalCanonical(state)
+			testassert.Must(t, err)
+			if !state.Closed || !strings.Contains(string(data), test.want) {
+				t.Fatalf("expired state = %s; want %s", data, test.want)
+			}
+		})
 	}
 }
 

@@ -1486,6 +1486,17 @@ The runner journals questions, while reply/steer commands append messages under
 the journal's lock. Delivery is reserved durably before writing a native frame;
 uncertain delivery is not automatically replayed.
 
+The runner's `ready` event records `interaction_version`. Writers add an author or
+option values to a journal only when that version is present, because journals are
+decoded strictly and an earlier runner would reject the new field. A remote
+destination declares the same support as `interaction-version-2` in its `Hello`.
+
+One pure function ends an interaction, whether the journal has a `closed` event or
+only stop, deadline or outcome records prove the end. It moves pending requests to
+`unanswered_requests`, which is derived and never saved. Every accepted write
+leaves room for that ended state and for bounded delivery reasons, so closing
+cannot fail for size.
+
 Native completion closes input. The closed interaction journal is sealed with
 the streams, while the guardian retains cancellation and the original budget
 policy. Unlimited interaction has no wall deadline.

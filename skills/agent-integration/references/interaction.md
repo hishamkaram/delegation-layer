@@ -80,14 +80,21 @@ row; use `continue` to keep the predecessor's mode.
    --json` with that same root. Exit 3 is pending, not completion. Collection
    returns early when there is an outstanding native question.
 2. Read `interaction.pending_requests`. Use the returned request ID, question
-   IDs, options, `multiple`, and `free_text`; do not invent or guess IDs.
+   IDs, `options` or `choices`, `multiple`, and `free_text`; do not invent or
+   guess IDs.
 3. Answer facts already supplied by the user or verified during the task.
    Ask the user for missing preferences, business decisions, new scope, or
    authorization. Do not guess an answer to keep the worker moving. A question
    reply does not approve tool access or change the task's permission mode.
 4. Write one JSON object mapping **every question ID in that request** to an
-   array of answer strings. A single-choice question takes one value. Use exact
-   option labels unless `free_text` permits another answer. Example:
+   array of answer strings. A single-choice question takes one value. Answer
+   `options` with the exact option text. Answer `choices` with the `value` of a
+   choice and show its `label` to a person; a label sent as the answer is
+   refused, even with `free_text`, with
+   `failure.reason_code: answer_is_option_label`. The question is still open:
+   reply with the value under a new message ID. `free_text` permits any other
+   answer.
+   Example:
 
    ```json
    {"color": ["Blue"], "sections": ["Summary", "Evidence"]}
@@ -131,6 +138,28 @@ effort, workspace, permission, or budget. Once the turn ends, use `continue`
 for another authorized turn instead. Do not cancel and redispatch simply to
 send guidance.
 
+## Name who wrote a message
+
+Several people and agents can write to one task. Add `--author LABEL` to `reply`
+or `steer` so readers can tell them apart. The label is 1 to 128 bytes of text
+without control characters or outer spaces. It is the sender's own claim, not
+proof of identity. Without it, Delegate records the surface used: `cli`, `tui`
+or `gateway`. Human output shows a message without a label as `unknown author`.
+
+A task started by an earlier Delegate release, or one on a remote machine that
+runs an earlier release, cannot store a label. Delegate sends the message
+without it and adds the `author_not_recorded` diagnostic. The diagnostic is only
+about the label: read `delivery` and `error` to learn whether the message was
+accepted, and do not resend an accepted one.
+
+## When another answer won
+
+The first accepted reply to a question wins. A later reply with another message
+ID is refused with `failure.reason_code: request_already_answered` and
+`failure.next_action: stop_and_report`, also after the question or the task
+ended. `failure.winner_message_id` names the accepted reply. Read that message
+in `events` and report it; do not send another reply to the same request.
+
 ## Interpret delivery precisely
 
 | State | What it establishes |
@@ -141,10 +170,10 @@ send guidance.
 | `acknowledged` | A correlated native response acknowledged the message. This does not prove the model followed guidance. |
 | `rejected` | The message could not be delivered or the native protocol rejected it. Read the reason. |
 
-If a submission response was lost, repeat the **same message ID and exact
-content** to recover its receipt. Never allocate a fresh ID to retry an
+If a submission response was lost, repeat the **same message ID, exact content
+and author** to recover its receipt. Never allocate a fresh ID to retry an
 `unknown` delivery. Delegate will not replay an ambiguous native write.
-Changed content with an existing ID is a conflict. Observe the task instead
+Changed content or another author with an existing ID is a conflict. Observe the task instead
 of guessing whether it consumed the message.
 
 `events TASK_ID --after SEQUENCE --watch 30s --json` returns a bounded event
@@ -154,7 +183,16 @@ state are progress evidence, not a replacement for `collect` and `outcome`.
 Waiting for an answer consumes the original execution budget; it does not
 pause or extend it. An open question does pause an opt-in
 [output-silence limit](continuation.md#output-silence-policy). `interaction.deadline` shows the recorded wall-clock
-boundary when execution has started. If the task ends while waiting, do not
-reply to the old request. Follow the ordinary continuation guidance only when
+boundary when execution has started. If the task ends while waiting, the open
+questions move from `interaction.pending_requests` to
+`interaction.unanswered_requests`. That means unresolved at the end; `deliveries`
+shows whether an answer had been sent. A task started by an earlier release does
+not list them. Do not reply to an ended task. Follow the ordinary continuation guidance only when
 Delegate reports the task resumable. Preserve any verified answers in the new
 brief; uncertain delivery must not become an automatic replay.
+
+## After an upgrade
+
+An event watch or terminal workbench left open from the earlier release cannot
+read interactive tasks started by the new one and reports an error. Restart it.
+Tasks started before the upgrade stay readable and still accept replies.

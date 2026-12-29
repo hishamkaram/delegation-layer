@@ -14,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/taskfacts"
 )
 
 func Observe(ctx context.Context, request remoteprotocol.Request, response remoteprotocol.Response, expected *taskdir.RootPin, open func(context.Context, string, *taskdir.RootPin) (*taskdir.ReadOnlyStore, error)) remoteprotocol.Response {
@@ -49,14 +50,35 @@ func read(ctx context.Context, reader *taskdir.ReadOnlyStore, request remoteprot
 	}
 	envelope.RootID, envelope.TaskID = response.Identity.RootID, request.TaskID
 	taskview.FillInspection(&envelope, evidence.Inspection)
-	if request.Operation == remoteprotocol.Events {
+	switch {
+	case request.Operation == remoteprotocol.Events:
 		state, events, cursor, readErr := reader.ReadTaskInteraction(ctx, request.TaskID, request.After)
 		if readErr != nil {
 			return envelope, readErr
 		}
 		envelope.Interaction, envelope.Events, envelope.Cursor = &state, events, &cursor
+	case saved.RequestedConfig.Interactive && (request.Operation == remoteprotocol.Status || request.Operation == remoteprotocol.Collect):
+		err = endedInteraction(ctx, reader, evidence.Inspection, &envelope)
 	}
-	return envelope, nil
+	return envelope, err
+}
+
+// endedInteraction adds the interaction once saved records prove that it ended.
+// This root is a copy, so an open journal says nothing about a live task. As in
+// a local read, a damaged journal cannot hide a published outcome. Tasks of the
+// previous release keep the output they had, which has no interaction here.
+func endedInteraction(ctx context.Context, reader *taskdir.ReadOnlyStore, inspection *taskfacts.TaskInspection, envelope *controlresponse.Envelope) error {
+	state, _, _, err := reader.ReadTaskInteraction(ctx, envelope.TaskID, 0)
+	if err != nil {
+		if inspection.Terminal() {
+			return nil
+		}
+		return err
+	}
+	if state.Closed && state.Capabilities.AcceptsVersion2() {
+		envelope.Interaction = &state
+	}
+	return nil
 }
 
 func Retired(ctx context.Context, pin taskdir.RootPin, request remoteprotocol.Request, response remoteprotocol.Response, cause error, open func(context.Context, string, *taskdir.RootPin) (*taskdir.ReadOnlyStore, error)) remoteprotocol.Response {

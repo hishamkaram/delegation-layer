@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/app/failureview"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/connectorfixture"
 
@@ -19,6 +20,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
 
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 )
 
 func interactiveConnectorFixture(t *testing.T) *connectorfixture.State {
@@ -50,7 +53,7 @@ func interactiveConnectorFixture(t *testing.T) *connectorfixture.State {
 		}
 	})
 	for _, operation := range []func() error{permit.Consume, func() error { return td.RecordStarted(0) }, td.BeginInteraction, func() error {
-		return td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn", Capabilities: &taskinteraction.InteractionCapabilities{Clarification: true, Steering: true}})
+		return td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn", Capabilities: &taskinteraction.InteractionCapabilities{Version: taskinteraction.CurrentVersion, Clarification: true, Steering: true}})
 	}, func() error {
 		return td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "question", TurnID: "turn", Blocking: true, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose", Options: []string{"Blue", "Red"}}}}})
 	}} {
@@ -101,6 +104,45 @@ func assertGuardedDelivery(t *testing.T, response controlresponse.Envelope, code
 	}
 }
 
+// The Gateway sees only labels. "Fast" is the first option's label and the
+// second one's value, so accepting it would choose the option not meant.
+func TestGatewayCannotAnswerAQuestionItSawWithoutValues(t *testing.T) {
+	f := interactiveConnectorFixture(t)
+	choices := []choice.Choice{{Label: "Fast", Value: "slow-id"}, {Label: "Slow", Value: "Fast"}}
+	if err := f.Task.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "valued", TurnID: "turn", Questions: []taskinteraction.InteractionQuestion{{ID: "mode", Text: "Choose", Choices: choices}}}}); err != nil {
+		t.Fatal(err)
+	}
+	answers := filepath.Join(t.TempDir(), "answers.json")
+	testfile.Write(t, answers, []byte(`{"mode":["Fast"]}`))
+	before := taskfiles.Snapshot(t, f.Task.Dir)
+	refused, code := f.Public(t, invoke, "reply", f.Request.TaskID, "--request", "valued", "--answers", answers, "--id", strings.Repeat("a", 32))
+	if code == 0 || refused.Delivery != nil || refused.Failure == nil || refused.Failure.Code != "interaction_request_invalid" || refused.Failure.ReasonCode != "option_values_not_shown" {
+		t.Fatalf("ambiguous label was not refused: %+v failure=%+v exit=%d", refused, refused.Failure, code)
+	}
+	if after := taskfiles.Snapshot(t, f.Task.Dir); !reflect.DeepEqual(before, after) {
+		t.Fatal("refused answer changed the task")
+	}
+}
+
+// A provider may ask again under a resolved request's ID. Repeating an accepted
+// reply recovers its receipt whatever is asked now.
+func TestGatewayRepeatKeepsItsReceiptAfterTheQuestionIsAskedAgainWithValues(t *testing.T) {
+	f := interactiveConnectorFixture(t)
+	answers := filepath.Join(t.TempDir(), "answers.json")
+	testfile.Write(t, answers, []byte(`{"color":["Blue"]}`))
+	id := strings.Repeat("a", 32)
+	first, code := f.Public(t, invoke, "reply", f.Request.TaskID, "--request", "question", "--answers", answers, "--id", id)
+	assertGuardedDelivery(t, first, code, id)
+	again := taskinteraction.InteractionRequest{ID: "question", TurnID: "turn", Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose", Choices: []choice.Choice{{Label: "Blue", Value: "b"}}}}}
+	for _, event := range []taskinteraction.InteractionEvent{{Kind: "resolved", RequestID: "question"}, {Kind: "request", Request: &again}} {
+		if err := f.Task.RecordInteraction(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repeated, code := f.Public(t, invoke, "reply", f.Request.TaskID, "--request", "question", "--answers", answers, "--id", id)
+	assertGuardedDelivery(t, repeated, code, id)
+}
+
 func TestGuardedInteractionConflictReturnsTypedSafeFailure(t *testing.T) {
 	f := interactiveConnectorFixture(t)
 	answers := filepath.Join(t.TempDir(), "private-answers.json")
@@ -115,6 +157,49 @@ func TestGuardedInteractionConflictReturnsTypedSafeFailure(t *testing.T) {
 	}
 	if strings.Contains(refused.Error, answers) || strings.Contains(refused.Error, "Red") {
 		t.Fatalf("guarded error exposed private input: %q", refused.Error)
+	}
+}
+
+func gatewayReply(t *testing.T, f *connectorfixture.State) func(id string) (controlresponse.Envelope, int) {
+	t.Helper()
+	answers := filepath.Join(t.TempDir(), "answers.json")
+	testfile.Write(t, answers, []byte(`{"color":["Blue"]}`))
+	return func(id string) (controlresponse.Envelope, int) {
+		return f.Public(t, invoke, "reply", f.Request.TaskID, "--request", "question", "--answers", answers, "--id", id)
+	}
+}
+
+func TestLateGatewayAnswerHidesTheWinnerItsClientRejects(t *testing.T) {
+	f := interactiveConnectorFixture(t)
+	reply := gatewayReply(t, f)
+	first, code := reply(strings.Repeat("a", 32))
+	assertGuardedDelivery(t, first, code, strings.Repeat("a", 32))
+	late, code := reply(strings.Repeat("b", 32))
+	if code == 0 || late.Failure == nil {
+		t.Fatalf("late guarded answer accepted: %+v exit=%d", late, code)
+	}
+	want := failureview.Failure{Code: "interaction_conflict", ReasonCode: "request_already_answered", Stage: "observe", NextAction: "stop_and_report"}
+	if !reflect.DeepEqual(*late.Failure, want) {
+		t.Fatalf("late guarded answer: %+v", *late.Failure)
+	}
+}
+
+func TestGatewayMessagesAreLabelledInTheJournalAndNotInItsEvents(t *testing.T) {
+	f := interactiveConnectorFixture(t)
+	first, code := gatewayReply(t, f)(strings.Repeat("a", 32))
+	assertGuardedDelivery(t, first, code, strings.Repeat("a", 32))
+	stored, _, err := f.Task.InteractionEvents(0)
+	if err != nil || stored[len(stored)-1].Message == nil || stored[len(stored)-1].Message.Author != author.Gateway {
+		t.Fatalf("stored events = %+v, %v; want the gateway label", stored, err)
+	}
+	events, code := f.Public(t, invoke, "events", f.Request.TaskID, "--after", "0")
+	if code != 0 || events.TaskRead == nil || events.TaskRead.Events == nil {
+		t.Fatalf("guarded events: %+v exit=%d", events, code)
+	}
+	for _, event := range *events.TaskRead.Events {
+		if event.Message != nil && event.Message.Author != "" || event.Capabilities != nil && event.Capabilities.Version != 0 {
+			t.Fatalf("event has a field that installed Gateways reject: %+v", event)
+		}
 	}
 }
 

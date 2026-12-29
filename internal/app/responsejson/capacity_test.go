@@ -77,7 +77,7 @@ func TestConnectorOutputBindingRejectsAuxiliaryRawOutsideTypedLogs(t *testing.T)
 	} {
 		response.Raw = []logdescriptor.LogDescriptor{{Path: "auxiliary descriptor"}}
 		projected := responsejson.ProjectConnectorOutput(response, connectorview.Binding)
-		if projected.Raw != nil || projected.TaskRead != response.TaskRead {
+		if projected.Raw != nil || !reflect.DeepEqual(projected.TaskRead, response.TaskRead) {
 			t.Fatalf("unrelated raw field survived or typed read was lost: %+v", projected)
 		}
 	}

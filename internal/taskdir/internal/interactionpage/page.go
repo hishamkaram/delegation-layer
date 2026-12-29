@@ -1,8 +1,12 @@
 package interactionpage
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/reason"
 )
 
 const (
@@ -30,31 +34,46 @@ func Events(events []taskinteraction.InteractionEvent, state taskinteraction.Int
 	return events[after:end], end, nil
 }
 
-func CheckSize(data []byte, state taskinteraction.InteractionState) error {
+// CheckSize refuses a record that is too long itself or leaves a state that is.
+// An open interaction must fit while it stays open, with every delivery that can
+// still change at its longest, and as it will end. The two forms differ: a
+// journal of the previous release drops its open questions when it ends, but its
+// runner still has to write deliveries before that. No record follows
+// lastSequence, so its cursor is the longest one.
+func CheckSize(data []byte, state taskinteraction.InteractionState, lastSequence uint64) error {
 	if len(data) > interactionPageBytes {
 		return controlrecord.ErrControlRecordTooBig
 	}
-	return validateInteractionSnapshotSize(state)
+	if state.Closed {
+		return checkStateSize(state)
+	}
+	state.Cursor = lastSequence
+	state.Deliveries = longestDeliveries(state.Deliveries)
+	if err := checkStateSize(state); err != nil {
+		return err
+	}
+	return checkStateSize(taskinteraction.Ended(state))
 }
 
-// Reserve response space for the full state, an event page and the CLI envelope.
-// Check closure as well: rejecting queued messages must remain observable.
-func validateInteractionSnapshotSize(state taskinteraction.InteractionState) error {
-	state.Deliveries = append([]taskinteraction.InteractionDelivery(nil), state.Deliveries...)
-	for range 2 {
-		encoded, err := controlrecord.MarshalCanonical(state)
-		if err != nil {
-			return err
-		}
-		if len(encoded) > interactionStateBytes {
-			return controlrecord.ErrControlRecordTooBig
-		}
-		if state.Closed {
-			return nil
-		}
-		if err = taskinteraction.ApplyInteractionEvent(&state, taskinteraction.InteractionEvent{Sequence: state.Cursor + 1, Kind: "closed"}); err != nil {
-			return err
-		}
+// checkStateSize reserves response space for the full state, an event page and
+// the CLI envelope.
+func checkStateSize(state taskinteraction.InteractionState) error {
+	encoded, err := controlrecord.MarshalCanonical(state)
+	if err != nil {
+		return err
+	}
+	if len(encoded) > interactionStateBytes {
+		return controlrecord.ErrControlRecordTooBig
 	}
 	return nil
+}
+
+func longestDeliveries(deliveries []taskinteraction.InteractionDelivery) []taskinteraction.InteractionDelivery {
+	longest := slices.Clone(deliveries)
+	for index := range longest {
+		if !longest[index].Final() {
+			longest[index].State, longest[index].Reason = "acknowledged", strings.Repeat("x", reason.MaxBytes)
+		}
+	}
+	return longest
 }

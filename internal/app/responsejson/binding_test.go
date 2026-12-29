@@ -1,6 +1,7 @@
 package responsejson_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
@@ -21,7 +22,7 @@ func TestBindingProjectionRetainsNegotiatedTaskReadFields(t *testing.T) {
 	interaction := &taskinteraction.InteractionState{Cursor: 7}
 	read := &taskread.Response{Version: 1, Operation: taskread.Events}
 	projected := responsejson.ProjectConnectorOutput(controlresponse.Envelope{TaskObservation: view, Interaction: interaction, TaskRead: read, InteractionMode: interactionmode.Interactive, ContinuedBy: &successorview.Response{}}, connectorview.Binding)
-	if projected.TaskObservation != view || projected.Interaction != interaction || projected.TaskRead != read {
+	if !reflect.DeepEqual(projected.TaskObservation, view) || !reflect.DeepEqual(projected.Interaction, interaction) || !reflect.DeepEqual(projected.TaskRead, read) {
 		t.Fatal("binding output stripped negotiated read facts")
 	}
 	if projected.InteractionMode != "" || projected.ContinuedBy != nil {

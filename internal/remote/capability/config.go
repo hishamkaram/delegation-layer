@@ -13,6 +13,10 @@ import (
 
 const OutputSilenceCapability = "output-silence-timeout-v1"
 
+// InteractionVersionCapability names support for the interaction fields added
+// in journal version 2.
+const InteractionVersionCapability = "interaction-version-2"
+
 var ErrCapabilityUnsupported = errors.New("remote capability unsupported")
 
 // PrepareExecutionBudgetConfig prevents an unlimited intent from being frozen

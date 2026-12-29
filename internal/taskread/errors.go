@@ -3,11 +3,14 @@ package taskread
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/commandstatus"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 	"github.com/hishamkaram/delegation-layer/internal/task/lockcontention"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
@@ -41,6 +44,17 @@ const (
 	ObservationFailed         Code = "observation_failed"
 )
 
+// RequestAlreadyAnswered is the reason code of a reply that lost to another.
+const RequestAlreadyAnswered = "request_already_answered"
+
+// OptionValuesNotShown is the reason code of a reply to a question whose option
+// values this caller did not receive. The question can be answered elsewhere.
+const OptionValuesNotShown = "option_values_not_shown"
+
+// AnswerIsOptionLabel is the reason code of a reply that sent an option's label.
+// The request stays open for a new message that sends the option's value.
+const AnswerIsOptionLabel = "answer_is_option_label"
+
 // Error keeps the actionable public category and the original local cause.
 // Unknown faults never acquire retry permission through string matching.
 type Error struct {
@@ -48,7 +62,9 @@ type Error struct {
 	Code       Code   `json:"code"`
 	Stage      string `json:"stage"`
 	NextAction string `json:"next_action"`
-	cause      error
+	// WinnerMessageID names the reply that already answered the request.
+	WinnerMessageID string `json:"winner_message_id,omitempty"`
+	cause           error
 }
 
 func (e *Error) Error() string { return string(e.Code) + ": " + e.Stage }
@@ -73,19 +89,29 @@ func Classify(stage string, err error) *Error {
 	if code == ControlBusy || code == ObservationTimeout || (code == ObservationFailed && prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, commandstatus.ErrStatusTransient) })) {
 		result.NextAction = "retry_later"
 	}
+	explainRefusal(result)
 	return result
 }
 
-func classifyReadFault(stage string, err error) Code {
+// explainRefusal adds what a refused message's sender can act on. Its code was
+// chosen only because no other fault is present.
+func explainRefusal(result *Error) {
+	var answered *taskinteraction.ReplyConflictError
 	switch {
-	case errors.Is(err, taskinteraction.ErrInteractionUnavailable):
-		return InteractionUnavailable
-	case prooferr.DecisionIs(err, taskinteraction.ErrInteractionConflict):
-		return InteractionConflict
-	case prooferr.DecisionIs(err, taskinteraction.ErrInteractionClosed):
-		return InteractionClosed
-	case errors.Is(err, taskinteraction.ErrInteractionRequest):
-		return InteractionRequestInvalid
+	case result.Code == InteractionConflict && errors.As(result.cause, &answered):
+		result.ReasonCode, result.WinnerMessageID = RequestAlreadyAnswered, answered.WinnerMessageID
+	case result.Code == InteractionRequestInvalid && errors.Is(result.cause, choice.ErrValuesNotShown):
+		result.ReasonCode = OptionValuesNotShown
+	case result.Code == InteractionRequestInvalid && errors.Is(result.cause, choice.ErrLabel):
+		result.ReasonCode, result.NextAction = AnswerIsOptionLabel, "correct_request"
+	}
+}
+
+func classifyReadFault(stage string, err error) Code {
+	if code, refused := interactionRefusal(err); refused {
+		return code
+	}
+	switch {
 	case errors.Is(err, logrange.ErrObjectReplaced):
 		return LogObjectReplaced
 	case errors.Is(err, logrange.ErrTruncated):
@@ -103,6 +129,29 @@ func classifyReadFault(stage string, err error) Code {
 	default:
 		return ObservationFailed
 	}
+}
+
+// interactionRefusal keeps a storage or cleanup fault beside a refusal from
+// being reported as the refusal alone.
+func interactionRefusal(err error) (Code, bool) {
+	refusals := []struct {
+		cause error
+		code  Code
+	}{
+		{taskinteraction.ErrInteractionUnavailable, InteractionUnavailable},
+		{taskinteraction.ErrInteractionConflict, InteractionConflict},
+		{taskinteraction.ErrInteractionClosed, InteractionClosed},
+		{taskinteraction.ErrInteractionRequest, InteractionRequestInvalid},
+	}
+	details := []error{author.ErrInvalid, choice.ErrInvalid, choice.ErrLabel, choice.ErrValuesNotShown}
+	for _, refusal := range refusals {
+		if errors.Is(err, refusal.cause) {
+			return refusal.code, prooferr.AllErrorCauses(err, func(cause error) bool {
+				return errors.Is(cause, refusal.cause) || slices.ContainsFunc(details, func(detail error) bool { return errors.Is(cause, detail) })
+			})
+		}
+	}
+	return "", false
 }
 
 func typedReadFailure(err error) *Error {

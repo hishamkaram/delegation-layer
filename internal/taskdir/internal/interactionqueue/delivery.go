@@ -33,16 +33,23 @@ func Replay(message taskinteraction.InteractionMessage, events []taskinteraction
 	return taskinteraction.InteractionDelivery{}, false, nil
 }
 
-func interactionReplyExists(message taskinteraction.InteractionMessage, events []taskinteraction.InteractionEvent) bool {
+// Winner returns the ID of the reply that already answered the request this
+// message replies to. A provider may ask again under a resolved request's ID,
+// so only a reply after the latest such request counts.
+func Winner(message taskinteraction.InteractionMessage, events []taskinteraction.InteractionEvent) string {
 	if message.Kind != "reply" {
-		return false
+		return ""
 	}
+	winner := ""
 	for _, event := range events {
-		if event.Message != nil && event.Message.Kind == "reply" && event.Message.RequestID == message.RequestID {
-			return true
+		switch {
+		case event.Request != nil && event.Request.ID == message.RequestID:
+			winner = ""
+		case event.Message != nil && event.Message.Kind == "reply" && event.Message.RequestID == message.RequestID:
+			winner = event.Message.ID
 		}
 	}
-	return false
+	return winner
 }
 
 func nextQueuedInteraction(events []taskinteraction.InteractionEvent, state taskinteraction.InteractionState) *taskinteraction.InteractionMessage {
@@ -59,15 +66,9 @@ func nextQueuedInteraction(events []taskinteraction.InteractionEvent, state task
 	return nil
 }
 
-func Prepare(message *taskinteraction.InteractionMessage, events []taskinteraction.InteractionEvent, state taskinteraction.InteractionState) error {
+func Prepare(message *taskinteraction.InteractionMessage, state taskinteraction.InteractionState) error {
 	message.TurnID = state.TurnID
-	if err := taskinteraction.ValidateInteractionMessage(*message, state); err != nil {
-		return err
-	}
-	if interactionReplyExists(*message, events) {
-		return taskinteraction.ErrInteractionConflict
-	}
-	return nil
+	return taskinteraction.ValidateInteractionMessage(*message, state)
 }
 
 func Next(events []taskinteraction.InteractionEvent, state taskinteraction.InteractionState) (*taskinteraction.InteractionMessage, taskinteraction.InteractionDelivery) {

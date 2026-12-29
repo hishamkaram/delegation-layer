@@ -7,7 +7,9 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/interactioninput"
+	"github.com/hishamkaram/delegation-layer/internal/app/interactionview"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/app/responsejson/gatewayinteraction"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/connectorrequest"
@@ -19,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/tasktarget"
 
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	taskorigin "github.com/hishamkaram/delegation-layer/internal/task/origin"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/collectionwait"
@@ -67,15 +70,19 @@ func Run(ctx context.Context, a commandinput.Values, origin *taskorigin.GatewayO
 	if a.Command == "events" {
 		return observeInteractionContext(ctx, a, td, response)
 	}
-	message, err := interactioninput.Read(a)
+	surface, check := author.CLI, taskdir.AdmissionCheck(nil)
+	if origin != nil || a.Connector.HasGuards() {
+		surface, check = author.Gateway, gatewayinteraction.CheckReply
+	}
+	message, err := interactioninput.Read(a, surface)
 	if err != nil {
 		return commandfailure.Result(response, err, 2)
 	}
-	receipt, err := td.SubmitInteractionContext(ctx, message)
+	receipt, err := td.SubmitInteractionContext(ctx, message, check)
+	interactionview.FillSubmission(&response, receipt, err)
 	if err != nil {
 		return commandfailure.Result(response, err, 2)
 	}
-	response.Delivery = &receipt
 	if err = taskview.FillInteraction(&response, td); err != nil {
 		return commandfailure.Result(response, err, 1)
 	}

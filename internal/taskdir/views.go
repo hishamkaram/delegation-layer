@@ -165,6 +165,8 @@ func (r *ReadOnlyStore) ReadTaskRequest(ctx context.Context, id string) (*tasksp
 }
 
 // ReadTaskInteraction reads existing interaction evidence without task locks.
+// Its state is ended only when saved records prove it; it never consults leases.
+// A journal of the previous release is shown as it was recorded, as before.
 func (r *ReadOnlyStore) ReadTaskInteraction(ctx context.Context, id string, after uint64) (_ taskinteraction.InteractionState, _ []taskinteraction.InteractionEvent, _ uint64, resultErr error) {
 	defer r.classifyTaskRead(ctx, id, &resultErr)
 	r.store.mu.Lock()
@@ -179,6 +181,15 @@ func (r *ReadOnlyStore) ReadTaskInteraction(ctx context.Context, id string, afte
 	records, state, err := td.interactionRecords()
 	if err != nil {
 		return state.InteractionState, nil, after, err
+	}
+	if !state.Closed && state.Capabilities.AcceptsVersion2() {
+		ended, endErr := td.interactionEndRecorded()
+		if endErr != nil {
+			return state.InteractionState, nil, after, endErr
+		}
+		if ended {
+			state.InteractionState = endedByRecords(state.InteractionState)
+		}
 	}
 	events, cursor, err := interactionpage.Events(records, state.InteractionState, after)
 	return state.InteractionState, events, cursor, err

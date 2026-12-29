@@ -29,7 +29,7 @@ func TestNoninteractiveControlReportsUnavailableWithoutCreatingInteraction(t *te
 	permit := executionfixture.Consume(t, td.PrepareStart)
 	t.Cleanup(func() { testassert.Must(t, permit.Release()) })
 	testassert.Must(t, td.RecordStarted(0))
-	_, err = td.SubmitInteractionContext(t.Context(), taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", Text: "guidance"})
+	_, err = td.SubmitInteractionContext(t.Context(), taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", Text: "guidance"}, nil)
 	if !errors.Is(err, taskinteraction.ErrInteractionUnavailable) {
 		t.Fatalf("noninteractive control hid its unsupported contract: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestMissingInteractionLockPreservesInteractiveRequestFaults(t *testing.T) {
 			if corrupt {
 				testassert.Must(t, os.WriteFile(filepath.Join(td.Dir, "meta.json"), []byte("{"), 0o600))
 			}
-			_, err = td.SubmitInteractionContext(t.Context(), taskinteraction.InteractionMessage{ID: strings.Repeat("b", 32), Kind: "steer", Text: "guidance"})
+			_, err = td.SubmitInteractionContext(t.Context(), taskinteraction.InteractionMessage{ID: strings.Repeat("b", 32), Kind: "steer", Text: "guidance"}, nil)
 			if err == nil || errors.Is(err, taskinteraction.ErrInteractionUnavailable) {
 				t.Fatalf("interactive request fault was hidden as unsupported: %v", err)
 			}

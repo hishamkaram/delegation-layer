@@ -11,6 +11,18 @@ type Failure struct {
 	Inspection      *Inspection `json:"inspection,omitempty"`
 	// RetryAfterSeconds is an advisory delay for a retry_later next action.
 	RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
+	// WinnerMessageID names the reply that already answered the request.
+	WinnerMessageID string `json:"winner_message_id,omitempty"`
+}
+
+// WithoutWinner copies a failure for a reader that rejects unknown fields.
+func (f *Failure) WithoutWinner() *Failure {
+	if f == nil {
+		return nil
+	}
+	projection := *f
+	projection.WinnerMessageID = ""
+	return &projection
 }
 
 // Inspection retains bounded, path-free evidence about an

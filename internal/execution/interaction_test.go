@@ -6,9 +6,12 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
@@ -19,7 +22,10 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
 )
 
 type recordCaptureFixtureProtocol struct {
@@ -68,7 +74,7 @@ func TestConsumeRecordUsesCurrentCaptureOnlyWhenProtocolOptsIn(t *testing.T) {
 	}
 }
 
-func preparedInteraction(t *testing.T) (*invocation, *interactiveInvocation) {
+func preparedInteraction(t *testing.T, faults ...taskdir.FaultInjector) (*invocation, *interactiveInvocation) {
 	t.Helper()
 	td, permit, _, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) {
 		meta.RequestedConfig.Interactive = true
@@ -76,7 +82,7 @@ func preparedInteraction(t *testing.T) (*invocation, *interactiveInvocation) {
 		meta.SupervisorConfig.ClientExecutable = "/fake/pueue"
 		meta.SupervisorConfig.ClientSHA256 = meta.SupervisorConfig.ConfigDigest
 		meta.SupervisorConfig.ResolvedConfigSHA256 = meta.SupervisorConfig.ConfigDigest
-	})
+	}, faults...)
 	runfixture.Require(t, permit.Consume())
 	t.Cleanup(func() { runfixture.Require(t, permit.Release()) })
 	runfixture.Require(t, td.RecordStarted(0))
@@ -119,6 +125,17 @@ func TestInteractionDeliveryAndNaturalInputClosure(t *testing.T) {
 		t.Fatal("delivered message became eligible for replay")
 	}
 	runfixture.Require(t, c.td.SealInteraction())
+}
+
+// The runner, not an adapter, declares which journal fields it can read.
+func TestRunnerDeclaresItsJournalVersionWhenReady(t *testing.T) {
+	_, c := preparedInteraction(t)
+	runfixture.Require(t, c.consume([]byte("ready\n")))
+	state, err := c.td.InteractionState()
+	runfixture.Require(t, err)
+	if state.Capabilities.Version != taskinteraction.CurrentVersion {
+		t.Fatalf("ready declared version %d", state.Capabilities.Version)
+	}
 }
 
 func TestInteractionProtocolFailureClosesInputAndDrainsFurtherCapture(t *testing.T) {
@@ -197,6 +214,62 @@ func TestInteractionCompletionPreservesUncertainConcurrentDelivery(t *testing.T)
 	if !errors.Is(c.completionError(), io.ErrShortWrite) {
 		t.Fatal("unrelated writer failure hidden")
 	}
+}
+
+type interactionUnlockFault struct {
+	faultfixture.BaseFaultInjector
+	armed bool
+}
+
+func (*interactionUnlockFault) OnLockFileBarrier(string) error      { return nil }
+func (*interactionUnlockFault) OnLockParentDirBarrier(string) error { return nil }
+func (f *interactionUnlockFault) OnFlock(path string, operation int) error {
+	if f.armed && filepath.Base(path) == ".interaction.lock" && operation&unix.LOCK_UN != 0 {
+		return unix.EIO
+	}
+	return nil
+}
+
+func TestEndedInteractionDoesNotHideALockFault(t *testing.T) {
+	for _, faulty := range []bool{false, true} {
+		fault := &interactionUnlockFault{}
+		_, c := preparedInteraction(t, fault)
+		runfixture.Require(t, c.consume([]byte("ready\n")))
+		stop, err := c.td.PrepareStop(strings.Repeat("c", 32), "user", time.Time{})
+		runfixture.Require(t, err)
+		runfixture.Require(t, stop.Release())
+		fault.armed = faulty
+		if err = c.deliver(); errors.Is(err, unix.EIO) != faulty || c.finished == faulty {
+			t.Fatalf("lock fault %v: finished=%v err=%v", faulty, c.finished, err)
+		}
+	}
+}
+
+// A label sent as the answer could be read by a provider as "skipped".
+func TestChosenValueReachesTheProviderUnchanged(t *testing.T) {
+	invocation, c := preparedInteraction(t)
+	runfixture.Require(t, c.consume([]byte("ready\n")))
+	runfixture.Require(t, c.consume([]byte("offer question\n")))
+	reply := taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "reply", RequestID: "question", Answers: map[string][]string{"mode": {"Fast mode"}}}
+	if _, err := c.td.SubmitInteraction(reply); !errors.Is(err, choice.ErrLabel) {
+		t.Fatalf("label accepted as an answer: %v", err)
+	}
+	reply.Answers = map[string][]string{"mode": {"opt-7"}}
+	_, err := c.td.SubmitInteraction(reply)
+	runfixture.Require(t, err)
+	budget, _ := armBudget(expiry.RealClock{}, time.Minute, Options{})
+	clock := clockfixture.NewManual()
+	c.start(budget, clock, nil)
+	clock.Tick(0)
+	line, err := bufio.NewReader(invocation.stdin).ReadString('\n')
+	runfixture.Require(t, err)
+	if line != "answer question opt-7\n" {
+		t.Fatalf("provider received %q", line)
+	}
+	c.Observe([]byte("done\n"))
+	runfixture.Require(t, c.Complete())
+	budget.complete(Options{})
+	runfixture.Require(t, budget.await())
 }
 
 // Expected input closure after native completion leaves only user delivery

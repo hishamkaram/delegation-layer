@@ -342,10 +342,8 @@ func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error 
 // recordEvents journals each event before the silence pause follows from it.
 func (c *interactiveInvocation) recordEvents(events []taskinteraction.InteractionEvent) error {
 	for _, event := range events {
-		if event.Kind == "ready" && c.budget != nil {
-			if !c.budget.deadline.IsZero() {
-				event.Deadline = c.budget.deadline.UTC().Format(time.RFC3339Nano)
-			}
+		if event.Kind == "ready" {
+			event = c.stampReady(event)
 		}
 		if err := c.td.RecordInteraction(event); err != nil {
 			return err
@@ -359,6 +357,20 @@ func (c *interactiveInvocation) recordEvents(events []taskinteraction.Interactio
 	}
 	c.syncSilencePause()
 	return nil
+}
+
+// stampReady adds what the runner, not the adapter, owns: the journal version
+// it can read and the budget deadline.
+func (c *interactiveInvocation) stampReady(event taskinteraction.InteractionEvent) taskinteraction.InteractionEvent {
+	if event.Capabilities != nil {
+		capabilities := *event.Capabilities
+		capabilities.Version = taskinteraction.CurrentVersion
+		event.Capabilities = &capabilities
+	}
+	if c.budget != nil && !c.budget.deadline.IsZero() {
+		event.Deadline = c.budget.deadline.UTC().Format(time.RFC3339Nano)
+	}
+	return event
 }
 
 // applyMachine validates every record, including those after Done. Events are
@@ -403,13 +415,13 @@ func (c *interactiveInvocation) queue(frame interactionFrame) error {
 
 func (c *interactiveInvocation) deliver() error {
 	message, err := c.td.NextInteraction()
-	if prooferr.DecisionIs(err, taskinteraction.ErrInteractionClosed) {
+	if refusedOnly(err, taskinteraction.ErrInteractionClosed) {
 		c.finished = true
 		c.stopAwaiting()
 		c.closeInput()
 		return c.closeFault
 	}
-	if errors.Is(err, taskinteraction.ErrInteractionUnavailable) {
+	if refusedOnly(err, taskinteraction.ErrInteractionUnavailable) {
 		return nil
 	}
 	if err != nil || message == nil {
@@ -429,6 +441,12 @@ func (c *interactiveInvocation) deliver() error {
 		return c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: message.ID, State: "rejected", Reason: err.Error()}})
 	}
 	return c.queue(interactionFrame{data: frame, messageID: message.ID})
+}
+
+// refusedOnly reports whether err is the refusal alone. A lock or storage fault
+// beside it fails the turn, as that fault does on its own.
+func refusedOnly(err, refusal error) bool {
+	return prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, refusal) })
 }
 
 // syncSilencePause tells the budget owner whether a person's answer is awaited.
