@@ -175,11 +175,8 @@ type admissionRejection struct {
 }
 
 func (r *Reference) recordRejection(ctx context.Context, digest string, response protocol.Response) error {
-	rejection := admissionRejection{IntentSHA256: digest, Code: "admission_rejected", Message: ErrAdmissionRejected.Error()}
-	if response.Failure != nil {
-		rejection.Code = response.Failure.Code
-		rejection.Message = response.Failure.Message
-	}
+	refusal := response.Refusal(protocol.Failure{Code: "admission_rejected", Message: ErrAdmissionRejected.Error()})
+	rejection := admissionRejection{IntentSHA256: digest, Code: refusal.Code, Message: refusal.Message}
 	_, err := r.records.PutContext(ctx, "rejected.json", rejection)
 	return err
 }

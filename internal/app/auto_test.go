@@ -82,9 +82,12 @@ func TestSelectAutoProviderUsesStaticReadinessAndDefaultPermission(t *testing.T)
 		t.Fatal(err)
 	}
 	deps := Dependencies{ResourceChecker: resourcecheck.Clear(), Catalog: catalog}.withCapturedEnvironment().normalized()
-	provider, err := admissionselection.SelectAutoProvider(staticAdmissionOptions(deps), root, strings.Repeat("a", 32), strings.Repeat("b", 32), workspace, taskrequest.TaskConfig{Budget: "1m"}, []byte("brief"), policy.ExplicitBudget)
-	if err != nil || provider != "zulu:run" {
-		t.Fatalf("auto provider=%q err=%v calls=%v", provider, err, calls)
+	choice, err := admissionselection.SelectAutoProvider(staticAdmissionOptions(deps), admissionselection.Request{
+		Root: root, RootID: strings.Repeat("a", 32), TaskID: strings.Repeat("b", 32), Cwd: workspace,
+		Config: taskrequest.TaskConfig{Budget: "1m"}, Brief: []byte("brief"), BudgetIntent: policy.ExplicitBudget,
+	})
+	if err != nil || choice.Provider != "zulu:run" {
+		t.Fatalf("auto provider=%q err=%v calls=%v", choice.Provider, err, calls)
 	}
 	if !strings.EqualFold(strings.Join(calls, ","), "alpha:run,zulu:run") {
 		t.Fatalf("providers were not tried in deterministic order: %v", calls)

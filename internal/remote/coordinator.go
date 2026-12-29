@@ -72,6 +72,11 @@ func (c Coordinator) Dispatch(ctx context.Context, reference *Reference) (protoc
 		return response, admissionUncertainty(ctx, reference, digest, err)
 	}
 	if err = reference.recordAcceptance(ctx, intent, digest, response); err != nil {
+		if operation == protocol.Admit && !response.Existing {
+			// Later attempts only look for the task, so keep this answer: a
+			// refusal it carries is not reported again.
+			response = cacheRemoteObservation(ctx, reference, response)
+		}
 		return response, acceptanceReceiptFailure(ctx, reference, digest, err)
 	}
 	return cacheRemoteObservation(ctx, reference, response), nil
