@@ -32,6 +32,6 @@ func Registration() commonprovider.Registration {
 	return commonprovider.Registration{
 		Description:  Description(),
 		Prepare:      PrepareCandidate,
-		Interpreters: []predicate.Interpreter{NewInterpreter()},
+		Interpreters: []predicate.Interpreter{NewInterpreter(), NewFrozenInterpreter()},
 	}
 }

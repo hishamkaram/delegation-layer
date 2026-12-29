@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"github.com/hishamkaram/delegation-layer/internal/provider/answers"
 	"github.com/hishamkaram/delegation-layer/internal/provider/claude/accounting"
 	clwire "github.com/hishamkaram/delegation-layer/internal/provider/claude/internal/wire"
 	clmessage "github.com/hishamkaram/delegation-layer/internal/provider/claude/stream/internal/message"
@@ -192,7 +193,7 @@ func (a *completionAttribution) acceptPrincipal(state *eventState, value provide
 	a.principalFault.quota = a.principalQuota
 	a.principalFault.quotaAdvice = taskquota.CloneQuotaAdvice(a.quotaConsumed)
 	if a.project {
-		a.selected = &claudeSelectedAnswer{index: a.nextIndex - 1, origin: "caller", text: state.result.CurrentAnswer}
+		a.selected = &claudeSelectedAnswer{index: a.nextIndex - 1, origin: answers.Caller, text: state.result.CurrentAnswer}
 	}
 }
 
@@ -234,7 +235,7 @@ func (a *completionAttribution) acceptFollowUp(state *eventState, event clwire.E
 		a.recordFollowUpFault(fault)
 	} else if a.project {
 		a.hasFollowUpAnswers = true
-		a.selected = &claudeSelectedAnswer{index: a.nextIndex - 1, origin: "task-notification", text: result.CurrentAnswer}
+		a.selected = &claudeSelectedAnswer{index: a.nextIndex - 1, origin: answers.TaskNotification, text: result.CurrentAnswer}
 	}
 }
 

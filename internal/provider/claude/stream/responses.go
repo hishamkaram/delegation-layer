@@ -2,9 +2,9 @@ package stream
 
 import (
 	"errors"
-	"fmt"
 	"io"
 
+	"github.com/hishamkaram/delegation-layer/internal/provider/answers"
 	answertext "github.com/hishamkaram/delegation-layer/internal/provider/claude/answer"
 	clpolicyversion "github.com/hishamkaram/delegation-layer/internal/provider/claude/stream/policy"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
@@ -14,7 +14,7 @@ import (
 // projection consumes it before the next record, retaining no answer history.
 type claudeSelectedAnswer struct {
 	index  int64
-	origin string
+	origin answers.Origin
 	text   answertext.Summary
 }
 
@@ -33,7 +33,8 @@ func writeClaudeCurrentAnswer(reader io.Reader, state eventState, policy clpolic
 // answers. It uses the same decoder and reducer for selection, and copies each
 // selected string from the current record before that record's reader expires.
 func projectClaudeResponses(reader io.Reader, mode string, policy clpolicyversion.Completion, out io.Writer) error {
-	if err := answertext.Write(out, []byte("[delegate responses v1]\n")); err != nil {
+	sections, err := answers.Begin(out)
+	if err != nil {
 		return err
 	}
 	state := eventState{mode: mode, current: true, attribution: newCompletionAttribution(policy)}
@@ -48,14 +49,9 @@ func projectClaudeResponses(reader io.Reader, mode string, policy clpolicyversio
 		if selected == nil {
 			return nil
 		}
-		header := fmt.Sprintf("[delegate response result_index=%d origin=%s bytes=%d]\n", selected.index, selected.origin, selected.text.Len())
-		if err := answertext.Write(out, []byte(header)); err != nil {
-			return err
-		}
-		if err := selected.text.CopyRecord(record, out); err != nil {
-			return err
-		}
-		return answertext.Write(out, []byte("\n"))
+		return sections.Append(selected.index, selected.origin, selected.text.Len(), func(body io.Writer) error {
+			return selected.text.CopyRecord(record, body)
+		})
 	})
 	return errors.Join(semanticErr, readErr)
 }

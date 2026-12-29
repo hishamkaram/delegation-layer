@@ -113,6 +113,9 @@ func execute(opts options, stdin io.Reader, stdout io.Writer) (int, error) {
 	if opts.resume != (brief.Case == "resume") {
 		return 0, errors.New("resume request and launch flags disagree")
 	}
+	if (brief.Case == protocol.CaseSeveral) != (len(brief.Answers) > 0) {
+		return 0, errors.New("answers belong to the several case alone")
+	}
 	if err = writeReceipt(runtimeDir, "launches", opts, "entered"); err != nil {
 		return 0, err
 	}
@@ -120,15 +123,7 @@ func execute(opts options, stdin io.Reader, stdout io.Writer) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	envelope := protocol.Envelope{
-		Protocol: "contributor-proof/v1", TaskID: opts.taskID,
-		SessionID: opts.sessionID, Status: "complete", Answer: answer,
-	}
-	output, present, code, err := applyCase(brief.Case, &envelope)
-	if err != nil {
-		return 0, err
-	}
-	envelopeData, err := marshalEnvelope(brief.Case, envelope)
+	envelopeData, output, present, code, err := respond(opts, brief, answer)
 	if err != nil {
 		return 0, err
 	}
@@ -144,6 +139,28 @@ func execute(opts options, stdin io.Reader, stdout io.Writer) (int, error) {
 		return 0, err
 	}
 	return code, nil
+}
+
+// respond prepares the case's complete stdout record and optional artifact
+// before anything is written.
+func respond(opts options, brief protocol.Brief, answer string) (envelopeData []byte, output string, present bool, code int, err error) {
+	if brief.Case == protocol.CaseSeveral {
+		envelopeData, err = marshalBounded(protocol.SeveralEnvelope{
+			Protocol: "contributor-proof/v2", TaskID: opts.taskID,
+			SessionID: opts.sessionID, Status: "complete", Answers: brief.Answers,
+		})
+		return envelopeData, "", false, 0, err
+	}
+	envelope := protocol.Envelope{
+		Protocol: "contributor-proof/v1", TaskID: opts.taskID,
+		SessionID: opts.sessionID, Status: "complete", Answer: answer,
+	}
+	output, present, code, err = applyCase(brief.Case, &envelope)
+	if err != nil {
+		return nil, "", false, 0, err
+	}
+	envelopeData, err = marshalEnvelope(brief.Case, envelope)
+	return envelopeData, output, present, code, err
 }
 
 func applyCase(name string, envelope *protocol.Envelope) (string, bool, int, error) {
@@ -179,7 +196,11 @@ func marshalEnvelope(name string, envelope protocol.Envelope) ([]byte, error) {
 	if name == "malformed" {
 		return []byte("{\"protocol\":"), nil
 	}
-	data, err := controlrecord.MarshalCanonical(envelope)
+	// The oversized-envelope case is an intentional semantic fault fixture.
+	if name == "oversized-envelope" {
+		return controlrecord.MarshalCanonical(envelope)
+	}
+	data, err := marshalBounded(envelope)
 	if err != nil {
 		return nil, err
 	}
@@ -191,10 +212,17 @@ func marshalEnvelope(name string, envelope protocol.Envelope) ([]byte, error) {
 		}
 		data[start+len(marker)] = 0xff
 	}
-	// The oversized-envelope case is an intentional semantic fault fixture.
-	// Every normal case is checked after JSON marshaling, so escaping overhead
-	// cannot turn an admitted brief into an over-limit successful envelope.
-	if name != "oversized-envelope" && len(data) > protocol.MaxEnvelopeBytes {
+	return data, nil
+}
+
+// marshalBounded checks every normal case after JSON marshaling, so escaping
+// overhead cannot turn an admitted brief into an over-limit envelope.
+func marshalBounded(envelope any) ([]byte, error) {
+	data, err := controlrecord.MarshalCanonical(envelope)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > protocol.MaxEnvelopeBytes {
 		return nil, controlrecord.ErrControlRecordTooBig
 	}
 	return data, nil

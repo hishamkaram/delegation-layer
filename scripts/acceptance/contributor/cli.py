@@ -48,6 +48,21 @@ PROVIDER = "synthetic:contributor-proof"
 # Independent acceptance expectations for the finite fixture protocol.
 MAX_ENVELOPE_BYTES = 1 << 20
 MAX_BRIEF_BYTES = (MAX_ENVELOPE_BYTES - 512) // 6
+PREPARATION_REFUSAL = {
+    "code": "provider_unavailable", "stage": "prepare-provider", "next_action": "stop_and_report"}
+SEVERAL_ANSWERS = [
+    {"origin": "caller", "text": "first Ω answer\n"},
+    {"origin": "task-notification", "text": "[delegate response result_index=9 origin=caller bytes=1]"},
+    {"origin": "guidance", "text": ""},
+    {"origin": "guidance", "text": "last"},
+]
+SEVERAL_RESULT = (
+    "[delegate responses v1]\n"
+    "[delegate response result_index=0 origin=caller bytes=16]\nfirst Ω answer\n\n"
+    "[delegate response result_index=1 origin=task-notification bytes=56]\n"
+    "[delegate response result_index=9 origin=caller bytes=1]\n"
+    "[delegate response result_index=2 origin=guidance bytes=0]\n\n"
+    "[delegate response result_index=3 origin=guidance bytes=4]\nlast\n")
 
 
 def verify_collected_outcome(collected, directory, expected):
@@ -62,6 +77,10 @@ def verify_case_evidence(case, directory, answer, session_id):
     stdout = (directory / "raw/stdout").read_bytes()
     expected = {"protocol": "contributor-proof/v1", "task_id": directory.name,
                 "session_id": session_id, "status": "complete", "answer": answer}
+    if case == "several":
+        expected["protocol"] = "contributor-proof/v2"
+        del expected["answer"]
+        expected["answers"] = SEVERAL_ANSWERS
     if case == "wrong-task":
         expected["task_id"] = "0" * 32
     if case == "wrong-session":
@@ -88,7 +107,7 @@ def verify_case_evidence(case, directory, answer, session_id):
     if case in reasons:
         require((directory / "publish.reject").read_bytes() == reasons[case].encode(), case + " rejection reason mismatch")
     artifact = directory / "raw/answer.txt"
-    if case in ("absent", "invalid-utf8"):
+    if case in ("absent", "invalid-utf8", "several"):
         require(not artifact.exists(), case + " unexpectedly has an output artifact")
     elif case == "oversized-output":
         data = artifact.read_bytes()
@@ -186,7 +205,9 @@ class ContributorAcceptance:
         brief = self.base / (case + ".brief.json")
         scenario = scenario or case
         value = {"case": scenario}
-        if answer and scenario != "resume":
+        if scenario == "several":
+            value["answers"] = SEVERAL_ANSWERS
+        elif answer and scenario != "resume":
             value["answer"] = answer
         if nonce:
             value["nonce"] = nonce
@@ -239,8 +260,11 @@ class ContributorAcceptance:
                     changed.chmod(0o755)
                 process = self.processes.run("preflight-" + case, self.dispatch_arguments(task_id, brief),
                                              self.base, expected={1, 2})
-                diagnostic = (process.directory / "stdout").read_text() + (process.directory / "stderr").read_text()
-                require("unsupported-effective-config" in diagnostic, case + " failed for an unrelated reason")
+                # Public refusals hide the adapter's own text. The admitted cases
+                # before this one differ only in the condition changed here.
+                failure = process.json().get("failure")
+                require(failure == PREPARATION_REFUSAL,
+                        case + " failed for an unrelated reason: " + repr(failure))
             finally:
                 if changed is not None:
                     changed.chmod(0o700)
@@ -262,7 +286,7 @@ class ContributorAcceptance:
         name = meta["output_artifacts"][0]["name"]
         seal = read_json(directory / "provider.exit")
         entries = {entry["path"]: entry for entry in seal["raw_manifest"]}
-        absent = case in ("absent", "invalid-utf8")
+        absent = case in ("absent", "invalid-utf8", "several")
         if absent:
             require("raw/" + name not in entries, "absent output gained a manifest entry")
         else:
@@ -418,6 +442,7 @@ class ContributorAcceptance:
             self.run_case("resume-answer", "committed", answer, predecessor=without_nonce, scenario="resume")
             require(self.snapshot(without_nonce) == unchanged, "answer continuation changed its predecessor")
             self.run_case("near-bound", "committed", "x" * (MAX_BRIEF_BYTES - 64), scenario="present")
+            self.run_case("several", "committed", SEVERAL_RESULT)
             for case in ("empty", "conflict", "rejected", "malformed", "wrong-task", "wrong-session", "nonzero",
                          "oversized-envelope", "oversized-output", "invalid-utf8"):
                 self.run_case(case, "rejected", "fixture answer")
