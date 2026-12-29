@@ -92,7 +92,7 @@ func InspectionReports() []string {
 		symbol.TaskDir + "Inspect",
 		symbol.TaskDir + "LogDescriptorsContext",
 		symbol.TaskDir + "OutcomeReferenceContext",
-		symbol.ReadOnly + "readTaskEvidenceWithPin",
+		symbol.TaskdirPkg + "readClosureAndPublication",
 		"internal/tasklifecycle/observe/logread.ReadLogsContext",
 		"internal/tasklifecycle/collection.observeCollectionFallback",
 		"internal/tasklifecycle/collection.observeCollectionSettlement",
@@ -103,7 +103,7 @@ func InspectionReports() []string {
 // they return may decide an action or serve output bytes.
 func StateReports() []string {
 	return []string{
-		symbol.ReadOnly + "readTaskEvidenceWithPin",
+		symbol.TaskdirPkg + "readClosureAndPublication",
 		"internal/tasklifecycle/taskstatus.observeStoredStatus",
 		// Only a maintenance wake hint. The cleanup owner proves the row.
 		"internal/app/maintenancewake.publishedTaskSubmission",

@@ -86,10 +86,13 @@ func Resolve(history *alertrecord.History, running bool) *View {
 		view.Problem = SettingUnreadable
 	}
 	for _, saved := range history.Questions {
+		// Only a live runner keeps a question open, even when another record
+		// is damaged and the task's state is unknown.
+		live := running || saved.Waiting
 		view.Questions = append(view.Questions, Question{
 			RequestID: saved.Question.RequestID, Question: saved.Question.Number, Waiting: saved.Waiting,
-			Desktop: delivery(*session, saved, alertrecord.Desktop, running),
-			Command: delivery(*session, saved, alertrecord.Command, running),
+			Desktop: delivery(*session, saved, alertrecord.Desktop, live),
+			Command: delivery(*session, saved, alertrecord.Command, live),
 		})
 	}
 	return view

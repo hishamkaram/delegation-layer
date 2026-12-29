@@ -9,6 +9,7 @@ import (
 func TestDeliveryIsDerivedFromRecordsAndTheRunner(t *testing.T) {
 	for name, tc := range map[string]struct {
 		off, claimed bool
+		waiting      bool
 		result       alertrecord.State
 		running      bool
 		want         Delivery
@@ -16,6 +17,8 @@ func TestDeliveryIsDerivedFromRecordsAndTheRunner(t *testing.T) {
 		"channel off":              {off: true, running: true, want: ChannelOff},
 		"not tried yet":            {running: true, want: Pending},
 		"ended before it tried":    {want: NotSent},
+		"open beside damage":       {waiting: true, want: Pending},
+		"sent beside damage":       {waiting: true, claimed: true, want: Sending},
 		"being sent":               {claimed: true, running: true, want: Sending},
 		"crash after the claim":    {claimed: true, want: MayNotHaveArrived},
 		"cancelled while it ran":   {claimed: true, result: alertrecord.Uncertain, running: true, want: MayNotHaveArrived},
@@ -25,13 +28,13 @@ func TestDeliveryIsDerivedFromRecordsAndTheRunner(t *testing.T) {
 		"no desktop or no program": {claimed: true, result: alertrecord.Unavailable, running: true, want: Unavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
-			saved := alertrecord.Saved{Waiting: true, Claimed: map[alertrecord.Channel]bool{alertrecord.Desktop: tc.claimed}, Results: map[alertrecord.Channel]alertrecord.State{}}
+			saved := alertrecord.Saved{Waiting: tc.waiting, Claimed: map[alertrecord.Channel]bool{alertrecord.Desktop: tc.claimed}, Results: map[alertrecord.Channel]alertrecord.State{}}
 			if tc.result != "" {
 				saved.Results[alertrecord.Desktop] = tc.result
 			}
 			view := Resolve(&alertrecord.History{Session: &alertrecord.Session{Desktop: !tc.off}, Questions: []alertrecord.Saved{saved}}, tc.running)
 			question := view.Questions[0]
-			if question.Desktop != tc.want || question.Command != ChannelOff || !question.Waiting {
+			if question.Desktop != tc.want || question.Command != ChannelOff || question.Waiting != tc.waiting {
 				t.Fatalf("question = %+v, want desktop %q", question, tc.want)
 			}
 		})
