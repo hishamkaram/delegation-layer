@@ -113,7 +113,7 @@ when applicable, and three separate dimensions:
 
 Queue state is not a liveness value. Optional `status` describes
 `timed_out`, `idle_timed_out`, `interrupted`, or `blocked`. Responses can also include
-`task_record`, `parent_task_id`, `capability`, `continuation`,
+`task_record`, `parent_task_id`, `capability`, `continuation`, `continued_by`,
 `supervisor`, `raw`, `pending`, `stops`, `stop`, `failure`,
 `resource_admission`, `diagnostics`, `recheck`, `workspace`, `team`, and `error`
 with `error_truncated` where applicable.
@@ -124,6 +124,23 @@ owner. It retains scope/project, catalog ID, Team revision, names, purpose,
 Member, Roles and original caller intent after catalog edits/deletion. See
 [Team inspection](command-reference.md#team-task-context). Its presence is not
 admission, readiness, liveness or publication authority.
+
+Optional `continued_by` on local `status` and `collect` names the tasks that
+continued this one, so an old task ID leads to the newer task:
+
+| Field | Meaning |
+| --- | --- |
+| `task_ids` | Direct continuations, oldest first. Observe each like any other task; read its own `continued_by` for the next one. |
+| `unverified` | Other tasks that used the same conversation but whose saved request is `pruned` or `unreadable`. Each may be a continuation; do not treat it as one. |
+| `truncated` | Only the newest 100 entries of each list are shown. |
+| `error` | The lookup failed, so the lists say nothing: `conversation_unreadable` or `session_claims_unreadable`. |
+
+An absent field means no continuation was found. The field never changes this
+task's result, exit code or permission to continue. A lookup `error` is a side
+observation: keep the result, report the code, and use the cause Delegate logs
+on stderr. Saved links exclude earlier tasks of the conversation; once one of
+those links was itself pruned, an older pruned task can appear as `unverified`.
+Remote and Gateway responses omit the field.
 
 `outcome` is terminal publication authority after validation. It does not prove
 complete native worker lifetime closure; a worker can publish before its

@@ -221,6 +221,10 @@ If the response says `stop_and_report`, stop that attempt; do not automatically
 retry it. A caller may make a later request after observing the predecessor.
 Native `codex:review` tasks cannot be continued.
 
+To find a task's later turns from its old ID, read
+[`continued_by`](result-handling.md#task-control-response) in local `status` or
+`collect`.
+
 ## Execution budgets
 
 An unlimited turn has no Delegate execution-expiry timer. Output silence follows
@@ -244,8 +248,16 @@ values are preserved), or pass `0` to disable it.
 
 Provider silence counts positive stdout/stderr reads, including partial chunks.
 The clock starts after successful provider start, independently of queueing and
-preparation. Waiting for background work or an interactive reply also counts;
-user input does not reset provider-output activity. A finite wall budget still applies.
+preparation. Waiting for background work also counts as silence.
+
+The limit pauses while at least one interactive question is open. It starts
+again from zero when Delegate takes the last answer for delivery, the provider
+withdraws the question or the turn ends. A provider that stays silent after the
+answer is therefore still stopped. Other messages, such as guidance, do not
+reset it. A finite wall budget keeps running during a question. With an unlimited
+budget, an unanswered question waits until it is answered or the task is
+cancelled.
+
 `status.last_provider_output_at` is approximate nonempty capture metadata after
 provider-start evidence, not a heartbeat or watchdog authority. Native provider
 exit disarms silence before capture joins. Forced silence expiry has distinct

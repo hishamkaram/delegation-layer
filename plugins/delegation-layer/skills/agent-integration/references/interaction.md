@@ -146,7 +146,8 @@ page. Save the returned `cursor` for the next page. Events and interaction
 state are progress evidence, not a replacement for `collect` and `outcome`.
 
 Waiting for an answer consumes the original execution budget; it does not
-pause or extend it. `interaction.deadline` shows the recorded wall-clock
+pause or extend it. An open question does pause an opt-in
+[output-silence limit](continuation.md#output-silence-policy). `interaction.deadline` shows the recorded wall-clock
 boundary when execution has started. If the task ends while waiting, do not
 reply to the old request. Follow the ordinary continuation guidance only when
 Delegate reports the task resumable. Preserve any verified answers in the new

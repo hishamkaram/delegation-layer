@@ -158,6 +158,7 @@ admission boundary.
   - Exact match of task and session identities (expected session matches provider-reported session).
   - Absence of timeout markers (e.g. `[agy] print timeout`), refusal envelopes, or fatal error payloads. A documented native transient retry (such as Codex `willRetry: true`) still requires a later successful root completion; a non-retrying error cannot be erased by later success.
   - Nonzero exit code with a success-shaped body is treated as a conflicting completion and rejected.
+- **Several answers**: `internal/provider/answers` owns the only layout for a turn that gave more than one answer. One answer stays byte-exact without sections. The adapter decides which outputs are answers and whether an empty one is acceptable; the layout keeps every answer it is given, in order. Adopting it changes result bytes, so it needs a new predicate; recorded tasks keep theirs.
 - **Continuation**:
   - Continuation tasks reference layer-recorded session handles from a predecessor with either a validated terminal outcome or a durable Pueue-ended observation backed by an application-owned lifetime-termination record with independently proven empty scope.
   - Canonical closed lifetime evidence of any kind with a free runner lease also authorizes handoff when publication is unknown, with no seal or outcome; sealed evidence must be collected first. A queue end or timestamp alone never authorizes handoff.
@@ -211,11 +212,17 @@ stderr; outcome.json remains terminal authority.
 
 The runner owns `output_silence_timeout`, independently of native provider
 settings. Positive stdout/stderr reads reset its monotonic activity deadline;
-incoming clarification input does not. Waiting for a reply or healthy background
-work counts as silence when the caller opts in. The interaction ready deadline
-continues to describe wall budget only. Explicit zero disables, omission inherits
-on continuation, and each successor has a fresh activity clock. Default behavior
-remains unchanged. Provider-native final result events alone do not close a turn.
+healthy background work counts as silence when the caller opts in. The limit
+pauses while a journaled provider question is open, blocking or not. It restarts
+in full when the last open question is withdrawn, the turn ends or Delegate takes
+its reply for delivery. The restart does not wait for the provider to confirm the
+reply, because a question accepts one reply and a lost confirmation would leave
+the turn unprotected. A limit that already elapsed is never revived. The budget
+owner in `internal/execution` is the only writer of that clock. The interaction
+ready deadline continues to describe wall budget only. Explicit zero disables,
+omission inherits on continuation, and each successor has a fresh activity clock.
+Default behavior remains unchanged. Provider-native final result events alone do
+not close a turn.
 
 ## Explicit execution budgets
 
