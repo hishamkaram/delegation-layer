@@ -124,6 +124,17 @@ func Reopen(t *testing.T, store *taskdir.Store, prior *remote.Reference, id stri
 	return next
 }
 
+// Choose changes the options its origin asks for.
+func (d *Destination) Choose(t *testing.T, permission string, interactive bool) {
+	t.Helper()
+	d.Intent.Config.Permission, d.Intent.Config.Interactive = permission, interactive
+	digest, err := intentrecord.Digest(d.Intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.digest = digest
+}
+
 func (d *Destination) Request(operation remoteprotocol.Operation) remoteprotocol.Request {
 	return remoteintent.Request(operation, d.Store.Root, &d.Intent, d.digest, d.brief)
 }

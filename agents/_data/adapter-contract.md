@@ -193,9 +193,12 @@ and does not implement steering. Other adapters reject the interactive option
 and retain ordinary continuation.
 
 A registration's `DefaultInteractive` is the mode for a new task whose caller
-chose none. It is read only when a task starts, and registration rejects it on a
-profile without interaction. Every profile currently leaves it false. The saved
-`requested_config.interactive` stays the only record of a task's mode.
+chose none. Local dispatch and preflight read it, never the load of a saved
+task, and registration rejects it on a profile without interaction. Automatic
+selection reads it for each candidate and skips one that cannot be interactive
+for the request. Schedules, remote tasks and Gateway dispatches never read it:
+without a choice they are ordinary. Every profile currently leaves it false.
+The saved `requested_config.interactive` stays the only record of a task's mode.
 A successor may use either mode: `PrepareSuccessorCandidate` selects the output
 rule for the successor's own mode, not the predecessor's. Rebuilding an existing
 task still requires its recorded rule.

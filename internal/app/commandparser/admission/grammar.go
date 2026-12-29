@@ -52,10 +52,12 @@ func (f interactionFlag) Set(value string) error {
 }
 
 func interactionUsage(command string) string {
-	if command == "continue" {
-		return "enable native clarification and supported steering; --interactive=false for ordinary (default: the predecessor's mode)"
+	defaults := map[string]string{
+		"dispatch":  "the provider's; ordinary with --device",
+		"continue":  "the predecessor's mode",
+		"preflight": "the provider's",
 	}
-	return "enable native clarification and supported steering; --interactive=false for ordinary (default: the provider's)"
+	return "enable native clarification and supported steering; --interactive=false for ordinary (default: " + defaults[command] + ")"
 }
 
 func Register(fs *flag.FlagSet, a *commandinput.Values) {

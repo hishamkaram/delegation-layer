@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/dispatch"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/internal/selection"
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
@@ -20,6 +21,7 @@ func Validate(ctx context.Context, a dispatch.Input, intent remoteprotocol.Inten
 		return configErr
 	}
 	a.Config = config
+	a.Config.Interactive = interactionmode.Settle(a.Config.Interactive, a.InteractionOmitted, intent.Config.Interactive)
 
 	brief, err := taskbriefinput.ReadBriefInput(a.Brief, a.BriefBytes)
 	if err != nil {

@@ -35,7 +35,11 @@ type Input struct {
 	InputManifest    string
 	OutputManifest   string
 	Config           taskrequest.TaskConfig
-	ResourceGuards   resourceadmission.GuardPolicy
+	// InteractionOmitted means the caller chose no interaction mode. A first
+	// dispatch is then ordinary and a repeat keeps the saved intent's mode. It
+	// is never saved or sent.
+	InteractionOmitted bool
+	ResourceGuards     resourceadmission.GuardPolicy
 }
 
 func Prepare(ctx context.Context, a Input, store *taskdir.Store, id string, configuration *sshconfig.Config, environment []string) (remoteprotocol.Intent, []byte, error) {

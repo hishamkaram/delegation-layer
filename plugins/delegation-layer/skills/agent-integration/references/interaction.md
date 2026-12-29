@@ -49,9 +49,13 @@ before it creates the task, and the mode never changes afterwards.
 
 | Command | `--interactive` | `--interactive=false` | Neither |
 | --- | --- | --- | --- |
-| New `dispatch` | Interactive | Ordinary | The provider's default; ordinary with `--auto` |
+| New `dispatch` | Interactive | Ordinary | The provider's default; with `--auto`, the picked provider's |
+| New remote `dispatch` | Interactive | Ordinary | Ordinary |
+| New Gateway dispatch | Interactive | Ordinary | Ordinary |
 | `continue` | Interactive | Ordinary | The predecessor's mode |
 | `dispatch` repeated with an existing `--id` | Must match the saved task | Must match the saved task | The saved task's mode |
+
+Schedules take neither flag, and their tasks are always ordinary.
 
 Every provider currently defaults to ordinary. Pass the mode explicitly when it
 matters, because a default can change. Delegate does not infer the mode from the
@@ -65,8 +69,10 @@ An unsupported mode is refused before a task is created; it is never changed for
 you. If the provider's default is interactive but this request cannot be, the
 `dispatch` refusal has `failure.reason_code: default_interactive_unsupported` and
 its error names the default. Repeat the request with `--interactive=false` for an
-ordinary task, or choose a supported permission mode. `dispatch --resume-task`
-follows the New `dispatch` row; use `continue` to keep the predecessor's mode.
+ordinary task, or choose a supported permission mode. `--auto` skips a provider
+whose interactive default cannot serve the request and gives this refusal only
+when no provider is picked. `dispatch --resume-task` follows the New `dispatch`
+row; use `continue` to keep the predecessor's mode.
 
 ## Respond to questions
 

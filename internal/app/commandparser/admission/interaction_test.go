@@ -48,7 +48,7 @@ func TestCommandDefaultsLeaveTheModeOmitted(t *testing.T) {
 }
 
 func TestInteractiveHelpNamesTheRealDefault(t *testing.T) {
-	for command, want := range map[string]string{"dispatch": "the provider's", "preflight": "the provider's", "continue": "the predecessor's mode"} {
+	for command, want := range map[string]string{"dispatch": "the provider's; ordinary with --device", "preflight": "the provider's", "continue": "the predecessor's mode"} {
 		help, err := commandparser.HelpText([]string{command})
 		if err != nil {
 			t.Fatal(err)

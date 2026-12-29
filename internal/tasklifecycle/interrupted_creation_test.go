@@ -23,7 +23,7 @@ import (
 // repeated command must finish the same interactive task from every prefix.
 func TestRetryCompletesAnInterruptedCreation(t *testing.T) {
 	for _, managed := range []bool{false, true} {
-		for _, selection := range []string{"provider", "auto", "team"} {
+		for _, selection := range []string{"provider", "auto", "auto default", "team"} {
 			for _, stop := range []string{"brief.md", "task.json", "meta.json"} {
 				t.Run(fmt.Sprintf("managed=%t/%s/%s", managed, selection, stop), func(t *testing.T) {
 					fixture, request := interruptedCreation(t, managed, selection, stop)
@@ -31,7 +31,9 @@ func TestRetryCompletesAnInterruptedCreation(t *testing.T) {
 					if stop == "meta.json" {
 						request.Config.Interactive, request.InteractionOmitted = false, true
 					}
-					result := retryToSubmission(t, fixture, request)
+					// Without one, the same command settles the same default again.
+					defaultInteractive := selection == "auto default" && stop != "meta.json"
+					result := retryToSubmission(t, fixture, request, defaultInteractive)
 					if !errors.Is(result.Err(), interruptionfixture.ErrSubmissionBoundary) || result.InteractionMode != interactionmode.Interactive {
 						t.Fatalf("retry stopped at phase %v in mode %q: %v", result.Phase, result.InteractionMode, result.Err())
 					}
@@ -57,6 +59,10 @@ func interruptedCreation(t *testing.T, managed bool, selection, stop string) (te
 		request.TeamTarget = nil
 	case "auto":
 		request.TeamTarget, request.Provider, request.Auto = nil, "", true
+	case "auto default":
+		// The picked provider's default made the task interactive.
+		request.TeamTarget, request.Provider, request.Auto = nil, "", true
+		request.Config.Interactive, request.InteractionOmitted = false, true
 	case "team":
 		// The Member supplies the provider, model and effort.
 		request.Provider, request.Config.Model, request.Config.Effort = "", "", ""
@@ -79,11 +85,11 @@ func interruptedCreation(t *testing.T, managed bool, selection, stop string) (te
 }
 
 // retryToSubmission repeats the dispatch up to the submission boundary.
-func retryToSubmission(t *testing.T, fixture teamfixture.Fixture, request dispatchrequest.DispatchRequest) dispatchresult.DispatchResult {
+func retryToSubmission(t *testing.T, fixture teamfixture.Fixture, request dispatchrequest.DispatchRequest, defaultInteractive bool) dispatchresult.DispatchResult {
 	t.Helper()
 	host := interruptionfixture.NewHost(t)
 	request.Root, request.Selection.ConfigPath = fixture.Store.Root, host.ConfigPath
-	options := host.Options(t, request, interactionCatalog(t, false))
+	options := host.Options(t, request, interactionCatalog(t, defaultInteractive))
 	options.Members = func(context.Context, taskteam.TeamTarget, string, string, string) (teamcontract.ResolvedMember, error) {
 		return savedMember(fixture.Request), nil
 	}

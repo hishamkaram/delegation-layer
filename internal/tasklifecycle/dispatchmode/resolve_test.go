@@ -15,6 +15,7 @@ import (
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	taskorigin "github.com/hishamkaram/delegation-layer/internal/task/origin"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/dispatchmode"
@@ -71,23 +72,28 @@ func saveTask(t *testing.T, store *taskdir.Store, interactive bool) string {
 func TestOmittedModeOfANewTask(t *testing.T) {
 	store := storefixture.NewStore(t)
 	for _, tc := range []struct {
-		name                     string
-		provider                 string
-		auto, defaultInteractive bool
-		want                     interactionmode.Mode
-		fromDefault              bool
+		name                              string
+		provider                          string
+		auto, gateway, defaultInteractive bool
+		want                              interactionmode.Mode
+		fromDefault                       bool
 	}{
-		{"ordinary default", provider, false, false, interactionmode.Ordinary, false},
-		{"interactive default", provider, false, true, interactionmode.Interactive, true},
-		{"automatic selection ignores the default", provider, true, true, interactionmode.Ordinary, false},
-		{"unknown provider has no default", "missing:exec", false, true, interactionmode.Ordinary, false},
+		{"ordinary default", provider, false, false, false, interactionmode.Ordinary, false},
+		{"interactive default", provider, false, false, true, interactionmode.Interactive, true},
+		{"automatic selection waits for its provider", "", true, false, true, "", false},
+		{"Gateway request over an interactive default", provider, false, true, true, interactionmode.Ordinary, false},
+		{"Gateway request with automatic selection", "", true, true, true, interactionmode.Ordinary, false},
+		{"unknown provider has no default", "missing:exec", false, false, true, interactionmode.Ordinary, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := strings.Repeat("c", 32)
 			request := dispatchrequest.DispatchRequest{TaskID: id, Provider: tc.provider, Auto: tc.auto, InteractionOmitted: true}
+			if tc.gateway {
+				request.Origin = &taskorigin.GatewayOrigin{GatewayID: "gateway"}
+			}
 			request.Config.Permission = "read-only"
 			settled, result, fromDefault, err := dispatchmode.Resolve(request, options(t, tc.defaultInteractive), store, dispatchresult.DispatchResult{TaskID: id})
-			if err != nil || interactionmode.Of(settled.Config.Interactive) != tc.want || result.InteractionMode != tc.want || fromDefault != tc.fromDefault {
+			if err != nil || settled.Config.Interactive != (tc.want == interactionmode.Interactive) || result.InteractionMode != tc.want || fromDefault != tc.fromDefault {
 				t.Fatalf("settled interactive=%t reported=%q fromDefault=%t err=%v", settled.Config.Interactive, result.InteractionMode, fromDefault, err)
 			}
 			if !settled.InteractionOmitted {
@@ -130,13 +136,15 @@ func requireSavedModeWins(t *testing.T, saved, auto, incomplete bool) {
 			t.Fatal(err)
 		}
 	}
-	request := dispatchrequest.DispatchRequest{TaskID: id, Provider: provider, Auto: auto, InteractionOmitted: true}
-	settled, result, fromDefault, err := dispatchmode.Resolve(request, options(t, !saved), store, dispatchresult.DispatchResult{TaskID: id})
-	if err != nil || settled.Config.Interactive != saved || result.InteractionMode != interactionmode.Of(saved) || fromDefault {
-		t.Fatalf("settled interactive=%t reported=%q fromDefault=%t err=%v", settled.Config.Interactive, result.InteractionMode, fromDefault, err)
-	}
-	if result.Record != dispatchresult.RecordCreated {
-		t.Fatalf("record presence = %v, want created", result.Record)
+	for _, origin := range []*taskorigin.GatewayOrigin{nil, {GatewayID: "gateway"}} {
+		request := dispatchrequest.DispatchRequest{TaskID: id, Provider: provider, Auto: auto, Origin: origin, InteractionOmitted: true}
+		settled, result, fromDefault, err := dispatchmode.Resolve(request, options(t, !saved), store, dispatchresult.DispatchResult{TaskID: id})
+		if err != nil || settled.Config.Interactive != saved || result.InteractionMode != interactionmode.Of(saved) || fromDefault {
+			t.Fatalf("settled interactive=%t reported=%q fromDefault=%t err=%v", settled.Config.Interactive, result.InteractionMode, fromDefault, err)
+		}
+		if result.Record != dispatchresult.RecordCreated {
+			t.Fatalf("record presence = %v, want created", result.Record)
+		}
 	}
 }
 
