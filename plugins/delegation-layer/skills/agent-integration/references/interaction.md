@@ -144,8 +144,10 @@ proof of identity. Without it, Delegate records the surface used: `cli`, `tui`
 or `gateway`. Human output shows a message without a label as `unknown author`.
 
 A task started by an earlier Delegate release, or one on a remote machine that
-runs an earlier release, cannot store a label. The message is still accepted,
-and the response carries the `author_not_recorded` diagnostic. Do not resend it.
+runs an earlier release, cannot store a label. Delegate sends the message
+without it and adds the `author_not_recorded` diagnostic. The diagnostic is only
+about the label: read `delivery` and `error` to learn whether the message was
+accepted, and do not resend an accepted one.
 
 ## When another answer won
 
