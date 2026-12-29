@@ -90,6 +90,7 @@ func NonProtected() []Group {
 				"internal/task/interaction/author.ErrInvalid",
 				"internal/task/interaction/choice.ErrInvalid",
 				"internal/task/interaction/choice.ErrLabel",
+				"internal/task/interaction/choice.ErrValuesNotShown",
 				"internal/task/diagnostic.ErrInvalidDiagnostic",
 				"internal/task/recordfault.ErrInvalidEnum",
 				symbol.TaskPkg + "ErrInvalidPermit",

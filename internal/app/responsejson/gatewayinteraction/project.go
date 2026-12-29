@@ -28,14 +28,17 @@ func State(state *taskinteraction.InteractionState) *taskinteraction.Interaction
 // CheckReply refuses an answer to a question that was shown without its values.
 // One option's label can be another's value, so the label a Gateway sends back
 // could silently choose the wrong option.
-func CheckReply(requestID string, state taskinteraction.InteractionState) error {
+func CheckReply(message taskinteraction.InteractionMessage, state taskinteraction.InteractionState) error {
+	if message.Kind != "reply" {
+		return nil
+	}
 	for _, request := range state.PendingRequests {
-		if request.ID != requestID {
+		if request.ID != message.RequestID {
 			continue
 		}
 		for _, question := range request.Questions {
 			if len(question.Choices) != 0 {
-				return fmt.Errorf("%w: this Gateway cannot answer question %s, whose options have values; use the Delegate CLI", taskinteraction.ErrInteractionRequest, question.ID)
+				return fmt.Errorf("%w: question %s: %w", taskinteraction.ErrInteractionRequest, question.ID, choice.ErrValuesNotShown)
 			}
 		}
 	}

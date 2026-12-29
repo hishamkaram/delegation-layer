@@ -13,6 +13,8 @@ var (
 	// ErrLabel refuses a label sent as the answer. A provider that receives a
 	// label it does not know can treat the question as skipped.
 	ErrLabel = errors.New("answer is a choice's label; send its value")
+	// ErrValuesNotShown refuses an answer from a caller that saw only labels.
+	ErrValuesNotShown = errors.New("options have values this caller was not shown; answer with the Delegate CLI")
 )
 
 // Choice is one option. Label is shown to a person; Value is the answer.

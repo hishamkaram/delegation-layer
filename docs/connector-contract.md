@@ -539,9 +539,10 @@ The same replies omit the interaction fields that the DTO does not accept:
 `interaction_version`, `author`, `unanswered_requests` and `winner_message_id`.
 Question `choices` are shown as label `options`. Until the Gateway accepts them,
 its users see `interaction_conflict` without the winning message, and cannot
-answer a question that has `choices`: the reply is refused with
-`interaction_request_invalid`, because one option's label can be another's
-value. No built-in provider sends `choices`.
+answer a question that has `choices`, because one option's label can be
+another's value. That reply is refused with `interaction_request_invalid` and
+`failure.reason_code: option_values_not_shown`; answer it with `delegate reply`
+on the device. No built-in provider sends `choices`.
 Overflow reports a fixed diagnostic with nonzero exit and no partial JSON.
 Ordinary and schedule limits stay unchanged. Native retains top-level
 `execution_assurance` and `result_range` for its own CLI consumers; the current

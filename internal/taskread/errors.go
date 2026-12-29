@@ -8,6 +8,7 @@ import (
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 	"github.com/hishamkaram/delegation-layer/internal/task/lockcontention"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
@@ -43,6 +44,10 @@ const (
 
 // RequestAlreadyAnswered is the reason code of a reply that lost to another.
 const RequestAlreadyAnswered = "request_already_answered"
+
+// OptionValuesNotShown is the reason code of a reply to a question whose option
+// values this caller did not receive. The question can be answered elsewhere.
+const OptionValuesNotShown = "option_values_not_shown"
 
 // Error keeps the actionable public category and the original local cause.
 // Unknown faults never acquire retry permission through string matching.
@@ -81,6 +86,9 @@ func Classify(stage string, err error) *Error {
 	var answered *taskinteraction.ReplyConflictError
 	if code == InteractionConflict && errors.As(err, &answered) {
 		result.ReasonCode, result.WinnerMessageID = RequestAlreadyAnswered, answered.WinnerMessageID
+	}
+	if code == InteractionRequestInvalid && errors.Is(err, choice.ErrValuesNotShown) {
+		result.ReasonCode = OptionValuesNotShown
 	}
 	return result
 }

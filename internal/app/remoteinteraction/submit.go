@@ -28,7 +28,7 @@ func Submit(ctx context.Context, request remoteprotocol.Request, response remote
 		response.Failure = remoteprotocol.FailureResponse("task_unavailable", errors.Join(err, store.Close()))
 		return response
 	}
-	receipt, err := td.SubmitInteractionContext(ctx, *request.Control.Message)
+	receipt, err := td.SubmitInteractionContext(ctx, *request.Control.Message, nil)
 	envelope := controlresponse.New(string(request.Operation))
 	envelope.RootID, envelope.TaskID = store.RootID, request.TaskID
 	err = errors.Join(err, td.Close(), store.Close())

@@ -260,12 +260,17 @@ type InteractionReceipt struct {
 
 // SubmitInteraction is idempotent by message ID and does not contact a provider.
 func (td *TaskDir) SubmitInteraction(message taskinteraction.InteractionMessage) (taskinteraction.InteractionDelivery, error) {
-	receipt, err := td.SubmitInteractionContext(context.Background(), message)
+	receipt, err := td.SubmitInteractionContext(context.Background(), message, nil)
 	return receipt.Delivery, err
 }
 
+// AdmissionCheck is a caller's own reason to refuse a message it would newly record.
+type AdmissionCheck func(taskinteraction.InteractionMessage, taskinteraction.InteractionState) error
+
 // SubmitInteractionContext retains the caller lifetime while recording an idempotent inbox message.
-func (td *TaskDir) SubmitInteractionContext(ctx context.Context, message taskinteraction.InteractionMessage) (receipt InteractionReceipt, resultErr error) {
+// An optional check sees the state the message would join. A repeat of a recorded
+// message still returns its receipt, and a lost reply its winner, without it.
+func (td *TaskDir) SubmitInteractionContext(ctx context.Context, message taskinteraction.InteractionMessage, check AdmissionCheck) (receipt InteractionReceipt, resultErr error) {
 	resultErr = td.withInteractionContext(ctx, func() error {
 		events, state, err := td.interactionRecords()
 		if err != nil {
@@ -280,6 +285,11 @@ func (td *TaskDir) SubmitInteractionContext(ctx context.Context, message taskint
 		}
 		if err = td.interactionOpen(state.InteractionState); err != nil {
 			return err
+		}
+		if check != nil {
+			if err = check(message, state.InteractionState); err != nil {
+				return err
+			}
 		}
 		if err = interactionqueue.Prepare(&message, state.InteractionState); err != nil {
 			return err

@@ -2,7 +2,6 @@ package interactioncommand
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
@@ -71,25 +70,15 @@ func Run(ctx context.Context, a commandinput.Values, origin *taskorigin.GatewayO
 	if a.Command == "events" {
 		return observeInteractionContext(ctx, a, td, response)
 	}
-	surface := author.CLI
+	surface, check := author.CLI, taskdir.AdmissionCheck(nil)
 	if origin != nil || a.Connector.HasGuards() {
-		surface = author.Gateway
+		surface, check = author.Gateway, gatewayinteraction.CheckReply
 	}
-	return submit(ctx, a, td, surface, response)
-}
-
-func submit(ctx context.Context, a commandinput.Values, td *taskdir.TaskDir, surface string, response controlresponse.Envelope) (controlresponse.Envelope, int, error) {
 	message, err := interactioninput.Read(a, surface)
 	if err != nil {
 		return commandfailure.Result(response, err, 2)
 	}
-	if surface == author.Gateway && message.Kind == "reply" {
-		state, stateErr := td.InteractionState()
-		if err = errors.Join(stateErr, gatewayinteraction.CheckReply(message.RequestID, state)); err != nil {
-			return commandfailure.Result(response, err, 2)
-		}
-	}
-	receipt, err := td.SubmitInteractionContext(ctx, message)
+	receipt, err := td.SubmitInteractionContext(ctx, message, check)
 	interactionview.FillSubmission(&response, receipt, err)
 	if err != nil {
 		return commandfailure.Result(response, err, 2)

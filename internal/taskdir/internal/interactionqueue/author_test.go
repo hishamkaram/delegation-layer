@@ -28,7 +28,7 @@ func TestRepeatNeedsTheSameAuthor(t *testing.T) {
 	_, td := interactionfixture.Start(t, interactionfixture.DefaultBudget)
 	message := taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", Text: "guidance", Author: "person"}
 	for range 2 {
-		receipt, err := td.SubmitInteractionContext(t.Context(), message)
+		receipt, err := td.SubmitInteractionContext(t.Context(), message, nil)
 		testassert.Must(t, err)
 		if receipt.AuthorDropped || receipt.Delivery.State != "queued" {
 			t.Fatalf("receipt = %+v", receipt)
@@ -47,7 +47,7 @@ func TestPreviousRunnerGetsTheMessageWithoutItsAuthor(t *testing.T) {
 	_, td := interactionfixture.StartPrevious(t, interactionfixture.DefaultBudget)
 	message := taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", Text: "guidance", Author: "person"}
 	for range 2 {
-		receipt, err := td.SubmitInteractionContext(t.Context(), message)
+		receipt, err := td.SubmitInteractionContext(t.Context(), message, nil)
 		testassert.Must(t, err)
 		if !receipt.AuthorDropped || receipt.Delivery.State != "queued" {
 			t.Fatalf("receipt = %+v", receipt)

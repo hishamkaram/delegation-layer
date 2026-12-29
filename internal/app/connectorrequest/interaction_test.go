@@ -116,12 +116,31 @@ func TestGatewayCannotAnswerAQuestionItSawWithoutValues(t *testing.T) {
 	testfile.Write(t, answers, []byte(`{"mode":["Fast"]}`))
 	before := taskfiles.Snapshot(t, f.Task.Dir)
 	refused, code := f.Public(t, invoke, "reply", f.Request.TaskID, "--request", "valued", "--answers", answers, "--id", strings.Repeat("a", 32))
-	if code == 0 || refused.Delivery != nil || refused.Failure == nil || refused.Failure.Code != "interaction_request_invalid" {
+	if code == 0 || refused.Delivery != nil || refused.Failure == nil || refused.Failure.Code != "interaction_request_invalid" || refused.Failure.ReasonCode != "option_values_not_shown" {
 		t.Fatalf("ambiguous label was not refused: %+v failure=%+v exit=%d", refused, refused.Failure, code)
 	}
 	if after := taskfiles.Snapshot(t, f.Task.Dir); !reflect.DeepEqual(before, after) {
 		t.Fatal("refused answer changed the task")
 	}
+}
+
+// A provider may ask again under a resolved request's ID. Repeating an accepted
+// reply recovers its receipt whatever is asked now.
+func TestGatewayRepeatKeepsItsReceiptAfterTheQuestionIsAskedAgainWithValues(t *testing.T) {
+	f := interactiveConnectorFixture(t)
+	answers := filepath.Join(t.TempDir(), "answers.json")
+	testfile.Write(t, answers, []byte(`{"color":["Blue"]}`))
+	id := strings.Repeat("a", 32)
+	first, code := f.Public(t, invoke, "reply", f.Request.TaskID, "--request", "question", "--answers", answers, "--id", id)
+	assertGuardedDelivery(t, first, code, id)
+	again := taskinteraction.InteractionRequest{ID: "question", TurnID: "turn", Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose", Choices: []choice.Choice{{Label: "Blue", Value: "b"}}}}}
+	for _, event := range []taskinteraction.InteractionEvent{{Kind: "resolved", RequestID: "question"}, {Kind: "request", Request: &again}} {
+		if err := f.Task.RecordInteraction(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repeated, code := f.Public(t, invoke, "reply", f.Request.TaskID, "--request", "question", "--answers", answers, "--id", id)
+	assertGuardedDelivery(t, repeated, code, id)
 }
 
 func TestGuardedInteractionConflictReturnsTypedSafeFailure(t *testing.T) {
