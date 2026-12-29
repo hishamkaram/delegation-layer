@@ -6,9 +6,12 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
@@ -21,6 +24,8 @@ import (
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
 )
 
 type recordCaptureFixtureProtocol struct {
@@ -69,7 +74,7 @@ func TestConsumeRecordUsesCurrentCaptureOnlyWhenProtocolOptsIn(t *testing.T) {
 	}
 }
 
-func preparedInteraction(t *testing.T) (*invocation, *interactiveInvocation) {
+func preparedInteraction(t *testing.T, faults ...taskdir.FaultInjector) (*invocation, *interactiveInvocation) {
 	t.Helper()
 	td, permit, _, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) {
 		meta.RequestedConfig.Interactive = true
@@ -77,7 +82,7 @@ func preparedInteraction(t *testing.T) (*invocation, *interactiveInvocation) {
 		meta.SupervisorConfig.ClientExecutable = "/fake/pueue"
 		meta.SupervisorConfig.ClientSHA256 = meta.SupervisorConfig.ConfigDigest
 		meta.SupervisorConfig.ResolvedConfigSHA256 = meta.SupervisorConfig.ConfigDigest
-	})
+	}, faults...)
 	runfixture.Require(t, permit.Consume())
 	t.Cleanup(func() { runfixture.Require(t, permit.Release()) })
 	runfixture.Require(t, td.RecordStarted(0))
@@ -208,6 +213,35 @@ func TestInteractionCompletionPreservesUncertainConcurrentDelivery(t *testing.T)
 	c.writeFault = io.ErrShortWrite
 	if !errors.Is(c.completionError(), io.ErrShortWrite) {
 		t.Fatal("unrelated writer failure hidden")
+	}
+}
+
+type interactionUnlockFault struct {
+	faultfixture.BaseFaultInjector
+	armed bool
+}
+
+func (*interactionUnlockFault) OnLockFileBarrier(string) error      { return nil }
+func (*interactionUnlockFault) OnLockParentDirBarrier(string) error { return nil }
+func (f *interactionUnlockFault) OnFlock(path string, operation int) error {
+	if f.armed && filepath.Base(path) == ".interaction.lock" && operation&unix.LOCK_UN != 0 {
+		return unix.EIO
+	}
+	return nil
+}
+
+func TestEndedInteractionDoesNotHideALockFault(t *testing.T) {
+	for _, faulty := range []bool{false, true} {
+		fault := &interactionUnlockFault{}
+		_, c := preparedInteraction(t, fault)
+		runfixture.Require(t, c.consume([]byte("ready\n")))
+		stop, err := c.td.PrepareStop(strings.Repeat("c", 32), "user", time.Time{})
+		runfixture.Require(t, err)
+		runfixture.Require(t, stop.Release())
+		fault.armed = faulty
+		if err = c.deliver(); errors.Is(err, unix.EIO) != faulty || c.finished == faulty {
+			t.Fatalf("lock fault %v: finished=%v err=%v", faulty, c.finished, err)
+		}
 	}
 }
 

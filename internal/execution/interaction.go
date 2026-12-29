@@ -415,13 +415,13 @@ func (c *interactiveInvocation) queue(frame interactionFrame) error {
 
 func (c *interactiveInvocation) deliver() error {
 	message, err := c.td.NextInteraction()
-	if prooferr.DecisionIs(err, taskinteraction.ErrInteractionClosed) {
+	if refusedOnly(err, taskinteraction.ErrInteractionClosed) {
 		c.finished = true
 		c.stopAwaiting()
 		c.closeInput()
 		return c.closeFault
 	}
-	if errors.Is(err, taskinteraction.ErrInteractionUnavailable) {
+	if refusedOnly(err, taskinteraction.ErrInteractionUnavailable) {
 		return nil
 	}
 	if err != nil || message == nil {
@@ -441,6 +441,12 @@ func (c *interactiveInvocation) deliver() error {
 		return c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: message.ID, State: "rejected", Reason: err.Error()}})
 	}
 	return c.queue(interactionFrame{data: frame, messageID: message.ID})
+}
+
+// refusedOnly reports whether err is the refusal alone. A lock or storage fault
+// beside it fails the turn, as that fault does on its own.
+func refusedOnly(err, refusal error) bool {
+	return prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, refusal) })
 }
 
 // syncSilencePause tells the budget owner whether a person's answer is awaited.
