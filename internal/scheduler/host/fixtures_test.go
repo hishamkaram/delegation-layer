@@ -25,8 +25,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/goroutinecheck"
-	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/jonboulle/clockwork"
 	"golang.org/x/sys/unix"
 )
