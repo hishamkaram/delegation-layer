@@ -15,9 +15,9 @@ import "time"
 // deadline, or one of at least twice Duration when it requires a deadline.
 const Duration = time.Minute
 
-// ChildTimeout bounds a test binary that a test runs as a child process. The
-// child outlasts the parent's Duration, so the parent reports stuck work first
-// and this limit only ends a child that lost its parent.
+// ChildTimeout bounds a test binary that a test runs as a child process. It
+// outlasts a parent that waits for Duration, so that parent reports stuck work
+// first. A parent that waits without a limit relies on this one.
 const ChildTimeout = "-test.timeout=2m"
 
 // Budgets yields growing limits, all below Duration, for an operation that
