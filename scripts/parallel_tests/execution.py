@@ -19,7 +19,7 @@ from scripts.parallel_tests import module as module_entry
 POLL_SECONDS = 0.02
 STOP_SECONDS = 5
 SHOWN_LINES = 20
-TEST_NAME = re.compile(r"^\w+ \([\w.]+\)")
+TEST_NAME = re.compile(r"^(\w+) \([^()]+\.\1\)")  # "test_x (package.module.Class.test_x)"
 
 
 @dataclass
@@ -85,8 +85,9 @@ def run_modules(modules: Sequence[str], directory: Path, workers: int, report_se
     """Run each module exactly once and return the failed ones.
 
     Every module holds the reading end of one pipe and ends itself when the only
-    writing end closes. That end belongs to this process, so no module outlives
-    it, however it ends.
+    writing end closes. That end belongs to this process, so modules end with
+    it, however it ends. Only a module inside native code that keeps Python's
+    interpreter lock ends later, when that code returns.
     """
     waiting = deque(modules)
     running: list[_Running] = []

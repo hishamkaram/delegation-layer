@@ -1,5 +1,7 @@
 """The parallel runner over small real test trees."""
 
+import contextlib
+import io
 from pathlib import Path
 import os
 import shutil
@@ -9,6 +11,8 @@ import sys
 import tempfile
 import time
 import unittest
+
+from unittest.mock import patch
 
 from scripts.parallel_tests import cli
 
@@ -101,9 +105,25 @@ class ParallelTestsCommandTests(unittest.TestCase):
         result = self.run_cli("--list")
         self.assertEqual((result.returncode, result.stdout.splitlines()), (0, modules))
 
-    def test_a_second_interruption_cannot_cut_the_first_one_short(self):
+    def keep_signal_handlers(self) -> None:
         for number in (signal.SIGINT, signal.SIGTERM):
             self.addCleanup(signal.signal, number, signal.getsignal(number))
+
+    def test_modules_run_with_both_interruptions_handled(self):
+        self.keep_signal_handlers()
+        handled = []
+
+        def run_modules(*_arguments):
+            handled.extend(signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM))
+            return []
+
+        with (patch.object(sys, "argv", ["cli.py"]), patch.object(cli, "discover", return_value=["scripts.test_one"]),
+              patch.object(cli, "run_modules", run_modules), contextlib.redirect_stdout(io.StringIO())):
+            self.assertEqual(cli.main(), 0)
+        self.assertEqual(handled, [cli._interrupted, cli._interrupted])
+
+    def test_a_second_interruption_cannot_cut_the_first_one_short(self):
+        self.keep_signal_handlers()
         for number, raised in ((signal.SIGINT, KeyboardInterrupt), (signal.SIGTERM, SystemExit)):
             with self.subTest(number), self.assertRaises(raised):
                 cli._interrupted(number, None)

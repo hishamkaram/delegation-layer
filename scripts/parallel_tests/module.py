@@ -16,6 +16,8 @@ def _end_with_runner(lifeline: int) -> None:
     # Signals stay with the main thread, whose waits the tests expect them to interrupt.
     signal.pthread_sigmask(signal.SIG_BLOCK, signal.valid_signals())
     os.read(lifeline, 1)  # Nothing is ever written: this returns when the runner closes its end or dies.
+    os.write(sys.__stderr__.fileno(), b"\nThis module ended itself: its test runner is gone, or a test closed the "
+                                      b"runner's pipe.\n")
     os._exit(RUNNER_GONE)
 
 

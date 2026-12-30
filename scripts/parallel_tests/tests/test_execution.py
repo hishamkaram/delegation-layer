@@ -95,7 +95,7 @@ class UnfinishedModuleTests(unittest.TestCase):
         self.assertLess(named.search(shown).start(), shown.index("END scripts.test_stuck"))
 
     def test_a_long_report_still_names_the_test_that_is_running(self):
-        noise = [f"line {number}" for number in range(40)]
+        noise = [f"retry ({number})" for number in range(40)]
         shown = execution._recent("\n".join(["test_done (m.T.test_done) ... ok", "test_now (m.T.test_now) ... ", *noise]))
         self.assertEqual(shown.splitlines(), ["test_now (m.T.test_now) ... ", "...", *noise[-20:]])
         self.assertEqual(execution._recent("test_now (m.T.test_now) ... \nline"), "test_now (m.T.test_now) ... \nline")
