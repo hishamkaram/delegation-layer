@@ -21,6 +21,7 @@ type leaseState struct {
 	mu                sync.Mutex
 	lock              *filelease.LockFile
 	maintenance       *filelease.LockFile
+	inbox             *filelease.Opening
 	released          bool
 	releaseErr        error
 	project           *ConnectorContextLease
@@ -51,7 +52,7 @@ func (s *leaseState) release() error {
 		return task.ErrEvidenceFault
 	}
 	s.released = true
-	s.releaseErr = errors.Join(s.lock.Unlock(), s.maintenance.Unlock())
+	s.releaseErr = errors.Join(s.closeInbox(), s.lock.Unlock(), s.maintenance.Unlock())
 	if s.project != nil {
 		s.releaseErr = errors.Join(s.releaseErr, s.project.Close())
 	}

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -36,6 +38,12 @@ func New() Snapshot {
 }
 
 func Name(sequence uint64) string { return fmt.Sprintf("%020d.json", sequence) }
+
+// Sequence is the inverse of Name. Other files are not records.
+func Sequence(name string) (sequence uint64, record bool) {
+	sequence, err := strconv.ParseUint(strings.TrimSuffix(name, ".json"), 10, 64)
+	return sequence, err == nil && name == Name(sequence)
+}
 
 func (state *Snapshot) Apply(root, id string, sequence uint64, data []byte) (taskinteraction.InteractionEvent, error) {
 	var record Record

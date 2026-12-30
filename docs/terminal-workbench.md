@@ -134,7 +134,8 @@ page cursor. Observation order never supplies a missing creation date.
 The State column shows what each task is doing, with the same
 [states as `delegate status`](../skills/agent-integration/references/result-handling.md#task-control-response).
 It is read with the visible rows and is never stored in the history database, so
-a row that was not refreshed yet says `not observed`.
+a row that was not refreshed yet says `not observed`. While a Codex task works, its
+details also show **Working on**: the newest running tool or line of text.
 
 Supported status filters are `admission:`, `liveness:`, `publication:` and
 `status:`. They match **last-observed catalog values**, which can differ from a

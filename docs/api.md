@@ -16,6 +16,15 @@ The packaged [task response contract](../skills/agent-integration/references/res
 owns the envelope, authority fields, and descriptor rules.
 [JSON examples](../skills/agent-integration/examples/json-results.md) show abbreviated shapes.
 
+## Live task stream
+
+[`delegate attach`](../skills/agent-integration/references/attach.md) is the stream
+for apps that show a running task: one JSON record per line, resumable from the
+last record handled. It has its own record schema and exit codes, separate from the
+task envelope. It reads any local task of this root, including one that the
+Gateway created. Stream text is what the provider printed; `result` records and
+the `end` verdict carry the validated answer.
+
 ## Verified local answer export
 
 [`result save`](../skills/agent-integration/references/command-reference.md#result-save)

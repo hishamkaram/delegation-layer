@@ -93,7 +93,14 @@ func (td *TaskDir) Close() error {
 // releasing its execution authority yet. The probe is shared, so two readers at
 // the same moment do not take each other for the runner.
 func (td *TaskDir) RunnerLeaseReleased() (released bool, resultErr error) {
-	if td == nil || td.runLock == nil || td.store == nil || td.store.maintLock == nil {
+	if td == nil || td.runLock == nil {
+		return false, task.ErrInvalidPermit
+	}
+	return td.lockFree(td.runLock)
+}
+
+func (td *TaskDir) lockFree(lock *filelease.LockFile) (free bool, resultErr error) {
+	if td.store == nil || td.store.maintLock == nil {
 		return false, task.ErrInvalidPermit
 	}
 	if err := td.store.maintLock.LockSHNonblocking(); err != nil {
@@ -103,13 +110,13 @@ func (td *TaskDir) RunnerLeaseReleased() (released bool, resultErr error) {
 		return false, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, td.store.maintLock.Unlock()) }()
-	if err := td.runLock.LockSHNonblocking(); err != nil {
+	if err := lock.LockSHNonblocking(); err != nil {
 		if errors.Is(err, task.ErrLockBusy) {
 			return false, nil
 		}
 		return false, err
 	}
-	if err := td.runLock.Unlock(); err != nil {
+	if err := lock.Unlock(); err != nil {
 		return false, err
 	}
 	return true, nil

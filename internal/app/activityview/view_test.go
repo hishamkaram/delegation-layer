@@ -16,6 +16,7 @@ func TestHumanLineNamesOnlyWhatIsKnown(t *testing.T) {
 	for want, state := range map[string]*activity.State{
 		"":                         nil,
 		"activity state=working\n": {Name: activity.Working},
+		"activity state=working detail=\"command: ls \\\"a b\\\"\"\n":                     {Name: activity.Working, Detail: `command: ls "a b"`},
 		"activity state=unknown reason=runner_gone last_output_at=2026-01-02T03:04:05Z\n": {Name: activity.Unknown, Reason: activity.RunnerGone, LastOutputAt: "2026-01-02T03:04:05Z"},
 	} {
 		var output strings.Builder

@@ -1,0 +1,69 @@
+package workingdetail
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/provider/display"
+	"github.com/hishamkaram/delegation-layer/internal/providerjson"
+	"github.com/hishamkaram/delegation-layer/internal/providerjson/fieldfault"
+)
+
+// toy reads "+item text" as appended text, "=item text" as replaced text,
+// "> item text" as a running tool and "< item" as a finished one.
+var toy = display.Converter{Convert: func(line providerjson.Value, emit display.Emit) error {
+	text, err := line.String(1 << 10)
+	if err != nil {
+		return err
+	}
+	item, rest, _ := strings.Cut(text[1:], " ")
+	switch text[0] {
+	case '+':
+		return emit(display.Output{Kind: display.KindText, Text: &display.Text{Item: item, Mode: display.Append, Part: 1, Text: rest}})
+	case '=':
+		return emit(display.Output{Kind: display.KindText, Text: &display.Text{Item: item, Mode: display.Replace, Part: 1, Text: rest}})
+	case '>':
+		return display.EmitTool(display.Tool{Item: item, Name: "command", Status: display.Running, Summary: rest}, emit)
+	case '<':
+		return display.EmitTool(display.Tool{Item: item, Name: "command", Status: display.Failed, Summary: rest}, emit)
+	}
+	return &fieldfault.FieldError{Code: "unexpected"}
+}}
+
+func TestTheNewestUnfinishedStepIsShown(t *testing.T) {
+	for name, test := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"nothing":                       {nil, ""},
+		"running command after text":    {[]string{`"=a I look"`, `">1 ls"`}, "command: ls"},
+		"text after running command":    {[]string{`">1 sleep 9"`, `"=a I wait"`}, "I wait"},
+		"finished command":              {[]string{`"=a I look"`, `">1 ls"`, `"<1 ls"`}, "I look"},
+		"other command still runs":      {[]string{`">1 make"`, `">2 ls"`, `"<2 ls"`}, "command: make"},
+		"only finished commands":        {[]string{`"<1 ls"`}, ""},
+		"tool without a summary":        {[]string{`">1"`}, "command"},
+		"text in pieces":                {[]string{`"+a I am"`, `"+a  reading"`}, "I am reading"},
+		"corrected text":                {[]string{`"+a I am"`, `"=a Done"`}, "Done"},
+		"last line of the text":         {[]string{`"=a # Plan\n\nRead the code\n"`}, "Read the code"},
+		"damaged line and unknown line": {[]string{`"=a I look"`, `{"cut`, `"?"`}, "I look"},
+		"control characters":            {[]string{`">1 a\u001b[31m\u202eb\tc\nd"`}, "command: a [31m b c d"},
+	} {
+		got, err := newest([]byte(strings.Join(append(test.lines, ""), "\n")), toy)
+		if err != nil || got != test.want {
+			t.Errorf("%s: %q %v, want %q", name, got, err, test.want)
+		}
+	}
+}
+
+func TestAnUnfinishedLineIsNotReadYet(t *testing.T) {
+	if got, err := newest([]byte("\"=a First\"\n\"=a Second\""), toy); err != nil || got != "First" {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
+func TestALongLineIsCutBetweenCharacters(t *testing.T) {
+	got, err := newest([]byte(`"=a x`+strings.Repeat("é", 300)+"\"\n"), toy)
+	if want := "x" + strings.Repeat("é", 127); err != nil || got != want {
+		t.Fatalf("%d bytes %v", len(got), err)
+	}
+}

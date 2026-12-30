@@ -18,6 +18,7 @@ import (
 	taskpayload "github.com/hishamkaram/delegation-layer/internal/task/payload"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/executionfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/prooffixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/stagefixture"
@@ -25,6 +26,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/taskfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testfiles"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestOversizedOutcomeDoesNotStagePayload(t *testing.T) {
@@ -73,6 +76,75 @@ func TestCollectWithoutEvidenceDoesNotContendWithRunnerStart(t *testing.T) {
 	start, err := td.PrepareStart(0)
 	testassert.Must(t, err)
 	testassert.Must(t, start.Release())
+}
+
+// Observers read a run lock that is held exclusively as a living runner. A
+// collector that finds nothing to publish must not look like one, so it asks
+// with a shared lock, as they do.
+func TestCollectWithoutASealIsNotMistakenForTheRunner(t *testing.T) {
+	s := storefixture.Open(t, InitStore)
+	td := taskfixture.Prepared(t, s.RootID, s.CreateTask)
+	start, err := td.PrepareStart(0)
+	testassert.Must(t, err)
+	observer, err := s.OpenTask(td.TaskID)
+	testassert.Must(t, err)
+	t.Cleanup(func() { storefixture.Close(t, observer) })
+
+	_, cleanupErr, err := observer.Collect(predicateref.FixturePredicateRef())
+	testassert.Must(t, cleanupErr)
+	if !errors.Is(err, task.ErrLockBusy) {
+		t.Fatalf("collection beside a living runner: %v", err)
+	}
+	testassert.Must(t, start.Release())
+
+	testassert.Must(t, td.runLock.LockSHNonblocking())
+	t.Cleanup(func() { testassert.Must(t, td.runLock.Unlock()) })
+	_, cleanupErr, err = observer.Collect(predicateref.FixturePredicateRef())
+	testassert.Must(t, cleanupErr)
+	if !errors.Is(err, task.ErrNoSeal) {
+		t.Fatalf("collection beside another observer: %v", err)
+	}
+	reader, err := OpenReadOnlyStoreContext(t.Context(), s.Root, s.predicates)
+	testassert.Must(t, err)
+	released, err := reader.RemoteExecutionReleased(t.Context(), td.TaskID)
+	testassert.Must(t, err)
+	if !released {
+		t.Fatal("another observer was taken for the runner")
+	}
+}
+
+// lateSeal shows the seal only once the collector locks the task, as a runner
+// does that seals and lets go between the collector's look and its lock.
+type lateSeal struct {
+	faultfixture.BaseFaultInjector
+	hidden, seal string
+	locks        []int
+}
+
+func (*lateSeal) OnLockFileBarrier(string) error      { return nil }
+func (*lateSeal) OnLockParentDirBarrier(string) error { return nil }
+func (l *lateSeal) OnFlock(path string, operation int) error {
+	if filepath.Base(path) != ".run.lock" {
+		return nil
+	}
+	l.locks = append(l.locks, operation&^unix.LOCK_NB)
+	if len(l.locks) == 1 {
+		return os.Rename(l.hidden, l.seal)
+	}
+	return nil
+}
+
+func TestCollectPublishesALateSealUnderItsOwnLock(t *testing.T) {
+	s := storefixture.Open(t, InitStore)
+	td := executionfixture.WithAnswer(t, s.RootID, s.CreateTask, "answer")
+	fault := &lateSeal{seal: filepath.Join(td.Dir, "provider.exit"), hidden: filepath.Join(t.TempDir(), "provider.exit")}
+	testassert.Must(t, os.Rename(fault.seal, fault.hidden))
+	s.SetFaultInjector(fault)
+	defer s.SetFaultInjector(nil)
+	executionfixture.Collect(t, td.Collect)
+	if want := []int{unix.LOCK_SH, unix.LOCK_UN, unix.LOCK_EX, unix.LOCK_UN}; !slices.Equal(fault.locks, want) {
+		t.Fatalf("run lock operations %v, want %v", fault.locks, want)
+	}
 }
 
 func TestPublicationAndWinnerAuthority(t *testing.T) {

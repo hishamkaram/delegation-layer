@@ -44,6 +44,12 @@ func Read(ctx context.Context, source io.Reader, descriptor taskpayload.PayloadD
 	return Range{Descriptor: descriptor, Offset: offset, Data: verification.selected, NextOffset: next, EOF: next == descriptor.Length}, nil
 }
 
+// Verify reads the whole payload and checks its length and digest. A caller that
+// keeps the same file open can then serve any range without checking it again.
+func Verify(ctx context.Context, source io.Reader, descriptor taskpayload.PayloadDescriptor) error {
+	return copyVerified(ctx, source, descriptor, io.Discard)
+}
+
 // copyVerified verifies the complete payload while copying to a private staging writer.
 // Save publishes staged bytes only after verification and both file closes succeed.
 func copyVerified(ctx context.Context, source io.Reader, descriptor taskpayload.PayloadDescriptor, destination io.Writer) error {

@@ -1,6 +1,8 @@
 package interactionfixture
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -22,17 +24,26 @@ func Start(t *testing.T, budget time.Duration) (*taskdir.Store, *taskdir.TaskDir
 	return start(t, budget, taskinteraction.CurrentVersion)
 }
 
-// StartPrevious runs one under the previous release's runner, whose ready event
-// names no journal version.
+// StartPrevious runs one under an older release's runner, whose ready event
+// names no journal version and which holds no inbox lock.
 func StartPrevious(t *testing.T, budget time.Duration) (*taskdir.Store, *taskdir.TaskDir) {
 	t.Helper()
-	return start(t, budget, 0)
+	store, td := start(t, budget, 0)
+	testassert.Must(t, os.Remove(filepath.Join(td.Dir, ".inbox.lock")))
+	return store, td
 }
 
-// start derives the interaction deadline from the task
+func start(t *testing.T, budget time.Duration, version int) (*taskdir.Store, *taskdir.TaskDir) {
+	t.Helper()
+	store, td := Begin(t, budget)
+	testassert.Must(t, td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn-1", Capabilities: &taskinteraction.InteractionCapabilities{Version: version, Steering: true, Clarification: true}}))
+	return store, td
+}
+
+// Begin stops before the provider is ready for messages. It derives the interaction deadline from the task
 // budget (StartedAt + BudgetNanos), so the request and both requested
 // configurations carry the same whole-second normalized budget.
-func start(t *testing.T, budget time.Duration, version int) (*taskdir.Store, *taskdir.TaskDir) {
+func Begin(t *testing.T, budget time.Duration) (*taskdir.Store, *taskdir.TaskDir) {
 	t.Helper()
 	budget = budget.Truncate(time.Second)
 	if budget <= 0 {
@@ -51,6 +62,5 @@ func start(t *testing.T, budget time.Duration, version int) (*taskdir.Store, *ta
 	t.Cleanup(func() { testassert.Must(t, permit.Release()) })
 	testassert.Must(t, td.RecordStarted(0))
 	testassert.Must(t, td.BeginInteraction())
-	testassert.Must(t, td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn-1", Capabilities: &taskinteraction.InteractionCapabilities{Version: version, Steering: true, Clarification: true}}))
 	return s, td
 }

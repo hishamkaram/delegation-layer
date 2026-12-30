@@ -468,6 +468,12 @@ and Delegate responsibilities. The packaged
 [model contract](../skills/agent-integration/references/command-reference.md#choosing-models-and-effort)
 owns discovery semantics; saved predicates interpret historical task evidence.
 
+A provider can register `Display`, which picks the converter for a saved request.
+The converter gets one captured line and must need no other: a watch can resume
+inside any line. Keep it in `internal/provider/X/display`, test it with sanitized
+output of the real CLI, and change its `Revision` whenever the same line would give
+different records, because saved cursors depend on it.
+
 Use meaningful envelope/error/identity/replay regressions. For actual provider
 behavior use the relevant existing live scenario with a disposable workspace
 and existing credentials, not a full paid matrix for an unchanged runtime.

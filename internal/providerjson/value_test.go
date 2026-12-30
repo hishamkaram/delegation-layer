@@ -295,6 +295,40 @@ func TestLargeStringAllocationIsBounded(t *testing.T) {
 	}
 }
 
+// A watcher reads thousands of short records; none may cost a full-size buffer.
+func TestShortRecordAllocationIsBounded(t *testing.T) {
+	const reads = 100
+	record := valueOf(`{"type":"message","id":"1","text":"short \u0041 ☃","done":true}`)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range reads {
+		fields, err := record.Object("type", "text")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text, err := fields["text"].String(64); err != nil || text != "short A ☃" {
+			t.Fatalf("text %q, %v", text, err)
+		}
+	}
+	runtime.ReadMemStats(&after)
+	if each := (after.TotalAlloc - before.TotalAlloc) / reads; each > 8<<10 {
+		t.Fatalf("a record of %d bytes allocated %d bytes", record.End, each)
+	}
+}
+
+// Decoded text fills and flushes its buffer at every length around its limits.
+func TestDecodedStringsOfEveryLengthStayWhole(t *testing.T) {
+	for _, piece := range []struct{ source, text string }{{"☃", "☃"}, {`\n`, "\n"}, {`\ud83d\ude00`, "😀"}, {`é\"x`, `é"x`}} {
+		for _, count := range []int{0, 1, 2, 3, 5, 16, 32<<10/len(piece.text) - 1, 32<<10/len(piece.text) + 1, 32 << 10} {
+			var got bytes.Buffer
+			err := valueOf(`"` + strings.Repeat(piece.source, count) + `"`).CopyString(&got)
+			if err != nil || got.String() != strings.Repeat(piece.text, count) {
+				t.Fatalf("%d times %s: %d bytes, %v", count, piece.source, got.Len(), err)
+			}
+		}
+	}
+}
+
 func TestMissingValueAndReaderLifetime(t *testing.T) {
 	if _, err := (Value{}).String(10); err == nil {
 		t.Fatal("missing control value accepted")

@@ -55,6 +55,7 @@ type Values struct {
 	SupervisorOptions
 	SchedulerOptions
 	WaitOptions
+	AttachOptions
 	WorkspaceOptions
 	CheckpointOptions
 	ScheduleOptions
@@ -143,6 +144,13 @@ type SchedulerOptions struct {
 	SchedulerRetentionOlderThan string
 	SchedulerSaveRetention      bool
 	SchedulerDisableRetention   bool
+}
+
+type AttachOptions struct {
+	AttachAll    bool
+	AttachNative bool
+	// AttachAfter is the cursor of the last record the caller handled.
+	AttachAfter string
 }
 
 type WaitOptions struct {

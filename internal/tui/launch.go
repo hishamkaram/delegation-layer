@@ -47,7 +47,7 @@ func Launch(a app.Arguments, deps app.Dependencies, input *os.File, output, stde
 	if deps.PredicateRegistry != nil {
 		registry = deps.PredicateRegistry()
 	}
-	historySession := browse.New(history.Options{Root: root, Environment: deps.Environment, Registry: registry})
+	historySession := browse.New(history.Options{Root: root, Environment: deps.Environment, Registry: registry, Converters: deps.Catalog})
 	sink := diagnostics.New()
 	deps.ReportDiagnostic = sink.Report
 	backend := app.NewWorkbench(deps)

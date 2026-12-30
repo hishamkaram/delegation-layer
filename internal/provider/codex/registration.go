@@ -4,6 +4,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
 	cxcontract "github.com/hishamkaram/delegation-layer/internal/provider/codex/contract"
+	cxdisplay "github.com/hishamkaram/delegation-layer/internal/provider/codex/display"
 	cxinteraction "github.com/hishamkaram/delegation-layer/internal/provider/codex/interaction"
 	cxruntime "github.com/hishamkaram/delegation-layer/internal/provider/codex/runtime"
 	cxstream "github.com/hishamkaram/delegation-layer/internal/provider/codex/stream"
@@ -37,6 +38,7 @@ func Registration() commonprovider.Registration {
 		Prepare:          PrepareCandidate,
 		PrepareExisting:  PrepareExistingCandidate,
 		PrepareSuccessor: PrepareSuccessorCandidate,
+		Display:          cxdisplay.ForTask,
 		Interpreters: []predicate.Interpreter{
 			cxstream.NewInterpreter(cxcontract.Mode), cxstream.NewInterpreter(cxcontract.WorkspaceWriteMode), cxstream.NewInterpreter(cxcontract.UnrestrictedMode),
 			cxstream.NewHistoricalV3Interpreter(cxcontract.Mode), cxstream.NewHistoricalV3Interpreter(cxcontract.WorkspaceWriteMode),
@@ -73,6 +75,7 @@ func ReviewRegistration() commonprovider.Registration {
 		Description:     ReviewDescription(),
 		Prepare:         PrepareReviewCandidate,
 		PrepareExisting: PrepareExistingReviewCandidate,
+		Display:         cxdisplay.ForTask,
 		Interpreters:    []predicate.Interpreter{cxstream.NewReviewInterpreter()},
 	}
 }

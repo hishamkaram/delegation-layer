@@ -350,6 +350,11 @@ semantics; committed results require their exact descriptor and complete payload
 verification before each bounded range. Reply/steer remain separately guarded
 mutations with stable message IDs and exact delivery states.
 
+Ordinary `attach` is not a guarded read. It can watch a task that a Gateway created,
+unlike ordinary `result read` and `result save`, because any program of the same user
+can already read that task's files. Guarded responses omit `activity`, and with it
+the working detail.
+
 `native-read` exposes a closed typed inventory: context, managed workspaces,
 checkpoints, Teams/defaults and schedules/health/policy/history/executions.
 Requests use `--request FILE|-` plus the root guard. Reads use passive description

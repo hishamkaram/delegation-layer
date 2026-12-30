@@ -29,6 +29,7 @@ input. Invalid requests keep exit `2` with scoped usage on the error stream.
 | `doctor` | [Optional passive installation/root/provider and advisory scheduler observations](../skills/agent-integration/references/command-reference.md#doctor) |
 | `preflight` | [Static readiness](../skills/agent-integration/references/command-reference.md#checking-readiness) |
 | `status`, `collect`, `logs`, `cancel` | [Observation and results](../skills/agent-integration/references/result-handling.md#observe-and-collect) |
+| `attach` | [Live task stream](../skills/agent-integration/references/attach.md) |
 | `continue` | [Exact-session continuation](../skills/agent-integration/references/continuation.md) |
 | `recheck` | [Offline evidence recovery](../skills/agent-integration/references/result-handling.md#offline-recovery) |
 | `reply`, `steer`, `events` | [Interaction](../skills/agent-integration/references/interaction.md) |
@@ -339,6 +340,7 @@ See [interaction](../skills/agent-integration/references/interaction.md) and
 ## Observation commands
 
 See [observation](../skills/agent-integration/references/result-handling.md#observe-and-collect).
+To follow one task as it works, see [attach](../skills/agent-integration/references/attach.md).
 
 ## Offline evidence recheck
 

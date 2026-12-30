@@ -37,5 +37,8 @@ func WriteHuman(output *strings.Builder, state *activity.State) {
 	if state.LastOutputAt != "" {
 		fmt.Fprintf(output, " last_output_at=%s", state.LastOutputAt)
 	}
+	if state.Detail != "" {
+		fmt.Fprintf(output, " detail=%q", state.Detail)
+	}
 	output.WriteByte('\n')
 }

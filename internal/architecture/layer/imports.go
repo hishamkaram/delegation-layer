@@ -1,7 +1,10 @@
 // Package layer enforces import direction, independently of write privileges.
 package layer
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Within matches import paths at a package segment boundary.
 func Within(path, root string) bool {
@@ -38,7 +41,25 @@ func Rule(from, to string, test, runtime bool) string {
 	if Within(from, "internal/app/response") && (Within(to, "internal/app/responsehuman") || Within(to, "internal/app/responsejson")) {
 		return "response data imports presentation"
 	}
+	if display(to) && !watches(from, to) {
+		return "only code that shows a task to a person may read display output"
+	}
 	return coordinationImport(from, to)
+}
+
+// display identifies the packages that describe provider output to people.
+func display(path string) bool {
+	inner, provider := strings.CutPrefix(path, "internal/provider/")
+	return provider && slices.Contains(strings.Split(inner, "/"), "display")
+}
+
+// watches lists who may use them. A package that runs a task or decides its
+// result is never one of them, so display output cannot change an outcome. A
+// provider may only name its own converter in its registration.
+func watches(from, to string) bool {
+	name, provider := strings.CutPrefix(from, "internal/provider/")
+	registration := provider && !strings.Contains(name, "/") && to == from+"/display"
+	return from == "internal/provider" || registration || display(from) || Within(from, "internal/attach") || from == "internal/tasklifecycle/observe/workingdetail"
 }
 
 func coordinationImport(from, to string) string {

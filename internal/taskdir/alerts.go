@@ -93,7 +93,7 @@ func (td *TaskDir) recordAlert(ctx context.Context, name string, record any) err
 func (r *ReadOnlyStore) ReadTaskAlerts(ctx context.Context, id string) (history *alertrecord.History, resultErr error) {
 	resultErr = r.readInteractiveTask(ctx, id, func(td *TaskDir) error {
 		var err error
-		history, err = td.alertHistory()
+		history, err = td.alertHistory(ctx)
 		return err
 	})
 	if resultErr != nil {
@@ -102,7 +102,7 @@ func (r *ReadOnlyStore) ReadTaskAlerts(ctx context.Context, id string) (history 
 	return history, nil
 }
 
-func (td *TaskDir) alertHistory() (*alertrecord.History, error) {
+func (td *TaskDir) alertHistory(ctx context.Context) (*alertrecord.History, error) {
 	history := &alertrecord.History{}
 	session := &alertrecord.Session{}
 	switch err := td.readAlert(alertSession, session); {
@@ -114,7 +114,7 @@ func (td *TaskDir) alertHistory() (*alertrecord.History, error) {
 	case !task.RecordAbsent(err):
 		return nil, err
 	}
-	events, state, err := td.observedInteraction()
+	events, state, err := td.observedInteraction(ctx)
 	if err != nil {
 		return nil, err
 	}

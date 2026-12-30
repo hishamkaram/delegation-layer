@@ -24,6 +24,8 @@ const (
 	interactionPollInterval = 250 * time.Millisecond
 	// outboundFrames bounds frames queued for the sole stdin writer.
 	outboundFrames = 16
+	// unreachable is the reason of a message that the runner could not write.
+	unreachable = "the provider no longer reads messages"
 )
 
 type interactionFrame struct {
@@ -133,6 +135,9 @@ func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, s
 		defer close(c.done)
 		if startErr == nil {
 			c.fault = c.run()
+			if c.user != nil {
+				c.fault = errors.Join(c.fault, c.td.CloseInbox())
+			}
 			c.stopAwaiting()
 		}
 		close(c.protocolDone)
@@ -237,7 +242,7 @@ func (c *interactiveInvocation) run() error {
 	}
 	timer := c.newInboxTimer()
 	defer func() { timer.Stop() }()
-	chunks, records := c.chunks, c.records
+	chunks, records, writerDone := c.chunks, c.records, c.writerDone
 	for chunks != nil || records != nil {
 		select {
 		case <-c.budget.workContext.Done():
@@ -256,6 +261,9 @@ func (c *interactiveInvocation) run() error {
 			err = c.consume(data)
 		case id := <-c.written:
 			err = c.recordSent(id)
+		case <-writerDone:
+			writerDone = nil
+			err = c.writerEnded()
 		case <-timer.C():
 			err = c.pollInbox()
 			timer = c.newInboxTimer()
@@ -355,6 +363,9 @@ func (c *interactiveInvocation) recordEvents(events []taskinteraction.Interactio
 		}
 		switch event.Kind {
 		case "request":
+			if c.writerGone() {
+				continue
+			}
 			c.awaiting[event.Request.ID] = struct{}{}
 			c.askAlert(*event.Request)
 		case "resolved":
@@ -417,11 +428,12 @@ func (c *interactiveInvocation) queue(frame interactionFrame) error {
 	if c.finished {
 		return taskinteraction.ErrInteractionClosed
 	}
+	if c.writerGone() {
+		return c.drop(frame)
+	}
 	select {
 	case c.outbound <- frame:
 		return nil
-	case <-c.writerDone:
-		return errors.New("native interaction input closed")
 	default:
 		return errors.New("native interaction output queue exhausted")
 	}
@@ -452,9 +464,46 @@ func (c *interactiveInvocation) deliver() error {
 	}
 	frame, err := c.user.Encode(*message)
 	if err != nil {
-		return c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: message.ID, State: "rejected", Reason: err.Error()}})
+		return c.reject(message.ID, err.Error())
 	}
 	return c.queue(interactionFrame{data: frame, messageID: message.ID})
+}
+
+// drop ends a frame that the writer will never take. A machine protocol cannot
+// go on without it; otherwise completionError judges the failed write once the
+// turn has ended.
+func (c *interactiveInvocation) drop(frame interactionFrame) error {
+	switch {
+	case c.user == nil:
+		return errors.New("native interaction input closed")
+	case frame.messageID == "":
+		return nil
+	default:
+		return c.reject(frame.messageID, unreachable)
+	}
+}
+
+func (c *interactiveInvocation) reject(id, reason string) error {
+	return c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: id, State: "rejected", Reason: reason}})
+}
+
+// writerEnded ends message delivery while the provider's output still counts.
+// The frame that failed keeps its unknown delivery; the frames behind it never
+// reached the provider.
+func (c *interactiveInvocation) writerEnded() error {
+	if c.user == nil || c.finished {
+		return nil
+	}
+	c.stopAwaiting()
+	err := c.td.CloseInbox()
+	for {
+		select {
+		case frame := <-c.outbound:
+			err = errors.Join(err, c.drop(frame))
+		default:
+			return err
+		}
+	}
 }
 
 // refusedOnly reports whether err is the refusal alone. A lock or storage fault
@@ -496,10 +545,20 @@ func (c *interactiveInvocation) closeInput() {
 }
 
 func (c *interactiveInvocation) pollInbox() error {
-	if c.finished {
+	// Once the inbox is closed, others see its waiting messages as rejected.
+	if c.finished || c.writerGone() {
 		return nil
 	}
 	return c.deliver()
+}
+
+func (c *interactiveInvocation) writerGone() bool {
+	select {
+	case <-c.writerDone:
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *interactiveInvocation) flushWritten() error {
