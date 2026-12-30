@@ -19,6 +19,9 @@ const (
 	Preauth Class = iota
 	Operation
 	Control
+	// Answered is an Operation whose work has settled. Only its reply and close
+	// remain, so it keeps its place in the operation pool but blocks no stop.
+	Answered
 )
 
 var ErrBusy = errors.New("infrastructure owner operation capacity unavailable")

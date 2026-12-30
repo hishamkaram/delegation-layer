@@ -75,6 +75,7 @@ func (s *ownerServer) handleConnection(parent context.Context, connection *net.U
 
 func (s *ownerServer) respondToWork(ctx context.Context, connection *net.UnixConn, work acceptedOwnerWork) {
 	reply, initialResult := s.executeWork(ctx, work)
+	s.operationAnswered(connection)
 	if err := s.writeReply(connection, reply); err != nil {
 		s.connectionFault(err)
 	} else if initialResult {
