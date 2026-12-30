@@ -30,7 +30,7 @@ def discover(root: Path) -> list[str]:
     loader = _RecordingLoader()
     suite = loader.discover(str(root), "test_*.py", str(root))
     if loader.errors:
-        raise SelectionError("\n".join(loader.errors))
+        raise SelectionError("\n".join(map(str, loader.errors)))
     if not loader.found:
         raise SelectionError(f"no tests below {root}")
     # A module that skips itself while loading, for example, has tests no module here would run.
