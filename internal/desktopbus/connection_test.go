@@ -135,7 +135,8 @@ func (c *observedWrite) Write(data []byte) (int, error) {
 }
 
 func TestCancellationBreaksBlockedGodbusOutputLock(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	// The connection ends by itself at this deadline, after the limit its test allows a cancellation.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*hanglimit.Duration)
 	local, peer := net.Pipe()
 	observed := &observedWrite{Conn: local, started: make(chan struct{})}
 	client, err := configure(ctx, observed, nil)
