@@ -102,11 +102,12 @@ func (s *ownerServer) handleUpgradeConnection(parent context.Context, connection
 		return
 	}
 	outcome := s.executeUpgrade(ctx, operation, selected, request.Request)
+	s.operationAnswered(connection)
 	s.writeUpgradeReply(connection, request, outcome)
 }
 
 func (s *ownerServer) writeUpgradeReply(connection *net.UnixConn, request ownerframe.OwnerUpgradeRequest, outcome infraupgrade.UpgradeOutcome) {
-	if err := ownerframe.WriteOwnerFrame(connection, ownerframe.UpgradeReply(request, outcome)); err != nil {
+	if err := s.writeUpgradeFrame(connection, ownerframe.UpgradeReply(request, outcome)); err != nil {
 		s.connectionFault(err)
 	}
 }
