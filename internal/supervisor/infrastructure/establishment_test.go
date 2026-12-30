@@ -22,7 +22,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/exchangefixture"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/ownerframe"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/recordpath"
-	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/workslots"
 	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
 	infraobservation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/observation"
 	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
@@ -309,7 +308,7 @@ func exerciseWarmOwnerPendingContextReplies(t *testing.T, assumed bool) {
 	writes := make(chan ownerframe.OwnerReply, 2)
 	a.server.writeReply = func(connection *net.UnixConn, reply ownerframe.OwnerReply) error {
 		a.server.mu.Lock()
-		admitted := a.server.connectionCount(workslots.Operation)
+		admitted := a.server.operationsHeld()
 		a.server.mu.Unlock()
 		if admitted != 1 {
 			t.Errorf("A released capacity before completing B observation: %d", admitted)

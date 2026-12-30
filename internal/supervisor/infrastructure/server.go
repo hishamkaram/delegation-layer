@@ -30,6 +30,7 @@ type ownerServer struct {
 	closeConnection   func(*net.UnixConn) error
 	wakeConnection    func(*net.UnixConn, time.Time) error
 	writeReply        func(*net.UnixConn, ownerframe.OwnerReply) error
+	writeUpgradeFrame func(*net.UnixConn, ownerframe.OwnerUpgradeReply) error
 	mu                sync.Mutex
 	closing           bool
 	serving           bool
@@ -80,6 +81,9 @@ func newOwnerServer(ctx context.Context, entry *ownedResidentEntry, host EntryHo
 		closeConnection: (*net.UnixConn).Close,
 		wakeConnection:  (*net.UnixConn).SetDeadline,
 		writeReply: func(connection *net.UnixConn, reply ownerframe.OwnerReply) error {
+			return ownerframe.WriteOwnerFrame(connection, reply)
+		},
+		writeUpgradeFrame: func(connection *net.UnixConn, reply ownerframe.OwnerUpgradeReply) error {
 			return ownerframe.WriteOwnerFrame(connection, reply)
 		},
 		result: initialresult.New(), admissionStopped: make(chan struct{}),
@@ -167,13 +171,29 @@ func (s *ownerServer) admitConnection(connection *net.UnixConn, action ownerfram
 	class, limit := workslots.For(action)
 	count := s.connectionCount(class)
 	if class == workslots.Operation {
-		count += s.initial
+		count = s.operationsHeld()
 	}
 	if count >= limit {
 		return workslots.ErrBusy
 	}
 	s.connections[connection] = class
 	return nil
+}
+
+// operationAnswered runs once the work is over and before its reply is written:
+// a caller may stop this resident as soon as it reads that reply. The connection
+// stays registered, so a stop still drains the reply. Other classes are unchanged.
+func (s *ownerServer) operationAnswered(connection *net.UnixConn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.connections[connection] == workslots.Operation {
+		s.connections[connection] = workslots.Answered
+	}
+}
+
+// operationsHeld is the use of the operation pool; the caller holds mu.
+func (s *ownerServer) operationsHeld() int {
+	return s.connectionCount(workslots.Operation) + s.connectionCount(workslots.Answered) + s.initial
 }
 
 // finishConnection keeps native Close and map removal in one mutex phase.
@@ -262,7 +282,7 @@ func (s *ownerServer) registerInitial() error {
 	if s.closing {
 		return os.ErrClosed
 	}
-	if s.connectionCount(workslots.Operation) >= workslots.OperationLimit {
+	if s.operationsHeld() >= workslots.OperationLimit {
 		return workslots.ErrBusy
 	}
 	s.initial++
