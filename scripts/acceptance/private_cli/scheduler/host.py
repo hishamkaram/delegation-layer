@@ -13,6 +13,8 @@ from scripts.acceptance.processes.observation import wait_until
 from scripts.acceptance.processes.operations import Process
 from scripts.acceptance.processes.operations import Processes
 
+HOST_REPORT_BYTES = 2048
+
 
 @dataclass
 class SchedulerHost:
@@ -112,10 +114,24 @@ class SchedulerHost:
                 process.wait(timeout=self.remaining(), expected=0)
             require(self.processes.finished_naturally(), "scheduler host or control closure remains unknown")
         except BaseException as error:
+            if process is not None:
+                error.add_note("scheduler host stderr ends with: " + self._report_tail(process))
             errors.append(error)
         if errors:
             raise BaseExceptionGroup("scheduler host stop or exact Wait failed", errors)
         self.stopped = True
+
+    @staticmethod
+    def _report_tail(process: Process) -> str:
+        """The host's own bounded last words, which separate its faults from its child's.
+
+        A failed child is named only by its exit status: the host discards the
+        child's output, so the child's own reason is not available here.
+        """
+        try:
+            return process.stderr_path.read_bytes()[-HOST_REPORT_BYTES:].decode("utf-8", "replace")
+        except OSError as error:
+            return "unavailable: " + type(error).__name__
 
     def retire(self) -> None:
         require(not self.attempted or self.stopped, "scheduler host retirement requires exact Wait")
