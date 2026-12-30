@@ -8,6 +8,7 @@ from pathlib import Path
 from scripts.acceptance.evidence.source import VerificationError, REVISION_RE
 from scripts.release_verification.contract import TAG_RE
 from scripts.release_verification.defaults import EXPECTED_DEFAULT_STATE
+from scripts.release_verification.transport.repeat import settled_attempts
 
 
 @dataclass(frozen=True)
@@ -61,9 +62,10 @@ def _validate_archived_default_path(archived: dict) -> dict:
     }
     if not isinstance(commands, list):
         raise VerificationError("archive_receipt_inconclusive", "validate-archive-receipt")
+    settled = settled_attempts(archived) - required_commands
     command_map = {row.get("name"): row for row in commands if isinstance(row, dict)}
     if (len(command_map) != len(commands) or not required_commands.issubset(command_map)
-            or any(row.get("exit_code") != 0 for row in command_map.values())
+            or any(row.get("exit_code") != 0 for name, row in command_map.items() if name not in settled)
             or command_map["delegate-default-supervisor-status"].get("argv")
             != ["delegate", "supervisor", "status", "--json"]):
         raise VerificationError("archive_receipt_inconclusive", "validate-archive-receipt")

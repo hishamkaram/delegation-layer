@@ -9,7 +9,7 @@
   },
   {
     "path": ".github/workflows/ci.yml",
-    "sha256": "7426e03ebd44f415b0165e8e97016dbccd342548053b41b0105f0caec7302051",
+    "sha256": "9feae3c8f0660f3cc1dd1d7214a7d2ff8f4bd0602b6b0952c672da16b24209f5",
     "owner": "GitHub Actions CI job graph and required gate results",
     "invariant": "Each required gate checks the exact results selected by change scope. On full macOS runs it requires both race groups from a matching partition and native acceptance.",
     "consumers": "Branch protection, candidate installation preflight and CI workflow contract tests",

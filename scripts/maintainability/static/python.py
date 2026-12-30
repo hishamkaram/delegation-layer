@@ -32,7 +32,8 @@ def python_tools(group: str, *, install: bool) -> None:
     environment = runtime.ROOT / "bin" / group
     if install:
         runtime.checked([sys.executable, "-m", "venv", str(environment)])
-        runtime.checked([str(environment / "bin/python"), "-m", "pip", "install",
+        runtime.checked([str(runtime.ROOT / "scripts/tooling/retry.sh"),
+                 str(environment / "bin/python"), "-m", "pip", "install",
                  "--disable-pip-version-check", "--only-binary=:all:", "--require-hashes",
                  "-r", str(requirements)])
     packages = ("ruff",) if group == "lint" else ("ty", "zizmor")

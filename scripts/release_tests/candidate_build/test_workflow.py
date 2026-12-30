@@ -47,13 +47,11 @@ class CandidateWorkflowTests(unittest.TestCase):
             self.assertIn("node-version: '18.x'", package)
             self.assertNotIn("node-version: '22.x'", package)
             self.assertEqual(package.count("run: make skill-package-check"), 1)
-        for name, tool_target, check_target in (("checks-linux", "tools", "check"),
-                                                 ("checks-macos", "tools-go tools-node", "check-platform-macos-base"),
-                                                 ("app-race-macos", "tools-go tools-node", "test-race-macos-app")):
+        for name, check_target in (("checks-linux", "check"), ("checks-macos", "check-platform-macos-base"),
+                                   ("app-race-macos", "test-race-macos-app")):
             with self.subTest(job=name):
                 gate = job_text(self.source, name)
                 self.assertIn("node-version: '22.x'", gate)
-                self.assertEqual(re.findall(r"^        run: make (tools[^\n]*)$", gate, re.M), [tool_target])
                 targets = [check_target, "check-docs"] if name == "checks-linux" else [check_target]
                 self.assertEqual(re.findall(r"^        run: make ((?:check|test-race)[^\n]*)$", gate, re.M), targets)
 
@@ -124,7 +122,7 @@ class CandidateWorkflowTests(unittest.TestCase):
         self.assertEqual(re.findall(r"^          (\w+): ", build.split("env:", 1)[1].split("run:", 1)[0], re.M),
                          ["CANDIDATE_VERSION", "CANDIDATE_BASE_COMMIT", "CANDIDATE_COMMIT"])
         self.assertIn(f"CANDIDATE_COMMIT: {SOURCE_COMMIT}", build)
-        self.assertLess(self.job.index("make tools"), self.job.index("make tool-versions"))
+        self.assertLess(self.job.index("make tools-go"), self.job.index("make tool-versions"))
         self.assertLess(self.job.index("make tool-versions"), self.job.index("scripts/release_verification/candidate_build/cli.py build"))
 
     def test_download_token_is_only_on_the_candidate_installer_step(self):
@@ -132,7 +130,7 @@ class CandidateWorkflowTests(unittest.TestCase):
         self.assertEqual(self.job.count("DELEGATE_TOOL_DOWNLOAD_TOKEN"), 1)
         self.assertEqual(self.job.count("github.token"), 1)
         self.assertIn("          DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}\n", install)
-        self.assertIn("        run: make tools\n", install)
+        self.assertIn("        run: make tools-go\n", install)
         for name, block in self.steps.items():
             if name != "Install pinned tools":
                 self.assertNotIn("DELEGATE_TOOL_DOWNLOAD_TOKEN", block)

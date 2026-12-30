@@ -6,12 +6,14 @@ from pathlib import Path
 import sys
 import unittest
 from argparse import Namespace
+from unittest.mock import patch
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from scripts.release_verification import installation
 from scripts.release_verification.native import gate as native_gate
+from scripts.release_verification.transport import repeat
 import scripts.acceptance.native_evidence.contract as native_evidence_contract
 from scripts.acceptance.evidence import source as release_commands
 from scripts.release_tests.archive.fixture import TAG, REVISION
@@ -57,6 +59,38 @@ class NativeBindingTests(NativeCase):
         self.assertEqual(journal["state"], "complete")
         self.assertEqual(journal["authorization_sha256"], transaction["authorization_sha256"])
         self.assertEqual(journal["target"], transaction["target_identity"])
+
+    def test_native_finalizer_accepts_an_interrupted_read_only_after_its_own_success(self):
+        gh = self.fake_bin / "gh"
+        gh.write_text(gh.read_text().replace("#!/bin/sh\n", (
+            "#!/bin/sh\nif [ ! -e \"$0.called\" ]; then\n  : >\"$0.called\"\n"
+            "  printf 'unexpected EOF\\n' >&2\n  exit 1\nfi\n"), 1))
+        with patch.object(repeat, "sleep"):
+            self.assertEqual(self.verify(), 0)
+        archived = self.load_receipt()
+        self.assertEqual([(row["name"], row["exit_code"]) for row in archived["commands"][:2]],
+                         [("github-release-ref", 1), ("github-release-ref-attempt-2", 0)])
+        aggregate_receipt = self.write_aggregate()
+        exit_file = self.root / "acceptance.exit"
+        exit_file.write_text("0\n", encoding="ascii")
+
+        def finalize(name: str) -> dict:
+            receipt = self.root / f"{name}.json"
+            native_gate.finalize_native(Namespace(
+                receipt=str(receipt), archive_receipt=str(self.receipt_path),
+                aggregate_receipt=str(aggregate_receipt), assets_dir=str(self.assets),
+                extract_dir=str(self.extract), acceptance_outcome="success",
+                exit_code_file=str(exit_file), tag=TAG, source_revision=REVISION))
+            return json.loads(receipt.read_text(encoding="utf-8"))
+
+        for name, failed in (("unsettled-read", 1), ("packaged-command", 2)):
+            changed = json.loads(json.dumps(archived))
+            changed["commands"][failed]["exit_code"] = 1
+            self.receipt_path.write_text(json.dumps(changed), encoding="utf-8")
+            with self.subTest(failed=changed["commands"][failed]["name"]):
+                self.assertEqual(finalize(name)["failure"]["code"], "archive_receipt_inconclusive")
+        self.receipt_path.write_text(json.dumps(archived), encoding="utf-8")
+        self.assertEqual(finalize("settled-read")["verdict"], "pass")
 
     def test_native_finalizer_binds_every_case_digest_and_rejects_tampering(self):
         self.assertEqual(self.verify(), 0)

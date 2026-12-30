@@ -3,6 +3,7 @@
 from itertools import product
 from pathlib import Path
 import os
+import re
 import subprocess
 import unittest
 
@@ -152,10 +153,22 @@ class WorkflowSelectionTests(unittest.TestCase):
             self.assertIn(f"run: make {target}\n", race)
             self.assertNotIn("        if:", race)
         for key in ("Require a valid check selection", "Checkout repository", "Set up Go",
-                    "Set up Python", "Set up Node.js", "Install platform tools",
+                    "Set up Python", "Set up Node.js",
                     "Install pinned supervisor test binaries", "Build native repair control owner"):
             self.assertEqual(base[key], app[key])
+        # Only the checks job runs the Python suite, which lints JavaScript fixtures.
+        self.assertIn("run: make tools-go tools-node\n", base["Install platform tools"] + "\n")
+        self.assertIn("run: make tools-go\n", app["Install platform tools"] + "\n")
         self.assertNotIn("Retain native TUI acceptance evidence", app)
+
+    def test_only_the_source_check_job_downloads_the_lint_tools(self):
+        installs = {name: re.findall(r"make (tools\b.*)", job_text(self.workflow, name))
+                    for name in re.findall(r"^  ([a-z][a-z-]*):$", self.workflow.split("\njobs:\n", 1)[1], re.M)}
+        self.assertEqual({name: commands for name, commands in installs.items() if commands}, {
+            "checks-linux": ["tools"], "checks-macos": ["tools-go tools-node"],
+            "acceptance-linux": ["tools-go"], "acceptance-macos": ["tools-go"], "app-race-macos": ["tools-go"],
+            "independent-startup-component": ["tools-go"], "nested-survival": ["tools-go"],
+            "remote-ssh": ["tools-go"], "development-candidate": ["tools-go"]})
 
     def test_native_owners_keep_checks_and_acceptance_independent_on_each_host(self):
         acceptance_order = (
@@ -178,9 +191,9 @@ class WorkflowSelectionTests(unittest.TestCase):
                            if line.startswith("        run: make acceptance-"))
             self.assertEqual(actual, acceptance_order)
             install = native.index("run: ./scripts/pueue_assets/install.sh")
-            self.assertLess(native.index("run: make tools"), install)
+            self.assertLess(native.index("run: make tools-go\n"), install)
             self.assertLess(install, native.index("run: make acceptance-native-lifetime"))
-            self.assertEqual(native.count("run: make tools"), 1)
+            self.assertEqual(native.count("make tools"), 1)
             self.assertEqual(native.count("run: ./scripts/pueue_assets/install.sh"), 1)
             self.assertNotIn("download-artifact", native)
             self.assertNotIn("DELEGATE_REPAIR_EDITOR_OWNER", native)

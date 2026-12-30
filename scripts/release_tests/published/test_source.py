@@ -1,4 +1,4 @@
-"""Immutable GitHub source reads retry only complete, recognized server failures."""
+"""Immutable GitHub source reads retry only complete, recognized server and connection failures."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ from scripts.acceptance.evidence.source import CommandExitError, VerificationErr
 from scripts.acceptance.processes.control.contracts import BoundedCommandError, BoundedCommandResult, CommandFailure
 from scripts.release_tests.release_fixture import FixtureTree
 from scripts.release_verification.published import source as source
-from scripts.release_verification.published import retry as source_retry, release as latest_release
+from scripts.release_verification.published import release as latest_release
+from scripts.release_verification.transport import repeat as source_retry
 from scripts.release_verification.ports import ConsumerPorts
 
 
@@ -95,6 +96,16 @@ class PublishedSourceTests(unittest.TestCase):
         self.assertEqual(manifest.digests(), {"SKILL.md": hashlib.sha256(BODY).hexdigest()})
         self.assertEqual((len(reads.calls), self.clock.sleeps), (3, [1]))
         self.assertEqual(self.receipt["github_source_reads"][1]["http_status"], 503)
+
+    def test_dropped_connections_reach_verified_content(self):
+        dropped = CommandExitError("tree", 1, f'Get "https://api.github.com/x?token={SECRET}": EOF\n'.encode())
+        cut = CommandExitError("blob", 1, b"unexpected EOF\n")
+        reads = Reads(self.clock, [dropped, LISTING, cut, BODY])
+        self.assertEqual(self.fetch(reads).digests(), {"SKILL.md": hashlib.sha256(BODY).hexdigest()})
+        self.assertEqual((len(reads.calls), self.clock.sleeps), (4, [1, 1]))
+        rows = [row for row in self.receipt["github_source_reads"] if row["category"] == "connection_error"]
+        self.assertEqual([(row["http_status"], row["retry"]) for row in rows], [(None, True)] * 2)
+        self.assertNotIn(SECRET, json.dumps(self.receipt))
 
     def test_bare_server_exhaustion_preserves_last_error_and_bounds(self):
         for status in (500, 502, 503, 504):
@@ -228,15 +239,22 @@ class PublishedSourceTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, "candidate_field_invalid")
                 self.assertEqual(reads.calls, [])
 
-    def test_latest_release_read_keeps_its_one_attempt_contract(self):
-        failure = http_error(503)
-        reads = Reads(self.clock, [failure])
-        with self.assertRaises(CommandExitError) as caught:
-            latest_release.github_latest_tag(ConsumerPorts(reads, lambda _: None), self.receipt,
-                                     "owner/repo", {})
-        self.assertIs(caught.exception, failure)
-        self.assertEqual(len(reads.calls), 1)
-        self.assertNotIn("github_source_reads", self.receipt)
+    def test_the_latest_release_read_repeats_only_inside_its_own_time_limit(self):
+        def latest(reads):
+            with patch.object(source_retry, "monotonic", self.clock.monotonic), \
+                    patch.object(source_retry, "sleep", self.clock.sleep):
+                return latest_release.github_latest_tag(ConsumerPorts(reads, lambda _: None), self.receipt,
+                                                        "owner/repo", {})
+
+        reads = Reads(self.clock, [http_error(503), b"v1.2.3\n"], durations=[4])
+        self.assertEqual(latest(reads), "v1.2.3")
+        self.assertEqual([call["timeout"] for call in reads.calls], [30, 25])
+        for failure, durations in ((http_error(404), []), (http_error(503), [30])):
+            reads = Reads(self.clock, [failure], durations)
+            with self.assertRaises(CommandExitError) as caught:
+                latest(reads)
+            self.assertIs(caught.exception, failure)
+            self.assertEqual(len(reads.calls), 1)
 
     def test_negative_canonical_result_cannot_authorize_http_retry(self):
         result = BoundedCommandResult(-15, b"", b"gh: Unavailable (HTTP 503)\n")

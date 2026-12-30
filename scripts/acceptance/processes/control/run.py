@@ -103,7 +103,8 @@ def _raise_pipe_faults(
 def run_bounded_command(
         argv: list[str], environment: dict[str, str], *, max_output: int,
         capture: bool = False, capture_stderr: bool = False, timeout: float = 30,
-        cwd: Path | None = None, sink: OutputSink | None = None) -> BoundedCommandResult:
+        cwd: Path | None = None, sink: OutputSink | None = None,
+        max_stderr: int | None = None) -> BoundedCommandResult:
     """Own one finite direct control child through capture, failure cleanup and Wait.
 
     This operation alone may terminate its direct release-control child. The
@@ -115,12 +116,18 @@ def run_bounded_command(
     ``capture_stderr`` also requires ``capture`` and returns stderr separately in
     ``BoundedCommandResult.stderr``; the streams are never merged and share the
     one ``max_output`` bound (sink-delivered bytes included) and one deadline.
+    ``max_stderr`` gives captured stderr its own bound instead, so that a
+    diagnostic never takes room from an exactly sized stdout.
     """
     timeout = validate_bounded_command_bounds(timeout, max_output)
     if sink is not None and not capture:
         raise ValueError("bounded command sink requires capture")
     if capture_stderr and not capture:
         raise ValueError("bounded command stderr capture requires capture")
+    if max_stderr is not None:
+        if not capture_stderr:
+            raise ValueError("bounded command stderr limit requires stderr capture")
+        validate_bounded_command_bounds(timeout, max_stderr)
     try:
         process = subprocess.Popen(
             argv, env=environment, cwd=cwd, stdin=subprocess.DEVNULL,
@@ -135,7 +142,8 @@ def run_bounded_command(
     try:
         deadline = time.monotonic() + timeout
         if capture:
-            result = drain_and_wait(process, max_output, deadline, sink, capture_stderr=capture_stderr)
+            result = drain_and_wait(process, max_output, deadline, sink, capture_stderr=capture_stderr,
+                                    max_stderr=max_stderr)
         else:
             try:
                 code = process.wait(timeout=timeout)
