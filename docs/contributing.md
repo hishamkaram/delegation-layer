@@ -412,8 +412,9 @@ tests; `make test-python` includes them once with all maintained Python tests.
 That target runs each test module in its own process, up to four at a time, so a
 test must not depend on another module or on a fixed shared path. Its last lines
 name every failed module and the command that repeats it. A module still running
-after five minutes shows its latest output, so a stuck test is named even if the
-job is killed. To run one module at a time, use
+after five minutes shows its latest output and the last test it started, so a
+stuck test is named even if the job is killed. Modules end by themselves when the
+runner stops or dies. To run one module at a time, use
 `python3 scripts/parallel_tests/cli.py --workers 1`.
 
 The shared process registry owns Start, uncertain starts and exact Wait for each

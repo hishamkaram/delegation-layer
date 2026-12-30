@@ -8,6 +8,8 @@ from pathlib import Path
 import signal
 import sys
 import time
+from types import FrameType
+from typing import NoReturn
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 if __package__ in (None, ""):
@@ -18,6 +20,15 @@ from scripts.parallel_tests.selection import SelectionError, discover
 
 MAX_WORKERS = 4  # The largest hosted runner; more would starve tests that measure real time.
 REPORT_SECONDS = 300  # Several times the slowest module, so only a stuck one is reported.
+
+
+def _interrupted(number: int, _frame: FrameType | None) -> NoReturn:
+    # Ending the modules and showing their output takes a few seconds at most; a repeat must not cut it short.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if number == signal.SIGINT:
+        raise KeyboardInterrupt
+    sys.exit(128 + number)
 
 
 def main() -> int:
@@ -36,7 +47,8 @@ def main() -> int:
         print("\n".join(modules))
         return 0
     started = time.monotonic()
-    signal.signal(signal.SIGTERM, lambda number, _frame: sys.exit(128 + number))  # Unwind, so modules are stopped.
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, _interrupted)
     failed = run_modules(modules, REPOSITORY, args.workers, REPORT_SECONDS)
     print(f"{len(modules)} test modules, {len(failed)} failed, {args.workers} at a time, "
           f"{time.monotonic() - started:.0f}s")

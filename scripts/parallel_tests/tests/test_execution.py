@@ -4,7 +4,12 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -19,12 +24,30 @@ class T(unittest.TestCase):
         time.sleep(120)
 """
 
+# A runner that dies where it stands: no cleanup of its own runs.
+DYING_RUNNER = """import os, time
+from pathlib import Path
+from scripts.parallel_tests import execution
+
+pause = time.sleep
+
+def die_when_stuck(seconds):
+    if os.path.exists("stuck"):
+        os._exit(9)
+    pause(seconds)
+
+execution.time.sleep = die_when_stuck
+execution.run_modules(["scripts.test_stuck"], Path.cwd(), 1, 600)
+"""
+
 
 class UnfinishedModuleTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.root / "scripts").mkdir()
         (self.root / "scripts/__init__.py").touch()
+        shutil.copytree(Path(execution.__file__).parent, self.root / "scripts/parallel_tests",
+                        ignore=shutil.ignore_patterns("tests", "__pycache__"))
         (self.root / "scripts/test_stuck.py").write_text(STUCK, encoding="utf-8")
         self.output = io.StringIO()
         self.pause = execution.time.sleep
@@ -55,11 +78,27 @@ class UnfinishedModuleTests(unittest.TestCase):
                     os.kill(process, 0)
                 (self.root / "stuck").unlink()
 
+    def test_a_module_ends_when_its_runner_dies_without_cleaning_up(self):
+        runner = subprocess.run([sys.executable, "-c", DYING_RUNNER], cwd=self.root, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(runner.returncode, 9, runner.stderr)
+        process = int((self.root / "stuck").read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 60
+        with self.assertRaises(ProcessLookupError):
+            while time.monotonic() < deadline:
+                os.kill(process, 0)
+                self.pause(0.02)
+
     def test_a_module_that_keeps_running_is_shown_before_it_ends(self):
-        shown = self.run_until(lambda: self.output.getvalue().count("STILL RUNNING") > 1 and (self.root / "stuck").exists(),
-                               KeyboardInterrupt(), 0.5)
-        before_the_end = shown[:shown.index("END scripts.test_stuck")]
-        self.assertIn("STILL RUNNING scripts.test_stuck after 1s; its last output:\ntest_stuck_here", before_the_end)
+        named = re.compile(r"^STILL RUNNING scripts\.test_stuck after \d+s; its last output:\ntest_stuck_here ", re.MULTILINE)
+        shown = self.run_until(lambda: named.search(self.output.getvalue()), KeyboardInterrupt(), 0.1)
+        self.assertLess(named.search(shown).start(), shown.index("END scripts.test_stuck"))
+
+    def test_a_long_report_still_names_the_test_that_is_running(self):
+        noise = [f"line {number}" for number in range(40)]
+        shown = execution._recent("\n".join(["test_done (m.T.test_done) ... ok", "test_now (m.T.test_now) ... ", *noise]))
+        self.assertEqual(shown.splitlines(), ["test_now (m.T.test_now) ... ", "...", *noise[-20:]])
+        self.assertEqual(execution._recent("test_now (m.T.test_now) ... \nline"), "test_now (m.T.test_now) ... \nline")
 
 
 if __name__ == "__main__":

@@ -11,7 +11,6 @@ DIRECTORY_JOURNAL = (PACKAGE_DIRECTORY / "directories" / "journal.py").resolve()
 PROCESS_OWNER = (PACKAGE_DIRECTORY / "processes" / "operations.py").resolve()
 CONTROL_OWNER = (PACKAGE_DIRECTORY / "processes" / "control" / "run.py").resolve()
 STIMULUS_OWNER = (SCRIPT_DIRECTORY.parent / "internal" / "lifetime" / "testsupport" / "interruption.py").resolve()
-TEST_RUNNER_OWNER = (SCRIPT_DIRECTORY / "parallel_tests" / "execution.py").resolve()
 DIRECTORY_REMOVAL_FILES = frozenset({DIRECTORY_OWNER, DIRECTORY_JOURNAL})
 OWNER_MODULES = frozenset({
     "scripts.acceptance.directories.operations",

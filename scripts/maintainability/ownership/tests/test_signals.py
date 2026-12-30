@@ -32,15 +32,6 @@ class SignalRuleTests(SourceFixture):
             self.assertCountEqual([v.kind for v in scan.find_violations([control])],
                                   ["direct-process-owner", "direct-signal"])
 
-    def test_test_runner_ends_only_its_direct_modules_in_one_place(self):
-        self.assertNotIn("direct-signal", [v.kind for v in scan.find_violations([catalog.TEST_RUNNER_OWNER])])
-        for scope, expression in (("run_modules", "process.kill()"), ("_stop_module", "process.send_signal(2)"),
-                                  ("_stop_module", "os.kill(process.pid, 15)"),
-                                  ("_stop_module", "os.killpg(process.pid, 15)")):
-            source = f"import os\ndef {scope}(process):\n    {expression}\n"
-            with self.subTest(source=source), patch.object(Path, "read_text", return_value=source):
-                self.assertEqual([v.kind for v in scan.find_violations([catalog.TEST_RUNNER_OWNER])], ["direct-signal"])
-
     def test_direct_signals_and_process_group_operations_are_rejected(self):
         for source in (
             "import os\nos.kill(pid, 15)",

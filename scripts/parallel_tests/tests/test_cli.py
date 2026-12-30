@@ -3,11 +3,14 @@
 from pathlib import Path
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+
+from scripts.parallel_tests import cli
 
 PACKAGE = Path(__file__).resolve().parents[1]
 PASSING = "import unittest\n\nclass T(unittest.TestCase):\n    def test_it(self):\n        print('ran', __name__)\n"
@@ -97,6 +100,16 @@ class ParallelTestsCommandTests(unittest.TestCase):
         modules = [self.write(name) for name in ("alpha", "beta")]
         result = self.run_cli("--list")
         self.assertEqual((result.returncode, result.stdout.splitlines()), (0, modules))
+
+    def test_a_second_interruption_cannot_cut_the_first_one_short(self):
+        for number in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        for number, raised in ((signal.SIGINT, KeyboardInterrupt), (signal.SIGTERM, SystemExit)):
+            with self.subTest(number), self.assertRaises(raised):
+                cli._interrupted(number, None)
+            self.assertEqual({signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)}, {signal.SIG_IGN})
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
 
 if __name__ == "__main__":
