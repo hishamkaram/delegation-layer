@@ -68,15 +68,32 @@ func TestSchedulerHookTimeoutDoesNotJoinInheritedOutput(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hook")
 	// An ordinary descendant inherits stdout/stderr. Null output must not add
 	// capture goroutines that wait for those descriptors after the deadline.
-	if err = os.WriteFile(path, []byte("#!/bin/sh\nsleep 30 &\nwait\n"), 0o700); err != nil {
+	if err = os.WriteFile(path, []byte("#!/bin/sh\nsleep 60 &\n: > \"$0.started\"\nwait\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
-	defer cancel()
-	got, runErr := (Runner{RunnerExecutable: self, Environment: []string{"PATH=/bin:/usr/bin"}}).RunHook(ctx, schedulehookcontract.FailureHook{Executable: path, Threshold: 1, Timeout: 250 * time.Millisecond}, hookNotice())
-	if runErr != nil || got != "timed_out" {
-		t.Fatalf("hook result %q error %v", got, runErr)
+	hooks := Runner{RunnerExecutable: self, Environment: []string{"PATH=/bin:/usr/bin"}}
+	var got string
+	for limit := range hanglimit.Budgets {
+		// This outlasts a hung program, so only its own limit can end it as timed out.
+		ctx, cancel := context.WithTimeout(context.Background(), 2*hanglimit.Duration)
+		var runErr error
+		got, runErr = hooks.RunHook(ctx, schedulehookcontract.FailureHook{Executable: path, Threshold: 1, Timeout: limit}, hookNotice())
+		cancel()
+		if runErr != nil {
+			t.Fatalf("hook result %q error %v", got, runErr)
+		}
+		// A limit that ended before the descendant started proves nothing about it.
+		if _, err = os.Stat(path + ".started"); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if got != "timed_out" {
+			t.Fatalf("hook result %q, want timed_out", got)
+		}
+		return
 	}
+	t.Fatalf("the descendant never started inside the limit; last result %q", got)
 }
 
 func TestSchedulerHookMissingRunnerRefusesBeforeCallback(t *testing.T) {
