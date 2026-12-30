@@ -92,7 +92,7 @@ class UnfinishedModuleTests(unittest.TestCase):
     def test_a_module_that_keeps_running_is_shown_before_it_ends(self):
         named = re.compile(r"^STILL RUNNING scripts\.test_stuck after \d+s; its last output:\ntest_stuck_here ", re.MULTILINE)
         shown = self.run_until(lambda: named.search(self.output.getvalue()), KeyboardInterrupt(), 0.1)
-        self.assertLess(named.search(shown).start(), shown.index("END scripts.test_stuck"))
+        self.assertRegex(shown[:shown.index("END scripts.test_stuck")], named)
 
     def test_a_long_report_still_names_the_test_that_is_running(self):
         noise = [f"retry ({number})" for number in range(40)]
