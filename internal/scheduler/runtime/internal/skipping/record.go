@@ -23,7 +23,7 @@ func Record(ctx context.Context, store Store, summary contract.ScheduleSummary, 
 	// Pause/delete and cursor races are normal. Read the committed state before
 	// returning to metadata discovery; never overwrite its cursor or paused span.
 	if _, readErr := store.GetSchedule(ctx, id); readErr != nil {
-		return fmt.Errorf("scheduler skip readback %s: %w", id, readErr)
+		return fmt.Errorf("scheduler skip readback %s: %w", id, runfailure.Unresolved(err, readErr))
 	}
 	if runfailure.OnlyCauses(err, contract.ErrConflict) {
 		return ErrConflict
