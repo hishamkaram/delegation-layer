@@ -9,7 +9,12 @@ func ModeReaders() []string {
 		symbol.ControlDir + "TryRead", symbol.ControlDir + "ReadWithLock",
 		symbol.TaskDir + "publicationRefusal",
 		symbol.TaskDir + "inspectContext",
+		symbol.TaskDir + "inspectPreparedContext",
+		symbol.TaskDir + "inspectUnselectedPayload",
 		symbol.TaskDir + "inspectWinnerContext",
+		symbol.TaskDir + "applyWinner",
+		symbol.TaskDir + "classifyWinner",
+		symbol.TaskDir + "classifySeal",
 		symbol.TaskDir + "readSealForDecision",
 		symbol.TaskDir + "requireOperatorDispositionEligibleContext",
 		symbol.TaskDir + "readWinnerContext",
@@ -87,13 +92,24 @@ func InspectionReports() []string {
 		symbol.TaskDir + "Inspect",
 		symbol.TaskDir + "LogDescriptorsContext",
 		symbol.TaskDir + "OutcomeReferenceContext",
-		symbol.ReadOnly + "readTaskEvidenceWithPin",
+		symbol.TaskdirPkg + "readClosureAndPublication",
 		"internal/tasklifecycle/observe/logread.ReadLogsContext",
 		"internal/tasklifecycle/collection.observeCollectionFallback",
 		"internal/tasklifecycle/collection.observeCollectionSettlement",
+	}
+}
+
+// StateReports show current state without reading the output again. Nothing
+// they return may decide an action or serve output bytes.
+func StateReports() []string {
+	return []string{
+		symbol.TaskdirPkg + "readClosureAndPublication",
 		"internal/tasklifecycle/taskstatus.observeStoredStatus",
 		// Only a maintenance wake hint. The cleanup owner proves the row.
 		"internal/app/maintenancewake.publishedTaskSubmission",
+		// Offers only. Admission reads the predecessor with proof.
+		"internal/tasklifecycle/observe/interruption.closureInterruptionFrom",
+		"internal/tasklifecycle/observe/offerread.observeSilenceContinuation",
 	}
 }
 
@@ -109,7 +125,10 @@ func Observers() []string {
 		symbol.TaskDir + "PrepareOperatorDispositionContext",
 		symbol.TaskDir + "RecheckAvailableContext",
 		symbol.TaskDir + "InspectContext",
+		symbol.TaskDir + "ReportContext",
 		symbol.TaskDir + "readSealContext",
+		symbol.TaskDir + "reportSealContext",
+		symbol.TaskDir + "reportWinnerContext",
 		// Retirement observes candidate records here. Before committing,
 		// proveRetirementCandidateOwned proves publication and any release.
 		symbol.TaskDir + "retirementPublicationOwnedContext",

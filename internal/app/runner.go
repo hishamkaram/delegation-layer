@@ -134,8 +134,9 @@ func runRunnerOutput(parsed runnerargs.Values, stdout, stderr io.Writer, deps De
 
 func runProvider(response controlresponse.Envelope, store *taskdir.Store, td *taskdir.TaskDir, req *taskspec.TaskRecord, profile PreparedProfile, client *pueue.Client, lifetimeChild *workerchild.Child, deps Dependencies) commandResult {
 	runtime := providerlaunch.Runtime{
-		Environment: deps.Environment,
-		Hooks:       deps.ExecutionHooks,
+		Environment:      deps.Environment,
+		Hooks:            deps.ExecutionHooks,
+		RunnerExecutable: deps.RunnerExecutable,
 		Fresh: func(root string, request taskspec.TaskRecord, meta metarecord.MetaRecord, scope execution.PreflightScope) (execution.Plan, error) {
 			return freshPreflightProfile(deps, root, request, meta, scope)
 		},

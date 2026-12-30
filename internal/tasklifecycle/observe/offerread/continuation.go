@@ -186,7 +186,7 @@ func observeSilenceContinuation(ctx context.Context, root string, td *taskdir.Ta
 		return nil, err
 	}
 	offer := resumption.Build(req, catalog, resumption.Facts{Cause: resumption.ContinuationIdleTimedOut, Source: source, Launch: launch, RunnerReleased: runnerReleased})
-	inspection, err := td.InspectContext(ctx)
+	inspection, err := td.ReportContext(ctx)
 	if err != nil {
 		return nil, err
 	}

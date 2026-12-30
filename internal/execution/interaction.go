@@ -50,6 +50,7 @@ type interactiveInvocation struct {
 	done         chan struct{}
 	budget       *budgetOwner
 	clock        expiry.Clock
+	alerts       QuestionAlerts
 	pending      []byte
 	// awaiting holds the questions a person can still answer. Only the engine
 	// goroutine uses it; the budget owner derives its silence pause from it.
@@ -96,8 +97,8 @@ func (i *invocation) prepareInteraction(protocol transport.Protocol, user transp
 func newInteractiveInvocation(td *taskdir.TaskDir, protocol transport.Protocol, user transport.InteractionProtocol, input *os.File, brief []byte) *interactiveInvocation {
 	return &interactiveInvocation{
 		td: td, protocol: protocol, user: user, input: input, brief: brief,
-		awaiting: map[string]struct{}{},
-		records:  make(chan providerjson.Value, 16), chunks: make(chan []byte, 16), outbound: make(chan interactionFrame, outboundFrames), written: make(chan string, 16),
+		awaiting: map[string]struct{}{}, alerts: noAlerts{},
+		records: make(chan providerjson.Value, 16), chunks: make(chan []byte, 16), outbound: make(chan interactionFrame, outboundFrames), written: make(chan string, 16),
 		protocolDone: make(chan struct{}), writerDone: make(chan struct{}), closerDone: make(chan struct{}), done: make(chan struct{}),
 	}
 }
@@ -123,6 +124,9 @@ func (c *interactiveInvocation) ObserveRecord(v providerjson.Value) error {
 
 func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, startErr error) {
 	c.budget, c.clock = budget, clock
+	if startErr == nil && c.user != nil {
+		c.alerts.Begin()
+	}
 	go c.writeFrames()
 	go c.closeOnCompletion(budget.workContext)
 	go func() {
@@ -339,7 +343,8 @@ func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error 
 	return nil
 }
 
-// recordEvents journals each event before the silence pause follows from it.
+// recordEvents journals each event before the silence pause and the alert
+// follow from it.
 func (c *interactiveInvocation) recordEvents(events []taskinteraction.InteractionEvent) error {
 	for _, event := range events {
 		if event.Kind == "ready" {
@@ -351,12 +356,21 @@ func (c *interactiveInvocation) recordEvents(events []taskinteraction.Interactio
 		switch event.Kind {
 		case "request":
 			c.awaiting[event.Request.ID] = struct{}{}
+			c.askAlert(*event.Request)
 		case "resolved":
 			delete(c.awaiting, event.RequestID)
 		}
 	}
 	c.syncSilencePause()
 	return nil
+}
+
+func (c *interactiveInvocation) askAlert(request taskinteraction.InteractionRequest) {
+	var deadline time.Time
+	if c.budget != nil {
+		deadline = c.budget.deadline
+	}
+	c.alerts.Asked(request, deadline)
 }
 
 // stampReady adds what the runner, not the adapter, owns: the journal version

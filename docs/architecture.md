@@ -311,6 +311,8 @@ is absent.
     (`authority/passive-reader`).
   - Raw task inspection (`authority/inspection-reader`) is confined to named
     observers and the preview branches of the remote and supervisor checks.
+    `ReportContext`, which shows current state without reading the output, is
+    confined to its own named state reports.
     The context-free entry point is fixture-only. A mutating command uses
     durable inspection or, when only publication matters, proves a visible
     publication or a refusal based on a record it read.
@@ -1415,8 +1417,10 @@ The scheduler host owns automatic retention. Under its exclusive host lease,
 `scheduler-host/retention.json` checkpoint to the host epoch. It resolves the
 explicit saved policy and separate temporary progress. Only a validated handoff
 can restore the same session. A legacy age does not create a saved policy.
-The host publishes via the task store's control transaction. It records an
-automatic start before mutation, then records the result after the run.
+The host publishes via the task store's control transaction. Only it may replace
+that checkpoint, as only `internal/alerts/setting` may replace the alert setting
+(`ownership/journal`). The host records an automatic start before mutation, then
+records the result after the run.
 An unconfirmed finish prevents automatic replay of that saved start.
 A preflight skip uses a nonblocking observation write. An unconfirmed
 observation pauses the host without assigning a new deadline.
@@ -1504,3 +1508,37 @@ policy. Unlimited interaction has no wall deadline.
 Delivery acknowledgement is not task success. A later conversational turn still
 uses a separate linked task. See the
 [interaction reference](../skills/agent-integration/references/interaction.md).
+
+### Task state
+
+`internal/tasklifecycle/observe/activity` owns the one-word task state. `Read`
+collects the facts from task records through a passive reader, and the pure
+`Resolve` picks the state. `status` and the terminal workbench both call `Read`,
+so they cannot disagree about the same records. The state is derived on every
+read and is never saved, also not in the workbench's history database. It reads
+output metadata only.
+
+### Question alerts
+
+| State | Owner | Writers | Readers |
+| --- | --- | --- | --- |
+| The person's choice, `alerts/setting.json` in the state root | `internal/alerts/setting` | `delegate alerts set` | `delegate alerts show`, each interactive task's runner once |
+| What happened to a task's alerts, `alerts/` in the task folder | `internal/taskdir`, with the record rules in `internal/task/alertrecord` | That task's runner | `status` |
+
+The runner freezes the choice in `alerts/session.json` when the provider starts.
+After a question is in the interaction journal, `internal/alerts/delivery`
+claims each alert, sends it and records the result. Every file is created once,
+so an existing claim forbids another send, and a claim without a result shows as
+`may_not_have_arrived` once the runner is gone. The desktop and the person's
+command have separate lanes, so one cannot delay the other, and the protocol
+engine only appends to memory. All sending ends before the guardian proves the
+runner's process scope empty. Alert faults go to the runner's log and never into
+the task result.
+
+`internal/alerts/notice` builds the words and the command input from identities,
+the provider and the deadline; it refuses an identity that is not Delegate's own
+format. `internal/alerts/desktop` uses the session bus on Linux and `osascript`
+on macOS, with the words as arguments and never as script. `internal/callback`
+runs both the person's alert command and schedule failure hooks, so their limits
+stay the same. `internal/desktopbus` connects to the session bus for alerts and
+for the Gateway sign-in browser.

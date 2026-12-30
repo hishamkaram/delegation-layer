@@ -122,6 +122,10 @@ func (tx *ControlTransaction) ReplaceSchedulerRetention(_ any) error {
 	return tx.prove()
 }
 
+func (tx *ControlTransaction) ReplaceAlertSetting(_ any) error {
+	return tx.prove()
+}
+
 // WithLock runs fn and proves what it read.
 func (d *ControlDir) WithLock(_ context.Context, fn func(*ControlTransaction) error) error {
 	tx := &ControlTransaction{}
@@ -377,6 +381,10 @@ func (td *TaskDir) InspectContext(ctx context.Context) (*taskfacts.TaskInspectio
 	return read(ctx, ObserveControlReads)
 }
 
+func (td *TaskDir) ReportContext(ctx context.Context) (*taskfacts.TaskInspection, error) {
+	return td.inspectContext(ctx, ObserveControlReads)
+}
+
 func (td *TaskDir) inspectContext(ctx context.Context, reading ControlReading) (*taskfacts.TaskInspection, error) {
 	if err := td.inspectWinnerContext(ctx, reading); err != nil {
 		return nil, err
@@ -424,6 +432,10 @@ func unregisteredInspection() func(*TaskDir, context.Context) (*taskfacts.TaskIn
 func (td *TaskDir) cancellationResult() (*taskfacts.TaskInspection, error) {
 	read := td.Inspect // want "authority/inspection-reader taskdir.TaskDir).Inspect referenced outside its owners: the context-free raw inspection is fixture-only"
 	return read()
+}
+
+func unregisteredReport(ctx context.Context, td *TaskDir) (*taskfacts.TaskInspection, error) {
+	return td.ReportContext(ctx) // want "authority/inspection-reader taskdir.TaskDir).ReportContext referenced outside its owners: a state report does not read the output. Use another inspection to act on a task or serve its bytes"
 }
 
 func correctedResult(ctx context.Context, td *TaskDir) (*taskfacts.TaskInspection, error) {

@@ -33,7 +33,7 @@ func closureInterruptionFrom(ctx context.Context, td *taskdir.TaskDir, records g
 	if err != nil {
 		return guardianclosure.ClosureProof{}, false, err
 	}
-	inspection, err := td.InspectContext(ctx)
+	inspection, err := td.ReportContext(ctx)
 	if err != nil || inspection.HasPublication() {
 		return guardianclosure.ClosureProof{}, false, err
 	}

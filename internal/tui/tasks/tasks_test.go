@@ -47,7 +47,7 @@ func TestTaskEntryPreservesIndependentEvidenceAndUnsupportedRemoteActions(t *tes
 			t.Fatalf("lost evidence %s: got %q, want %q", field, got, value)
 		}
 	}
-	wantCells := []ui.Cell{{Text: row.Handle()}, {Text: "fixture:test"}, {Text: "admitted", Role: ui.RolePositive}, {Text: "undetermined"}, {Text: "committed", Role: ui.RolePositive}, {Text: "unknown"}}
+	wantCells := []ui.Cell{{Text: row.Handle()}, {Text: "fixture:test"}, {Text: "not observed"}, {Text: "admitted", Role: ui.RolePositive}, {Text: "committed", Role: ui.RolePositive}, {Text: "unknown"}}
 	if !slices.Equal(entry.Cells, wantCells) {
 		t.Fatalf("table merged independent evidence: %+v", entry.Cells)
 	}

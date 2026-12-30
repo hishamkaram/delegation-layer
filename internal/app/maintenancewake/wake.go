@@ -109,7 +109,7 @@ func (o Observer) observeEndedRow(ctx context.Context, td *taskdir.TaskDir, req 
 // whose outcome is published, or nil when it has none: a row of an unadmitted
 // or unpublished task proves no removable work.
 func publishedTaskSubmission(ctx context.Context, td *taskdir.TaskDir) (*tasksubmit.SubmitRecord, *supervisorreceipt.SupervisorReceipt, error) {
-	inspection, err := td.InspectContext(ctx)
+	inspection, err := td.ReportContext(ctx)
 	if err != nil || inspection.Outcome == nil {
 		return nil, nil, err
 	}

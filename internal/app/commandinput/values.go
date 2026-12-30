@@ -48,6 +48,7 @@ type Values struct {
 
 	SettlementOptions
 	PruningOptions
+	AlertOptions
 	LogOptions
 	RemoteOptions
 	MessageOptions
@@ -70,6 +71,16 @@ type PruningOptions struct {
 	TasksAction    string
 	PruneOlderThan string
 	PruneApply     bool
+}
+
+type AlertOptions struct {
+	AlertsAction string
+	// AlertDesktop is "on", "off", or empty to keep the saved choice.
+	AlertDesktop string
+	// AlertCommand is the person's program, or empty to keep the saved one.
+	AlertCommand      string
+	AlertTimeout      time.Duration
+	AlertClearCommand bool
 }
 
 type LogOptions struct {

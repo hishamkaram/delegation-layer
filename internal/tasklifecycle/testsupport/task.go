@@ -13,18 +13,18 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport/storefixture"
 )
 
-func NewAppTestTask(t *testing.T, sealed bool) (*taskdir.Store, *taskdir.TaskDir, *taskspec.TaskRecord) {
+func NewAppTestTask(t testing.TB, sealed bool) (*taskdir.Store, *taskdir.TaskDir, *taskspec.TaskRecord) {
 	t.Helper()
 	store := storefixture.NewStore(t)
 	td, req := NewAppTaskInStore(t, store, strings.Repeat("c", 32), sealed, nil)
 	return store, td, req
 }
 
-func NewAppTaskInStore(t *testing.T, store *taskdir.Store, id string, sealed bool, prior *taskspec.PriorSession) (*taskdir.TaskDir, *taskspec.TaskRecord) {
+func NewAppTaskInStore(t testing.TB, store *taskdir.Store, id string, sealed bool, prior *taskspec.PriorSession) (*taskdir.TaskDir, *taskspec.TaskRecord) {
 	return NewAppTaskInStoreWithSupervisorConfig(t, store, id, sealed, prior, "/tmp/app-pueue.yml")
 }
 
-func NewAppTaskInStoreWithSupervisorConfig(t *testing.T, store *taskdir.Store, id string, sealed bool, prior *taskspec.PriorSession, supervisorConfig string) (*taskdir.TaskDir, *taskspec.TaskRecord) {
+func NewAppTaskInStoreWithSupervisorConfig(t testing.TB, store *taskdir.Store, id string, sealed bool, prior *taskspec.PriorSession, supervisorConfig string) (*taskdir.TaskDir, *taskspec.TaskRecord) {
 	t.Helper()
 	cwd, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

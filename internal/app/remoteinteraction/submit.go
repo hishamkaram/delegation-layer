@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/interactionview"
-	"github.com/hishamkaram/delegation-layer/internal/app/remoteview"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
@@ -13,7 +12,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
-func Submit(ctx context.Context, request remoteprotocol.Request, response remoteprotocol.Response, open func(context.Context, string, bool) (*taskdir.Store, error)) remoteprotocol.Response {
+// Submit sends one message to a task. encode turns the result into the answer.
+func Submit(ctx context.Context, request remoteprotocol.Request, response remoteprotocol.Response, open func(context.Context, string, bool) (*taskdir.Store, error), encode func(remoteprotocol.Response, controlresponse.Envelope, error) remoteprotocol.Response) remoteprotocol.Response {
 	if request.Control == nil || request.Control.Message == nil {
 		response.Failure = remoteprotocol.FailureResponse("invalid_control", remoteprotocol.ErrProtocol)
 		return response
@@ -36,5 +36,5 @@ func Submit(ctx context.Context, request remoteprotocol.Request, response remote
 	if err != nil {
 		envelope.SetError(err)
 	}
-	return remoteview.Encode(response, envelope, err)
+	return encode(response, envelope, err)
 }

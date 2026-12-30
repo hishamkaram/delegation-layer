@@ -26,6 +26,7 @@ The main skill owns [root selection](../SKILL.md#3-prepare-separate-paths-and-a-
 | `continue --task TASK ... --json` | Create an exact-session successor | At most one successor launch attempt |
 | `recheck TASK --json` | Reassess eligible evidence offline | None |
 | `reply`, `steer`, `events` | [Active interaction](interaction.md) | No new launch |
+| `alerts show`, `alerts set` | [Question alerts](interaction.md#question-alerts): show or change the user's choice | None |
 | `workspace`, `checkpoint` | [Git resources](workspaces.md) | Helpers, not provider turns |
 | `teams` | [Optional configuration and Member selection](#teams) | None |
 | `schedule` | [Recurring definitions](#schedules), [history and execution evidence](#schedule-history-and-execution) | None |

@@ -9,6 +9,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/history"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 	"github.com/hishamkaram/delegation-layer/internal/tui/tasks/internal/rowfixture"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
 )
@@ -36,7 +37,7 @@ func TestTaskEntryDistinguishesAbsentObservationAndRetainedFaultedEvidence(t *te
 	row.Fault = "metadata read unavailable"
 	row.ObservationFault = "visible passive refresh unavailable; previous evidence retained"
 	entry = Entry(row)
-	wantCells := []ui.Cell{{Text: row.Handle(), Fault: true}, {Text: "claude:print"}, {Text: "unknown", Fault: true}, {Text: "undetermined", Fault: true}, {Text: "pending", Fault: true, Role: ui.RoleWarning}, {Text: "2026-01-02T03:00:00Z"}}
+	wantCells := []ui.Cell{{Text: row.Handle(), Fault: true}, {Text: "claude:print"}, {Text: "not observed"}, {Text: "unknown", Fault: true}, {Text: "pending", Fault: true, Role: ui.RoleWarning}, {Text: "2026-01-02T03:00:00Z"}}
 	if !slices.Equal(entry.Cells, wantCells) {
 		t.Fatalf("retained observation was hidden or presented as fresh: %+v", entry.Cells)
 	}
@@ -81,12 +82,29 @@ func TestTaskDisplayRolesKeepLifecycleDimensionsIndependent(t *testing.T) {
 			if len(evidence) < 3 {
 				t.Fatal("lifecycle evidence fields missing")
 			}
-			for i, role := range tc.roles {
-				cell := entry.Cells[i+2]
-				if cell.Role != role || evidence[i].Role != role || evidence[i].Value != cell.Text {
-					t.Fatalf("dimension %d diverged across table and detail: cell=%+v detail=%+v want role=%d", i, cell, evidence[i], role)
-				}
+			if roles := [3]ui.DisplayRole{evidence[0].Role, evidence[1].Role, evidence[2].Role}; roles != tc.roles {
+				t.Fatalf("detail roles %v; want %v", roles, tc.roles)
+			}
+			table := []ui.Cell{{Text: evidence[0].Value, Role: tc.roles[0]}, {Text: evidence[2].Value, Role: tc.roles[2]}}
+			if !slices.Equal(entry.Cells[3:5], table) {
+				t.Fatalf("table %+v differs from the details %+v", entry.Cells[3:5], table)
 			}
 		})
+	}
+}
+
+// A failed refresh puts a two-cell mark before the lifecycle values it kept.
+func TestColumnsShowEveryStateInFull(t *testing.T) {
+	columns := Columns()
+	for index, values := range map[int][]string{
+		2: {"not observed", stateText(activity.WaitingForYou), "! " + stateText(activity.Unknown)},
+		3: {"! not observed", "! " + task.AdmissionNotAdmitted.String(), "! " + task.AdmissionAdmitted.String()},
+		4: {"! not observed", "! " + task.PublicationCommitted.String(), "! " + task.PublicationRejected.String()},
+	} {
+		for _, value := range values {
+			if len(value) > columns[index].Width {
+				t.Errorf("%s is %d wide and cuts %q", columns[index].Title, columns[index].Width, value)
+			}
+		}
 	}
 }

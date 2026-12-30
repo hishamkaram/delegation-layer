@@ -52,11 +52,24 @@ func (r *ReadOnlyStore) ReadTaskOutputActivity(ctx context.Context, id string) (
 }
 
 func (r *ReadOnlyStore) ReadTaskInteractionState(ctx context.Context, id string) (state *taskinteraction.InteractionState, resultErr error) {
+	resultErr = r.readInteractiveTask(ctx, id, func(td *TaskDir) error {
+		observed, err := td.InteractionState()
+		if err == nil {
+			state = &observed
+		}
+		return err
+	})
+	return state, resultErr
+}
+
+// readInteractiveTask skips a task that cannot ask questions. Its handle can
+// probe the run lease, which decides whether a question can still be answered.
+func (r *ReadOnlyStore) readInteractiveTask(ctx context.Context, id string, read func(*TaskDir) error) (resultErr error) {
 	if err := recordid.ValidateTaskID(id); err != nil {
-		return nil, err
+		return err
 	}
 	defer r.classifyTaskRead(ctx, id, &resultErr)
-	resultErr = r.withBorrowedConnectorStoreContext(ctx, func(store *Store) (operationErr error) {
+	return r.withBorrowedConnectorStoreContext(ctx, func(store *Store) (operationErr error) {
 		td, err := store.newTaskHandle(id, false)
 		if err != nil {
 			return err
@@ -66,13 +79,8 @@ func (r *ReadOnlyStore) ReadTaskInteractionState(ctx context.Context, id string)
 		if err != nil || !req.RequestedConfig.Interactive {
 			return err
 		}
-		observed, err := td.InteractionState()
-		if err == nil {
-			state = &observed
-		}
-		return err
+		return read(td)
 	})
-	return state, resultErr
 }
 
 // ReadTaskContinuationSession reuses the provider identity validator. Genuine
@@ -105,6 +113,22 @@ func (r *ReadOnlyStore) ReadTaskRunnerReleased(ctx context.Context, id string) (
 		return operationErr
 	})
 	return released, resultErr
+}
+
+// ReadLaunchedTaskRunnerReleased reports that a launched task lost its runner.
+// It leaves the run lock alone until the launch guard exists, because the
+// probe would otherwise compete with a runner that is just starting.
+func (r *ReadOnlyStore) ReadLaunchedTaskRunnerReleased(ctx context.Context, id string) (released bool, resultErr error) {
+	var launched bool
+	resultErr = r.readTaskView(ctx, id, func(td *TaskDir) error {
+		var err error
+		launched, err = td.store.entryExists(filepath.Join(td.Dir, "provider.start"))
+		return err
+	})
+	if resultErr != nil || !launched {
+		return false, resultErr
+	}
+	return r.ReadTaskRunnerReleased(ctx, id)
 }
 
 func (r *ReadOnlyStore) ReadTaskManagedRunnerMigration(ctx context.Context, id string) (migrated bool, resultErr error) {

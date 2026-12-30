@@ -6,6 +6,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	taskoutcome "github.com/hishamkaram/delegation-layer/internal/task/outcome"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/persisttime"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/taskfacts"
 )
@@ -19,38 +20,82 @@ func (td *TaskDir) InspectContext(ctx context.Context) (*taskfacts.TaskInspectio
 }
 
 func (td *TaskDir) inspectContext(ctx context.Context, onRefusal ControlReading) (*taskfacts.TaskInspection, error) {
-	if err := persisttime.Err(ctx); err != nil {
-		return nil, err
-	}
-	insp := &taskfacts.TaskInspection{TaskID: td.TaskID, Publication: task.PublicationUnknown}
-	if err := td.inspectPresence(insp); err != nil {
-		return insp, td.publicationRefusal(onRefusal, err)
-	}
-	_, meta, spec, metaHash, err := td.loadAndValidatePreparedSetContext(ctx)
+	insp, prepared, err := td.inspectPreparedContext(ctx, onRefusal)
 	if err != nil {
-		return insp, td.publicationRefusal(onRefusal, err)
+		return insp, err
 	}
 	if insp.OutcomeExists {
-		return td.inspectWinnerContext(ctx, insp, meta, spec, metaHash, onRefusal)
+		return td.inspectWinnerContext(ctx, insp, prepared.meta, prepared.spec, prepared.metaHash, onRefusal)
 	}
 	if insp.SealExists {
-		if _, err = td.readSealForDecision(ctx, meta.Predicate, spec, metaHash, onRefusal); err != nil {
+		if _, err = td.readSealForDecision(ctx, prepared.meta.Predicate, prepared.spec, prepared.metaHash, onRefusal); err != nil {
 			return insp, err
 		}
 		insp.Publication = task.PublicationPending
 	}
-	// An unselected payload alone provides no terminal authority.
+	return insp, td.inspectUnselectedPayload(insp, onRefusal)
+}
+
+// ReportContext is InspectContext for a report of current state, such as the
+// status command. Its cost does not grow with the output: output that still
+// has its recorded sizes is not read again, so a same-size change goes
+// unnoticed here. A caller that acts on a task or serves its bytes must use
+// another inspection.
+func (td *TaskDir) ReportContext(ctx context.Context) (*taskfacts.TaskInspection, error) {
+	insp, prepared, err := td.inspectPreparedContext(ctx, ObserveControlReads)
+	if err != nil {
+		return insp, err
+	}
+	if insp.OutcomeExists {
+		winner, winnerErr := td.reportWinnerContext(ctx, prepared.meta, prepared.spec, prepared.metaHash)
+		if winnerErr != nil {
+			return insp, winnerErr
+		}
+		return insp, td.applyWinner(insp, winner, ObserveControlReads)
+	}
+	if insp.SealExists {
+		if _, err = td.reportSealContext(ctx, prepared.meta.Predicate, prepared.spec, prepared.metaHash); err != nil {
+			return insp, err
+		}
+		insp.Publication = task.PublicationPending
+	}
+	return insp, td.inspectUnselectedPayload(insp, ObserveControlReads)
+}
+
+// preparedIdentity binds later records to the prepared set they came from.
+type preparedIdentity struct {
+	meta           *taskmeta.MetaRecord
+	spec, metaHash string
+}
+
+func (td *TaskDir) inspectPreparedContext(ctx context.Context, onRefusal ControlReading) (*taskfacts.TaskInspection, preparedIdentity, error) {
+	if err := persisttime.Err(ctx); err != nil {
+		return nil, preparedIdentity{}, err
+	}
+	insp := &taskfacts.TaskInspection{TaskID: td.TaskID, Publication: task.PublicationUnknown}
+	if err := td.inspectPresence(insp); err != nil {
+		return insp, preparedIdentity{}, td.publicationRefusal(onRefusal, err)
+	}
+	_, meta, spec, metaHash, err := td.loadAndValidatePreparedSetContext(ctx)
+	if err != nil {
+		return insp, preparedIdentity{}, td.publicationRefusal(onRefusal, err)
+	}
+	return insp, preparedIdentity{meta: meta, spec: spec, metaHash: metaHash}, nil
+}
+
+// An unselected payload alone provides no terminal authority.
+func (td *TaskDir) inspectUnselectedPayload(insp *taskfacts.TaskInspection, onRefusal ControlReading) error {
 	for _, name := range []string{"result.txt", "publish.reject"} {
-		exists, e := td.store.exists(filepath.Join(td.Dir, name))
-		if e != nil && !task.RecordAbsent(e) {
-			return insp, td.publicationRefusal(onRefusal, e)
+		exists, err := td.store.exists(filepath.Join(td.Dir, name))
+		if err != nil && !task.RecordAbsent(err) {
+			return td.publicationRefusal(onRefusal, err)
 		}
 		if exists {
 			insp.PayloadBasename = name
 			insp.Publication = task.PublicationPending
 		}
 	}
-	return insp, nil
+	return nil
 }
 
 // InspectDurableContext is InspectContext for a caller that acts on what it
@@ -102,16 +147,20 @@ func (td *TaskDir) inspectPresence(insp *taskfacts.TaskInspection) error {
 }
 
 func (td *TaskDir) inspectWinnerContext(ctx context.Context, insp *taskfacts.TaskInspection, meta *taskmeta.MetaRecord, spec, metaHash string, onRefusal ControlReading) (*taskfacts.TaskInspection, error) {
-	winner, e := td.readWinnerContext(ctx, meta, spec, metaHash, onRefusal)
-	if e != nil {
-		return insp, e
+	winner, err := td.readWinnerContext(ctx, meta, spec, metaHash, onRefusal)
+	if err != nil {
+		return insp, err
 	}
-	// The winner is reported only once every check of its directory passed.
+	return insp, td.applyWinner(insp, winner, onRefusal)
+}
+
+// applyWinner reports a winner only once every check of its directory passed.
+func (td *TaskDir) applyWinner(insp *taskfacts.TaskInspection, winner *taskoutcome.OutcomeRecord, onRefusal ControlReading) error {
 	other := taskfacts.AlternatePayload(winner)
-	extra, e := td.store.exists(filepath.Join(td.Dir, other))
-	if e != nil {
-		return insp, td.publicationRefusal(onRefusal, e)
+	extra, err := td.store.exists(filepath.Join(td.Dir, other))
+	if err != nil {
+		return td.publicationRefusal(onRefusal, err)
 	}
 	insp.ApplyWinner(winner, other, extra)
-	return insp, nil
+	return nil
 }

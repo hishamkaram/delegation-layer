@@ -12,6 +12,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/remoteinteraction"
+	"github.com/hishamkaram/delegation-layer/internal/app/remoteview"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/responsehuman"
 	"github.com/hishamkaram/delegation-layer/internal/app/responsejson"
@@ -94,6 +95,16 @@ func TestDispatchRequestCarriesAnOmittedMode(t *testing.T) {
 
 func newAppInteractiveTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *taskdir.StartPermit) {
 	t.Helper()
+	store, td, permit := newReadyInteractiveTask(t)
+	if err := td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "question", TurnID: "turn", Blocking: true, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose", Options: []string{"Blue", "Red"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	return store, td, permit
+}
+
+// newReadyInteractiveTask has a ready provider that asked nothing yet.
+func newReadyInteractiveTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *taskdir.StartPermit) {
+	t.Helper()
 	store, source, _ := lifecyclefixture.NewAppTestTask(t, false)
 	req, meta, err := source.PreparedRecords()
 	if err != nil {
@@ -129,8 +140,6 @@ func newAppInteractiveTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *tas
 	})
 	for _, fn := range []func() error{func() error { return td.RecordStarted(0) }, td.BeginInteraction, func() error {
 		return td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn", Capabilities: &taskinteraction.InteractionCapabilities{Clarification: true}})
-	}, func() error {
-		return td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "question", TurnID: "turn", Blocking: true, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose", Options: []string{"Blue", "Red"}}}}})
 	}} {
 		if err = fn(); err != nil {
 			t.Fatal(err)
@@ -182,7 +191,7 @@ func TestRemoteLateAnswerIsToldWhichMessageWon(t *testing.T) {
 	submit := func(id string) controlresponse.Envelope {
 		t.Helper()
 		message := &taskinteraction.InteractionMessage{ID: id, Kind: "reply", RequestID: "question", Author: "lead", Answers: map[string][]string{"color": {"Blue"}}}
-		response := remoteinteraction.Submit(t.Context(), remoteprotocol.Request{Operation: remoteprotocol.Reply, Root: store.Root, TaskID: td.TaskID, Control: &remoteprotocol.Control{ID: id, Message: message}}, remoteprotocol.Response{}, storeDependencies{}.openContext)
+		response := remoteinteraction.Submit(t.Context(), remoteprotocol.Request{Operation: remoteprotocol.Reply, Root: store.Root, TaskID: td.TaskID, Control: &remoteprotocol.Control{ID: id, Message: message}}, remoteprotocol.Response{}, storeDependencies{}.openContext, remoteview.Encode)
 		var envelope controlresponse.Envelope
 		if response.Failure != nil {
 			t.Fatalf("remote reply: %+v", response.Failure)
@@ -213,7 +222,7 @@ func TestAnswerWithAnOptionLabelIsToldToSendTheValue(t *testing.T) {
 	testfile.Write(t, file, []byte(`{"speed":["Fast"]}`))
 	local := interactionCommand(Arguments{Values: commandinput.Values{Command: "reply", Root: fixture.store.Root, TaskID: fixture.td.TaskID, MessageOptions: commandinput.MessageOptions{RequestID: "question", MessageID: id, Answers: file}}}, storeDependencies{}).response
 	message := &taskinteraction.InteractionMessage{ID: id, Kind: "reply", RequestID: "question", Author: "lead", Answers: map[string][]string{"speed": {"Fast"}}}
-	response := remoteinteraction.Submit(t.Context(), remoteprotocol.Request{Operation: remoteprotocol.Reply, Root: fixture.store.Root, TaskID: fixture.td.TaskID, Control: &remoteprotocol.Control{ID: id, Message: message}}, remoteprotocol.Response{}, storeDependencies{}.openContext)
+	response := remoteinteraction.Submit(t.Context(), remoteprotocol.Request{Operation: remoteprotocol.Reply, Root: fixture.store.Root, TaskID: fixture.td.TaskID, Control: &remoteprotocol.Control{ID: id, Message: message}}, remoteprotocol.Response{}, storeDependencies{}.openContext, remoteview.Encode)
 	var remote controlresponse.Envelope
 	if err := json.Unmarshal(response.Envelope, &remote); err != nil {
 		t.Fatal(err)

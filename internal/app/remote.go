@@ -3,16 +3,20 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/activityview"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	"github.com/hishamkaram/delegation-layer/internal/app/observationdiag"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecli"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/retiredadmission"
 	"github.com/hishamkaram/delegation-layer/internal/app/remoteinteraction"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotepassive"
 	"github.com/hishamkaram/delegation-layer/internal/app/remoteview"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/storeaccess"
 	inspectioncontract "github.com/hishamkaram/delegation-layer/internal/inspection/contract"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
@@ -21,6 +25,7 @@ import (
 	taskremote "github.com/hishamkaram/delegation-layer/internal/task/remotebinding"
 	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/remoteadmit"
 )
 
@@ -64,7 +69,7 @@ func (a remoteLocalAdapter) Admit(ctx context.Context, pin taskdir.RootPin, requ
 			result.err = errors.Join(result.err, retireErr)
 		}
 	}
-	response = remoteview.Encode(response, result.response, result.err)
+	response = remoteTaskReply(ctx, response, result.response, result.err, deps)
 	response.TaskRecord = result.response.TaskRecord
 	if request.Operation == remoteprotocol.Reconcile && response.TaskRecord == "not_created" {
 		response.TaskRecord = "unknown"
@@ -83,9 +88,32 @@ func (a remoteLocalAdapter) Observe(ctx context.Context, pin taskdir.RootPin, re
 	deps := a.deps
 	deps.remoteRootPin = &pin
 	if passive {
-		return remotepassive.Observe(ctx, request, response, deps.remoteRootPin, (remoteLocalAdapter{deps: deps}).Read)
+		return remotepassive.Observe(ctx, request, response, deps.remoteRootPin, (remoteLocalAdapter{deps: deps}).Read, deps.ReportDiagnostic)
 	}
 	return controlRemote(ctx, request, response, deps)
+}
+
+// remoteTaskReply encodes what this device answers about one task. The origin
+// keeps only the newest answer, so each one says what the task is doing.
+func remoteTaskReply(ctx context.Context, response remoteprotocol.Response, envelope controlresponse.Envelope, cause error, deps Dependencies) remoteprotocol.Response {
+	exists := envelope.TaskRecord == "" || envelope.TaskRecord == "created"
+	if exists && envelope.TaskID != "" && envelope.Activity == nil {
+		envelope.Activity = observeRemoteActivity(ctx, response.Identity.Root, envelope.TaskID, deps)
+	}
+	return remoteview.Encode(response, envelope, cause)
+}
+
+func observeRemoteActivity(ctx context.Context, root, id string, deps Dependencies) *activity.State {
+	reader, err := (remoteLocalAdapter{deps: deps}).Read(ctx, root, deps.remoteRootPin)
+	if err != nil {
+		observationdiag.Report(deps.ReportDiagnostic, fmt.Errorf("delegate: task activity observation deferred: %w", err))
+		return nil
+	}
+	state := activityview.Observe(ctx, reader, id, deps.ReportDiagnostic)
+	if err = reader.Close(); err != nil {
+		observationdiag.Report(deps.ReportDiagnostic, fmt.Errorf("delegate: task activity observation: %w", err))
+	}
+	return state
 }
 
 func controlRemote(ctx context.Context, request remoteprotocol.Request, response remoteprotocol.Response, deps Dependencies) remoteprotocol.Response {
@@ -100,10 +128,12 @@ func controlRemote(ctx context.Context, request remoteprotocol.Request, response
 	if request.Operation == remoteprotocol.Reply || request.Operation == remoteprotocol.Steer {
 		return remoteinteraction.Submit(ctx, request, response, func(ctx context.Context, root string, create bool) (*taskdir.Store, error) {
 			return openStoreContext(ctx, root, deps.storeDependencies(), create)
+		}, func(response remoteprotocol.Response, envelope controlresponse.Envelope, cause error) remoteprotocol.Response {
+			return remoteTaskReply(ctx, response, envelope, cause, deps)
 		})
 	}
 	result := runCommandContext(ctx, a, deps)
-	return remoteview.Encode(response, result.response, result.err)
+	return remoteTaskReply(ctx, response, result.response, result.err, deps)
 }
 
 func dispatchRemoteAdmission(ctx context.Context, request remoteprotocol.Request, binding *taskremote.RemoteBinding, deps Dependencies) commandResult {
@@ -126,7 +156,7 @@ func dispatchRemoteAdmission(ctx context.Context, request remoteprotocol.Request
 }
 
 func (a remoteLocalAdapter) Retired(ctx context.Context, pin taskdir.RootPin, request remoteprotocol.Request, response remoteprotocol.Response, cause error) remoteprotocol.Response {
-	return remotepassive.Retired(ctx, pin, request, response, cause, a.Read)
+	return remotepassive.Retired(ctx, pin, request, response, cause, a.Read, a.deps.ReportDiagnostic)
 }
 
 func runRemoteCLI(a Arguments, deps Dependencies, stdout, stderr io.Writer) int {

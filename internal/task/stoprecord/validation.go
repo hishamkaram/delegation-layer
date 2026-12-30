@@ -21,10 +21,13 @@ import (
 // nor an expired execution budget.
 const StopCauseAutomaticAbandonment = "automatic-abandonment"
 
+// StopCauseUser is a stop a person or their agent asked for.
+const StopCauseUser = "user"
+
 // PermanentLaunchRefusalCause excludes budget requests: their deadline alone
 // does not revoke launch permission for an otherwise unstarted task.
 func PermanentLaunchRefusalCause(cause string) bool {
-	return cause == "user" || cause == StopCauseAutomaticAbandonment
+	return cause == StopCauseUser || cause == StopCauseAutomaticAbandonment
 }
 
 func ValidateStopRequestID(id string) error {
@@ -86,7 +89,7 @@ func validateStopDeadline(r *StopRequestRecord, budget policy.ExecutionBudget) e
 			return recordfault.ErrIdentityMismatch
 		}
 		fallthrough
-	case "user":
+	case StopCauseUser:
 		if silencepolicy.IsDeadlineStopCause(r.RequestID) || r.Deadline != "" {
 			return recordfault.ErrIdentityMismatch
 		}

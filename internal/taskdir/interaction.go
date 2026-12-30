@@ -147,15 +147,22 @@ func (td *TaskDir) RecordInteraction(event taskinteraction.InteractionEvent) err
 }
 
 func (td *TaskDir) InteractionState() (taskinteraction.InteractionState, error) {
-	_, state, err := td.interactionRecords()
+	_, state, err := td.observedInteraction()
+	return state, err
+}
+
+// observedInteraction applies every record that ends an interaction, not only
+// the journal's own closed event.
+func (td *TaskDir) observedInteraction() ([]taskinteraction.InteractionEvent, taskinteraction.InteractionState, error) {
+	events, state, err := td.interactionRecords()
 	if err == nil && !state.Closed {
 		if openErr := td.interactionOpen(state.InteractionState); prooferr.DecisionIs(openErr, taskinteraction.ErrInteractionClosed) {
 			state.InteractionState = endedByRecords(state.InteractionState)
 		} else if openErr != nil && !errors.Is(openErr, taskinteraction.ErrInteractionUnavailable) {
-			return state.InteractionState, openErr
+			return events, state.InteractionState, openErr
 		}
 	}
-	return state.InteractionState, err
+	return events, state.InteractionState, err
 }
 
 // endedByRecords ends a state whose journal has no closed event. The previous

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/statusview"
@@ -16,7 +17,11 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/maintenancewake"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/activityview"
+	"github.com/hishamkaram/delegation-layer/internal/app/alertview"
 	"github.com/hishamkaram/delegation-layer/internal/app/assurance"
+	"github.com/hishamkaram/delegation-layer/internal/app/observationdiag"
+	"github.com/hishamkaram/delegation-layer/internal/app/storeaccess"
 	"github.com/hishamkaram/delegation-layer/internal/app/tasktarget"
 
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
@@ -51,6 +56,7 @@ func statusContext(ctx context.Context, a Arguments, deps Dependencies) (result 
 	// Runs before td.Close. Only the caller's interruption changes the result.
 	defer func() {
 		if a.Connector.ExpectedRoot == "" && !storecustody.Retained(result.err, store) {
+			observeRecords(ctx, root, deps, &result)
 			observeContinuedBy(ctx, store, td, deps.remoteRootPin, deps.ReportDiagnostic, &result)
 			maintenancewake.Report(ctx, maintenancewake.NewObserver(root, deps.supervisorControlScope(), deps.supervisorLookup(), nil), td, deps.ReportDiagnostic)
 		}
@@ -88,4 +94,21 @@ func statusContext(ctx context.Context, a Arguments, deps Dependencies) (result 
 		return failed(response, err, 1)
 	}
 	return commandResult{response: response, code: 0}
+}
+
+// observeRecords adds what the task's own records say, through the passive
+// reader that the task list uses. A failed read is reported and never changes
+// the command's result.
+func observeRecords(ctx context.Context, root string, deps Dependencies, result *commandResult) {
+	reader, err := storeaccess.ReadRemote(ctx, root, deps.storeDependencies().registry(), deps.remoteRootPin)
+	if err != nil {
+		observationdiag.Report(deps.ReportDiagnostic, fmt.Errorf("delegate: task record observation deferred: %w", err))
+		return
+	}
+	id := result.response.TaskID
+	result.response.Activity = activityview.Observe(ctx, reader, id, deps.ReportDiagnostic)
+	result.response.Alerts = alertview.Observe(ctx, reader, id, result.response.Activity, deps.ReportDiagnostic)
+	if err = reader.Close(); err != nil {
+		observationdiag.Report(deps.ReportDiagnostic, fmt.Errorf("delegate: task record observation: %w", err))
+	}
 }

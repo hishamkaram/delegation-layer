@@ -1,6 +1,8 @@
 package architecture
 
 import (
+	"slices"
+
 	"github.com/hishamkaram/delegation-layer/internal/architecture/internal/errorcatalog"
 	"github.com/hishamkaram/delegation-layer/internal/architecture/internal/fixturegrant"
 	"github.com/hishamkaram/delegation-layer/internal/architecture/internal/journal"
@@ -185,7 +187,7 @@ func durabilityRegistry() *registry {
 		effectOwner:   "internal/taskdir",
 		exceptions:    exceptions(),
 		restrictions:  permission.Restrictions(),
-		observers:     append(reading.Observers(), reading.InspectionReports()...),
+		observers:     slices.Concat(reading.Observers(), reading.InspectionReports(), reading.StateReports()),
 		modeSelectors: reading.ModeSelectors(),
 		proveMode:     symbol.TaskdirPkg + "ProveControlReads",
 		writers:       reading.Writers(),

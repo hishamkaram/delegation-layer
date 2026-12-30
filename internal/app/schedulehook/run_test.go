@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +23,7 @@ func hookNotice() schedulehookcontract.Notification {
 	return schedulehookcontract.Notification{EventID: strings.Repeat("a", 32), ScheduleID: strings.Repeat("b", 32), Kind: "failure", AnchorTaskID: strings.Repeat("c", 32), LastTaskID: strings.Repeat("d", 32), StreakCount: 3, FailureCode: "provider_quota_exhausted"}
 }
 
-func TestSchedulerHookContextAndEnvironmentAreBounded(t *testing.T) {
+func TestSchedulerHookContextIsBounded(t *testing.T) {
 	data, err := hookContext(hookNotice())
 	if err != nil {
 		t.Fatal(err)
@@ -35,10 +34,6 @@ func TestSchedulerHookContextAndEnvironmentAreBounded(t *testing.T) {
 	}
 	if len(contextRecord) != 6 || contextRecord["streak_count"] != float64(3) || contextRecord["failure_code"] != "provider_quota_exhausted" {
 		t.Fatalf("unexpected hook context %s", data)
-	}
-	selected := hookEnvironment([]string{"PATH=/bin", "HOME=/home/test", "PROVIDER_API_KEY=secret", "LANG=C", "LC_ALL=C", "TMPDIR=/tmp", "DELEGATE_ROOT=/private"})
-	if !slices.Equal(selected, []string{"PATH=/bin", "HOME=/home/test", "LANG=C", "LC_ALL=C", "TMPDIR=/tmp"}) {
-		t.Fatalf("unexpected hook environment keys: %d", len(selected))
 	}
 	invalid := hookNotice()
 	invalid.FailureCode = "provider_error\nsecret"

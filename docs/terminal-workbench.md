@@ -45,8 +45,8 @@ provider, requested model, permission and budget before `Enter` submits.
 Task dispatch, continuation and schedule forms require a positive budget duration
 or `unlimited`; leaving the budget blank is rejected.
 `Esc` returns to editing. Text inputs keep `q` as text. Long previews scroll
-with arrow keys. Tasks use an aligned table with Task ID, Provider, Admission,
-Liveness, Publication and Created columns. Rounded single-line borders frame
+with arrow keys. Tasks use an aligned table with Task ID, Provider, State,
+Admission, Publication and Created columns; Liveness is in the row details. Rounded single-line borders frame
 each view, with a continuous divider beside the selected-task pane. At 110
 columns the table fits at its full column widths; at 155 columns and at least
 20 rows it shows a grouped detail pane.
@@ -130,6 +130,11 @@ codex publication:committed order:observed
 Choose `order:created` (default) or `order:observed` to sort by validated creation
 time or the original last-observed timestamp. Switching search/order resets the
 page cursor. Observation order never supplies a missing creation date.
+
+The State column shows what each task is doing, with the same
+[states as `delegate status`](../skills/agent-integration/references/result-handling.md#task-control-response).
+It is read with the visible rows and is never stored in the history database, so
+a row that was not refreshed yet says `not observed`.
 
 Supported status filters are `admission:`, `liveness:`, `publication:` and
 `status:`. They match **last-observed catalog values**, which can differ from a

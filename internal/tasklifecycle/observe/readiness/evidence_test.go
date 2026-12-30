@@ -79,11 +79,21 @@ func (r *passiveReaderFake) ReadNeverStartedTaskContext(context.Context, string)
 }
 
 func TestPassiveLoaderUsesCompleteProofAndStopsAtReadFault(t *testing.T) {
-	reader := &passiveReaderFake{facts: taskfacts.TaskEvidence{Exists: true}, proof: true}
+	reader := &passiveReaderFake{facts: taskfacts.TaskEvidence{Exists: true, Stops: []taskfacts.StopRecord{{Request: &stoprecord.StopRequestRecord{Cause: stoprecord.StopCauseUser}}}}, proof: true}
 	_, observed, err := ReadPassiveTaskObservation(t.Context(), reader, "11111111111111111111111111111111")
 	if err != nil || !observed.Ready || observed.Readiness != PassiveNeverStarted || reader.calls != 1 {
 		t.Fatalf("complete proof not used: %+v, %v calls=%d", observed, err, reader.calls)
 	}
+	// A task nobody refused cannot be proven, so its run lock is left alone.
+	refused := reader.facts.Stops
+	for _, stops := range [][]taskfacts.StopRecord{nil, {{Request: &stoprecord.StopRequestRecord{Cause: "budget"}}}} {
+		reader.facts.Stops, reader.calls = stops, 0
+		_, observed, err = ReadPassiveTaskObservation(t.Context(), reader, "11111111111111111111111111111111")
+		if err != nil || observed.Readiness != PassivePending || reader.calls != 0 {
+			t.Fatalf("unrefused task was probed: %+v, %v calls=%d", observed, err, reader.calls)
+		}
+	}
+	reader.facts.Stops = refused
 	reader.err, reader.calls = taskfault.ErrIdentityMismatch, 0
 	_, _, err = ReadPassiveTaskObservation(t.Context(), reader, "11111111111111111111111111111111")
 	if !errors.Is(err, taskfault.ErrIdentityMismatch) || reader.calls != 0 {

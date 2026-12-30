@@ -334,6 +334,20 @@ func (td *TaskDir) readSealForDecision(ctx context.Context, predicate predicater
 	if err == nil {
 		err = td.validateSealedFilesContext(ctx, seal)
 	}
+	return td.classifySeal(seal, err, onRefusal)
+}
+
+// reportSealContext is readSealContext for a report of current state. It
+// accepts the recorded output sizes instead of reading the output again.
+func (td *TaskDir) reportSealContext(ctx context.Context, predicate predicateref.PredicateRef, spec, meta string) (*exitrecord.ProviderExitRecord, error) {
+	seal, err := td.readSealMetadata(ctx, predicate, spec, meta)
+	if err == nil && !td.sealedSizesMatch(seal.RawManifest) {
+		err = td.validateSealedFilesContext(ctx, seal)
+	}
+	return td.classifySeal(seal, err, ObserveControlReads)
+}
+
+func (td *TaskDir) classifySeal(seal *exitrecord.ProviderExitRecord, err error, onRefusal ControlReading) (*exitrecord.ProviderExitRecord, error) {
 	if err == nil {
 		return seal, nil
 	}

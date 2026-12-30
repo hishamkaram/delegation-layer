@@ -31,16 +31,16 @@ func OrdinaryLimit(response controlresponse.Envelope) int {
 }
 
 // ProjectConnectorOutput selects what one caller receives. Installed Gateways
-// reject unknown fields, so InteractionMode, ContinuedBy, the winner of a reply
-// conflict and newer interaction fields reach local callers only; a Gateway
-// reads the mode from its receipt. Binding calls also keep only the
+// reject unknown fields, so InteractionMode, ContinuedBy, Activity, Alerts, the winner of
+// a reply conflict and newer interaction fields reach local callers only; a
+// Gateway reads the mode from its receipt. Binding calls also keep only the
 // control consumer's fields. Every changed nested value is copied; canonical
 // evidence stays read-only.
 func ProjectConnectorOutput(response controlresponse.Envelope, policy connectorview.Policy) controlresponse.Envelope {
 	if policy == connectorview.Local {
 		return response
 	}
-	response.InteractionMode, response.ContinuedBy = "", nil
+	response.InteractionMode, response.ContinuedBy, response.Activity, response.Alerts = "", nil, nil, nil
 	response.Interaction, response.Events = gatewayinteraction.State(response.Interaction), gatewayinteraction.Events(response.Events)
 	response.TaskObservation, response.TaskRead = gatewayinteraction.Observation(response.TaskObservation), gatewayinteraction.Read(response.TaskRead)
 	response.Failure = response.Failure.WithoutWinner()

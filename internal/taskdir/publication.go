@@ -67,11 +67,28 @@ func (td *TaskDir) publicationRefusal(reading ControlReading, err error) error {
 
 func (td *TaskDir) readWinnerContext(ctx context.Context, meta *taskmeta.MetaRecord, specHash, metaHash string, onRefusal ControlReading) (*taskoutcome.OutcomeRecord, error) {
 	out, err := td.readWinnerRecordContext(ctx, meta, specHash, metaHash)
+	return td.classifyWinner(out, err, onRefusal)
+}
+
+// reportWinnerContext is readWinnerContext for a report of current state. It
+// accepts the recorded output sizes instead of reading the output again.
+func (td *TaskDir) reportWinnerContext(ctx context.Context, meta *taskmeta.MetaRecord, specHash, metaHash string) (*taskoutcome.OutcomeRecord, error) {
+	out, err := td.readOutcomeRecordContext(ctx, meta, specHash, metaHash)
+	if err == nil && !td.outcomeSizesMatch(ctx, out, meta, specHash, metaHash) {
+		err = td.verifyOutcomeOutputContext(ctx, out)
+	}
+	return td.classifyWinner(out, err, ObserveControlReads)
+}
+
+func (td *TaskDir) classifyWinner(out *taskoutcome.OutcomeRecord, err error, onRefusal ControlReading) (*taskoutcome.OutcomeRecord, error) {
 	// A no-follow refusal of outcome.json precedes any winner read. Only a
 	// refused dependency of a read winner has an evidence fault below.
 	refusedOpen := errors.Is(err, unix.ELOOP) && !prooferr.DecisionIs(err, task.ErrEvidenceFault)
-	if err == nil || errors.Is(err, errNoOutcome) {
-		return out, err
+	if err == nil {
+		return out, nil
+	}
+	if errors.Is(err, errNoOutcome) {
+		return nil, err
 	}
 	if !prooferr.ContextInterruptionOnly(err) && !recordfault.IOFailed(err) && !refusedOpen {
 		err = prooferr.Classify(task.ErrInvariantFault, err)
@@ -80,6 +97,19 @@ func (td *TaskDir) readWinnerContext(ctx context.Context, meta *taskmeta.MetaRec
 }
 
 func (td *TaskDir) readWinnerRecordContext(ctx context.Context, meta *taskmeta.MetaRecord, specHash, metaHash string) (*taskoutcome.OutcomeRecord, error) {
+	outcome, err := td.readOutcomeRecordContext(ctx, meta, specHash, metaHash)
+	if err != nil {
+		return nil, err
+	}
+	if err = td.verifyOutcomeOutputContext(ctx, outcome); err != nil {
+		return nil, err
+	}
+	return outcome, nil
+}
+
+// readOutcomeRecordContext validates the outcome record alone. The output it
+// names is not checked.
+func (td *TaskDir) readOutcomeRecordContext(ctx context.Context, meta *taskmeta.MetaRecord, specHash, metaHash string) (*taskoutcome.OutcomeRecord, error) {
 	var outcome taskoutcome.OutcomeRecord
 	if err := td.store.readRecordContext(ctx, filepath.Join(td.Dir, "outcome.json"), &outcome); err != nil {
 		// Only an authoritative uninterrupted absence means no outcome. A
@@ -92,21 +122,27 @@ func (td *TaskDir) readWinnerRecordContext(ctx context.Context, meta *taskmeta.M
 	if err := outcomebinding.Validate(&outcome, td.store.RootID, td.TaskID, meta, specHash, metaHash); err != nil {
 		return nil, recordfault.Content(err)
 	}
+	return &outcome, nil
+}
+
+// verifyOutcomeOutputContext reads the payload and all captured output, and
+// compares their digests with the outcome.
+func (td *TaskDir) verifyOutcomeOutputContext(ctx context.Context, outcome *taskoutcome.OutcomeRecord) error {
 	digest, size, err := td.store.fileDigestContext(ctx, filepath.Join(td.Dir, outcome.Payload.Basename))
 	if err != nil {
-		return nil, payloadfault.Dependency(err)
+		return payloadfault.Dependency(err)
 	}
 	if digest != outcome.Payload.SHA256 || size != outcome.Payload.Length {
-		return nil, task.ErrEvidenceFault
+		return task.ErrEvidenceFault
 	}
 	_, evidence, err := td.rawManifestContext(ctx)
 	if err != nil {
-		return nil, payloadfault.Dependency(err)
+		return payloadfault.Dependency(err)
 	}
 	if outcome.EvidenceSHA256 != evidence {
-		return nil, task.ErrEvidenceFault
+		return task.ErrEvidenceFault
 	}
-	return &outcome, nil
+	return nil
 }
 
 // acknowledgeWinner returns the winner only once its directory barrier

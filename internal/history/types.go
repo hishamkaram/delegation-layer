@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 )
 
 var (
@@ -76,6 +77,9 @@ type Observation struct {
 type ObservationResult struct {
 	Observation Observation
 	Err         error
+	// Activity is what the task does now. The catalog never saves it. A local
+	// task keeps it beside Err, where damaged records read as unknown.
+	Activity *activity.State
 }
 
 type Row struct {
@@ -85,6 +89,8 @@ type Row struct {
 	Observation      *Observation
 	Fault            string
 	ObservationFault string
+	// Activity is set only by a visible refresh, never from the catalog.
+	Activity *activity.State
 }
 
 type Order string

@@ -172,6 +172,7 @@ func finishInvocation(i *invocation, plan Plan, startErr error, opts Options) (r
 		result.Error = startErr
 	}
 	if i.interaction != nil {
+		i.interaction.alerts = opts.alerts()
 		i.interaction.start(i.budget, opts.clock(), startErr)
 	}
 	result.Error = errors.Join(result.Error, parentErr, i.finishCaptures(opts))
@@ -367,6 +368,8 @@ func (i *invocation) finishCaptures(opts Options) error {
 	if i.commandStarted {
 		waitErr = <-i.wait
 	}
+	// The lifetime owner requires that no other child of this runner is left.
+	opts.alerts().Stop()
 	var lifetimeErr error
 	if i.commandStarted && opts.Lifetime != nil {
 		lifetimeErr = opts.Lifetime.FinishCommand(context.Background(), i.cmd)

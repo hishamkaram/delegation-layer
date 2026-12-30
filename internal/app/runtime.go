@@ -319,6 +319,9 @@ func runLegacyCommand(a Arguments, deps Dependencies) commandResult {
 	if a.Command == "task-read" || a.Command == "native-read" {
 		return runNativeReadContext(context.Background(), a, deps)
 	}
+	if a.Command == "alerts" {
+		return alertsCommand(a, deps.storeDependencies())
+	}
 	return runLocalCommand(a, deps)
 }
 
