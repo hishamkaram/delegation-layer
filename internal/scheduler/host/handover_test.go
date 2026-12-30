@@ -327,7 +327,7 @@ func TestUpgradeConfirmsReadyReplacementWithoutDuplicateResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := hostclient.Observe(ctx, query)
+	after, err := observeCompletedInstallation(ctx, query)
 	if err != nil || !after.Ready || after.Epoch == before.Epoch {
 		t.Fatalf("not a ready replacement: %+v %v", after, err)
 	}

@@ -247,6 +247,25 @@ func testConfig(t *testing.T, mode string) Config {
 	return config
 }
 
+// observeCompletedInstallation asks again only while the host reports that its
+// bounded installation check is still running, as a busy machine can make it do.
+// Any error or completed answer, including a stale available one, is returned.
+func observeCompletedInstallation(ctx context.Context, query hostclient.Query) (protocol.Status, error) {
+	ctx, cancel := context.WithTimeout(ctx, hanglimit.Duration)
+	defer cancel()
+	pending := false
+	for {
+		status, err := hostclient.Observe(ctx, query)
+		if err != nil && pending {
+			return status, fmt.Errorf("after the host answered installation_probe_pending: %w", err)
+		}
+		if err != nil || status.Health == nil || status.Health.Reason != "installation_probe_pending" {
+			return status, err
+		}
+		pending = true
+	}
+}
+
 func eventuallyStatus(t *testing.T, query hostclient.Query, predicate func(protocol.Status) bool) protocol.Status {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
