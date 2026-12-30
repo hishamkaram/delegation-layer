@@ -430,6 +430,73 @@ func TestOwnerStopAcceptsOnceEveryOperationIsAnswered(t *testing.T) {
 	}
 }
 
+func TestOwnerStopRefusesAnUpgradeWithoutItsResult(t *testing.T) {
+	f := newOwnerServerFixture(t, &ownerServerTestHost{})
+	entered, finish := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(finish) })
+	t.Cleanup(release)
+	f.server.host = upgradeTestHost{EntryHost: f.server.host, execute: func(context.Context, Operation, infralaunch.LaunchContext, infraupgrade.UpgradeRequest, ResidentGuards, DaemonWaitOwner) (infraupgrade.UpgradeOutcome, error) {
+		close(entered)
+		<-finish
+		return infraupgrade.UpgradeOutcome{Condition: infraupgrade.UpgradeOK, Disposition: infradisposition.Disposition{Kind: infradisposition.DispositionWarmReuse}}, nil
+	}}
+	if _, err := f.server.prepareInitial(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	if err := ownerframe.WriteOwnerFrame(f.dial(t), upgradeRequestFixture(t, f, infraupgrade.UpgradeEnsure)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(hanglimit.Duration):
+		t.Fatal("upgrade did not reach its host")
+	}
+	if reply := stopServerFixture(t, f); reply.Code != ownerframe.OwnerStopBusy {
+		t.Fatalf("stop ignored an upgrade that still runs: %+v", reply)
+	}
+	release()
+	requireOwnerStopAccepted(t, f)
+}
+
+// A failed first preparation is kept for the caller that waits for it. Until
+// its reply is known to be written, a stop could lose the only copy.
+func TestOwnerStopRefusesAnUndeliveredInitialFailure(t *testing.T) {
+	f := newOwnerServerFixtureWithSelection(t, &ownerServerTestHost{ensure: func(context.Context, Operation, infralaunch.LaunchContext, infraobservation.DaemonStartGuard, DaemonWaitOwner) (infradisposition.Disposition, error) {
+		return infradisposition.Disposition{}, errors.New("initial preparation failed")
+	}}, ownerServerFixtureSelection{deadline: time.Now().Add(time.Hour)}) // Past its deadline the result is no longer kept.
+	if _, err := f.server.prepareInitial(t.Context()); err == nil {
+		t.Fatal("fixture initial preparation unexpectedly passed")
+	}
+	release := holdAnsweredConnections(t, f)
+	f.start()
+	request := f.request(t, ownerframe.OwnerEnsureOwn)
+	request.InitialResultFor = request.Owner
+	connection := f.dial(t)
+	if err := ownerframe.WriteOwnerFrame(connection, request); err != nil {
+		t.Fatal(err)
+	}
+	if reply := readServerReply(t, connection); reply.Code != ownerframe.OwnerFault {
+		t.Fatalf("initial failure was not replayed: %+v", reply)
+	}
+	if reply := stopServerFixture(t, f); reply.Code != ownerframe.OwnerStopBusy {
+		t.Fatalf("stop ignored an initial failure that is not delivered: %+v", reply)
+	}
+	release()
+	requireOwnerStopAccepted(t, f)
+}
+
+func requireOwnerStopAccepted(t *testing.T, f *ownerServerFixture) {
+	t.Helper()
+	for deadline := time.Now().Add(hanglimit.Duration); ; time.Sleep(time.Millisecond) {
+		if reply := stopServerFixture(t, f); reply.Code == ownerframe.OwnerStopAccepted {
+			return
+		} else if reply.Code != ownerframe.OwnerStopBusy || time.Now().After(deadline) {
+			t.Fatalf("settled resident refused stop: %+v", reply)
+		}
+	}
+}
+
 // Answered connections keep their place, so callers that never read a reply
 // cannot raise the number of open operation connections past the limit.
 func TestAnsweredOperationsKeepTheirCapacity(t *testing.T) {
