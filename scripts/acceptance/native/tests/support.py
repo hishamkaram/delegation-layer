@@ -1,7 +1,7 @@
 """Shared data-only helpers for the native acceptance unit cohorts."""
 
 from pathlib import Path
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import shlex
 import unittest
@@ -50,6 +50,21 @@ class CapturedCommand:
 
     def json(self, bound: int = 8 * 1024 * 1024) -> object:
         return read_json(self.directory / "stdout", bound)
+
+
+def configured_words(document: object, host_paths: Collection[str]) -> list[str]:
+    """Every key and argument of a parsed provider configuration, without the exact host paths.
+
+    Where the host keeps its files is not a setting, and a path may contain any word.
+    """
+    if isinstance(document, dict):
+        return [word for key, value in document.items()
+                for word in (str(key), *configured_words(value, host_paths))]
+    if isinstance(document, list):
+        return [word for value in document for word in configured_words(value, host_paths)]
+    text = str(document)
+    # A hook command is one shell string; its arguments are judged separately.
+    return [] if text in host_paths else [word for word in shlex.split(text) if word not in host_paths]
 
 
 def fixture_record(value: object) -> dict[str, object]:

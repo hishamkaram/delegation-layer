@@ -6,6 +6,9 @@ from argparse import Namespace
 from copy import deepcopy
 from io import BytesIO
 import json
+from pathlib import Path
+import sys
+import tomllib
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -13,12 +16,14 @@ from unittest.mock import Mock, patch
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.native import cli, discovery, extensions, hooks, operations, preparation, workflow
 from scripts.acceptance.native.selection import _scenario
+from scripts.acceptance.native.compatibility import server
 from scripts.acceptance.native.compatibility.fixture import FixtureEvent
 from scripts.acceptance.native.compatibility.journal import Journal
 from scripts.acceptance.native.compatibility.server import Protocol, serve
 from scripts.acceptance.native.errors import BlockedFailure
 from scripts.acceptance.testing.record_fixtures import object_at
 from scripts.acceptance.native.tests.extension import ExtensionFixture, SESSION, native_mcp_events
+from scripts.acceptance.native.tests.support import configured_words
 
 
 class ExtensionConsumerTests(ExtensionFixture):
@@ -217,10 +222,13 @@ class ExtensionConsumerTests(ExtensionFixture):
             owner = self.owner(provider)
             path = owner.workspace / (".mcp.json" if provider == "claude:print" else ".codex/config.toml")
             text = path.read_text()
-            self.assertIn("delegate_compatibility", text)
-            self.assertIn(str(owner.extension_fixture.path), text)
+            document = json.loads(text) if provider == "claude:print" else tomllib.loads(text)
+            words = configured_words(document, {str(Path(sys.executable)), str(Path(server.__file__)),
+                                                str(owner.extension_fixture.path)})
+            servers = document["mcpServers" if provider == "claude:print" else "mcp_servers"]
+            self.assertIn(str(owner.extension_fixture.path), servers["delegate_compatibility"]["args"])
             for forbidden in ("auth", "token", "trust_level", "bypass", "api_key"):
-                self.assertNotIn(forbidden, text.lower())
+                self.assertNotIn(forbidden, "\n".join(words).lower())
 
     def test_absent_native_activation_blocks_instead_of_accepting_model_prose(self):
         owner = self.owner()
