@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import unittest
 
 from scripts.acceptance.processes.control.run import run_bounded_command
@@ -11,12 +12,12 @@ from scripts.release_tests.release_fixture import FixtureTree
 
 
 REPOSITORY = Path(__file__).resolve().parents[3]
-# The one discovery of every Python test; standard unittest owns which files it selects and runs.
-PYTHON_DISCOVERY = "python3 -m unittest discover -s scripts -t scripts -p 'test_*.py' -v"
+# The one run of every Python test; standard unittest discovery owns which files it selects.
+PYTHON_TESTS = "python3 scripts/parallel_tests/cli.py"
 VALIDATORS = ("python3 scripts/maintainability/skills/cli.py", "python3 scripts/maintainability/ownership/cli.py")
-UNITTEST = re.compile(r"-m\s+unittest\b")
+TEST_COMMAND = re.compile(r"-m\s+unittest\b|parallel_tests/cli\.py")
 SELECTED_STUB = "import unittest\n\n\nclass Selected(unittest.TestCase):\n    def test_selected(self):\n" \
-                "        print(__file__)\n"
+                "        pass\n"
 
 
 def make_dry_run(tree: FixtureTree, makefile: str, target: str) -> list[str]:
@@ -38,12 +39,12 @@ def replace_once(text: str, old: str, new: str) -> str:
     return text.replace(old, new)
 
 
-def unittest_commands(lines: list[str]) -> list[str]:
-    return [line for line in lines if UNITTEST.search(line)]
+def python_test_commands(lines: list[str]) -> list[str]:
+    return [line for line in lines if TEST_COMMAND.search(line)]
 
 
 def selected_test_files(tree: FixtureTree, layout: Path, extra: tuple[str, ...] = ()) -> list[str]:
-    """Run the standard discovery over a mirror of ``layout``; return each selected file relative to it.
+    """List what the real command selects over a mirror of ``layout``; return each file relative to it.
 
     Every package marker becomes an empty marker and every ``test_*.py`` file, plus each
     ``extra`` path, becomes a one-test stub, so the real loader alone decides what runs.
@@ -58,28 +59,31 @@ def selected_test_files(tree: FixtureTree, layout: Path, extra: tuple[str, ...] 
     for relative in [*(path.relative_to(layout) for path in layout.rglob("test_*.py")), *map(Path, extra)]:
         (mirror / relative).parent.mkdir(parents=True, exist_ok=True)
         (mirror / relative).write_text(SELECTED_STUB, encoding="utf-8")
+    for source in (layout / "parallel_tests").glob("*.py"):
+        shutil.copy(source, mirror / "parallel_tests" / source.name)
     env = {"PATH": os.environ["PATH"], "HOME": str(tree.root), "LC_ALL": "C", "PYTHONDONTWRITEBYTECODE": "1"}
     result = tree.observe_operation(lambda: run_bounded_command(
-        shlex.split(PYTHON_DISCOVERY), env, max_output=1 << 20, capture=True, timeout=60, cwd=tree.root))
+        [*shlex.split(PYTHON_TESTS), "--list"], env, max_output=1 << 20, capture=True, timeout=60, cwd=tree.root))
     if result.exit_code:
         raise AssertionError(f"standard discovery over the mirror exited {result.exit_code}")
-    return [Path(line).relative_to(mirror).as_posix() for line in result.output.decode("utf-8").splitlines()]
+    return [module.removeprefix("scripts.").replace(".", "/") + ".py"
+            for module in result.output.decode("utf-8").splitlines()]
 
 
 class PythonGateContractTests(unittest.TestCase):
-    """``make check`` runs every Python test exactly once, through the one standard discovery."""
+    """``make check`` runs every Python test exactly once, through the one command."""
 
     def tree(self) -> FixtureTree:
         tree = FixtureTree.open(prefix="python-gate-contract", label="python gate contract tree")
         self.addCleanup(tree.dispose)
         return tree
 
-    def test_check_runs_one_standard_discovery_and_the_validators_without_scoped_tests(self):
+    def test_check_runs_every_python_test_once_and_the_validators_without_scoped_tests(self):
         makefile = (REPOSITORY / "Makefile").read_text(encoding="utf-8")
         check = make_dry_run(self.tree(), makefile, "check")
-        self.assertEqual(unittest_commands(check), [PYTHON_DISCOVERY])
+        self.assertEqual(python_test_commands(check), [PYTHON_TESTS])
         self.assertEqual([line for line in check if line in VALIDATORS], list(VALIDATORS))
-        self.assertEqual(make_dry_run(self.tree(), makefile, "test-python"), [PYTHON_DISCOVERY])
+        self.assertEqual(make_dry_run(self.tree(), makefile, "test-python"), [PYTHON_TESTS])
 
     def test_check_wiring_refuses_an_omitted_duplicated_scoped_or_narrowed_discovery(self):
         makefile = (REPOSITORY / "Makefile").read_text(encoding="utf-8")
@@ -87,17 +91,17 @@ class PythonGateContractTests(unittest.TestCase):
         validator = "\t$(VERIFY_SKILLS)\n\t$(MAKE) verify-diagram-checksums\n"
         refused = {
             "omitted": (replace_once(makefile, gate, ""), []),
-            "duplicated": (replace_once(makefile, gate, gate * 2), [PYTHON_DISCOVERY] * 2),
+            "duplicated": (replace_once(makefile, gate, gate * 2), [PYTHON_TESTS] * 2),
             "scoped beside it": (replace_once(makefile, gate, gate + "\t$(MAKE) test-evidence-tools\n"), None),
             "validator bundle": (replace_once(makefile, validator, validator.replace(
                 "$(VERIFY_SKILLS)", "$(MAKE) verify-skills")), None),
-            "narrowed": (replace_once(makefile, PYTHON_DISCOVERY, PYTHON_DISCOVERY.replace(
-                "test_*", "test_candidate_*")), None),
+            "narrowed": (replace_once(makefile, PYTHON_TESTS, "python3 -m unittest discover -s scripts/release_tests"),
+                         None),
         }
         for name, (mutated, expected) in refused.items():
             with self.subTest(mutation=name):
-                commands = unittest_commands(make_dry_run(self.tree(), mutated, "check"))
-                self.assertNotEqual(commands, [PYTHON_DISCOVERY])
+                commands = python_test_commands(make_dry_run(self.tree(), mutated, "check"))
+                self.assertNotEqual(commands, [PYTHON_TESTS])
                 if expected is not None:
                     self.assertEqual(commands, expected)
 

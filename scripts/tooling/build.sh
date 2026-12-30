@@ -143,7 +143,7 @@ PLATFORM_BEFORE_RACE=(
     check-skill-package "go run ./cmd/source-inventory --kind go --allow-empty" "golangci-lint config" goreleaser "go vet ./..."
     "golangci-lint run" verify-gates verify-tooling-regressions
 )
-PYTHON_TESTS="python3 -m unittest discover -s scripts -t scripts -p test_*.py -v"
+PYTHON_TESTS="python3 scripts/parallel_tests/cli.py"
 PLATFORM_GATES_BEFORE_BUILD=(
     "${PLATFORM_BEFORE_RACE[@]}" "go test -race -json -count=1 -timeout=30m ./..." "${PYTHON_TESTS}"
 )

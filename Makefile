@@ -166,10 +166,10 @@ test-race test-race-macos-base test-race-macos-app: tool-versions
 	    printf '%s=%s\n' "$$group" "$${digest%% *}" >> "$$GITHUB_OUTPUT" || exit $$?; \
 	fi
 
-# The one standard discovery of every Python test below scripts; check runs Python tests only here.
+# Every Python test below scripts, found once by standard discovery; check runs Python tests only here.
 # The focused targets below stay for direct contributor and acceptance use.
 test-python:
-	python3 -m unittest discover -s scripts -t scripts -p 'test_*.py' -v
+	python3 scripts/parallel_tests/cli.py
 
 test-native-harness:
 	python3 -m unittest discover -s scripts/acceptance -t scripts -p 'test_*.py' -v

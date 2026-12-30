@@ -409,6 +409,10 @@ modules. Direct CLI bootstrap removes its feature directory from the import
 search path so its files cannot shadow a standard-library module. Patch the namespace
 the consumer actually imports. `make test-native-harness` discovers acceptance
 tests; `make test-python` includes them once with all maintained Python tests.
+That target runs each test module in its own process, up to four at a time, so a
+test must not depend on another module or on a fixed shared path. Its last lines
+name every failed module and the command that repeats it. To run one module at a
+time, use `python3 scripts/parallel_tests/cli.py --workers 1`.
 
 The shared process registry owns Start, uncertain starts and exact Wait for each
 child. Interactive pipe consumers can pass
