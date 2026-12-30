@@ -61,7 +61,7 @@ func (w Writer) Observation(ctx context.Context, occurrence scheduleoccurrence.O
 			return runfailure.Unresolved(failed, readErr)
 		}
 		if prooferr.DecisionIs(err, task.ErrInvariantFault) {
-			return runfailure.StoreError("observation", occurrence, err)
+			return runfailure.StoreError("observation", occurrence, failed)
 		}
 		if stored.Observation != nil && !stored.Observation.ObservedAt.Before(observation.ObservedAt) {
 			return nil // Store owns monotonic cache replacement, including ties.
@@ -98,7 +98,7 @@ func (w Writer) recordRelease(ctx context.Context, occurrence scheduleoccurrence
 			return runfailure.Unresolved(failed, readErr)
 		}
 		if prooferr.DecisionIs(err, task.ErrInvariantFault) {
-			return runfailure.StoreError("release", occurrence, err)
+			return runfailure.StoreError("release", occurrence, failed)
 		}
 		if stored.Release != nil {
 			if repeatErr := schedulerelease.CheckRepeatedRelease(*stored.Release, release); repeatErr != nil {

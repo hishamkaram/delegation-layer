@@ -253,16 +253,16 @@ func (r *stoppedRetry) afterReadback() {
 	}
 }
 
-// The readback shows a failed write is not stored, so the write is tried again.
-// A stop that ends that second try must not hide why the first one failed.
-func TestSchedulerStopDuringRetryKeepsTheWriteFault(t *testing.T) {
-	created := testclock.Instant("2026-01-01T00:00:00Z")
-	due := created.Add(time.Minute)
-	operations := map[string]struct {
-		claimed bool
-		fail    func(store *mutationfixture.Store, write func() error)
-		run     func(l *loop, ctx context.Context, clock *testclock.Clock, prior scheduleoccurrence.Occurrence) error
-	}{
+type retriedWrite struct {
+	claimed bool
+	fail    func(store *mutationfixture.Store, write func() error)
+	run     func(l *loop, ctx context.Context, clock *testclock.Clock, prior scheduleoccurrence.Occurrence) error
+}
+
+// retriedWrites lists each write the scheduler tries again, with the store hook
+// that fails it and the scheduler step that makes it.
+func retriedWrites(due time.Time) map[string]retriedWrite {
+	return map[string]retriedWrite{
 		"claim": {fail: func(store *mutationfixture.Store, write func() error) {
 			store.OnClaim = func(context.Context, scheduleoccurrence.Claim) (scheduleoccurrence.ClaimResult, error) {
 				return scheduleoccurrence.ClaimResult{Outcome: scheduleoccurrence.ClaimUnknown}, write()
@@ -282,6 +282,14 @@ func TestSchedulerStopDuringRetryKeepsTheWriteFault(t *testing.T) {
 			return l.finish(ctx, taskResult{occurrence: prior, state: absent(due)})
 		}},
 	}
+}
+
+// The readback shows a failed write is not stored, so the write is tried again.
+// A stop that ends that second try must not hide why the first one failed.
+func TestSchedulerStopDuringRetryKeepsTheWriteFault(t *testing.T) {
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	due := created.Add(time.Minute)
+	operations := retriedWrites(due)
 	fault := errors.New("disk fault")
 	stops := map[string]struct {
 		writes []error
@@ -313,6 +321,38 @@ func TestSchedulerStopDuringRetryKeepsTheWriteFault(t *testing.T) {
 				l, _ := testLoop(t, Config{Clock: clock, Store: faulty})
 				err := operation.run(l, ctx, clock, prior)
 				if retry.calls != len(stop.writes) || !errors.Is(err, context.Canceled) || errors.Is(err, fault) != stop.failed || runfailure.CancellationOnly(err) == stop.failed {
+					t.Fatalf("writes=%d error=%v", retry.calls, err)
+				}
+			})
+		}
+	}
+}
+
+// Two tries can fail for two reasons. The report needs both: the second alone
+// would hide what the store did first.
+func TestSchedulerRetryReportsBothWriteFaults(t *testing.T) {
+	created := testclock.Instant("2026-01-01T00:00:00Z")
+	due := created.Add(time.Minute)
+	first := errors.New("disk fault")
+	for name, operation := range retriedWrites(due) {
+		for kind, second := range map[string]error{"fault": errors.New("disk full"), "invariant": task.ErrInvariantFault} {
+			t.Run(name+"/"+kind, func(t *testing.T) {
+				store := storefixture.Database(t)
+				storefixture.Create(t, store, 1, created)
+				start := due
+				var prior scheduleoccurrence.Occurrence
+				if operation.claimed {
+					prior = storefixture.ClaimPrior(t, store, 1, 90, created, due)
+				} else {
+					start = created.Add(30 * time.Second)
+				}
+				retry := &stoppedRetry{writes: []error{first, second}, stop: func() {}}
+				faulty := mutationfixture.Store{Store: store}
+				operation.fail(&faulty, retry.write)
+				clock := testclock.New(start)
+				l, ctx := testLoop(t, Config{Clock: clock, Store: faulty})
+				err := operation.run(l, ctx, clock, prior)
+				if retry.calls != 2 || !errors.Is(err, first) || !errors.Is(err, second) {
 					t.Fatalf("writes=%d error=%v", retry.calls, err)
 				}
 			})

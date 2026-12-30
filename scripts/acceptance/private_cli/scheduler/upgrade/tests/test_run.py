@@ -42,6 +42,24 @@ class UpgradeFailureRecordTests(unittest.TestCase):
                 self.assertEqual(record.count("RuntimeError: scenario cause"), repeats)
                 self.assertEqual("RuntimeError: stop cause" in record, raised is closing)
 
+    def test_failure_to_delete_the_definitions_alone_is_kept(self):
+        def finish(*, failure, **_kept):
+            raise failure
+
+        deletion = RuntimeError("deletion cause")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            args = UpgradeArguments(output, output / "pueue", output / "pueued", output)
+            with (patch.object(run, "prepare_fixture"), patch.object(run, "AcceptanceReceipt"),
+                  patch.object(run, "FixtureLifetime"), patch.object(run, "SchedulerHost"),
+                  patch.object(run, "SchedulerCase"), patch.object(run, "exercise_upgrade"),
+                  patch.object(run, "delete_definitions", side_effect=deletion),
+                  patch.object(run, "finish_case", side_effect=finish), self.assertRaises(RuntimeError) as caught):
+                run.run_release(args, output, RELEASES[0])
+            self.assertIs(caught.exception, deletion)
+            record = (output / RELEASES[0].version / "failure.txt").read_text()
+            self.assertEqual(record.count("RuntimeError: deletion cause"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
