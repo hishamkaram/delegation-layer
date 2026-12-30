@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
 	infraobservation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/observation"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
+	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
@@ -352,5 +354,108 @@ func TestOwnerStopKeepsLiveWaitForRuntimeCollection(t *testing.T) {
 	case <-done:
 		t.Fatal("stop synthesized native Wait completion")
 	default:
+	}
+}
+
+// holdAnsweredConnections keeps the resident from finishing a connection after
+// its reply is on the wire, the state a caller sees when it acts on that reply
+// before the resident's own bookkeeping ends.
+func holdAnsweredConnections(t *testing.T, f *ownerServerFixture) (release func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	reply, upgrade := f.server.writeReply, f.server.writeUpgradeFrame
+	f.server.writeReply = func(connection *net.UnixConn, frame ownerframe.OwnerReply) error {
+		defer func() { <-gate }()
+		return reply(connection, frame)
+	}
+	f.server.writeUpgradeFrame = func(connection *net.UnixConn, frame ownerframe.OwnerUpgradeReply) error {
+		defer func() { <-gate }()
+		return upgrade(connection, frame)
+	}
+	return release
+}
+
+func answeredOwnerRequest(t *testing.T, f *ownerServerFixture) ownerframe.OwnerReply {
+	t.Helper()
+	connection := f.dial(t)
+	if err := ownerframe.WriteOwnerFrame(connection, f.request(t, ownerframe.OwnerEnsureOwn)); err != nil {
+		t.Fatal(err)
+	}
+	return readServerReply(t, connection)
+}
+
+// A caller that has its answer may stop the resident at once. The unfinished
+// connection still drains; it is not work the stop could interrupt.
+func TestOwnerStopAcceptsOnceEveryOperationIsAnswered(t *testing.T) {
+	var calls atomic.Int32
+	for name, answered := range map[string]func(*testing.T, *ownerServerFixture){
+		"preparation": func(t *testing.T, f *ownerServerFixture) {
+			if reply := answeredOwnerRequest(t, f); reply.Code != ownerframe.OwnerOK {
+				t.Fatalf("preparation refused: %+v", reply)
+			}
+		},
+		"upgrade": func(t *testing.T, f *ownerServerFixture) {
+			if reply := readUpgradeReply(t, f, upgradeRequestFixture(t, f, infraupgrade.UpgradeEnsure)); reply.Outcome.Condition != infraupgrade.UpgradeOK {
+				t.Fatalf("upgrade refused: %+v", reply)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newOwnerServerFixture(t, &ownerServerTestHost{})
+			f.server.host = checkedUpgradeFixtureHost(t, f, &calls)
+			if _, err := f.server.prepareInitial(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			release := holdAnsweredConnections(t, f)
+			f.start()
+			answered(t, f)
+			if reply := stopServerFixture(t, f); reply.Code != ownerframe.OwnerStopAccepted {
+				t.Fatalf("answered operation refused stop: %+v", reply)
+			}
+			expired, cancelExpired := context.WithCancel(t.Context())
+			cancelExpired()
+			if err := f.server.stopAcceptAndDrain(expired); !errors.Is(err, context.Canceled) {
+				t.Fatalf("stop drained a connection that is still open: %v", err)
+			}
+			release()
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
+			defer cancel()
+			if err := f.server.stopAcceptAndDrain(ctx); err != nil {
+				t.Fatalf("answered connection did not drain: %v", err)
+			}
+		})
+	}
+}
+
+// Answered connections keep their place, so callers that never read a reply
+// cannot raise the number of open operation connections past the limit.
+func TestAnsweredOperationsKeepTheirCapacity(t *testing.T) {
+	f := newOwnerServerFixture(t, &ownerServerTestHost{})
+	if _, err := f.server.prepareInitial(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	release := holdAnsweredConnections(t, f)
+	f.start()
+	for range workslots.OperationLimit {
+		if reply := answeredOwnerRequest(t, f); reply.Code != ownerframe.OwnerOK {
+			t.Fatalf("operation within capacity refused: %+v", reply)
+		}
+	}
+	if err := f.server.registerInitial(); !errors.Is(err, workslots.ErrBusy) {
+		t.Fatalf("initial work ignored answered connections: %v", err)
+	}
+	if reply := answeredOwnerRequest(t, f); reply.Code != ownerframe.OwnerBusy {
+		t.Fatalf("answered connections gave up their capacity: %+v", reply)
+	}
+	release()
+	for deadline := time.Now().Add(hanglimit.Duration); ; time.Sleep(time.Millisecond) {
+		if reply := answeredOwnerRequest(t, f); reply.Code == ownerframe.OwnerOK {
+			return
+		} else if reply.Code != ownerframe.OwnerBusy || time.Now().After(deadline) {
+			t.Fatalf("finished connections kept their capacity: %+v", reply)
+		}
 	}
 }
