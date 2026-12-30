@@ -31,6 +31,8 @@ def _permitted_delivery(path: Path, scope: str, call: ast.Call) -> bool:
                     and dotted_name(call.args[0]) == "signal.SIGQUIT")
         return (scope in {"_reap_private_control_process", "reap_captured_process"}
                 and name == "process.kill" and not call.args)
+    if path == catalog.TEST_RUNNER_OWNER:
+        return scope == "_stop_module" and name in {"process.terminate", "process.kill"} and not call.args
     if path != catalog.STIMULUS_OWNER or name != "signal.raise_signal" or len(call.args) != 1:
         return False
     actual = dotted_name(call.args[0])

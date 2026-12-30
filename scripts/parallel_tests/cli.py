@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import signal
 import sys
 import time
 
@@ -16,6 +17,7 @@ from scripts.parallel_tests.execution import run_modules
 from scripts.parallel_tests.selection import SelectionError, discover
 
 MAX_WORKERS = 4  # The largest hosted runner; more would starve tests that measure real time.
+REPORT_SECONDS = 300  # Several times the slowest module, so only a stuck one is reported.
 
 
 def main() -> int:
@@ -34,12 +36,8 @@ def main() -> int:
         print("\n".join(modules))
         return 0
     started = time.monotonic()
-    failed: list[str] = []
-    for result in run_modules(modules, REPOSITORY, args.workers):
-        verdict = "ok" if result.exit_code == 0 else f"FAILED (exit {result.exit_code})"
-        print(f"{result.output}END {result.module}: {verdict} in {result.seconds:.1f}s", flush=True)
-        if result.exit_code != 0:
-            failed.append(result.module)
+    signal.signal(signal.SIGTERM, lambda number, _frame: sys.exit(128 + number))  # Unwind, so modules are stopped.
+    failed = run_modules(modules, REPOSITORY, args.workers, REPORT_SECONDS)
     print(f"{len(modules)} test modules, {len(failed)} failed, {args.workers} at a time, "
           f"{time.monotonic() - started:.0f}s")
     for module in failed:

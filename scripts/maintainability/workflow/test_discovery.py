@@ -16,6 +16,7 @@ REPOSITORY = Path(__file__).resolve().parents[3]
 PYTHON_TESTS = "python3 scripts/parallel_tests/cli.py"
 VALIDATORS = ("python3 scripts/maintainability/skills/cli.py", "python3 scripts/maintainability/ownership/cli.py")
 TEST_COMMAND = re.compile(r"-m\s+unittest\b|parallel_tests/cli\.py")
+RAN_MODULE = re.compile(r"^test_selected \(scripts\.(\S+)\.Selected\.test_selected\) \.\.\. ok$", re.MULTILINE)
 SELECTED_STUB = "import unittest\n\n\nclass Selected(unittest.TestCase):\n    def test_selected(self):\n" \
                 "        pass\n"
 
@@ -44,7 +45,7 @@ def python_test_commands(lines: list[str]) -> list[str]:
 
 
 def selected_test_files(tree: FixtureTree, layout: Path, extra: tuple[str, ...] = ()) -> list[str]:
-    """List what the real command selects over a mirror of ``layout``; return each file relative to it.
+    """Run the real command over a mirror of ``layout``; return each file it ran, relative to it.
 
     Every package marker becomes an empty marker and every ``test_*.py`` file, plus each
     ``extra`` path, becomes a one-test stub, so the real loader alone decides what runs.
@@ -63,11 +64,10 @@ def selected_test_files(tree: FixtureTree, layout: Path, extra: tuple[str, ...] 
         shutil.copy(source, mirror / "parallel_tests" / source.name)
     env = {"PATH": os.environ["PATH"], "HOME": str(tree.root), "LC_ALL": "C", "PYTHONDONTWRITEBYTECODE": "1"}
     result = tree.observe_operation(lambda: run_bounded_command(
-        [*shlex.split(PYTHON_TESTS), "--list"], env, max_output=1 << 20, capture=True, timeout=60, cwd=tree.root))
+        shlex.split(PYTHON_TESTS), env, max_output=1 << 20, capture=True, timeout=600, cwd=tree.root))
     if result.exit_code:
-        raise AssertionError(f"standard discovery over the mirror exited {result.exit_code}")
-    return [module.removeprefix("scripts.").replace(".", "/") + ".py"
-            for module in result.output.decode("utf-8").splitlines()]
+        raise AssertionError(f"the Python tests of the mirror exited {result.exit_code}")
+    return [module.replace(".", "/") + ".py" for module in RAN_MODULE.findall(result.output.decode("utf-8"))]
 
 
 class PythonGateContractTests(unittest.TestCase):

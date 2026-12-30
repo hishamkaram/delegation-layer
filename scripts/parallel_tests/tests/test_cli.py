@@ -78,11 +78,20 @@ class ParallelTestsCommandTests(unittest.TestCase):
         self.assertEqual(self.run_cli().returncode, 1)
 
     def test_a_process_left_behind_does_not_hold_the_run(self):
-        self.write("leaving", PASSING.replace(
-            "print('ran', __name__)", "__import__('subprocess').Popen(['sleep', '20'])"))
-        started = time.monotonic()
+        # It ends once the test says so, or once this tree is gone.
+        self.write("leaving", "import pathlib, subprocess, unittest\n\nclass T(unittest.TestCase):\n"
+                              "    def test_it(self):\n        process = subprocess.Popen(\n"
+                              "            ['sh', '-c', 'while [ -e scripts ] && [ ! -e finish ]; do sleep 0.05; done'])\n"
+                              "        pathlib.Path('left').write_text(str(process.pid))\n")
         self.assertEqual(self.run_cli().returncode, 0)
-        self.assertLess(time.monotonic() - started, 15)
+        left = int((self.root / "left").read_text(encoding="utf-8"))
+        os.kill(left, 0)  # Still running, so the command did not wait for it.
+        (self.root / "finish").touch()
+        deadline = time.monotonic() + 60
+        with self.assertRaises(ProcessLookupError):
+            while time.monotonic() < deadline:
+                os.kill(left, 0)
+                time.sleep(0.01)
 
     def test_list_names_the_modules_without_running_them(self):
         modules = [self.write(name) for name in ("alpha", "beta")]
