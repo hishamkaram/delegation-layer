@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/workingdetail"
 )
 
 var (
@@ -38,6 +39,9 @@ type Options struct {
 	Root         string
 	Environment  []string
 	Registry     predicate.Registry
+	// Converters read what a working task prints. Without them a row says that
+	// the task works, but not on what.
+	Converters workingdetail.Converters
 	// Rebuild discards only this root's owned cache under exclusive use lease.
 	// Close existing session handles before requesting it.
 	Rebuild bool

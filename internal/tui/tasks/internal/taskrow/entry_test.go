@@ -93,6 +93,13 @@ func TestTaskDisplayRolesKeepLifecycleDimensionsIndependent(t *testing.T) {
 	}
 }
 
+func TestDetailsSayWhatAWorkingTaskDoes(t *testing.T) {
+	row := history.Row{Identity: history.Identity{Kind: indexrecord.IndexLocal, TaskID: strings.Repeat("a", 32)}, Activity: &activity.State{Name: activity.Working, Detail: "command: ls"}}
+	if got := rowfixture.Fields(Entry(row))["Now/Working on"]; got != "command: ls" {
+		t.Fatalf("details say %q", got)
+	}
+}
+
 // A failed refresh puts a two-cell mark before the lifecycle values it kept.
 func TestColumnsShowEveryStateInFull(t *testing.T) {
 	columns := Columns()

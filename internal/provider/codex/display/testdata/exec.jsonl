@@ -1,0 +1,14 @@
+{"type":"thread.started","thread_id":"123e4567-e89b-12d3-a456-426614174000"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Codex is ignoring 1 unrecognized configuration setting.","severity":"warning"}}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_11","type":"tool_call","tool":"exec"}}
+{"type":"item.started","item":{"id":"item_12","type":"command_execution","command":"/bin/zsh -lc 'cat calc.go'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_12","type":"command_execution","command":"/bin/zsh -lc 'cat calc.go'","aggregated_output":"package calc\n\n// Add returns the sum.\nfunc Add(a, b int) int { return a - b }\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_11","type":"tool_call","tool":"exec"}}
+{"type":"item.completed","item":{"id":"item_13","type":"agent_message","text":"Step 2: Running expected failure; leaving it unfixed.\n","phase":"commentary"}}
+{"type":"item.started","item":{"id":"item_15","type":"command_execution","command":"/bin/zsh -lc 'sleep 4; ls missing-file'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_15","type":"command_execution","command":"/bin/zsh -lc 'sleep 4; ls missing-file'","aggregated_output":"ls: missing-file: No such file or directory\n","exit_code":1,"status":"failed"}}
+{"type":"item.started","item":{"id":"item_20","type":"file_change","changes":[{"path":"/work/calc/calc.go","kind":"update"}],"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_20","type":"file_change","changes":[{"path":"/work/calc/calc.go","kind":"update"}],"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_24","type":"agent_message","text":"Changed `calc.go` so `Add` returns `a + b`.","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":268204,"cached_input_tokens":247158,"cache_write_input_tokens":0,"output_tokens":2015,"reasoning_output_tokens":1418}}

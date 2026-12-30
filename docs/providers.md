@@ -90,6 +90,12 @@ its resolved mode was explicitly requested. Unsupported profiles refuse before
 launch; choosing a narrower mode is an explicit new request. Source/fixture
 validation does not establish installed-provider or Cloud acceptance.
 
+All three kinds of Codex task, ordinary, interactive and review, have a
+[common output form](../skills/agent-integration/references/attach.md#common-output)
+for `attach` and the working detail. It follows Codex 0.180.0; an item it does not
+know shows as `unknown`. Some earlier releases wrote web searches with a repeated
+field; those lines show as `unreadable`. Neither affects the task's result.
+
 A fresh interactive task does not change Codex's `config.toml`. Codex trusts a
 project only after you approve it there; until then, interactive tasks skip that
 project's `.codex/` configuration, hooks, rules and MCP servers. Delegate

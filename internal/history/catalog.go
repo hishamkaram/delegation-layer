@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/workingdetail"
 )
 
 // Catalog has no background goroutines. The session owns scheduling, cancelling
@@ -33,6 +34,7 @@ type Catalog struct {
 	writer     *filelease.LockFile
 	pin        taskdir.RootPin
 	registry   predicate.Registry
+	converters workingdetail.Converters
 	path       string
 	closed     bool
 	leader     bool
@@ -54,7 +56,7 @@ func Open(ctx context.Context, options Options) (value *Catalog, resultErr error
 	if err != nil {
 		return nil, err
 	}
-	c := &Catalog{reader: reader, registry: registry}
+	c := &Catalog{reader: reader, registry: registry, converters: options.Converters}
 	defer func() {
 		if resultErr != nil {
 			value, resultErr = c.failedOpen(resultErr)

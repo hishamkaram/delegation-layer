@@ -27,6 +27,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 
 	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/workingdetail"
 )
 
 func status(a Arguments, deps Dependencies) commandResult {
@@ -107,6 +108,12 @@ func observeRecords(ctx context.Context, root string, deps Dependencies, result 
 	}
 	id := result.response.TaskID
 	result.response.Activity = activityview.Observe(ctx, reader, id, deps.ReportDiagnostic)
+	// Another device or the Gateway gets the same answer as before.
+	if deps.remoteRootPin == nil {
+		if err = workingdetail.Fill(ctx, reader, deps.storeDependencies().providerCatalog(), id, result.response.Activity); err != nil {
+			observationdiag.Report(deps.ReportDiagnostic, fmt.Errorf("delegate: task observation deferred: %w", err))
+		}
+	}
 	result.response.Alerts = alertview.Observe(ctx, reader, id, result.response.Activity, deps.ReportDiagnostic)
 	if err = reader.Close(); err != nil {
 		observationdiag.Report(deps.ReportDiagnostic, fmt.Errorf("delegate: task record observation: %w", err))

@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/workingdetail"
 )
 
 func (c *Catalog) readMetadata(ctx context.Context, id Identity) (Row, error) {
@@ -86,6 +87,12 @@ func (c *Catalog) ObserveBatch(ctx context.Context, ids []Identity) ([]Observati
 	results := make([]ObservationResult, len(ids))
 	for index, id := range ids {
 		results[index] = observeSource(ctx, c.viewer, id)
+		if id.Kind == indexrecord.IndexLocal && c.converters != nil {
+			// Help for a person only: a row without it is complete.
+			if workingdetail.Fill(ctx, c.viewer, c.converters, id.TaskID, results[index].Activity) != nil {
+				results[index].Activity.Detail = ""
+			}
+		}
 		if err := results[index].Err; errors.Is(err, ErrRootChanged) {
 			return nil, err
 		}

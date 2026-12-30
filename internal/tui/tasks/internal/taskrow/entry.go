@@ -66,6 +66,9 @@ func stateDetail(state *activity.State) ui.DetailGroup {
 	if state == nil {
 		return group
 	}
+	if state.Detail != "" {
+		group.Fields = append(group.Fields, ui.DetailField{Label: "Working on", Value: state.Detail})
+	}
 	if state.Reason != "" {
 		group.Fields = append(group.Fields, ui.DetailField{Label: "Reason", Value: string(state.Reason)})
 	}

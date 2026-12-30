@@ -12,14 +12,21 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/rebootrunner"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/wireenvelope"
+	"github.com/hishamkaram/delegation-layer/internal/attach"
+	"github.com/hishamkaram/delegation-layer/internal/attach/record"
 	"github.com/hishamkaram/delegation-layer/internal/history"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/provider/display"
+	"github.com/hishamkaram/delegation-layer/internal/provider/testsupport/displayfixture"
+	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
+	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/workingdetail"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 )
@@ -100,7 +107,7 @@ func TestStatusAndTaskListShowTheSameState(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root, id, deps := tc.prepare(t)
 			shown := status(Arguments{Values: commandinput.Values{Root: root, TaskID: id}}, deps).response.Activity
-			listed := taskListState(t, root, id)
+			listed := taskListState(t, root, id, nil)
 			if shown == nil || listed == nil || *shown != *listed {
 				t.Fatalf("status shows %+v, the task list shows %+v", shown, listed)
 			}
@@ -113,10 +120,65 @@ func TestStatusAndTaskListShowTheSameState(t *testing.T) {
 	}
 }
 
-func taskListState(t *testing.T, root, id string) (state *activity.State) {
+// The task list, status and attach also name the same step. Another device gets
+// the answer it got before.
+func TestEveryLocalViewShowsTheSameWorkingDetail(t *testing.T) {
+	store, td, _ := newReadyInteractiveTask(t)
+	catalog := displayfixture.Catalog(t, func(taskspec.TaskRecord) display.Converter {
+		return display.Converter{Revision: "step-1", Convert: func(line providerjson.Value, emit display.Emit) error {
+			return display.EmitText(line, "step", display.Replace, emit)
+		}}
+	})
+	output, err := td.OpenRawWriter("stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = output.Write([]byte("\"Reading\"\n\"Testing the change\"\n\"Not finis"))
+	if err = errors.Join(err, output.Close()); err != nil {
+		t.Fatal(err)
+	}
+	want := activity.State{Name: activity.Working, Detail: "Testing the change"}
+	deps := Dependencies{ResourceChecker: resourcecheck.Clear(), Catalog: catalog}
+	arguments := Arguments{Values: commandinput.Values{Root: store.Root, TaskID: td.TaskID}}
+	if shown := status(arguments, deps).response.Activity; shown == nil || *shown != want {
+		t.Errorf("status shows %+v", shown)
+	}
+	if listed := taskListState(t, store.Root, td.TaskID, catalog); listed == nil || *listed != want {
+		t.Errorf("the task list shows %+v", listed)
+	}
+	reader, err := taskdir.OpenReadOnlyStoreContext(t.Context(), store.Root, predicate.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := reader.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	enough := errors.New("the first record is enough")
+	_, _, err = attach.Run(t.Context(), reader, catalog, td.TaskID, attach.Options{}, func(sent record.Record) error {
+		if sent.State == nil || sent.State.Activity != want {
+			t.Errorf("attach shows %+v", sent.State)
+		}
+		return enough
+	})
+	if !errors.Is(err, enough) {
+		t.Error(err)
+	}
+	pin, err := reader.PinRootContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps.remoteRootPin = &pin
+	if remote := status(arguments, deps).response.Activity; remote == nil || *remote != (activity.State{Name: activity.Working}) {
+		t.Errorf("another device is told %+v", remote)
+	}
+}
+
+func taskListState(t *testing.T, root, id string, converters workingdetail.Converters) (state *activity.State) {
 	t.Helper()
 	home := t.TempDir()
-	catalog, err := history.Open(t.Context(), history.Options{Root: root, Environment: []string{"HOME=" + home, "XDG_CACHE_HOME=" + filepath.Join(home, "cache")}, Registry: predicate.Default()})
+	catalog, err := history.Open(t.Context(), history.Options{Root: root, Environment: []string{"HOME=" + home, "XDG_CACHE_HOME=" + filepath.Join(home, "cache")}, Registry: predicate.Default(), Converters: converters})
 	if err != nil {
 		t.Fatal(err)
 	}

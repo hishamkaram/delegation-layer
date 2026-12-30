@@ -37,6 +37,10 @@ already running task. Distinguish an unsupported provider capability from a task
 that was not admitted as interactive, a closed turn, or the absence of a native
 question. A printed question alone is not a pending reply request.
 
+Codex 0.180.0 can also ask inside an ordinary message and then wait. That question
+has no request to `reply` to and raises no alert; it shows as text in
+[`attach`](attach.md). Answer it with [`steer`](#guide-active-work).
+
 Without an interactive channel, a provider can skip a native question and finish
 anyway. Put decisions that matter in the brief. `opencode:run` reports a skipped
 question with the [`question_unshown` diagnostic](result-handling.md#observe-and-collect);
