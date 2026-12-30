@@ -13,6 +13,7 @@ type Store struct {
 	OnRelease     func(context.Context, scheduleoccurrence.OccurrenceRelease) error
 	OnObservation func(context.Context, scheduleoccurrence.OccurrenceObservation) error
 	OnSkip        func(context.Context, contract.Skip) error
+	AfterReadback func() // Runs once a task occurrence has been read.
 }
 
 func (s Store) ClaimAndArm(ctx context.Context, claim scheduleoccurrence.Claim) (scheduleoccurrence.ClaimResult, error) {
@@ -20,6 +21,14 @@ func (s Store) ClaimAndArm(ctx context.Context, claim scheduleoccurrence.Claim) 
 		return s.OnClaim(ctx, claim)
 	}
 	return s.Store.ClaimAndArm(ctx, claim)
+}
+
+func (s Store) GetOccurrence(ctx context.Context, taskID string) (scheduleoccurrence.Occurrence, error) {
+	stored, err := s.Store.GetOccurrence(ctx, taskID)
+	if s.AfterReadback != nil {
+		s.AfterReadback()
+	}
+	return stored, err
 }
 
 func (s Store) Release(ctx context.Context, candidate scheduleoccurrence.OccurrenceRelease) error {

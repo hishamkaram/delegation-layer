@@ -26,6 +26,22 @@ class UpgradeFailureRecordTests(unittest.TestCase):
         for reason in (str(failure.message), "RuntimeError: unexpected exit 1", "controlled cause"):
             self.assertIn(reason, record)
 
+    def test_failure_found_only_while_closing_is_kept_beside_the_first(self):
+        first = RuntimeError("scenario cause")
+        closing = RuntimeError("fixture retained")
+        closing.__cause__ = BaseExceptionGroup("scheduler case and closure failed", [first, RuntimeError("stop cause")])
+        for raised, repeats in ((closing, 2), (first, 1)):
+            with self.subTest(raised=str(raised)), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory)
+                args = UpgradeArguments(output, output / "pueue", output / "pueued", output)
+                with (patch.object(run, "prepare_fixture", side_effect=first), patch.object(run, "AcceptanceReceipt"),
+                      patch.object(run, "finish_case", side_effect=raised), self.assertRaises(RuntimeError) as caught):
+                    run.run_release(args, output, RELEASES[0])
+                record = (output / RELEASES[0].version / "failure.txt").read_text()
+                self.assertIs(caught.exception, raised)
+                self.assertEqual(record.count("RuntimeError: scenario cause"), repeats)
+                self.assertEqual("RuntimeError: stop cause" in record, raised is closing)
+
 
 if __name__ == "__main__":
     unittest.main()

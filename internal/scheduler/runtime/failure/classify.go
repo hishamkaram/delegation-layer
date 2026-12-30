@@ -40,15 +40,15 @@ func OnlyCauses(err error, allowed ...error) bool {
 	})
 }
 
-// Unresolved reports a write whose readback could not settle it. A write that
-// itself failed keeps that fault: the readback's own error, often only the stop
-// that ended both, must not hide it. A cancelled or conflicting write adds
-// nothing, so the readback's error alone still describes it.
-func Unresolved(writeErr, readErr error) error {
+// Unresolved reports a write that a later step, its readback or its retry, did
+// not settle. A write that itself failed keeps that fault: the later error,
+// often only the stop that ended both, must not hide it. A cancelled or
+// conflicting write adds nothing, so the later error alone still describes it.
+func Unresolved(writeErr, laterErr error) error {
 	if OnlyCauses(writeErr, context.Canceled, context.DeadlineExceeded, contract.ErrConflict) {
-		return readErr
+		return laterErr
 	}
-	return errors.Join(writeErr, readErr)
+	return errors.Join(writeErr, laterErr)
 }
 
 func StoreError(operation string, occurrence scheduleoccurrence.Occurrence, err error) error {

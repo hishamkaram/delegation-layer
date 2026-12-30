@@ -60,18 +60,20 @@ func (a Authority) Prepare(ctx context.Context, summary contract.ScheduleSummary
 }
 
 func (a Authority) Arm(ctx context.Context, claim scheduleoccurrence.Claim) (bool, error) {
+	var failed error // The first try's fault, for a stop that ends the second.
 	for attempt := range 2 {
 		result, claimErr := a.Store.ClaimAndArm(ctx, claim)
 		decision, err := a.resolveClaim(ctx, claim, result, claimErr)
 		if err != nil {
-			return false, err
+			return false, runfailure.Unresolved(failed, err)
 		}
 		if !decision.retry {
 			return decision.invoke, nil
 		}
 		if attempt == 1 {
-			return false, runfailure.StoreError("claim", scheduleoccurrence.ClaimedOccurrence(claim), claimErr)
+			return false, runfailure.StoreError("claim", scheduleoccurrence.ClaimedOccurrence(claim), runfailure.Unresolved(failed, claimErr))
 		}
+		failed = claimErr
 	}
 	return false, fmt.Errorf("%w: claim resolution exhausted", task.ErrInvariantFault)
 }

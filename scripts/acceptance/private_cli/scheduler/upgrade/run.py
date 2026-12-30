@@ -21,6 +21,11 @@ from scripts.acceptance.private_cli.scheduler.upgrade.scenario import exercise_u
 UPGRADE_SECONDS = 720
 
 
+def record_failure(directory: Path, error: BaseException) -> None:
+    with (directory / "failure.txt").open("a") as record:
+        record.write("".join(traceback.format_exception(error)))
+
+
 def run_release(args: UpgradeArguments, output: Path, release: Release) -> None:
     directory = output / release.version
     directory.mkdir(mode=0o700)
@@ -31,6 +36,7 @@ def run_release(args: UpgradeArguments, output: Path, release: Release) -> None:
     lifetime = FixtureLifetime()
     case = None
     failure = None
+    recorded = None
     try:
         responses = directory / "responses"
         fixture = prepare_fixture(selected, uuid.uuid4().hex, False, lifetime, responses, receipt)
@@ -46,7 +52,8 @@ def run_release(args: UpgradeArguments, output: Path, release: Release) -> None:
     except BaseException as error:
         failure = error
         receipt.add_details(failure_phase=receipt.current_phase)
-        (directory / "failure.txt").write_text("".join(traceback.format_exception(error)))
+        record_failure(directory, error)
+        recorded = error
     finally:
         if case is not None:
             case.deadline = time.monotonic() + 45
@@ -54,4 +61,9 @@ def run_release(args: UpgradeArguments, output: Path, release: Release) -> None:
                 delete_definitions(case)
             except BaseException as error:
                 failure = error if failure is None else BaseExceptionGroup("upgrade and definition cleanup failed", [failure, error])
-        finish_case(args=selected, case=case, lifetime=lifetime, receipt=receipt, failure=failure)
+        try:
+            finish_case(args=selected, case=case, lifetime=lifetime, receipt=receipt, failure=failure)
+        except BaseException as error:
+            if error is not recorded:
+                record_failure(directory, error)
+            raise
