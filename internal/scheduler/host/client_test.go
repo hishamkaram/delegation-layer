@@ -134,7 +134,7 @@ func TestHostDelayedStopCannotStopSuccessorEpoch(t *testing.T) {
 	if readErr == nil && response.Accepted {
 		t.Fatal("successor accepted a predecessor's delayed stop")
 	}
-	status, err := hostclient.Observe(t.Context(), query)
+	status, err := observeCompletedInstallation(t.Context(), query)
 	if err != nil || !status.Ready || status.Epoch != current.Epoch || status.StopAccepted {
 		t.Fatalf("stale stop affected successor: %+v %v", status, err)
 	}

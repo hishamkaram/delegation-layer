@@ -33,7 +33,7 @@ func TestHostInstallationChangesPreserveLifecycleAndLegacyControls(t *testing.T)
 				t.Fatalf("missing installation baseline: %+v", before)
 			}
 			reason := installationfixture.ChangeInstalledRunner(t, config.RunnerExecutable, change)
-			after, err := hostclient.Observe(t.Context(), query)
+			after, err := observeCompletedInstallation(t.Context(), query)
 			assertInstallationDegraded(t, before, after, reason, err)
 			assertLegacyHostReady(t, query)
 			stopLocal(t, query, done)

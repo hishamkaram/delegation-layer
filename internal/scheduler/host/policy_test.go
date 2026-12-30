@@ -366,7 +366,7 @@ func verifyRollback(t *testing.T, ctx context.Context, query hostclient.Query, s
 	if err != nil || resumed != s {
 		t.Fatalf("rollback lost original host: %+v %v", resumed, err)
 	}
-	ready, err := hostclient.Observe(ctx, query)
+	ready, err := observeCompletedInstallation(ctx, query)
 	if err != nil || !ready.Ready || ready.Epoch != s.Epoch || ready.Child == nil {
 		t.Fatalf("rollback did not restore the original host: %+v %v", ready, err)
 	}
