@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer-gateway/deviceclient"
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand"
@@ -25,6 +24,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/interrupt"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
 )
@@ -41,7 +41,7 @@ func TestManualGatewayReentersSelectedExecutableAfterRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(program, "-test.run=^TestGatewayReentryHelper$", "-test.timeout=20s")
+	cmd := exec.Command(program, "-test.run=^TestGatewayReentryHelper$", hanglimit.ChildTimeout)
 	cmd.Dir = home
 	cmd.Env = raceenv.Prepare([]string{"HOME=" + home, "DL_REENTRY_HOME=" + home, "PATH=/usr/bin:/bin"})
 	out, err := cmd.CombinedOutput()
@@ -61,7 +61,7 @@ func TestGatewayReentryHelper(t *testing.T) {
 	if home == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	root, observed, err := rootcontext.Inspect(ctx, filepath.Join(home, "state"), predicate.Default(), true)
 	if err != nil {

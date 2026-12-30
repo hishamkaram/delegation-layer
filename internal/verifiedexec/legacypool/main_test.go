@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
@@ -20,8 +21,6 @@ func TestMain(m *testing.M) {
 	raceenv.ShortenChildExits()
 	os.Exit(m.Run())
 }
-
-const handshakeTimeout = 20 * time.Second
 
 // helperHandshake coordinates finite cleanup workers; it observes no program bytes.
 func helperHandshake() string {
@@ -40,7 +39,7 @@ func helperHandshake() string {
 	select {
 	case result := <-answered:
 		return result
-	case <-time.After(handshakeTimeout):
+	case <-time.After(hanglimit.Duration):
 		return "deadline"
 	}
 }

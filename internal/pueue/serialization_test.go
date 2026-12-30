@@ -26,6 +26,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/supervisorroot"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -53,7 +54,7 @@ func runStopIdentityLeaseTest(t *testing.T, testCase stopIdentityLeaseTestCase) 
 	base := filepath.Dir(fixture.supervisor.configPath)
 	status := newStopIdentityLeaseTestGate(t, base, "stop-status")
 	mutation := newStopIdentityLeaseTestGate(t, base, "stop-mutation")
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	stopContext, cancelStop := context.WithCancel(ctx)
 	call := startStopIdentityLeaseTestCall(t, stopContext, cancelStop, fixture.stop, status, mutation)
@@ -334,7 +335,7 @@ func assertStopIdentityLeaseMaintenanceExcluded(t *testing.T, ctx context.Contex
 
 func assertStopIdentityLeaseTestReleased(t *testing.T, fixture stopIdentityLeaseTestFixture, action string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var committed []queueobservation.Observation
 	observation, err := fixture.supervisor.client.SubmitStagedWithGate(ctx, fixture.submission, fixture.launch, recordedStagedCapabilityGate(), func(candidate queueobservation.Observation) error {

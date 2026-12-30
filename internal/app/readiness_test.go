@@ -66,7 +66,7 @@ func checkCurrentReadPresentReplacement(t *testing.T, attributed bool) {
 	defer cancel()
 	arguments := currentReadDeadlineArguments(t, f, attributed)
 	call := startCurrentReadDeadlineCall(t, ctx, arguments, deps, gate)
-	call.waitForQueue(t, gate, time.After(currentReadGateLimit))
+	call.waitForQueue(t, gate, time.After(hanglimit.Duration))
 	replacement.swap(t)
 	// This is an existing, valid different root before the queued observation
 	// is allowed to finish. Absence and deadline expiry are not the oracle.
@@ -227,8 +227,6 @@ func startCurrentReadDeadlineCall(t *testing.T, ctx context.Context, a Arguments
 	return call
 }
 
-const currentReadGateLimit = 10 * time.Second
-
 func (call *currentReadDeadlineCall) waitForQueue(t *testing.T, gate *currentReadQueueGate, watchdog <-chan time.Time) {
 	t.Helper()
 	select {
@@ -255,7 +253,7 @@ func (call *currentReadDeadlineCall) wait(t *testing.T) commandResult {
 	select {
 	case call.result = <-call.done:
 		call.joined = true
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("current read caller did not join; retained fixture ownership")
 	}
 	return call.result
@@ -268,7 +266,7 @@ func checkCurrentReadDeadline(t *testing.T, attributed bool, mode string) {
 	// Real process I/O can suspend synctest's clock. Bound the wait for
 	// status completion outside the bubble. After the gate only virtual
 	// timers participate in the positive cases' deadline ordering.
-	watchdog := time.NewTimer(currentReadGateLimit)
+	watchdog := time.NewTimer(hanglimit.Duration)
 	defer watchdog.Stop()
 	run := func(t *testing.T) {
 		t.Helper()
@@ -384,7 +382,7 @@ func joinCurrentReadPending(t *testing.T, cause error) {
 	}
 	select {
 	case <-pending.Pending.Done():
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Error("fixture's already-completed status did not finish its owned publication")
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/ownerframe"
 	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
 	infraobservation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/observation"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -74,7 +75,7 @@ func newOwnerServerOwnedChild(t *testing.T, fixture *ownerServerFixture) *ownerS
 	if err != nil {
 		t.Fatal(err)
 	}
-	child.command = exec.Command(executable, "-test.run=^TestOwnerServerFiniteWaitChild$", "-test.timeout=30s")
+	child.command = exec.Command(executable, "-test.run=^TestOwnerServerFiniteWaitChild$", hanglimit.ChildTimeout)
 	child.command.Env = append(os.Environ(), ownerServerWaitChild+"=1")
 	child.command.ExtraFiles = []*os.File{child.gateRead}
 	child.output, child.outputWrite, err = os.Pipe()
@@ -82,7 +83,7 @@ func newOwnerServerOwnedChild(t *testing.T, fixture *ownerServerFixture) *ownerS
 		t.Fatal(err)
 	}
 	child.command.Stdout = child.outputWrite
-	if err = child.output.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+	if err = child.output.SetReadDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	return child
@@ -125,7 +126,7 @@ func (c *ownerServerOwnedChild) cleanup(t *testing.T, fixture *ownerServerFixtur
 			if c.waitErr != nil {
 				t.Error(c.waitErr)
 			}
-		case <-time.After(10 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			fixture.retain = true
 			t.Errorf("unresolved finite child pid %d; retaining %s", c.command.Process.Pid, fixture.root)
 			return
@@ -156,7 +157,7 @@ func TestOwnerServerDrainRetainsLiveWaitUntilExactNativeReaping(t *testing.T) {
 	if reply := readServerReply(t, connection); reply.Code != ownerframe.OwnerOK {
 		t.Fatalf("finite child host call: %s", reply.Code)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err := f.server.stopAcceptAndDrain(ctx); err != nil {
 		t.Fatal(err)

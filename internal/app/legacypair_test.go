@@ -48,6 +48,7 @@ import (
 	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // This is public component protocol coverage. The explicit setup owner joins
@@ -138,7 +139,7 @@ func newPublicContinuationFixture(t *testing.T) *publicContinuationFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	f.client, err = f.owner.BindPrivate(ctx, f.clientC, f.daemonC, f.deps.SupervisorOptions)
 	f.workErr = err

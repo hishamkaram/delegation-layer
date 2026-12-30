@@ -17,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/controlfact"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // retentionParityFixture builds the same history in a fresh root: two
@@ -197,7 +198,7 @@ func testCanceledProbe(t *testing.T, automatic bool) {
 		t.Fatal(err)
 	}
 	execute := f.environment(nil).Automatic(f.Root, f.Store.PinRootContext, time.Hour, fixtureRegistry)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	prune := func(runCtx context.Context, callback func(context.Context) error) pruneObservation {
 		if automatic {

@@ -84,7 +84,7 @@ func newPrivateStatusFixture(t *testing.T) *privateStatusFixture {
 	t.Helper()
 	fixture := reservePrivateStatusFixture(t)
 	t.Cleanup(func() {
-		if err := fixture.finish(time.Now().Add(10 * time.Second)); err != nil {
+		if err := fixture.finish(time.Now().Add(hanglimit.Duration)); err != nil {
 			t.Errorf("retained private status fixture %s: %v", fixture.base, err)
 		}
 		if fixture.lateDiagnostics != nil {
@@ -235,7 +235,7 @@ func TestPrivateStatusFixtureRetainsRootUntilPositiveJoin(t *testing.T) {
 	// leaves the inner fixture held, and only removes its root after positive join.
 	t.Cleanup(func() {
 		complete()
-		if owner != nil && !waitUntil(owner.Done(), time.Now().Add(10*time.Second)) {
+		if owner != nil && !waitUntil(owner.Done(), time.Now().Add(hanglimit.Duration)) {
 			t.Error("bootstrap fixture cleanup did not join")
 			return
 		}
@@ -243,7 +243,7 @@ func TestPrivateStatusFixtureRetainsRootUntilPositiveJoin(t *testing.T) {
 			t.Error(closeErr)
 			return
 		}
-		if err := fixture.finish(time.Now().Add(10 * time.Second)); err != nil {
+		if err := fixture.finish(time.Now().Add(hanglimit.Duration)); err != nil {
 			t.Error(err)
 		}
 	})
@@ -266,7 +266,7 @@ func TestPrivateStatusFixtureRetainsRootUntilPositiveJoin(t *testing.T) {
 	}
 	assertPrivateStatusFixtureHeld(t, fixture, owner)
 	complete()
-	if err := fixture.finish(time.Now().Add(10 * time.Second)); err != nil {
+	if err := fixture.finish(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	if fixture.retained || owner.CleanupPending() {
@@ -295,7 +295,7 @@ func TestPrivateStatusFixtureRemovesRootAfterJoinedCommandFailure(t *testing.T) 
 	var owner *BootstrapCleanupError
 	t.Cleanup(func() {
 		complete()
-		if owner != nil && !waitUntil(owner.Done(), time.Now().Add(10*time.Second)) {
+		if owner != nil && !waitUntil(owner.Done(), time.Now().Add(hanglimit.Duration)) {
 			t.Error("bootstrap fixture cleanup did not join")
 		}
 	})
@@ -332,7 +332,7 @@ func TestPrivateStatusFixtureRetainsAllPathsUntilDaemonWaitJoins(t *testing.T) {
 	var cleanupErr error
 	t.Cleanup(func() {
 		complete()
-		if err := fixture.finish(time.Now().Add(10 * time.Second)); err != nil {
+		if err := fixture.finish(time.Now().Add(hanglimit.Duration)); err != nil {
 			t.Error(err)
 		}
 	})
@@ -352,7 +352,7 @@ func TestPrivateStatusFixtureRetainsAllPathsUntilDaemonWaitJoins(t *testing.T) {
 		}
 	}
 	complete()
-	if err := fixture.finish(time.Now().Add(10 * time.Second)); err != nil {
+	if err := fixture.finish(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	if fixture.retained {

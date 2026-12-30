@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/prooffixture"
@@ -32,7 +31,7 @@ func TestHostStopRecoversAcknowledgementFromExactDurableFence(t *testing.T) {
 	process := startHostFixture(t, config)
 	query := queryFor(t, config)
 	ready := eventuallyStatus(t, query, func(status protocol.Status) bool { return status.Ready })
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	first, err := hostclient.Stop(ctx, query)
 	if err != nil || !first.Accepted || !first.Stopped {

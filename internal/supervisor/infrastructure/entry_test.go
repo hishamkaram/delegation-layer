@@ -36,6 +36,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 	"golang.org/x/sys/unix"
 )
@@ -288,7 +289,7 @@ func runComponentEntryChild(t *testing.T, fixture *componentEntryFixture, mode s
 	if err != nil {
 		t.Fatal(err)
 	}
-	childArgs := []string{"-test.run=^TestOwnerEntryComponentChild$", "-test.timeout=15s", "--", "--owner-entry-component-test", mode}
+	childArgs := []string{"-test.run=^TestOwnerEntryComponentChild$", hanglimit.ChildTimeout, "--", "--owner-entry-component-test", mode}
 	childArgs = append(childArgs, arguments...)
 	command := exec.Command(executable, childArgs...)
 	if mode == "refuse-task-contained" {
@@ -670,7 +671,7 @@ func TestOwnerEntryFixturePreflightCreatesNoResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(executable, "-test.run=^TestOwnerEntryFixturePreflightChild$", "-test.timeout=15s", "--", "--owner-entry-preflight-test")
+	command := exec.Command(executable, "-test.run=^TestOwnerEntryFixturePreflightChild$", hanglimit.ChildTimeout, "--", "--owner-entry-preflight-test")
 	command.Env = append(os.Environ(), "HOME="+home, "DELEGATION_LAYER_PROCESS_SCOPE=pg:"+strings.Repeat("a", 32))
 	var output bytes.Buffer
 	command.Stdout, command.Stderr = &output, &output

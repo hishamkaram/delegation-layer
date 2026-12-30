@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	admissionfailure "github.com/hishamkaram/delegation-layer/internal/admission/failure"
 	"github.com/hishamkaram/delegation-layer/internal/admission/testsupport/probefixture"
@@ -49,6 +48,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 )
 
@@ -456,7 +456,7 @@ func testSupervisorUpgradeRemovedPairSubmission(t *testing.T, missing string) {
 
 func TestSupervisorUpgradeStatusReportsRuntimeSchedulingMiss(t *testing.T) {
 	store, deps, current, owner := newOwnedSupervisorProbeTestFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err := supervisorscheduling.EnsureAdmissionSchedulingContext(ctx, store.Root, current); err != nil {
 		t.Fatal(err)
@@ -484,7 +484,7 @@ func TestSupervisorUpgradeStatusReportsRuntimeSchedulingMiss(t *testing.T) {
 
 func TestSupervisorStatusDoesNotMistakeEndpointForCompleteAdmission(t *testing.T) {
 	store, deps, current, _ := newOwnedSupervisorProbeTestFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err := supervisorscheduling.EnsureAdmissionSchedulingContext(ctx, store.Root, current); err != nil {
 		t.Fatal(err)

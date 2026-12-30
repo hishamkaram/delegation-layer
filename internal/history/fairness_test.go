@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestCombinedScanObservesCanonicalEvidenceBeforeMetadataPassCompletes(t *testing.T) {
@@ -27,7 +27,7 @@ func TestCombinedScanObservesCanonicalEvidenceBeforeMetadataPassCompletes(t *tes
 	before := snapshot(t, f.store.Root)
 	c := openCatalog(t, f.options)
 	other := openCatalog(t, f.options)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	entered := make(chan struct{})
 	release := make(chan struct{})

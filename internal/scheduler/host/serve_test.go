@@ -19,6 +19,7 @@ import (
 	hostproc "github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/process"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
 
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/jonboulle/clockwork"
 	"golang.org/x/sys/unix"
 )
@@ -182,7 +183,7 @@ func TestHostPublicStopJoinsChildAndReleasesHAndE(t *testing.T) {
 	process := startHostFixture(t, config)
 	query := queryFor(t, config)
 	eventuallyStatus(t, query, func(status protocol.Status) bool { return status.Ready })
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := hostclient.Stop(ctx, query)
 	if err != nil || !result.Accepted || !result.Stopped || result.Status.State != "stopped" {
@@ -239,7 +240,7 @@ func TestHostAbruptLossStopsChildOnEOFAndRetainsExplicitContext(t *testing.T) {
 	if process.err == nil {
 		t.Fatal("abrupt host fixture did not exit abnormally")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if waitErr := hostproc.WaitAbsent(ctx, *ready.Child); waitErr != nil {
 		t.Fatalf("child retained E after host EOF: %v", waitErr)
@@ -255,7 +256,7 @@ func assertCapturedContext(t *testing.T, markers string, hostPID int) {
 	t.Helper()
 	contextFile := filepath.Join(markers, "context")
 	var content []byte
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hanglimit.Duration)
 	for time.Now().Before(deadline) {
 		var readErr error
 		content, readErr = os.ReadFile(contextFile)

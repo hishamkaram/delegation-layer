@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	workspace "github.com/hishamkaram/delegation-layer/internal/workspace/contract"
 	"github.com/hishamkaram/delegation-layer/internal/workspaces/internal/testsupport/operationtest"
 	wspending "github.com/hishamkaram/delegation-layer/internal/workspaces/pending"
@@ -20,7 +21,7 @@ func TestAwaitProvisionReturnsReleaseFaultWithoutPolling(t *testing.T) {
 		return
 	}
 	fault := operationtest.InjectOwnerUnlockFault(t, fixture.Store, operationtest.HelperID)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	_, err := awaitProvision(ctx, fixture.Store, fixture.Resource, operationtest.HelperID)
 	operationtest.RequirePendingJoinedFault(t, "provision wait", err, fault)

@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	isolatedcmd "github.com/hishamkaram/delegation-layer/internal/execution/isolated"
 	guardianlaunchgate "github.com/hishamkaram/delegation-layer/internal/guardian/launchgate"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	"golang.org/x/sys/unix"
 )
@@ -33,7 +33,7 @@ func TestMain(m *testing.M) {
 
 func TestDarwinAutomaticUserAndSharedTempsUseTrustedNativeLookup(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := Execute(ctx, "", Scopes, Request{})
 	must(t, err)

@@ -21,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/supervisorroot"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type privateBindFailureOperation func(context.Context, privateRecoverySettlementFixture) (*Client, error)
@@ -78,7 +79,7 @@ func assertPrivateResidentBindFailureSettlement(t *testing.T, fixture privateRec
 			completed.Store(true)
 		}
 	}
-	watchdog, cancelWatchdog := context.WithTimeout(t.Context(), 10*time.Second)
+	watchdog, cancelWatchdog := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelWatchdog()
 	probeContext, cancelProbe := context.WithCancel(watchdog)
 	call := &bindingProbePendingTestCall{done: make(chan struct{})}
@@ -88,7 +89,7 @@ func assertPrivateResidentBindFailureSettlement(t *testing.T, fixture privateRec
 		cancelProbe()
 		<-call.done
 		for _, pending := range transport.PendingHandles(call.err) {
-			if !awaitPendingNaturally(pending, 10*time.Second) {
+			if !awaitPendingNaturally(pending, hanglimit.Duration) {
 				t.Error("released version probe did not finish naturally")
 			}
 		}
@@ -243,7 +244,7 @@ func TestPrivateLegacyDefaultBindFailureRetainsTemporaryConfig(t *testing.T) {
 func TestPrivateLegacySuccessfulBindOwnsCleanupOnce(t *testing.T) {
 	fixture, current := newPrivateLegacyFailureFixture(t)
 	fixture.gate.release()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	migration, err := bindSavedEndpointMigration(ctx, fixture.record.Supervisor, current)
 	t.Cleanup(func() {
@@ -308,7 +309,7 @@ func privateLegacyMigrationConfigPath(args []string) (string, error) {
 
 func awaitPrivateLegacyMigrationConfigCleanup(t *testing.T, path string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	// The FIFO gates prove command ordering; this ticker only observes the
 	// asynchronous finite observer's cleanup postcondition.
@@ -374,7 +375,7 @@ func TestPrivateRecoveryResidentBindFailureJoinsVersionProbe(t *testing.T) {
 			completed.Store(true)
 		}
 	}
-	watchdog, cancelWatchdog := context.WithTimeout(t.Context(), 10*time.Second)
+	watchdog, cancelWatchdog := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelWatchdog()
 	probeContext, cancelProbe := context.WithCancel(watchdog)
 	call := &bindingProbePendingTestCall{done: make(chan struct{})}
@@ -384,7 +385,7 @@ func TestPrivateRecoveryResidentBindFailureJoinsVersionProbe(t *testing.T) {
 		cancelProbe()
 		<-call.done
 		for _, pending := range transport.PendingHandles(call.err) {
-			if !awaitPendingNaturally(pending, 10*time.Second) {
+			if !awaitPendingNaturally(pending, hanglimit.Duration) {
 				t.Error("released version probe did not finish naturally")
 			}
 		}

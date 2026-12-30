@@ -186,7 +186,7 @@ func TestProcessGroupObservesStartedZombieBeforeWait(t *testing.T) {
 
 func waitForZombie(t *testing.T, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(hanglimit.Duration)
 	for {
 		data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 		if err != nil {
@@ -208,7 +208,7 @@ func waitForZombie(t *testing.T, pid int) {
 
 func waitForLinuxWaitableZombie(t *testing.T, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(hanglimit.Duration)
 	for {
 		var info unix.Siginfo
 		if err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil); err != nil {

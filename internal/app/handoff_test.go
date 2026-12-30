@@ -70,6 +70,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 )
 
@@ -836,7 +837,7 @@ func TestPrivateAdmissionRepeatsItsGateOverTheChainItsHandoffExtended(t *testing
 		t.Fatal(err)
 	}
 	before := len(owner.DaemonWaits())
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	admitted, err := supervisorprivateadmission.PreparePrivateAdmissionSupervisorContext(ctx, deps.supervisorLookup(), store, owner.SetupOptions(deps.SupervisorOptions))
 	owner.OwnClient(admitted, err)

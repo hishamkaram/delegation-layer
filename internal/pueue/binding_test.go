@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/versionprobe"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestBindingVersionProbePendingIsNotBindingDrift(t *testing.T) {
@@ -70,7 +71,7 @@ func TestSavedPrivateVersionProbePendingIsNotBindingDrift(t *testing.T) {
 func TestBindSavedReturnsOwnerForPendingVersionProbe(t *testing.T) {
 	fake := newFakeSupervisorPaths(t, "normal", "pueue "+testsupport.FixtureVersion)
 	supervisorfixture.WriteExecutable(t, fake.executable, bindingProbePendingTestScript+supervisorfixture.Ordinary)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	client, err := Bind(ctx, fake.executable, fake.configPath, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, Environment: fake.environment, ObservationTimeout: 10 * time.Second})
 	cancel()
 	if err != nil {
@@ -102,7 +103,7 @@ func TestBindSavedReturnsOwnerForPendingVersionProbe(t *testing.T) {
 func TestBindSavedForMigrationWithClientReturnsOwnerForPendingVersionProbe(t *testing.T) {
 	fake := newFakeSupervisorPaths(t, "normal", "pueue "+testsupport.FixtureVersion)
 	supervisorfixture.WriteExecutable(t, fake.executable, bindingProbePendingTestScript+supervisorfixture.Ordinary)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	client, err := Bind(ctx, fake.executable, fake.configPath, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, Environment: fake.environment, ObservationTimeout: 10 * time.Second})
 	cancel()
 	if err != nil {
@@ -149,7 +150,7 @@ func TestBindingVersionProbeCompletedFailureRemainsBinding(t *testing.T) {
 			if tc.exit {
 				environment = append(environment, "BINDING_PROBE_EXIT=7")
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			client, bindErr := Bind(ctx, fake.executable, fake.configPath, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, Environment: environment, ObservationTimeout: 10 * time.Second})
 			supervisorLeaseTestSettleClient(t, client, bindErr)
@@ -200,7 +201,7 @@ func TestBindingReadyProbeCompletedFailureRemainsBinding(t *testing.T) {
 			} else if writeErr := os.WriteFile(fake.statusPath, []byte(`{"tasks":`), 0o600); writeErr != nil {
 				t.Fatal(writeErr)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			readyErr := fake.client.Ready(ctx)
 			supervisorLeaseTestSettleClient(t, fake.client, readyErr)
@@ -242,7 +243,7 @@ func newBindingReadyProbeTestClient(t *testing.T) *fakeSupervisor {
 	t.Helper()
 	fake := newFakeSupervisorPaths(t, "normal", "pueue "+testsupport.FixtureVersion)
 	supervisorfixture.WriteExecutable(t, fake.executable, bindingProbePendingTestScript+supervisorfixture.Ordinary)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	client, bindErr := Bind(ctx, fake.executable, fake.configPath, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, Environment: fake.environment, ObservationTimeout: 10 * time.Second})
 	supervisorLeaseTestSettleClient(t, client, bindErr)
@@ -278,7 +279,7 @@ func assertBindingProbePendingTest(t *testing.T, gate *stopIdentityLeaseTestGate
 func completeBindingProbePendingTest(t *testing.T, gate *stopIdentityLeaseTestGate, pending *Pending) CommandResult {
 	t.Helper()
 	gate.release()
-	if !awaitPendingNaturally(pending, 10*time.Second) {
+	if !awaitPendingNaturally(pending, hanglimit.Duration) {
 		t.Fatal("released command did not finish")
 	}
 	result, done := pending.Result()
@@ -290,7 +291,7 @@ func completeBindingProbePendingTest(t *testing.T, gate *stopIdentityLeaseTestGa
 
 func detachBindingProbePendingTest(t *testing.T, gate *stopIdentityLeaseTestGate, probe func(context.Context) (*Client, error)) (*Client, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	probeContext, cancelProbe := context.WithCancel(ctx)
 	call := &bindingProbePendingTestCall{done: make(chan struct{})}
@@ -301,7 +302,7 @@ func detachBindingProbePendingTest(t *testing.T, gate *stopIdentityLeaseTestGate
 		cancelProbe()
 		<-call.done
 		for _, pending := range transport.PendingHandles(call.err) {
-			if !awaitPendingNaturally(pending, 10*time.Second) {
+			if !awaitPendingNaturally(pending, hanglimit.Duration) {
 				t.Error("released command did not complete naturally")
 			}
 		}

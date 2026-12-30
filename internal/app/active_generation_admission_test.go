@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/schedulingreceipt"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
@@ -43,6 +42,7 @@ import (
 	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestPrivateSubmissionGateRejectsCapturedGenerationAfterPublishedSuccessor(t *testing.T) {
@@ -498,7 +498,7 @@ func TestPrivateAdmissionWithoutPublishedGenerationBootstrapsStagedPair(t *testi
 
 	// Explicit canonical component setup, not public routing or native placement.
 	before := len(owner.DaemonWaits())
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	admitted, err := supervisorprivateadmission.PreparePrivateAdmissionSupervisorContext(ctx, deps.supervisorLookup(), store, owner.SetupOptions(deps.SupervisorOptions))
 	owner.OwnClient(admitted, err)

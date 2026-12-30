@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/nativepair"
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/nativeupgrade"
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func FreshMaintenancePreservesHealthyNativeGeneration(t *testing.T) {
@@ -26,7 +27,7 @@ func FreshMaintenancePreservesHealthyNativeGeneration(t *testing.T) {
 	defer cancel()
 	f.EnsureOwner(t, ctx)
 	t.Cleanup(func() {
-		cleanup, cleanupCancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+		cleanup, cleanupCancel := context.WithTimeout(context.WithoutCancel(t.Context()), hanglimit.Duration)
 		defer cleanupCancel()
 		if err := f.RememberServingOwner(cleanup); err != nil {
 			t.Error(err)

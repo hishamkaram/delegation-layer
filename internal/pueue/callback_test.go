@@ -478,7 +478,7 @@ func TestStoppedInstalledCallbackLateFaultStopsThroughAlias(t *testing.T) {
 	for _, done := range f.waits {
 		select {
 		case <-done:
-		case <-time.After(privateTestObservationTimeout):
+		case <-time.After(hanglimit.Duration):
 			t.Fatal("safe late fault did not join actual daemon Wait")
 		}
 	}
@@ -581,7 +581,7 @@ func (f *installedCallbackMigrationFixture) stopInitialInstalledCallbackDaemon(t
 	}
 	select {
 	case <-f.waits[0]:
-	case <-time.After(privateTestObservationTimeout):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("initial daemon actual Wait did not close")
 	}
 }

@@ -18,6 +18,7 @@ import (
 	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
 	tasksubmit "github.com/hishamkaram/delegation-layer/internal/task/submitrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // savedBindingStatusPayload is the typed Pueue status wire fixture for one
@@ -332,7 +333,7 @@ func TestBindSavedExternalRefIgnoresUnavailableRecordedDaemon(t *testing.T) {
 	if got := client.Binding(); got != saved || client.RuntimeBinding() != fake.client.Binding() {
 		t.Fatalf("external saved observation changed:\n got=%+v\nwant=%+v", got, fake.client.Binding())
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if readyErr := client.Ready(ctx); readyErr != nil {
 		t.Fatalf("external saved binding lost its read-only observation: %v", readyErr)

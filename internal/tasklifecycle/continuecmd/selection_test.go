@@ -29,6 +29,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/internal/successorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/internal/teamfixture"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/internal/testsupport/reopenfault"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type guardedContinuationResources struct{ checks atomic.Int32 }
@@ -193,7 +194,7 @@ func TestGuardedContinuationLostResponseAndConcurrentReplayKeepOneSuccessor(t *t
 	first := continuecmd.ContinueContext(t.Context(), request, options)
 	requireGuardedContinuationReplay(t, first, winner.TaskID)
 	before := continuationStoreSnapshot(t, fixture.Store.Root)
-	replayContext, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	replayContext, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	options.Dispatch.OpenStore = concurrentContinuationStoreOpener(replayContext, options.Dispatch.OpenStore)
 	results := make(chan continuecmd.ContinuationResult, 2)

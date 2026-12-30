@@ -134,7 +134,9 @@ requirements and join owned children/goroutines on failure. A limit that only
 detects stuck work is `hanglimit.Duration`, never a few seconds that a busy host
 can use up. A test whose subject is an expiry reaches the blocked state first and
 then expires: use `deadlinefixture`, `testing/synctest`, or `hanglimit.Budgets`
-when the operation always lasts until its deadline. Running capacity
+when the operation always lasts until its deadline. Work whose cancellation or
+unprompted finish is under test gets a context that outlasts that watchdog;
+otherwise its own deadline can end it first and pass for the answer. Running capacity
 requires live tasks/leases/scopes together; queue depth and dispatch-burst
 throughput are different measurements.
 

@@ -29,6 +29,7 @@ import (
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // Real Store and canonical callback/alias/migration writers. Authored finite
@@ -382,7 +383,7 @@ func TestUpgradePredecessorTransportPendingConstructorJoinsBeforeReturn(t *testi
 			completed.Store(true)
 		}
 	}
-	watchdog, cancelWatchdog := context.WithTimeout(t.Context(), privateTestObservationTimeout)
+	watchdog, cancelWatchdog := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelWatchdog()
 	probeContext, cancelProbe := context.WithCancel(watchdog)
 	call := &bindingProbePendingTestCall{done: make(chan struct{})}
@@ -393,7 +394,7 @@ func TestUpgradePredecessorTransportPendingConstructorJoinsBeforeReturn(t *testi
 		cancelProbe()
 		<-call.done
 		for _, pending := range transport.PendingHandles(call.err) {
-			if !awaitPendingNaturally(pending, privateTestObservationTimeout) {
+			if !awaitPendingNaturally(pending, hanglimit.Duration) {
 				t.Error("constructor version probe did not finish naturally")
 			}
 		}

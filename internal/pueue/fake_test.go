@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/queuefixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
 
@@ -37,7 +38,7 @@ func newFakeSupervisor(t *testing.T, mode string) *fakeSupervisor {
 		var inFlight *InFlightError
 		if errors.As(err, &inFlight) && inFlight.Pending != nil {
 			fake.cleanupPending = inFlight.Pending
-			if !awaitPendingNaturally(inFlight.Pending, 15*time.Second) {
+			if !awaitPendingNaturally(inFlight.Pending, hanglimit.Duration) {
 				t.Fatalf("fake supervisor binding remained in flight: %v", err)
 			}
 			fake.cleanupPending = nil
@@ -58,7 +59,7 @@ func newFakeSupervisorPaths(t *testing.T, mode, version string) *fakeSupervisor 
 	t.Cleanup(func() {
 		if fake.retain {
 			t.Logf("preserving fake supervisor files while unfinished work may use them: %s", base)
-		} else if fake.cleanupPending != nil && !awaitPendingNaturally(fake.cleanupPending, 15*time.Second) {
+		} else if fake.cleanupPending != nil && !awaitPendingNaturally(fake.cleanupPending, hanglimit.Duration) {
 			t.Logf("preserving fake supervisor files while binding remains in flight: %s", base)
 			fake.retain = true
 		} else if closeErr := fake.client.Close(); closeErr != nil {

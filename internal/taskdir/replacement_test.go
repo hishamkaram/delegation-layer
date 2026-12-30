@@ -27,6 +27,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testfiles"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootbinding"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -343,14 +344,14 @@ func TestRootContextReconciliationExcludesConcurrentConfirmation(t *testing.T) {
 		select {
 		case confirmErr := <-done:
 			testassert.Must(t, confirmErr)
-		case <-time.After(10 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Error("confirmation did not join")
 		}
 		store.SetFaultInjector(nil)
 	})
 	select {
 	case <-entered:
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("first confirmation did not reach replacement")
 	}
 	passGate := rootContextTestGate(func(ctx context.Context, _ RootPin, operation func(context.Context) error) error {

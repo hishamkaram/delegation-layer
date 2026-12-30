@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand"
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/input"
@@ -26,6 +25,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
 )
 
@@ -59,7 +59,7 @@ func manualFixture(t *testing.T) (context.Context, *connector, options.Dependenc
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	t.Cleanup(cancel)
 	root, observed, err := rootcontext.Inspect(ctx, filepath.Join(t.TempDir(), "state"), predicate.Default(), true)
 	if err != nil {

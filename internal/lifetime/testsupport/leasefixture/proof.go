@@ -463,7 +463,7 @@ func (p *shutdownLeaseProof) cleanup(parent context.Context, t *testing.T) {
 	if p.directory == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), hanglimit.Duration)
 	defer cancel()
 	closeErr := p.closeActors(ctx)
 	closeErr = errors.Join(closeErr, leasewire.CloseFiles(p.files))

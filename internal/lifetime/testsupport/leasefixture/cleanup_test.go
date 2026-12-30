@@ -104,7 +104,7 @@ func newShutdownLeaseCleanupGate(t *testing.T) (*shutdownLeaseProof, *net.UnixCo
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeShutdownLeaseCleanupEndpoint(t, connection) })
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hanglimit.Duration)
 	for _, endpoint := range []*net.UnixConn{actor, connection} {
 		if err := endpoint.SetDeadline(deadline); err != nil {
 			t.Fatal(err)

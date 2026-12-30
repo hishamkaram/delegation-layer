@@ -56,6 +56,7 @@ import (
 	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
 
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestSupervisorUpgradeDefaultBootstrapRejectsOrphansAndHistoryBeforeEffects(t *testing.T) {
@@ -407,7 +408,7 @@ func assertUnavailableUpgradeDiagnostic(t *testing.T, control *controlresponse.S
 func newUnavailableUpgradeDiagnosticFixture(t *testing.T, endpoint string) *historicalSupervisorFixture {
 	t.Helper()
 	fixture := prepareHistoricalObservationPhase(t, queueprotocol.StateRunning)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	waits := fixture.component.DaemonWaits()
 	if err := fixture.component.StopDaemons(ctx, waits); err != nil {
@@ -494,7 +495,7 @@ func TestSupervisorUpgradeDiagnosticUsesInstalledPairAfterOldRemoval(t *testing.
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	client, err := maintenancetransport.OpenClient(ctx, store, old, currentClient, currentDaemon, deps.SupervisorOptions)
 	defer func() { probefixture.SettleSupervisorProbeTestClient(t, client, err) }()

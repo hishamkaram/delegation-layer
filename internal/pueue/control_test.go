@@ -24,13 +24,14 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/restartstate"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/goroutinecheck"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	"golang.org/x/sys/unix"
 )
 
 const controlOwnerCallerTestMode = "--test-control-owner-caller"
 
-const controlOwnerTestStartupTimeout = 10 * time.Second
+const controlOwnerTestStartupTimeout = hanglimit.Duration
 
 func TestMain(m *testing.M) {
 	if code, handled := repaireditor.Run(os.Args[1:]); handled {
@@ -98,7 +99,7 @@ func TestControlOwnerReturnsNaturalCommandResult(t *testing.T) {
 	command.Dir = filepath.Dir(executable)
 	pending := startControlOwnerTest(t, command, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "")
 	awaitControlOwnerTest(t, pending)
-	result, err := transport.ObserveCommand(t.Context(), pending, 2*time.Second)
+	result, err := transport.ObserveCommand(t.Context(), pending, hanglimit.Duration)
 	if err != nil {
 		t.Fatalf("external owner result: %+v: %v", result, err)
 	}
@@ -120,7 +121,7 @@ func TestControlOwnerReturnsStatusSnapshot(t *testing.T) {
 	command.Dir = filepath.Dir(executable)
 	pending := startControlOwnerTest(t, command, "cccccccccccccccccccccccccccccccc", testsupport.FixtureVersion)
 	awaitControlOwnerTest(t, pending)
-	result, err := transport.ObserveCommand(t.Context(), pending, 2*time.Second)
+	result, err := transport.ObserveCommand(t.Context(), pending, hanglimit.Duration)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +153,7 @@ func TestControlOwnerPreservesUnknownStatus(t *testing.T) {
 	command.Dir = filepath.Dir(executable)
 	pending := startControlOwnerTest(t, command, "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", testsupport.FixtureVersion)
 	awaitControlOwnerTest(t, pending)
-	result, err := transport.ObserveCommand(t.Context(), pending, 2*time.Second)
+	result, err := transport.ObserveCommand(t.Context(), pending, hanglimit.Duration)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestControlOwnerPreservesCompletedRefusal(t *testing.T) {
 	proof := &controlCommandSettlement{}
 	pending := startControlOwnerTestWithSettlement(t, command, "dddddddddddddddddddddddddddddddd", "", proof)
 	awaitControlOwnerTest(t, pending)
-	result, err := transport.ObserveCommand(t.Context(), pending, 2*time.Second)
+	result, err := transport.ObserveCommand(t.Context(), pending, hanglimit.Duration)
 	if err == nil || !commandclass.CompletedExit(err) || result.ExitCode != 7 {
 		t.Fatalf("completed refusal = %+v, %v", result, err)
 	}

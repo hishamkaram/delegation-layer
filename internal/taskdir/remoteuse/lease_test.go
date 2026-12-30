@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
@@ -41,8 +42,8 @@ func TestRemoteByteLeaseSerializesUploadAndRetirement(t *testing.T) {
 func TestRemoteByteLeaseProcessExitReleasesOwnership(t *testing.T) {
 	if os.Getenv("DELEGATE_REMOTE_BYTE_CHILD") == "1" {
 		// A failed parent close must not strand this deliberately unclean child.
-		time.AfterFunc(30*time.Second, func() { os.Exit(6) })
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		time.AfterFunc(2*hanglimit.Duration, func() { os.Exit(6) })
+		ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 		defer cancel()
 		owner, err := taskdir.OpenStoreWithPredicatesContext(ctx, os.Getenv("DELEGATE_REMOTE_BYTE_ROOT"), predicate.Default())
 		if err != nil {
@@ -101,7 +102,7 @@ func observeLease(t *testing.T, owner *taskdir.Store) (resultErr error) {
 	if err = errors.Join(err, childIn.Close(), childOut.Close()); err != nil {
 		return err
 	}
-	if err = output.SetReadDeadline(time.Now().Add(20 * time.Second)); err != nil {
+	if err = output.SetReadDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		return err
 	}
 	ready := make([]byte, 6)

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
@@ -24,10 +23,11 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/ownerstatus"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func BookkeepingSurvivesFailedPreflight(t *testing.T, store *taskdir.Store) {
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	reader, err := taskdir.OpenReadOnlyStoreContext(ctx, store.Root, predicate.Default())
 	if err != nil {
@@ -92,7 +92,7 @@ func assertRuntimeRestartCLICleanupFailureFacts(t *testing.T, facts runtimeResta
 }
 
 func RefusesUnpublishedOwner(t *testing.T, store *taskdir.Store) {
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	reader, err := taskdir.OpenReadOnlyStoreContext(ctx, store.Root, predicate.Default())
 	if err != nil {
@@ -107,7 +107,7 @@ func RefusesUnpublishedOwner(t *testing.T, store *taskdir.Store) {
 }
 
 func RefreshesNonemptyHistory(t *testing.T, store *taskdir.Store) {
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	reader, err := taskdir.OpenReadOnlyStoreContext(ctx, store.Root, predicate.Default())
 	if err != nil {
@@ -135,7 +135,7 @@ func RefreshesNonemptyHistory(t *testing.T, store *taskdir.Store) {
 }
 
 func RetainsOpenTasksAndExactOwner(t *testing.T, store *taskdir.Store) {
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	reader, err := taskdir.OpenReadOnlyStoreContext(ctx, store.Root, predicate.Default())
 	if err != nil {

@@ -47,6 +47,7 @@ import (
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 )
 
@@ -332,7 +333,7 @@ func TestEstablishedInspectionGroupSharesSupervisorGeneration(t *testing.T) {
 	locked := make(chan struct{})
 	release := make(chan struct{})
 	leaseDone := make(chan error, 1)
-	leaseContext, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	leaseContext, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	go func() {
 		leaseDone <- pueue.WithSupervisorLease(leaseContext, store.Root, func() error {
@@ -349,7 +350,7 @@ func TestEstablishedInspectionGroupSharesSupervisorGeneration(t *testing.T) {
 	})
 	select {
 	case <-locked:
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("fixture did not acquire shared supervisor lease")
 	}
 	if ensureErr := supervisorgroup.EnsureInspectionGroup(store, supervisor, 5*time.Second); ensureErr != nil {

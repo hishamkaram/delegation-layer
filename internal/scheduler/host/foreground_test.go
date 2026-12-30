@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
 	hostclient "github.com/hishamkaram/delegation-layer/internal/scheduler/host/client"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestForegroundExplainsInstallationPause(t *testing.T) {
@@ -112,7 +112,7 @@ func assertForegroundActive(t *testing.T, query hostclient.Query, oldEpoch strin
 func TestServeExplainsPauseAfterHostAcquisition(t *testing.T) {
 	config := testConfig(t, "hold")
 	config.Upgrade = &Upgrade{Pending: func(string) (bool, error) { return true, nil }}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	err := Serve(ctx, config)
 	if !errors.Is(err, protocol.ErrPending) || !strings.Contains(err.Error(), "delegate upgrade --status") {

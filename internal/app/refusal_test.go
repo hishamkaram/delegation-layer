@@ -46,6 +46,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	tasktaskmeta "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/taskmeta"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 )
 
@@ -310,7 +311,7 @@ func bindRefusedContinuePair(t *testing.T, owner *componentfixture.Owner, rootID
 	}
 	clientPath, daemonPath := writeRefusedContinueSupervisorPair(t, rootID)
 	options := pueue.Options{Environment: pueueenv.Default(), ObservationTimeout: 10 * time.Second}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	client, err := owner.BindPrivate(ctx, clientPath, daemonPath, options)
 	probefixture.SettleSupervisorProbeTestClient(t, client, err)

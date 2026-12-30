@@ -126,7 +126,7 @@ func assertDarwinZombieRawGroup(t *testing.T, pid int) {
 
 func waitForDarwinZombie(t *testing.T, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(hanglimit.Duration)
 	for {
 		process, err := darwinproc.Kinfo(pid)
 		if err != nil {

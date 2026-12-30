@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/bootid"
@@ -31,6 +30,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // These real-store scenarios start no daemon. Finite authored control programs
@@ -119,7 +119,7 @@ func (f *upgradeReselectionFixture) authorizePreparation(ctx context.Context, ro
 
 func (f *upgradeReselectionFixture) complete(t *testing.T, pair drainrecord.Pair) (upgradestate.PrivateUpgradeObservation, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var observed upgradestate.PrivateUpgradeObservation
 	err := WithExistingBootstrapLockContext(ctx, f.stored.root, func(locked context.Context) error {

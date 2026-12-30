@@ -18,6 +18,7 @@ import (
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/clientfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type testHarness struct {
@@ -104,7 +105,7 @@ func bindCompiledHarness(t *testing.T, h *testHarness) *pueue.Client {
 	}
 	var inFlight *pueue.InFlightError
 	if errors.As(err, &inFlight) && inFlight.Pending != nil {
-		if !waitPendingNaturally(inFlight.Pending, 15*time.Second) {
+		if !waitPendingNaturally(inFlight.Pending, hanglimit.Duration) {
 			t.Fatalf("compiled supervisor binding remained in flight: %v", err)
 		}
 	}

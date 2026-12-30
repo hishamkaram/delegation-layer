@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
 	guilocator "github.com/hishamkaram/delegation-layer/internal/gatewayservice/guiupgrade/locator"
 
@@ -28,6 +27,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/guiupgrade"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
 )
 
@@ -250,7 +250,7 @@ func (f *Fixture) close(t *testing.T, parent context.Context) {
 	}
 	f.mu.Unlock()
 	if pending != nil {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), hanglimit.Duration)
 		defer cancel()
 		_, err := f.manager.RunGUIUpgrade(ctx, pending.request)
 		var noStart *guiupgrade.NotStartedError

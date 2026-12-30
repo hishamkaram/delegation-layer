@@ -30,7 +30,7 @@ func TestCompiledParentExitTracksChildUntilNaturalClose(t *testing.T) {
 	cfg.Argv = []string{"$(literal)", "value;token", "$(touch '" + strings.ReplaceAll(marker, "'", "'\\''") + "')"}
 	configPath := configfixture.Write(t, dir, cfg)
 	p.Start(t, binary, workdir, configPath, cfg.Argv)
-	pid, err := p.Observe(5 * time.Second)
+	pid, err := p.Observe(hanglimit.Duration)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestInterruptedObservationKeepsWaitAndBothDrains(t *testing.T) {
 		cfg.ChildLifetimeMS = 10_000
 		cfg.RendezvousPath = p.Rendezvous()
 		p.Start(t, binary, workdir, configfixture.Write(t, p.Dir(), cfg), cfg.Argv)
-		if _, err := p.Observe(5 * time.Second); err != nil {
+		if _, err := p.Observe(hanglimit.Duration); err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())

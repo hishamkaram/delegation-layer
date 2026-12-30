@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/ownerstatus"
 	ownershutdown "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/shutdown"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // The common CLI fixture requires a complete generation for ordinary daemon
@@ -25,7 +25,7 @@ import (
 // A still-running recovery daemon keeps the resident alive and retains files.
 func (f *Fixture) CloseQuietDrain(t *testing.T) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), hanglimit.Duration)
 	defer cancel()
 	reader, err := taskdir.OpenReadOnlyStoreContext(ctx, f.root, predicate.Default())
 	if err != nil {

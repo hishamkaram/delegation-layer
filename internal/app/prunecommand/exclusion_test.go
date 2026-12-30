@@ -20,6 +20,7 @@ import (
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestAutomaticRetentionRejectsAnotherRootBeforeMutation(t *testing.T) {
@@ -142,7 +143,7 @@ func TestRetentionBusyPrecedesMaintenanceAndProbe(t *testing.T) {
 func requireCompetingPrunesBlocked(t *testing.T, f *pruneFixture, alias string) {
 	t.Helper()
 	// Bound a regression that waits on the owner instead of returning busy.
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	manual := observedPrune(f.environment(nil).Run(ctx, alias, time.Hour, true, fixtureRegistry))
 	report := requirePruneReport(t, manual, 3)

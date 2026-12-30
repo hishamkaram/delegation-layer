@@ -57,6 +57,7 @@ import (
 	taskprojected "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/projected"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/taskmeta"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // A concrete evidence or control fault is the authoritative collect error. The
@@ -472,7 +473,7 @@ func newSupervisorStatusGate(t *testing.T, hold int) *supervisorStatusGate {
 		default:
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 		defer cancel()
 		queuewindow.Wait(t, ctx, gate.returned, "held supervisor status")
 		queuewindow.Wait(t, ctx, gate.completed, "held supervisor status completion")

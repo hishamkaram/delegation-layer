@@ -24,6 +24,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/testutil/protocolfixture/internal/testfile"
 
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 var fixtureBinPath string
@@ -384,7 +385,7 @@ func (p *fixtureProcess) wait(t *testing.T) fixtureResult {
 	t.Helper()
 	select {
 	case <-p.done:
-	case <-time.After(20 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		p.owner.retain = true
 		retainFixtureSuite.Store(true)
 		t.Fatalf("finite fixture PID%d did not exit; args=%v", p.cmd.Process.Pid, p.cmd.Args)

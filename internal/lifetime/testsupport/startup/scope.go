@@ -8,7 +8,6 @@ import (
 	"errors"
 	"os"
 	"strconv"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
 	lifetimebackend "github.com/hishamkaram/delegation-layer/internal/lifetime/backend"
@@ -16,6 +15,7 @@ import (
 	lifetimeplan "github.com/hishamkaram/delegation-layer/internal/lifetime/plan"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/placementobs"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type independentScopeDescriptor struct {
@@ -137,7 +137,7 @@ func publishIndependentScopeIdentity(role string, plan lifetimeplan.Plan) error 
 }
 
 func closeIndependentScope(parent context.Context, scope *lifetime.Scope, workerWait <-chan error, launches []launchidentity.LaunchRef, scopeRole, workerRole string) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), hanglimit.Duration)
 	defer cancel()
 	terminateErr := scope.Terminate(ctx, launches)
 	releaseErr := releaseIndependentWorker(scopeRole, workerRole)
@@ -238,7 +238,7 @@ func closeIndependentDaemonScope(parent context.Context, done <-chan error) erro
 	if err := publishIndependentRelease("b-scope"); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), hanglimit.Duration)
 	defer cancel()
 	if err := awaitIndependentWorker(ctx, done); err != nil {
 		return err

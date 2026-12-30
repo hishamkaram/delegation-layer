@@ -186,7 +186,7 @@ func TestOwnerContactAcceptsLiveOwnerAfterOriginalDeadline(t *testing.T) {
 		}
 		return ownerframe.WriteOwnerFrame(connection, f.reply())
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	reply, err := ownerrpc.Contact(ctx, f.reader, f.journal.pin, f.auth.Request)
 	if err != nil || reply != f.reply() {
@@ -604,7 +604,7 @@ func exerciseInitialContactCase(t *testing.T, row initialContactCase) {
 		joinOnce.Do(func() {
 			select {
 			case <-done:
-			case <-time.After(10 * time.Second):
+			case <-time.After(hanglimit.Duration):
 				t.Error("contact client did not join")
 			}
 		})

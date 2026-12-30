@@ -43,6 +43,9 @@ import (
 func TestSupervisorRuntimeRestartOrphanPublicCLINative(t *testing.T) {
 	ctx, cancel := orphanbudget.WorkContext(t)
 	defer cancel()
+	steps := &orphanbudget.Steps{}
+	defer steps.Report(t)
+	steps.Begin("check prerequisites")
 	originalEnvironment := os.Environ()
 	liveRequested := os.Getenv("DELEGATE_TEST_LIVE_CODEX") == "1"
 	if liveRequested {
@@ -57,8 +60,11 @@ func TestSupervisorRuntimeRestartOrphanPublicCLINative(t *testing.T) {
 	if liveRequested {
 		liveCodex = newRuntimeRestartLiveCodex(t, fixture, originalEnvironment)
 	}
+	steps.Begin("build candidate pair")
 	candidate.BuildPair(t, ctx, fixture.sourceRoot, fixture.bin)
+	steps.Begin("build fault runner")
 	candidate.BuildOrphanRunner(t, ctx, fixture.sourceRoot, fixture.base, fixture.bin)
+	steps.Begin("start supervisor")
 	fixture.EnsureOwner(t, ctx)
 	original := fixture.Preflight(t, ctx)
 	originalIncarnation := runtimeRestartCLIIncarnation{startup: original, daemon: fixture.ExecutionTarget(t, ctx)}
@@ -71,9 +77,11 @@ func TestSupervisorRuntimeRestartOrphanPublicCLINative(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(fixture.root, ".fixture-restart-crash"), []byte(token), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	steps.Begin("crash successor")
 	_, initialCode, initialErr := fixture.Command(ctx, "restart", "--from-startup", token)
 	fault.observe(t, ctx, token)
 	t.Logf("managed successor died after its real daemon birth; initial exit=%d cause=%s", initialCode, diagnostic.ErrorClass(initialErr))
+	steps.Begin("recover restart")
 	// The public workflow explicitly permits bounded same-token pending replies.
 	// Its existing helper still requires ready and refuses every hard failure.
 	completed := fixture.restart(t, ctx, original)
@@ -92,14 +100,17 @@ func TestSupervisorRuntimeRestartOrphanPublicCLINative(t *testing.T) {
 	if err != nil || same {
 		t.Fatalf("recovery reused the orphan without real Wait custody: same=%t err=%v", same, err)
 	}
+	steps.Begin("verify replay")
 	fixture.verifyReplay(t, ctx, originalIncarnation, successor)
 	fault.assertRetirementReceipt(t, ctx, token, successor)
 	if liveCodex != nil {
+		steps.Begin("verify live turn")
 		// Admit while the recovered receipt still retains retired_successors;
 		// the next ordinary restart legitimately supersedes that receipt.
 		liveCodex.Verify(t, ctx)
 		liveCodex.AwaitRuntimeQuiescence(t, ctx)
 	}
+	steps.Begin("restart again")
 	// The recovered resident must own a real Wait, including the next shutdown.
 	next := fixture.restart(t, ctx, successor.startup)
 	fixture.verifyRestart(t, ctx, successor, next)

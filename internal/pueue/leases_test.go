@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/transport"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestWithSupervisorLeaseCallbacksOverlap(t *testing.T) {
@@ -127,7 +128,7 @@ func TestRecoverPrivateHealthyGenerationSharesSupervisorLease(t *testing.T) {
 	fixture, original := supervisorLeaseTestBind(t)
 	saved := original.Binding()
 	lease := supervisorLeaseTestHold(t, fixture.StateRoot, WithSupervisorLease)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	recovery, err := AttemptPrivateRecovery(ctx, fixture.StateRoot, saved, fixture.ClientPath, fixture.DaemonPath, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: 10 * time.Second})
 	recovered := recovery.Client()
@@ -162,7 +163,7 @@ func TestRecoverPrivateRestartWaitsForSupervisorLease(t *testing.T) {
 	fixturefiles.AssertMissing(t, filepath.Join(fixture.StateRoot, privatepath.SupervisorDirectory, "run", "pueue.pid"))
 
 	lease.finish(t)
-	recoveryContext, cancelRecovery := context.WithTimeout(t.Context(), 10*time.Second)
+	recoveryContext, cancelRecovery := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelRecovery()
 	recovery, err = AttemptPrivateRecovery(recoveryContext, fixture.StateRoot, saved, fixture.ClientPath, fixture.DaemonPath, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: 10 * time.Second})
 	recovered = recovery.Client()
@@ -219,7 +220,7 @@ type supervisorLeaseTestCallback struct {
 
 func supervisorLeaseTestHold(t *testing.T, stateRoot string, acquire func(context.Context, string, func() error) error) *supervisorLeaseTestCallback {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	release := make(chan struct{})
 	call := &supervisorLeaseTestCallback{
 		entered: make(chan struct{}),

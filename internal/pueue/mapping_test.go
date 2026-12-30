@@ -28,6 +28,7 @@ import (
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestMaintenanceGenerationMappingRetainsHistoricalTaskAcrossTwoDrains(t *testing.T) {
@@ -118,7 +119,7 @@ func assertMaintenanceMappingPurposesUnchanged(t *testing.T, ctx context.Context
 
 func TestMaintenanceHistoricalDifferentConfigDrainStopRefusesReusedNumericWrongLabel(t *testing.T) {
 	fixture := newMaintenancePrivateFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	current, err := BindPrivate(ctx, fixture.ClientPath, fixture.DaemonPath, fixture.StateRoot, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}})
 	supervisorLeaseTestSettleClient(t, current, err)

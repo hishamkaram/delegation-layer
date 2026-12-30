@@ -15,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/supervisorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/fixturefiles"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // newRecordedTeardownProcess records a live blocking process as the daemon of
@@ -59,7 +60,7 @@ func assertNativeTeardownWaitsForRecordedProcess(t *testing.T, refused bool) {
 	if !refused {
 		fixturefiles.Remove(t, fixture.socketPath)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), privateTestObservationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	refusal, err := beginNativePrivateSupervisorStop(ctx, fixture.client)
 	cancel()
 	if err != nil || errors.Is(refusal, ErrPrivateEndpointRefused) != refused {
@@ -81,7 +82,7 @@ func assertNativeTeardownWaitsForRecordedProcess(t *testing.T, refused bool) {
 		t.Fatal(err)
 	}
 	for attempt := range 2 {
-		ctx, cancel = context.WithTimeout(context.Background(), privateTestObservationTimeout)
+		ctx, cancel = context.WithTimeout(context.Background(), hanglimit.Duration)
 		err = stopNativePrivateSupervisor(ctx, fixture.client, process)
 		cancel()
 		if err != nil {
@@ -115,7 +116,7 @@ func assertNativeTeardownWaitIsPending(t *testing.T, err, refusal error) {
 func TestStopNativePrivateSupervisorReportsUnknownProcess(t *testing.T) {
 	fixture := newRefusedPrivateEndpointFixture(t)
 	fixturefiles.Remove(t, fixture.socketPath)
-	ctx, cancel := context.WithTimeout(context.Background(), privateTestObservationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	if err := stopNativePrivateSupervisor(ctx, fixture.client, processid.Identity{}); !errors.Is(err, protocol.ErrBinding) {
 		t.Fatalf("cleanup with an incomplete process identity = %v, want a binding error", err)

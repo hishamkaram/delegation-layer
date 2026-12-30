@@ -12,10 +12,11 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/clientfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func WaitForTestPath(t *testing.T, path string) {
-	WaitForTestPathWithin(t, path, pueue.DefaultObservationTimeout)
+	WaitForTestPathWithin(t, path, hanglimit.Duration)
 }
 
 func WaitForTestPathWithin(t *testing.T, path string, timeout time.Duration) {
@@ -57,7 +58,7 @@ func DrainInspectionPending(t *testing.T, pending *pueue.Pending) {
 	if pending == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	select {
 	case <-pending.Done():

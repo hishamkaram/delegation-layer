@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func Wait(t *testing.T, path string) int {
@@ -17,7 +19,7 @@ func Wait(t *testing.T, path string) int {
 	if runtime.GOOS == "darwin" {
 		role = "nested"
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hanglimit.Duration)
 	for time.Now().Before(deadline) {
 		data, err := os.ReadFile(path)
 		if err == nil {

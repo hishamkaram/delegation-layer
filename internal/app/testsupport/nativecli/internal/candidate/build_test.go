@@ -14,6 +14,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/nativecli/internal/environment"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/nativecli/internal/subprocess"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestRuntimeRestartCLICompilerRejectsExpiredWorkBudget(t *testing.T) {
@@ -38,11 +39,11 @@ func TestRuntimeRestartCLICompilerRejectsExpiredWorkBudget(t *testing.T) {
 	if err = os.WriteFile(compiler, []byte(program), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(owner, "-test.run=^TestRuntimeRestartCLIExpiredCompilerProcess$", "-test.timeout=20s", "--", directory, compiler)
+	command := exec.Command(owner, "-test.run=^TestRuntimeRestartCLIExpiredCompilerProcess$", hanglimit.ChildTimeout, "--", directory, compiler)
 	command.Env = environment.Merge(os.Environ(), map[string]string{"DELEGATE_TEST_EXPIRED_COMPILER_MARKER": marker})
 	var output bytes.Buffer
 	command.Stdout, command.Stderr = &output, &output
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	runErr := subprocess.Run(ctx, command)
 	code, known := subprocess.ExitCode(runErr)

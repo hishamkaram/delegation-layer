@@ -30,11 +30,12 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestProbePrivateWithGateRetainsLeaseThroughGate(t *testing.T) {
 	fixture, original := supervisorLeaseTestBind(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	releaseGate := sync.OnceFunc(func() { close(release) })
@@ -140,7 +141,7 @@ func TestProbePrivateDefersIdentityPublicationToExclusivePrepare(t *testing.T) {
 	}
 	supervisorfixture.AssertStarts(t, fixture.StateRoot, 1)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var prepared *Client
 	err := WithBootstrapLock(ctx, fixture.StateRoot, func() error {
@@ -191,7 +192,7 @@ func TestProbePrivateRejectsRegularDataPathWithIndependentCredentials(t *testing
 	if err := os.WriteFile(supervisorroot.ConfigPath(fixture.StateRoot), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	original, err := BindPrivate(ctx, fixture.ClientPath, fixture.DaemonPath, fixture.StateRoot, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: 10 * time.Second, PrivateTerminalEventRunner: callback, DaemonWaitOwner: privateFixtureDaemonWaitOwner(t)})
 	supervisorLeaseTestSettleClient(t, original, err)
@@ -226,7 +227,7 @@ func TestProbePrivateRejectsRegularDataPathWithIndependentCredentials(t *testing
 
 func probeScopeTestNotReady(t *testing.T, fixture supervisorfixture.Paths, wantErr error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	gateEntered := false
 	client, ready, err := ProbePrivateWithGate(ctx, fixture.ClientPath, fixture.DaemonPath, fixture.StateRoot, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: 10 * time.Second}, func(context.Context, *Client, queuestatus.QueueSnapshot) (bool, error) {
@@ -276,7 +277,7 @@ func probeScopeTestPublishedBinding(t *testing.T, stateRoot string, want supervi
 
 func TestProbePrivateGateRetainsLeaseForPendingStatus(t *testing.T) {
 	owner := newPrivateStatusFixture(t)
-	ctx, cancelBind := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancelBind := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelBind()
 	fixture, _ := owner.bind(t, ctx, Options{ObservationTimeout: 10 * time.Second})
 	started, release := filepath.Join(owner.base, "started"), owner.releasePath

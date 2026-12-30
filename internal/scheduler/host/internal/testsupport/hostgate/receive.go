@@ -4,6 +4,8 @@ package hostgate
 import (
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func Receive[T any](t *testing.T, ch <-chan T) T {
@@ -11,7 +13,7 @@ func Receive[T any](t *testing.T, ch <-chan T) T {
 	select {
 	case result := <-ch:
 		return result
-	case <-time.After(15 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("timed out waiting for host ownership gate")
 	}
 	var zero T

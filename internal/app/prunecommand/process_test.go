@@ -21,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/rootrecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 const interruptedExit = 42
@@ -43,7 +44,7 @@ func runPruneChild(t *testing.T, f *pruneFixture, root, interruptAt string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	child := exec.Command(executable, "-test.run=^TestPruningInSeparateProcesses$", "-test.count=1", "-test.timeout=30s", "-test.v")
+	child := exec.Command(executable, "-test.run=^TestPruningInSeparateProcesses$", "-test.count=1", hanglimit.ChildTimeout, "-test.v")
 	child.Dir = t.TempDir()
 	child.Env = []string{"DELEGATE_TEST_PRUNE_CHILD=1"}
 	child.Stdin = bytes.NewReader(request)

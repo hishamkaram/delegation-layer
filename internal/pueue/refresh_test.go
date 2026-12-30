@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
-	"time"
 
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
@@ -19,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // This fixture owns every native Start/Wait in its one scratch root. Its
@@ -55,7 +55,7 @@ func upgradeNativeFixture(t *testing.T) (nativePrivateSupervisorFixture, *Client
 
 func prepareNativeUpgrade(t *testing.T, pin taskdir.RootPin, options Options) upgradestate.PrivateUpgradeObservation {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var observed upgradestate.PrivateUpgradeObservation
 	for _, step := range []func(context.Context) error{
@@ -87,7 +87,7 @@ func prepareNativeUpgrade(t *testing.T, pin taskdir.RootPin, options Options) up
 
 func completeNativeUpgrade(t *testing.T, pin taskdir.RootPin, op upgradestate.UpgradeOperationID, options Options, selector CompatiblePairSelector) (upgradestate.PrivateUpgradeObservation, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var observed upgradestate.PrivateUpgradeObservation
 	err := WithExistingBootstrapLockContext(ctx, pin.Root(), func(locked context.Context) error {

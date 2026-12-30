@@ -20,6 +20,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/scopepoll"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	lifetimesession "github.com/hishamkaram/delegation-layer/internal/lifetime/session"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -95,7 +96,7 @@ func independentFixtureCommand(mode string) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	command := exec.Command(executable, "-test.run=^TestIndependentStartupFixture$", "-test.timeout=2m")
+	command := exec.Command(executable, "-test.run=^TestIndependentStartupFixture$", hanglimit.ChildTimeout)
 	command.Dir = os.Getenv("DELEGATE_INDEPENDENT_FIXTURE_DIRECTORY")
 	command.Env = append(os.Environ(), independentFixtureMode+"="+mode)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr

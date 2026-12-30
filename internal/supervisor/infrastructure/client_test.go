@@ -119,7 +119,7 @@ func TestOwnerClientProbePreservesReferenceAndReplyCause(t *testing.T) {
 			join := f.serve(t, func(connection *net.UnixConn, request ownerframe.OwnerRequest) error {
 				return ownerframe.WriteOwnerFrame(connection, ownerframe.ReplyFor(request, row.code))
 			})
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			reference, err := infraclient.ProbeOwner(ctx, f.reader)
 			if reference != f.auth.Request.Owner || !errors.Is(err, row.cause) {
@@ -401,7 +401,7 @@ func closeWarmOwnerNativeChild(t *testing.T, f *producerNativeFixture, attempt *
 		if waitErr, complete := attempt.NativeWaitError(); !complete || waitErr != nil {
 			t.Fatalf("native S1 Wait incomplete or failed: %v", waitErr)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		f.retain = true
 		t.Fatal("native S1 did not close after its cooperative release")
 	}
