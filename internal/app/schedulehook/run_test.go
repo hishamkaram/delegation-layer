@@ -74,7 +74,8 @@ func TestSchedulerHookTimeoutDoesNotJoinInheritedOutput(t *testing.T) {
 	hooks := Runner{RunnerExecutable: self, Environment: []string{"PATH=/bin:/usr/bin"}}
 	var got string
 	for limit := range hanglimit.Budgets {
-		ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
+		// This outlasts a hung program, so only its own limit can end it as timed out.
+		ctx, cancel := context.WithTimeout(context.Background(), 2*hanglimit.Duration)
 		var runErr error
 		got, runErr = hooks.RunHook(ctx, schedulehookcontract.FailureHook{Executable: path, Threshold: 1, Timeout: limit}, hookNotice())
 		cancel()

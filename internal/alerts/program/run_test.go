@@ -54,7 +54,8 @@ func run(t *testing.T, directory, script string, timeout time.Duration, message 
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
+	// This outlasts a hung program, so only its own limit can end it as timed out.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*hanglimit.Duration)
 	defer cancel()
 	runner := Runner{Runner: callback.Runner{RunnerExecutable: self, Environment: []string{"PATH=/bin:/usr/bin"}}}
 	state, err := runner.Notify(ctx, setting.Command{Executable: path, Timeout: timeout}, message)
