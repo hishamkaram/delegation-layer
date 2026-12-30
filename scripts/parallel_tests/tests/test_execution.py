@@ -21,6 +21,7 @@ class T(unittest.TestCase):
     def test_stuck_here(self):
         pathlib.Path("new").write_text(str(os.getpid()))
         pathlib.Path("new").rename("stuck")
+        os.close(2)  # The module must end, and say why, without the standard descriptor.
         time.sleep(120)
 """
 
@@ -71,6 +72,7 @@ class UnfinishedModuleTests(unittest.TestCase):
             with self.subTest(type(interruption).__name__):
                 shown = self.run_until((self.root / "stuck").exists, interruption, 600)
                 self.assertIn("test_stuck_here (scripts.test_stuck.T.test_stuck_here)", shown)
+                self.assertIn("This module ended itself", shown)
                 self.assertIn("END scripts.test_stuck: STOPPED", shown)
                 self.assertNotIn("never_started", shown)
                 process = int((self.root / "stuck").read_text(encoding="utf-8"))
