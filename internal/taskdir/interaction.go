@@ -11,6 +11,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/reason"
+	lifetimeclosure "github.com/hishamkaram/delegation-layer/internal/task/lifetime/closure"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/task/startedrecord"
@@ -19,6 +20,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/interactionjournal"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/interactionpage"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/interactionqueue"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
 )
 
 // BeginInteraction is available only to the runner after its start permit is consumed.
@@ -36,6 +38,9 @@ func (td *TaskDir) BeginInteraction() error {
 		return err
 	}
 	if err = td.store.mkdir(filepath.Join(td.Dir, "interaction"), td.store.faultInjector); err != nil {
+		return err
+	}
+	if err = td.openInbox(); err != nil {
 		return err
 	}
 	lock, err := td.store.openLock(filepath.Join(td.Dir, ".interaction.lock"), filelease.LockLevelRun)
@@ -87,19 +92,30 @@ func (td *TaskDir) configuredInteractionRequest() (*taskspec.TaskRecord, error) 
 
 func (td *TaskDir) interactionRecords() ([]taskinteraction.InteractionEvent, interactionjournal.Snapshot, error) {
 	state := interactionjournal.New()
+	events, err := td.laterInteractionRecords(&state)
+	if err != nil {
+		return nil, state, err
+	}
+	return events, state, nil
+}
+
+// laterInteractionRecords applies every record after state's cursor. Beside an
+// error it returns the records that were applied before it.
+func (td *TaskDir) laterInteractionRecords(state *interactionjournal.Snapshot) ([]taskinteraction.InteractionEvent, error) {
 	var events []taskinteraction.InteractionEvent
-	for sequence := uint64(1); ; sequence++ {
+	for {
+		sequence := state.Cursor + 1
 		path := filepath.Join(td.Dir, "interaction", interactionjournal.Name(sequence))
 		data, err := td.store.readBytes(path, controlrecord.MaxControlRecordSize)
 		if task.RecordAbsent(err) {
-			return events, state, nil
+			return events, nil
 		}
 		if err != nil {
-			return nil, state, err
+			return events, err
 		}
-		event, decodeErr := state.Apply(td.store.RootID, td.TaskID, sequence, data)
-		if decodeErr != nil {
-			return nil, state, decodeErr
+		event, err := state.Apply(td.store.RootID, td.TaskID, sequence, data)
+		if err != nil {
+			return events, err
 		}
 		events = append(events, event)
 	}
@@ -147,22 +163,43 @@ func (td *TaskDir) RecordInteraction(event taskinteraction.InteractionEvent) err
 }
 
 func (td *TaskDir) InteractionState() (taskinteraction.InteractionState, error) {
-	_, state, err := td.observedInteraction()
+	_, state, err := td.observedInteraction(context.Background())
 	return state, err
 }
 
-// observedInteraction applies every record that ends an interaction, not only
-// the journal's own closed event.
-func (td *TaskDir) observedInteraction() ([]taskinteraction.InteractionEvent, taskinteraction.InteractionState, error) {
+func (td *TaskDir) observedInteraction(ctx context.Context) ([]taskinteraction.InteractionEvent, taskinteraction.InteractionState, error) {
 	events, state, err := td.interactionRecords()
-	if err == nil && !state.Closed {
-		if openErr := td.interactionOpen(state.InteractionState); prooferr.DecisionIs(openErr, taskinteraction.ErrInteractionClosed) {
-			state.InteractionState = endedByRecords(state.InteractionState)
-		} else if openErr != nil && !errors.Is(openErr, taskinteraction.ErrInteractionUnavailable) {
-			return events, state.InteractionState, openErr
-		}
+	if err != nil {
+		return events, state.InteractionState, err
 	}
-	return events, state.InteractionState, err
+	observed, err := td.observeInteraction(ctx, state.InteractionState)
+	if err != nil || state.Closed || !observed.Closed {
+		return events, observed, err
+	}
+	// The runner may have recorded more before it ended than was read above.
+	later, err := td.laterInteractionRecords(&state)
+	events = append(events, later...)
+	if err != nil {
+		return events, state.InteractionState, err
+	}
+	observed, err = td.observeInteraction(ctx, state.InteractionState)
+	return events, observed, err
+}
+
+// observeInteraction applies every record that ends an interaction, not only
+// the journal's own closed event.
+func (td *TaskDir) observeInteraction(ctx context.Context, state taskinteraction.InteractionState) (taskinteraction.InteractionState, error) {
+	if state.Closed {
+		return state, nil
+	}
+	openErr := td.interactionOpen(ctx, state)
+	if prooferr.DecisionIs(openErr, taskinteraction.ErrInteractionClosed) {
+		return endedByRecords(state), nil
+	}
+	if openErr != nil && !errors.Is(openErr, taskinteraction.ErrInteractionUnavailable) {
+		return state, openErr
+	}
+	return state, nil
 }
 
 // endedByRecords ends a state whose journal has no closed event. The previous
@@ -187,20 +224,10 @@ func (td *TaskDir) InteractionEvents(after uint64) ([]taskinteraction.Interactio
 // interactionEndRecorded reports whether saved records alone prove the end.
 // They stay valid in a copied root, where leases and clocks do not.
 func (td *TaskDir) interactionEndRecorded() (bool, error) {
-	if finished, err := td.interactionFinished(); err != nil || finished {
+	if finished, err := td.sealedOrPublished(); err != nil || finished {
 		return finished, err
 	}
 	return td.interactionStopped()
-}
-
-func (td *TaskDir) interactionFinished() (bool, error) {
-	for _, name := range []string{"provider.exit", "outcome.json"} {
-		exists, err := td.store.entryExists(filepath.Join(td.Dir, name))
-		if err != nil || exists {
-			return exists, err
-		}
-	}
-	return false, nil
 }
 
 func (td *TaskDir) interactionStopped() (bool, error) {
@@ -208,8 +235,8 @@ func (td *TaskDir) interactionStopped() (bool, error) {
 	return len(stops) > 0, err
 }
 
-func (td *TaskDir) interactionOpen(state taskinteraction.InteractionState) error {
-	finished, err := td.interactionFinished()
+func (td *TaskDir) interactionOpen(ctx context.Context, state taskinteraction.InteractionState) error {
+	finished, err := td.sealedOrPublished()
 	if err != nil {
 		return err
 	}
@@ -236,14 +263,40 @@ func (td *TaskDir) interactionOpen(state taskinteraction.InteractionState) error
 	if !consumed {
 		return taskinteraction.ErrInteractionUnavailable
 	}
-	released, err := td.RunnerLeaseReleased()
+	lost, err := td.interactionRunnerLost(ctx, state)
 	if err != nil {
 		return err
 	}
-	if released {
+	if lost {
 		return taskinteraction.ErrInteractionClosed
 	}
 	return td.interactionDeadlineOpen(req, state)
+}
+
+// interactionRunnerLost reports that no runner will read another message. The
+// inbox lock decides. A runner of an older release has none: then a free run
+// lock or proven closure decides. That stays ambiguous for a moment, because
+// maintenance and settlement checks hold the run lock too.
+func (td *TaskDir) interactionRunnerLost(ctx context.Context, state taskinteraction.InteractionState) (bool, error) {
+	if owned, err := td.ownedRunner(); err == nil {
+		owned.mu.Unlock()
+		return false, nil
+	}
+	if ready := state.TurnID != ""; ready {
+		if closed, err := td.inboxClosed(); !task.RecordAbsent(err) {
+			return closed, err
+		}
+	}
+	released, err := td.RunnerLeaseReleased()
+	if err != nil || released {
+		return released, err
+	}
+	evidence, err := lifetimeread.LoadEvidence(ctx, td)
+	if err != nil {
+		return false, err
+	}
+	closure, err := lifetimeclosure.ResolveLifetimeClosure(evidence)
+	return closure.Closed(), err
 }
 
 func (td *TaskDir) interactionDeadlineOpen(req *taskspec.TaskRecord, state taskinteraction.InteractionState) error {
@@ -287,10 +340,10 @@ func (td *TaskDir) SubmitInteractionContext(ctx context.Context, message taskint
 			message.Author, receipt.AuthorDropped = "", true
 		}
 		settled := false
-		if receipt.Delivery, settled, err = td.settledInteraction(message, events, state.InteractionState); settled || err != nil {
+		if receipt.Delivery, settled, err = td.settledInteraction(ctx, message, events, state.InteractionState); settled || err != nil {
 			return err
 		}
-		if err = td.interactionOpen(state.InteractionState); err != nil {
+		if err = td.interactionOpen(ctx, state.InteractionState); err != nil {
 			return err
 		}
 		if check != nil {
@@ -311,9 +364,16 @@ func (td *TaskDir) SubmitInteractionContext(ctx context.Context, message taskint
 }
 
 // settledInteraction answers a message from what the journal already holds: the
-// first receipt of the same message, or the reply that won its request.
-func (td *TaskDir) settledInteraction(message taskinteraction.InteractionMessage, events []taskinteraction.InteractionEvent, state taskinteraction.InteractionState) (taskinteraction.InteractionDelivery, bool, error) {
+// first receipt of the same message, or the reply that won its request. The
+// receipt says what InteractionState says, also when the runner died.
+func (td *TaskDir) settledInteraction(ctx context.Context, message taskinteraction.InteractionMessage, events []taskinteraction.InteractionEvent, state taskinteraction.InteractionState) (taskinteraction.InteractionDelivery, bool, error) {
 	existing, replayed, err := interactionqueue.Replay(message, events, state)
+	if err == nil && replayed && existing.State == "queued" {
+		// Only a message still waiting depends on whether the runner lives.
+		if state, err = td.observeInteraction(ctx, state); err == nil {
+			existing, _, err = interactionqueue.Replay(message, events, state)
+		}
+	}
 	if err != nil {
 		return existing, true, err
 	}
@@ -361,7 +421,7 @@ func (td *TaskDir) NextInteraction() (message *taskinteraction.InteractionMessag
 		if err != nil {
 			return err
 		}
-		if err = td.interactionOpen(state.InteractionState); err != nil {
+		if err = td.interactionOpen(context.Background(), state.InteractionState); err != nil {
 			return err
 		}
 		next, delivery := interactionqueue.Next(events, state.InteractionState)

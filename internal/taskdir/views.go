@@ -53,7 +53,7 @@ func (r *ReadOnlyStore) ReadTaskOutputActivity(ctx context.Context, id string) (
 
 func (r *ReadOnlyStore) ReadTaskInteractionState(ctx context.Context, id string) (state *taskinteraction.InteractionState, resultErr error) {
 	resultErr = r.readInteractiveTask(ctx, id, func(td *TaskDir) error {
-		observed, err := td.InteractionState()
+		_, observed, err := td.observedInteraction(ctx)
 		if err == nil {
 			state = &observed
 		}
@@ -64,17 +64,8 @@ func (r *ReadOnlyStore) ReadTaskInteractionState(ctx context.Context, id string)
 
 // readInteractiveTask skips a task that cannot ask questions. Its handle can
 // probe the run lease, which decides whether a question can still be answered.
-func (r *ReadOnlyStore) readInteractiveTask(ctx context.Context, id string, read func(*TaskDir) error) (resultErr error) {
-	if err := recordid.ValidateTaskID(id); err != nil {
-		return err
-	}
-	defer r.classifyTaskRead(ctx, id, &resultErr)
-	return r.withBorrowedConnectorStoreContext(ctx, func(store *Store) (operationErr error) {
-		td, err := store.newTaskHandle(id, false)
-		if err != nil {
-			return err
-		}
-		defer func() { operationErr = errors.Join(operationErr, td.Close()) }()
+func (r *ReadOnlyStore) readInteractiveTask(ctx context.Context, id string, read func(*TaskDir) error) error {
+	return r.probeTaskLocks(ctx, id, func(td *TaskDir) error {
 		req, _, _, _, err := td.loadAndValidatePreparedSetContext(ctx)
 		if err != nil || !req.RequestedConfig.Interactive {
 			return err
@@ -100,19 +91,32 @@ func (r *ReadOnlyStore) ReadTaskContinuationSession(ctx context.Context, id stri
 // ReadTaskRunnerReleased borrows only existing run/maintenance locks. A missing
 // or held lock is not permission to create, recover or launch anything.
 func (r *ReadOnlyStore) ReadTaskRunnerReleased(ctx context.Context, id string) (released bool, resultErr error) {
-	if err := recordid.ValidateTaskID(id); err != nil {
-		return false, err
+	resultErr = r.probeTaskLocks(ctx, id, func(td *TaskDir) error {
+		var err error
+		released, err = td.RunnerLeaseReleased()
+		return err
+	})
+	return released, resultErr
+}
+
+// probeTaskLocks lends a handle with the task's existing locks to one read. A
+// task that was retired meanwhile is reported as such.
+func (r *ReadOnlyStore) probeTaskLocks(ctx context.Context, id string, probe func(*TaskDir) error) (resultErr error) {
+	if ctx == nil {
+		return context.Canceled
 	}
-	resultErr = r.withBorrowedConnectorStoreContext(ctx, func(store *Store) (operationErr error) {
+	if err := recordid.ValidateTaskID(id); err != nil {
+		return err
+	}
+	defer r.classifyTaskRead(ctx, id, &resultErr)
+	return r.withBorrowedConnectorStoreContext(ctx, func(store *Store) (operationErr error) {
 		td, err := store.newTaskHandle(id, false)
 		if err != nil {
 			return err
 		}
 		defer func() { operationErr = errors.Join(operationErr, td.Close()) }()
-		released, operationErr = td.RunnerLeaseReleased()
-		return operationErr
+		return probe(td)
 	})
-	return released, resultErr
 }
 
 // ReadLaunchedTaskRunnerReleased reports that a launched task lost its runner.

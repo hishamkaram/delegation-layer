@@ -90,6 +90,8 @@ func (s *Store) RemoteReader(ctx context.Context, root string) (*ReadOnlyStore, 
 	return OpenReadOnlyStoreContext(ctx, root, s.predicates)
 }
 
+// RemoteExecutionReleased shares the lock, like RunnerLeaseReleased, so that
+// looking does not make another observer see a living runner.
 func (r *ReadOnlyStore) RemoteExecutionReleased(ctx context.Context, id string) (released bool, resultErr error) {
 	if err := recordid.ValidateTaskID(id); err != nil {
 		return false, err
@@ -102,7 +104,7 @@ func (r *ReadOnlyStore) RemoteExecutionReleased(ctx context.Context, id string) 
 		return false, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, lock.Close()) }()
-	if err = lock.LockEXNonblockingContext(ctx); errors.Is(err, task.ErrLockBusy) {
+	if err = lock.LockSHNonblockingContext(ctx); errors.Is(err, task.ErrLockBusy) {
 		return false, nil
 	} else if err != nil {
 		return false, err

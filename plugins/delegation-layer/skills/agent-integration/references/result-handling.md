@@ -134,14 +134,18 @@ terminal workbench shows the same state for the same records:
 | `starting` | Started, but the provider is not ready yet. |
 | `working` | The provider is running. |
 | `waiting_for_you` | The provider is running and at least one question is open. |
-| `finishing` | The provider is done, or a stop was requested, and the result is being saved. `reason: collect_required` means `collect` must save it. |
+| `finishing` | The provider is done, a stop was requested, or Delegate can no longer talk to the provider. The result is saved once the provider has exited. `reason: collect_required` means `collect` must save it. |
 | `ended` | The task is over. A `reason` appears when it ended without a final result. |
 | `unknown` | The records do not say. `reason` names why, and `last_output_at` shows the last output when there was any. |
 
 `activity.reason` is one of `stop_requested`, `collect_required`, `timed_out`,
 `idle_timed_out`, `cancelled`, `cancelled_before_launch`, `interrupted`,
 `records_unreadable`, `administratively_settled`, `runner_gone`,
-`queue_unconfirmed`, `not_submitted` or `not_reported`. The state is read from the
+`queue_unconfirmed`, `not_submitted` or `not_reported`. While a local task is
+`working`, `activity.detail` can name the newest running tool or the last line of
+text, in at most 256 bytes of provider output on one line. It is there for a person
+to read, only for providers with a [common output form](attach.md#common-output), and
+never evidence. The state is read from the
 task's records each time and is never saved. It is not publication authority:
 keep using `outcome` for the result. Silence alone never changes it. Gateway
 responses omit the field. A remote machine sends it in every answer about a task,
@@ -870,6 +874,8 @@ and exit contracts below rather than scraping the terminal interface.
 | `2` | Invalid or unsupported request; discovery can also report an unresolved prerequisite. |
 | `3` | Pending bounded observation/action, including collection, workspace, or checkpoint responses. Not success. |
 | `4` | Validated rejected outcome or still-rejected recheck. |
+
+`attach` has its own [exit meanings](attach.md#exit-codes).
 
 For model-discovery status/exit pairs use the
 [model contract](command-reference.md#choosing-models-and-effort).

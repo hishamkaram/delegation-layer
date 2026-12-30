@@ -240,6 +240,7 @@ predecessor for an exact-session follow-up. The
 - [Task/result decisions](references/result-handling.md), including conditional offline recheck
 - [Continuation](references/continuation.md)
 - [Interaction](references/interaction.md)
+- [Watch a task live](references/attach.md)
 - [Managed workspaces and checkpoints](references/workspaces.md)
 - [Managed workspace example](examples/managed-workspace.md)
 - [JSON examples](examples/json-results.md)

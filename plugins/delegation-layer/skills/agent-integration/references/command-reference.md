@@ -320,6 +320,12 @@ watch expiry. A rejected task
 is ready data, not a successful provider answer. Preserve per-task status and
 failure fields; apply normal result handling after waiting.
 
+## Attach
+
+`delegate attach TASK_ID --json` streams one local task's state, questions, output
+and result as JSON records until it ends. The [live watch reference](attach.md)
+owns its flags, records, cursors and exits. Use `collect` or `wait` to wait for work.
+
 ## Result read
 
 Read a committed ordinary local task's answer through a bounded passive range:

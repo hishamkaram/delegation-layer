@@ -25,11 +25,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func (td *TaskDir) withCollectionCheck(check func() error, fn func() (*taskoutcome.OutcomeRecord, error, error)) (out *taskoutcome.OutcomeRecord, cleanupErr, resultErr error) {
-	return td.withCollectionCheckContext(context.Background(), check, fn)
-}
-
-func (td *TaskDir) withCollectionCheckContext(ctx context.Context, check func() error, fn func() (*taskoutcome.OutcomeRecord, error, error)) (out *taskoutcome.OutcomeRecord, cleanupErr, resultErr error) {
+func (td *TaskDir) withCollectionCheckContext(ctx context.Context, check func() error, lock func(context.Context) error, fn func() (*taskoutcome.OutcomeRecord, error, error)) (out *taskoutcome.OutcomeRecord, cleanupErr, resultErr error) {
 	if err := td.store.maintLock.LockSHNonblockingContext(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -39,15 +35,48 @@ func (td *TaskDir) withCollectionCheckContext(ctx context.Context, check func() 
 			return nil, nil, err
 		}
 	}
-	if err := td.runLock.LockEXNonblockingContext(ctx); err != nil {
+	if err := lock(ctx); err != nil {
 		return nil, nil, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, td.runLock.Unlock()) }()
 	return fn()
 }
 
+// lockForCollection takes the run lock exclusively only when there is something
+// to publish. Observers read an exclusive hold as a living runner, so a
+// collector that finds no seal shares the lock with them. A runner's own hold
+// refuses both. Once the lock is shared, no runner is left to add a seal.
+func (td *TaskDir) lockForCollection(ctx context.Context) error {
+	finished, err := td.sealedOrPublished()
+	if err != nil {
+		return err
+	}
+	if !finished {
+		if err = td.runLock.LockSHNonblockingContext(ctx); err != nil {
+			return err
+		}
+		if finished, err = td.sealedOrPublished(); err == nil && !finished {
+			return nil
+		}
+		if err = errors.Join(err, td.runLock.Unlock()); err != nil {
+			return err
+		}
+	}
+	return td.runLock.LockEXNonblockingContext(ctx)
+}
+
+func (td *TaskDir) sealedOrPublished() (bool, error) {
+	for _, name := range []string{"provider.exit", "outcome.json"} {
+		exists, err := td.store.entryExists(filepath.Join(td.Dir, name))
+		if err != nil || exists {
+			return exists, err
+		}
+	}
+	return false, nil
+}
+
 func (td *TaskDir) withCollection(fn func() (*taskoutcome.OutcomeRecord, error, error)) (*taskoutcome.OutcomeRecord, error, error) {
-	return td.withCollectionCheck(nil, fn)
+	return td.withCollectionCheckContext(context.Background(), nil, td.runLock.LockEXNonblockingContext, fn)
 }
 
 var errNoOutcome = errors.New("outcome absent")
@@ -196,7 +225,7 @@ func (td *TaskDir) collectContext(ctx context.Context, predicate predicateref.Pr
 			}
 		}
 		return task.ErrNoSeal
-	}, func() (*taskoutcome.OutcomeRecord, error, error) {
+	}, td.lockForCollection, func() (*taskoutcome.OutcomeRecord, error, error) {
 		return td.collectOwnedContext(ctx, predicate, reading)
 	})
 }

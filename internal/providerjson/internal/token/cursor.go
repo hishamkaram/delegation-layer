@@ -13,13 +13,18 @@ import (
 )
 
 func New(reader io.ReaderAt, start, end int64) *Cursor {
-	return &Cursor{r: bufio.NewReaderSize(io.NewSectionReader(reader, start, end-start), stream.BufferSize), pos: start, end: end}
+	size := int(min(max(end-start, utf8.UTFMax), stream.BufferSize))
+	return &Cursor{r: bufio.NewReaderSize(io.NewSectionReader(reader, start, end-start), size), size: size, pos: start, end: end}
 }
 
 func (c *Cursor) Position() int64 { return c.pos }
 
 type Cursor struct {
-	r        *bufio.Reader
+	r *bufio.Reader
+	// size bounds both buffers. Most ranges are short, so a buffer never
+	// exceeds the range, whose decoded text cannot be longer than its source.
+	size     int
+	decoded  []byte
 	pos, end int64
 	failure  error
 }
@@ -196,9 +201,8 @@ func (c *Cursor) StringValue(emit func([]byte) error) error {
 	if err := c.Expect('"'); err != nil {
 		return err
 	}
-	var buffer [stream.BufferSize]byte
 	n := 0
-	flush := func() error { err := emitStringChunk(emit, buffer[:n]); n = 0; return err }
+	flush := func() error { err := emitStringChunk(emit, c.decoded[:n]); n = 0; return err }
 	emitASCII := func(data []byte) error {
 		if err := flush(); err != nil {
 			return err
@@ -220,12 +224,15 @@ func (c *Cursor) StringValue(emit func([]byte) error) error {
 		if done {
 			return flush()
 		}
-		if n+utf8.UTFMax > len(buffer) {
+		if c.decoded == nil {
+			c.decoded = make([]byte, c.size)
+		}
+		if n+utf8.UTFMax > len(c.decoded) {
 			if err = flush(); err != nil {
 				return err
 			}
 		}
-		n += utf8.EncodeRune(buffer[n:], r)
+		n += utf8.EncodeRune(c.decoded[n:], r)
 	}
 }
 

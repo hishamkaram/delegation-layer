@@ -3,6 +3,7 @@ package execution
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/clockfixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/runfixture"
+	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/tracefixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/userfixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
@@ -26,6 +28,7 @@ import (
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type recordCaptureFixtureProtocol struct {
@@ -140,10 +143,13 @@ func TestRunnerDeclaresItsJournalVersionWhenReady(t *testing.T) {
 
 func TestInteractionProtocolFailureClosesInputAndDrainsFurtherCapture(t *testing.T) {
 	invocation, c := preparedInteraction(t)
+	runfixture.Require(t, c.consume([]byte("ready\n")))
 	budget, _ := armBudget(expiry.RealClock{}, time.Minute, Options{})
 	c.start(budget, expiry.RealClock{}, nil)
 	c.Observe([]byte("malformed\n"))
 	<-c.protocolDone
+	// The provider can run on, but nobody reads messages any more.
+	requireClosedToOthers(t, c.td)
 	// Observe after failure must not retain data or strand the stdout capturer.
 	c.Observe([]byte(strings.Repeat("x", controlrecord.MaxControlRecordSize)))
 	if err := c.Complete(); !errors.Is(err, task.ErrEvidenceFault) {
@@ -160,6 +166,158 @@ func TestInteractionProtocolFailureClosesInputAndDrainsFurtherCapture(t *testing
 	if len(data) != 0 {
 		t.Fatal("protocol failure sent unexpected bytes")
 	}
+}
+
+func requireClosedToOthers(t *testing.T, td *taskdir.TaskDir) {
+	t.Helper()
+	store, err := taskdir.OpenStore(filepath.Dir(filepath.Dir(td.Dir)))
+	runfixture.Require(t, err)
+	defer func() { runfixture.Require(t, store.Close()) }()
+	observer, err := store.OpenTask(td.TaskID)
+	runfixture.Require(t, err)
+	defer func() { runfixture.Require(t, observer.Close()) }()
+	receipt, err := observer.SubmitInteraction(taskinteraction.InteractionMessage{ID: strings.Repeat("c", 32), Kind: "steer", Text: "late"})
+	if !errors.Is(err, taskinteraction.ErrInteractionClosed) {
+		t.Fatalf("accepted after the runner stopped reading: %+v, %v", receipt, err)
+	}
+}
+
+func awaitClosedToOthers(t *testing.T, td *taskdir.TaskDir) {
+	t.Helper()
+	inbox, err := os.OpenFile(filepath.Join(td.Dir, ".inbox.lock"), os.O_RDWR, 0)
+	runfixture.Require(t, err)
+	defer func() { runfixture.Require(t, inbox.Close()) }()
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
+	defer cancel()
+	for unix.Flock(int(inbox.Fd()), unix.LOCK_SH|unix.LOCK_NB) != nil {
+		if ctx.Err() != nil {
+			t.Fatal("the inbox stayed open")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	requireClosedToOthers(t, td)
+}
+
+// The runner knows about every message that never reached the writer.
+func TestMessagesTheWriterNeverTookAreRejected(t *testing.T) {
+	for name, writerEnds := range map[string]func(c *interactiveInvocation, take func()){
+		"after it was queued":  func(c *interactiveInvocation, take func()) { take(); close(c.writerDone) },
+		"while it is reserved": func(c *interactiveInvocation, take func()) { close(c.writerDone); take() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, c := preparedInteraction(t)
+			c.budget, _ = armBudget(expiry.RealClock{}, time.Minute, Options{})
+			runfixture.Require(t, c.consume([]byte("ready\n")))
+			_, err := c.td.SubmitInteraction(taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", Text: "unread"})
+			runfixture.Require(t, err)
+			writerEnds(c, func() { runfixture.Require(t, c.deliver()) })
+			runfixture.Require(t, c.writerEnded())
+			c.budget.complete(Options{})
+			runfixture.Require(t, c.budget.await())
+			state, err := c.td.InteractionState()
+			runfixture.Require(t, err)
+			if len(state.Deliveries) != 1 || state.Deliveries[0].State != "rejected" {
+				t.Fatalf("a message that was never written: %+v", state.Deliveries)
+			}
+			requireClosedToOthers(t, c.td)
+		})
+	}
+}
+
+// Others already see a waiting message as rejected. Taking it now would turn
+// that final answer into an uncertain one.
+func TestAClosedInboxIsNotReadAgain(t *testing.T) {
+	_, c := preparedInteraction(t)
+	c.budget, _ = armBudget(expiry.RealClock{}, time.Minute, Options{})
+	runfixture.Require(t, c.consume([]byte("ready\n")))
+	_, err := c.td.SubmitInteraction(taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", Text: "waiting"})
+	runfixture.Require(t, err)
+	before, err := c.td.InteractionState()
+	runfixture.Require(t, err)
+	close(c.writerDone)
+	runfixture.Require(t, c.writerEnded())
+	runfixture.Require(t, c.pollInbox())
+	after, err := c.td.InteractionState()
+	runfixture.Require(t, err)
+	if after.Cursor != before.Cursor {
+		t.Fatalf("the runner took a message it cannot deliver: %+v", after)
+	}
+	c.budget.complete(Options{})
+	runfixture.Require(t, c.budget.await())
+}
+
+func TestAWriterThatEndsAfterTheTurnChangesNothing(t *testing.T) {
+	_, c := preparedInteraction(t)
+	c.budget, _ = armBudget(expiry.RealClock{}, time.Minute, Options{})
+	runfixture.Require(t, c.consume([]byte("ready\n")))
+	_, err := c.td.SubmitInteraction(taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", Text: "late"})
+	runfixture.Require(t, err)
+	runfixture.Require(t, c.deliver())
+	runfixture.Require(t, c.consume([]byte("done\n")))
+	close(c.writerDone)
+	runfixture.Require(t, c.writerEnded())
+	c.budget.complete(Options{})
+	runfixture.Require(t, c.budget.await())
+}
+
+func stopReading(t *testing.T, invocation *invocation) {
+	t.Helper()
+	runfixture.Require(t, invocation.stdin.Close())
+	var err error
+	invocation.stdin, err = os.Open(os.DevNull)
+	runfixture.Require(t, err)
+}
+
+// A lost message must not decide by chance whether a finished turn succeeds. A
+// machine protocol cannot go on without its reply.
+func TestAFrameAfterTheWriterEndedAlwaysHasTheSameResult(t *testing.T) {
+	_, c := preparedInteraction(t)
+	close(c.writerDone)
+	for range 50 {
+		if err := c.queue(interactionFrame{data: []byte("answer")}); err != nil {
+			t.Fatalf("a lost frame failed the turn: %v", err)
+		}
+	}
+	c.user = nil
+	for range 50 {
+		if err := c.queue(interactionFrame{data: []byte("answer")}); err == nil {
+			t.Fatal("a lost machine reply was hidden")
+		}
+	}
+}
+
+func TestAQuestionNobodyCanAnswerCallsNobody(t *testing.T) {
+	_, c := preparedInteraction(t)
+	alerts := recordingAlerts{td: c.td, events: &tracefixture.Log{}, asked: make(chan askedAlert, 1)}
+	c.alerts = alerts
+	runfixture.Require(t, c.consume([]byte("ready\n")))
+	close(c.writerDone)
+	runfixture.Require(t, c.consume([]byte("ask q1\n")))
+	state, err := c.td.InteractionState()
+	runfixture.Require(t, err)
+	if len(alerts.asked) != 0 || len(c.awaiting) != 0 || len(state.PendingRequests) != 1 {
+		t.Fatalf("%d alerts, awaiting %v, state %+v", len(alerts.asked), c.awaiting, state)
+	}
+}
+
+// A provider can stop reading its input and still finish its turn.
+func TestAProviderThatStopsReadingGetsNoMoreMessages(t *testing.T) {
+	invocation, c := preparedInteraction(t)
+	runfixture.Require(t, c.consume([]byte("ready\n")))
+	stopReading(t, invocation)
+	_, err := c.td.SubmitInteraction(taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", Text: "unread"})
+	runfixture.Require(t, err)
+	budget, _ := armBudget(expiry.RealClock{}, time.Minute, Options{})
+	clock := clockfixture.NewManual()
+	c.start(budget, clock, nil)
+	clock.Tick(0)
+	<-c.writerDone
+	// No further look at the inbox is needed to close it.
+	awaitClosedToOthers(t, c.td)
+	c.Observe([]byte("done\n"))
+	runfixture.Require(t, c.Complete())
+	budget.complete(Options{})
+	runfixture.Require(t, budget.await())
 }
 
 func TestInteractionBudgetClosesInputWithoutAnotherLaunch(t *testing.T) {

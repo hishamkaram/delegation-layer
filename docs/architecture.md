@@ -160,6 +160,8 @@ cache or transfer receipt grants another launch or renews the execution budget.
 | `internal/projecttoken` / `internal/connectorselect` | Encode and parse project identity / match recorded connector receipts and execution choices. The store owns the frozen bytes. |
 | `internal/retention` | Pure task-retirement eligibility and per-invocation tallies; no I/O or clock. |
 | `internal/provider` | Prepare provider launches and interpret native evidence through pure contracts. |
+| `internal/provider/display` | The common form of provider output that people see. Each `internal/provider/X/display` converts one captured line to it, without memory of earlier lines. |
+| `internal/attach` | Watch one task from saved records: starting place, cursor, order and proven end. It writes nothing. |
 | `internal/provider/answers` | The one result format for a turn that gave several answers. Each provider decides what counts as an answer. |
 | `internal/inspection/group` | Group journal, generation chain and migration. The operation journal owns individual inspection attempts. |
 | `internal/admission` | Coordinate required inspections. `inspectionbinding` matches saved requests, `inspectioncompletion` decides completion eligibility and `inspectionpoll` owns retries and polling deadlines. |
@@ -1517,6 +1519,45 @@ collects the facts from task records through a passive reader, and the pure
 so they cannot disagree about the same records. The state is derived on every
 read and is never saved, also not in the workbench's history database. It reads
 output metadata only.
+
+`internal/tasklifecycle/observe/workingdetail` adds what a working task does. It
+converts the whole lines in the last 64 KiB of stdout, so its cost does not grow with
+the output. `status`, the workbench and `attach` all use it.
+
+### Watching a task
+
+`internal/attach` polls saved records; there is no daemon, socket or subscription,
+and a task does not know that it is watched.
+
+| State | Owner | Writers | Readers |
+| --- | --- | --- | --- |
+| Interaction journal and captured output | `internal/taskdir` | The task's runner; a reply or steer adds its message to the journal | `InteractionFollower` and `CapturedFile`, which hand out only new events and notice a replaced or shortened file |
+| Position of one watch, the cursor | `internal/attach/cursor` | That watch | The caller, who passes it back |
+| Whether the task is over | `internal/attach/ending`, from the task state | None; derived | That watch |
+
+A result can be published while the runner still holds the task. Attach sends the
+end when the result is published, or when the runner has let go, no message is still
+being saved, and a second look at the records gives the same answer. Until then it
+keeps watching, because either could still write. It reports an evidence error
+instead of an end when records are missing that the others prove. A task that is
+proven closed accepts no new message.
+
+Whether a message can still be delivered has its own lock, `.inbox.lock` in the task
+folder. The runner of an interactive task holds it from before the first message can
+be saved until it can deliver no more, and a crash frees it. Everyone else only
+shares it for a moment, once the provider is ready. So a busy lock means that the
+runner still delivers messages, and a free one means that nobody will. The run lock
+cannot say this: publication, maintenance and settlement checks hold it exclusively
+too.
+
+A runner of an older release holds no such lock. For its tasks a free run lock or
+proven closure ends the messages. If such a runner and its guardian died before they
+recorded the end, a message sent at the moment of a maintenance check can still be
+called `queued`; a later look shows that the interaction is closed.
+
+Display output never decides a result. The architecture guard lets only provider
+registrations, the display packages, `internal/attach` and `workingdetail` import
+display code.
 
 ### Question alerts
 

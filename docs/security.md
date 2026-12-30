@@ -85,6 +85,12 @@ and provider output never leave the task records for it. An alert command is the
 user's own program: Delegate runs it isolated, bounded and without a shell, but
 does not sandbox what it does.
 
+[`attach`](../skills/agent-integration/references/attach.md) sends task output,
+questions and answers to its own standard output, for any program that runs as the
+same user. Provider output is untrusted: `--native`, text and tool output keep the
+provider's bytes, control characters included. The one-line working detail in
+`status` and the workbench has them removed.
+
 Replies answer specific native questions; steering supplies guidance within
 the existing task. Neither changes permission, model, workspace, or deadline.
 An uncertain delivery is never automatically repeated. The

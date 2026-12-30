@@ -12,6 +12,7 @@ import (
 	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	providerdescriptor "github.com/hishamkaram/delegation-layer/internal/provider/descriptor"
+	"github.com/hishamkaram/delegation-layer/internal/provider/display"
 	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
 	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -185,6 +186,16 @@ func cloneRegistration(registration Registration) Registration {
 func (c Catalog) DefaultInteractive(id string) bool {
 	registration, err := c.Lookup(id)
 	return err == nil && registration.Description.DefaultInteractive
+}
+
+// Display returns the converter for a saved task's output. A provider without
+// one, or one this release does not know, can still be watched as native output.
+func (c Catalog) Display(request taskspec.TaskRecord) (display.Converter, bool) {
+	registration, err := c.Lookup(request.Provider)
+	if err != nil || registration.Display == nil {
+		return display.Converter{}, false
+	}
+	return registration.Display(request), true
 }
 
 // Descriptions returns discoverable metadata in deterministic provider-ID

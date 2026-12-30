@@ -6,6 +6,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
 	"github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	"github.com/hishamkaram/delegation-layer/internal/provider/display"
 	providermodels "github.com/hishamkaram/delegation-layer/internal/provider/models"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
@@ -39,6 +40,9 @@ type Registration struct {
 	PrepareSuccessor     providercandidate.PrepareExistingCandidate
 	ValidateContinuation ContinuationValidator
 	Interpreters         []predicate.Interpreter
+	// Display picks the converter for the output of one saved request. It is
+	// optional, serves only people who watch a task, and decides no result.
+	Display func(taskspec.TaskRecord) display.Converter
 }
 
 // ContinuationValidator checks provider-owned compatibility between a

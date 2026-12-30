@@ -24,6 +24,7 @@ const questionSilence = 10 * time.Second
 // the inbox clock are separate, so a test decides when each one moves.
 type questionFixture struct {
 	t       *testing.T
+	run     *invocation
 	engine  *interactiveInvocation
 	budget  *budgetOwner
 	clock   *silenceTestClock
@@ -41,7 +42,7 @@ func newQuestionFixture(t *testing.T, encodeFault error) *questionFixture {
 	}
 	protocol.EncodeFault = encodeFault
 	f := &questionFixture{
-		t: t, engine: engine, clock: newSilenceTestClock(), inbox: clockfixture.NewManual(),
+		t: t, run: invocation, engine: engine, clock: newSilenceTestClock(), inbox: clockfixture.NewManual(),
 		stopped: make(chan silenceRunStop, 1), input: bufio.NewReader(invocation.stdin),
 	}
 	// The inbox checks the recorded deadline against the host's real time.
@@ -186,6 +187,14 @@ func TestQuestionCannotReviveAnElapsedSilenceLimit(t *testing.T) {
 	f.requireStop(silencepolicy.StopCauseOutputSilence, deadline)
 }
 
+func (f *questionFixture) stopReading() {
+	f.t.Helper()
+	stopReading(f.t, f.run)
+	_, err := f.engine.td.SubmitInteraction(taskinteraction.InteractionMessage{ID: strings.Repeat("b", 32), Kind: "steer", Text: "unread"})
+	runfixture.Require(f.t, err)
+	f.inbox.Tick(0)
+}
+
 func TestSilenceRestartsWhenAQuestionCanNoLongerBeAnswered(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -196,6 +205,7 @@ func TestSilenceRestartsWhenAQuestionCanNoLongerBeAnswered(t *testing.T) {
 		{"turn completed", nil, func(f *questionFixture) { f.provider("done") }},
 		{"protocol failed", nil, func(f *questionFixture) { f.provider("malformed") }},
 		{"task cancelled", nil, (*questionFixture).cancelTask},
+		{"provider stopped reading", nil, (*questionFixture).stopReading},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newQuestionFixture(t, tc.encodeFault)

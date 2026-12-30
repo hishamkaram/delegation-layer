@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/alerts"
+	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/attach"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/checkpoint"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/doctor"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/nativeaccess"
@@ -61,6 +62,7 @@ func commandTree() commandSpec {
 			wait.Register(fs, &p.arguments.Values, &p.anyMode)
 			return nil
 		}},
+		attach.Spec(valueFlags(attach.Register)),
 		withFlags(commandSpec{Name: "doctor", Summary: "Observe installation and static readiness", Notes: "\nOptional provider checks require --provider ID and --cwd ABS together. --model, --effort and --review-target require that pair. No provider turn is launched.\n", Example: []string{"delegate", "doctor", "--json"}}, func(fs *flag.FlagSet, a *Arguments) { doctor.Register(fs, &a.Values) }),
 		{Name: "preflight", Summary: "Explicitly check one provider without creating a task", Operands: "", Notes: "\nRequired: --provider ID, --cwd ABS and --budget DURATION|unlimited. This explicit check can launch the selected provider, but creates no task.\n", Example: []string{"delegate", "preflight", "--provider", "codex:exec", "--cwd", "/path/repository", "--budget", "1m", "--json"}},
 		leaf("providers", "List supported provider profiles", ""),
@@ -221,6 +223,8 @@ func (p *argumentParser) validate(fs *flag.FlagSet) error {
 		return upgradeflags.Validate(a.Values, fs)
 	case "doctor":
 		return doctor.Validate(&a.Values, fs)
+	case "attach":
+		return attach.Validate(&a.Values, fs.Args())
 	case "wait":
 		return wait.ValidateCommand(&a.Values, p.anyMode, fs.Args())
 	default:

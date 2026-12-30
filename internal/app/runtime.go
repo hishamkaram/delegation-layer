@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/attachcommand"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandclose"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/nativecallbacks"
@@ -259,6 +260,9 @@ func runInspectionCommand(a Arguments, deps Dependencies, stdout, stderr io.Writ
 		return capabilityview.Run(a.JSON, stdout, stderr, deps.normalized().Catalog, a.Provider), true
 	case "models":
 		return runModels(a, stdout, deps.normalized()), true
+	case "attach":
+		deps = deps.normalized()
+		return attachcommand.Run(context.Background(), a.Values, deps.Catalog, deps.PredicateRegistry(), stdout, stderr), true
 	default:
 		return 0, false
 	}
