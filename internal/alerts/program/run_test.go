@@ -85,7 +85,6 @@ func TestProgramEndDecidesTheState(t *testing.T) {
 		want    alertrecord.State
 	}{
 		"fails":   {"exit 3", 30 * time.Second, alertrecord.Failed},
-		"hangs":   {"sleep 30", 500 * time.Millisecond, alertrecord.TimedOut},
 		"missing": {"", 30 * time.Second, alertrecord.Unavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -94,4 +93,24 @@ func TestProgramEndDecidesTheState(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHungProgramEndsAtItsLimit(t *testing.T) {
+	message, _ := testNotice(t)
+	var state alertrecord.State
+	for limit := range hanglimit.Budgets {
+		directory := t.TempDir()
+		state = run(t, directory, ": > started\nsleep 60", limit, message)
+		// A limit that ended before the program started proves nothing about it.
+		if _, err := os.Stat(filepath.Join(directory, "started")); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if state != alertrecord.TimedOut {
+			t.Fatalf("state = %q, want %q", state, alertrecord.TimedOut)
+		}
+		return
+	}
+	t.Fatalf("the program never started inside its limit; last state %q", state)
 }

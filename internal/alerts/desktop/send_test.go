@@ -17,22 +17,18 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/hishamkaram/delegation-layer/internal/alerts/notice"
 	"github.com/hishamkaram/delegation-layer/internal/task/alertrecord"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/goroutinecheck"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestMain(m *testing.M) { os.Exit(goroutinecheck.Run(m)) }
 
 func TestGoroutineLeakGuard(t *testing.T) { goroutinecheck.VerifyInstalled(t) }
 
-// fakeBus serves one client: it signs it in, then answers Notify as told.
-type fakeBus struct {
-	runtime string
-	notify  func(call *dbus.Message) *dbus.Message
-	body    []any
-	done    chan error
-}
-
-func newFakeBus(t *testing.T, notify func(*dbus.Message) *dbus.Message) *fakeBus {
+// serveBus gives one client's connection to serve and returns the runtime
+// directory where that client finds the bus.
+func serveBus(t *testing.T, serve func(net.Conn) error) string {
 	t.Helper()
 	// A socket path must stay short, which t.TempDir does not promise.
 	runtime, err := os.MkdirTemp("", "delegate-bus-")
@@ -43,30 +39,46 @@ func newFakeBus(t *testing.T, notify func(*dbus.Message) *dbus.Message) *fakeBus
 	if err != nil {
 		t.Fatal(err)
 	}
-	bus := &fakeBus{runtime: runtime, notify: notify, done: make(chan error, 1)}
-	go func() { bus.done <- bus.serve(listener) }()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			done <- err
+			return
+		}
+		done <- errors.Join(serve(conn), conn.Close())
+	}()
 	t.Cleanup(func() {
 		// Closing the listener ends an Accept that no client reached. The
 		// client ends the connection, so the bus itself always ends in error.
 		if err := listener.Close(); err != nil {
 			t.Error(err)
 		}
-		if err := <-bus.done; err == nil {
+		if err := <-done; err == nil {
 			t.Error("the bus ended before its client")
 		}
 		if err := os.RemoveAll(runtime); err != nil {
 			t.Error(err)
 		}
 	})
+	return runtime
+}
+
+// fakeBus signs its client in, then answers Notify as told.
+type fakeBus struct {
+	runtime string
+	notify  func(call *dbus.Message) *dbus.Message
+	body    []any
+}
+
+func newFakeBus(t *testing.T, notify func(*dbus.Message) *dbus.Message) *fakeBus {
+	t.Helper()
+	bus := &fakeBus{notify: notify}
+	bus.runtime = serveBus(t, bus.serve)
 	return bus
 }
 
-func (b *fakeBus) serve(listener net.Listener) (resultErr error) {
-	conn, err := listener.Accept()
-	if err != nil {
-		return err
-	}
-	defer func() { resultErr = errors.Join(resultErr, conn.Close()) }()
+func (b *fakeBus) serve(conn net.Conn) error {
 	in := bufio.NewReader(conn)
 	for {
 		line, readErr := in.ReadString('\n')
@@ -84,7 +96,7 @@ func (b *fakeBus) serve(listener net.Listener) (resultErr error) {
 		case command == "BEGIN":
 			return b.answer(conn, in)
 		}
-		if _, err = conn.Write([]byte(reply)); err != nil {
+		if _, err := conn.Write([]byte(reply)); err != nil {
 			return err
 		}
 	}
@@ -158,32 +170,35 @@ func TestBusAnswerDecidesTheState(t *testing.T) {
 }
 
 func TestSilentDesktopEndsAtTheLimitOrWithTheTask(t *testing.T) {
-	silent := func(*dbus.Message) *dbus.Message { return nil }
 	for name, tc := range map[string]struct {
-		context func(context.Context) (context.Context, context.CancelFunc)
-		want    alertrecord.State
+		end  func(limit *deadlinefixture.ControllableDeadlineContext, endTask func())
+		want alertrecord.State
 	}{
-		"limit": {want: alertrecord.TimedOut, context: func(ctx context.Context) (context.Context, context.CancelFunc) {
-			return context.WithTimeout(ctx, 200*time.Millisecond)
-		}},
-		"task ends": {want: alertrecord.Uncertain, context: func(ctx context.Context) (context.Context, context.CancelFunc) {
-			return context.WithCancel(ctx)
-		}},
+		"limit":     {want: alertrecord.TimedOut, end: func(limit *deadlinefixture.ControllableDeadlineContext, _ func()) { limit.Expire() }},
+		"task ends": {want: alertrecord.Uncertain, end: func(_ *deadlinefixture.ControllableDeadlineContext, endTask func()) { endTask() }},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx, cancel := tc.context(t.Context())
+			ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), hanglimit.Duration)
 			defer cancel()
-			bus := newFakeBus(t, func(call *dbus.Message) *dbus.Message {
-				if tc.want == alertrecord.Uncertain {
-					cancel()
-				}
-				return silent(call)
+			bus := newFakeBus(t, func(*dbus.Message) *dbus.Message {
+				tc.end(ctx, cancel)
+				return nil
 			})
-			state, err := Sender{Environment: []string{"XDG_RUNTIME_DIR=" + bus.runtime}}.notify(ctx, testNotice(t))
-			if err != nil || state != tc.want {
-				t.Fatalf("state %q, error %v; want %q", state, err, tc.want)
-			}
+			endsWhileBlocked(t, ctx, bus.runtime, tc.want)
 		})
+	}
+}
+
+// endsWhileBlocked sends an alert to a bus that ends ctx once the alert waits
+// for it. An alert that ends earlier proves nothing about that wait.
+func endsWhileBlocked(t *testing.T, ctx context.Context, runtime string, want alertrecord.State) {
+	t.Helper()
+	state, err := Sender{Environment: []string{"XDG_RUNTIME_DIR=" + runtime}}.notify(ctx, testNotice(t))
+	if ctx.Err() == nil {
+		t.Fatalf("state %q, error %v before the alert waited for the bus", state, err)
+	}
+	if err != nil || state != want {
+		t.Fatalf("state %q, error %v; want %q", state, err, want)
 	}
 }
 
@@ -195,24 +210,18 @@ func TestSocketDeadlineBeforeTheContextTimerIsStillTheLimit(t *testing.T) {
 }
 
 func TestBusThatNeverAnswersEndsAtTheLimit(t *testing.T) {
-	runtime, err := os.MkdirTemp("", "delegate-bus-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	listener, err := net.Listen("unix", filepath.Join(runtime, "bus"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := errors.Join(listener.Close(), os.RemoveAll(runtime)); err != nil {
-			t.Error(err)
-		}
-	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), hanglimit.Duration)
 	defer cancel()
-	if state, err := (Sender{Environment: []string{"XDG_RUNTIME_DIR=" + runtime}}).notify(ctx, testNotice(t)); err != nil || state != alertrecord.TimedOut {
-		t.Fatalf("state %q, error %v; want %q", state, err, alertrecord.TimedOut)
-	}
+	runtime := serveBus(t, func(conn net.Conn) error {
+		in := bufio.NewReader(conn)
+		if _, err := in.ReadString('\n'); err != nil {
+			return err
+		}
+		ctx.Expire()
+		_, err := in.ReadString('\n')
+		return err
+	})
+	endsWhileBlocked(t, ctx, runtime, alertrecord.TimedOut)
 }
 
 func TestHostWithoutABusIsUnavailable(t *testing.T) {
