@@ -49,17 +49,19 @@ func (w Writer) readback(ctx context.Context, original scheduleoccurrence.Occurr
 
 func (w Writer) Observation(ctx context.Context, occurrence scheduleoccurrence.Occurrence, observation scheduleoccurrence.Observation) error {
 	candidate := scheduleoccurrence.OccurrenceObservation{TaskID: occurrence.TaskID, Observation: observation}
+	var failed error // Every write fault so far, for a stop that ends the retry.
 	for attempt := range 2 {
 		err := w.Store.RecordObservation(ctx, candidate)
 		if err == nil {
 			return nil
 		}
+		failed = runfailure.Unresolved(failed, err)
 		stored, readErr := w.readback(ctx, occurrence)
 		if readErr != nil {
-			return readErr
+			return runfailure.Unresolved(failed, readErr)
 		}
 		if prooferr.DecisionIs(err, task.ErrInvariantFault) {
-			return runfailure.StoreError("observation", occurrence, err)
+			return runfailure.StoreError("observation", occurrence, failed)
 		}
 		if stored.Observation != nil && !stored.Observation.ObservedAt.Before(observation.ObservedAt) {
 			return nil // Store owns monotonic cache replacement, including ties.
@@ -69,10 +71,10 @@ func (w Writer) Observation(ctx context.Context, occurrence scheduleoccurrence.O
 			return nil
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return runfailure.Unresolved(failed, ctx.Err())
 		}
 		if attempt == 1 {
-			return runfailure.StoreError("observation", occurrence, err)
+			return runfailure.StoreError("observation", occurrence, failed)
 		}
 	}
 	return nil
@@ -80,21 +82,23 @@ func (w Writer) Observation(ctx context.Context, occurrence scheduleoccurrence.O
 
 func (w Writer) recordRelease(ctx context.Context, occurrence scheduleoccurrence.Occurrence, release scheduleoccurrence.Release) error {
 	candidate := scheduleoccurrence.OccurrenceRelease{TaskID: occurrence.TaskID, Release: release}
+	var failed error // Every write fault so far, for a stop that ends the retry.
 	for attempt := range 2 {
 		if err := ctx.Err(); err != nil {
-			return err
+			return runfailure.Unresolved(failed, err)
 		}
 		err := w.Store.Release(ctx, candidate)
 		if err == nil {
 			w.Report(occurrence, "release", string(release.Kind))
 			return nil
 		}
+		failed = runfailure.Unresolved(failed, err)
 		stored, readErr := w.readback(ctx, occurrence)
 		if readErr != nil {
-			return readErr
+			return runfailure.Unresolved(failed, readErr)
 		}
 		if prooferr.DecisionIs(err, task.ErrInvariantFault) {
-			return runfailure.StoreError("release", occurrence, err)
+			return runfailure.StoreError("release", occurrence, failed)
 		}
 		if stored.Release != nil {
 			if repeatErr := schedulerelease.CheckRepeatedRelease(*stored.Release, release); repeatErr != nil {
@@ -103,7 +107,7 @@ func (w Writer) recordRelease(ctx context.Context, occurrence scheduleoccurrence
 			return nil // The immutable winner is never overwritten.
 		}
 		if attempt == 1 || runfailure.OnlyCauses(err, contract.ErrConflict) {
-			return runfailure.StoreError("release", occurrence, err)
+			return runfailure.StoreError("release", occurrence, failed)
 		}
 	}
 	return nil

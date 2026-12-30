@@ -1,6 +1,7 @@
 package sqlitestore
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -53,6 +54,21 @@ func classify(err error) error {
 	default:
 		return err
 	}
+}
+
+// interrupted reports SQLite's interrupted result. The driver interrupts a
+// connection only for the ended context of a statement running on it.
+func interrupted(err error) bool {
+	var result interface{ Code() int }
+	return errors.As(err, &result) && result.Code()&0xff == sqlite3.SQLITE_INTERRUPT
+}
+
+// alreadyRolledBack reports a rollback that found nothing left to undo.
+// SQLite itself undoes the whole transaction when it interrupts a write, and
+// SQLITE_ERROR from ROLLBACK means only that no transaction is active.
+func alreadyRolledBack(err error) bool {
+	var result interface{ Code() int }
+	return errors.Is(err, sql.ErrTxDone) || (errors.As(err, &result) && result.Code() == sqlite3.SQLITE_ERROR)
 }
 
 // Compatibility is a passive assessment, not permission to migrate or execute.

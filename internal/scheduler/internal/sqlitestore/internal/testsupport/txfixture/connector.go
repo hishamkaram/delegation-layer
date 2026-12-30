@@ -28,7 +28,11 @@ const (
 // exactly the behavior-relevant optional interfaces of the real connection,
 // so database/sql takes the production pool and transaction paths.
 type Connector struct {
-	Base  driver.Connector
+	Base driver.Connector
+	// RolledBack, when set before use, receives after each real rollback. Its
+	// buffer must hold every rollback the test can cause.
+	RolledBack chan struct{}
+
 	opens atomic.Int64
 	mu    sync.Mutex
 	fault Fault
@@ -102,7 +106,7 @@ func (c *faultConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.
 	if err != nil {
 		return nil, err
 	}
-	return &faultTx{real: tx, fault: c.faults.take()}, nil
+	return &faultTx{real: tx, fault: c.faults.take(), rolledBack: c.faults.RolledBack}, nil
 }
 
 func (c *faultConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
@@ -124,8 +128,9 @@ func (c *faultConn) ResetSession(ctx context.Context) error { return c.resetter.
 func (c *faultConn) IsValid() bool { return c.validator.IsValid() }
 
 type faultTx struct {
-	real  driver.Tx
-	fault Fault
+	real       driver.Tx
+	fault      Fault
+	rolledBack chan<- struct{}
 }
 
 func (t *faultTx) Commit() error {
@@ -146,8 +151,16 @@ func (t *faultTx) Rollback() error {
 	case Rollback:
 		return ErrInjected
 	case faultNone, CommitBeforeReal, CommitAfterReal:
-		return t.real.Rollback()
+		return t.rollback()
 	default:
-		return t.real.Rollback()
+		return t.rollback()
 	}
+}
+
+func (t *faultTx) rollback() error {
+	err := t.real.Rollback()
+	if t.rolledBack != nil {
+		t.rolledBack <- struct{}{}
+	}
+	return err
 }

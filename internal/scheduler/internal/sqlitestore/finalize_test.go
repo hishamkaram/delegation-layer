@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,9 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
 	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // faultStore opens an initialized database through the fault connector.
@@ -203,6 +207,127 @@ func TestCancellationDuringTheBodyRetiresTheConnection(t *testing.T) {
 	requireWritable(t, root)
 	requireMarker(t, store, false)
 	requireOpens(t, connector, 2)
+}
+
+// A stop can land after the last statement and before COMMIT. database/sql then
+// never sends COMMIT, so nothing was stored and the operation was only canceled.
+func TestCancellationBeforeCommitIsOnlyACancellation(t *testing.T) {
+	store, connector, root := faultStore(t)
+	connector.RolledBack = make(chan struct{}, 1)
+	createMarker(t, store)
+	ctx, cancel := context.WithCancel(testContext(t))
+	err := store.transact(ctx, store.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 999"); err != nil {
+			return err
+		}
+		cancel()
+		select {
+		case <-connector.RolledBack: // database/sql has ended the transaction itself.
+			return nil
+		case <-testContext(t).Done():
+			return errors.New("canceled transaction was not rolled back")
+		}
+	})
+	if !errors.Is(err, context.Canceled) || !prooferr.ContextInterruptionOnly(err) {
+		t.Fatalf("err=%v, want only context.Canceled", err)
+	}
+	requireWritable(t, root)
+	requireMarker(t, store, false)
+	requireOpens(t, connector, 2)
+	createSchedule(t, store, testScheduleID) // Refused if the canceled version change had been stored.
+}
+
+// interruptedError stands in for the driver's error, which only the driver can
+// construct with a result code.
+type interruptedError struct{}
+
+func (interruptedError) Error() string { return "interrupted (9)" }
+func (interruptedError) Code() int     { return sqlite3.SQLITE_INTERRUPT }
+
+// unwatchedStop is an operation context whose end database/sql has not noticed
+// yet, so transact's own rollback always comes first.
+type unwatchedStop struct {
+	context.Context
+	stopped atomic.Bool
+}
+
+func (c *unwatchedStop) Err() error {
+	if c.stopped.Load() {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
+func TestInterruptedStatementIsOnlyACancellation(t *testing.T) {
+	cases := map[string]struct {
+		fault    txfixture.Fault
+		undone   bool
+		canceled bool
+	}{
+		"transaction still open":       {canceled: true},
+		"write undone by SQLite":       {undone: true, canceled: true},
+		"rollback failed for its part": {fault: txfixture.Rollback},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			store, connector, root := faultStore(t)
+			createMarker(t, store)
+			connector.Inject(tc.fault)
+			operation := &unwatchedStop{Context: testContext(t)}
+			err := store.transact(operation, store.currentGuard, func(ctx context.Context, tx *sql.Tx) error {
+				if tc.undone { // What SQLite does itself when it interrupts a write.
+					if _, err := tx.ExecContext(ctx, "ROLLBACK"); err != nil {
+						return err
+					}
+				}
+				operation.stopped.Store(true)
+				return interruptedError{}
+			})
+			if !errors.Is(err, context.Canceled) || prooferr.ContextInterruptionOnly(err) != tc.canceled || errors.Is(err, txfixture.ErrInjected) == tc.canceled {
+				t.Fatalf("err=%v, want only context.Canceled: %t", err, tc.canceled)
+			}
+			requireWritable(t, root)
+			requireMarker(t, store, false)
+			requireOpens(t, connector, 2)
+		})
+	}
+}
+
+func TestOnlyTheEndedContextIsReportedAsCanceled(t *testing.T) {
+	live := testContext(t)
+	canceled, cancel := context.WithCancel(live)
+	cancel()
+	expired, stop := context.WithDeadline(live, time.Unix(0, 0))
+	defer stop()
+	type outcome struct{ step, commit bool }
+	both, neither := outcome{step: true, commit: true}, outcome{}
+	cases := map[string]struct {
+		ctx      context.Context
+		err      error
+		canceled outcome
+	}{
+		"canceled":                     {canceled, context.Canceled, both},
+		"expired":                      {expired, context.DeadlineExceeded, both},
+		"canceled and rolled back":     {canceled, sql.ErrTxDone, both},
+		"expired and rolled back":      {expired, sql.ErrTxDone, both},
+		"rolled back while reading":    {canceled, errors.Join(context.Canceled, fmt.Errorf("read: %w", sql.ErrTxDone)), both},
+		"interrupted statement":        {canceled, interruptedError{}, outcome{step: true}},
+		"storage fault while canceled": {canceled, txfixture.ErrInjected, neither},
+		"storage fault joined to end":  {canceled, errors.Join(sql.ErrTxDone, txfixture.ErrInjected), neither},
+		"rolled back while live":       {live, sql.ErrTxDone, neither},
+		"another context's end":        {live, context.Canceled, neither},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			step, commit := stepFailure(tc.ctx, tc.err), commitFailure(tc.ctx, tc.err)
+			if got := prooferr.ExactCause(step, tc.ctx.Err()); got != tc.canceled.step || (!got && !errors.Is(step, tc.err)) {
+				t.Errorf("step error = %v", step)
+			}
+			if got := prooferr.ExactCause(commit, tc.ctx.Err()); got != tc.canceled.commit || got == errors.Is(commit, errCommitOutcomeUnknown) {
+				t.Errorf("commit error = %v", commit)
+			}
+		})
+	}
 }
 
 func TestReconnectedConnectionPassesEveryGuard(t *testing.T) {
