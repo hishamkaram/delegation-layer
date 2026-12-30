@@ -25,6 +25,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestBindPrivateBoundsTimedOutVersionProbeBeforeReturning(t *testing.T) {
@@ -85,7 +86,7 @@ func TestBindPrivateBoundsTimedOutVersionProbeBeforeReturning(t *testing.T) {
 	if writeErr := os.WriteFile(release, nil, 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	if !awaitPendingNaturally(inFlight.Pending, 3*time.Second) {
+	if !awaitPendingNaturally(inFlight.Pending, hanglimit.Duration) {
 		t.Fatal("version probe remained in flight after the bounded return")
 	}
 	data, err := os.ReadFile(marker)
@@ -490,7 +491,7 @@ func TestBindPrivateBoundsSlowReadinessBeforeReturning(t *testing.T) {
 	default:
 	}
 	releasePrivateStatus(t, releaseMarker)
-	if !awaitPendingNaturally(inFlight.Pending, 10*time.Second) {
+	if !awaitPendingNaturally(inFlight.Pending, hanglimit.Duration) {
 		t.Fatal("slow readiness remained in flight after the bounded return")
 	}
 	if _, err := os.Stat(filepath.Join(privateBase, "daemon-started")); !errors.Is(err, os.ErrNotExist) {

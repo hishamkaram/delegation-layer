@@ -263,7 +263,7 @@ func TestInspectionBudgetStopProofFailurePublishesNoCompletion(t *testing.T) {
 	var got result
 	select {
 	case got = <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		store.SetFaultInjector(nil)
 		t.Fatal("inspection did not finish after expiry")
 	}

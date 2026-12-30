@@ -607,7 +607,8 @@ Private infrastructure starts through a per-root resident outside task lifetime
 scopes. Its authenticated operations use the existing generation and task owners;
 independently admitted tasks retain their own guardians and budgets.
 `delegate supervisor stop-owner` stops only that resident's serving role. It
-refuses while startup, accepted operations or unresolved cleanup prevent draining.
+refuses while startup, an operation without its result yet or unresolved cleanup
+prevents draining.
 After draining, the resident closes its endpoint and releases its instance lease;
 the existing startup settlement records this serving release. A resident that
 started a still-live daemon stays in the same process to retain its actual

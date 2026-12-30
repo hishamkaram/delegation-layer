@@ -18,6 +18,7 @@ import (
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -54,7 +55,7 @@ func runFreshTeamsSubreaperCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	command := exec.Command(executable, "-test.run=^TestTeamsProjectIsolationPreservesCallerSubreaper$")
 	command.Dir = t.TempDir()
@@ -78,7 +79,7 @@ func teamsIsolationPIDFDs(t *testing.T, process *teamsIsolationProcess) []teamsI
 	case ids = <-process.ids:
 	case <-process.done:
 		t.Fatalf("probe ended before PID acknowledgement: %v", process.err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("probe never acknowledged parent and child PIDs")
 	}
 	var identities []teamsIsolationIdentity
@@ -181,7 +182,7 @@ func waitTeamsIsolationDone(t *testing.T, process *teamsIsolationProcess) error 
 	select {
 	case <-process.done:
 		return process.err
-	case <-time.After(15 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("native command did not join its owner")
 		return errors.New("native command watchdog expired")
 	}
@@ -198,7 +199,7 @@ func resolveIsolatedTeamsDirectory(t *testing.T) {
 		t.Fatal(mkdirErr)
 	}
 	environment := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + base, "XDG_CONFIG_HOME=" + configuration, "DELEGATE_ROOT=" + state}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	got, err := Resolve(ctx, project, project, environment)
 	if err != nil || got != (taskteam.TeamProject{Kind: "directory", Path: project}) {

@@ -770,7 +770,7 @@ func TestSubmitStagedUnresolvedAddRetainsSubmissionPending(t *testing.T) {
 		t.Fatalf("unresolved add was retried or enqueued while pending: adds=%d enqueues=%d", got, len(stagedInvocations(t, fake, "enqueue")))
 	}
 	releaseAdd()
-	if !awaitPendingNaturally(observation.Pending, 2*time.Second) {
+	if !awaitPendingNaturally(observation.Pending, hanglimit.Duration) {
 		t.Fatal("unresolved add Pending did not settle")
 	}
 	if got := len(stagedInvocations(t, fake, "add")); got != 1 || len(stagedInvocations(t, fake, "enqueue")) != 0 {
@@ -798,7 +798,7 @@ func TestSubmitStagedEnqueueTimeoutRetainsReceiptAndPending(t *testing.T) {
 		t.Fatalf("enqueue uncertainty lost the matched staged receipt: %+v", observation)
 	}
 	releaseEnqueue()
-	if !awaitPendingNaturally(observation.Pending, 2*time.Second) {
+	if !awaitPendingNaturally(observation.Pending, hanglimit.Duration) {
 		t.Fatal("enqueue Pending did not settle")
 	}
 	if got := len(stagedInvocations(t, fake, "add")); got != 1 || len(stagedInvocations(t, fake, "enqueue")) != 1 {
@@ -895,7 +895,7 @@ func assertPendingSubmissionLeases(t *testing.T, client *Client, stateRoot strin
 	if !errors.Is(identityErr, context.DeadlineExceeded) {
 		t.Fatalf("external enqueue released its queue identity lease: %v", identityErr)
 	}
-	if !awaitPendingNaturally(pending, 5*time.Second) {
+	if !awaitPendingNaturally(pending, hanglimit.Duration) {
 		t.Fatal("external enqueue did not finish naturally")
 	}
 	result, ok := pending.Result()

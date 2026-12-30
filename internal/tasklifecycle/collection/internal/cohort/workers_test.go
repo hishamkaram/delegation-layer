@@ -5,6 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // TestRunCohortEntersWorkersTogetherAndJoinsAll proves that the callbacks run
@@ -18,7 +20,7 @@ func TestRunCohortEntersWorkersTogetherAndJoinsAll(t *testing.T) {
 	var entered, finished atomic.Int64
 	allIn := make(chan struct{})
 	abort := make(chan struct{})
-	guard := time.AfterFunc(10*time.Second, func() { close(abort) })
+	guard := time.AfterFunc(hanglimit.Duration, func() { close(abort) })
 	calls := make([]atomic.Int64, workers)
 	errs := Run(workers, func(index int) error {
 		calls[index].Add(1)

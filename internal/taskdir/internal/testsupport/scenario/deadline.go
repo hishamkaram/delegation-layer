@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 const (
@@ -37,4 +39,5 @@ func Context(t *testing.T) context.Context {
 	return ctx
 }
 
-const InitializationTimeout = 5 * time.Second
+// InitializationTimeout only bounds initialization that never finishes.
+const InitializationTimeout = hanglimit.Duration

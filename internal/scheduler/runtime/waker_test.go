@@ -20,6 +20,7 @@ import (
 
 	scheduleoccurrence "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/occurrence"
 	runfailure "github.com/hishamkaram/delegation-layer/internal/scheduler/runtime/failure"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestSchedulerWaitJoinsProductionWakerOnResultAndCancellation(t *testing.T) {
@@ -110,7 +111,7 @@ func (s *scanCountingStore) ActiveOccurrences(ctx context.Context, page contract
 }
 
 func TestSchedulerStandaloneRunDefaultsWaker(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	store := &scanCountingStore{Store: storefixture.Database(t), cancel: cancel}
 	clock := testclock.New(testclock.Instant("2026-01-01T00:00:00Z"))

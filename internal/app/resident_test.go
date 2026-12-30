@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/historicalqueue"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/retargetsocket"
@@ -47,6 +46,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/bindingrecord"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // The resident birth, inherited lease, Unix authentication, canonical real-store
@@ -204,7 +204,7 @@ func TestSupervisorMaintenanceTransportResidentProcess(t *testing.T) {
 		if arg != "--maintenance-transport-resident" {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 		defer cancel()
 		handled, err := infrastructure.RunOwnerMode(ctx, os.Args[index+1:], maintenanceTransportHost{})
 		if !handled || err != nil {

@@ -32,6 +32,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestAwaitInspectionPollRetainsPendingWithoutAnotherObservation(t *testing.T) {
@@ -212,7 +213,7 @@ func TestAwaitInspectionPollReturnsAtCallerDeadlineWithPendingCommand(t *testing
 	gate := heldstatusfixture.New()
 	ctx, logPath, done := startAwaitPollHeldStatus(t, gate)
 
-	ready, cancelReady := context.WithTimeout(t.Context(), 10*time.Second)
+	ready, cancelReady := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelReady()
 	select {
 	case <-gate.Entered():
@@ -225,7 +226,7 @@ func TestAwaitInspectionPollReturnsAtCallerDeadlineWithPendingCommand(t *testing
 	}
 	ctx.Expire()
 
-	joinContext, cancelJoin := context.WithTimeout(t.Context(), 10*time.Second)
+	joinContext, cancelJoin := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelJoin()
 	select {
 	case got := <-done:
@@ -272,7 +273,7 @@ func startAwaitPollHeldStatus(t *testing.T, gate *heldstatusfixture.Gate) (*dead
 func holdAwaitPollStatus(t *testing.T, gate *heldstatusfixture.Gate) {
 	t.Helper()
 	_, _, done := startAwaitPollHeldStatus(t, gate)
-	if err := gate.AwaitEntered(done, 10*time.Second); err != nil {
+	if err := gate.AwaitEntered(done, hanglimit.Duration); err != nil {
 		t.Fatal(err)
 	}
 }

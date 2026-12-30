@@ -15,6 +15,7 @@ import (
 	supervisorroutefixture "github.com/hishamkaram/delegation-layer/internal/supervisor/internal/routefixture"
 	scheduletoken "github.com/hishamkaram/delegation-layer/internal/supervisor/scheduling/internal/receipt"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -48,7 +49,7 @@ func TestAdmissionCreationKeepsGenerationLeaseThroughCommit(t *testing.T) {
 	case <-entered:
 	case err = <-done:
 		t.Fatalf("creation gate failed before commit: %v", err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("creation watchdog")
 	}
 	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); !errors.Is(err, unix.EWOULDBLOCK) {
@@ -64,7 +65,7 @@ func TestAdmissionCreationKeepsGenerationLeaseThroughCommit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("creation cleanup watchdog")
 	}
 	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
@@ -79,7 +80,7 @@ func joinAdmissionCreation(t *testing.T, exited <-chan struct{}) {
 	t.Helper()
 	select {
 	case <-exited:
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Error("creation owner did not join")
 	}
 }

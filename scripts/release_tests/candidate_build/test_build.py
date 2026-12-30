@@ -11,7 +11,7 @@ from scripts.release_tests.candidate_build.fixtures import FixtureCase
 from scripts.acceptance.evidence.digests import sha
 from scripts.release_verification.candidate.inventory import ArtifactKind
 from scripts.release_verification.candidate.encoding import parse_manifest
-from scripts.release_tests.candidate_build.expected import PAYLOAD_NAMES, DECOY_VARIABLES
+from scripts.release_tests.candidate_build.expected import DECOY_CREDENTIAL, DECOY_VARIABLES, PAYLOAD_NAMES
 
 
 COMMAND_NAMES = [
@@ -71,7 +71,7 @@ class SuccessTests(FixtureCase):
         self.assertTrue(names)
         self.assertFalse(names & set(DECOY_VARIABLES), names & set(DECOY_VARIABLES))
         self.assertIn("GOTOOLCHAIN", names)
-        self.assertNotIn("decoy", (self.scratch / "receipt.json").read_text())
+        self.assertNotIn(DECOY_CREDENTIAL, (self.scratch / "receipt.json").read_text())
 
     def test_formula_is_the_canonical_renderer_output_of_the_built_checksums(self):
         self.assertEqual(self.build().exit_code, 0)

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/preflightcase"
 
@@ -30,6 +29,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/resourceadmission"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // These cases exercise the actual wire, admission, journal and CLI projection.
@@ -146,7 +146,7 @@ func TestRemoteResourceResidentProcess(t *testing.T) {
 		if arg != "--remote-resource-resident" {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 		defer cancel()
 		handled, err := infrastructure.RunOwnerMode(ctx, os.Args[index+1:], warmhost.Host{})
 		if !handled || err != nil {

@@ -119,6 +119,7 @@ class FullFlowTests(CandidateArtifactCase):
         return mock.patch.object(owner, name, side_effect=recorded)
 
     def prove(self, *, bootstrap_parent: Path | None = None) -> int:
+        self.printed = io.StringIO()
         real_prepare = cleanup.prepare_directory_cleanup
 
         def prepare(*args, **kwargs):
@@ -147,7 +148,7 @@ class FullFlowTests(CandidateArtifactCase):
                 mock.patch.dict(os.environ, environment), observed_children(self.tree), probe, \
                 self.spy(app, "export_file", "export"), \
                 mock.patch.object(cleanup, "prepare_directory_cleanup", side_effect=prepare), \
-                contextlib.redirect_stderr(io.StringIO()):
+                contextlib.redirect_stderr(self.printed):
             result = app.prove_candidate_install(request, ports=ports)
             self.setup_calls = (fresh.call_count, repeat.call_count)
             return result
@@ -176,6 +177,9 @@ class FullFlowTests(CandidateArtifactCase):
         self.assertEqual(self.prove(), 1)
         self.assertRetained("candidate_bootstrap_unresolved")
         receipt = self.receipt()
+        # The job log alone names the failure, its owner and the step that was running.
+        self.assertIn(f"candidate_bootstrap_unresolved ({receipt['failure']['stage']}) during "
+                      "candidate-install-shell\n", self.printed.getvalue())
         bootstrap = receipt["candidate_install"]["bootstrap"]
         root = Path(bootstrap["root"])
         self.assertEqual(root.parent, self.home.resolve())

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestWriteExecutableExcludesForkWhileWritable(t *testing.T) {
@@ -28,7 +30,7 @@ func TestWriteExecutableExcludesForkWhileWritable(t *testing.T) {
 	var done chan struct{}
 	result := make(chan error, 1)
 	t.Cleanup(func() { closeExecutableWriter(t, reader, done, result) })
-	deadline := time.Now().Add(10 * time.Second) // Hang watchdog, not a latency requirement.
+	deadline := time.Now().Add(hanglimit.Duration) // Hang watchdog, not a latency requirement.
 	if parent, ok := t.Deadline(); ok && parent.Before(deadline) {
 		deadline = parent
 	}

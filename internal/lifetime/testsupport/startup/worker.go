@@ -17,6 +17,7 @@ import (
 	lifetimeplan "github.com/hishamkaram/delegation-layer/internal/lifetime/plan"
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // This fixture mirrors the production worker's borrowed scope and exact Wait.
@@ -83,7 +84,7 @@ func closeIndependentProvider(parent context.Context, scopeRole, providerRole st
 	if err := publishIndependentRelease(providerRole); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), hanglimit.Duration)
 	defer cancel()
 	waitErr := awaitIndependentWorker(ctx, done)
 	var exited *exec.ExitError

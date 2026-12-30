@@ -3,11 +3,11 @@ package nativecli
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func (installation *Fixture) UninitializedRoot(t *testing.T, client, daemon string) *Fixture {
@@ -28,7 +28,7 @@ func (installation *Fixture) UninitializedRoot(t *testing.T, client, daemon stri
 	// unresolved native closure retains it. Deliberately malformed private files
 	// alone are inert and do not grant runtime cleanup authority.
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), hanglimit.Duration)
 		defer cancel()
 		reader, openErr := taskdir.OpenReadOnlyStoreContext(ctx, f.root, predicate.Default())
 		if openErr != nil {

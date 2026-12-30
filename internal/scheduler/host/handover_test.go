@@ -300,7 +300,7 @@ func TestUpgradeConfirmsReadyReplacementWithoutDuplicateResume(t *testing.T) {
 	restart := false
 	first.Upgrade = &Upgrade{Pending: func(string) (bool, error) { return pending.Load(), nil }, Restart: func(string) { restart = true }}
 	query := queryFor(t, first)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	done := make(chan error, 1)
 	joined := make(chan struct{})
@@ -327,7 +327,7 @@ func TestUpgradeConfirmsReadyReplacementWithoutDuplicateResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := hostclient.Observe(ctx, query)
+	after, err := observeCompletedInstallation(ctx, query)
 	if err != nil || !after.Ready || after.Epoch == before.Epoch {
 		t.Fatalf("not a ready replacement: %+v %v", after, err)
 	}
@@ -360,7 +360,7 @@ func checkRestartAuthority(t *testing.T, ctx context.Context, query hostclient.Q
 func loginSession(t *testing.T, config Config, last hostclient.Snapshot, action, op string) hostclient.Snapshot {
 	t.Helper()
 	home := t.TempDir()
-	child := exec.Command(config.Executable, "-test.run=^TestUpgradeLoginHelper$", "-test.timeout=30s")
+	child := exec.Command(config.Executable, "-test.run=^TestUpgradeLoginHelper$", hanglimit.ChildTimeout)
 	child.Dir = home
 	child.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "DL_LOGIN_ROOT=" + config.Store.Root, "DL_LOGIN_OPERATION=" + op, "DL_LOGIN_PRIOR=" + last.Epoch, "DL_LOGIN_ACTION=" + action}
 	if out, err := child.CombinedOutput(); err != nil {

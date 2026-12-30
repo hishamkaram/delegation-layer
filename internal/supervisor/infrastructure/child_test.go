@@ -122,7 +122,7 @@ func (f *producerNativeFixture) nativeForChild(t *testing.T, afterStart func(), 
 		if !slices.Equal(command.Env, f.raw) {
 			return errors.New("native birth environment differs from checked raw snapshot")
 		}
-		command.Args = append([]string{command.Path, "-test.run=^" + child + "$", "-test.timeout=20s", "--", producerChildArgument}, command.Args[1:]...)
+		command.Args = append([]string{command.Path, "-test.run=^" + child + "$", hanglimit.ChildTimeout, "--", producerChildArgument}, command.Args[1:]...)
 		command.Stdin = f.input
 		command.Stdout = f.output
 		command.Stderr = f.output
@@ -210,7 +210,7 @@ func (f *producerNativeFixture) closeAttempts(t *testing.T) {
 					t.Errorf("native child completion failed; retain %s: %v", f.parent, waitErr)
 					f.retain = true
 				}
-			case <-time.After(10 * time.Second):
+			case <-time.After(hanglimit.Duration):
 				t.Errorf("unresolved producer child; retain %s", f.parent)
 				f.retain = true
 			}
@@ -229,7 +229,7 @@ func (f *producerNativeFixture) ready(t *testing.T, attempt *StartupAttempt) {
 	case <-attempt.NativeCompletion():
 		err, _ := attempt.NativeWaitError()
 		t.Fatalf("component child exited before publication: %v\n%s", err, f.output.String())
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		f.retain = true
 		t.Fatal("component child did not publish before fixture deadline")
 	}
@@ -377,7 +377,7 @@ func TestProducerContainedInvocationRefusesBeforePreparation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(executable, "-test.run=^TestProducerContainedInvocationRefusesBeforePreparation$", "-test.timeout=20s", "--", "--producer-contained-test")
+	command := exec.Command(executable, "-test.run=^TestProducerContainedInvocationRefusesBeforePreparation$", hanglimit.ChildTimeout, "--", "--producer-contained-test")
 	command.Env = append(os.Environ(), "DELEGATION_LAYER_PROCESS_SCOPE=pg:11111111111111111111111111111111")
 	var output bytes.Buffer
 	command.Stdout = &output

@@ -36,7 +36,7 @@ func TestRestartAuthorityRefusesStoppedMigrationBeforeSuccessorStart(t *testing.
 	third := preparePrivateCandidateForTest(t, fixture.StateRoot, clientPath, daemonPath, options)
 	// Cleanup is registered before migration can reach its real native Start.
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), privateTestObservationTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 		defer cancel()
 		if err := third.Shutdown(ctx); err != nil {
 			t.Error(err)
@@ -117,7 +117,7 @@ func TestRestartAuthorityReplaysMatchingReadyIdentityPublicationWithoutStart(t *
 	})
 	client := preparePrivateCandidateForTest(t, fixture.StateRoot, target.ClientExecutable, target.DaemonExecutable, options)
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), privateTestObservationTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 		defer cancel()
 		if err := client.Shutdown(ctx); err != nil {
 			t.Error(err)
@@ -187,7 +187,7 @@ func assertPrivateRestartTargetSettled(t *testing.T, stateRoot string, target su
 
 func waitPrivateTransitionReadyForTest(t *testing.T, stateRoot string, client *Client) {
 	t.Helper()
-	readyContext, cancelReady := context.WithTimeout(t.Context(), privateTestObservationTimeout)
+	readyContext, cancelReady := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelReady()
 	err := WithBootstrapLockContext(readyContext, stateRoot, func(ctx context.Context) error {
 		ticker := time.NewTicker(25 * time.Millisecond)

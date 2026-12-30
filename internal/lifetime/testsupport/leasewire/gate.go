@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
@@ -23,7 +24,7 @@ func Command(directory, mode, role, binary string, deadline time.Time) (*exec.Cm
 	if err != nil {
 		return nil, err
 	}
-	command := exec.Command(executable, "-test.run=^TestShutdownLeaseFixture$", "-test.timeout=45s")
+	command := exec.Command(executable, "-test.run=^TestShutdownLeaseFixture$", hanglimit.ChildTimeout)
 	command.Dir = directory
 	command.Env = raceenv.Prepare([]string{
 		"HOME=" + directory, "PATH=/usr/bin:/bin", Mode + "=" + mode,

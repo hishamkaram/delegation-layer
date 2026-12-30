@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/generationhistory"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func Stage(t *testing.T, saved supervisorref.SupervisorRef, options pueue.Options, publishedData []byte) (supervisorref.SupervisorRef, []byte) {
@@ -26,7 +26,7 @@ func Stage(t *testing.T, saved supervisorref.SupervisorRef, options pueue.Option
 	if err := os.WriteFile(saved.ConfigPath, config, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	current, err := pueue.Bind(ctx, saved.ClientExecutable, saved.ConfigPath, options)
 	probefixture.SettleSupervisorProbeTestClient(t, current, err)

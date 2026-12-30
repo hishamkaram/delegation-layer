@@ -21,6 +21,7 @@ func TestGoroutineLeakGuard(t *testing.T) { goroutinecheck.VerifyInstalled(t) }
 
 func TestAuthenticationCancellationJoinsRawSocket(t *testing.T) {
 	f := newStalledAuthentication(t)
+	started := time.Now()
 	client, err := Connect(f.ctx, f.listener.Addr().String(), nil)
 	if client != nil {
 		if closeErr := client.Close(); closeErr != nil {
@@ -29,6 +30,9 @@ func TestAuthenticationCancellationJoinsRawSocket(t *testing.T) {
 	}
 	if err == nil || client != nil {
 		t.Fatal("stalled authentication was accepted")
+	}
+	if waited := time.Since(started); waited >= hanglimit.Duration {
+		t.Fatalf("only the deadline ended a cancelled authentication, after %s", waited)
 	}
 }
 
@@ -47,7 +51,8 @@ func newStalledAuthentication(t *testing.T) *stalledAuthentication {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
+	// The socket ends by itself at this deadline, after the limit its test allows a cancellation.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*hanglimit.Duration)
 	f := &stalledAuthentication{directory: directory, ctx: ctx, cancel: cancel}
 	t.Cleanup(func() { f.close(t) })
 	f.listener, err = net.Listen("unix", filepath.Join(directory, "bus"))

@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser"
@@ -36,7 +35,7 @@ func TestPauseAfterSessionLossStillRequiresFreeHostAndExecutionLease(t *testing.
 		}
 	})
 	announcePriorSession(t, store.Root)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	s, err := InspectUpgrade(ctx, store.Root, predicate.Default())
 	if err != nil || s.Active || s.Epoch == "" {

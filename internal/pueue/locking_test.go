@@ -310,7 +310,7 @@ func TestFinishPrivateBootstrapRetainsLockForEveryPendingCommand(t *testing.T) {
 		t.Fatal(writeErr)
 	}
 	for _, pending := range fixture.pending {
-		if !awaitPendingNaturally(pending, time.Second) {
+		if !awaitPendingNaturally(pending, hanglimit.Duration) {
 			t.Fatal("pending bootstrap command did not complete")
 		}
 	}
@@ -449,10 +449,10 @@ func TestRecoverSavedRetainsStagedConfigUntilProbeCompletes(t *testing.T) {
 	if writeErr := os.WriteFile(releasePath, nil, 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	if !awaitPendingNaturally(inFlight.Pending, 2*time.Second) {
+	if !awaitPendingNaturally(inFlight.Pending, hanglimit.Duration) {
 		t.Fatal("version probe remained in flight")
 	}
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(hanglimit.Duration)
 	for time.Now().Before(deadline) {
 		staged, err = filepath.Glob(filepath.Join(filepath.Dir(configPath), ".migration-pueue-*"))
 		if err != nil {
@@ -625,7 +625,7 @@ func TestWaitReadyRejectsParentCancellationAndRetainsPendingOwner(t *testing.T) 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ready := make(chan error, 1)
-	go func() { ready <- waitReady(ctx, fake.client, 2*time.Second) }()
+	go func() { ready <- waitReady(ctx, fake.client, hanglimit.Duration) }()
 	waitForFakeInvocation(t, fake.logPath, "arg=status\n")
 	cancel()
 
@@ -637,7 +637,7 @@ func TestWaitReadyRejectsParentCancellationAndRetainsPendingOwner(t *testing.T) 
 		if err = os.WriteFile(statusGate, []byte("release\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if !awaitPendingNaturally(inFlight.Pending, 5*time.Second) {
+		if !awaitPendingNaturally(inFlight.Pending, hanglimit.Duration) {
 			t.Fatal("cancelled readiness command did not finish within its bound")
 		}
 		fake.cleanupPending = nil
@@ -704,7 +704,7 @@ func TestStopRecoveredWaitsForPriorPendingProbeBeforeShutdown(t *testing.T) {
 		}
 	}
 	cleanup := startTestCall(scope, func() lockCallResult {
-		return lockCallResult{err: stopRecoveredSupervisor(context.Background(), client, 2*time.Second, readinessErr)}
+		return lockCallResult{err: stopRecoveredSupervisor(context.Background(), client, hanglimit.Duration, readinessErr)}
 	})
 	select {
 	case <-cleanup.done:
@@ -730,7 +730,7 @@ func TestStopRecoveredWaitsForPriorPendingProbeBeforeShutdown(t *testing.T) {
 
 func waitForFakeInvocation(t *testing.T, path, invocation string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(hanglimit.Duration)
 	for time.Now().Before(deadline) {
 		log, err := os.ReadFile(path)
 		if err != nil {

@@ -32,6 +32,10 @@ unknown-length transfer past that limit before the helper rejects the file.
 Pueue uses the fallback only when opening the primary request fails; errors
 while copying its body remain failures.
 
+The version-pinned `go install` builds and hash-pinned Python packages run
+through [`retry.sh`](../scripts/tooling/retry.sh), which repeats a failed install
+twice and prints each failure. Tests and checks never use it.
+
 For optional API authentication, supply `DELEGATE_TOOL_DOWNLOAD_TOKEN` in the
 installation command's environment. Unset or empty means anonymous; this
 transport does not discover `GH_TOKEN`, `GITHUB_TOKEN` or GitHub CLI credentials.
@@ -306,8 +310,9 @@ mandatory checks; `make verify-static-gates` proves rejection and acceptance
 with temporary fixtures. Both are included in `make check`, and any finding
 fails the gate.
 
-CI runs these shared source and workflow checks once on Linux; macOS installs
-`make tools-go tools-node` on both platform runners. Go vet, lint, builds,
+CI runs these shared source and workflow checks once on Linux, the only job that
+installs the full `make tools`. The macOS checks job installs
+`make tools-go tools-node`; every other job installs `make tools-go`. Go vet, lint, builds,
 race tests, and Python/Node runtime tests still run on both native hosts. The
 default `make check` runs the shared checks followed by the platform gate.
 The source inventory command, `go run ./cmd/source-inventory --kind python`
@@ -409,6 +414,14 @@ modules. Direct CLI bootstrap removes its feature directory from the import
 search path so its files cannot shadow a standard-library module. Patch the namespace
 the consumer actually imports. `make test-native-harness` discovers acceptance
 tests; `make test-python` includes them once with all maintained Python tests.
+That target runs each test module in its own process, up to four at a time, so a
+test must not depend on another module or on a fixed shared path. Its last lines
+name every failed module and the command that repeats it. A module still running
+after five minutes shows its latest output and the last test it started, so a
+stuck test is named even if the job is killed. Modules end by themselves when the
+runner stops or dies; one inside native code that keeps Python's interpreter lock
+ends when that code returns. To run one module at a time, use
+`python3 scripts/parallel_tests/cli.py --workers 1`.
 
 The shared process registry owns Start, uncertain starts and exact Wait for each
 child. Interactive pipe consumers can pass
@@ -422,13 +435,17 @@ EOF. Existing bounded stdout capture can be combined with this input port.
 `scripts/release_verification/` separately owns release build, installation and
 gate policy, with tests in `scripts/release_tests/`. It may consume shared bounded
 source evidence from acceptance; acceptance does not import release verification.
-Published-skill verification retries only recognized transient HTTP server errors
-on immutable GitHub tree/blob reads. Each request keeps one 60-second execution
-budget, including backoff, across at most three CLI attempts. The receipt's
-`github_source_reads` records safe status, category and attempt facts without
+Every GitHub read of the release verifier is repeated only after a recognized
+transient HTTP server error or an interrupted connection.
+[One classifier](../scripts/release_verification/transport/failure.py) decides
+that from complete `gh` diagnostics. A read has at most three CLI attempts inside
+its one execution budget, including backoff: 30 seconds for the release tag and
+the latest release, 60 for immutable source reads, 120 for API requests and
+release assets, and 600 for artifact downloads. A download starts again from an
+empty file. Receipts record each attempt with a safe category, never the
 private stderr. Permanent, rate-limit, unknown and process-lifecycle failures
-stop; source completeness, size and Git-blob checks still apply. Installer
-mutations and provider tasks are not replayed by this policy.
+stop; source completeness, size and Git-blob checks still apply. Writes to GitHub,
+installer mutations and provider tasks are never replayed by this policy.
 
 The repository-wide acceptance guard and its tests live under
 `scripts/maintainability/ownership/`. Run `make verify-acceptance-ownership`

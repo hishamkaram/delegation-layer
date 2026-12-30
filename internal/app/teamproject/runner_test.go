@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestTeamsProjectRunnerHelper(t *testing.T) {
@@ -50,6 +52,14 @@ type teamsProjectRunResult struct {
 	err   error // Read only after done closes; the runner goroutine is its writer.
 }
 
+// teamsProjectCancelContext is for commands that only a cancellation may stop.
+// The runner requires a deadline and its helper process enforces it alone, so
+// this one outlasts every wait of a test and cannot pass for the cancellation.
+func teamsProjectCancelContext(t *testing.T) (context.Context, context.CancelFunc) {
+	t.Helper()
+	return context.WithTimeout(t.Context(), 5*hanglimit.Duration)
+}
+
 func startBlockedTeamsProjectCommand(t *testing.T, ctx context.Context) (*teamsProjectRunResult, <-chan struct{}) {
 	t.Helper()
 	executable, err := os.Executable()
@@ -84,9 +94,9 @@ func startBlockedTeamsProjectCommand(t *testing.T, ctx context.Context) (*teamsP
 }
 
 func TestTeamsProjectRunnerConcurrentReadsKeepSeparateScopes(t *testing.T) {
-	firstContext, cancelFirst := context.WithTimeout(t.Context(), 20*time.Second)
+	firstContext, cancelFirst := teamsProjectCancelContext(t)
 	defer cancelFirst()
-	secondContext, cancelSecond := context.WithTimeout(t.Context(), 20*time.Second)
+	secondContext, cancelSecond := teamsProjectCancelContext(t)
 	defer cancelSecond()
 	first, firstReady := startBlockedTeamsProjectCommand(t, firstContext)
 	waitTeamsProjectReady(t, first, firstReady)
@@ -95,7 +105,7 @@ func TestTeamsProjectRunnerConcurrentReadsKeepSeparateScopes(t *testing.T) {
 	cancelFirst()
 	select {
 	case <-first.done:
-	case <-time.After(15 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("first cancellation never completed")
 	}
 	if _, err := io.WriteString(second.input, "probe\n"); err != nil {
@@ -105,7 +115,7 @@ func TestTeamsProjectRunnerConcurrentReadsKeepSeparateScopes(t *testing.T) {
 	case <-second.probe:
 	case <-second.done:
 		t.Fatalf("stopping one read stopped its sibling: %v", second.err)
-	case <-time.After(15 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("sibling read did not answer its independent probe")
 	}
 	cancelSecond()
@@ -117,20 +127,20 @@ func waitTeamsProjectReady(t *testing.T, result *teamsProjectRunResult, ready <-
 	case <-ready:
 	case <-result.done:
 		t.Fatalf("native fixture failed before readiness: %v", result.err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("native fixture never became ready")
 	}
 }
 
 func TestTeamsProjectRunnerCancellationJoinsNativeCommand(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := teamsProjectCancelContext(t)
 	defer cancel()
 	result, ready := startBlockedTeamsProjectCommand(t, ctx)
 	select {
 	case <-ready:
 	case <-result.done:
 		t.Fatalf("command failed before the fixture owned its blocking read: %v", result.err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("native fixture never became ready")
 	}
 	cancel()
@@ -139,28 +149,39 @@ func TestTeamsProjectRunnerCancellationJoinsNativeCommand(t *testing.T) {
 		if !errors.Is(result.err, context.Canceled) {
 			t.Fatalf("cancellation was not retained: %v", result.err)
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("cancellation did not join the owned native command")
 	}
 }
 
 func TestTeamsProjectRunnerDeadlineJoinsNativeCommand(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	for budget := range hanglimit.Budgets {
+		if expireBlockedTeamsProjectCommand(t, budget) {
+			return
+		}
+	}
+	t.Fatal("native fixture never became ready inside a deadline")
+}
+
+// expireBlockedTeamsProjectCommand lets budget run out on the owned command. It
+// reports false when that happened before the fixture owned its blocking read.
+func expireBlockedTeamsProjectCommand(t *testing.T, budget time.Duration) bool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	defer cancel()
 	result, ready := startBlockedTeamsProjectCommand(t, ctx)
-	select {
-	case <-ready:
-	case <-result.done:
-		t.Fatalf("command failed before the fixture owned its blocking read: %v", result.err)
-	case <-time.After(10 * time.Second):
-		t.Fatal("native fixture never became ready")
-	}
 	select {
 	case <-result.done:
 		if !errors.Is(result.err, context.DeadlineExceeded) {
 			t.Fatalf("deadline was not retained: %v", result.err)
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(budget + hanglimit.Duration):
 		t.Fatal("deadline did not join the owned native command")
+	}
+	select {
+	case <-ready:
+		return true
+	default:
+		return false
 	}
 }

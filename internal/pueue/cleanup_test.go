@@ -665,7 +665,7 @@ func newMaintenanceProbeFixture(t *testing.T) (supervisorfixture.Paths, *Client)
 
 func newMaintenanceProbeFixtureAtBase(t *testing.T, owner *privateStatusFixture) (supervisorfixture.Paths, *Client) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	fixture, client := owner.bind(t, ctx, Options{ObservationTimeout: 10 * time.Second})
 	seedMaintenanceProbeFixture(t, client)

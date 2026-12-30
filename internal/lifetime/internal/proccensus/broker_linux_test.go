@@ -243,7 +243,7 @@ func (fixture *linuxProcessCensusCancellationFixture) cleanup(t *testing.T) {
 }
 
 func waitForLinuxProcessCensusSignal(signal <-chan struct{}) bool {
-	timer := time.NewTimer(5 * time.Second)
+	timer := time.NewTimer(hanglimit.Duration)
 	defer timer.Stop()
 	select {
 	case <-signal:
@@ -255,7 +255,7 @@ func waitForLinuxProcessCensusSignal(signal <-chan struct{}) bool {
 
 func waitForLinuxCensusWaiters(t *testing.T, broker *Broker, want int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hanglimit.Duration)
 	for time.Now().Before(deadline) {
 		broker.mu.Lock()
 		call := broker.active

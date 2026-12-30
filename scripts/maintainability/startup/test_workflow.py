@@ -56,9 +56,9 @@ class IndependentStartupWorkflowTests(unittest.TestCase):
 
     def test_ci_installs_supervisor_before_the_token_free_prepared_proof(self):
         install = steps(self.job)["Install pinned repository tools"]
-        self.assertIn("make tools", install)
+        self.assertIn("make tools-go\n", install)
         self.assertIn("./scripts/pueue_assets/install.sh", install)
-        self.assertLess(install.index("make tools"), install.index("./scripts/pueue_assets/install.sh"))
+        self.assertLess(install.index("make tools-go"), install.index("./scripts/pueue_assets/install.sh"))
         self.assertLess(self.job.index("- name: Install pinned repository tools"),
                         self.job.index("- name: Prove native infrastructure components only"))
         self.assertEqual(self.job.count("DELEGATE_TOOL_DOWNLOAD_TOKEN"), 1)

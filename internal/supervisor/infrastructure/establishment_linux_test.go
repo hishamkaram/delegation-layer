@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // A prior attempt Close fault is injected as immutable owned state. The target
@@ -72,7 +73,7 @@ func assertOtherCleanupRetained(t *testing.T, result, fault error, entry *ownedR
 
 func awaitOtherCleanupRegistrationClose(t *testing.T, waits *daemonWaitOwner, finished <-chan struct{}) {
 	t.Helper()
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(hanglimit.Duration)
 	defer deadline.Stop()
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()

@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/testutil/goroutinecheck"
 
 	schedulehookcontract "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/hook"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func hookNotice() schedulehookcontract.Notification {
@@ -49,7 +50,7 @@ func TestSchedulerHookRunsThroughNativeOwner(t *testing.T) {
 	hooks := Runner{RunnerExecutable: self, Environment: []string{"PATH=/bin:/usr/bin"}}
 	for _, tc := range []struct{ name, path, want string }{{"success", requiredHookTestExecutable(t, "true"), "succeeded"}, {"failure", requiredHookTestExecutable(t, "false"), "failed"}, {"missing", filepath.Join(t.TempDir(), "missing"), "unavailable"}} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 			defer cancel()
 			got, runErr := hooks.RunHook(ctx, schedulehookcontract.FailureHook{Executable: tc.path, Threshold: 1, Timeout: 3 * time.Second}, hookNotice())
 			if runErr != nil || got != tc.want {
@@ -70,7 +71,7 @@ func TestSchedulerHookTimeoutDoesNotJoinInheritedOutput(t *testing.T) {
 	if err = os.WriteFile(path, []byte("#!/bin/sh\nsleep 30 &\nwait\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	got, runErr := (Runner{RunnerExecutable: self, Environment: []string{"PATH=/bin:/usr/bin"}}).RunHook(ctx, schedulehookcontract.FailureHook{Executable: path, Threshold: 1, Timeout: 250 * time.Millisecond}, hookNotice())
 	if runErr != nil || got != "timed_out" {

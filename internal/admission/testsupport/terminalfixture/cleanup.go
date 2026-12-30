@@ -19,6 +19,7 @@ import (
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func WaitForPrivateTerminalEventRetirement(t *testing.T, ctx context.Context, supervisor *pueue.Client, id int64) {
@@ -44,7 +45,7 @@ func WaitForPrivateTerminalEventRetirement(t *testing.T, ctx context.Context, su
 
 func WaitForPrivateQueueMaintenanceIdle(t *testing.T, ctx context.Context, supervisor *pueue.Client) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, hanglimit.Duration)
 	defer cancel()
 	stateRoot := filepath.Dir(filepath.Dir(supervisor.Binding().ConfigPath))
 	journalPath := filepath.Join(stateRoot, ".supervisor", "queue-maintenance.json")

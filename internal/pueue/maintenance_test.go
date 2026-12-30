@@ -261,7 +261,7 @@ func TestPrivateQueueMaintenanceRecoversAfterElectedProcessDies(t *testing.T) {
 	requestExpectedPrivateQueueMaintenance(t, ctx, fixture.StateRoot, 1)
 	marker := filepath.Join(base, "maintenance-crash-helper.ready")
 	process := startPrivateQueueMaintenanceCrashProcess(t, fixture.StateRoot, marker)
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(hanglimit.Duration)
 	defer deadline.Stop()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()

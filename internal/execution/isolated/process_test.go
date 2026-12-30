@@ -15,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
 	"github.com/hishamkaram/delegation-layer/internal/execution/isolated/receipt"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/goroutinecheck"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
@@ -77,7 +78,7 @@ func TestNativeCommandDedicatedOwnerPreservesNativeArgumentAndDirectoryBytes(t *
 	}
 	argument := []byte("literal-\xfe")
 	want := append(append([]byte{}, argument...), marker...)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	command := exec.Command(executable, "-test.run=^TestNativeCommandExitHelper$", "--", "", string(argument))
 	command.Dir = directory
@@ -96,7 +97,7 @@ func TestNativeCommandDedicatedOwnerPreservesOutputAndNaturalExit(t *testing.T) 
 	}
 	for _, mode := range []string{"success", "exit128"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			command := exec.Command(executable, "-test.run=^TestNativeCommandExitHelper$")
 			command.Dir = t.TempDir()
@@ -128,7 +129,7 @@ func TestNativeCommandNullOutputReportsOnlyProvenCallbackExit(t *testing.T) {
 		code int
 	}{{"success", 0}, {"exit128", 128}} {
 		t.Run(tc.mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			stdin, err := os.CreateTemp(t.TempDir(), "context-")
 			if err != nil {

@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/installation/interrupt"
 	hostclient "github.com/hishamkaram/delegation-layer/internal/scheduler/host/client"
@@ -18,6 +17,7 @@ import (
 	hostretention "github.com/hishamkaram/delegation-layer/internal/scheduler/host/retention"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // Arm only after observing a completed cycle. The next checkpoint is the
@@ -104,7 +104,7 @@ func requireTransferPending(t *testing.T, epoch journal.Epoch) {
 
 func checkTransferStop(t *testing.T, query hostclient.Query, epoch journal.Epoch, explicit bool) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	stopped, err := journal.StopRequested(ctx, query.Store, epoch)
 	if err != nil || stopped != explicit {

@@ -85,7 +85,7 @@ func TestBeginWaitsOnlyForCleanPassivePreflight(t *testing.T) {
 	client := filepath.Join(dir, "pueue")
 	daemon := filepath.Join(dir, "pueued")
 	probeprogram.Pair(t, store.RootID, client, daemon)
-	setup, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	setup, stop := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer stop()
 	if _, err = owner.BindPrivate(setup, client, daemon, pueue.Options{ObservationTimeout: 10 * time.Second, WaitForPendingClose: true}); err != nil {
 		t.Fatal(err)
@@ -153,7 +153,7 @@ func TestCompletionRefusesChangedDeviceBeforeSupervisorControl(t *testing.T) {
 	dir := filepath.Join(owner.Base(), "bundle")
 	client, daemon := filepath.Join(dir, "pueue"), filepath.Join(dir, "pueued")
 	probeprogram.Pair(t, store.RootID, client, daemon)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if _, err = owner.BindPrivate(ctx, client, daemon, pueue.Options{ObservationTimeout: 10 * time.Second, WaitForPendingClose: true}); err != nil {
 		t.Fatal(err)

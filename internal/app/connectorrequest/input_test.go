@@ -13,6 +13,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 
 	"golang.org/x/sys/unix"
 )
@@ -94,7 +95,7 @@ func runConnectorJSONInputChild(t *testing.T, args []string) {
 			t.Error(closeErr)
 		}
 	})
-	child := exec.Command(executable, "-test.run=^TestConnectorJSONInputProcess$", "-test.count=1", "-test.timeout=5s")
+	child := exec.Command(executable, "-test.run=^TestConnectorJSONInputProcess$", "-test.count=1", hanglimit.ChildTimeout)
 	child.Env = append(os.Environ(), "DELEGATE_CONNECTOR_INPUT_FIXTURE="+string(encoded))
 	child.Stdin = reader
 	output, runErr := child.CombinedOutput()

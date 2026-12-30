@@ -22,6 +22,7 @@ import (
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestOpenOperationCreatesImmutableRequestOutsideOrdinaryTasks(t *testing.T) {
@@ -190,7 +191,8 @@ func TestInspectionStartClaimDoesNotCrossOperationDeadlineWithBackgroundWhileCon
 
 func TestInspectionStartClaimDoesNotCrossOperationDeadlineWithLaterCallerDeadlineWhileControlLockHeld(t *testing.T) {
 	assertInspectionStartClaimCannotCrossDeadline(t, func(op *Operation, claimAt, operationDeadline time.Time) (*StartPermit, error) {
-		ctx, cancel := context.WithDeadline(context.Background(), operationDeadline.Add(time.Second))
+		// Later than the wait below, so stopping only here cannot pass.
+		ctx, cancel := context.WithDeadline(context.Background(), operationDeadline.Add(2*hanglimit.Duration))
 		defer cancel()
 		return op.ClaimStartContext(ctx, claimAt)
 	})
@@ -237,7 +239,7 @@ func assertInspectionStartClaimCannotCrossDeadline(t *testing.T, claim func(*Ope
 		permit *StartPermit
 		err    error
 	}
-	timer := time.NewTimer(time.Until(deadline) + time.Second)
+	timer := time.NewTimer(time.Until(deadline) + hanglimit.Duration)
 	select {
 	case claimResult = <-claimDone:
 		timer.Stop()

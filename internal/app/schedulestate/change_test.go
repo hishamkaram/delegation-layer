@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
 	schedulestorage "github.com/hishamkaram/delegation-layer/internal/scheduler/storage"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type pauseResult struct {
@@ -98,7 +99,7 @@ func TestScheduleConcurrentPauseUsesStoreCAS(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	entered, release := make(chan struct{}, 2), make(chan struct{})
 	results := make(chan pauseResult, 2)

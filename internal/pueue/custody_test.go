@@ -304,7 +304,7 @@ func TestScheduledPrivateMaintenancePendingRemovalRetainsLeaseAfterCustody(t *te
 		if !call.result.available {
 			t.Fatal("private maintenance was not run")
 		}
-	case <-time.After(20 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Fatal("pending removal did not resume after its natural completion")
 	}
 	record := readPrivateMaintenanceRecordForTest(t, fixture.StateRoot)

@@ -8,13 +8,13 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/commandoutput"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 
 	isolatedcmd "github.com/hishamkaram/delegation-layer/internal/execution/isolated"
 	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
 )
 
@@ -61,7 +61,7 @@ func TestNativeRunnerProbeDiscardsLargeOutputAndJoinsExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	args := []string{"--gateway-service-runner-callback", "large-output"}
 	result, err := runner.Run(ctx, executable, args)
@@ -99,7 +99,7 @@ func TestNativeRunnerUsesAbsoluteControlDirectoryAndJoinsExit(t *testing.T) {
 		exitCode int
 	}{{"success", 0}, {"failure", 23}} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			result, runErr := runner.Run(ctx, executable, []string{"--gateway-service-runner-callback", tc.name})
 			if runErr != nil {

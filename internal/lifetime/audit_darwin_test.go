@@ -209,7 +209,7 @@ func TestDarwinProcessScopeCleansReparentedSession(t *testing.T) {
 		t.Fatal("marked reparented child was not retained by the process scope")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	if err = fixture.scope.Terminate(ctx, []launchidentity.LaunchRef{fixture.root.ref}); err != nil {
 		t.Fatalf("reparented-session Terminate: %v", err)

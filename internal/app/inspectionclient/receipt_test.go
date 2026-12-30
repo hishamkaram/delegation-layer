@@ -77,7 +77,7 @@ func TestResumeManagedInspectionWorkerReturnsUnprovenReceipt(t *testing.T) {
 		t.Fatal("an ordinary worker failure was classified as uncertain durability")
 	}
 
-	retry, cancelRetry := context.WithTimeout(ctx, 5*time.Second)
+	retry, cancelRetry := context.WithTimeout(ctx, hanglimit.Duration)
 	defer cancelRetry()
 	client, identity, err = inspectionclient.Resume(retry, operation, operation.Request().Binding.Supervisor, options)
 	if err != nil || client == nil || identity.NumericTaskID == nil || *identity.NumericTaskID != 7 {

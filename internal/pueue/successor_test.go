@@ -6,7 +6,6 @@ import (
 	"maps"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/generationhistory"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/generationfixture"
@@ -17,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestResolvePrivateSupervisorSuccessorRequiresConnectedPublishedHistory(t *testing.T) {
@@ -81,7 +81,7 @@ func TestPrivateSupervisorMigrationEdgeCompleteRequiresExactStoppedSuccessor(t *
 		t.Run(testCase.name, func(t *testing.T) {
 			root, bindings := generationfixture.New(t)
 			generationfixture.SeedHistory(t, root, bindings, testCase.history, testCase.published)
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			var complete bool
 			err := WithBootstrapLock(ctx, root, func() error {
@@ -149,7 +149,7 @@ func assertPrivateSuccessorTestResolution(t *testing.T, root string, saved, want
 	} {
 		t.Run(resolver.name, func(t *testing.T) {
 			before := fixturefiles.Tree(t, root)
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 			defer cancel()
 			got, found, err := resolver.resolve(ctx, root, saved)
 			if !errors.Is(err, wantErr) || found != wantFound || got != want {

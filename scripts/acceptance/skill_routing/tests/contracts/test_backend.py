@@ -149,7 +149,10 @@ class BackendTests(RoutingCase):
         self.assertEqual(routing_records.digest(answer_path), recovered["recheck"]["answer"]["sha256"])
         self.assertEqual(answer_path.stat().st_size, recovered["recheck"]["answer"]["length"])
         self.assertTrue(Path(recovered["recheck"]["report_path"]).is_file())
-        self.assertNotIn("raw", json.dumps(recovered))
+        # The response names files below this case's randomly named root, so only the rest may be searched.
+        published = json.dumps(recovered).replace(str(self.root), "")
+        self.assertNotIn("raw", published)
+        self.assertNotIn(answer_path.read_text().strip(), published)
 
         code, duplicate, stderr, _ = self.synthetic_fixture(
             scenario, self.synthetic_task_argv("recheck", task_id), normal("recheck"))

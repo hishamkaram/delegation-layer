@@ -60,18 +60,20 @@ func (a Authority) Prepare(ctx context.Context, summary contract.ScheduleSummary
 }
 
 func (a Authority) Arm(ctx context.Context, claim scheduleoccurrence.Claim) (bool, error) {
+	var failed error // The first try's fault, for a stop that ends the second.
 	for attempt := range 2 {
 		result, claimErr := a.Store.ClaimAndArm(ctx, claim)
 		decision, err := a.resolveClaim(ctx, claim, result, claimErr)
 		if err != nil {
-			return false, err
+			return false, runfailure.Unresolved(failed, err)
 		}
 		if !decision.retry {
 			return decision.invoke, nil
 		}
 		if attempt == 1 {
-			return false, runfailure.StoreError("claim", scheduleoccurrence.ClaimedOccurrence(claim), claimErr)
+			return false, runfailure.StoreError("claim", scheduleoccurrence.ClaimedOccurrence(claim), runfailure.Unresolved(failed, claimErr))
 		}
+		failed = claimErr
 	}
 	return false, fmt.Errorf("%w: claim resolution exhausted", task.ErrInvariantFault)
 }
@@ -108,7 +110,7 @@ func (a Authority) resolveUnknown(ctx context.Context, claim scheduleoccurrence.
 		return false, nil // A readback NEVER authorizes dispatch.
 	}
 	if !runfailure.OnlyCauses(readErr, fs.ErrNotExist) {
-		return false, runfailure.StoreError("claim readback", scheduleoccurrence.ClaimedOccurrence(claim), readErr)
+		return false, runfailure.StoreError("claim readback", scheduleoccurrence.ClaimedOccurrence(claim), runfailure.Unresolved(claimErr, readErr))
 	}
 	if claimErr != nil && runfailure.OnlyCauses(claimErr, contract.ErrConflict) {
 		_, readErr = a.Store.GetSchedule(ctx, claim.ScheduleID)
@@ -118,7 +120,7 @@ func (a Authority) resolveUnknown(ctx context.Context, claim scheduleoccurrence.
 		return false, fmt.Errorf("%w: unknown claim without error", task.ErrInvariantFault)
 	}
 	if ctx.Err() != nil {
-		return false, ctx.Err()
+		return false, runfailure.Unresolved(claimErr, ctx.Err())
 	}
 	now := a.Clock.Now().UTC()
 	if !tick.WithinClaimWindow(now, claim.Due) {

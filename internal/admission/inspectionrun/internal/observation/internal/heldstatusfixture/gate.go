@@ -11,6 +11,7 @@ import (
 	admissionruntimefixture "github.com/hishamkaram/delegation-layer/internal/admission/testsupport/runtimefixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // Gate holds the observed status command at its completed stage,
@@ -132,7 +133,7 @@ func (gate *Gate) Start(t heldProbeOwner, cancel func(), probe func() (json.RawM
 
 func Await(t *testing.T, done <-chan Result) Result {
 	t.Helper()
-	timer := time.NewTimer(10 * time.Second)
+	timer := time.NewTimer(hanglimit.Duration)
 	defer timer.Stop()
 	select {
 	case got := <-done:
@@ -163,7 +164,7 @@ func RequireFiniteCleanup(t *testing.T, hold func(*testing.T, *Gate)) {
 	case passed := <-finished:
 		t.Fatalf("subtest ended before holding its status command: passed=%t", passed)
 	}
-	timer := time.NewTimer(10 * time.Second)
+	timer := time.NewTimer(hanglimit.Duration)
 	defer timer.Stop()
 	select {
 	case passed := <-finished:

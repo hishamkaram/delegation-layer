@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func ListenSupervisorProbeTestEndpoint(t *testing.T, endpoint string) {
@@ -45,7 +46,7 @@ func SettleSupervisorProbeTestClient(t *testing.T, client *pueue.Client, err err
 	t.Helper()
 	var inFlight *pueue.InFlightError
 	if errors.As(err, &inFlight) && inFlight.Pending != nil {
-		timer := time.NewTimer(10 * time.Second)
+		timer := time.NewTimer(hanglimit.Duration)
 		defer timer.Stop()
 		select {
 		case <-inFlight.Pending.Done():

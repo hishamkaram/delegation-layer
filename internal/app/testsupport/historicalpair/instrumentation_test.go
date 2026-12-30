@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 const historicalSupervisorRaceHelperEnv = "DELEGATE_HISTORICAL_SUPERVISOR_RACE_HELPER"
@@ -38,7 +40,7 @@ func TestHistoricalSupervisorFixtureRaceDetector(t *testing.T) {
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			t.Setenv("GORACE", tc.options)
-			command := exec.Command(executable, "-test.run=^TestHistoricalSupervisorRaceHelper$", "-test.count=1", "-test.timeout=15s")
+			command := exec.Command(executable, "-test.run=^TestHistoricalSupervisorRaceHelper$", "-test.count=1", hanglimit.ChildTimeout)
 			command.Env = append(Options().Environment, historicalSupervisorRaceHelperEnv+"="+tc.mode)
 			output, runErr := command.CombinedOutput()
 			if command.ProcessState == nil || !command.ProcessState.Exited() {

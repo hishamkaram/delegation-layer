@@ -18,13 +18,13 @@ import (
 	"sync"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/testsupport/fixturepath"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/projecttoken"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/projectdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
 
@@ -68,7 +68,7 @@ func write(t *testing.T, path string, data []byte) {
 
 func execute(t *testing.T, f fixture, operation Operation, request Request) Result {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	result, err := Execute(ctx, f.root, operation, request)
 	must(t, err)
@@ -532,7 +532,7 @@ func TestLargeEscapedDirectoryPagesRemainWithinTheFrameBudget(t *testing.T) {
 
 func TestWholeSharedTempIncludesRequestedPrivateLookingFiles(t *testing.T) {
 	f := newFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	tempRoot, _, err := resolveScope(ctx, Scope{Kind: SharedTemp})
 	must(t, err)

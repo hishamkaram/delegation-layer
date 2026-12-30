@@ -21,6 +21,7 @@ import (
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	inspectionfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestReconcileInspectionWorkerUsesInspectionObservationWindow(t *testing.T) {
@@ -63,11 +64,11 @@ func TestReconcileInspectionWorkerRetainsPendingAtContextDeadline(t *testing.T) 
 	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
 	defer cancel()
 	call := fixture.start(t, ctx)
-	readyContext, cancelReady := context.WithTimeout(t.Context(), 10*time.Second)
+	readyContext, cancelReady := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelReady()
 	queuewindow.Wait(t, readyContext, fixture.entered, "status completion gate")
 	ctx.Expire()
-	joinContext, cancelJoin := context.WithTimeout(t.Context(), 10*time.Second)
+	joinContext, cancelJoin := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancelJoin()
 	queuewindow.Wait(t, joinContext, call.done, "expired worker reconciliation")
 
@@ -126,7 +127,7 @@ func TestReconcileInspectionWorkerPreservesReturnedClientStopTimeout(t *testing.
 	var stopped pueue.StopResult
 	t.Cleanup(func() {
 		releaseStop()
-		cleanupContext, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		cleanupContext, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), hanglimit.Duration)
 		defer cancelCleanup()
 		queuewindow.Wait(t, cleanupContext, stopObserved, "stop observer cleanup")
 		if stopped.Pending != nil {
@@ -212,7 +213,7 @@ func (fixture *inspectionWorkerTimeoutFixture) start(t *testing.T, ctx context.C
 	}()
 	t.Cleanup(func() {
 		fixture.release()
-		cleanupContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		cleanupContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), hanglimit.Duration)
 		defer cancel()
 		queuewindow.Wait(t, cleanupContext, call.done, "worker cleanup")
 		queuewindow.Wait(t, cleanupContext, fixture.observerDone, "status observer cleanup")

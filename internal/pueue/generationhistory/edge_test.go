@@ -4,7 +4,6 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/generationhistory"
@@ -15,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/privatepath"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/fixturefiles"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestPrivateSupervisorMigrationCompleteRejectsMismatchedDaemonIdentity(t *testing.T) {
@@ -36,7 +36,7 @@ func TestPrivateSupervisorMigrationEdgePublishedAllowsPendingRecoveryCleanup(t *
 	generationfixture.SeedHistory(t, root, bindings, [][2]string{{"A", "B"}}, "B")
 	generationfixture.Block(t, root, bindings, "recovery alias")
 
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var published, complete bool
 	err := pueue.WithBootstrapLock(ctx, root, func() error {
@@ -76,7 +76,7 @@ func TestPrivateSupervisorMigrationEdgeCompleteRejectsDifferentSuccessorPath(t *
 	history.Migrations[0].Successor.Executable += "-different"
 	fixturefiles.WriteRecord(t, migrationhistory.Path(base), history)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var complete bool
 	err := pueue.WithBootstrapLock(ctx, root, func() error {

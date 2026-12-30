@@ -6,7 +6,6 @@ import (
 	"context"
 	"os/exec"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
 	lifetimebackend "github.com/hishamkaram/delegation-layer/internal/lifetime/backend"
@@ -78,7 +77,7 @@ type nativeProcessGroupFixture struct {
 
 func terminateNativeProcessGroupFixture(t *testing.T, fixture *nativeProcessGroupFixture) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	terminateErr := fixture.scope.Terminate(ctx, []launchidentity.LaunchRef{fixture.launchRef})
 	cancel()
 	if terminateErr != nil {

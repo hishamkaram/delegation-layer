@@ -212,7 +212,7 @@ func TestPrivateMaintenanceAvailabilityDoesNotImplyRemoval(t *testing.T) {
 
 func TestScheduledPrivateMaintenanceCoalescesRequestsAcrossClientsWithoutWaiting(t *testing.T) {
 	scenario := newPrivateTerminalTriggerScenario(t, "cross-client-maintenance", true)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	second, err := BindPrivate(ctx, scenario.fixture.ClientPath, scenario.fixture.DaemonPath,
 		scenario.fixture.StateRoot, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: 10 * time.Second})
 	cancel()
@@ -264,7 +264,7 @@ func TestScheduledPrivateMaintenanceCoalescesRequestsAcrossClientsWithoutWaiting
 func TestScheduledPrivateMaintenanceResumesTimedOutCommandAndDrainsWaitingRequest(t *testing.T) {
 	scenario := newPrivateTerminalTriggerScenario(t, "scheduled-maintenance", true)
 	scenario.client.options.ObservationTimeout = 50 * time.Millisecond
-	bindContext, cancelBind := context.WithTimeout(t.Context(), 10*time.Second)
+	bindContext, cancelBind := context.WithTimeout(t.Context(), hanglimit.Duration)
 	second, err := BindPrivate(bindContext, scenario.fixture.ClientPath, scenario.fixture.DaemonPath,
 		scenario.fixture.StateRoot, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: 10 * time.Second})
 	cancelBind()

@@ -67,7 +67,7 @@ def _finish_removed_gate(
         set_failure(receipt, "release_cleanup_failed", "cleanup")
         receipt["completion"] = {"state": "prepared"}
         storage.write_receipt(path, receipt)
-        print("release verification failed: release_cleanup_failed", file=sys.stderr)
+        print("release verification failed: release_cleanup_failed (cleanup)", file=sys.stderr)
         return 1
 
     receipt["verdict"] = final_verdict
@@ -109,6 +109,7 @@ def _finish_retained_gate(
             "retained_paths": paths,
         })
     else:
+        step = receipt["stage"]
         set_failure(receipt, error.code, error.stage)
         receipt["cleanup"]["status"] = "retained-for-investigation"
         retained = paths + [str(item) for item in locations.values() if os.path.lexists(item)]
@@ -117,7 +118,8 @@ def _finish_retained_gate(
         ))
     storage.write_receipt(path, receipt)
     if error is not None:
-        print(f"release verification failed: {error.code}", file=sys.stderr)
+        # A shared client names itself as the stage; the step says which part of the gate used it.
+        print(f"release verification failed: {error.code} ({error.stage}) during {step}", file=sys.stderr)
         return 1
     return 0
 

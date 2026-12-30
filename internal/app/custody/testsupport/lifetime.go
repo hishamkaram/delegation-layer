@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/testsupport/ownerlease"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // LifetimeOpen leaves the recorded lifetime without a termination.
@@ -37,7 +38,7 @@ func RecordLifetime(t *testing.T, td custodyLifetimeRecords, placement *lifetime
 // inspection journal requires.
 func RecordLifetimeUntil(t *testing.T, td custodyLifetimeRecords, placement *lifetimeplacement.LifetimeCustodyPlacement, cause string, deadline time.Time) *lifetimerecord.LifetimeRegistrationRecord {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	owner, err := ownerlease.Acquire(ctx, t, td.AcquireLifetimeOwner)
 	if err != nil {

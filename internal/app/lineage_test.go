@@ -12,7 +12,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
@@ -63,6 +62,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
 	taskpriortermination "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/priortermination"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 )
 
@@ -517,7 +517,7 @@ func assertContinuationSuccessorTestGate(t *testing.T, fixture successorhistory.
 	t.Helper()
 	assertSupervisorProbeTestNoAdmissionAuthority(t, fixture.Store)
 	before := supervisorfixturestore.SnapshotStore(t, fixture.Store.Root)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var got supervisorref.SupervisorRef
 	var err error
@@ -581,7 +581,7 @@ func openContinuationSuccessorTestStoreAt(t *testing.T, root string) *taskdir.St
 		CreatedAt: "2026-10-09T00:00:00Z",
 	})
 	testfile.Write(t, filepath.Join(root, ".maintenance.lock"), nil)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	store, err := openStoreContext(ctx, root, Dependencies{ResourceChecker: resourcecheck.Clear()}.storeDependencies(), false)
 	if err != nil {

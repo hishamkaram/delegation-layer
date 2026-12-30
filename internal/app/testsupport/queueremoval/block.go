@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/admission/testsupport/runtimefixture"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/admission/testsupport/terminalfixture"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type Fixture struct {
@@ -84,7 +84,7 @@ func (fixture *Fixture) releaseForCleanup(t *testing.T) {
 func (fixture *Fixture) AssertCompleted(t *testing.T) {
 	t.Helper()
 	eventfixture.WaitForTestFileContent(t, filepath.Join(fixture.base, "terminal-event-removals"), "7\n")
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if err := pueue.WaitForPrivateQueueMaintenanceIdle(ctx, fixture.root); err != nil {
 		t.Fatal(err)

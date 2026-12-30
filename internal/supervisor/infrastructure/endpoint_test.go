@@ -655,7 +655,7 @@ func launchSequenceEndpointChild(t *testing.T, fixture *componentEntryFixture, m
 			t.Error(closeErr)
 		}
 	}()
-	args := []string{"-test.run=^TestSequenceEndpointCrashChild$", "-test.timeout=15s", "--", "--owner-entry-component-test", mode}
+	args := []string{"-test.run=^TestSequenceEndpointCrashChild$", hanglimit.ChildTimeout, "--", "--owner-entry-component-test", mode}
 	args = append(args, componentArguments(t, fixture)...)
 	child.command = exec.Command(binary, args...)
 	child.command.Stdout, child.command.Stderr = &child.output, &child.output
@@ -685,7 +685,7 @@ func (c *sequenceEndpointChild) join(t *testing.T) {
 	select {
 	case c.result = <-c.done:
 		c.joined = true
-	case <-time.After(20 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		c.fixture.retain = true
 		t.Fatalf("retain component PID %d: exact child Wait unresolved", c.command.Process.Pid)
 	}
@@ -708,7 +708,7 @@ func (c *sequenceEndpointChild) close(t *testing.T) {
 
 func (c *sequenceEndpointChild) awaitPublication(t *testing.T) {
 	t.Helper()
-	if err := c.ready.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+	if err := c.ready.SetReadDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	var ready [1]byte

@@ -30,6 +30,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // refusedPrivateEndpointFixture is a real BindPrivate root whose fixture
@@ -122,7 +123,7 @@ func TestRefusedEndpointWithoutRecordedPIDFailsClosed(t *testing.T) {
 
 	_, err := fixture.bind(t)
 	assertRefusedEndpointReason(t, err, privateEndpointOwnerUnknownReason)
-	ctx, cancel := context.WithTimeout(context.Background(), privateTestObservationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	err = WithBootstrapLockContext(ctx, fixture.StateRoot, func(lockedContext context.Context) error {
 		prepared, prepareErr := PreparePrivateWithLock(lockedContext, fixture.ClientPath, fixture.DaemonPath, fixture.StateRoot, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: privateTestObservationTimeout})
@@ -452,7 +453,7 @@ func TestMissingMigrationBindingIsNotInventedFromRefusal(t *testing.T) {
 	fixture := newRefusedPrivateEndpointFixture(t)
 	bindingPath := filepath.Join(fixture.StateRoot, privatepath.SupervisorDirectory, "supervisor.identity.json")
 	fixturefiles.Remove(t, bindingPath)
-	ctx, cancel := context.WithTimeout(context.Background(), privateTestObservationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	err := WithBootstrapLockContext(ctx, fixture.StateRoot, func(lockedContext context.Context) error {
 		current, prepareErr := PreparePrivateForMigrationWithLock(lockedContext, fixture.ClientPath, fixture.DaemonPath, fixture.StateRoot, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: privateTestObservationTimeout})
@@ -489,7 +490,7 @@ func TestBindPrivateClosesRefusedEndpointOfAbsentRecordedDaemon(t *testing.T) {
 func TestRecoverPrivateEntersExclusiveClosureForRefusedEndpoint(t *testing.T) {
 	fixture := newRefusedPrivateEndpointFixture(t)
 	saved := fixture.client.Binding()
-	ctx, cancel := context.WithTimeout(context.Background(), privateTestObservationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 
 	recovery, err := AttemptPrivateRecovery(ctx, fixture.StateRoot, saved, fixture.ClientPath, fixture.DaemonPath, Options{PrivateGenerationGuard: allowPrivateGenerationForTest{}, DaemonStartGuard: allowDaemonStartForTest{}, ObservationTimeout: privateTestObservationTimeout})

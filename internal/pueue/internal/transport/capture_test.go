@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/queuefixture"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/transporttest"
@@ -19,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestStatusCaptureStreamsLargeQueueThroughNaturalWait(t *testing.T) {
@@ -167,7 +167,7 @@ func statusCaptureTestWait(t *testing.T, pending *transport.Pending) transport.C
 	t.Helper()
 	// Allow race instrumentation and large fixtures a separate setup bound;
 	// this timeout observes the owned process without canceling it.
-	result, err := transport.ObserveCommand(t.Context(), pending, 10*time.Second)
+	result, err := transport.ObserveCommand(t.Context(), pending, hanglimit.Duration)
 	if transport.PendingFrom(err) != nil {
 		t.Fatalf("finite status fixture did not complete: %v", err)
 	}

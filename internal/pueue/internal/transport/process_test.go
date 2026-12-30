@@ -74,7 +74,7 @@ func TestObserveCommandDetachesCallerWithoutStoppingProcess(t *testing.T) {
 func TestObserveCommandDrainsAndCapsControlOutput(t *testing.T) {
 	executable := testsupport.FiniteExecutable(t, "dd if=/dev/zero bs=1048577 count=1 2>/dev/null")
 	pending := transport.StartOwned(exec.Command(executable))
-	result, err := transport.ObserveCommand(context.Background(), pending, 2*time.Second)
+	result, err := transport.ObserveCommand(context.Background(), pending, hanglimit.Duration)
 	if !errors.Is(err, protocol.ErrControlLimit) {
 		t.Fatalf("expected output limit, got %v", err)
 	}

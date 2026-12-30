@@ -10,11 +10,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/internal/scopepoll"
 	lifetimeplan "github.com/hishamkaram/delegation-layer/internal/lifetime/plan"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestCgroupHelperWaitsAfterPIDCollision(t *testing.T) {
@@ -57,7 +57,7 @@ func TestCgroupHelperWaitsAfterPIDCollision(t *testing.T) {
 
 func settleDescendantProbe(t *testing.T, scope *lifetime.Scope) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	// A regressing helper could leave its finite five-second child adopted.
 	// Wait it out and let the same scope reap it even after a failed assertion.

@@ -16,6 +16,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/execution/isolated/receipt"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 const nativeWaitRole = "DELEGATE_NATIVE_WAIT_TEST_ROLE"
@@ -66,7 +67,7 @@ func nativeWaitHelper(t *testing.T, role string) *exec.Cmd {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(executable, "-test.run=^TestNativeCommandTerminationPreservesDirectWait$", "-test.timeout=45s")
+	command := exec.Command(executable, "-test.run=^TestNativeCommandTerminationPreservesDirectWait$", hanglimit.ChildTimeout)
 	command.Env = append(os.Environ(), nativeWaitRole+"="+role)
 	command.Dir = "."
 	return command
@@ -84,7 +85,7 @@ func checkNativeCommandWait(t *testing.T, pending bool) {
 		t.Fatal(err)
 	}
 	defer closeNativeWaitFiles(t, ready, output)
-	if err = ready.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+	if err = ready.SetReadDeadline(time.Now().Add(hanglimit.Duration)); err != nil {
 		t.Fatal(err)
 	}
 	owner, err := newNativeCommandLifetime(t.Context(), id)
@@ -157,7 +158,7 @@ func assertNativeWaitOutcome(t *testing.T, command *exec.Cmd, descendant int, wa
 }
 
 func awaitNativeStop(owner *nativeCommandLifetime) error {
-	watchdog := time.Now().Add(10 * time.Second)
+	watchdog := time.Now().Add(hanglimit.Duration)
 	for time.Now().Before(watchdog) {
 		owner.mu.Lock()
 		stopped := owner.stopped

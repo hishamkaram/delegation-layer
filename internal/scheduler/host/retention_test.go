@@ -93,7 +93,7 @@ func TestHostReportsRetentionDisabledByDefault(t *testing.T) {
 
 func eventuallyRetention(t *testing.T, query hostclient.Query, predicate func(hostretention.Status) bool) hostretention.Status {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	var last hostretention.Status
 	var lastErr error

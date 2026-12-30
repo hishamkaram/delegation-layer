@@ -7,13 +7,13 @@ import (
 	"os"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice"
 	servicedef "github.com/hishamkaram/delegation-layer/internal/gatewayservice/definition"
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/guiupgrade"
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/profilefixture"
 	"github.com/hishamkaram/delegation-layer/internal/gatewayservice/internal/upgradefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // initialManager represents a live GUI domain with no service registered.
@@ -49,7 +49,7 @@ func installedRequest(t *testing.T) guiupgrade.Request {
 	t.Helper()
 	layout := profilefixture.New(t)
 	runner := &initialManager{domain: "gui/" + strconv.Itoa(os.Getuid())}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	t.Cleanup(cancel)
 	manager, err := gatewayservice.New(gatewayservice.Config{
 		Platform: servicedef.MacOS, ProfileDirectory: layout.Profile, Executable: layout.Executable, Directory: layout.Units,

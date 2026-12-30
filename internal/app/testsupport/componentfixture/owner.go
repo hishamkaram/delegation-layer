@@ -11,10 +11,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type Lifetime uint8
@@ -24,7 +24,8 @@ const (
 	Persistent
 )
 
-const CleanupTimeout = 10 * time.Second
+// CleanupTimeout only bounds cleanup that never finishes.
+const CleanupTimeout = hanglimit.Duration
 
 type guardCall struct{ kind string }
 

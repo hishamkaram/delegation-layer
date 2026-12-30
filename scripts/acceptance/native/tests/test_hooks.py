@@ -18,10 +18,11 @@ from scripts.acceptance.evidence.files import digest, read_json, write_json
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.native import extensions, hooks, workflow
 from scripts.acceptance.native.bindings import ProviderRuntimeBindings
+from scripts.acceptance.native.compatibility import hook as hook_helper
 from scripts.acceptance.native.compatibility.fixture import FixtureEvent
 from scripts.acceptance.native.compatibility.journal import Journal
 from scripts.acceptance.native.errors import BlockedFailure
-from scripts.acceptance.native.tests.support import lifetime_closure_source
+from scripts.acceptance.native.tests.support import configured_words, lifetime_closure_source
 from scripts.acceptance.native.tests import extension as extension_fixtures
 from scripts.acceptance.testing.record_fixtures import object_at
 
@@ -126,13 +127,16 @@ class HookConsumerTests(unittest.TestCase):
             owner = self.owner(kind)
             text = hooks.configuration(owner.extension_fixture, hooks.selection(owner.args),
                                        Path(sys.executable), extensions.SERVER_NAME)
-            value = tomllib.loads(text)["hooks"]["PreToolUse"][0]
+            document = tomllib.loads(text)
+            value = document["hooks"]["PreToolUse"][0]
             self.assertEqual(value["matcher"], ".*compatibility_write$")
             handler = value["hooks"][0]
             self.assertEqual(handler["onFailure"], "block")
             self.assertEqual(handler["type"], "command" if kind == "command" else "mcp_tool")
-            self.assertNotIn("trust", text)
-            self.assertNotIn("bypass", text)
+            words = configured_words(document, {str(Path(sys.executable)), str(Path(hook_helper.__file__)),
+                                                str(owner.extension_fixture.path)})
+            for forbidden in ("trust", "bypass"):
+                self.assertNotIn(forbidden, "\n".join(words))
 
     def test_missing_control_and_unobservable_exec_block_before_native_launch(self):
         owner = self.owner(result="fail")

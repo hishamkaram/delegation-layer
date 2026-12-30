@@ -24,6 +24,7 @@ import (
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	fixturequeue "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/queue"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
 
@@ -189,7 +190,7 @@ func (f *runtimeOrphanNative) pinRoot() error {
 
 func (f *runtimeOrphanNative) observe(t *testing.T) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	f.observeQueue(t, ctx)
 }

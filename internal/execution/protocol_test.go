@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/runfixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/transport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 // echoedMachine reports each received line and is complete once the test has
@@ -28,7 +29,7 @@ func (p *echoedMachine) Complete() error { return nil }
 
 // protocolHangWatchdog only bounds a wait that a regression would leave stuck.
 // It is not a latency requirement and never orders events.
-const protocolHangWatchdog = 5 * time.Second
+const protocolHangWatchdog = hanglimit.Duration
 
 // releaseFile closes f unless an earlier owner, such as the engine, already did.
 func releaseFile(t *testing.T, f *os.File) error {

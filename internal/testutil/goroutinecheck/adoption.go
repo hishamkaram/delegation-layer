@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 )
 
@@ -35,7 +36,7 @@ func VerifyInstalled(t *testing.T) {
 		code int
 	}{{mode: "clean"}, {mode: "leak", code: 1}} {
 		// This is a fixture hang watchdog, not a runtime latency requirement.
-		command := exec.Command(executable, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.timeout=15s")
+		command := exec.Command(executable, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", hanglimit.ChildTimeout)
 		command.Env = append(raceenv.Prepare(os.Environ()), fixtureMode+"="+fixture.mode)
 		output, runErr := command.CombinedOutput()
 		code := 0

@@ -15,6 +15,7 @@ if __package__ in (None, ""):
 
 from scripts.release_verification import installation
 from scripts.release_verification.archive import location as gate_location
+from scripts.release_verification.transport import repeat
 from scripts.acceptance.evidence import source as release_commands
 from scripts.release_tests.archive.fixture import ArchiveCase, TAG, REVISION, RELEASE_COMMIT, SECRET
 
@@ -128,7 +129,8 @@ class ReleaseArchiveVerificationTests(ArchiveCase):
         command = next(row for row in receipt["commands"] if row["name"] == "delegate-providers")
         self.assertEqual(command["exit_code"], 17)
 
-    def test_successful_archive_smoke_cleans_owned_assets_and_extraction(self):
+    def prepare_smoke(self, *, dropped: bool = False) -> tuple[Path, Path, Path]:
+        """Publish this archive through a fake ``gh``; ``dropped`` cuts the first try of every command."""
         source = self.root / "download-source"
         source.mkdir()
         shutil.copy2(self.assets / self.archive_name, source / self.archive_name)
@@ -139,8 +141,17 @@ class ReleaseArchiveVerificationTests(ArchiveCase):
         extract_dir = destination / "extracted"
         self.receipt_path = self.root / "smoke-receipt.json"
         gh = self.fake_bin / "gh"
+        archive = destination / self.archive_name
+        drop = (
+            "printf '%s\\n' \"$1 $2\" >>\"$0.calls\"\n"
+            "if [ \"$(grep -cxF \"$1 $2\" \"$0.calls\")\" -eq 1 ]; then\n"
+            f"  [ \"$1\" != release ] || printf 'PK cut' >'{archive}'\n"
+            "  printf 'unexpected EOF\\n' >&2\n  exit 1\nfi\n"
+            # The real command refuses to replace a file unless it is told to.
+            f"case \"$*\" in *--clobber*) ;; *) [ ! -e '{archive}' ] || exit 1 ;; esac\n"
+        ) if dropped else ""
         gh.write_text(
-            "#!/bin/sh\n"
+            "#!/bin/sh\n" + drop +
             "case \"$*\" in\n"
             "  *'git/ref/tags/v1.2.3'*) printf 'refs/tags/v1.2.3\\tcommit\\t" + RELEASE_COMMIT + "\\n' ;;\n"
             "  *'git/tags/'*) printf 'commit\\t" + RELEASE_COMMIT + "\\n' ;;\n"
@@ -153,6 +164,19 @@ class ReleaseArchiveVerificationTests(ArchiveCase):
             encoding="utf-8",
         )
         gh.chmod(0o755)
+        return smoke_runner, destination, extract_dir
+
+    def test_an_interrupted_release_read_and_download_start_again(self):
+        smoke_runner, destination, extract_dir = self.prepare_smoke(dropped=True)
+        with patch.dict(os.environ, {"RUNNER_TEMP": str(smoke_runner)}), patch.object(repeat, "sleep") as pause:
+            self.assertEqual(self.verify(mode="archive-smoke", assets_dir=destination, extract_dir=extract_dir), 0)
+        self.assertEqual([call.args for call in pause.call_args_list], [(1,), (1,)])
+        rows = [(row["stage"], row["category"]) for row in self.load_receipt()["github_source_reads"]]
+        self.assertEqual(rows, [(stage, category) for stage in ("github-release-ref", "github-release-download")
+                                for category in ("connection_error", "command_succeeded")])
+
+    def test_successful_archive_smoke_cleans_owned_assets_and_extraction(self):
+        smoke_runner, destination, extract_dir = self.prepare_smoke()
         with patch.dict(os.environ, {"RUNNER_TEMP": str(smoke_runner)}):
             result = self.verify(mode="archive-smoke", assets_dir=destination, extract_dir=extract_dir)
         self.assertEqual(result, 0)

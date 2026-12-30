@@ -218,7 +218,7 @@ jobs:
         if: ${{ needs.changes.outputs.full == 'true' }}
         env:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: make tools
+        run: make tools-go
 
       - name: Install pinned supervisor test binaries
         if: ${{ needs.changes.outputs.full == 'true' }}
@@ -519,7 +519,7 @@ jobs:
       - name: Install platform tools
         env:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: make tools-go tools-node
+        run: make tools-go
 
       - name: Install pinned supervisor test binaries
         env:
@@ -586,7 +586,7 @@ jobs:
       - name: Install platform tools
         env:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: make tools-go tools-node
+        run: make tools-go
 
       - name: Install pinned supervisor test binaries
         env:
@@ -789,7 +789,7 @@ jobs:
         env:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
         run: |
-          make tools
+          make tools-go
           ./scripts/pueue_assets/install.sh
       - name: Prove native infrastructure components only
         shell: bash
@@ -885,7 +885,7 @@ jobs:
         env:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
         run: |
-          make tools
+          make tools-go
           ./scripts/pueue_assets/install.sh
       - name: Prove warm controls, cold nested survival and refused leader cleanup
         env:
@@ -945,7 +945,7 @@ jobs:
       - name: Install pinned tools
         env:
           DELEGATE_TOOL_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: make tools
+        run: make tools-go
 
       - name: Verify pinned tool versions
         run: make tool-versions

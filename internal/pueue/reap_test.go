@@ -97,7 +97,7 @@ func awaitDaemonBirth(t *testing.T, birth func() (processidentity.ProcessRef, bo
 	if birth == nil {
 		t.Fatal("started child has no birth future")
 	}
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(hanglimit.Duration)
 	defer deadline.Stop()
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
@@ -119,7 +119,7 @@ func startDaemonBirthTestChild(t *testing.T, fixture *daemonWaitFixture, observe
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(binary, "-test.run=^TestDaemonWaitHelper$", "-test.timeout=10s")
+	command := exec.Command(binary, "-test.run=^TestDaemonWaitHelper$", hanglimit.ChildTimeout)
 	options := fixture.options(nil)
 	command.Env, command.Dir = options.Environment, fixture.root
 	command.Stdout, command.Stderr = io.Discard, io.Discard
@@ -207,7 +207,7 @@ func assertDaemonBirthGetterUnready(t *testing.T, birth func() (processidentity.
 
 func awaitDaemonBirthChildExit(t *testing.T, reference processidentity.ProcessRef) {
 	t.Helper()
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(hanglimit.Duration)
 	defer deadline.Stop()
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
@@ -251,7 +251,7 @@ func TestDaemonWaitHelper(t *testing.T) {
 	if address == "" {
 		return
 	}
-	connection, err := net.DialTimeout("tcp", address, 5*time.Second)
+	connection, err := net.DialTimeout("tcp", address, hanglimit.Duration)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,7 @@ func newDaemonWaitFixture(t *testing.T) *daemonWaitFixture {
 		t.Fatal(err)
 	}
 	fixture.executable = filepath.Join(fixture.root, "daemon")
-	source := "#!/bin/sh\nexec '" + strings.ReplaceAll(binary, "'", "'\"'\"'") + "' -test.run '^TestDaemonWaitHelper$' -test.timeout 10s\n"
+	source := "#!/bin/sh\nexec '" + strings.ReplaceAll(binary, "'", "'\"'\"'") + "' -test.run '^TestDaemonWaitHelper$' " + hanglimit.ChildTimeout + "\n"
 	supervisorfixture.WriteExecutable(t, fixture.executable, source)
 	return fixture
 }
@@ -512,7 +512,7 @@ func joinDaemonWait(t *testing.T, done <-chan struct{}) bool {
 	select {
 	case <-done:
 		return true
-	case <-time.After(10 * time.Second):
+	case <-time.After(hanglimit.Duration):
 		t.Error("owned daemon Wait did not finish")
 		return false
 	}

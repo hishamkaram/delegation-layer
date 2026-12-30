@@ -25,6 +25,7 @@ import (
 	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/supervisorroot"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/raceenv"
 	socketroot "github.com/hishamkaram/delegation-layer/internal/testutil/socketfixture"
 )
@@ -147,7 +148,7 @@ func (owned *nativePrivateBindingFixture) prepareManagedCleanup(ctx context.Cont
 
 func (owned *nativePrivateBindingFixture) cleanup(t *testing.T) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), testsupport.NativeObservationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	if stopErr := owned.stop(ctx); stopErr != nil {
 		owned.lifetime.retained = true
@@ -316,7 +317,7 @@ func (fixture nativePrivateSupervisorFixture) stopRecordedDaemon(t *testing.T, c
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), testsupport.NativeObservationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	if err = client.Shutdown(ctx); err != nil {
 		t.Fatal(err)
@@ -435,7 +436,7 @@ func TestPrivateSupervisorNativeEndpointObservations(t *testing.T) {
 
 func assertNativeEndpointObservations(t *testing.T, clients map[string]*Client, want PrivateEndpointState) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), testsupport.NativeObservationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
 	defer cancel()
 	for path, client := range clients {
 		status, statusErr := privateReadyAttempt(ctx, client)

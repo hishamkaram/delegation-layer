@@ -12,11 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"time"
 
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	lifetimesession "github.com/hishamkaram/delegation-layer/internal/lifetime/session"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 type nativeSchedulerCommand struct {
@@ -96,7 +96,7 @@ func (c *nativeSchedulerCommand) wait(ctx context.Context) error {
 }
 
 func (f *nativeSchedulerFixture) control(ctx context.Context, arguments []string, expected ...int) (nativeSchedulerResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, hanglimit.Duration)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return nativeSchedulerResponse{}, err

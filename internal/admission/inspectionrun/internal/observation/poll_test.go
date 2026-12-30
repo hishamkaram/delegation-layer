@@ -37,6 +37,7 @@ import (
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -371,7 +372,7 @@ func TestObserveCompletedInspectionRetainsGraceProbeAfterCallerExpiry(t *testing
 	// slow setup cannot consume the window this probe exercises.
 	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
 	done := fixture.startGraceProbe(t, ctx, cancel)
-	if err := gate.AwaitEntered(done, 5*time.Second); err != nil {
+	if err := gate.AwaitEntered(done, hanglimit.Duration); err != nil {
 		t.Fatalf("%v; caller context: %v", err, ctx.Err())
 	}
 	ctx.Expire()
@@ -393,7 +394,7 @@ func TestGraceProbeHandshakeReportsEarlyProbeReturn(t *testing.T) {
 	// probe's own error, not as a watchdog miss that hides it.
 	ctx.Expire()
 	done := fixture.startGraceProbe(t, ctx, cancel)
-	if err := gate.AwaitEntered(done, 5*time.Second); !errors.Is(err, context.DeadlineExceeded) {
+	if err := gate.AwaitEntered(done, hanglimit.Duration); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("handshake hid the probe's early return: %v", err)
 	}
 }
@@ -418,7 +419,7 @@ func holdGraceProbeStatus(t *testing.T, gate *heldstatusfixture.Gate) {
 	fixture := newGraceProbeFixture(t, gate)
 	ctx, cancel := deadlinefixture.NewControllableDeadlineContext(t.Context(), 10*time.Second)
 	done := fixture.startGraceProbe(t, ctx, cancel)
-	if err := gate.AwaitEntered(done, 5*time.Second); err != nil {
+	if err := gate.AwaitEntered(done, hanglimit.Duration); err != nil {
 		t.Fatal(err)
 	}
 }

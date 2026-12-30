@@ -14,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 func TestFreshUpgradeChecksVolumeIdentity(t *testing.T) {
@@ -26,7 +27,7 @@ func TestFreshUpgradeChecksVolumeIdentity(t *testing.T) {
 	dir := filepath.Join(owner.Base(), "bundle")
 	client, daemon := filepath.Join(dir, "pueue"), filepath.Join(dir, "pueued")
 	probeprogram.Pair(t, store.RootID, client, daemon)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	if _, err = owner.BindPrivate(ctx, client, daemon, pueue.Options{ObservationTimeout: 10 * time.Second, WaitForPendingClose: true}); err != nil {
 		t.Fatal(err)

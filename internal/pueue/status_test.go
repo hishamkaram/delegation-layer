@@ -26,6 +26,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/queueobservation"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 	"golang.org/x/sys/unix"
 )
 
@@ -123,7 +124,7 @@ func waitForPrivateTaskObservationEntries(t *testing.T, entered <-chan struct{},
 	for range count {
 		select {
 		case <-entered:
-		case <-time.After(10 * time.Second):
+		case <-time.After(hanglimit.Duration):
 			t.Fatal("private status caller did not enter the shared observation")
 		}
 	}

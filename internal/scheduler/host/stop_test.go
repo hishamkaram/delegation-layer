@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/hostgate"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/host/internal/testsupport/prooffixture"
@@ -32,7 +31,7 @@ func TestHostStopRecoversAcknowledgementFromExactDurableFence(t *testing.T) {
 	process := startHostFixture(t, config)
 	query := queryFor(t, config)
 	ready := eventuallyStatus(t, query, func(status protocol.Status) bool { return status.Ready })
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
 	defer cancel()
 	first, err := hostclient.Stop(ctx, query)
 	if err != nil || !first.Accepted || !first.Stopped {
@@ -206,7 +205,7 @@ func TestStopProvesTheEpochBeforeContactingItsHost(t *testing.T) {
 	if !errors.Is(err, prooferr.ErrUncertainDurability) || refused != (protocol.StopResult{}) || fault.Refused != 1 {
 		t.Fatalf("stop over an unproven epoch = %+v, %v after %d refused proofs; want uncertain durability, no result, one proof", refused, err, fault.Refused)
 	}
-	if status, observeErr := hostclient.Observe(t.Context(), query); observeErr != nil || !status.Ready || status.StopAccepted {
+	if status, observeErr := observeCompletedInstallation(t.Context(), query); observeErr != nil || !status.Ready || status.StopAccepted {
 		t.Fatalf("host after the refused stop = %+v, %v; want it serving with no accepted stop", status, observeErr)
 	}
 	fault.Armed = false
@@ -230,7 +229,7 @@ func TestHostStatusReportsIssueNoBarrier(t *testing.T) {
 	eventuallyStatus(t, query, func(status protocol.Status) bool { return status.Ready })
 	fault := &barrierfixture.All{}
 	query.Store.SetFaultInjector(fault)
-	status, err := hostclient.Observe(t.Context(), query)
+	status, err := observeCompletedInstallation(t.Context(), query)
 	if err != nil || !status.Ready {
 		t.Fatalf("status over failing barriers = %+v, %v; want the ready host", status, err)
 	}

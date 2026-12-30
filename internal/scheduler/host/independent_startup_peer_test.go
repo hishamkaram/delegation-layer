@@ -62,7 +62,7 @@ func TestIndependentStartupPeerProof(t *testing.T) {
 func finishIndependentPeerFixtures(t *testing.T, queries []hostclient.Query, processes []*fixtureProcess) {
 	t.Helper()
 	for _, check := range queries {
-		status, observeErr := hostclient.Observe(t.Context(), check)
+		status, observeErr := observeCompletedInstallation(t.Context(), check)
 		if observeErr != nil || !status.Ready {
 			t.Fatalf("refusal damaged live owner: ready=%t err=%v", status.Ready, observeErr)
 		}
