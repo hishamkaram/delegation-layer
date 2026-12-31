@@ -73,7 +73,7 @@ func Write(w io.Writer, response controlresponse.Envelope) error {
 	if err := scheduleview.WriteHuman(&output, response.Schedule, response.Schedules, response.ScheduleCursor, response.ScheduleWarnings); err != nil {
 		return err
 	}
-	if err := interactionview.WriteHuman(&output, response.Interaction, response.Delivery, response.Events, response.Cursor); err != nil {
+	if err := interactionview.WriteHuman(&output, response.InteractionProvider, response.Interaction, response.Delivery, response.Events, response.Cursor); err != nil {
 		return err
 	}
 	if response.Command == "schedule" && response.Schedule != nil && response.Schedule.Request != nil && output.Len() > 2<<20 {

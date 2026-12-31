@@ -193,6 +193,11 @@ type Control struct {
 // HasAuthor reports whether the control carries a labelled message.
 func (c Control) HasAuthor() bool { return c.Message != nil && c.Message.Author != "" }
 
+// Unanswered reports whether the control is a reply that answers no question.
+func (c Control) Unanswered() bool {
+	return c.Message != nil && c.Message.Kind == "reply" && len(c.Message.Answers) == 0
+}
+
 // WithoutAuthor copies a control for a journal or machine that has no author.
 func (c Control) WithoutAuthor() Control {
 	if c.Message != nil {

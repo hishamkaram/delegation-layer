@@ -1,13 +1,35 @@
 package gatewayinteraction_test
 
 import (
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/responsejson/gatewayinteraction"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 )
+
+// An installed Gateway refuses a response with a field it does not know.
+func TestGatewayGetsNoFieldNewerThanItsContract(t *testing.T) {
+	request := taskinteraction.InteractionRequest{ID: "request", Dismissible: true, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Options: []string{"Blue"}, Multiple: true, Optional: true, MinChoices: 1, MaxChoices: 2}}}
+	message := taskinteraction.InteractionMessage{ID: "message", Kind: "reply", RequestID: "request", Action: "decline"}
+	state := gatewayinteraction.State(&taskinteraction.InteractionState{PendingRequests: []taskinteraction.InteractionRequest{request}, UnansweredRequests: []taskinteraction.InteractionRequest{request}})
+	events := gatewayinteraction.Events([]taskinteraction.InteractionEvent{{Request: &request}, {Message: &message}})
+	encoded, err := json.Marshal([]any{state, events})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"dismissible", "optional", "min_choices", "max_choices", "action"} {
+		if strings.Contains(string(encoded), `"`+field+`"`) {
+			t.Errorf("the Gateway response has %q: %s", field, encoded)
+		}
+	}
+	if !request.Dismissible || !request.Questions[0].Optional || request.Questions[0].MaxChoices != 2 || message.Action != "decline" {
+		t.Fatalf("projection changed its caller's records: %+v %+v", request, message)
+	}
+}
 
 func TestGatewayShowsTheLabelsOfAQuestionWithValues(t *testing.T) {
 	request := taskinteraction.InteractionRequest{ID: "request", Questions: []taskinteraction.InteractionQuestion{

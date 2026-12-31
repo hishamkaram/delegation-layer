@@ -17,7 +17,7 @@ const (
 func Apply(response *controlresponse.Envelope, observed projected.Observation, root string) {
 	FillInspection(response, observed.Inspection)
 	if observed.Interaction != nil {
-		response.Interaction = observed.Interaction
+		response.Interaction, response.InteractionProvider = observed.Interaction, observed.InteractionProvider
 	}
 	if observed.AdmissionObserved {
 		response.Admission = observed.Admission.String()

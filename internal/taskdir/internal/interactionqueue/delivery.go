@@ -66,6 +66,21 @@ func nextQueuedInteraction(events []taskinteraction.InteractionEvent, state task
 	return nil
 }
 
+// askedAgain reports that the provider reused the request ID after this reply
+// was admitted. The reply answers the earlier question, never the later one.
+func askedAgain(reply taskinteraction.InteractionMessage, events []taskinteraction.InteractionEvent) bool {
+	admitted := false
+	for _, event := range events {
+		switch {
+		case event.Message != nil && event.Message.ID == reply.ID:
+			admitted = true
+		case admitted && event.Request != nil && event.Request.ID == reply.RequestID:
+			return true
+		}
+	}
+	return false
+}
+
 func Prepare(message *taskinteraction.InteractionMessage, state taskinteraction.InteractionState) error {
 	message.TurnID = state.TurnID
 	return taskinteraction.ValidateInteractionMessage(*message, state)
@@ -80,9 +95,12 @@ func Next(events []taskinteraction.InteractionEvent, state taskinteraction.Inter
 		return nil, taskinteraction.InteractionDelivery{}
 	}
 	delivery := taskinteraction.InteractionDelivery{MessageID: next.ID, State: "unknown", Reason: "delivery attempted; native acknowledgement pending"}
-	if validationErr := taskinteraction.ValidateInteractionMessage(*next, state); validationErr != nil {
-		delivery.State = "rejected"
-		delivery.Reason = validationErr.Error()
+	refusal := taskinteraction.ValidateInteractionMessage(*next, state)
+	if refusal == nil && askedAgain(*next, events) {
+		refusal = taskinteraction.ErrInteractionRequest
+	}
+	if refusal != nil {
+		delivery.State, delivery.Reason = "rejected", refusal.Error()
 	}
 	return next, delivery
 }

@@ -57,6 +57,13 @@ type InteractionProtocol interface {
 	Encode(taskinteraction.InteractionMessage) ([]byte, error)
 }
 
+// WrittenObserver is implemented by an interactive protocol whose provider never
+// confirms an answer. Written is called once after a message is fully written.
+// The protocol decides which events follow, so it alone resolves a request once.
+type WrittenObserver interface {
+	Written(messageID string) []taskinteraction.InteractionEvent
+}
+
 // ProtocolFault is the invocation error sealed for a machine protocol that
 // ended with err. Provider interpreters read it back to explain a refusal.
 func ProtocolFault(err error) string {

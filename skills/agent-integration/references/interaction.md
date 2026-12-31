@@ -97,7 +97,7 @@ row; use `continue` to keep the predecessor's mode.
    refused, even with `free_text`, with
    `failure.reason_code: answer_is_option_label`. The question is still open:
    reply with the value under a new message ID. `free_text` permits any other
-   answer.
+   answer that is not blank.
    Example:
 
    ```json

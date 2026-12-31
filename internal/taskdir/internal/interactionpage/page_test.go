@@ -52,6 +52,25 @@ func TestInteractionOversizedQuestionNeverEntersJournal(t *testing.T) {
 	testassert.Must(t, td.SealInteraction())
 }
 
+// A provider may show any request within MaxQuestionBytes. The journal must take
+// it when nothing else is open, or a question would fail the task.
+func TestLargestShownQuestionFitsAnEmptyInteraction(t *testing.T) {
+	questions := []taskinteraction.InteractionQuestion{{ID: "q", FreeText: true}}
+	empty, err := controlrecord.MarshalCanonical(questions)
+	testassert.Must(t, err)
+	room := taskinteraction.MaxQuestionBytes - len(empty)
+	for name, text := range map[string]string{"plain": strings.Repeat("x", room), "escaped": strings.Repeat("<", room/6)} {
+		t.Run(name, func(t *testing.T) {
+			_, td := interactionfixture.Start(t, interactionfixture.DefaultBudget)
+			questions[0].Text = text
+			testassert.Must(t, td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{
+				ID: strings.Repeat("a", 32), TurnID: "turn-1", Questions: questions, Blocking: true, Dismissible: true,
+			}}))
+			testassert.Must(t, td.SealInteraction())
+		})
+	}
+}
+
 // Whatever the journal accepts must still be readable once the task ends with
 // every question open and every message refused for the longest reason.
 func TestLargestAcceptedInteractionCanStillBeRefusedAndClosed(t *testing.T) {

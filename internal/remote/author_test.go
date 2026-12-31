@@ -28,7 +28,7 @@ func destination(current bool, sent *[]string) Coordinator {
 		response := remotetest.ResponseFor(request)
 		if request.Operation == protocol.Hello {
 			if current {
-				response.Capabilities = []string{peercheck.InteractionVersionCapability}
+				response.Capabilities = []string{peercheck.InteractionVersionCapability, peercheck.UnansweredReplyCapability}
 			}
 			return response, nil
 		}

@@ -11,6 +11,8 @@ import (
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/selection"
 	"github.com/hishamkaram/delegation-layer/internal/task/lockcontention"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
@@ -54,6 +56,15 @@ const OptionValuesNotShown = "option_values_not_shown"
 // AnswerIsOptionLabel is the reason code of a reply that sent an option's label.
 // The request stays open for a new message that sends the option's value.
 const AnswerIsOptionLabel = "answer_is_option_label"
+
+// AnswersDoNotMatch is the reason code of a reply that left out a required
+// question, named an unknown one or gave an answer its question does not take.
+// The request stays open for a corrected answer under a new message ID.
+const AnswersDoNotMatch = "answers_do_not_match"
+
+// QuestionNeedsAnswer is the reason code of a decline or cancel for a request
+// whose provider only takes an answer. The request stays open.
+const QuestionNeedsAnswer = "question_needs_answer"
 
 // Error keeps the actionable public category and the original local cause.
 // Unknown faults never acquire retry permission through string matching.
@@ -104,6 +115,10 @@ func explainRefusal(result *Error) {
 		result.ReasonCode = OptionValuesNotShown
 	case result.Code == InteractionRequestInvalid && errors.Is(result.cause, choice.ErrLabel):
 		result.ReasonCode, result.NextAction = AnswerIsOptionLabel, "correct_request"
+	case result.Code == InteractionRequestInvalid && errors.Is(result.cause, selection.ErrMismatch):
+		result.ReasonCode, result.NextAction = AnswersDoNotMatch, "correct_request"
+	case result.Code == InteractionRequestInvalid && errors.Is(result.cause, dismissal.ErrNotDismissible):
+		result.ReasonCode, result.NextAction = QuestionNeedsAnswer, "correct_request"
 	}
 }
 
@@ -143,7 +158,7 @@ func interactionRefusal(err error) (Code, bool) {
 		{taskinteraction.ErrInteractionClosed, InteractionClosed},
 		{taskinteraction.ErrInteractionRequest, InteractionRequestInvalid},
 	}
-	details := []error{author.ErrInvalid, choice.ErrInvalid, choice.ErrLabel, choice.ErrValuesNotShown}
+	details := []error{author.ErrInvalid, choice.ErrInvalid, choice.ErrLabel, choice.ErrValuesNotShown, selection.ErrInvalid, selection.ErrMismatch, dismissal.ErrInvalid, dismissal.ErrNotDismissible}
 	for _, refusal := range refusals {
 		if errors.Is(err, refusal.cause) {
 			return refusal.code, prooferr.AllErrorCauses(err, func(cause error) bool {

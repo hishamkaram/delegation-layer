@@ -54,9 +54,11 @@ func projectRequests(requests []taskinteraction.InteractionRequest) []taskintera
 }
 
 func projectRequest(request taskinteraction.InteractionRequest) taskinteraction.InteractionRequest {
+	request.Dismissible = false
 	request.Questions = slices.Clone(request.Questions)
 	for index := range request.Questions {
 		question := &request.Questions[index]
+		question.Optional, question.MinChoices, question.MaxChoices = false, 0, 0
 		if len(question.Choices) != 0 {
 			question.Options, question.Choices = choice.Labels(question.Choices), nil
 		}
@@ -87,7 +89,7 @@ func projectEvent(event taskinteraction.InteractionEvent) taskinteraction.Intera
 	}
 	if event.Message != nil {
 		message := *event.Message
-		message.Author = ""
+		message.Author, message.Action = "", ""
 		event.Message = &message
 	}
 	return event

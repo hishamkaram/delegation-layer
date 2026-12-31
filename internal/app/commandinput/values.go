@@ -115,6 +115,9 @@ type MessageOptions struct {
 	RequestID    string
 	Answers      string
 	AnswersBytes []byte
+	// Dismissal ends the question without an answer: an action of package
+	// dismissal, or empty.
+	Dismissal string
 	// Author is the label the caller chose, or empty for the surface's name.
 	Author string
 }

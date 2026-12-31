@@ -56,3 +56,27 @@ func (p *Protocol) Complete() error {
 	}
 	return nil
 }
+
+// Unconfirmed is a Protocol whose provider never confirms an answer: a written
+// reply is all that ends its question.
+type Unconfirmed struct {
+	Protocol
+	replies map[string]string
+}
+
+func (p *Unconfirmed) Encode(message taskinteraction.InteractionMessage) ([]byte, error) {
+	data, err := p.Protocol.Encode(message)
+	if err == nil && message.Kind == "reply" {
+		p.replies = map[string]string{message.ID: message.RequestID}
+	}
+	return data, err
+}
+
+func (p *Unconfirmed) Written(messageID string) []taskinteraction.InteractionEvent {
+	request, replied := p.replies[messageID]
+	if !replied {
+		return nil
+	}
+	delete(p.replies, messageID)
+	return []taskinteraction.InteractionEvent{{Kind: "resolved", RequestID: request}}
+}

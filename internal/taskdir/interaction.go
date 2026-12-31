@@ -162,6 +162,13 @@ func (td *TaskDir) RecordInteraction(event taskinteraction.InteractionEvent) err
 	})
 }
 
+// JournaledInteraction returns what the journal alone holds. InteractionState
+// also applies the records and the deadline that end an interaction for others.
+func (td *TaskDir) JournaledInteraction() (taskinteraction.InteractionState, error) {
+	_, state, err := td.interactionRecords()
+	return state.InteractionState, err
+}
+
 func (td *TaskDir) InteractionState() (taskinteraction.InteractionState, error) {
 	_, state, err := td.observedInteraction(context.Background())
 	return state, err

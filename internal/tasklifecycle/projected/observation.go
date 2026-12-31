@@ -35,6 +35,8 @@ type Observation struct {
 	LivenessObserved    bool
 	Inspection          *taskfacts.TaskInspection
 	Interaction         *taskinteraction.InteractionState
+	// InteractionProvider asks the questions in Interaction.
+	InteractionProvider string
 	Raw                 []logdescriptor.LogDescriptor
 	Supervisor          *queueview.SupervisorObservation
 	Stops               []taskfacts.StopRecord

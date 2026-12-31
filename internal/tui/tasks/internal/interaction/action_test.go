@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -23,6 +24,11 @@ import (
 )
 
 func newInteractionView(t *testing.T, capabilities taskinteraction.InteractionCapabilities) (Backend, app.Arguments, *taskdir.TaskDir) {
+	t.Helper()
+	return newRequestView(t, capabilities, taskinteraction.InteractionRequest{ID: "native-request", TurnID: "native-turn", Blocking: true, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose a color", Options: []string{"Blue", "Red"}}}})
+}
+
+func newRequestView(t *testing.T, capabilities taskinteraction.InteractionCapabilities, native taskinteraction.InteractionRequest) (Backend, app.Arguments, *taskdir.TaskDir) {
 	t.Helper()
 	store, template, _ := lifecyclefixture.NewAppTestTask(t, false)
 	request, metadata, err := template.PreparedRecords()
@@ -66,7 +72,7 @@ func newInteractionView(t *testing.T, capabilities taskinteraction.InteractionCa
 			return td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "native-turn", Capabilities: &capabilities})
 		},
 		func() error {
-			return td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "native-request", TurnID: "native-turn", Blocking: true, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose a color", Options: []string{"Blue", "Red"}}}}})
+			return td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "request", Request: &native})
 		},
 	} {
 		if err = record(); err != nil {
@@ -157,6 +163,31 @@ func TestReplyFormExampleQueuesExactIdempotentNativeAnswers(t *testing.T) {
 	}
 }
 
+func TestReplyFormCanEndAQuestionWithoutAnAnswer(t *testing.T) {
+	capabilities := taskinteraction.InteractionCapabilities{Version: taskinteraction.CurrentVersion, Clarification: true}
+	optional := taskinteraction.InteractionRequest{ID: "native-request", TurnID: "native-turn", Blocking: true, Dismissible: true, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose a color", Options: []string{"Blue"}, Optional: true}}}
+	for _, test := range []struct{ name, field, value, action string }{
+		{"decline", "Instead of answering", "decline", "decline"},
+		{"cancel", "Instead of answering", "cancel", "cancel"},
+		{"skip every optional question", "Answers JSON", "{}", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			backend, base, td := newRequestView(t, capabilities, optional)
+			action := Reply(backend, base, td.TaskID)
+			a := formfixture.Prepare(t, action, map[string]string{"Request ID": "native-request", test.field: test.value})
+			for range 2 {
+				if feedback := action.Run(t.Context(), a); feedback.Err != nil {
+					t.Fatalf("reply/replay failed: %+v", feedback)
+				}
+			}
+			events := interactionJournal(t, td)
+			if len(events) != 3 || events[2].Message == nil || events[2].Message.Action != test.action || len(events[2].Message.Answers) != 0 {
+				t.Fatalf("form did not queue one reply without answers: %+v", events)
+			}
+		})
+	}
+}
+
 func TestSteerFormQueuesExactIdempotentNativeGuidance(t *testing.T) {
 	backend, base, td := newInteractionView(t, taskinteraction.InteractionCapabilities{Version: taskinteraction.CurrentVersion, Clarification: true, Steering: true})
 	action := Steer(backend, base, td.TaskID)
@@ -185,6 +216,8 @@ func TestInteractionFormsRefuseInvalidOrUnsupportedMessagesWithoutMutation(t *te
 	}{
 		{name: "answer array", edits: map[string]string{"Request ID": "native-request", "Answers JSON": `["Blue"]`}},
 		{name: "stale request", edits: map[string]string{"Request ID": "stale-request", "Answers JSON": `{"color":["Blue"]}`}, wantKind: taskinteraction.ErrInteractionRequest},
+		{name: "decline of a request that needs an answer", edits: map[string]string{"Request ID": "native-request", "Instead of answering": "decline"}, wantKind: dismissal.ErrNotDismissible},
+		{name: "decline with an answer", edits: map[string]string{"Request ID": "native-request", "Instead of answering": "decline", "Answers JSON": `{"color":["Blue"]}`}},
 		{name: "unsupported steering", steer: true, edits: map[string]string{"Brief text": "Keep the scope."}, wantKind: taskinteraction.ErrInteractionUnavailable},
 	} {
 		t.Run(test.name, func(t *testing.T) {

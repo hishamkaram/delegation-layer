@@ -127,6 +127,9 @@ func (c Coordinator) Observe(ctx context.Context, reference *Reference, operatio
 }
 
 func (c Coordinator) Control(ctx context.Context, reference *Reference, operation protocol.Operation, control protocol.Control) (protocol.Response, error) {
+	if err := c.requireReadable(ctx, reference, control); err != nil {
+		return protocol.Response{}, err
+	}
 	control, err := reference.SaveControl(ctx, operation, control)
 	if err != nil {
 		return protocol.Response{}, err
@@ -152,6 +155,23 @@ func (c Coordinator) Control(ctx context.Context, reference *Reference, operatio
 		response.Diagnostics = append(response.Diagnostics, author.NotRecorded)
 	}
 	return response, nil
+}
+
+// requireReadable refuses a reply without answers before it is saved when the
+// destination's release rejects such a reply.
+func (c Coordinator) requireReadable(ctx context.Context, reference *Reference, control protocol.Control) error {
+	if !control.Unanswered() {
+		return nil
+	}
+	intent, err := reference.Intent(ctx)
+	if err != nil {
+		return err
+	}
+	err = peercheck.Require(ctx, c, intent.Destination, peercheck.UnansweredReplyCapability)
+	if errors.Is(err, peercheck.ErrCapabilityUnsupported) {
+		return fmt.Errorf("the destination runs an earlier Delegate release that takes only answers; nothing was sent, so answer the question or upgrade that machine: %w", err)
+	}
+	return err
 }
 
 // sendableControl drops the author for a destination of the previous release,

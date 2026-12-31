@@ -113,8 +113,8 @@ func observeTerminalStatus(ctx context.Context, root string, td *taskdir.TaskDir
 
 func observeStoredStatus(ctx context.Context, store *taskdir.Store, td *taskdir.TaskDir, options superroute.SupervisorOptions, catalog commonprovider.Catalog, result *StatusResult) (bool, error) {
 	inspection, err := td.ReportContext(ctx)
-	interaction, interactionErr := interactionview.ReadInteraction(td)
-	result.Interaction, result.Inspection = interaction, inspection
+	interaction, provider, interactionErr := interactionview.ReadInteraction(td)
+	result.Interaction, result.InteractionProvider, result.Inspection = interaction, provider, inspection
 	if !inspection.Terminal() {
 		err = errors.Join(err, interactionErr)
 	}

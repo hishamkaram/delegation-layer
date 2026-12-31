@@ -101,6 +101,35 @@ func TestAnswerToAQuestionAskedAgainIsNotLate(t *testing.T) {
 	requireWinner(t, err, second)
 }
 
+// A provider can withdraw a question and use its ID for another one while the
+// reply to the first still waits. That reply must not answer the second.
+func TestQueuedAnswerNeverReachesAQuestionAskedLater(t *testing.T) {
+	_, td := interactionfixture.Start(t, interactionfixture.DefaultBudget)
+	ask(t, td)
+	stale, fresh := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	_, err := td.SubmitInteraction(answer(stale, "Blue"))
+	testassert.Must(t, err)
+	testassert.Must(t, td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "resolved", RequestID: "question"}))
+	ask(t, td)
+	next, err := td.NextInteraction()
+	testassert.Must(t, err)
+	if next != nil {
+		t.Fatalf("the earlier answer was delivered to the later question: %+v", next)
+	}
+	receipt, err := td.SubmitInteraction(answer(stale, "Blue"))
+	testassert.Must(t, err)
+	if receipt.State != "rejected" || receipt.Reason == "" {
+		t.Fatalf("earlier answer = %+v; want it rejected with a reason", receipt)
+	}
+	_, err = td.SubmitInteraction(answer(fresh, "Red"))
+	testassert.Must(t, err)
+	next, err = td.NextInteraction()
+	testassert.Must(t, err)
+	if next == nil || next.ID != fresh {
+		t.Fatalf("delivered %+v; want the answer to the later question", next)
+	}
+}
+
 var errBarrier = errors.New("injected directory barrier failure")
 
 type refusedBarrier struct{ faultfixture.BaseFaultInjector }

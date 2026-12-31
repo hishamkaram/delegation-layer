@@ -8,9 +8,9 @@ import (
 )
 
 func FillInteraction(response *controlresponse.Envelope, td *taskdir.TaskDir) error {
-	state, err := interactionview.ReadInteraction(td)
+	state, provider, err := interactionview.ReadInteraction(td)
 	if state != nil {
-		response.Interaction = state
+		response.Interaction, response.InteractionProvider = state, provider
 	}
 	return err
 }

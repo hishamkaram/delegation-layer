@@ -5,6 +5,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
 	taskfeedback "github.com/hishamkaram/delegation-layer/internal/tui/tasks/internal/feedback"
@@ -45,10 +46,17 @@ func Reply(backend Backend, base app.Arguments, id string) ui.Action {
 		Fields: []ui.Field{
 			uifield.Text("Request ID", "copy the exact pending request from Inspect/events", "", func(a *app.Arguments, s string) { a.RequestID = s }),
 			uifield.Text("Answers file", "choose a file or inline answers JSON", "", func(a *app.Arguments, s string) { a.Answers = s }),
-			{Label: "Answers JSON", Hint: `JSON object keyed by question ID, e.g. {"color":["Blue"]}; choose JSON or a file`, Multiline: true, Apply: func(a *app.Arguments, s string) error {
+			{Label: "Answers JSON", Hint: `JSON object keyed by question ID, e.g. {"color":["Blue"]}; choose JSON or a file; leave out an optional question to skip it`, Multiline: true, Apply: func(a *app.Arguments, s string) error {
 				if s != "" {
 					a.AnswersBytes = []byte(s)
 				}
+				return nil
+			}},
+			{Label: "Instead of answering", Hint: "empty, or decline or cancel for a dismissible request; the provider may then end its turn", Apply: func(a *app.Arguments, s string) error {
+				if s != "" && s != dismissal.Decline && s != dismissal.Cancel {
+					return dismissal.ErrInvalid
+				}
+				a.Dismissal = s
 				return nil
 			}},
 			authorField(),

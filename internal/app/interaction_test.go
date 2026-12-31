@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +63,29 @@ func TestInteractionCommandArguments(t *testing.T) {
 		{"steer", id, "--brief", "/brief", "--id", "invalid"},
 		{"events", id, "--after", "-1"},
 		{"events", id, "--watch", "-1s"},
+	} {
+		if _, err := ParseArguments(args); err == nil {
+			t.Fatalf("invalid command accepted: %v", args)
+		}
+	}
+}
+
+func TestAReplyTakesExactlyOneAnswerOrDismissal(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	reply := []string{"reply", id, "--request", "question", "--id", id}
+	for _, action := range []string{"decline", "cancel"} {
+		parsed, err := ParseArguments(slices.Concat(reply, []string{"--" + action}))
+		if err != nil || parsed.Dismissal != action || parsed.Answers != "" {
+			t.Fatalf("%s: %+v %v", action, parsed, err)
+		}
+	}
+	for _, args := range [][]string{
+		reply,
+		slices.Concat(reply, []string{"--decline=false"}),
+		slices.Concat(reply, []string{"--decline", "--cancel"}),
+		slices.Concat(reply, []string{"--decline", "--answers", "a.json"}),
+		{"reply", id, "--id", id, "--decline"},
+		{"steer", id, "--id", id, "--brief", "/brief", "--decline"},
 	} {
 		if _, err := ParseArguments(args); err == nil {
 			t.Fatalf("invalid command accepted: %v", args)
@@ -305,7 +329,8 @@ func TestInteractionHumanOutputIncludesQuestionsReceiptsAndCursor(t *testing.T) 
 	response := controlresponse.New("events")
 	response.Cursor = &cursor
 	response.Delivery = &delivery
-	response.Interaction = &taskinteraction.InteractionState{TurnID: "turn", PendingRequests: []taskinteraction.InteractionRequest{{ID: "request", Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose a color", Options: []string{"Blue", "Red"}}}}}, UnansweredRequests: []taskinteraction.InteractionRequest{{ID: "left-open", Questions: []taskinteraction.InteractionQuestion{{ID: "mode", Text: "Choose a mode", Choices: []choice.Choice{{Label: "Fast mode", Value: "opt-7"}}}}}}}
+	response.InteractionProvider = "opencode:run"
+	response.Interaction = &taskinteraction.InteractionState{TurnID: "turn", PendingRequests: []taskinteraction.InteractionRequest{{ID: "request", Dismissible: true, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Choose a color", Options: []string{"Blue", "Red"}, Multiple: true, Optional: true, MinChoices: 1, MaxChoices: 2}}}}, UnansweredRequests: []taskinteraction.InteractionRequest{{ID: "left-open", Questions: []taskinteraction.InteractionQuestion{{ID: "mode", Text: "Choose a mode", Choices: []choice.Choice{{Label: "Fast mode", Value: "opt-7"}}}}}}}
 	response.Events = []taskinteraction.InteractionEvent{
 		{Sequence: 1, Kind: "message", Message: &taskinteraction.InteractionMessage{ID: strings.Repeat("b", 32), Kind: "steer", Text: "old"}},
 		{Sequence: 2, Kind: "message", Message: &taskinteraction.InteractionMessage{ID: delivery.MessageID, Kind: "steer", Text: "new", Author: "lead"}},
@@ -315,7 +340,7 @@ func TestInteractionHumanOutputIncludesQuestionsReceiptsAndCursor(t *testing.T) 
 	if err := responsehuman.Write(&output, response); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`turn_id="turn"`, `request="request"`, `question="color"`, `text="Choose a color"`, `options=["Blue" "Red"]`, `state=sent`, `event={`, `"message_id":"` + delivery.MessageID + `"`, `cursor=3`, `unanswered_request="left-open"`, `choice label="Fast mode" value="opt-7"`, `message_id="` + delivery.MessageID + `" author="lead"`, `message_id="` + strings.Repeat("b", 32) + `" author="unknown author"`} {
+	for _, want := range []string{`turn_id="turn"`, `request="request" blocking=false dismissible=true asked_by="opencode:run"`, `question="color"`, `optional=true min_choices=1 max_choices=2`, `text="Choose a color"`, `options=["Blue" "Red"]`, `state=sent`, `event={`, `"message_id":"` + delivery.MessageID + `"`, `cursor=3`, `unanswered_request="left-open"`, `choice label="Fast mode" value="opt-7"`, `message_id="` + delivery.MessageID + `" author="lead"`, `message_id="` + strings.Repeat("b", 32) + `" author="unknown author"`} {
 		if !strings.Contains(output.String(), want) {
 			t.Fatalf("human response omitted %q: %s", want, output.String())
 		}

@@ -13,6 +13,8 @@ import (
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/selection"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -117,6 +119,9 @@ func TestInteractionRefusalNeverHidesAnotherFault(t *testing.T) {
 		{taskinteraction.ErrInteractionRequest, taskread.InteractionRequestInvalid, "", "stop_and_report"},
 		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, choice.ErrValuesNotShown), taskread.InteractionRequestInvalid, "option_values_not_shown", "stop_and_report"},
 		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, choice.ErrLabel), taskread.InteractionRequestInvalid, "answer_is_option_label", "correct_request"},
+		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, selection.ErrMismatch), taskread.InteractionRequestInvalid, "answers_do_not_match", "correct_request"},
+		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, dismissal.ErrNotDismissible), taskread.InteractionRequestInvalid, "question_needs_answer", "correct_request"},
+		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, dismissal.ErrInvalid), taskread.InteractionRequestInvalid, "", "stop_and_report"},
 		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, author.ErrInvalid), taskread.InteractionRequestInvalid, "", "stop_and_report"},
 	} {
 		if got := taskread.Classify("observe", refusal.err); got.Code != refusal.code || got.ReasonCode != refusal.reason || got.NextAction != refusal.next {

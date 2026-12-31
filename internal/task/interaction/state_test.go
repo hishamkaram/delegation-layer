@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/selection"
 )
 
 func interactionFixture(t *testing.T) InteractionState {
@@ -148,9 +150,134 @@ func TestChoiceIsAnsweredByItsValue(t *testing.T) {
 		{answer: "elsewhere", freeText: true, accepted: true},
 	} {
 		question.FreeText = test.freeText
-		err := validateInteractionAnswers(map[string][]string{"choice": {test.answer}}, []InteractionQuestion{question})
+		err := validateInteractionAnswers(map[string][]string{"choice": {test.answer}}, []InteractionQuestion{question}, InteractionCapabilities{Version: CurrentVersion})
 		if test.accepted != (err == nil) || errors.Is(err, choice.ErrLabel) != test.label || !test.accepted && !errors.Is(err, ErrInteractionRequest) {
 			t.Errorf("answer %q, free text %t: %v", test.answer, test.freeText, err)
 		}
+	}
+}
+
+// openRequest asks one request of a runner that declared the version.
+func openRequest(version int, request InteractionRequest) (InteractionState, error) {
+	state := InteractionState{}
+	request.ID, request.TurnID = "request", "turn-1"
+	err := ApplyInteractionEvent(&state, InteractionEvent{Sequence: 1, Kind: "ready", TurnID: "turn-1", Capabilities: &InteractionCapabilities{Version: version, Clarification: true, Steering: true}})
+	if err == nil {
+		err = ApplyInteractionEvent(&state, InteractionEvent{Sequence: 2, Kind: "request", Request: &request})
+	}
+	return state, err
+}
+
+func TestJournalVersionsThisReleaseReads(t *testing.T) {
+	for version, accepted := range map[int]bool{0: true, 1: false, 2: true, 3: true, 4: false} {
+		if _, err := openRequest(version, InteractionRequest{Questions: []InteractionQuestion{{ID: "q", Text: "Which?", FreeText: true}}}); accepted != (err == nil) {
+			t.Errorf("version %d: %v", version, err)
+		}
+	}
+}
+
+// An earlier runner rejects a whole record for one field it does not know.
+func TestNewQuestionFieldsNeedARunnerThatReadsThem(t *testing.T) {
+	question := InteractionQuestion{ID: "q", Text: "Which?", Options: []string{"a", "b"}, Multiple: true}
+	optional, limited := question, question
+	optional.Optional = true
+	limited.MaxChoices = 1
+	for name, request := range map[string]InteractionRequest{
+		"optional":    {Questions: []InteractionQuestion{optional}},
+		"limited":     {Questions: []InteractionQuestion{limited}},
+		"dismissible": {Questions: []InteractionQuestion{question}, Dismissible: true},
+	} {
+		if _, err := openRequest(2, request); !errors.Is(err, ErrInteractionRequest) {
+			t.Errorf("%s for the previous release: %v", name, err)
+		}
+		if _, err := openRequest(3, request); err != nil {
+			t.Errorf("%s for this release: %v", name, err)
+		}
+	}
+	limited.MinChoices = 2
+	if _, err := openRequest(3, InteractionRequest{Questions: []InteractionQuestion{limited}}); !errors.Is(err, selection.ErrInvalid) || !errors.Is(err, ErrInteractionRequest) {
+		t.Errorf("limits nobody can meet: %v", err)
+	}
+}
+
+func TestAnswersMustFitEveryQuestion(t *testing.T) {
+	state, err := openRequest(CurrentVersion, InteractionRequest{Questions: []InteractionQuestion{
+		{ID: "one", Text: "One?", Options: []string{"a", "b"}},
+		{ID: "some", Text: "Some?", Options: []string{"a", "b", "c"}, Multiple: true, Optional: true, MinChoices: 1, MaxChoices: 2},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name     string
+		answers  map[string][]string
+		accepted bool
+	}{
+		{name: "both", answers: map[string][]string{"one": {"a"}, "some": {"a", "b"}}, accepted: true},
+		{name: "optional left out", answers: map[string][]string{"one": {"a"}}, accepted: true},
+		{name: "required left out", answers: map[string][]string{"some": {"a"}}},
+		{name: "unknown question", answers: map[string][]string{"one": {"a"}, "other": {"a"}}},
+		{name: "too many", answers: map[string][]string{"one": {"a"}, "some": {"a", "b", "c"}}},
+		{name: "two for a single choice", answers: map[string][]string{"one": {"a", "b"}}},
+		{name: "repeated", answers: map[string][]string{"one": {"a"}, "some": {"a", "a"}}},
+		{name: "empty list", answers: map[string][]string{"one": {"a"}, "some": {}}},
+		{name: "not offered", answers: map[string][]string{"one": {"z"}}},
+	} {
+		message := InteractionMessage{ID: strings.Repeat("a", 32), Kind: "reply", TurnID: "turn-1", RequestID: "request", Answers: test.answers}
+		err := ValidateInteractionMessage(message, state)
+		if test.accepted != (err == nil) || !test.accepted && (!errors.Is(err, ErrInteractionRequest) || !errors.Is(err, selection.ErrMismatch)) {
+			t.Errorf("%s: %v", test.name, err)
+		}
+	}
+}
+
+// The previous release saved such answers, and its journals must stay readable.
+func TestRepeatedAnswersInAnEarlierJournalAreRead(t *testing.T) {
+	question := InteractionQuestion{ID: "q", Text: "Which?", Options: []string{"a", "b"}, Multiple: true}
+	message := InteractionMessage{ID: strings.Repeat("a", 32), Kind: "reply", TurnID: "turn-1", RequestID: "request", Answers: map[string][]string{"q": {"a", "a"}}}
+	for _, version := range []int{0, 2} {
+		state, err := openRequest(version, InteractionRequest{Questions: []InteractionQuestion{question}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = ApplyInteractionEvent(&state, InteractionEvent{Sequence: 3, Kind: "message", Message: &message}); err != nil {
+			t.Errorf("version %d: %v", version, err)
+		}
+	}
+}
+
+func TestOnlyADismissibleRequestEndsWithoutAnAnswer(t *testing.T) {
+	question := InteractionQuestion{ID: "q", Text: "Which?", FreeText: true, Optional: true}
+	for _, test := range []struct {
+		name        string
+		dismissible bool
+		action      string
+		answers     map[string][]string
+		want        error
+	}{
+		{name: "decline", dismissible: true, action: dismissal.Decline},
+		{name: "cancel", dismissible: true, action: dismissal.Cancel},
+		{name: "skip every optional question", dismissible: true},
+		{name: "provider only takes answers", action: dismissal.Decline, want: dismissal.ErrNotDismissible},
+		{name: "with answers", dismissible: true, action: dismissal.Decline, answers: map[string][]string{"q": {"x"}}, want: dismissal.ErrInvalid},
+		{name: "unknown action", dismissible: true, action: "ignore", want: dismissal.ErrInvalid},
+	} {
+		state, err := openRequest(CurrentVersion, InteractionRequest{Questions: []InteractionQuestion{question}, Dismissible: test.dismissible})
+		if err != nil {
+			t.Fatal(err)
+		}
+		message := InteractionMessage{ID: strings.Repeat("a", 32), Kind: "reply", TurnID: "turn-1", RequestID: "request", Action: test.action, Answers: test.answers}
+		if err = ValidateInteractionMessage(message, state); !errors.Is(err, test.want) || test.want != nil && !errors.Is(err, ErrInteractionRequest) {
+			t.Errorf("%s: %v", test.name, err)
+		}
+	}
+	state, err := openRequest(CurrentVersion, InteractionRequest{Questions: []InteractionQuestion{question}, Dismissible: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Capabilities.Steering = true
+	steer := InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", TurnID: "turn-1", Text: "Go on", Action: dismissal.Decline}
+	if err = ValidateInteractionMessage(steer, state); !errors.Is(err, ErrInteractionRequest) {
+		t.Errorf("guidance carried a dismissal: %v", err)
 	}
 }
