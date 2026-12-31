@@ -380,11 +380,15 @@ func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error 
 	c.finished, c.closing = true, true
 	c.stopAwaiting()
 	// The native terminal event closes input, never signals a process. The
-	// provider must exit naturally; otherwise the original supervisor budget wins.
-	// Closed input also ends a blocked write, so the writer's last receipt soon
-	// follows and the journal can close after it.
+	// provider must exit naturally; otherwise the original supervisor budget wins,
+	// or the limit on closing after a failed turn. Closed input also ends a blocked
+	// write, so the writer's last receipt soon follows and the journal can close
+	// after it.
 	c.closeInput()
 	c.closeOutbound()
+	if c.protocol.Complete() != nil {
+		c.expectClose()
+	}
 	if c.writerGone() {
 		return errors.Join(c.closeFault, c.recordClosed())
 	}

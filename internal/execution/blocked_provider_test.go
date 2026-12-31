@@ -198,7 +198,8 @@ func TestLimitsOfTheUserWinOverTheBlockedLimit(t *testing.T) {
 }
 
 // closingProtocol reports "late", a question that comes once the input is
-// closed. "send" writes a frame that the project check then refuses.
+// closed. "send" writes a frame that the project check then refuses, and "failed"
+// ends the turn without a result.
 type closingProtocol struct {
 	userfixture.Protocol
 	refuse atomic.Bool
@@ -211,6 +212,8 @@ func (p *closingProtocol) Receive(line []byte) (transport.InteractionUpdate, err
 	case "send":
 		p.refuse.Store(true)
 		return transport.InteractionUpdate{Outbound: [][]byte{[]byte("frame")}}, nil
+	case "failed":
+		return transport.InteractionUpdate{Done: true}, nil
 	default:
 		return p.Protocol.Receive(line)
 	}
@@ -289,6 +292,19 @@ func TestAWriterThatEndsStartsTheLimitOnlyAfterAFailure(t *testing.T) {
 	}
 }
 
+func TestATurnThatEndsStartsTheLimitOnlyAfterAFailure(t *testing.T) {
+	for line, want := range map[string]bool{"done": false, "failed": true} {
+		t.Run(line, func(t *testing.T) {
+			_, c := preparedInteraction(t)
+			protocol := &closingProtocol{}
+			c.protocol, c.user, c.budget = protocol, protocol, newBlockedFixture(t, 0).budget
+			ended := closingInvocation{c, t}
+			ended.print(line)
+			ended.requireLimit(want)
+		})
+	}
+}
+
 type closingInvocation struct {
 	*interactiveInvocation
 	t *testing.T
@@ -320,6 +336,7 @@ func TestRunSealsWhyItEndedABlockedProvider(t *testing.T) {
 		"it asked after its turn": {"done\n", "late\n"},
 		"the protocol refused":    {"unknown\n", ""},
 		"the writer failed":       {"send\n", ""},
+		"its turn failed":         {"failed\n", ""},
 	} {
 		t.Run(name, func(t *testing.T) { requireBlockedProviderSeal(t, closing) })
 	}
