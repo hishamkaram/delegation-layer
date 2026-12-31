@@ -34,6 +34,8 @@ func Semantic(text string, role ui.DisplayRole) string {
 		style = style.Foreground(lipgloss.Yellow)
 	case ui.RoleNegative:
 		style = style.Foreground(lipgloss.Red)
+	case ui.RoleAttention:
+		style = style.Bold(true).Foreground(lipgloss.Yellow)
 	case ui.RoleNeutral:
 	}
 	return style.Render(text)

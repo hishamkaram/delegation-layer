@@ -71,9 +71,12 @@ func (a Action) Prepare(values []string) (app.Arguments, error) {
 
 type Entry struct {
 	ID, Title, Subtitle, Detail string
-	Actions                     []Action
-	Cells                       []Cell
-	Details                     []DetailGroup
+	// Conversation names the task that this row opens as a conversation. It is
+	// empty for a row that only has details.
+	Conversation string
+	Actions      []Action
+	Cells        []Cell
+	Details      []DetailGroup
 }
 
 type Page struct {
@@ -90,6 +93,8 @@ type Page struct {
 type Column struct {
 	Title string
 	Width int
+	// Essential columns stay when a conversation takes the rest of the width.
+	Essential bool
 }
 
 type Cell struct {
@@ -107,6 +112,8 @@ const (
 	RolePositive
 	RoleWarning
 	RoleNegative
+	// RoleAttention marks what waits for the person.
+	RoleAttention
 )
 
 // DetailGroup is the single structured source for task detail presentations.

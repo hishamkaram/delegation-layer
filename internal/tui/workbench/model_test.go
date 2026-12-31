@@ -41,7 +41,7 @@ func fixtureModel(t *testing.T) *model {
 			}
 		}
 	})
-	m := newModel([]ui.Section{{Name: "Tasks"}, {Name: "Teams"}, {Name: "Schedules"}, {Name: "System"}}, "/private/state", "/project", "test", tracker, func(tea.Msg) {})
+	m := newModel(Options{Sections: []ui.Section{{Name: "Tasks"}, {Name: "Teams"}, {Name: "Schedules"}, {Name: "System"}}, Root: "/private/state", Cwd: "/project", Version: "test"}, tracker, func(tea.Msg) {})
 	m.resize(120, 30)
 	return m
 }

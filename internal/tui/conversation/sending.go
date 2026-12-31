@@ -117,9 +117,12 @@ func (p *Pane) saved(msg saved) {
 		p.sent(msg.letter)
 	case outbox.Refused:
 		p.settle(id, msg.operation)
-		p.notices[msg.letter.Task] = notice{text: "Not sent: " + msg.answer.Error.Message, role: ui.RoleNegative}
+		text := "Not sent: " + msg.answer.Error.Message
+		p.notices[msg.letter.Task] = notice{text: text, role: ui.RoleNegative}
+		p.elsewhere(msg.letter.Task, text)
 	case outbox.Open:
 		p.open[id] = append(p.open[id], msg.operation)
+		p.elsewhere(msg.letter.Task, "the last message may or may not be saved. Open the task to send it again.")
 	case outbox.Ignored:
 		p.settle(id, msg.operation)
 	}
@@ -265,9 +268,12 @@ func (p *Pane) started(msg started) {
 		}
 	case succession.Refused:
 		p.settle(msg.successor, msg.operation)
-		p.notices[msg.task] = notice{text: "Not started: " + problem, role: ui.RoleNegative}
+		text := "Not started: " + problem
+		p.notices[msg.task] = notice{text: text, role: ui.RoleNegative}
+		p.elsewhere(msg.task, text)
 	case succession.Open:
 		p.open[msg.successor] = append(p.open[msg.successor], msg.operation)
+		p.elsewhere(msg.task, "its continuation "+msg.successor+" may or may not exist: "+problem)
 	}
 }
 

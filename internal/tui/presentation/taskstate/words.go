@@ -20,7 +20,7 @@ func Reason(reason activity.Reason) string { return strings.ReplaceAll(string(re
 func Role(name activity.Name) ui.DisplayRole {
 	switch name {
 	case activity.WaitingForYou:
-		return ui.RoleWarning
+		return ui.RoleAttention
 	case activity.Working:
 		return ui.RolePositive
 	case activity.Queued, activity.Starting, activity.Finishing, activity.Ended, activity.Unknown:

@@ -71,8 +71,8 @@ func TestTableViewportKeepsIdentityAndWholeColumns(t *testing.T) {
 	if got := table.ClampOffset(page.Columns, 38, 99); got != 4 {
 		t.Fatalf("oversized offset = %d", got)
 	}
-	before := presentation.Measure(109, 24, 5, 2, page.Columns)
-	full := presentation.Measure(110, 24, 5, 2, page.Columns)
+	before := presentation.Measure(109, 24, 5, 2, page.Columns, presentation.DetailsWidth)
+	full := presentation.Measure(110, 24, 5, 2, page.Columns, presentation.DetailsWidth)
 	beforeRow := ansi.Strip(table.Table(page, 0, before.ListWidth, 2, 0))
 	fullRow := ansi.Strip(table.Table(page, 0, full.ListWidth, 2, 0))
 	if !strings.Contains(beforeRow, "aaaaaaaaaaa…") || !strings.Contains(fullRow, "aaaaaaaaaaaaaaa…") {

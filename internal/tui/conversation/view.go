@@ -173,6 +173,9 @@ func (p *Pane) caption() string {
 }
 
 func (p *Pane) hint() string {
+	if p.unfocused {
+		return "Enter goes to this conversation"
+	}
 	if p.repeatable() {
 		if p.mode == reading {
 			return "Enter send the same again · Tab write · ↑↓ scroll · Esc leave"

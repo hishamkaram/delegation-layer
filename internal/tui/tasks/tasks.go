@@ -42,6 +42,9 @@ func NewSection(backend Backend, base app.Arguments, cwd string, catalog *histor
 
 func (v views) entry(row history.Row) ui.Entry {
 	entry := taskrow.Entry(row)
+	if !isRemote(row.Handle()) {
+		entry.Conversation = row.Handle()
+	}
 	entry.Actions = v.taskActions(row.Handle())
 	return entry
 }

@@ -63,3 +63,23 @@ func TestTaskEntryPreservesIndependentEvidenceAndUnsupportedRemoteActions(t *tes
 		}
 	}
 }
+
+func TestOnlyALocalTaskIsAnsweredInItsConversation(t *testing.T) {
+	v := views{base: app.Arguments{Values: commandinput.Values{Root: t.TempDir()}}}
+	id := strings.Repeat("a", 32)
+	for kind, want := range map[indexrecord.IndexKind]struct {
+		conversation string
+		actions      []string
+	}{indexrecord.IndexLocal: {conversation: id}, indexrecord.IndexRemote: {actions: []string{"task-reply", "task-steer"}}} {
+		entry := v.entry(history.Row{Identity: history.Identity{Kind: kind, TaskID: id}})
+		var actions []string
+		for _, action := range entry.Actions {
+			if action.ID == "task-reply" || action.ID == "task-steer" {
+				actions = append(actions, action.ID)
+			}
+		}
+		if entry.Conversation != want.conversation || !slices.Equal(actions, want.actions) {
+			t.Errorf("a %s row opens %q and has %v", kind, entry.Conversation, actions)
+		}
+	}
+}

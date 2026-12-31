@@ -15,10 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
 )
 
-const (
-	minimumWidth, minimumHeight = 38, 12
-	keptDiagnostics             = 50
-)
+const keptDiagnostics = 50
 
 type opening struct{}
 
@@ -68,7 +65,7 @@ func (s *screen) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	default:
 		var own bool
 		if cmd, own = s.pane.Update(message); !own {
-			cmd = s.pane.Input(message)
+			cmd = s.input(message)
 		}
 		// A task that cannot be read at all leaves nothing to look at.
 		if outcome := s.pane.Outcome(); !s.closing && !outcome.Shown && outcome.Failure != "" {
@@ -79,6 +76,14 @@ func (s *screen) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return s, tea.Quit
 	}
 	return s, cmd
+}
+
+// input takes what is not a key. Nobody pastes into what cannot be seen.
+func (s *screen) input(message tea.Msg) tea.Cmd {
+	if _, pasted := message.(tea.PasteMsg); pasted && presentation.TooSmall(s.width, s.height) {
+		return nil
+	}
+	return s.pane.Input(message)
 }
 
 func (s *screen) open() {
@@ -103,6 +108,12 @@ func (s *screen) key(key tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case key.String() == "ctrl+c":
 		s.leave()
+		return nil
+	case presentation.TooSmall(s.width, s.height):
+		// Nobody writes into what cannot be seen.
+		if key.String() == "esc" {
+			s.leave()
+		}
 		return nil
 	}
 	cmd, leave := s.pane.Key(key)
@@ -129,7 +140,7 @@ func (s *screen) render() string {
 	switch {
 	case s.closing:
 		return s.leaving.View(s.tracker.Pending(), s.width, s.height)
-	case s.width < minimumWidth || s.height < minimumHeight:
+	case presentation.TooSmall(s.width, s.height):
 		return "Delegate\nTerminal too small. Resize to at least 38 × 12.\nEsc leave"
 	}
 	return strings.Join([]string{style.Accent(style.OneLine("Task "+s.pane.TaskID()+" · "+s.root, s.width)), s.pane.View()}, "\n")

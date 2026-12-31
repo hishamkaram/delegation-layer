@@ -31,6 +31,8 @@ func (v views) globalActions() []ui.Action {
 	}
 }
 
+func isRemote(id string) bool { return strings.HasPrefix(id, "remote:") }
+
 func (v views) taskActions(id string) []ui.Action {
 	result := []ui.Action{
 		control.New(v.backend, v.base, "status", id),
@@ -40,12 +42,12 @@ func (v views) taskActions(id string) []ui.Action {
 		control.New(v.backend, v.base, "cancel", id),
 		control.New(v.backend, v.base, "events", id),
 		control.New(v.backend, v.base, "logs", id),
-		interaction.Reply(v.backend, v.base, id),
-		interaction.Steer(v.backend, v.base, id),
 	}
 	successor := continuation.New(v.backend, v.base, id)
 	recheck := control.New(v.backend, v.base, "recheck", id)
-	if strings.HasPrefix(id, "remote:") {
+	if isRemote(id) {
+		// A local task is answered and guided in its conversation.
+		result = append(result, interaction.Reply(v.backend, v.base, id), interaction.Steer(v.backend, v.base, id))
 		successor.Disabled = "Remote continuation is not supported by the existing contract."
 		recheck.Disabled = "Remote recheck is not supported by the existing contract."
 	}

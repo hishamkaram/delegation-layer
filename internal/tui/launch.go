@@ -53,7 +53,7 @@ func Launch(a app.Arguments, deps app.Dependencies, input *os.File, output, stde
 	backend := app.NewWorkbench(deps)
 	taskSection := historysection.New(backend, a, cwd, historySession)
 	sections := []ui.Section{taskSection, teams.NewSection(backend, a, cwd), schedules.NewSection(backend, a, cwd), system.NewSection(backend, a, cwd)}
-	options := workbench.Options{Root: root, Cwd: cwd, Version: deps.PublisherVersion, Environment: deps.Environment, Input: input, Output: output, Error: stderr, Sections: sections}
+	options := workbench.Options{Root: root, Cwd: cwd, Version: deps.PublisherVersion, Environment: deps.Environment, Input: input, Output: output, Error: stderr, Sections: sections, Conversations: backend, Base: a}
 	options.Start = func(tracker *session.Tracker, publish func(tea.Msg)) error {
 		_, sinkErr := tracker.Start(session.Read, session.Reference{Description: "diagnostic display"}, func(ctx context.Context) error { return sink.Drain(ctx, publish) }, func(_ uint64, err error) { publish(worker.Finished{Err: err}) })
 		if sinkErr != nil {

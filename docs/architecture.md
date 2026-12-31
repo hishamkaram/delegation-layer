@@ -40,7 +40,10 @@ retained-cleanup result blocks further effects on that root; force exit reports
 reconciliation references rather than replaying work or cancelling tasks.
 `internal/tui/internal/host` runs one screen in the terminal for both commands:
 signals, orderly shutdown, terminal restoration and unresolved work. It reports facts;
-each command maps them to its own exit codes.
+each command maps them to its own exit codes. Both show the same
+`internal/tui/conversation`; in the workbench `internal/tui/workbench/internal/beside`
+decides which task it shows and whether the keys go there, and only the person
+changes that.
 
 A person's `attach` hands over to the selected release when one exists and is not
 older. `internal/app/installationupgrade/viewing` decides that, and whether this

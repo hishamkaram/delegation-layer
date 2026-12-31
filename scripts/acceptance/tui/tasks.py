@@ -290,12 +290,14 @@ class TaskProof:
                 start = len(terminal.data)
                 terminal.send(b"\x1b")
                 terminal.wait_text("Provider", after=start)
-                start = len(terminal.data)
-                terminal.send(b"\r")
-                terminal.wait_text("Task: " + task_id, after=start)
-                start = len(terminal.data)
-                terminal.send(b"\x1b")
-                terminal.wait_text("Task ID", after=start)
+                # Details, then the conversation, each back to the list.
+                for key, shown in ((b"i", "Task: " + task_id), (b"\r", "result verified")):
+                    start = len(terminal.data)
+                    terminal.send(key)
+                    terminal.wait_text(shown, after=start)
+                    start = len(terminal.data)
+                    terminal.send(b"\x1b")
+                    terminal.wait_text("Task ID", after=start)
             terminal.send(b"q")
             keyboard.wait(0)
             require(keyboard.process is not None and keyboard.process.stderr_path.read_bytes() == b"",
@@ -310,6 +312,7 @@ class TaskProof:
             cancelled = self.dispatch(keyboard, "must not complete before cancellation")
             _wait_path(self.runtime / "provider-entered", keyboard.terminal)
             running_case(self, cancelled)
+            beside_list_case(self, cancelled)
             start = keyboard.form(11, "Steer active turn by ID", [cancelled, "", "unsupported fixture steering"])
             keyboard.confirm()
             keyboard.terminal.wait_text("task interaction is unavailable", after=start)
@@ -496,6 +499,33 @@ def running_case(proof: TaskProof, task_id: str) -> None:
             interrupted_case(proof, task_id, mode)
         status = proof.control("attach-running-status", proof.root, "status", task_id).json()
         require(isinstance(status, dict) and status.get("liveness") == "running", "leaving changed the running task")
+    finally:
+        keyboard.close()
+
+
+def beside_list_case(proof: TaskProof, task_id: str) -> None:
+    """The workbench shows a running task beside its list and leaves it running."""
+    keyboard = Keyboard(proof, proof.root, "tui-beside-list", width=120, height=35)
+    terminal = keyboard.terminal
+    try:
+        # The open workbench owns the history scan, which runs every ten seconds.
+        terminal.wait_text(task_id[:11], timeout=30)
+        start = len(terminal.data)
+        terminal.send(b"/" + task_id.encode() + b"\r")
+        terminal.wait_text(task_id + "  (/ edit)", after=start)
+        start = len(terminal.data)
+        terminal.send(b"\r")
+        terminal.wait_text("Conversation · " + task_id, after=start)
+        terminal.wait_text("● working", after=start)
+        # Esc gives the keys to the list, then the whole width.
+        for shown in ("Enter goes to this conversation", "Admission"):
+            start = len(terminal.data)
+            terminal.send(b"\x1b")
+            terminal.wait_text(shown, after=start)
+        terminal.send(b"q")
+        keyboard.wait(0)
+        status = proof.control("tui-beside-list-status", proof.root, "status", task_id).json()
+        require(isinstance(status, dict) and status.get("liveness") == "running", "the workbench changed the running task")
     finally:
         keyboard.close()
 

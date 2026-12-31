@@ -6,6 +6,8 @@ import (
 	"os"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/tui/conversation"
 	"github.com/hishamkaram/delegation-layer/internal/tui/internal/host"
 	"github.com/hishamkaram/delegation-layer/internal/tui/internal/report"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
@@ -20,7 +22,10 @@ type Options struct {
 	Input              *os.File
 	Output, Error      io.Writer
 	Sections           []ui.Section
-	Start              func(*session.Tracker, func(tea.Msg)) error
+	// Conversations and Base serve the tasks that rows open as conversations.
+	Conversations conversation.Backend
+	Base          app.Arguments
+	Start         func(*session.Tracker, func(tea.Msg)) error
 }
 
 // Run shows the workbench in the terminal until the person leaves it.
@@ -38,9 +43,7 @@ func Run(options Options) int {
 	return exitCode(host.Run(host.Options{
 		Environment: options.Environment, Input: options.Input, Output: options.Output, Error: options.Error, Close: options.Close,
 	}, tracker, func(publish func(tea.Msg)) host.Screen {
-		m := newModel(options.Sections, options.Root, options.Cwd, options.Version, tracker, publish)
-		m.onStart, m.checkContext = options.Start, options.CheckContext
-		return m
+		return newModel(options, tracker, publish)
 	}))
 }
 

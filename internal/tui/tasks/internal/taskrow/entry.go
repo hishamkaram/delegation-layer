@@ -13,7 +13,7 @@ import (
 // Columns fits a 110-column terminal, and leaves room for the detail pane from
 // 155. Liveness is in the details; the state says what a reader needs from it.
 func Columns() []ui.Column {
-	return []ui.Column{{Title: "Task ID", Width: 16}, {Title: "Provider", Width: 17}, {Title: "State", Width: 15}, {Title: "Admission", Width: 14}, {Title: "Publication", Width: 14}, {Title: "Created", Width: 20}}
+	return []ui.Column{{Title: "Task ID", Width: 16, Essential: true}, {Title: "Provider", Width: 17}, {Title: "State", Width: 15, Essential: true}, {Title: "Admission", Width: 14}, {Title: "Publication", Width: 14}, {Title: "Created", Width: 20}}
 }
 
 func Entry(row history.Row) ui.Entry {

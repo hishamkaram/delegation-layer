@@ -19,6 +19,8 @@ type Frame struct {
 	Diagnostics, Results                                                                      int
 	Columns                                                                                   []ui.Column
 	HasContent, HasNext, HasPrevious, HasCoverage, Refreshing, SourceInvalid, RestartRequired bool
+	// Conversing means that the keys go to a conversation, not to the list.
+	Conversing bool
 }
 
 func (m Frame) Header() string {
@@ -48,8 +50,11 @@ func (m Frame) Header() string {
 }
 
 func (m Frame) Footer() string {
-	footer := "Tab views · ↑↓ select · Enter details · a actions · / search · ? help · q quit"
-	if m.Width < 90 {
+	footer := "Tab views · ↑↓ select · Enter open · i details · a actions · / search · ? help · q quit"
+	switch {
+	case m.Conversing:
+		footer = "Esc back to the list · Ctrl-C quit"
+	case m.Width < 90:
 		footer = "? help · q quit · a actions · Enter"
 	}
 	// Compact terminals keep warning rows and one table row visible. Taller
@@ -100,5 +105,5 @@ func sourceWarning(invalid bool) string {
 }
 
 func (m Frame) geometryWidth() int {
-	return presentation.Measure(m.Width, m.Height, 0, 0, m.Columns).ListWidth
+	return presentation.Measure(m.Width, m.Height, 0, 0, m.Columns, presentation.DetailsWidth).ListWidth
 }

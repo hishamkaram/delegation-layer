@@ -27,7 +27,8 @@ check `delegate help tui` in your installed build before using it.
 | --- | --- |
 | `Tab` / `Shift-Tab`, or `1`–`4` | Switch view. |
 | Up / Down, or `k` / `j` | Select a row. |
-| `Enter` | Open details. |
+| `Enter` | Open the conversation of a task on this computer. Any other row opens its details. |
+| `i` | Open the details of the selected row. |
 | `a` | Open available actions for the view and selected row. |
 | `/`, then `Enter` | Apply metadata search; `Esc` cancels editing. |
 | `n` / `p` | Next / previous page, when available. A page move can interrupt a background refresh. |
@@ -36,7 +37,7 @@ check `delegate help tui` in your installed build before using it.
 | `r` | Refresh the current view. |
 | `d` / `o` | Show invocation diagnostics / completed operation results. |
 | `?` | Show key help; another key closes it. |
-| `Esc` | Return from details, actions or forms. |
+| `Esc` | Return from details, actions, forms or a conversation. In the list, close the conversation beside it. |
 | `q` outside an editor, or `Ctrl-C` | Begin orderly quit. |
 
 Forms use `Tab` / `Shift-Tab` to change field, `Ctrl-O` to show advanced
@@ -49,7 +50,8 @@ with arrow keys. Tasks use an aligned table with Task ID, Provider, State,
 Admission, Publication and Created columns; Liveness is in the row details. Rounded single-line borders frame
 each view, with a continuous divider beside the selected-task pane. At 110
 columns the table fits at its full column widths; at 155 columns and at least
-20 rows it shows a grouped detail pane.
+20 rows it shows a grouped detail pane. An open conversation changes this
+layout, see [below](#conversation-of-a-task).
 Narrower layouts keep a shortened Task ID column visible while Left/Right pans
 whole remaining columns. Indicators show hidden columns. Full IDs remain in
 details and action previews; display truncation never changes action targeting.
@@ -62,9 +64,9 @@ Below 38 columns or 12 rows, resize to continue.
 Colors follow the terminal's palette and background. Active tabs, pane titles
 and detail headings use cyan. Within each independent lifecycle dimension,
 admitted and committed are green, rejected/failure states are red, and running
-or pending are yellow. Unknown, not observed and ended stay neutral. Selection
-uses bold reverse video for contrast; labels, `>` and fault markers retain
-meaning without color. Below 16 rows, the optional status footer moves into the
+or pending are yellow. `waiting for you` is bold and yellow. Unknown, not
+observed and ended stay neutral. Selection uses bold reverse video for contrast;
+labels, `>` and fault markers retain meaning without color. Below 16 rows, the optional status footer moves into the
 compact header strip so warnings, controls and task rows remain visible.
 Diagnostics/results counts come first, followed by pagination and refresh
 activity, ahead of coverage text.
@@ -74,11 +76,37 @@ by admission. If the selected Team changes before admission, the operation
 refuses the changed selection; review the new values rather than resubmitting
 blindly. The UI does not substitute another provider, model or permission.
 
+## Conversation of a task
+
+`Enter` on a task of this computer shows what it says and does, its questions and
+the messages sent to it. It is the same screen as
+[`delegate attach`](../skills/agent-integration/references/attach.md) in a
+terminal, with the same keys and rules for answers, guidance and a new task that
+continues it.
+
+- From 100 columns and 20 rows the list stays on the left with Task ID and State.
+  A smaller terminal shows the conversation alone.
+- `Esc` first leaves the text you write, then gives the keys back to the list. In a
+  smaller terminal it also closes the conversation.
+- With the keys in the list, Up and Down show the conversation of the next task, or
+  the details of a task on another device. The workbench follows one task at a time.
+- The list goes on refreshing. A refresh never switches the conversation, also when
+  its row moves or leaves the page.
+- Text that you have not sent stays with its task and question until you quit the
+  workbench. Quitting discards it.
+- Leaving never stops the task or a message that is being saved. If that message is
+  then refused, the workbench says so and keeps it under `o`.
+
+Rows of tasks on this computer therefore have no reply or guidance forms. Tasks on
+other devices keep them. **Reply to clarification by ID** and **Steer active turn by
+ID** stay in the actions of the view, for a task that the list does not show, an
+answers or brief file, or another author label.
+
 ## What each view controls
 
 | View | Actions |
 | --- | --- |
-| Tasks | Local/origin-reference history; exact-ID inspection, collection, published result preview, log descriptors and bounded log content, cancellation, interaction events/replies/steering, any/all wait, local continuation and eligible offline recheck; local and remote dispatch forms. |
+| Tasks | Local/origin-reference history; exact-ID inspection, collection, published result preview, log descriptors and bounded log content, cancellation, conversations with answers and guidance, interaction events, any/all wait, local continuation and eligible offline recheck; local and remote dispatch forms. |
 | Teams | User/project scoped list and definitions, register/update/delete, project default show/set/clear. Definition inputs support a file or inline JSON. Updates/deletes carry the observed revision. |
 | Schedules | List, definition, health, history, execution and quota policy; create, pause, resume and delete. Creation supports existing Team selection, failure-hook and timeout options. |
 | System | Compiled providers/capabilities, explicit model discovery, doctor/preflight, devices list/probe/trust, supervisor and scheduler controls, managed workspaces, checkpoints and remote data controls. |
@@ -170,8 +198,8 @@ progress during a long initial metadata scan. This is eventual coverage, not an
 atomic snapshot or a guaranteed refresh latency. Teams and Schedules search
 only their loaded page; their summaries say so.
 
-Visible rows refresh passively while browsing; forms/details retain their current
-view. A read failure preserves the last valid observation and shows the fault.
+Visible rows refresh passively while browsing, also beside a conversation;
+forms/details retain their current view. A read failure preserves the last valid observation and shows the fault.
 When the read succeeds again, the row clears its observation warning. The catalog
 reports its own fault counts, and a separate metadata warning can still appear.
 Remote rows use the origin's recorded observation time until explicit live

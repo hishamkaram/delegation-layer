@@ -47,6 +47,9 @@ type Options struct {
 	// MayContinue says why this process must not start a new task in the root. It
 	// may read files, so it runs beside the screen. It may be nil.
 	MayContinue func(ctx context.Context, taskID string) error
+	// Elsewhere receives what went wrong for a task that is not on the screen. It
+	// may be nil.
+	Elsewhere func(text string)
 }
 
 type mode uint8
@@ -102,6 +105,8 @@ type Pane struct {
 	last            Outcome
 	restartRequired bool
 	closing         bool
+	// unfocused means that the keys go to another part of the screen.
+	unfocused bool
 }
 
 // Outcome is what the pane knows about its task when the person leaves it.
@@ -196,6 +201,16 @@ func (p *Pane) seen() Outcome {
 
 // RestartRequired reports that a new task's start kept custody of a failed cleanup.
 func (p *Pane) RestartRequired() bool { return p.restartRequired }
+
+// Focus says whether the keys come here. Text that is not sent stays.
+func (p *Pane) Focus(focused bool) {
+	p.unfocused = !focused
+	if !focused {
+		p.mode = reading
+		p.editor.Blur()
+	}
+	p.arrange()
+}
 
 func (p *Pane) Resize(width, height int) {
 	p.width, p.height = max(1, width), max(0, height)
@@ -294,6 +309,13 @@ func (p *Pane) answers() []compose.Answer {
 		answers[part] = p.drafts.At(place)
 	}
 	return answers
+}
+
+// elsewhere reports a failure that the person cannot see here now.
+func (p *Pane) elsewhere(task, text string) {
+	if task != p.task.id && !p.closing && p.options.Elsewhere != nil {
+		p.options.Elsewhere("Task " + task + ": " + text)
+	}
 }
 
 func (p *Pane) tell(text string, role ui.DisplayRole) {

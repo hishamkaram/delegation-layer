@@ -223,8 +223,27 @@ func TestSmallTerminalSaysSo(t *testing.T) {
 	if !strings.Contains(s.screen.View().Content, "too small") {
 		t.Fatal(s.screen.View().Content)
 	}
-	s.give(tea.WindowSizeMsg{Width: minimumWidth, Height: minimumHeight})
-	if view := s.screen.View().Content; !strings.Contains(view, "Task "+task) || !strings.Contains(view, "working") {
+	// Text that nobody can see must not be written or sent.
+	for _, name := range []rune{tea.KeyEnter, 'x', tea.KeyEnter} {
+		s.give(press(name, 0))
+	}
+	s.give(tea.WindowSizeMsg{Width: 38, Height: 12})
+	if view := s.screen.View().Content; !strings.Contains(view, "Task "+task) || !strings.Contains(view, "working") || !strings.Contains(view, "Enter write") {
 		t.Fatal(view)
+	}
+	if len(s.backend.saves) != 0 {
+		t.Fatal("hidden keys sent a message")
+	}
+	s.give(press(tea.KeyEnter, 0))
+	s.give(tea.WindowSizeMsg{Width: 20, Height: 8})
+	s.give(tea.PasteMsg{Content: "unseen"})
+	s.give(tea.WindowSizeMsg{Width: 38, Height: 12})
+	s.give(tea.PasteMsg{Content: "seen"})
+	if view := s.screen.View().Content; strings.Contains(view, "unseen") || !strings.Contains(view, "seen") {
+		t.Fatal(view)
+	}
+	s.give(tea.WindowSizeMsg{Width: 20, Height: 8})
+	if s.give(press(tea.KeyEscape, 0)); !s.screen.closing {
+		t.Fatal("Esc does not leave a small terminal")
 	}
 }
