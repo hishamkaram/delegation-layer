@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -289,6 +290,45 @@ func TestTheEndNamesWhatStayedOpen(t *testing.T) {
 	if len(end.Unanswered) != 1 || end.Unanswered[0].ID != "open" || len(end.Undelivered) != 1 {
 		t.Fatalf("end %+v", end)
 	}
+}
+
+// A message that was written, or whose write is uncertain, may have arrived.
+// Calling it undelivered would invite somebody to send it again.
+func TestTheEndTellsAMessageThatMayHaveArrivedFromOneThatDidNot(t *testing.T) {
+	t.Parallel()
+	live := launch(t, true)
+	for index, states := range [][]string{
+		{},
+		{"unknown"},
+		{"unknown", "sent"},
+		{"unknown", "sent", "acknowledged"},
+		{"unknown", "rejected"},
+	} {
+		number := index + 1
+		_, err := live.td.SubmitInteraction(taskinteraction.InteractionMessage{ID: messageID(number), Kind: "steer", TurnID: "turn", Text: "faster"})
+		live.must(err)
+		live.deliver(number, states...)
+	}
+	live.write("answer\n")
+	live.finish(0)
+	end := live.watchAll(attach.Options{}).last().End
+	if end == nil {
+		t.Fatal("no end")
+	}
+	// The end refuses message 1, which nobody tried to write.
+	unconfirmed := []string{messageID(2) + " unknown", messageID(3) + " sent"}
+	undelivered := []string{messageID(1) + " rejected", messageID(5) + " rejected"}
+	if !slices.Equal(statesOf(end.Unconfirmed), unconfirmed) || !slices.Equal(statesOf(end.Undelivered), undelivered) {
+		t.Fatalf("unconfirmed %+v, undelivered %+v", end.Unconfirmed, end.Undelivered)
+	}
+}
+
+func statesOf(deliveries []taskinteraction.InteractionDelivery) []string {
+	var states []string
+	for _, delivery := range deliveries {
+		states = append(states, delivery.MessageID+" "+delivery.State)
+	}
+	return states
 }
 
 // A runner of the previous release declares no journal version.

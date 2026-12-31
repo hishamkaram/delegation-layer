@@ -114,6 +114,10 @@ type InteractionDelivery struct {
 // Final reports whether no later delivery event can change this one.
 func (d InteractionDelivery) Final() bool { return d.State == "acknowledged" || d.State == "rejected" }
 
+// Unconfirmed reports whether the message may have reached the provider without
+// proof. Some providers never confirm one, so it can stay so after the end.
+func (d InteractionDelivery) Unconfirmed() bool { return d.State == "unknown" || d.State == "sent" }
+
 type InteractionEvent struct {
 	Deadline     string                   `json:"deadline,omitempty"`
 	Sequence     uint64                   `json:"sequence"`
