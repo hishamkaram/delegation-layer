@@ -14,6 +14,7 @@ import (
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	taskinterpretation "github.com/hishamkaram/delegation-layer/internal/task/interpretation"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	taskusage "github.com/hishamkaram/delegation-layer/internal/task/usage"
 )
@@ -59,7 +60,7 @@ func reported(fault error) string {
 	switch {
 	case errors.Is(fault, errAuthentication):
 		return refusalAuthentication
-	case errors.Is(fault, taskfault.ErrIdentityMismatch):
+	case prooferr.DecisionIs(fault, taskfault.ErrIdentityMismatch):
 		return refusalIdentity
 	case errors.Is(fault, setting.ErrRefused), errors.Is(fault, setting.ErrTwoEfforts):
 		return refusalFailed + ": option_refused"
