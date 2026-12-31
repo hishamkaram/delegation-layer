@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -28,6 +29,8 @@ const (
 	unreachable = "the provider no longer reads messages"
 )
 
+var errOutputLost = errors.New("the provider's output could not be saved")
+
 type interactionFrame struct {
 	data      []byte
 	messageID string
@@ -46,6 +49,7 @@ type interactiveInvocation struct {
 	records      chan providerjson.Value
 	outbound     chan interactionFrame
 	written      chan string
+	outputLost   chan struct{}
 	protocolDone chan struct{}
 	writerDone   chan struct{}
 	closerDone   chan struct{}
@@ -56,12 +60,17 @@ type interactiveInvocation struct {
 	pending      []byte
 	// awaiting holds the questions a person can still answer. Only the engine
 	// goroutine uses it; the budget owner derives its silence pause from it.
-	awaiting   map[string]struct{}
-	finished   bool
+	awaiting map[string]struct{}
+	finished bool
+	// mustClose is true once the conversation failed. Records that the provider
+	// printed before cannot show any more that it goes on.
+	mustClose  bool
 	fault      error
 	writeFault error
 	closeFault error
 	closeOnce  sync.Once
+	// inputClosed is set before the provider can see the end of its input.
+	inputClosed atomic.Bool
 	// The runner lease owns mismatch latching; this callback only borrows it.
 	validateProject func(context.Context) error
 	// outboundOnce closes the frame queue: at machine Done, or when the engine ends.
@@ -101,7 +110,7 @@ func newInteractiveInvocation(td *taskdir.TaskDir, protocol transport.Protocol, 
 		td: td, protocol: protocol, user: user, input: input, brief: brief,
 		awaiting: map[string]struct{}{}, alerts: noAlerts{},
 		records: make(chan providerjson.Value, 16), chunks: make(chan []byte, 16), outbound: make(chan interactionFrame, outboundFrames), written: make(chan string, 16),
-		protocolDone: make(chan struct{}), writerDone: make(chan struct{}), closerDone: make(chan struct{}), done: make(chan struct{}),
+		outputLost: make(chan struct{}), protocolDone: make(chan struct{}), writerDone: make(chan struct{}), closerDone: make(chan struct{}), done: make(chan struct{}),
 	}
 }
 
@@ -115,6 +124,10 @@ func (c *interactiveInvocation) Observe(data []byte) {
 	case <-c.protocolDone:
 	}
 }
+
+// loseOutput ends the conversation: an answer that was not saved never arrives
+// here, and both sides would wait for the other.
+func (c *interactiveInvocation) loseOutput() { close(c.outputLost) }
 
 func (c *interactiveInvocation) ObserveRecord(v providerjson.Value) error {
 	select {
@@ -139,6 +152,9 @@ func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, s
 				c.fault = errors.Join(c.fault, c.td.CloseInbox())
 			}
 			c.stopAwaiting()
+			if c.fault != nil {
+				c.expectClose()
+			}
 		}
 		close(c.protocolDone)
 		// A clean Done leaves input to the writer, which closes it after the last
@@ -220,15 +236,21 @@ func (c *interactiveInvocation) completionDiagnostic() string {
 
 // Called only after the protocol and writer workers have joined. Native
 // completion is independent of whether a concurrent user message reached stdin.
-// Keep that delivery unknown; expected pipe closure cannot revoke completion.
+// Keep that delivery unknown; expected pipe closure cannot revoke completion,
+// including that of a provider that ended by itself before the last frame.
 // A machine reply is protocol state, so its write failure is never forgiven.
 func (c *interactiveInvocation) completionError() error {
 	protocolErr := c.protocol.Complete()
 	writeErr := c.writeFault
-	if c.user != nil && c.finished && protocolErr == nil && (errors.Is(writeErr, os.ErrClosed) || errors.Is(writeErr, io.ErrClosedPipe) || errors.Is(writeErr, syscall.EPIPE)) {
+	if c.user != nil && protocolErr == nil && pipeClosed(writeErr) {
 		writeErr = nil
 	}
 	return errors.Join(c.fault, writeErr, c.closeFault, protocolErr)
+}
+
+// pipeClosed reports a write that found the pipe closed at either end.
+func pipeClosed(err error) bool {
+	return errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, syscall.EPIPE)
 }
 
 func (c *interactiveInvocation) run() error {
@@ -259,6 +281,8 @@ func (c *interactiveInvocation) run() error {
 				continue
 			}
 			err = c.consume(data)
+		case <-c.outputLost:
+			err = errOutputLost
 		case id := <-c.written:
 			err = c.recordSent(id)
 		case <-writerDone:
@@ -318,6 +342,7 @@ func (c *interactiveInvocation) newInboxTimer() expiry.Timer {
 }
 
 func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error {
+	c.followProgress(update.Progress)
 	if c.user == nil {
 		return c.applyMachine(update)
 	}
@@ -349,6 +374,21 @@ func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error 
 		return c.closeFault
 	}
 	return nil
+}
+
+func (c *interactiveInvocation) followProgress(progress transport.Progress) {
+	if c.budget == nil {
+		return
+	}
+	switch progress {
+	case transport.ProgressUnchanged:
+	case transport.ProgressBlocked:
+		c.budget.providerBlocked()
+	case transport.ProgressResumed:
+		if !c.mustClose {
+			c.budget.providerResumed()
+		}
+	}
 }
 
 // recordEvents journals each event before the silence pause and the alert
@@ -495,6 +535,9 @@ func (c *interactiveInvocation) writerEnded() error {
 		return nil
 	}
 	c.stopAwaiting()
+	if c.writeFault != nil && !pipeClosed(c.writeFault) {
+		c.expectClose()
+	}
 	err := c.td.CloseInbox()
 	for {
 		select {
@@ -541,7 +584,10 @@ func (c *interactiveInvocation) recordSent(id string) error {
 }
 
 func (c *interactiveInvocation) closeInput() {
-	c.closeOnce.Do(func() { c.closeFault = c.input.Close() })
+	c.closeOnce.Do(func() {
+		c.inputClosed.Store(true)
+		c.closeFault = c.input.Close()
+	})
 }
 
 func (c *interactiveInvocation) pollInbox() error {
@@ -574,7 +620,26 @@ func (c *interactiveInvocation) flushWritten() error {
 	}
 }
 
+// expectClose starts the limit for a provider whose conversation failed. Its
+// input closes, so it has nothing left to do, and it publishes no result.
+func (c *interactiveInvocation) expectClose() {
+	if _, ok := c.protocol.(transport.ClosingObserver); ok {
+		c.mustClose = true
+		c.followProgress(transport.ProgressBlocked)
+	}
+}
+
+// followClosing looks for a question that a provider asks after its input was
+// closed. Nobody can answer it, and it can keep the provider from closing.
+// Without one, a provider that finished its work may take its time to close.
+func (c *interactiveInvocation) followClosing(v providerjson.Value) {
+	if observer, ok := c.protocol.(transport.ClosingObserver); ok && c.inputClosed.Load() {
+		c.followProgress(observer.ObserveClosing(v))
+	}
+}
+
 func (c *interactiveInvocation) consumeRecord(v providerjson.Value) error {
+	c.followClosing(v)
 	var update transport.InteractionUpdate
 	var err error
 	if protocol, ok := c.protocol.(transport.CurrentRecordInteractionProtocol); ok && protocol.UseRecordCapture() {

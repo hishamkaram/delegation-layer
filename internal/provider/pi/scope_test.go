@@ -411,7 +411,7 @@ func TestSuccessorIgnoresEmptyRecordedPredecessorEnvironment(t *testing.T) {
 	callerScope := newPiScope(t, "B")
 	for name, recorded := range map[string][]string{"nil": nil, "empty": {}} {
 		t.Run(name, func(t *testing.T) {
-			meta := fixture.meta(picontract.PriorReferenceForMode(fixture.request.Mode))
+			meta := fixture.meta(picontract.PreOutcomeReferenceForMode(fixture.request.Mode))
 			meta.Environment, meta.EnvironmentRecorded = recorded, true
 			if _, err := PrepareExistingCandidate(fixture.request, meta, callerScope.environment); err == nil {
 				t.Fatal("reconstruction fell back to the provided environment")
@@ -441,7 +441,7 @@ type predecessorCase struct {
 func predecessorCases() []predecessorCase {
 	var cases []predecessorCase
 	for _, mode := range []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite} {
-		current, prior := picontract.ReferenceForMode(mode), picontract.PriorReferenceForMode(mode)
+		current, prior := picontract.ReferenceForMode(mode), picontract.PreOutcomeReferenceForMode(mode)
 		cases = append(cases,
 			predecessorCase{name: mode + " current", mode: mode, reference: current, wantRef: current},
 			predecessorCase{name: mode + " current pending admission", mode: mode, reference: current, pending: true, wantRef: current, wantAdmit: true},
@@ -520,7 +520,7 @@ func TestSuccessorKeepsPredecessorSelectedCompatibilityUnderCallerEnvironment(t 
 			// environment, so the caller's environment is the launch environment.
 			expectedMeta := meta
 			expectedMeta.Environment, expectedMeta.EnvironmentRecorded = nil, false
-			if testCase.reference.Equal(picontract.PriorReferenceForMode(testCase.mode)) {
+			if testCase.reference.Equal(picontract.PreOutcomeReferenceForMode(testCase.mode)) {
 				expectedMeta.Predicate = picontract.ReferenceForMode(testCase.mode)
 			}
 			expected, err := catalog.ExistingCandidate(successor, expectedMeta, callerScope.environment)

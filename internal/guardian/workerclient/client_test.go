@@ -76,6 +76,7 @@ type lifetimeWireExpectation struct {
 	pid      int
 	accepted bool
 	code     string
+	cause    string
 }
 
 type lifetimeWireNoopLaunchGate struct{}
@@ -118,7 +119,7 @@ func startLifetimeWireServer(t *testing.T, guardianConn net.Conn, taskID string,
 				err = errors.Join(err, receiveErr)
 				return
 			}
-			if message.Type != want.kind || message.Sequence != want.sequence || message.PID != want.pid || message.TaskID != taskID {
+			if message.Type != want.kind || message.Sequence != want.sequence || message.PID != want.pid || message.Cause != want.cause || message.TaskID != taskID {
 				err = errors.Join(err, task.ErrEvidenceFault)
 				return
 			}
@@ -407,6 +408,37 @@ func TestLifetimeWorkerClientTerminationUsesIndependentControlDeadline(t *testin
 	}
 	if err = <-serverErr; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLifetimeWorkerClientNamesTheCauseOfAStop(t *testing.T) {
+	for cause, sent := range map[string]string{"budget": "", "output-silence": "output-silence", "recovery": "recovery"} {
+		t.Run(cause, func(t *testing.T) {
+			workerConn, guardianConn := net.Pipe()
+			wiretest.Cleanup(t, workerConn)
+			taskID := strings.Repeat("f", 32)
+			serverErr := startLifetimeWireServer(t, guardianConn, taskID, []lifetimeWireExpectation{
+				{kind: guardianwire.Hello, accepted: true},
+				{kind: guardianwire.Stop, accepted: true, cause: sent},
+			})
+			client, err := NewWorkerClient(workerConn, &lifetimeWireScope{}, taskID, time.Now().Add(time.Minute), lifetimeWireNoopLaunchGateFactory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			closeClient := ownLifetimeWireClient(t, client)
+			if err = client.TerminateForCause(t.Context(), "requested"); !errors.Is(err, taskfault.ErrInvalidEnum) {
+				t.Fatalf("unknown cause error=%v", err)
+			}
+			if err = client.TerminateForCause(t.Context(), cause); err != nil {
+				t.Fatal(err)
+			}
+			if err = closeClient(); err != nil {
+				t.Fatal(err)
+			}
+			if err = <-serverErr; err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

@@ -60,7 +60,7 @@ func assertDeclaredCapability(t *testing.T, response capabilityview.Response) {
 	if capability.Continuation != string(providercontract.ContinuationNative) {
 		t.Fatalf("continuation contract is incomplete: %+v", capability)
 	}
-	if !slices.Equal(capability.SupportedModes, []string{"read-only", "workspace-write"}) || !slices.Equal(capability.SupportedOptions, []string{"continuation", "effort", "model"}) {
+	if !slices.Equal(capability.SupportedModes, []string{"read-only", "workspace-write"}) || !slices.Equal(capability.SupportedOptions, []string{"continuation", "effort", "interactive", "model"}) {
 		t.Fatalf("static request metadata is incomplete: %+v", capability)
 	}
 	wantReadOnly := providercontract.ReadOnlyCapability{Supported: true, Mechanism: providercontract.ReadOnlyToolAllowlist, Containment: providercontract.ReadOnlyProviderOwned}

@@ -1,6 +1,7 @@
 package pi
 
 import (
+	"errors"
 	"os"
 	"slices"
 	"testing"
@@ -111,24 +112,88 @@ func (f piSuccessorFixture) recorded(predecessor predicateref.PredicateRef) prov
 	return finalizeProfile(f.t, candidate, f.now)
 }
 
+// A session moves between ordinary and interactive tasks in both directions.
+// Only the transport and the rule that reads its output follow the new task.
+func TestPiSuccessorFollowsItsOwnTransport(t *testing.T) {
+	for _, mode := range []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite} {
+		fixture := newPiSuccessorFixture(t, mode)
+		ordinary, interactive := picontract.ReferenceForMode(mode), picontract.InteractiveReference(mode)
+		for _, predecessor := range []predicateref.PredicateRef{ordinary, interactive, picontract.ReferenceForVersion(mode, "9")} {
+			t.Run(mode+"/after-"+predecessor.Version, func(t *testing.T) {
+				fixture := fixture
+				fixture.t = t
+				text := fixture.successor(predecessor)
+				fixture.request.RequestedConfig.Interactive = true
+				live := fixture.successor(predecessor)
+				if !text.Plan.Predicate.Equal(ordinary) || text.Identity == nil || text.Interaction != nil {
+					t.Fatalf("ordinary successor: %+v", text.Plan)
+				}
+				if !live.Plan.Predicate.Equal(interactive) || live.Identity != nil || live.Interaction == nil {
+					t.Fatalf("interactive successor: %+v", live.Plan)
+				}
+				requireOnlyTransportDiffers(t, text.Plan.Arguments, live.Plan.Arguments)
+				if !slices.Equal(text.Plan.Environment, live.Plan.Environment) {
+					t.Fatal("the transport changed the launch environment")
+				}
+			})
+		}
+	}
+}
+
+func requireOnlyTransportDiffers(t *testing.T, ordinary, interactive []string) {
+	t.Helper()
+	if !slices.Equal(ordinary[:2], []string{"--mode", "json"}) || !slices.Equal(interactive[:2], []string{"--mode", "rpc"}) ||
+		!slices.Equal(ordinary[2:], interactive[2:]) || !slices.Contains(interactive, pifixture.UUID) {
+		t.Fatalf("ordinary %q, interactive %q", ordinary, interactive)
+	}
+}
+
+// A recorded task never changes its transport, because its rule cannot read
+// the other output.
+func TestPiRecordedTaskKeepsItsTransport(t *testing.T) {
+	for _, mode := range []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite} {
+		fixture := newPiSuccessorFixture(t, mode)
+		if _, err := PrepareExistingCandidate(fixture.request, fixture.meta(picontract.InteractiveReference(mode)), os.Environ()); !errors.Is(err, picontract.ErrUnsupportedProfile) {
+			t.Fatalf("ordinary %s task with an interactive record: %v", mode, err)
+		}
+		fixture.request.RequestedConfig.Interactive = true
+		if kept := fixture.recorded(picontract.InteractiveReference(mode)); !kept.Plan.Predicate.Equal(picontract.InteractiveReference(mode)) || kept.Interaction == nil {
+			t.Fatalf("interactive %s record: %+v", mode, kept.Plan)
+		}
+		for _, stored := range append(picontract.RecoverableReferencesForMode(mode), picontract.ReferenceForMode(mode)) {
+			if _, err := PrepareExistingCandidate(fixture.request, fixture.meta(stored), os.Environ()); !errors.Is(err, picontract.ErrUnsupportedProfile) {
+				t.Fatalf("interactive %s task with a v%s record: %v", mode, stored.Version, err)
+			}
+		}
+	}
+}
+
+// requireUpgrade checks that only the predicate of a successor changes: it
+// keeps the launch that was recorded under prior.
+func (f piSuccessorFixture) requireUpgrade(prior, current predicateref.PredicateRef) {
+	f.t.Helper()
+	upgraded := f.successor(prior)
+	if !upgraded.Plan.Predicate.Equal(current) || !slices.Contains(upgraded.Plan.Arguments, "--session") {
+		f.t.Fatalf("successor of v%s: %+v", prior.Version, upgraded.Plan)
+	}
+	recorded := f.recorded(prior)
+	if !slices.Equal(recorded.Plan.Arguments, upgraded.Plan.Arguments) || !recorded.Plan.Predicate.Equal(prior) {
+		f.t.Fatalf("recorded v%s reconstruction changed: %+v", prior.Version, recorded.Plan)
+	}
+}
+
 func TestPiSuccessorUsesCurrentPolicyOnlyForPriorFreshDefaultPredecessors(t *testing.T) {
 	for _, mode := range []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite} {
 		t.Run(mode, func(t *testing.T) {
 			fixture := newPiSuccessorFixture(t, mode)
-			current, prior := picontract.ReferenceForMode(mode), picontract.PriorReferenceForMode(mode)
-			upgraded := fixture.successor(prior)
-			if !upgraded.Plan.Predicate.Equal(current) || !slices.Contains(upgraded.Plan.Arguments, "--session") {
-				t.Fatalf("successor of prior default: %+v", upgraded.Plan)
-			}
-			// Only the predicate changes: the recorded launch contract is retained.
-			recorded := fixture.recorded(prior)
-			if !slices.Equal(recorded.Plan.Arguments, upgraded.Plan.Arguments) || !recorded.Plan.Predicate.Equal(prior) {
-				t.Fatalf("recorded reconstruction changed: %+v", recorded.Plan)
+			current := picontract.ReferenceForMode(mode)
+			for _, prior := range []predicateref.PredicateRef{picontract.ReferenceForVersion(mode, "9"), picontract.PreOutcomeReferenceForMode(mode)} {
+				fixture.requireUpgrade(prior, current)
 			}
 			if kept := fixture.successor(current); !kept.Plan.Predicate.Equal(current) {
 				t.Fatalf("successor of a current predecessor: %+v", kept.Plan.Predicate)
 			}
-			for _, older := range picontract.RecoverableReferencesForMode(mode)[1:] {
+			for _, older := range picontract.RecoverableReferencesForMode(mode)[2:] {
 				if kept := fixture.successor(older); !kept.Plan.Predicate.Equal(older) {
 					t.Fatalf("successor of v%s was upgraded to %+v", older.Version, kept.Plan.Predicate)
 				}

@@ -214,13 +214,7 @@ func configureInteractivePiResumeEnvironment(t *testing.T, fixture *interactiveP
 
 func newInteractivePiResumeDependencies(t *testing.T, fixture *interactivePiResumeFixture) Dependencies {
 	t.Helper()
-	registration := pi.Registration()
-	registration.Description.SupportedOptions = append(registration.Description.SupportedOptions, providercontract.OptionInteractive)
-	registration.Description.Interaction = taskinteraction.InteractionCapabilities{
-		SupportedModes: []string{config.ModeReadOnly},
-		Clarification:  true,
-	}
-	catalog, err := commonprovider.NewCatalog(registration)
+	catalog, err := commonprovider.NewCatalog(pi.Registration())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +228,7 @@ func newInteractivePiResumeDependencies(t *testing.T, fixture *interactivePiResu
 				return providercandidate.ProfileCandidate{}, fixture.prepareFailure
 			}
 			profile := fixtureturn.ExecutionProfile(&request, "/usr/bin/true", nil)
-			profile.Plan.Predicate = picontract.Reference()
+			profile.Plan.Predicate = picontract.InteractiveReference(request.Mode)
 			profile.Plan.Environment = []string{
 				"HOME=" + envsnapshot.Value(environment, "HOME"),
 				"PATH=" + envsnapshot.Value(environment, "PATH"),

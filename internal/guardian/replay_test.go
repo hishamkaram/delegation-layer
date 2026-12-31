@@ -23,6 +23,7 @@ import (
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/task/lifetime/launchset"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
@@ -390,6 +391,31 @@ func TestLifetimeGuardianStopTerminatesBeforeAck(t *testing.T) {
 	causes := f.records.TerminationCauses()
 	if len(causes) != 1 || causes[0] != lifetimerecord.LifetimeTerminationBudget {
 		t.Fatalf("termination causes = %v, want [%s]", causes, lifetimerecord.LifetimeTerminationBudget)
+	}
+}
+
+// The reason that a worker names is the one that the task records.
+func TestLifetimeGuardianRecordsTheCauseOfAStop(t *testing.T) {
+	for _, cause := range []string{lifetimerecord.LifetimeTerminationRecovery, silencepolicy.StopCauseOutputSilence} {
+		t.Run(cause, func(t *testing.T) {
+			f := newLifetimeGuardianTestFixture(t)
+			f.scope.SetEmptyResults([]bool{false, true})
+			if err := f.call(t, f.message(guardianwire.Hello, 0, 0)); err != nil {
+				t.Fatal(err)
+			}
+			stop := f.message(guardianwire.Stop, 0, 0)
+			stop.Cause = cause
+			if err := f.call(t, stop); err != nil {
+				t.Fatal(err)
+			}
+			f.worker.Release()
+			if err := f.waitRun(t); err != nil {
+				t.Fatal(err)
+			}
+			if causes := f.records.TerminationCauses(); len(causes) != 1 || causes[0] != cause {
+				t.Fatalf("termination causes=%v, want [%s]", causes, cause)
+			}
+		})
 	}
 }
 

@@ -30,7 +30,7 @@ from scripts.acceptance.native.permissions import enabled as permission_checks_e
 from scripts.acceptance.native.permissions import sealed_events
 from scripts.acceptance.native.planning import verify_plan
 from scripts.acceptance.native import extensions
-from scripts.acceptance.native import guidance
+from scripts.acceptance.native.guidance import scenario as guidance
 from scripts.acceptance.native import mode_switch
 from scripts.acceptance.native.failure_diagnostics import authentication_unavailable
 from scripts.acceptance.native.production_acp import OPENCODE_PROVIDER

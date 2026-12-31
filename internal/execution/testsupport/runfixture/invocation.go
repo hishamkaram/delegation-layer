@@ -56,6 +56,9 @@ func WithPlan(t *testing.T, mode string, configure func(*taskmeta.MetaRecord, *l
 	if configure != nil {
 		configure(meta, &plan)
 		req.RequestedConfig = meta.RequestedConfig
+		budget, budgetErr := time.ParseDuration(req.RequestedConfig.Budget)
+		Require(t, budgetErr)
+		req.BudgetNanos = int64(budget)
 	}
 	td, err := s.CreateTask(id, req, brief, meta)
 	Require(t, err)
