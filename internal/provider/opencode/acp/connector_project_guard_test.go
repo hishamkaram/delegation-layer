@@ -170,7 +170,21 @@ func assertACPProjectWriterRefusal(t *testing.T, method string) {
 
 func acpProjectGuardTask(t *testing.T, method string) (*taskdir.TaskDir, *taskdir.StartPermit, execution.Plan, *taskspec.TaskRecord, string) {
 	t.Helper()
-	registry, err := predicate.New(NewInterpreter(opconfig.ModeReadOnly))
+	marker := filepath.Join(t.TempDir(), "stdin.jsonl")
+	directory, permit, plan, request := acpRunnerTask(t, NewInterpreter(opconfig.ModeReadOnly), "TestACPProjectGuardHelper", "DELEGATE_ACP_PROJECT_GUARD_MARKER="+marker, func(store *taskdir.Store, request *taskspec.TaskRecord) {
+		if method == "session/resume" {
+			request.PriorSession = &taskspec.PriorSession{Provider: opconfig.ProviderOpenCodeRun, ConversationID: ocfixture.Session, PredecessorTaskID: ocfixture.TaskID}
+		}
+		acpBindProject(t, store, request)
+	})
+	return directory, permit, plan, request, marker
+}
+
+// acpRunnerTask admits one read-only task whose provider process is this test
+// binary running helper with one more environment entry.
+func acpRunnerTask(t *testing.T, interpreter predicate.Interpreter, helper, entry string, configure func(*taskdir.Store, *taskspec.TaskRecord)) (*taskdir.TaskDir, *taskdir.StartPermit, execution.Plan, *taskspec.TaskRecord) {
+	t.Helper()
+	registry, err := predicate.New(interpreter)
 	acpProjectRequire(t, err)
 	store, err := taskdir.InitStoreWithPredicates(filepath.Join(t.TempDir(), "state"), registry)
 	acpProjectRequire(t, err)
@@ -186,22 +200,17 @@ func acpProjectGuardTask(t *testing.T, method string) (*taskdir.TaskDir, *taskdi
 	id, err := randomid.NewTaskID()
 	acpProjectRequire(t, err)
 	brief := []byte(acpTestBrief)
-	config := taskrequest.TaskConfig{Permission: opconfig.ModeReadOnly, Budget: "20s"}
-	request := &taskspec.TaskRecord{SchemaVersion: task.SchemaVersion, RootID: store.RootID, TaskID: id, Provider: opconfig.ProviderOpenCodeRun, Mode: opconfig.ModeReadOnly, CanonicalCwd: cwd, RequestedConfig: config, BudgetNanos: int64(20 * time.Second), BriefSHA256: taskdigest.ComputeSHA256(brief), BriefLength: int64(len(brief))}
-	if method == "session/resume" {
-		request.PriorSession = &taskspec.PriorSession{Provider: opconfig.ProviderOpenCodeRun, ConversationID: ocfixture.Session, PredecessorTaskID: ocfixture.TaskID}
-	}
-	acpBindProject(t, store, request)
-	meta := &taskmeta.MetaRecord{SchemaVersion: task.SchemaVersion, RootID: store.RootID, TaskID: id, RequestedConfig: config, EffectiveConfig: effectivepolicy.EffectiveConfig{Containment: "fixture-only", Approval: "never", Digest: taskdigest.ComputeSHA256([]byte("acp-project-guard"))}, Containment: "fixture-only", Approval: "never", ProviderExecutable: executable, ProviderVersion: "fixture", PublisherBuild: "test", PublisherVersion: "test", Predicate: ReferenceForMode(opconfig.ModeReadOnly), SupervisorConfig: supervisorref.SupervisorRef{ConfigPath: "/fake/pueue.yml", ConfigDigest: taskdigest.ComputeSHA256([]byte("fixture")), Endpoint: "/fake/socket", ObservedVersion: "fixture"}, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	marker := filepath.Join(t.TempDir(), "stdin.jsonl")
-	plan := execution.Plan{Executable: executable, Arguments: []string{"-test.run=^TestACPProjectGuardHelper$"}, Directory: cwd, Environment: raceenv.Prepare(append(os.Environ(), "DELEGATE_ACP_PROJECT_GUARD_MARKER="+marker)), Predicate: meta.Predicate}
+	request := &taskspec.TaskRecord{SchemaVersion: task.SchemaVersion, RootID: store.RootID, TaskID: id, Provider: opconfig.ProviderOpenCodeRun, Mode: opconfig.ModeReadOnly, CanonicalCwd: cwd, RequestedConfig: taskrequest.TaskConfig{Permission: opconfig.ModeReadOnly, Budget: "20s"}, BudgetNanos: int64(20 * time.Second), BriefSHA256: taskdigest.ComputeSHA256(brief), BriefLength: int64(len(brief))}
+	configure(store, request)
+	meta := &taskmeta.MetaRecord{SchemaVersion: task.SchemaVersion, RootID: store.RootID, TaskID: id, RequestedConfig: request.RequestedConfig, EffectiveConfig: effectivepolicy.EffectiveConfig{Containment: "fixture-only", Approval: "never", Digest: taskdigest.ComputeSHA256([]byte("acp-project-guard"))}, Containment: "fixture-only", Approval: "never", ProviderExecutable: executable, ProviderVersion: "fixture", PublisherBuild: "test", PublisherVersion: "test", Predicate: interpreter.Reference(), SupervisorConfig: supervisorref.SupervisorRef{ConfigPath: "/fake/pueue.yml", ConfigDigest: taskdigest.ComputeSHA256([]byte("fixture")), Endpoint: "/fake/socket", ObservedVersion: "fixture"}, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	plan := execution.Plan{Executable: executable, Arguments: []string{"-test.run=^" + helper + "$"}, Directory: cwd, Environment: raceenv.Prepare(append(os.Environ(), entry)), Predicate: meta.Predicate}
 	directory, err := store.CreateTaskContext(t.Context(), id, request, brief, meta)
 	acpProjectRequire(t, err)
 	t.Cleanup(func() { acpProjectRequire(t, directory.Close()) })
 	permit, err := directory.PrepareStart(0)
 	acpProjectRequire(t, err)
 	t.Cleanup(func() { acpProjectRequire(t, permit.Release()) })
-	return directory, permit, plan, request, marker
+	return directory, permit, plan, request
 }
 
 func acpBindProject(t *testing.T, store *taskdir.Store, request *taskspec.TaskRecord) {

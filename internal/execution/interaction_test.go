@@ -260,6 +260,157 @@ func TestAWriterThatEndsAfterTheTurnChangesNothing(t *testing.T) {
 	runfixture.Require(t, c.budget.await())
 }
 
+// A provider can take minutes to exit after its last turn. Others must not wait
+// for that to see that the interaction is over.
+func TestAFinishedTurnClosesTheJournalBeforeTheProviderExits(t *testing.T) {
+	_, c := preparedInteraction(t)
+	runfixture.Require(t, c.consume([]byte("ready\ndone\n")))
+	close(c.writerDone)
+	runfixture.Require(t, c.writerEnded())
+	state, err := c.td.JournaledInteraction()
+	runfixture.Require(t, err)
+	if !state.Closed {
+		t.Fatal("the journal stayed open while the provider was still exiting")
+	}
+}
+
+// The provider can end its turn before the writer reports the answer it took.
+func TestAWrittenAnswerEndsItsQuestionEvenAfterTheTurn(t *testing.T) {
+	for name, turnEndsFirst := range map[string]bool{"receipt first": false, "turn first": true} {
+		t.Run(name, func(t *testing.T) {
+			_, c := preparedInteraction(t)
+			protocol := &userfixture.Unconfirmed{}
+			c.protocol, c.user = protocol, protocol
+			c.budget, _ = armBudget(expiry.RealClock{}, time.Minute, Options{})
+			runfixture.Require(t, c.consume([]byte("ready\nask answered\nask open\n")))
+			id := strings.Repeat("a", 32)
+			_, err := c.td.SubmitInteraction(taskinteraction.InteractionMessage{ID: id, Kind: "reply", RequestID: "answered", Answers: map[string][]string{"choice": {"yes"}}})
+			runfixture.Require(t, err)
+			runfixture.Require(t, c.deliver())
+			if frame := <-c.outbound; frame.messageID != id {
+				t.Fatalf("queued frame of %q", frame.messageID)
+			}
+			if turnEndsFirst {
+				runfixture.Require(t, c.consume([]byte("done\n")))
+			}
+			c.written <- id
+			if !turnEndsFirst {
+				runfixture.Require(t, c.recordSent(<-c.written))
+				runfixture.Require(t, c.consume([]byte("done\n")))
+			}
+			close(c.writerDone)
+			runfixture.Require(t, c.settle())
+			state, err := c.td.InteractionState()
+			runfixture.Require(t, err)
+			if !state.Closed || len(state.UnansweredRequests) != 1 || state.UnansweredRequests[0].ID != "open" || state.Deliveries[0].State != "sent" {
+				t.Fatalf("ended state: %+v", state)
+			}
+			c.budget.complete(Options{})
+			runfixture.Require(t, c.budget.await())
+		})
+	}
+}
+
+// A stop or a deadline ends the interaction for others before the writer
+// reports. What the provider already read must not be recorded as unknown.
+func TestAReceiptAfterAStopIsStillSaved(t *testing.T) {
+	_, c := preparedInteraction(t)
+	protocol := &userfixture.Unconfirmed{}
+	c.protocol, c.user = protocol, protocol
+	c.budget, _ = armBudget(expiry.RealClock{}, time.Minute, Options{})
+	runfixture.Require(t, c.consume([]byte("ready\nask q1\n")))
+	id := strings.Repeat("a", 32)
+	_, err := c.td.SubmitInteraction(taskinteraction.InteractionMessage{ID: id, Kind: "reply", RequestID: "q1", Answers: map[string][]string{"choice": {"yes"}}})
+	runfixture.Require(t, err)
+	runfixture.Require(t, c.deliver())
+	stop, err := c.td.PrepareStop(strings.Repeat("c", 32), "user", time.Time{})
+	runfixture.Require(t, err)
+	runfixture.Require(t, stop.Release())
+	runfixture.Require(t, c.recordSent(id))
+	state, err := c.td.InteractionState()
+	runfixture.Require(t, err)
+	if !state.Closed || len(state.UnansweredRequests) != 0 || len(state.Deliveries) != 1 || state.Deliveries[0].State != "sent" {
+		t.Fatalf("state after the stop: %+v", state)
+	}
+	// Once the journal itself is closed, a receipt changes nothing.
+	runfixture.Require(t, c.consume([]byte("done\n")))
+	close(c.writerDone)
+	runfixture.Require(t, c.settle())
+	cursor := state.Cursor
+	runfixture.Require(t, c.recordSent(id))
+	state, err = c.td.InteractionState()
+	runfixture.Require(t, err)
+	if state.Cursor != cursor+1 {
+		t.Fatalf("cursor %d, want only the closed event after %d", state.Cursor, cursor)
+	}
+	c.budget.complete(Options{})
+	runfixture.Require(t, c.budget.await())
+}
+
+// Whoever sees the inbox closed must also see every message the writer sent.
+func TestTheInboxClosesAfterTheWritersReceipts(t *testing.T) {
+	fault := &inboxCloseObserver{}
+	_, c := preparedInteraction(t, fault)
+	c.budget, _ = armBudget(expiry.RealClock{}, time.Minute, Options{})
+	runfixture.Require(t, c.consume([]byte("ready\n")))
+	id := strings.Repeat("a", 32)
+	_, err := c.td.SubmitInteraction(taskinteraction.InteractionMessage{ID: id, Kind: "steer", Text: "read"})
+	runfixture.Require(t, err)
+	runfixture.Require(t, c.deliver())
+	<-c.outbound
+	c.written <- id
+	close(c.writerDone)
+	fault.observe = func() {
+		state, stateErr := c.td.JournaledInteraction()
+		runfixture.Require(t, stateErr)
+		fault.states = append(fault.states, state.Deliveries[0].State)
+	}
+	runfixture.Require(t, c.writerEnded())
+	fault.observe = nil
+	if len(fault.states) == 0 || fault.states[0] != "sent" {
+		t.Fatalf("delivery when the inbox closed: %v", fault.states)
+	}
+	c.budget.complete(Options{})
+	runfixture.Require(t, c.budget.await())
+}
+
+// A finished turn closes its journal before others see the inbox closed.
+func TestTheInboxClosesAfterTheEndOfTheTurnIsSaved(t *testing.T) {
+	fault := &inboxCloseObserver{}
+	_, c := preparedInteraction(t, fault)
+	runfixture.Require(t, c.consume([]byte("ready\nask q1\n")))
+	closed := make(chan bool, 1)
+	fault.observe = func() {
+		state, err := c.td.JournaledInteraction()
+		closed <- err == nil && state.Closed && len(state.UnansweredRequests) == 1
+	}
+	budget, _ := armBudget(expiry.RealClock{}, time.Minute, Options{})
+	c.start(budget, clockfixture.NewManual(), nil)
+	c.Observe([]byte("done\n"))
+	runfixture.Require(t, c.Complete())
+	if !<-closed {
+		t.Fatal("the inbox closed before the turn's end was saved")
+	}
+	budget.complete(Options{})
+	runfixture.Require(t, budget.await())
+}
+
+// inboxCloseObserver looks at the task at the moment its inbox lock is released.
+type inboxCloseObserver struct {
+	faultfixture.BaseFaultInjector
+	observe func()
+	states  []string
+}
+
+func (*inboxCloseObserver) OnLockFileBarrier(string) error      { return nil }
+func (*inboxCloseObserver) OnLockParentDirBarrier(string) error { return nil }
+func (o *inboxCloseObserver) OnFlock(path string, operation int) error {
+	if o.observe != nil && filepath.Base(path) == ".inbox.lock" && operation&unix.LOCK_UN != 0 {
+		o.observe()
+	}
+	return nil
+}
+
 func stopReading(t *testing.T, invocation *invocation) {
 	t.Helper()
 	runfixture.Require(t, invocation.stdin.Close())

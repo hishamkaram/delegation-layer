@@ -2,39 +2,20 @@ package acp
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/guided"
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/messageid"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/question"
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/stdoutline"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/outputcheck"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
-	"github.com/hishamkaram/delegation-layer/internal/providerjson/fieldfault"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 	taskinterpretation "github.com/hishamkaram/delegation-layer/internal/task/interpretation"
-)
-
-// acpMessageID is the bounded identity of one decoded root messageId: the
-// SHA-256 and byte length of its decoded string. Equivalent JSON escapes of
-// one string have one identity; no ID bytes are retained.
-type acpMessageID struct {
-	length int64
-	sum    [sha256.Size]byte
-}
-
-// acpMessageIDState classifies the messageId member of one root chunk.
-type acpMessageIDState int
-
-const (
-	// acpMessageIDAbsent is a missing or null messageId.
-	acpMessageIDAbsent acpMessageIDState = iota + 1
-	// acpMessageIDMalformed is a duplicated or nonstring, nonnull messageId.
-	acpMessageIDMalformed
-	// acpMessageIDPresent is a string messageId, including the empty string.
-	acpMessageIDPresent
 )
 
 // acpAnswerScope names the root text a replay streams to its sink.
@@ -47,6 +28,8 @@ const (
 	acpScopeFinalRun
 	// acpScopeWholeTurn streams every root text chunk of the prompt.
 	acpScopeWholeTurn
+	// acpScopeGuided streams to a guided writer, which picks its messages.
+	acpScopeGuided
 )
 
 // acpRunFacts are the decision-relevant run facts one replay derives from the
@@ -55,7 +38,7 @@ const (
 // lastNonblank whether that run had nonwhitespace text.
 type acpRunFacts struct {
 	runs         int64
-	last         acpMessageID
+	last         messageid.ID
 	lastNonblank bool
 	unavailable  bool
 	malformed    bool
@@ -64,7 +47,7 @@ type acpRunFacts struct {
 // acpRunTarget carries the first replay's final run into later replays.
 type acpRunTarget struct {
 	runs  int64
-	final acpMessageID
+	final messageid.ID
 	scope acpAnswerScope
 }
 
@@ -77,13 +60,18 @@ type acpMessageRuns struct {
 	facts    acpRunFacts
 	repeated bool
 	err      error
+	// turn, parts and writer follow the messages of a guided turn. Only the
+	// interactive contract attaches them.
+	turn   *guided.Turn
+	parts  *guided.Parts
+	writer *guided.Writer
 }
 
 // message observes one root agent_message_chunk. Its messageId is decoded
 // only here, so selector metadata never becomes a reducer fault: the live
 // protocol and acp-v1 never read it.
-func (r *acpMessageRuns) message(update providerjson.Value) {
-	id, state, err := decodeACPMessageID(update)
+func (r *acpMessageRuns) message(update providerjson.Value, at stdoutline.Location) {
+	id, state, err := messageid.Decode(update)
 	if err != nil {
 		if r.err == nil {
 			r.err = err
@@ -91,17 +79,18 @@ func (r *acpMessageRuns) message(update providerjson.Value) {
 		return
 	}
 	switch state {
-	case acpMessageIDAbsent:
+	case messageid.Absent:
 		r.facts.unavailable = true
-	case acpMessageIDMalformed:
+	case messageid.Malformed:
 		r.facts.malformed = true
-	case acpMessageIDPresent:
+	case messageid.Present:
 		r.observe(id)
+		r.turn.Message(r.facts.runs, id, at)
 	}
 }
 
 // observe extends the current run or starts the next one.
-func (r *acpMessageRuns) observe(id acpMessageID) {
+func (r *acpMessageRuns) observe(id messageid.ID) {
 	if r.facts.runs > 0 && id == r.facts.last {
 		return
 	}
@@ -110,6 +99,8 @@ func (r *acpMessageRuns) observe(id acpMessageID) {
 	if r.target != nil && r.facts.runs < r.target.runs && id == r.target.final {
 		r.repeated = true
 	}
+	r.parts.Start(r.facts.runs, id)
+	r.writer.Start(r.facts.runs)
 }
 
 // text records decoded root text of the current run.
@@ -117,6 +108,7 @@ func (r *acpMessageRuns) text(p []byte) {
 	if !r.facts.lastNonblank && len(bytes.TrimSpace(p)) > 0 {
 		r.facts.lastNonblank = true
 	}
+	r.parts.Text(p)
 }
 
 // streams reports whether the current root text belongs to the selected
@@ -130,7 +122,7 @@ func (r *acpMessageRuns) streams() bool {
 		return false
 	case acpScopeFinalRun:
 		return r.facts.runs == r.target.runs
-	case acpScopeWholeTurn:
+	case acpScopeWholeTurn, acpScopeGuided:
 		return true
 	default:
 		return false
@@ -142,59 +134,7 @@ func (r *acpMessageRuns) readFault() error {
 	if r == nil {
 		return nil
 	}
-	return r.err
-}
-
-// decodeACPMessageID streams the decoded messageId of update into SHA-256
-// without a length cap, trimming, or interpretation. A syntax or duplicate
-// field fault is malformed metadata; any other failure is an evidence read
-// fault returned to the caller.
-func decodeACPMessageID(update providerjson.Value) (acpMessageID, acpMessageIDState, error) {
-	fields, err := update.Object("messageId")
-	if err != nil {
-		return acpMessageIDFault(err)
-	}
-	value, ok := fields["messageId"]
-	if !ok {
-		return acpMessageID{}, acpMessageIDAbsent, nil
-	}
-	if value.End-value.Start == int64(len("null")) {
-		raw, rawErr := value.Raw(len("null"))
-		if rawErr != nil {
-			return acpMessageIDFault(rawErr)
-		}
-		if string(raw) == "null" {
-			return acpMessageID{}, acpMessageIDAbsent, nil
-		}
-	}
-	digest := sha256.New()
-	counted := &acpCountingWriter{out: digest}
-	if err = value.CopyString(counted); err != nil {
-		return acpMessageIDFault(err)
-	}
-	id := acpMessageID{length: counted.length}
-	digest.Sum(id.sum[:0])
-	return id, acpMessageIDPresent, nil
-}
-
-func acpMessageIDFault(err error) (acpMessageID, acpMessageIDState, error) {
-	var field *fieldfault.FieldError
-	if errors.As(err, &field) {
-		return acpMessageID{}, acpMessageIDMalformed, nil
-	}
-	return acpMessageID{}, 0, fmt.Errorf("reading OpenCode ACP messageId: %w", err)
-}
-
-// acpCountingWriter counts the decoded bytes written through it.
-type acpCountingWriter struct {
-	out    io.Writer
-	length int64
-}
-
-func (w *acpCountingWriter) Write(p []byte) (int, error) {
-	n, err := w.out.Write(p)
-	w.length += int64(n)
-	return n, err
+	return errors.Join(r.err, r.turn.Fault())
 }
 
 // evaluateFinalRun is the acp-v2 interpretation, through three bounded
@@ -202,24 +142,41 @@ func (w *acpCountingWriter) Write(p []byte) (int, error) {
 // the final run; the second learns whether the final messageId also named an
 // earlier run; the third streams the selected answer. Each later replay must
 // reproduce the facts of the earlier ones.
-func evaluateFinalRun(input predicate.Input, raw predicate.Evidence, out io.Writer) (taskinterpretation.Interpretation, error) {
+func evaluateFinalRun(replay acpReplay, out io.Writer) (taskinterpretation.Interpretation, error) {
 	survey := &acpMessageRuns{}
-	session, err := replayACP(input, raw, nil, survey, &question.Observer{})
+	session, err := replay.run(nil, survey, &question.Observer{})
 	if err != nil {
 		return taskinterpretation.Interpretation{}, err
 	}
+	if rejected, refused := rejectTurn(replay.input, session, survey); refused {
+		return rejected, nil
+	}
+	return commitFinalRun(replay, out, session, survey)
+}
+
+// rejectTurn refuses a turn that failed or whose messages cannot be told apart.
+func rejectTurn(input predicate.Input, session *acpSession, survey *acpMessageRuns) (taskinterpretation.Interpretation, bool) {
 	if refusal := acpTurnRefusal(input, session); refusal != "" {
-		return acpRejection(refusal, session, acpTurnDiagnostic(refusal, input.Seal, session)), nil
+		return acpRejection(refusal, session, acpTurnDiagnostic(refusal, input.Seal, session)), true
 	}
 	if survey.facts.malformed {
-		return acpRejection(outputcheck.Malformed, session, acpDiagnostic(outputcheck.Malformed)), nil
+		return acpRejection(outputcheck.Malformed, session, acpDiagnostic(outputcheck.Malformed)), true
 	}
+	return taskinterpretation.Interpretation{}, false
+}
+
+// commitFinalRun makes the second and third replay of a turn that session
+// completed. notes explain what a guided turn left out of the answer.
+func commitFinalRun(replay acpReplay, out io.Writer, session *acpSession, survey *acpMessageRuns, notes ...outputdiagnostic.OutputDiagnostic) (taskinterpretation.Interpretation, error) {
 	target := acpRunTarget{runs: survey.facts.runs, final: survey.facts.last, scope: acpScopeNone}
 	check := &acpMessageRuns{target: &target}
-	if err = replayFinalRun(input, raw, nil, session, check, survey.facts); err != nil {
+	if err := replayFinalRun(replay, nil, session, check, survey.facts); err != nil {
 		return taskinterpretation.Interpretation{}, err
 	}
 	scope, diagnostics := acpSelectAnswer(check.facts, check.repeated)
+	if scope == acpScopeFinalRun {
+		diagnostics = notes
+	}
 	nonblank := check.facts.lastNonblank
 	if scope == acpScopeWholeTurn {
 		nonblank = session.answer.nonblank
@@ -229,11 +186,11 @@ func evaluateFinalRun(input predicate.Input, raw predicate.Evidence, out io.Writ
 	}
 	target.scope = scope
 	streamed := &acpMessageRuns{target: &target}
-	if err = replayFinalRun(input, raw, out, session, streamed, check.facts); err != nil {
+	if err := replayFinalRun(replay, out, session, streamed, check.facts); err != nil {
 		return taskinterpretation.Interpretation{}, err
 	}
 	if streamed.repeated != check.repeated {
-		return taskinterpretation.Interpretation{}, fmt.Errorf("%w: OpenCode ACP replay was not deterministic", task.ErrEvidenceFault)
+		return taskinterpretation.Interpretation{}, unstableReplay()
 	}
 	return acpCommitted(session, diagnostics...), nil
 }
@@ -241,16 +198,20 @@ func evaluateFinalRun(input predicate.Input, raw predicate.Evidence, out io.Writ
 // replayFinalRun replays the evidence again and requires the same completed
 // session, whole-turn answer facts, run facts, and first unshown question as
 // the first replay.
-func replayFinalRun(input predicate.Input, raw predicate.Evidence, sink io.Writer, first *acpSession, runs *acpMessageRuns, want acpRunFacts) error {
-	replayed, err := replayACP(input, raw, sink, runs, &question.Observer{})
+func replayFinalRun(replay acpReplay, sink io.Writer, first *acpSession, runs *acpMessageRuns, want acpRunFacts) error {
+	replayed, err := replay.run(sink, runs, &question.Observer{})
 	if err != nil {
 		return err
 	}
 	if replayed.completion() != nil || replayed.session != first.session || replayed.answer.seen != first.answer.seen ||
 		replayed.answer.nonblank != first.answer.nonblank || runs.facts != want || replayed.questions.First() != first.questions.First() {
-		return fmt.Errorf("%w: OpenCode ACP replay was not deterministic", task.ErrEvidenceFault)
+		return unstableReplay()
 	}
 	return nil
+}
+
+func unstableReplay() error {
+	return fmt.Errorf("%w: OpenCode ACP replay was not deterministic", task.ErrEvidenceFault)
 }
 
 // acpSelectAnswer selects the final run unless the message boundaries are

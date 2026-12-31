@@ -25,8 +25,9 @@ import (
 // capability and current output contracts. An ACP predecessor whose recorded
 // predicate is exactly a registered ACP revision of its mode keeps its
 // recorded capability eligibility, and its successor uses the current ACP
-// output contract. A pure-mode predecessor keeps the pure-mode profile and its
-// recorded predicate, and an ACP record with any other predicate or an unknown
+// output contract. The successor's own request decides whether that is the
+// ordinary or the interactive one. A pure-mode predecessor keeps the pure-mode
+// profile and its recorded predicate and cannot become interactive, and an ACP record with any other predicate or an unknown
 // profile revision is refused exactly like PrepareExistingCandidate. The
 // predecessor record is never modified, and no path falls back to a new
 // session or a run launch.
@@ -35,14 +36,15 @@ func PrepareSuccessorCandidate(request taskspec.TaskRecord, predecessor taskmeta
 	if err != nil {
 		return providercandidate.ProfileCandidate{}, err
 	}
+	current := acpprotocol.CurrentReference(request.Mode, request.RequestedConfig.Interactive)
 	if dialect == oclaunch.ACP && acpprotocol.KnownReference(request.Mode, predecessor.Predicate) {
-		return prepareCandidate(request, environment, oclaunch.ACP, nil, acpprotocol.ReferenceForMode(request.Mode), predecessor.RuntimePreflightSHA256 != "")
+		return prepareCandidate(request, environment, oclaunch.ACP, nil, current, predecessor.RuntimePreflightSHA256 != "")
 	}
 	if dialect.NativeRun() {
 		if request.PriorSession == nil {
 			return providercandidate.ProfileCandidate{}, fmt.Errorf("%w: an OpenCode successor requires the exact recorded session", nativemode.ErrUnsupportedProfile)
 		}
-		return prepareCandidate(request, environment, oclaunch.ACP, nil, acpprotocol.ReferenceForMode(request.Mode), true)
+		return prepareCandidate(request, environment, oclaunch.ACP, nil, current, true)
 	}
 	reference, err := dialect.RecordedPredicate(request.Mode, predecessor.Predicate)
 	if err != nil {

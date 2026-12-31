@@ -31,6 +31,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/upgradetarget"
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
+	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
+	acpprotocol "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp"
 	supervisorfixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
@@ -63,7 +65,7 @@ func TestOpenCodeFreshAdmissionUsesOnlyTheACPMachineProtocol(t *testing.T) {
 
 // requireOpenCodeFreshAdmission admits a fresh task through the production
 // catalog: static `acp --help` inspection, ACP argv and predicate, one machine
-// protocol factory, and refusal of an interactive request.
+// protocol factory, and the user channel alone for an interactive request.
 func requireOpenCodeFreshAdmission(t *testing.T, mode string) {
 	t.Helper()
 	environment := providerinstall.Inert(t, "opencode")
@@ -90,8 +92,21 @@ func requireOpenCodeFreshAdmission(t *testing.T, mode string) {
 	assertOpenCodeFreshProtocol(t, profile)
 	interactive := request
 	interactive.RequestedConfig.Interactive = true
-	if _, err = catalog.Candidate(interactive, environment); err == nil {
-		t.Fatal("an interactive OpenCode request was admitted without a native question protocol")
+	candidate, err = catalog.Candidate(interactive, environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertOpenCodeInteractiveAdmission(t, candidate, mode)
+}
+
+func assertOpenCodeInteractiveAdmission(t *testing.T, candidate providercandidate.ProfileCandidate, mode string) {
+	t.Helper()
+	profile, err := candidate.Admit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(profile.Plan.Arguments, []string{"acp"}) || !profile.Plan.Predicate.Equal(acpprotocol.InteractiveReferenceForMode(mode)) || profile.Identity != nil || profile.Protocol != nil || profile.Interaction == nil {
+		t.Fatalf("interactive profile argv=%q predicate=%+v", profile.Plan.Arguments, profile.Plan.Predicate)
 	}
 }
 

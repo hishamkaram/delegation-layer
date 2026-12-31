@@ -69,10 +69,13 @@ func Write(out io.Writer, list []Answer) error {
 }
 
 // Sections streams several answers without holding them in memory. The caller
-// has already established that the turn gave more than one.
+// has already established that the turn gave more than one. A caller that is
+// handed the text uses Open, Write and Close; one that fetches it uses Append.
 type Sections struct {
 	out  io.Writer
 	next int64
+	// missing is how many declared bytes the open section still lacks.
+	missing int64
 }
 
 // Begin starts a result of several answers.
@@ -87,35 +90,40 @@ func Begin(out io.Writer) (*Sections, error) {
 // must increase but may skip messages that were not answers. copyBody must
 // write exactly size bytes. After an error the result is unusable.
 func (s *Sections) Append(index int64, origin Origin, size int64, copyBody func(io.Writer) error) error {
+	if err := s.Open(index, origin, size); err != nil {
+		return err
+	}
+	if err := copyBody(s); err != nil {
+		return err
+	}
+	return s.Close()
+}
+
+// Open starts one section, whose size bytes follow through Write.
+func (s *Sections) Open(index int64, origin Origin, size int64) error {
 	if index < s.next {
 		return fmt.Errorf("answer index %d is out of order", index)
 	}
 	if !origin.Known() {
 		return fmt.Errorf("unknown answer origin %q", origin)
 	}
-	s.next = index + 1
-	if err := writeText(s.out, fmt.Sprintf("[delegate response result_index=%d origin=%s bytes=%d]\n", index, origin, size)); err != nil {
-		return err
-	}
-	body := &countingWriter{out: s.out}
-	if err := copyBody(body); err != nil {
-		return err
-	}
-	if body.written != size {
-		return fmt.Errorf("answer %d wrote %d bytes but declared %d", index, body.written, size)
+	s.next, s.missing = index+1, size
+	return writeText(s.out, fmt.Sprintf("[delegate response result_index=%d origin=%s bytes=%d]\n", index, origin, size))
+}
+
+// Write adds text to the open section.
+func (s *Sections) Write(data []byte) (int, error) {
+	n, err := s.out.Write(data)
+	s.missing -= int64(n)
+	return n, err
+}
+
+// Close ends the open section, which must have its declared size.
+func (s *Sections) Close() error {
+	if s.missing != 0 {
+		return fmt.Errorf("answer %d misses %d of its declared bytes", s.next-1, s.missing)
 	}
 	return writeText(s.out, "\n")
-}
-
-type countingWriter struct {
-	out     io.Writer
-	written int64
-}
-
-func (w *countingWriter) Write(data []byte) (int, error) {
-	n, err := w.out.Write(data)
-	w.written += int64(n)
-	return n, err
 }
 
 // writeText uses only Write: io.WriteString would pass by a sink that wraps

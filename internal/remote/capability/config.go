@@ -17,6 +17,11 @@ const OutputSilenceCapability = "output-silence-timeout-v1"
 // in journal version 2.
 const InteractionVersionCapability = "interaction-version-2"
 
+// UnansweredReplyCapability names support for a reply without answers: a
+// declined or cancelled request, or one whose optional questions are all
+// skipped. It came with journal version 3.
+const UnansweredReplyCapability = "interaction-version-3"
+
 var ErrCapabilityUnsupported = errors.New("remote capability unsupported")
 
 // PrepareExecutionBudgetConfig prevents an unlimited intent from being frozen

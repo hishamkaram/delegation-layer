@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hishamkaram/delegation-layer/internal/provider/acp/elicitation"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
@@ -81,8 +82,8 @@ type acpRPCError struct {
 	Message string `json:"message"`
 }
 
-// InitializeParams advertises no client filesystem, terminal,
-// elicitation, authentication or child-session capability.
+// InitializeParams advertises no client filesystem, terminal, authentication or
+// child-session capability. Only an interactive task advertises form questions.
 type InitializeParams struct {
 	ProtocolVersion    int                   `json:"protocolVersion"`
 	ClientCapabilities acpClientCapabilities `json:"clientCapabilities"`
@@ -90,8 +91,18 @@ type InitializeParams struct {
 }
 
 type acpClientCapabilities struct {
-	FS       acpFileSystemCapability `json:"fs"`
-	Terminal bool                    `json:"terminal"`
+	FS        acpFileSystemCapability `json:"fs"`
+	Terminal  bool                    `json:"terminal"`
+	Questions *elicitation.Capability `json:"elicitation,omitempty"`
+}
+
+// NewInitializeParams returns the params of the first request.
+func NewInitializeParams(questions bool) InitializeParams {
+	params := InitializeParams{ProtocolVersion: ProtocolVersion, ClientInfo: Implementation{Name: ClientName, Version: ClientVersion}}
+	if questions {
+		params.ClientCapabilities.Questions = &elicitation.Capability{}
+	}
+	return params
 }
 
 type acpFileSystemCapability struct {
@@ -194,5 +205,5 @@ func EncodePermissionReply(id json.RawMessage, outcome PermissionOutcome) ([]byt
 }
 
 func EncodeMethodNotFound(id json.RawMessage) ([]byte, error) {
-	return encodeACPFrame(acpErrorFrame{JSONRPC: "2.0", ID: id, Error: acpRPCError{Code: acpCodeMethodNotFound, Message: "method not supported by the Delegate OpenCode ACP client"}})
+	return encodeError(id, acpCodeMethodNotFound, "method not supported by the Delegate OpenCode ACP client")
 }

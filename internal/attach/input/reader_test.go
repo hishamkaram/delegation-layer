@@ -90,6 +90,19 @@ func TestMessagesAreReadInTheirPublicForm(t *testing.T) {
 	}
 }
 
+func TestAReplyCanEndAQuestionWithoutAnAnswer(t *testing.T) {
+	reply := `{"kind":"reply","id":"` + id + `","request_id":"q1",`
+	lines := all(t, file(t, reply+`"action":"decline"}`+"\n"+reply+`"action":"cancel"}`+"\n"+reply+`"answers":{}}`+"\n"))
+	if len(lines) != 3 {
+		t.Fatalf("%d lines", len(lines))
+	}
+	for index, action := range []string{"decline", "cancel", ""} {
+		if line := lines[index]; line.Err != nil || line.Message.Action != action || line.Message.RequestID != "q1" || len(line.Message.Answers) != 0 {
+			t.Errorf("line %d: %+v", index+1, line)
+		}
+	}
+}
+
 func TestALineThatIsNoMessageIsRefusedAndTheNextIsRead(t *testing.T) {
 	for name, line := range map[string]string{
 		"blank":              "",
@@ -110,6 +123,10 @@ func TestALineThatIsNoMessageIsRefusedAndTheNextIsRead(t *testing.T) {
 		"reply to no one":    `{"kind":"reply","id":"` + id + `","request_id":"","answers":{"q":["a"]}}`,
 		"steer without text": `{"kind":"steer","id":"` + id + `"}`,
 		"steer with answers": `{"kind":"steer","id":"` + id + `","text":"a","answers":{}}`,
+		"steer with action":  `{"kind":"steer","id":"` + id + `","text":"a","action":"decline"}`,
+		"reply with both":    `{"kind":"reply","id":"` + id + `","request_id":"q","answers":{},"action":"decline"}`,
+		"unknown action":     `{"kind":"reply","id":"` + id + `","request_id":"q","action":"ignore"}`,
+		"empty action":       `{"kind":"reply","id":"` + id + `","request_id":"q","action":""}`,
 		"steer with request": `{"kind":"steer","id":"` + id + `","text":"a","request_id":""}`,
 		"reply with text":    `{"kind":"reply","id":"` + id + `","request_id":"q","answers":{"q":["a"]},"text":""}`,
 		"reply to nothing":   `{"kind":"reply","id":"` + id + `","answers":{"q":["a"]}}`,

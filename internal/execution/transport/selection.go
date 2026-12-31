@@ -66,6 +66,13 @@ type InteractionProtocol interface {
 	Encode(taskinteraction.InteractionMessage) ([]byte, error)
 }
 
+// WrittenObserver is implemented by an interactive protocol whose provider never
+// confirms an answer. Written is called once after a message is fully written.
+// The protocol decides which events follow, so it alone resolves a request once.
+type WrittenObserver interface {
+	Written(messageID string) []taskinteraction.InteractionEvent
+}
+
 const interactionFaultPrefix = "interactive protocol did not complete: "
 
 // ProtocolFault is the invocation error sealed for a machine protocol that

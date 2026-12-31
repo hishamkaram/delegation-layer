@@ -14,7 +14,7 @@ This document defines the normative requirements for provider adapters
 | `claude:print` | `read-only`, `workspace-write` | native `plan` for read-only; `bypassPermissions` for unattended writes | `claude --print ... --permission-mode <mode> ...` | independent containment |
 | `ccr:print` | `read-only`, `workspace-write` | Claude native `plan` for read-only; `bypassPermissions` for unattended writes | `ccr launch --model <alias> --auth-mode provider-only --print --permission-mode <mode> -- ...`; interactive tasks add Claude's stream-json host protocol after `--` | subscription pools, independent containment |
 | `pi:json` | `read-only`, `workspace-write` | read-only uses read,grep,find,ls with extensions disabled; workspace-write uses Pi's built-in read,bash,edit,write tools and provider-native approval | `pi --mode json ...`, or `pi --mode rpc ...` for an interactive task; read-only adds `--tools read,grep,find,ls --no-extensions`; workspace-write adds `--tools read,bash,edit,write` | independent containment |
-| `opencode:run` | `read-only`, `workspace-write` | native ACP `plan`/`build` mode; native permission requests answered `reject_once` for read-only and `allow_once` for workspace-write | `opencode acp` started in the workspace directory; mode, model, and effort are acknowledged `session/set_config_option` values | interactive clarification and steering, independent containment |
+| `opencode:run` | `read-only`, `workspace-write` | native ACP `plan`/`build` mode; native permission requests answered `reject_once` for read-only and `allow_once` for workspace-write | `opencode acp` started in the workspace directory; mode, model, and effort are acknowledged `session/set_config_option` values | independent containment |
 
 Native owns permission intent/default resolution. Gateway-v2 omission selects
 `unrestricted`; explicit supported modes, historical requests and continuations
@@ -75,9 +75,9 @@ installations are mutable and user-owned.
   file on stdin followed by EOF. A machine-protocol adapter, such as OpenCode
   ACP, instead uses core-owned stdin for its protocol frames. The adapter
   encodes the brief into its prompt request, the core writes every frame, and
-  native stdin closes when the protocol reports completion. This machine
-  channel has no user clarification or steering and writes no interaction
-  journal. Explicit interactive tasks use a core-owned
+  native stdin closes when the protocol reports completion. In an ordinary
+  task this machine channel has no user clarification or steering and writes no
+  interaction journal. Explicit interactive tasks use a core-owned
   pipe carrying one initial brief and bounded native clarification/steering
   frames. Adapters only encode and interpret frames. Brief text is never passed
   in argv; its size limit remains 8 MiB. The original budget includes waiting
@@ -204,8 +204,17 @@ message as a person's; an author label proves nothing. The message ID is the nat
 own foreground launch. It owns its references, session identity, route selection
 and exit 77, which stays `authentication-unavailable` when it ends an interactive
 protocol before any output.
+`opencode:run` uses the same ACP channel for both modes. An interactive task also
+advertises form questions and, when `initialize` offers it, sends guidance as
+`_session/steering`. It has its own output contract, `acp-interactive-v1`; ordinary
+tasks keep `acp-v2`.
 `pi:json` uses Pi's RPC mode, described below.
 Other adapters reject the interactive option and retain ordinary continuation.
+
+An ACP adapter translates form questions with `internal/provider/acp/elicitation`
+and keeps its own request frames, session checks and provider conventions. The
+shared package shows a form only when it understands every part of it. The adapter
+declines any other form and reports it.
 
 `internal/provider/pi/interaction` owns Pi's command and guidance state:
 
@@ -240,14 +249,18 @@ task still requires its recorded rule.
 A question offers `Options`, answered by their own text, or `Choices`, answered
 by their value; never both. Use `Choices` when the provider identifies an option
 by something other than the text it shows. The core delivers the value unchanged
-and refuses a label. Adapters do not translate labels or set the interaction
+and refuses a label. Mark a question `Optional` only when the provider goes on
+without its answer, and a request `Dismissible` only when the provider has a native
+refusal. The core checks a reply against both, and against the choice limits, before
+it saves the reply. Adapters do not translate labels or set the interaction
 version; the runner stamps it.
 
 Replies never authorize other tools or change permissions. Unknown native
 permission requests are denied rather than converted to clarification.
 Delivery reservation is durable before writing; uncertain messages are never
 replayed. Native acknowledgement and completion of requested work remain
-separate facts. The core seals the closed interaction journal with stdout and
+separate facts. A protocol whose provider never confirms an answer can resolve the
+question once the answer is written. The core seals the closed interaction journal with stdout and
 stderr; outcome.json remains terminal authority.
 
 ## Blocked provider

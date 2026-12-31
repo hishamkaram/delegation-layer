@@ -486,7 +486,8 @@ def task_binding(owner, task_id: str, predecessor: str | None = None,
     acceptance._validate_task_outcome(
         task_id=task_id, directory=directory, meta_digest=meta_digest, spec_digest=spec_digest, predicate=predicate,
         record=record, predecessor=predecessor, predecessor_session=predecessor_session, manifest_digest=manifest_digest)
-    if acceptance.provider == OPENCODE_PROVIDER:
+    # The release marker proves ordinary turns only; an interactive one has its own predicate and journal.
+    if acceptance.provider == OPENCODE_PROVIDER and not record["requested_config"].get("interactive"):
         acceptance._production_acp.record(task_id, production_acp_marker(
             task_id=task_id, directory=directory, record=record, meta=meta,
             meta_digest=meta_digest, spec_digest=spec_digest, committed=True))

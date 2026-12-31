@@ -9,9 +9,10 @@ Delegate commands; do not open a terminal session with the provider.
 Read the selected provider's `interaction` capability and
 `interaction.supported_modes`. `clarification` and `steering` are independent.
 Clarification answers a provider's native structured question; steering sends
-new guidance to an open turn. `codex:exec`, `claude:print` and `ccr:print` advertise
-both; `pi:json` advertises steering only. A running task can offer less, for example no
-questions when Claude or a CCR route runs without Claude's question tool: read
+new guidance to an open turn. `codex:exec`, `claude:print`, `ccr:print` and
+`opencode:run` advertise both; `pi:json` advertises steering only. A running task can
+offer less, for example no questions when Claude or a CCR route runs without Claude's
+question tool, or no guidance when the installed OpenCode does not support it: read
 `interaction.capabilities` of the task. Use the returned capabilities
 for the selected provider and mode rather than assuming the two are paired.
 Add `--interactive` to dispatch when the chosen provider and permission mode
@@ -90,20 +91,25 @@ row; use `continue` to keep the predecessor's mode.
    --json` with that same root. Exit 3 is pending, not completion. Collection
    returns early when there is an outstanding native question.
 2. Read `interaction.pending_requests`. Use the returned request ID, question
-   IDs, `options` or `choices`, `multiple`, and `free_text`; do not invent or
-   guess IDs.
+   IDs, `options` or `choices`, `multiple`, `min_choices`, `max_choices`,
+   `optional` and `free_text`; do not invent or guess IDs.
 3. Answer facts already supplied by the user or verified during the task.
    Ask the user for missing preferences, business decisions, new scope, or
    authorization. Do not guess an answer to keep the worker moving. A question
    reply does not approve tool access or change the task's permission mode.
 4. Write one JSON object mapping **every question ID in that request** to an
-   array of answer strings. A single-choice question takes one value. Answer
+   array of answer strings. You may leave out a question marked `optional`, which
+   skips it; `{}` skips them all when every question is optional. A single-choice
+   question takes one value. With `multiple`, give each value once and respect
+   `min_choices` and `max_choices`. An answer that does not fit is refused with
+   `failure.reason_code: answers_do_not_match`, and the question stays open:
+   correct it and reply under a new message ID. Answer
    `options` with the exact option text. Answer `choices` with the `value` of a
    choice and show its `label` to a person; a label sent as the answer is
    refused, even with `free_text`, with
    `failure.reason_code: answer_is_option_label`. The question is still open:
    reply with the value under a new message ID. `free_text` permits any other
-   answer.
+   answer that is not blank.
    Example:
 
    ```json
@@ -121,6 +127,24 @@ row; use `continue` to keep the predecessor's mode.
 
 6. Keep collecting. A receipt is not task completion. Only the task's
    authoritative `outcome` establishes the final result.
+
+### Refuse a question
+
+When the request has `dismissible: true`, a reply can refuse it instead of
+answering. Use `--decline` to refuse to answer or `--cancel` to close it without a
+decision, in place of `--answers`:
+
+```sh
+delegate reply "$task_id" --request "$request_id" --decline \
+  --id "$message_id" --json
+```
+
+The provider may end its turn after that. OpenCode does, and its task is then
+rejected with the `turn_ended_after_question` diagnostic. To let the work go on
+without an answer, skip the optional questions instead. A request that is not
+dismissible, such as every Codex and Claude question, refuses both flags with
+`failure.reason_code: question_needs_answer` and stays open. Refuse a question only
+when the user decided so.
 
 Follow the main skill's [root rule](../SKILL.md#3-prepare-separate-paths-and-a-finite-brief)
 for dispatch, collection, reply, and steering. The examples use the CLI default;
@@ -260,8 +284,10 @@ the code alone does not say what to do:
 | `interaction_conflict` | `request_already_answered` | [Another answer won](#when-another-answer-won). |
 | `interaction_conflict` | | The message ID is already used for other content or another author. |
 | `interaction_request_invalid` | `answer_is_option_label` | Send the `value` of the choice under a new message ID. |
+| `interaction_request_invalid` | `answers_do_not_match` | A required question has no answer, a question is unknown, or an answer is not one it takes. Correct it under a new message ID. |
+| `interaction_request_invalid` | `question_needs_answer` | The provider takes no decline or cancel for this question. Answer it. |
 | `interaction_request_invalid` | `message_too_large` | A saved message is at most 512 KiB. Shorten it, or name a file the task can read. |
-| `interaction_request_invalid` | | The answers do not fit the question, or the text is empty. Compare them with the open request. |
+| `interaction_request_invalid` | | The request ID is not an open question, or the text is empty. Compare the message with the open request. |
 
 ## Interpret delivery precisely
 
@@ -269,7 +295,7 @@ the code alone does not say what to do:
 | --- | --- |
 | `queued` | Delegate durably accepted the message; native delivery is pending. |
 | `unknown` | Delivery was reserved or attempted, but its result is uncertain. |
-| `sent` | The native input write completed; no native acknowledgement is established. |
+| `sent` | The native input write completed; no native acknowledgement is established. OpenCode confirms no message, so this is its final state. |
 | `acknowledged` | A correlated native response acknowledged the message. For guidance, Codex returned the message as model input, Claude reported that the model read it, or Pi took it from its queue. It never proves that the model followed guidance: check the result. |
 | `rejected` | The message could not be delivered or the native protocol rejected it. Read the reason. |
 
@@ -301,8 +327,34 @@ not list them. Do not reply to an ended task. Follow the ordinary continuation g
 Delegate reports the task resumable. Preserve any verified answers in the new
 brief; uncertain delivery must not become an automatic replay.
 
+## Diagnostics of an interactive task
+
+For `opencode:run`, locate the task's raw stdout with public `logs` and read only the
+record at the reported `event` line. Report its text with the result if it answers the
+brief:
+
+- `question_declined`: Delegate could not show a question, so it declined it.
+- `turn_ended_after_question`: the turn ended after a question, usually because the
+  question was declined or cancelled. The task is rejected.
+- `guided_message_left_out`: an earlier message may be a finished answer, but it is
+  not in the result.
+- `guided_message_may_be_progress`: an earlier message in the result may only report
+  progress.
+
+`extension_question_declined` on an interactive `pi:json` task means that a Pi
+extension asked a person something and Delegate declined. Read the question with
+[`attach`](attach.md) and check whether the declined step matters for the result. A
+rejected result with `startup_blocked_by_extension` means that such a question kept
+Pi from starting. Report it: the user must change or disable that extension before
+the task can run, or run it as an ordinary task. `extension_question_at_exit` means
+that an extension asked while Pi was closing. A committed result is complete. With
+a rejected or timed-out one, read what Pi wrote with `attach` before you repeat the
+work.
+
 ## After an upgrade
 
 An event watch or terminal workbench left open from the earlier release cannot
 read interactive tasks started by the new one and reports an error. Restart it.
+A remote machine with an earlier release takes only answers: a refusal or a reply
+that skips every question is refused before anything is sent.
 Tasks started before the upgrade stay readable and still accept replies.

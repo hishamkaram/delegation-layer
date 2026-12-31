@@ -8,6 +8,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/reason"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
@@ -56,6 +57,7 @@ type message struct {
 	ID        string              `json:"id"`
 	RequestID *string             `json:"request_id,omitempty"`
 	Answers   map[string][]string `json:"answers,omitempty"`
+	Action    *string             `json:"action,omitempty"`
 	Text      *string             `json:"text,omitempty"`
 	Author    string              `json:"author,omitempty"`
 }
@@ -84,17 +86,30 @@ func decode(data []byte) (taskinteraction.InteractionMessage, *LineError) {
 	}
 	switch read.Kind {
 	case "reply":
-		if read.RequestID == nil || *read.RequestID == "" || read.Answers == nil || read.Text != nil {
-			return decoded, invalid(errors.New("a reply has request_id and answers, and no text"))
-		}
-		decoded.RequestID, decoded.Answers = *read.RequestID, read.Answers
+		refused := read.reply(&decoded)
+		return decoded, refused
 	case "steer":
-		if read.Text == nil || read.RequestID != nil || read.Answers != nil {
-			return decoded, invalid(errors.New("a steer has text, and no request_id or answers"))
+		if read.Text == nil || read.RequestID != nil || read.Answers != nil || read.Action != nil {
+			return decoded, invalid(errors.New("a steer has text, and no request_id, answers or action"))
 		}
 		decoded.Text = *read.Text
+		return decoded, nil
 	default:
 		return decoded, invalid(errors.New("its kind must be reply or steer"))
 	}
-	return decoded, nil
+}
+
+// reply fills in an answer to a question, or the way it ends without one.
+func (m message) reply(decoded *taskinteraction.InteractionMessage) *LineError {
+	if m.RequestID == nil || *m.RequestID == "" || (m.Answers == nil) == (m.Action == nil) || m.Text != nil {
+		return invalid(errors.New("a reply has request_id and either answers or action, and no text"))
+	}
+	if m.Action != nil {
+		if *m.Action != dismissal.Decline && *m.Action != dismissal.Cancel {
+			return invalid(errors.New("its action must be decline or cancel"))
+		}
+		decoded.Action = *m.Action
+	}
+	decoded.RequestID, decoded.Answers = *m.RequestID, m.Answers
+	return nil
 }

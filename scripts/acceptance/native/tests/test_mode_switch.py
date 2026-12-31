@@ -50,11 +50,12 @@ class ModeSwitchTests(unittest.TestCase):
         for provider, permission in (("codex:exec", "read-only"), ("codex:exec", "workspace-write"),
                                      ("codex:exec", "unrestricted"), ("claude:print", "read-only"),
                                      ("claude:print", "workspace-write"), ("ccr:print", "read-only"),
-                                     ("ccr:print", "workspace-write"), ("pi:json", "read-only"),
+                                     ("ccr:print", "workspace-write"), ("opencode:run", "read-only"),
+                                     ("opencode:run", "workspace-write"), ("pi:json", "read-only"),
                                      ("pi:json", "workspace-write")):
             self.assertEqual(_scenario(provider, permission, mode_switch.SCENARIO), "mode-switch")
         for provider, permission in (("claude:print", "unrestricted"), ("codex:review", "read-only"),
-                                     ("opencode:run", "read-only")):
+                                     ("opencode:run", "unrestricted")):
             with self.subTest(provider=provider), self.assertRaises(AcceptanceFailure):
                 _scenario(provider, permission, mode_switch.SCENARIO)
 

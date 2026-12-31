@@ -62,13 +62,16 @@ type interactiveInvocation struct {
 	// goroutine uses it; the budget owner derives its silence pause from it.
 	awaiting map[string]struct{}
 	finished bool
+	// closing means the native turn ended and the journal still has to say so.
+	closing bool
 	// mustClose is true once the conversation failed. Records that the provider
 	// printed before cannot show any more that it goes on.
-	mustClose  bool
-	fault      error
-	writeFault error
-	closeFault error
-	closeOnce  sync.Once
+	mustClose   bool
+	fault       error
+	writeFault  error
+	closeFault  error
+	settleFault error
+	closeOnce   sync.Once
 	// inputClosed is set before the provider can see the end of its input.
 	inputClosed atomic.Bool
 	// The runner lease owns mismatch latching; this callback only borrows it.
@@ -148,9 +151,6 @@ func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, s
 		defer close(c.done)
 		if startErr == nil {
 			c.fault = c.run()
-			if c.user != nil {
-				c.fault = errors.Join(c.fault, c.td.CloseInbox())
-			}
 			c.stopAwaiting()
 			if c.fault != nil {
 				c.expectClose()
@@ -163,7 +163,11 @@ func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, s
 			c.closeInput()
 		}
 		c.closeOutbound()
-		<-c.writerDone
+		c.settleFault = c.settle()
+		// Others see the end only after every receipt of the writer is saved.
+		if startErr == nil && c.user != nil {
+			c.fault = errors.Join(c.fault, c.td.CloseInbox())
+		}
 		<-c.closerDone
 	}()
 }
@@ -195,13 +199,23 @@ func (c *interactiveInvocation) writeFrames() {
 			c.writeFault = err
 			return
 		}
+		// The engine takes receipts until this writer ends, so none is lost.
 		if frame.messageID != "" {
-			select {
-			case c.written <- frame.messageID:
-			case <-c.protocolDone:
-			case <-c.budget.workContext.Done():
-				return
-			}
+			c.written <- frame.messageID
+		}
+	}
+}
+
+// settle waits for the writer and saves its last receipts, then the end of a
+// turn that finished. Input or the frame queue is already closed.
+func (c *interactiveInvocation) settle() error {
+	var fault error
+	for {
+		select {
+		case id := <-c.written:
+			fault = errors.Join(fault, c.recordSent(id))
+		case <-c.writerDone:
+			return errors.Join(fault, c.recordClosed())
 		}
 	}
 }
@@ -215,7 +229,7 @@ func (c *interactiveInvocation) Complete() error {
 	if c.user == nil {
 		return c.completionError()
 	}
-	return errors.Join(c.completionError(), c.flushWritten())
+	return errors.Join(c.completionError(), c.settleFault)
 }
 
 func (c *interactiveInvocation) userChannel() bool {
@@ -360,21 +374,30 @@ func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error 
 			return err
 		}
 	}
-	if update.Done && !c.finished {
-		c.finished = true
-		c.stopAwaiting()
-		if err := c.flushWritten(); err != nil {
-			return err
-		}
-		if err := c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "closed"}); err != nil {
-			return err
-		}
-		// The native terminal event closes input, never signals a process. The
-		// provider must exit naturally; otherwise the original supervisor budget wins.
-		c.closeInput()
-		return c.closeFault
+	if !update.Done {
+		return nil
 	}
-	return nil
+	c.finished, c.closing = true, true
+	c.stopAwaiting()
+	// The native terminal event closes input, never signals a process. The
+	// provider must exit naturally; otherwise the original supervisor budget wins.
+	// Closed input also ends a blocked write, so the writer's last receipt soon
+	// follows and the journal can close after it.
+	c.closeInput()
+	c.closeOutbound()
+	if c.writerGone() {
+		return errors.Join(c.closeFault, c.recordClosed())
+	}
+	return c.closeFault
+}
+
+// recordClosed ends the journal of a finished turn once the writer has ended.
+func (c *interactiveInvocation) recordClosed() error {
+	if err := c.flushWritten(); err != nil || !c.closing {
+		return err
+	}
+	c.closing = false
+	return c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "closed"})
 }
 
 func (c *interactiveInvocation) followProgress(progress transport.Progress) {
@@ -532,14 +555,18 @@ func (c *interactiveInvocation) reject(id, reason string) error {
 // The frame that failed keeps its unknown delivery; the frames behind it never
 // reached the provider.
 func (c *interactiveInvocation) writerEnded() error {
-	if c.user == nil || c.finished {
+	if c.user == nil {
 		return nil
+	}
+	if c.finished {
+		return c.recordClosed()
 	}
 	c.stopAwaiting()
 	if c.writeFault != nil && !pipeClosed(c.writeFault) {
 		c.expectClose()
 	}
-	err := c.td.CloseInbox()
+	// Others see the end only after every receipt of the writer is saved.
+	err := errors.Join(c.flushWritten(), c.td.CloseInbox())
 	for {
 		select {
 		case frame := <-c.outbound:
@@ -568,8 +595,10 @@ func (c *interactiveInvocation) stopAwaiting() {
 	c.syncSilencePause()
 }
 
+// recordSent saves that a message reached the provider. A stop or deadline can
+// end the interaction for others first; only a closed journal takes no receipt.
 func (c *interactiveInvocation) recordSent(id string) error {
-	state, err := c.td.InteractionState()
+	state, err := c.td.JournaledInteraction()
 	if err != nil {
 		return err
 	}
@@ -578,8 +607,13 @@ func (c *interactiveInvocation) recordSent(id string) error {
 	}
 	for _, delivery := range state.Deliveries {
 		if delivery.MessageID == id && delivery.State == "unknown" {
-			return c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: id, State: "sent"}})
+			if err = c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: id, State: "sent"}}); err != nil {
+				return err
+			}
 		}
+	}
+	if observer, ok := c.user.(transport.WrittenObserver); ok {
+		return c.recordEvents(observer.Written(id))
 	}
 	return nil
 }

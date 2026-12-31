@@ -11,6 +11,8 @@ import (
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/selection"
 	"github.com/hishamkaram/delegation-layer/internal/task/lockcontention"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
@@ -54,6 +56,15 @@ const OptionValuesNotShown = "option_values_not_shown"
 // AnswerIsOptionLabel is the reason code of a reply that sent an option's label.
 // The request stays open for a new message that sends the option's value.
 const AnswerIsOptionLabel = "answer_is_option_label"
+
+// AnswersDoNotMatch is the reason code of a reply that left out a required
+// question, named an unknown one or gave an answer its question does not take.
+// The request stays open for a corrected answer under a new message ID.
+const AnswersDoNotMatch = "answers_do_not_match"
+
+// QuestionNeedsAnswer is the reason code of a decline or cancel for a request
+// whose provider only takes an answer. The request stays open.
+const QuestionNeedsAnswer = "question_needs_answer"
 
 // MessageTooLarge is the reason code of a message that cannot be saved whole.
 const MessageTooLarge = "message_too_large"
@@ -101,8 +112,9 @@ func Classify(stage string, err error) *Error {
 func explainRefusal(result *Error) {
 	var answered *taskinteraction.ReplyConflictError
 	var unavailable *taskinteraction.UnavailableError
-	var tooLarge *taskinteraction.TooLargeError
 	switch {
+	case result.Code == InteractionRequestInvalid:
+		explainInvalidRequest(result)
 	case result.Code == InteractionConflict && errors.As(result.cause, &answered):
 		result.ReasonCode, result.WinnerMessageID = RequestAlreadyAnswered, answered.WinnerMessageID
 	case result.Code == InteractionUnavailable && errors.As(result.cause, &unavailable):
@@ -110,12 +122,23 @@ func explainRefusal(result *Error) {
 		if unavailable.Reason.Passing() {
 			result.NextAction = "retry_later"
 		}
-	case result.Code == InteractionRequestInvalid && errors.As(result.cause, &tooLarge):
+	}
+}
+
+// explainInvalidRequest names what is wrong with the message itself.
+func explainInvalidRequest(result *Error) {
+	var tooLarge *taskinteraction.TooLargeError
+	switch {
+	case errors.As(result.cause, &tooLarge):
 		result.ReasonCode, result.NextAction = MessageTooLarge, "correct_request"
-	case result.Code == InteractionRequestInvalid && errors.Is(result.cause, choice.ErrValuesNotShown):
+	case errors.Is(result.cause, choice.ErrValuesNotShown):
 		result.ReasonCode = OptionValuesNotShown
-	case result.Code == InteractionRequestInvalid && errors.Is(result.cause, choice.ErrLabel):
+	case errors.Is(result.cause, choice.ErrLabel):
 		result.ReasonCode, result.NextAction = AnswerIsOptionLabel, "correct_request"
+	case errors.Is(result.cause, selection.ErrMismatch):
+		result.ReasonCode, result.NextAction = AnswersDoNotMatch, "correct_request"
+	case errors.Is(result.cause, dismissal.ErrNotDismissible):
+		result.ReasonCode, result.NextAction = QuestionNeedsAnswer, "correct_request"
 	}
 }
 
@@ -155,7 +178,7 @@ func interactionRefusal(err error) (Code, bool) {
 		{taskinteraction.ErrInteractionClosed, InteractionClosed},
 		{taskinteraction.ErrInteractionRequest, InteractionRequestInvalid},
 	}
-	details := []error{author.ErrInvalid, choice.ErrInvalid, choice.ErrLabel, choice.ErrValuesNotShown}
+	details := []error{author.ErrInvalid, choice.ErrInvalid, choice.ErrLabel, choice.ErrValuesNotShown, selection.ErrInvalid, selection.ErrMismatch, dismissal.ErrInvalid, dismissal.ErrNotDismissible}
 	for _, refusal := range refusals {
 		if errors.Is(err, refusal.cause) {
 			return refusal.code, prooferr.AllErrorCauses(err, func(cause error) bool {

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/guided"
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/stdoutline"
 	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 )
@@ -26,10 +28,19 @@ type acpAnswer struct {
 
 // message observes the boundary of one root agent_message_chunk, text or
 // not, before its content is read.
-func (a *acpAnswer) message(update providerjson.Value) {
+func (a *acpAnswer) message(update providerjson.Value, at stdoutline.Location) {
 	if a.runs != nil {
-		a.runs.message(update)
+		a.runs.message(update, at)
 	}
+}
+
+// steps returns the observer of a guided turn's steps, or nil when none is
+// attached.
+func (a *acpAnswer) steps() *guided.Turn {
+	if a.runs == nil {
+		return nil
+	}
+	return a.runs.turn
 }
 
 func (a *acpAnswer) add(text providerjson.Value) error {

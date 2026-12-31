@@ -340,15 +340,9 @@ prove that nothing was asked: only `opencode:run` reports it.
 saying whether it was an answer. Read the record at `event` the same way, and
 report its text with the result if it answers the brief.
 
-`extension_question_declined` on an interactive `pi:json` task means that a Pi
-extension asked a person something and Delegate declined. Read the question with
-[`attach`](attach.md) and check whether the declined step matters for the result. A
-rejected result with `startup_blocked_by_extension` means that such a question kept
-Pi from starting. Report it: the user must change or disable that extension before
-the task can run, or run it as an ordinary task. `extension_question_at_exit` means
-that an extension asked while Pi was closing. A committed result is complete. With
-a rejected or timed-out one, read what Pi wrote with `attach` before you repeat the
-work.
+An interactive `opencode:run` or `pi:json` task has more diagnostics. Before you report
+its result or repeat its work, read
+[what they mean](interaction.md#diagnostics-of-an-interactive-task).
 
 `earlier_text_cut_off` on a `pi:json` task means that the model hit its output limit
 and then went on. The result holds the later answer only; read the earlier text with

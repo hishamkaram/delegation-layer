@@ -7,8 +7,8 @@ import (
 
 	opconfig "github.com/hishamkaram/delegation-layer/internal/config"
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
+	"github.com/hishamkaram/delegation-layer/internal/provider/acp/elicitation"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/accounting"
-	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/question"
 	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
@@ -19,6 +19,11 @@ import (
 // to anything else, including a second response to an answered request, is a
 // protocol fault. A native JSON-RPC error ends the turn and closes input.
 func (s *acpSession) response(message acpwire.Message) (exectransport.InteractionUpdate, error) {
+	if s.user != nil {
+		if messageID, steering, err := acpwire.SteeringMessageID(message.ID); err != nil || steering {
+			return s.steered(messageID, message, err)
+		}
+	}
 	id, err := acpwire.ResponseID(message.ID)
 	if err != nil {
 		return exectransport.InteractionUpdate{}, err
@@ -54,7 +59,7 @@ func (s *acpSession) response(message acpwire.Message) (exectransport.Interactio
 // session/resume attaches the exact recorded session without replaying its
 // history as updates.
 func (s *acpSession) initialized(result providerjson.Value) (exectransport.InteractionUpdate, error) {
-	fields, err := result.Object("protocolVersion", "agentCapabilities")
+	fields, err := result.Object("protocolVersion", "agentCapabilities", "_meta")
 	if err != nil {
 		return exectransport.InteractionUpdate{}, fmt.Errorf("%w: initialize result: %w", acpwire.ErrProtocol, err)
 	}
@@ -64,6 +69,9 @@ func (s *acpSession) initialized(result providerjson.Value) (exectransport.Inter
 	}
 	if raw, rawErr := version.Raw(16); rawErr != nil || string(raw) != strconv.Itoa(acpwire.ProtocolVersion) {
 		return exectransport.InteractionUpdate{}, fmt.Errorf("%w: native agent did not negotiate ACP protocol version %d", acpwire.ErrProtocol, acpwire.ProtocolVersion)
+	}
+	if s.user != nil {
+		s.user.steerable = acpwire.SteeringSupported(fields)
 	}
 	if s.expected == "" {
 		return acpSend(s, acpPhaseOpening, acpwire.MethodSessionNew, acpwire.NewSessionParams{Cwd: s.outboundCwd()})
@@ -125,7 +133,11 @@ func (s *acpSession) advance() (exectransport.InteractionUpdate, error) {
 	if s.outbound != nil {
 		prompt = s.outbound.prompt
 	}
-	return acpSend(s, acpPhasePrompting, acpwire.MethodSessionPrompt, acpwire.PromptParams{SessionID: s.session, Prompt: prompt})
+	update, err := acpSend(s, acpPhasePrompting, acpwire.MethodSessionPrompt, acpwire.PromptParams{SessionID: s.session, Prompt: prompt})
+	if err == nil && s.user != nil && s.outbound != nil {
+		update.Events = append(update.Events, s.user.ready(s.mode))
+	}
+	return update, err
 }
 
 // configured requires the native acknowledgement of the option just set and
@@ -210,11 +222,21 @@ func (s *acpSession) prompted(result providerjson.Value) (exectransport.Interact
 // tagged and excluded from the answer. Only root agent_message_chunk text
 // during the prompt forms the answer. Other notification methods and update
 // kinds carry no completion authority and remain in raw stdout; a tool call
-// update, root or child, is only observed for an unshown question.
-func (s *acpSession) notification(message acpwire.Message) error {
-	if message.Method != acpwire.MethodSessionUpdate {
-		return nil
+// update, root or child, is only observed for an unshown question and for the
+// steps of a guided turn. An interactive task also accepts the withdrawal of a
+// question.
+func (s *acpSession) notification(message acpwire.Message) (exectransport.InteractionUpdate, error) {
+	switch {
+	case message.Method == acpwire.MethodSessionUpdate:
+		return exectransport.InteractionUpdate{}, s.sessionUpdate(message)
+	case message.Method == acpwire.MethodCancelRequest && s.user != nil:
+		return s.withdrawn(message.Params)
+	default:
+		return exectransport.InteractionUpdate{}, nil
 	}
+}
+
+func (s *acpSession) sessionUpdate(message acpwire.Message) error {
 	fields, err := message.Params.Object("sessionId", "update")
 	if err != nil {
 		return fmt.Errorf("%w: session/update params: %w", acpwire.ErrProtocol, err)
@@ -235,7 +257,10 @@ func (s *acpSession) notification(message acpwire.Message) error {
 		return err
 	}
 	if kind == "tool_call_update" && s.phase == acpPhasePrompting {
-		s.questions.Observe(fields["update"], question.Location{Line: s.record.line, Offset: s.record.offset})
+		s.questions.Observe(fields["update"], s.record)
+	}
+	if s.phase == acpPhasePrompting {
+		s.answer.steps().Update(kind, fields["update"])
 	}
 	if kind != "agent_message_chunk" {
 		return nil
@@ -255,7 +280,7 @@ func (s *acpSession) rootText(update map[string]providerjson.Value, raw provider
 	if s.phase != acpPhasePrompting {
 		return fmt.Errorf("%w: root answer text outside the task prompt", acpwire.ErrProtocol)
 	}
-	s.answer.message(raw)
+	s.answer.message(raw, s.record)
 	content, err := acpwire.RequiredObject(update, "content", "type", "text")
 	if err != nil {
 		return err
@@ -272,9 +297,9 @@ func (s *acpSession) rootText(update map[string]providerjson.Value, raw provider
 }
 
 // agentRequest answers a native request while the turn is open. Only
-// permission requests are supported; filesystem, terminal and elicitation
-// capabilities were not advertised, so any other method receives "method not
-// found". After the terminal response no reply can be sent.
+// permission requests are supported, and questions in an interactive task.
+// Filesystem and terminal capabilities were not advertised, so any other method
+// receives "method not found". After the terminal response no reply can be sent.
 func (s *acpSession) agentRequest(message acpwire.Message) (exectransport.InteractionUpdate, error) {
 	id, err := acpwire.RequestID(message.ID)
 	if err != nil {
@@ -285,6 +310,9 @@ func (s *acpSession) agentRequest(message acpwire.Message) (exectransport.Intera
 	}
 	if message.Method == acpwire.MethodPermission {
 		return s.permission(id, message.Params)
+	}
+	if message.Method == elicitation.Method && s.user != nil {
+		return s.question(id, message.Params)
 	}
 	return s.reply(func() ([]byte, error) { return acpwire.EncodeMethodNotFound(id) })
 }

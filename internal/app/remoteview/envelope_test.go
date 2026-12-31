@@ -18,6 +18,9 @@ func TestRemoteEnvelopeInspectorRejectsMalformedKnownFields(t *testing.T) {
 	for i := 0; i < responseType.NumField(); i++ {
 		field := responseType.Field(i)
 		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if name == "-" {
+			continue // Another device never sends it, so it has no malformed form.
+		}
 		t.Run(name, func(t *testing.T) {
 			kind := field.Type.Kind()
 			if kind == reflect.Pointer {

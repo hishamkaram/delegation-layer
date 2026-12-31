@@ -11,7 +11,7 @@ Install and authenticate each provider through its own setup guide.
 | `ccr:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model` (required alias), `effort`, `interactive` | CCR foreground launch |
 | `claude:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `claude` print mode |
 | `pi:json` | `read-only`, `workspace-write` | `tool-allowlist` plus disabled extensions for read-only | `continuation`, `model`, `effort`, `interactive` | `pi --mode json`; interactive tasks `pi --mode rpc` |
-| `opencode:run` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort` | `opencode acp` |
+| `opencode:run` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `opencode acp` |
 
 For catalog/capability fields and readiness limits, use
 [discovery](../skills/agent-integration/references/command-reference.md#providers-and-capabilities).
@@ -277,7 +277,39 @@ configuration, plugins, MCP servers, and authentication.
 
 Continuation uses `session/resume` for the exact session, never a fresh
 session fallback. Root answer selection excludes child-session output.
-OpenCode does not support `--interactive`.
+
+### Interactive tasks
+
+`--interactive` lets you answer OpenCode's questions and guide it while it works,
+in both permission modes. `continue` can switch a conversation between ordinary
+and interactive turns either way. The [interaction reference](../skills/agent-integration/references/interaction.md)
+owns the commands.
+
+- **Questions.** You choose from a question's options, or type your own answer when
+  the question allows it. OpenCode marks its questions as optional: a reply that
+  leaves a question out skips it, and OpenCode goes on. Declining or cancelling instead ends
+  OpenCode's turn, so the task is rejected. The diagnostic
+  `turn_ended_after_question` then names the line of the question.
+- **Questions that cannot be shown.** Delegate shows text, one choice and several
+  choices. It declines any other form instead of guessing, and the result carries
+  `question_declined` with the line of the request. OpenCode's own question tool
+  sends no other form.
+- **Permissions.** An answer never allows a tool. Permission requests are handled
+  as in an ordinary task.
+- **Guidance.** Available when the installed OpenCode offers it; otherwise the task
+  reports `steering: false`. OpenCode reads guidance before its next message. A
+  running command finishes first.
+- **Delivery.** OpenCode never confirms an answer or that the model followed the
+  guidance, so a delivered message stays `sent`.
+
+Guidance can arrive while OpenCode is writing an answer. The result then keeps
+that answer and the later one, each with a header that says whether it answers the
+brief or followed guidance. Two diagnostics mark the cases that OpenCode's output
+leaves unclear. `guided_message_may_be_progress` means that a kept message was
+followed by a tool call, so it may report progress. `guided_message_left_out` means
+that a message followed by a tool call is not in the result. OpenCode began it after
+it took the guidance, but may not have read the guidance yet. Both give the line in
+the task's `raw/stdout`.
 
 ### Refused permissions
 

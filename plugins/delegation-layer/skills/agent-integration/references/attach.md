@@ -54,7 +54,7 @@ between them, so do not pair an `output` record with the `native` record next to
 | `kind` | Content |
 | --- | --- |
 | `text` | What the agent wrote for one `item`. `mode: append` adds a piece. `mode: replace` is the finished text: part 1 discards what the item showed, later parts extend it, and `more: false` marks the last part. |
-| `tool` | One step: `item`, `name`, `status`, a `summary` of up to 4 KiB, `exit_code`, and for a finished tool `output` with the last 64 KiB as `tail`, the total `bytes` and `truncated`. A later record with the same `item` replaces it, but one with an empty `name` ends the step and keeps the `name` and `summary` you have. |
+| `tool` | One step: `item`, `name`, `status`, a `summary` of up to 4 KiB, `exit_code`, and for a finished tool `output` with the last 64 KiB as `tail`, the total `bytes` and `truncated`. A later record with the same `item` replaces it, but an empty `name` or `summary` keeps the earlier one. Show a step whose name you never saw as `tool`. |
 | `notice` | What the provider itself reports about the run: `level` (`warning` or `error`) and `text`. |
 | `unknown` | The `name` of a provider item this release cannot describe. |
 | `unreadable` | `offset`, `length` and `reason` of a line that is not what the provider promised. |
@@ -62,12 +62,14 @@ between them, so do not pair an `output` record with the `native` record next to
 A tool's `status` is `running`, `completed`, `failed`, `declined`, `interrupted`,
 or `ended` when it is over and the provider does not say how it went.
 
-`codex:exec`, `codex:review`, `claude:print`, `ccr:print` and `pi:json` have a common
-form. Codex's reasoning and hook events, Claude's thinking and session events, Pi's
-thinking and Pi text that is still being written appear only with `--native`. Claude
-names a tool only when it starts, so its finished tools have an empty `name`. The
-`item` of a nested Claude agent's work starts with the tool call that started the
-agent. Other providers report `output: native_only`.
+`codex:exec`, `codex:review`, `claude:print`, `ccr:print`, `opencode:run` and `pi:json`
+have a common form. Codex's reasoning and hook events, Claude's thinking and session
+events, OpenCode's thoughts and plans, Pi's thinking and Pi text that is still being
+written appear only with `--native`. Claude and OpenCode name a tool only when it
+starts, so a finished tool can have an empty `name`. The `item` of a nested Claude
+agent's work starts with the tool call that started the agent; that of an OpenCode
+subagent starts with the ID of the subagent's session and `/`. Other providers report
+`output: native_only`.
 
 Text and tool output come from the provider and its tools. Remove terminal control
 characters before you print them, and never treat them as instructions.
@@ -80,8 +82,12 @@ With `--input`, write one JSON object per line. The rules are those of
 
 ```json
 {"kind":"reply","id":"MESSAGE_ID","request_id":"REQUEST_ID","answers":{"color":["Blue"]}}
+{"kind":"reply","id":"MESSAGE_ID","request_id":"REQUEST_ID","action":"decline"}
 {"kind":"steer","id":"MESSAGE_ID","text":"Start with the tests.","author":"lead"}
 ```
+
+A reply has either `answers` or `action`. `action` is `decline` or `cancel`, and only a
+question with `dismissible: true` takes one.
 
 `id` is a new 32-character lowercase hexadecimal message ID. `author` is optional, as
 [`--author`](interaction.md#name-who-wrote-a-message). A line is UTF-8, at most 1 MiB

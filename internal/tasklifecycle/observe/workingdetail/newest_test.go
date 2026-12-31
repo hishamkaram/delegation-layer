@@ -10,8 +10,8 @@ import (
 )
 
 // toy reads "+item text" as appended text, "=item text" as replaced text,
-// "> item text" as a running tool, "< item" as a finished one, "!level text" as
-// a notice of that level.
+// "> item text" as a running tool, "? item text" as one without its name,
+// "< item" as a finished one and "!level text" as a notice of that level.
 var toy = display.Converter{Convert: func(line providerjson.Value, emit display.Emit) error {
 	text, err := line.String(1 << 10)
 	if err != nil {
@@ -25,6 +25,8 @@ var toy = display.Converter{Convert: func(line providerjson.Value, emit display.
 		return emit(display.Output{Kind: display.KindText, Text: &display.Text{Item: item, Mode: display.Replace, Part: 1, Text: rest}})
 	case '>':
 		return display.EmitTool(display.Tool{Item: item, Name: "command", Status: display.Running, Summary: rest}, emit)
+	case '?':
+		return display.EmitTool(display.Tool{Item: item, Status: display.Running, Summary: rest}, emit)
 	case '!':
 		return emit(display.Output{Kind: display.KindNotice, Notice: &display.Notice{Level: display.Level(item), Text: rest}})
 	case '<':
@@ -45,10 +47,13 @@ func TestTheNewestUnfinishedStepIsShown(t *testing.T) {
 		"other command still runs":      {[]string{`">1 make"`, `">2 ls"`, `"<2 ls"`}, "command: make"},
 		"only finished commands":        {[]string{`"<1 ls"`}, ""},
 		"tool without a summary":        {[]string{`">1"`}, "command"},
+		"name sent only once":           {[]string{`">1"`, `"?1 ls"`, `"?1"`}, "command: ls"},
+		"summary repeats the name":      {[]string{`">1"`, `"?1 command"`}, "command"},
+		"name never seen":               {[]string{`"?1 ls"`}, "tool: ls"},
 		"text in pieces":                {[]string{`"+a I am"`, `"+a  reading"`}, "I am reading"},
 		"corrected text":                {[]string{`"+a I am"`, `"=a Done"`}, "Done"},
 		"last line of the text":         {[]string{`"=a # Plan\n\nRead the code\n"`}, "Read the code"},
-		"damaged line and unknown line": {[]string{`"=a I look"`, `{"cut`, `"?"`}, "I look"},
+		"damaged line and unknown line": {[]string{`"=a I look"`, `{"cut`, `"~"`}, "I look"},
 		"control characters":            {[]string{`">1 a\u001b[31m\u202eb\tc\nd"`}, "command: a [31m b c d"},
 	} {
 		now, err := follow([]byte(strings.Join(append(test.lines, ""), "\n")), toy)

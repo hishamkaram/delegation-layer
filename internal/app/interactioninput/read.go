@@ -25,6 +25,10 @@ func Read(a commandinput.Values, surface string) (taskinteraction.InteractionMes
 		message.Text = string(data)
 		return message, err
 	}
+	if a.Dismissal != "" {
+		message.Action = a.Dismissal
+		return message, nil
+	}
 	if a.AnswersBytes != nil {
 		if a.Answers != "" || len(a.AnswersBytes) > controlrecord.MaxControlRecordSize {
 			return message, controlrecord.ErrControlRecordTooBig

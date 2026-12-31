@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +50,18 @@ func TestRemoteBindingFailuresKeepAbsenceMismatchAndUnreadableEvidenceDistinct(t
 		t.Fatal(err)
 	}
 	check("evidence_unavailable")
+}
+
+// A sender decides from these names what this release can read. The answer names
+// them even where no supervisor runs, as here.
+func TestHelloNamesEveryInteractionCapability(t *testing.T) {
+	store, _, _ := lifecyclefixture.NewAppTestTask(t, false)
+	response := (Client{Stores: pinnedstores.Access{}}).Execute(t.Context(), remoteprotocol.Request{Version: remoteprotocol.ProtocolVersion, Operation: remoteprotocol.Hello, Root: store.Root})
+	for _, name := range []string{"interaction-version-2", "interaction-version-3"} {
+		if !slices.Contains(response.Capabilities, name) {
+			t.Errorf("hello lacks %s: %v", name, response.Capabilities)
+		}
+	}
 }
 
 type payloadReadExchange struct {

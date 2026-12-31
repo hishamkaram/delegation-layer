@@ -7,9 +7,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/selection"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
@@ -25,9 +28,13 @@ var (
 )
 
 // CurrentVersion is the journal version this release's runner declares in its
-// ready event. A journal without a version belongs to a runner of the previous
-// release, which rejects any field added since.
-const CurrentVersion = 2
+// ready event. A runner rejects any field added after its own version. A journal
+// without a version belongs to a release that had none.
+const CurrentVersion = 3
+
+// MaxQuestionBytes bounds the questions of one request as the journal writes
+// them. A request within it always fits an interaction with nothing else open.
+const MaxQuestionBytes = 3 * controlrecord.MaxControlRecordSize / 16
 
 // ReplyConflictError refuses a reply to a request that already has one.
 type ReplyConflictError struct{ RequestID, WinnerMessageID string }
@@ -49,7 +56,11 @@ type InteractionCapabilities struct {
 
 // AcceptsVersion2 reports whether the task's runner can read the fields added in
 // journal version 2.
-func (c InteractionCapabilities) AcceptsVersion2() bool { return c.Version >= CurrentVersion }
+func (c InteractionCapabilities) AcceptsVersion2() bool { return c.Version >= 2 }
+
+// AcceptsVersion3 reports whether the task's runner can read optional questions,
+// choice limits and dismissals.
+func (c InteractionCapabilities) AcceptsVersion3() bool { return c.Version >= 3 }
 
 // InteractionQuestion offers Options, which are answered by their own text, or
 // Choices, which are answered by their value. It never offers both.
@@ -60,6 +71,15 @@ type InteractionQuestion struct {
 	Choices  []choice.Choice `json:"choices,omitempty"`
 	Multiple bool            `json:"multiple"`
 	FreeText bool            `json:"free_text"`
+	// Optional means a reply may leave this question out.
+	Optional bool `json:"optional,omitempty"`
+	// MinChoices and MaxChoices bound a Multiple question. Zero is no bound.
+	MinChoices int `json:"min_choices,omitempty"`
+	MaxChoices int `json:"max_choices,omitempty"`
+}
+
+func (q InteractionQuestion) limit() selection.Limit {
+	return selection.Limit{Min: q.MinChoices, Max: q.MaxChoices}
 }
 
 type InteractionRequest struct {
@@ -67,10 +87,13 @@ type InteractionRequest struct {
 	TurnID    string                `json:"turn_id"`
 	Questions []InteractionQuestion `json:"questions"`
 	Blocking  bool                  `json:"blocking"`
+	// Dismissible means a reply may decline or cancel instead of answering.
+	Dismissible bool `json:"dismissible,omitempty"`
 }
 
 // InteractionMessage is immutable once admitted to a task inbox. An empty
-// Author means the author is unknown.
+// Author means the author is unknown. A reply without an Action answers its
+// request; an Action from package dismissal ends the request unanswered.
 type InteractionMessage struct {
 	Author    string              `json:"author,omitempty"`
 	ID        string              `json:"id"`
@@ -78,6 +101,7 @@ type InteractionMessage struct {
 	RequestID string              `json:"request_id,omitempty"`
 	TurnID    string              `json:"turn_id"`
 	Answers   map[string][]string `json:"answers,omitempty"`
+	Action    string              `json:"action,omitempty"`
 	Text      string              `json:"text,omitempty"`
 }
 
@@ -177,7 +201,7 @@ func applyInteractionReady(state *InteractionState, event InteractionEvent) erro
 	if event.TurnID == "" || event.Capabilities == nil || state.TurnID != "" {
 		return ErrInteractionConflict
 	}
-	if version := event.Capabilities.Version; version != 0 && version != CurrentVersion {
+	if version := event.Capabilities.Version; version != 0 && version != 2 && version != CurrentVersion {
 		return fmt.Errorf("%w: interaction version %d", recordfault.ErrUnsupportedSchema, version)
 	}
 	if event.Deadline != "" {
@@ -197,6 +221,9 @@ func applyInteractionRequest(state *InteractionState, request *InteractionReques
 	if slices.ContainsFunc(state.PendingRequests, func(r InteractionRequest) bool { return r.ID == request.ID }) {
 		return ErrInteractionConflict
 	}
+	if request.Dismissible && !state.Capabilities.AcceptsVersion3() {
+		return ErrInteractionRequest
+	}
 	if err := validateInteractionQuestions(request.Questions, state.Capabilities); err != nil {
 		return err
 	}
@@ -215,6 +242,12 @@ func validateInteractionQuestions(questions []InteractionQuestion, capabilities 
 		}
 		if err := validateInteractionOptions(question, capabilities); err != nil {
 			return err
+		}
+		if (question.Optional || question.limit() != selection.Limit{}) && !capabilities.AcceptsVersion3() {
+			return ErrInteractionRequest
+		}
+		if err := question.limit().Validate(question.Multiple, question.FreeText, len(question.Options)+len(question.Choices)); err != nil {
+			return fmt.Errorf("%w: question %s: %w", ErrInteractionRequest, question.ID, err)
 		}
 		seen[question.ID] = true
 	}
@@ -312,7 +345,7 @@ func ValidateInteractionMessage(message InteractionMessage, state InteractionSta
 		}
 		for _, request := range state.PendingRequests {
 			if request.ID == message.RequestID {
-				return validateInteractionAnswers(message.Answers, request.Questions)
+				return validateInteractionReply(message, request, state.Capabilities)
 			}
 		}
 		return ErrInteractionRequest
@@ -321,22 +354,45 @@ func ValidateInteractionMessage(message InteractionMessage, state InteractionSta
 	}
 }
 
-func validateInteractionAnswers(answers map[string][]string, questions []InteractionQuestion) error {
-	if len(answers) != len(questions) || len(answers) == 0 {
-		return ErrInteractionRequest
+func validateInteractionReply(message InteractionMessage, request InteractionRequest, capabilities InteractionCapabilities) error {
+	if message.Action == "" {
+		return validateInteractionAnswers(message.Answers, request.Questions, capabilities)
 	}
+	if err := dismissal.Validate(message.Action, request.Dismissible, len(message.Answers)); err != nil {
+		return fmt.Errorf("%w: request %s: %w", ErrInteractionRequest, request.ID, err)
+	}
+	return nil
+}
+
+func validateInteractionAnswers(answers map[string][]string, questions []InteractionQuestion, capabilities InteractionCapabilities) error {
+	answered := 0
 	for _, question := range questions {
-		values := answers[question.ID]
-		if len(values) == 0 || (!question.Multiple && len(values) != 1) {
-			return ErrInteractionRequest
+		values, present := answers[question.ID]
+		if !present && question.Optional {
+			continue
 		}
-		for _, value := range values {
+		if !present || !question.limit().Allows(question.Multiple, len(values)) {
+			return mismatchedAnswer(question)
+		}
+		answered++
+		for index, value := range values {
 			if err := validateInteractionAnswer(value, question); err != nil {
 				return err
 			}
+			// Earlier releases saved repeated values, and their journals stay readable.
+			if capabilities.AcceptsVersion3() && slices.Contains(values[:index], value) {
+				return mismatchedAnswer(question)
+			}
 		}
 	}
+	if answered != len(answers) {
+		return fmt.Errorf("%w: %w: unknown question", ErrInteractionRequest, selection.ErrMismatch)
+	}
 	return nil
+}
+
+func mismatchedAnswer(question InteractionQuestion) error {
+	return fmt.Errorf("%w: question %s: %w", ErrInteractionRequest, question.ID, selection.ErrMismatch)
 }
 
 func validateInteractionAnswer(value string, question InteractionQuestion) error {
@@ -346,7 +402,7 @@ func validateInteractionAnswer(value string, question InteractionQuestion) error
 	}
 	offered = offered || slices.Contains(question.Options, value)
 	if strings.TrimSpace(value) == "" || !utf8.ValidString(value) || (!question.FreeText && !offered) {
-		return fmt.Errorf("%w: answer for %s", ErrInteractionRequest, question.ID)
+		return mismatchedAnswer(question)
 	}
 	return nil
 }
@@ -355,7 +411,7 @@ func validateInteractionSteer(message InteractionMessage, state InteractionState
 	if !state.Capabilities.Steering {
 		return &UnavailableError{Reason: SteeringUnsupported}
 	}
-	if strings.TrimSpace(message.Text) == "" || len(message.Text) > task.MaxBriefSize || !utf8.ValidString(message.Text) || message.RequestID != "" || len(message.Answers) != 0 {
+	if strings.TrimSpace(message.Text) == "" || len(message.Text) > task.MaxBriefSize || !utf8.ValidString(message.Text) || message.RequestID != "" || message.Action != "" || len(message.Answers) != 0 {
 		return ErrInteractionRequest
 	}
 	return nil

@@ -12,19 +12,21 @@ type InteractionReader interface {
 	InteractionState() (taskinteraction.InteractionState, error)
 }
 
-func ReadInteraction(td InteractionReader) (*taskinteraction.InteractionState, error) {
+// ReadInteraction returns the state of an interactive task and the provider that
+// asks its questions.
+func ReadInteraction(td InteractionReader) (*taskinteraction.InteractionState, string, error) {
 	req, _, err := td.PreparedRecords()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !req.RequestedConfig.Interactive {
-		return nil, nil
+		return nil, "", nil
 	}
 	state, err := td.InteractionState()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return &state, nil
+	return &state, req.Provider, nil
 }
 
 func InteractionWaiting(state *taskinteraction.InteractionState) bool {

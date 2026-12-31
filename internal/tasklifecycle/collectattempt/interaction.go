@@ -13,9 +13,9 @@ import (
 
 func WithInteraction(ctx context.Context, td *taskdir.TaskDir, ref predicateref.PredicateRef, observed *projected.Observation) (*taskoutcome.OutcomeRecord, error) {
 	outcome, collectErr := CollectAttemptContext(ctx, td, ref)
-	interaction, interactionErr := interactionview.ReadInteraction(td)
+	interaction, provider, interactionErr := interactionview.ReadInteraction(td)
 	if interaction != nil {
-		observed.Interaction = interaction
+		observed.Interaction, observed.InteractionProvider = interaction, provider
 	}
 	if outcome != nil {
 		return outcome, collectErr

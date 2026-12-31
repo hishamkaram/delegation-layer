@@ -3,12 +3,16 @@ package message
 import (
 	"errors"
 	"flag"
+	"strconv"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/content"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
+
+var errOneReply = errors.New("reply takes exactly one of --answers FILE, --decline or --cancel")
 
 func Validate(a commandinput.Values) error {
 	if a.Command != "reply" && a.Command != "steer" {
@@ -21,17 +25,37 @@ func Validate(a commandinput.Values) error {
 		return err
 	}
 	if a.Command == "reply" {
-		if err := content.ValidateSources(a.Answers, a.AnswersBytes, true); err != nil {
-			return err
-		}
+		return validateReply(a)
 	}
-	if a.Command == "reply" && a.RequestID == "" {
-		return errors.New("reply requires --request ID --answers FILE --id MESSAGE_ID")
+	return content.ValidateSources(a.Brief, a.BriefBytes, true)
+}
+
+func validateReply(a commandinput.Values) error {
+	if a.RequestID == "" {
+		return errors.New("reply requires --request ID, --id MESSAGE_ID and one of --answers FILE, --decline or --cancel")
 	}
-	if a.Command == "steer" {
-		return content.ValidateSources(a.Brief, a.BriefBytes, true)
+	if a.Dismissal == "" {
+		return content.ValidateSources(a.Answers, a.AnswersBytes, true)
+	}
+	if a.Answers != "" || a.AnswersBytes != nil {
+		return errOneReply
 	}
 	return nil
+}
+
+// dismiss registers one way to end a question without an answer.
+func dismiss(fs *flag.FlagSet, a *commandinput.Values, action, usage string) {
+	fs.BoolFunc(action, usage, func(value string) error {
+		chosen, err := strconv.ParseBool(value)
+		if err != nil || !chosen {
+			return err
+		}
+		if a.Dismissal != "" && a.Dismissal != action {
+			return errOneReply
+		}
+		a.Dismissal = action
+		return nil
+	})
 }
 
 func Register(fs *flag.FlagSet, a *commandinput.Values) bool {
@@ -41,6 +65,8 @@ func Register(fs *flag.FlagSet, a *commandinput.Values) bool {
 		if a.Command == "reply" {
 			fs.StringVar(&a.RequestID, "request", "", "pending request ID")
 			fs.StringVar(&a.Answers, "answers", "", "answers JSON file")
+			dismiss(fs, a, dismissal.Decline, "refuse to answer, when the request is dismissible; the provider may end its turn")
+			dismiss(fs, a, dismissal.Cancel, "close the request without a decision, when it is dismissible; the provider may end its turn")
 		} else {
 			fs.StringVar(&a.Brief, "brief", "", "steering brief file")
 		}

@@ -17,6 +17,11 @@ func TestInteractionMessageTypedInputUsesExistingDecoder(t *testing.T) {
 	if _, err = Read(commandinput.Values{Command: "reply", AnswersBytes: []byte(`{"unknown":true}`)}, author.CLI); err == nil {
 		t.Fatal("reply bypassed the strict answer decoder")
 	}
+	dismissed := commandinput.Values{Command: "reply"}
+	dismissed.RequestID, dismissed.Dismissal = "question", "decline"
+	if message, err = Read(dismissed, author.CLI); err != nil || message.Action != "decline" || message.RequestID != "question" || message.Answers != nil {
+		t.Fatalf("dismissed request = %+v, %v", message, err)
+	}
 	chosen := commandinput.Values{Command: "steer", BriefBytes: []byte("exact guidance")}
 	chosen.Author = "lead"
 	if message, err = Read(chosen, author.CLI); err != nil || message.Author != "lead" {

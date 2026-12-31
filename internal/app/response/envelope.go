@@ -85,14 +85,16 @@ type Envelope struct {
 	ScheduleHealth         *schedulehealth.Health                  `json:"schedule_health,omitempty"`
 	SchedulePolicy         *schedulequota.QuotaPolicy              `json:"schedule_policy,omitempty"`
 	Interaction            *taskinteraction.InteractionState       `json:"interaction,omitempty"`
-	Delivery               *taskinteraction.InteractionDelivery    `json:"delivery,omitempty"`
-	Events                 []taskinteraction.InteractionEvent      `json:"events,omitempty"`
-	Cursor                 *uint64                                 `json:"cursor,omitempty"`
-	SchemaVersion          int                                     `json:"schema_version"`
-	Command                string                                  `json:"command"`
-	RootID                 string                                  `json:"root_id,omitempty"`
-	TaskID                 string                                  `json:"task_id,omitempty"`
-	TaskRecord             string                                  `json:"task_record,omitempty"`
+	// InteractionProvider names who asks, for human output of a local task.
+	InteractionProvider string                               `json:"-"`
+	Delivery            *taskinteraction.InteractionDelivery `json:"delivery,omitempty"`
+	Events              []taskinteraction.InteractionEvent   `json:"events,omitempty"`
+	Cursor              *uint64                              `json:"cursor,omitempty"`
+	SchemaVersion       int                                  `json:"schema_version"`
+	Command             string                               `json:"command"`
+	RootID              string                               `json:"root_id,omitempty"`
+	TaskID              string                               `json:"task_id,omitempty"`
+	TaskRecord          string                               `json:"task_record,omitempty"`
 	// InteractionMode is the mode a dispatch, continue or preflight settled, or
 	// the saved mode of the task a retry found. It is absent before that.
 	InteractionMode interactionmode.Mode  `json:"interaction_mode,omitempty"`

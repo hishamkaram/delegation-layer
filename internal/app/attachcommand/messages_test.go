@@ -199,6 +199,7 @@ type outgoing struct {
 	ID        string              `json:"id"`
 	RequestID string              `json:"request_id,omitempty"`
 	Answers   map[string][]string `json:"answers,omitempty"`
+	Action    string              `json:"action,omitempty"`
 	Text      string              `json:"text,omitempty"`
 	Author    string              `json:"author,omitempty"`
 }
@@ -233,10 +234,13 @@ func (i *interactive) viaCommand(message outgoing) public {
 	if message.Author != "" {
 		args = append(args, "--author", message.Author)
 	}
-	if message.Kind == "steer" {
+	switch {
+	case message.Kind == "steer":
 		must(i.t, os.WriteFile(path, []byte(message.Text), 0o600))
 		args = append(args, "--brief", path)
-	} else {
+	case message.Action != "":
+		args = append(args, "--"+message.Action, "--request", message.RequestID)
+	default:
 		must(i.t, os.WriteFile(path, []byte(encoded(i.t, message.Answers)), 0o600))
 		args = append(args, "--answers", path, "--request", message.RequestID)
 	}
@@ -308,12 +312,20 @@ func TestAttachAndTheCommandsGiveTheSameResult(t *testing.T) {
 	saved := func(message taskinteraction.InteractionMessage) func(*interactive) {
 		return func(i *interactive) { ready(i); i.submit(message) }
 	}
+	decline := outgoing{Kind: "reply", ID: firstID, RequestID: "q2", Action: "decline"}
+	// optional asks one more question, which the provider lets a person refuse or skip.
+	optional := func(i *interactive) {
+		ready(i)
+		i.record(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "q2", TurnID: "turn", Blocking: true, Dismissible: true, Questions: []taskinteraction.InteractionQuestion{{ID: "note", Text: "Anything else?", FreeText: true, Optional: true}}}})
+	}
 	steered := saved(taskinteraction.InteractionMessage{ID: firstID, Kind: "steer", Text: "faster", Author: "cli"})
 	const stop, correct, later = "stop_and_report", "correct_request", "retry_later"
 	for name, test := range map[string]comparison{
 		"steer":              {prepare: ready, message: steer, state: "queued", saved: 1},
 		"reply":              {prepare: ready, message: reply("b"), state: "queued", saved: 1},
 		"reply in own words": {prepare: ready, message: reply("green"), state: "queued", saved: 1},
+		"decline":            {prepare: optional, message: decline, state: "queued", saved: 1},
+		"cancel":             {prepare: optional, message: outgoing{Kind: "reply", ID: firstID, RequestID: "q2", Action: "cancel"}, state: "queued", saved: 1},
 		"chosen author":      {prepare: ready, message: outgoing{Kind: "steer", ID: firstID, Text: "faster", Author: "lead"}, state: "queued", saved: 1},
 		"repeat":             {prepare: steered, message: steer, state: "queued", saved: 1},
 		"repeat of a message in doubt": {prepare: func(i *interactive) {
@@ -325,11 +337,13 @@ func TestAttachAndTheCommandsGiveTheSameResult(t *testing.T) {
 		"same id, other text": {prepare: steered, message: outgoing{Kind: "steer", ID: firstID, Text: "slower"}, code: "interaction_conflict", next: stop, saved: 1},
 		"already answered":    {prepare: saved(taskinteraction.InteractionMessage{ID: secondID, Kind: "reply", RequestID: "q1", Answers: map[string][]string{"color": {"r"}}}), message: reply("b"), code: "interaction_conflict", reason: "request_already_answered", next: stop, saved: 1},
 		"label as answer":     {prepare: ready, message: reply("Blue"), code: "interaction_request_invalid", reason: "answer_is_option_label", next: correct},
-		"blank answer":        {prepare: ready, message: reply(" "), code: "interaction_request_invalid", next: stop},
-		"unknown question":    {prepare: ready, message: outgoing{Kind: "reply", ID: firstID, RequestID: "q2", Answers: map[string][]string{"color": {"b"}}}, code: "interaction_request_invalid", next: stop},
-		"too large":           {prepare: ready, message: outgoing{Kind: "steer", ID: firstID, Text: strings.Repeat("x", 600<<10)}, code: "interaction_request_invalid", reason: "message_too_large", next: correct},
-		"not interactive":     {plain: true, prepare: func(i *interactive) { i.launch(); must(i.t, i.td.RecordStarted(0)) }, message: steer, code: "interaction_unavailable", reason: "task_not_interactive", next: stop},
-		"not started":         {prepare: func(*interactive) {}, message: steer, code: "interaction_unavailable", reason: "task_not_started", next: later},
+		"blank answer":        {prepare: ready, message: reply(" "), code: "interaction_request_invalid", reason: "answers_do_not_match", next: correct},
+		"decline of a question that needs an answer": {prepare: ready, message: outgoing{Kind: "reply", ID: firstID, RequestID: "q1", Action: "decline"}, code: "interaction_request_invalid", reason: "question_needs_answer", next: correct},
+		"answer left out":  {prepare: ready, message: outgoing{Kind: "reply", ID: firstID, RequestID: "q1", Answers: map[string][]string{"other": {"b"}}}, code: "interaction_request_invalid", reason: "answers_do_not_match", next: correct},
+		"unknown question": {prepare: ready, message: outgoing{Kind: "reply", ID: firstID, RequestID: "q2", Answers: map[string][]string{"color": {"b"}}}, code: "interaction_request_invalid", next: stop},
+		"too large":        {prepare: ready, message: outgoing{Kind: "steer", ID: firstID, Text: strings.Repeat("x", 600<<10)}, code: "interaction_request_invalid", reason: "message_too_large", next: correct},
+		"not interactive":  {plain: true, prepare: func(i *interactive) { i.launch(); must(i.t, i.td.RecordStarted(0)) }, message: steer, code: "interaction_unavailable", reason: "task_not_interactive", next: stop},
+		"not started":      {prepare: func(*interactive) {}, message: steer, code: "interaction_unavailable", reason: "task_not_started", next: later},
 		"provider starting": {prepare: func(i *interactive) {
 			i.launch()
 			must(i.t, i.td.RecordStarted(0))
