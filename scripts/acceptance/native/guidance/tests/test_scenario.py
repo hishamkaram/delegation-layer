@@ -36,7 +36,7 @@ class ScenarioTests(unittest.TestCase):
                 (GUIDANCE_AGENT_SCENARIO, "claude:print", "read-only"),
                 (GUIDANCE_AGENT_SCENARIO, "codex:exec", "read-only")):
             with self.subTest(scenario=scenario, provider=provider, permission=permission), \
-                    self.assertRaisesRegex(AcceptanceFailure, "does not support"):
+                    self.assertRaisesRegex(AcceptanceFailure, f"^{scenario} scenario requires .*claude:print with workspace-write"):
                 _scenario(provider, permission, scenario)
 
     def test_the_provider_selects_the_control_for_its_protocol(self):

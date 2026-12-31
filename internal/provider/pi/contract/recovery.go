@@ -25,8 +25,8 @@ func PreOutcomeReferenceForMode(mode string) predicateref.PredicateRef {
 }
 
 // SharesCurrentLaunch reports whether tasks recorded under reference launch
-// like fresh tasks of mode, so a successor can use the current evidence policy
-// of its own transport.
+// like fresh tasks of mode, so an ordinary successor can use the current
+// evidence policy.
 func SharesCurrentLaunch(mode string, reference predicateref.PredicateRef) bool {
 	return reference.Equal(ReferenceForMode(mode)) ||
 		reference.Equal(InteractiveReference(mode)) ||
