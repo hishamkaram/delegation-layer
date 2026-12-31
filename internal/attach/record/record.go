@@ -130,12 +130,15 @@ type Result struct {
 
 // End is the last record of a task that is proven to have ended.
 type End struct {
-	Activity     activity.State                        `json:"activity"`
-	Verdict      string                                `json:"verdict,omitempty"`
-	ResultBytes  int64                                 `json:"result_bytes,omitempty"`
-	ResultSHA256 string                                `json:"result_sha256,omitempty"`
-	Diagnostics  []taskdiagnostic.OutputDiagnostic     `json:"diagnostics,omitempty"`
-	Unanswered   []taskinteraction.InteractionRequest  `json:"unanswered,omitempty"`
+	Activity     activity.State                       `json:"activity"`
+	Verdict      string                               `json:"verdict,omitempty"`
+	ResultBytes  int64                                `json:"result_bytes,omitempty"`
+	ResultSHA256 string                               `json:"result_sha256,omitempty"`
+	Diagnostics  []taskdiagnostic.OutputDiagnostic    `json:"diagnostics,omitempty"`
+	Unanswered   []taskinteraction.InteractionRequest `json:"unanswered,omitempty"`
+	// Unconfirmed messages may have arrived, so nobody should send them again.
+	Unconfirmed []taskinteraction.InteractionDelivery `json:"unconfirmed,omitempty"`
+	// Undelivered messages were refused or never sent.
 	Undelivered  []taskinteraction.InteractionDelivery `json:"undelivered,omitempty"`
 	Continuation *currentview.CurrentContinuation      `json:"continuation,omitempty"`
 }

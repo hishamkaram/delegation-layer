@@ -146,7 +146,10 @@ func (s *session) sendEnd(ctx context.Context, state activity.State, outcome *ta
 	if interaction != nil {
 		end.Unanswered = interaction.UnansweredRequests
 		for _, delivery := range interaction.Deliveries {
-			if delivery.State != "acknowledged" {
+			switch {
+			case delivery.Unconfirmed():
+				end.Unconfirmed = append(end.Unconfirmed, delivery)
+			case delivery.State != "acknowledged":
 				end.Undelivered = append(end.Undelivered, delivery)
 			}
 		}
