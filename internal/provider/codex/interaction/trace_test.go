@@ -23,6 +23,16 @@ const traceAnswer = "root answer"
 // Live sessions replace it with their own; replay never compares it.
 const traceDirectory = "/trace/task/directory"
 
+// traceSandbox stands for the sandbox type in the same response.
+const traceSandbox = "traceSandbox"
+
+// nativeSandboxes are the types Codex reports for the requested modes.
+var nativeSandboxes = map[string]string{
+	cxcontract.Mode:               "readOnly",
+	cxcontract.WorkspaceWriteMode: "workspaceWrite",
+	cxcontract.UnrestrictedMode:   "dangerFullAccess",
+}
+
 // nativeSetupTrace is the stdout order observed from Codex 0.163.0: metadata
 // notifications, the thread/start response, the standard thread/started
 // notification, startup warnings, and only then the turn/start response.
@@ -39,7 +49,7 @@ func handledSetupTrace() []string {
 		`{"id":"delegate-init","result":{"userAgent":"codex/0.163.0","codexHome":"/home/fixture/.codex"}}`,
 		`{"method":"configWarning","params":{"summary":"fixture warning","details":null}}`,
 		`{"method":"remoteControl/status/changed","params":{"status":"disabled","environmentId":null}}`,
-		fmt.Sprintf(`{"id":"delegate-thread","result":{"thread":{"id":%q,"preview":"","status":{"type":"idle"}},"model":"fixture","cwd":%q}}`, cxfixture.ThreadID, traceDirectory),
+		fmt.Sprintf(`{"id":"delegate-thread","result":{"thread":{"id":%q,"preview":"","status":{"type":"idle"}},"model":"fixture","cwd":%q,"sandbox":{"type":%q}}}`, cxfixture.ThreadID, traceDirectory, traceSandbox),
 		`{"method":"warning","params":{"message":"fixture warning"}}`,
 		`{"method":"mcpServer/startupStatus/updated","params":{"name":"fixture","status":"starting","error":null}}`,
 		`{"id":"delegate-turn","result":{"turn":{"id":"turn-1","status":"inProgress","items":[]}}}`,
@@ -56,7 +66,7 @@ func progressTrace() []string {
 	return []string{
 		rootNotification("item/started", `,"turnId":"turn-1","item":{"type":"agentMessage","id":"item-1","text":""}`),
 		rootNotification("item/agentMessage/delta", `,"turnId":"turn-1","itemId":"item-1","delta":"root"`),
-		rootNotification("thread/tokenUsage/updated", `,"turnId":"turn-1","tokenUsage":{"total":{"totalTokens":3}}`),
+		rootNotification("thread/tokenUsage/updated", `,"turnId":"turn-1","tokenUsage":{"total":{"totalTokens":3,"inputTokens":2,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":1,"reasoningOutputTokens":0}}`),
 		rootNotification("turn/diff/updated", `,"turnId":"turn-1","diff":""`),
 		rootNotification("turn/plan/updated", `,"turnId":"turn-1","plan":[]`),
 	}
@@ -132,27 +142,34 @@ func requireTrace(t *testing.T, r traceRun, verdict string) {
 	}
 }
 
-func TestCurrentRevisionIgnoresStructurallyValidUnidentifiedNotifications(t *testing.T) {
+func TestLaterRevisionsIgnoreStructurallyValidUnidentifiedNotifications(t *testing.T) {
+	for _, revision := range []cxinteraction.Revision{cxinteraction.Tolerant, cxinteraction.Current} {
+		t.Run(revision.Reference(cxcontract.Mode).Version, func(t *testing.T) { requireUnidentifiedNotificationsIgnored(t, revision) })
+	}
+}
+
+func requireUnidentifiedNotificationsIgnored(t *testing.T, later cxinteraction.Revision) {
+	t.Helper()
 	standard := joinTrace(nativeSetupTrace(), standardTurnTrace())
 	for _, method := range []string{
 		"thread/status/changed", "thread/name/updated", "item/commandExecution/outputDelta",
 		"turn/future", "serverRequest/future", "item/future/delta",
 	} {
 		noisy := joinTrace(handledSetupTrace(), []string{rootNotification(method, `,"turnId":"turn-1","state":"completed"`)}, standardTurnTrace())
-		requireTrace(t, traceRun{revision: cxinteraction.Current, lines: noisy}, task.VerdictCommitted)
+		requireTrace(t, traceRun{revision: later, lines: noisy}, task.VerdictCommitted)
 		requireTrace(t, traceRun{revision: cxinteraction.Strict, lines: noisy}, task.VerdictRejected)
 	}
-	requireTrace(t, traceRun{revision: cxinteraction.Current, lines: standard}, task.VerdictCommitted)
+	requireTrace(t, traceRun{revision: later, lines: standard}, task.VerdictCommitted)
 	requireTrace(t, traceRun{revision: cxinteraction.Strict, lines: standard}, task.VerdictRejected)
 	core := joinTrace(handledSetupTrace(), coreTurnTrace())
 	requireTrace(t, traceRun{revision: cxinteraction.Strict, lines: core}, task.VerdictCommitted)
 
 	afterCompletion := append(append([]string{}, core...), rootNotification("thread/closed", ""))
-	requireTrace(t, traceRun{revision: cxinteraction.Current, lines: afterCompletion}, task.VerdictCommitted)
+	requireTrace(t, traceRun{revision: later, lines: afterCompletion}, task.VerdictCommitted)
 	requireTrace(t, traceRun{revision: cxinteraction.Strict, lines: afterCompletion}, task.VerdictRejected)
 
 	foreignThread := joinTrace(handledSetupTrace(), []string{`{"method":"thread/future","params":{"threadId":"other-thread"}}`}, standardTurnTrace())
-	requireTrace(t, traceRun{revision: cxinteraction.Current, lines: foreignThread}, task.VerdictCommitted)
+	requireTrace(t, traceRun{revision: later, lines: foreignThread}, task.VerdictCommitted)
 }
 
 func TestUnrecognizedNotificationCannotCompleteATurn(t *testing.T) {

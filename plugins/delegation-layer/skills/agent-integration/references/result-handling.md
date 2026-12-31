@@ -272,11 +272,12 @@ task ID; observation never launches or retries provider work.
    supervisor repair or process commands. A queue-row end alone cannot prove
    termination. Other pending publication or running/undetermined liveness
    is observed through the same task; it is never permission to redispatch.
-6. A validated Claude `provider_authentication_failed` diagnostic can accompany
+6. A validated Claude or Codex `provider_authentication_failed` diagnostic can accompany
    `failure.code: provider_output_rejected` and
    `failure.next_action: run_native_provider_login`. Report that guidance for
-   the user to perform native Claude login in the intended execution context.
-   On macOS, `failure.next_action: restart_runtime_in_gui_session` with
+   the user to perform native provider login in the intended execution context.
+   A custom Codex provider with its own token needs that token renewed instead.
+   For Claude on macOS, `failure.next_action: restart_runtime_in_gui_session` with
    `reason_code: runtime_session_not_gui` replaces it when the task ran outside
    the user's GUI login session; report that the runtime must be restarted in
    that session, as in [macOS login session](https://github.com/hishamkaram/delegation-layer/blob/main/docs/cli-reference.md#macos-login-session),
@@ -334,6 +335,9 @@ read only the record at the reported `event` line, and check whether the result
 depends on an assumption the user should decide. If it does, get that decision
 and give it in a [continuation](continuation.md). A missing diagnostic does not
 prove that nothing was asked: only `opencode:run` reports it.
+`possible_answer_omitted` means Codex completed a message before guidance without
+saying whether it was an answer. Read the record at `event` the same way, and
+report its text with the result if it answers the brief.
 
 A progress-only answer is not completion. First inspect all validated answers
 and artifacts; if work remains, use a supported exact-session continuation

@@ -77,7 +77,7 @@ func newCodexContractFixture(t *testing.T, mode, version string) codexContractFi
 		t.Fatalf("missing recorded Codex contract %s/%s", mode, version)
 	}
 	flags := []string{"-c", "--sandbox", "--cd", "--output-last-message", "--json", "--color"}
-	if version == "runtime-reported-v4" {
+	if version != "runtime-reported-v3" {
 		flags = append(flags, "--skip-git-repo-check")
 	}
 	cli, err := providercli.LocateCLIPath(profile.Plan.Executable)
@@ -124,7 +124,7 @@ func TestCodexPendingRuntimeV3Reconstruction(t *testing.T) {
 
 func TestCodexContinuationPreservesRecordedContract(t *testing.T) {
 	for _, mode := range []string{codexcontract.Mode, codexcontract.WorkspaceWriteMode} {
-		for _, version := range []string{"runtime-reported-v3", "runtime-reported-v4"} {
+		for _, version := range []string{"runtime-reported-v3", "runtime-reported-v4", "runtime-reported-v5"} {
 			t.Run(mode+"/"+version, func(t *testing.T) {
 				fixture := newCodexContractFixture(t, mode, version)
 				td, err := fixture.store.OpenTask(fixture.request.TaskID)
@@ -158,7 +158,7 @@ func assertCodexRecordedProfile(t *testing.T, fixture codexContractFixture, prof
 		"exec", "--json", "--color", "never", "--sandbox", fixture.request.Mode,
 		"-c", `approval_policy="never"`, "--cd", fixture.request.CanonicalCwd, "--output-last-message", "",
 	}
-	if fixture.meta.Predicate.Version == "runtime-reported-v4" {
+	if fixture.meta.Predicate.Version != "runtime-reported-v3" {
 		want = append(want, "--skip-git-repo-check")
 	}
 	if resume {
@@ -173,7 +173,7 @@ func assertCodexRecordedProfile(t *testing.T, fixture codexContractFixture, prof
 }
 
 func TestCodexMissingNonGitCapabilityRejectsBeforeLaunch(t *testing.T) {
-	fixture := newCodexContractFixture(t, codexcontract.Mode, "runtime-reported-v4")
+	fixture := newCodexContractFixture(t, codexcontract.Mode, "runtime-reported-v5")
 	td, err := fixture.store.OpenTask(fixture.request.TaskID)
 	admissionprofilefixture.RequireAppTest(t, err)
 	t.Cleanup(func() { admissionprofilefixture.RequireAppTest(t, td.Close()) })

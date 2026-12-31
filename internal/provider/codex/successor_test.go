@@ -313,6 +313,7 @@ func TestSuccessorMatchesReconstructionWhereTheRecordHoldsNoEnvironment(t *testi
 	fixture.request.RequestedConfig.Model, fixture.request.RequestedConfig.Effort = "custom-model", "high"
 	for name, predicateFor := range map[string]func(string) predicateref.PredicateRef{
 		"current":            cxcontract.ReferenceForMode,
+		"historical v4":      cxcontract.HistoricalV4ReferenceForMode,
 		"historical v3":      cxcontract.HistoricalV3ReferenceForMode,
 		"historical current": cxcontract.HistoricalCurrentRuntimeReferenceForMode,
 		"historical runtime": cxcontract.HistoricalRuntimeReferenceForMode,
@@ -360,7 +361,7 @@ func requireSuccessorMatchesReconstruction(t *testing.T, request taskspec.TaskRe
 			t.Fatalf("successor argv %q lost %q", got.Plan.Arguments, argument)
 		}
 	}
-	if skip := slices.Contains(got.Plan.Arguments, "--skip-git-repo-check"); skip != reference.Equal(cxcontract.ReferenceForMode(request.Mode)) {
+	if skip := slices.Contains(got.Plan.Arguments, "--skip-git-repo-check"); skip != (reference.Version == "runtime-reported-v5" || reference.Version == "runtime-reported-v4") {
 		t.Fatalf("git-check flag=%t for predicate %+v", skip, reference)
 	}
 }

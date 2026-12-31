@@ -65,7 +65,8 @@ func TestRejectedRecoverySessionAwareGuidance(t *testing.T) {
 		{name: "claude auth non-gui", adapter: "claude:print", diagnostics: auth, session: macsession.StatusNonGUI, want: runtimesession.RestartInGUI, reason: runtimesession.NotGUI},
 		{name: "claude auth gui", adapter: "claude:print", diagnostics: auth, session: macsession.StatusGUI, want: "run_native_provider_login"},
 		{name: "claude auth unknown", adapter: "claude:print", diagnostics: auth, session: macsession.StatusUnknown, want: "run_native_provider_login"},
-		{name: "other provider non-gui", adapter: "codex:exec", diagnostics: auth, session: macsession.StatusNonGUI, want: "stop_and_report"},
+		{name: "codex auth non-gui", adapter: "codex:exec", diagnostics: []outputdiagnostic.OutputDiagnostic{authdiagnostic.ProviderSignInFailureDiagnostic()}, session: macsession.StatusNonGUI, want: "run_native_provider_login"},
+		{name: "other provider non-gui", adapter: "opencode:run", diagnostics: auth, session: macsession.StatusNonGUI, want: "stop_and_report"},
 		{name: "non-auth rejection non-gui", adapter: "claude:print", session: macsession.StatusNonGUI, want: "stop_and_report"},
 		{name: "operational non-gui", adapter: "claude:print", diagnostics: auth, failure: &failureview.Failure{Code: "storage_failed", NextAction: "stop_and_report"}, session: macsession.StatusNonGUI, want: "stop_and_report"},
 	} {

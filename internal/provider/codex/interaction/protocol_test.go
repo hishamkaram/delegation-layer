@@ -22,10 +22,12 @@ import (
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
+// initializedAppServer drives the whole-line path, which only interactive-v1
+// uses.
 func initializedAppServer(t *testing.T) *appServerProtocol {
 	t.Helper()
 	request := taskspec.TaskRecord{Mode: cxcontract.Mode, CanonicalCwd: "/workspace", RequestedConfig: taskrequest.TaskConfig{Model: "requested-model", Effort: "max"}}
-	protocol, err := NewProtocol(request, tasksession.SessionExpectation{}, nil, Current, func(reported string) bool { return reported == request.CanonicalCwd })
+	protocol, err := NewProtocol(request, tasksession.SessionExpectation{}, nil, Historical, func(reported string) bool { return reported == request.CanonicalCwd })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,17 +161,17 @@ func TestCurrentAppServerRecordPathStreamsLargeFinalAndIgnoresOpaqueToolData(t *
 	complete := fmt.Sprintf(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"id":"turn-1","status":"completed"}}}`, cxfixture.ThreadID)
 	stdout := []byte(strings.Join(append(append(append([]string{}, appServerSetup()...), tool), final, complete), "\n") + "\n")
 	seal := cxfixture.Seal(stdout, nil)
-	seal.Predicate = StrictReference(cxcontract.Mode)
+	seal.Predicate = CurrentReference(cxcontract.Mode)
 	var answer bytes.Buffer
-	result, err := (interactionInterpreter{mode: cxcontract.Mode, revision: Strict}).Evaluate(predicate.Input{Seal: seal}, &cxfixture.Evidence{Stdout: stdout}, &answer)
+	result, err := (interactionInterpreter{mode: cxcontract.Mode, revision: Current}).Evaluate(predicate.Input{Seal: seal}, &cxfixture.Evidence{Stdout: stdout}, &answer)
 	if err != nil || result.Verdict != task.VerdictCommitted || answer.Len() != len(largeFinal) || answer.String() != largeFinal {
 		t.Fatalf("large app-server result=%+v answer=%d err=%v", result, answer.Len(), err)
 	}
 }
 
-// recordCaptureRevisions are the frozen revisions that share the corrected
+// RecordCaptureRevisions are the revisions that share the corrected
 // record parser; interactive-v1 keeps its own whole-line path.
-var RecordCaptureRevisions = []Revision{Strict, Current}
+var RecordCaptureRevisions = []Revision{Strict, Tolerant, Current}
 
 func TestStrictAppServerUnknownLifecycleCannotComplete(t *testing.T) {
 	lines := appServerSetup()

@@ -19,6 +19,7 @@ from scripts.acceptance.native.errors import BlockedFailure
 from scripts.acceptance.native.errors import BlockReason
 from scripts.acceptance.native.failure_diagnostics import authentication_unavailable
 from scripts.acceptance.native.provider_policy import authentication_blocked
+from scripts.acceptance.native.constants import INTERACTIVE_SCENARIOS
 from scripts.acceptance.native.constants import TASK_BUDGET
 from scripts.acceptance.native.constants import WATCH_SECONDS
 from scripts.acceptance.native.constants import case_task_budget
@@ -54,7 +55,7 @@ def dispatch_argv(owner, task_id: str, brief: Path,
         argv.extend(["--model", model])
     if effort:
         argv.extend(["--effort", effort])
-    if getattr(acceptance, "scenario", None) in {"interactive", "cancel-question", "mcp-interactive", "hooks-interactive"}:
+    if getattr(acceptance, "scenario", None) in INTERACTIVE_SCENARIOS:
         argv.append("--interactive")
     if getattr(acceptance, "scenario", None) == mode_switch.SCENARIO:
         argv.extend(mode_switch.flags(mode_switch.TURNS[0].name))

@@ -4,17 +4,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	answertext "github.com/hishamkaram/delegation-layer/internal/provider/codex/answer"
 	cxcontract "github.com/hishamkaram/delegation-layer/internal/provider/codex/contract"
 	cxoutcome "github.com/hishamkaram/delegation-layer/internal/provider/codex/internal/outcome"
-	"github.com/hishamkaram/delegation-layer/internal/providerjson"
+	"github.com/hishamkaram/delegation-layer/internal/provider/codex/signin"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	authdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/authentication"
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	taskinterpretation "github.com/hishamkaram/delegation-layer/internal/task/interpretation"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	"github.com/hishamkaram/delegation-layer/internal/task/rawmanifest"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
 	taskusage "github.com/hishamkaram/delegation-layer/internal/task/usage"
@@ -28,14 +31,14 @@ func evaluateCurrentInterpreterAgainst(v interpreter, input predicate.Input, raw
 	if err := validateCurrentEvaluationInput(input, raw, out, reference); err != nil {
 		return taskinterpretation.Interpretation{}, err
 	}
-	state, err := readCurrentEvidence(raw, v.historicalCurrent)
+	state, missingLogin, err := readCurrentEvidence(raw, v.historicalCurrent)
 	if err != nil {
 		return taskinterpretation.Interpretation{}, err
 	}
 	usage := state.usage.Records(taskusage.UsageReliabilityUnreliable)
 	if refusal := currentRefusalFor(input, state, v.provider()); refusal != "" {
 		result := cxoutcome.RejectedWithUsage(refusal, usage)
-		result.Diagnostics = append(result.Diagnostics, v.rejectionDiagnostic(input, state.semantic, refusal))
+		result.Diagnostics = append(result.Diagnostics, v.rejectionDiagnostic(input, state.semantic, refusal, missingLogin))
 		result.Diagnostics = append(result.Diagnostics, state.usage.Warning()...)
 		return result, nil
 	}
@@ -70,20 +73,27 @@ func evaluateCurrentInterpreterAgainst(v interpreter, input predicate.Input, raw
 	return result, nil
 }
 
-func (v interpreter) rejectionDiagnostic(input predicate.Input, parseErr error, refusal string) outputdiagnostic.OutputDiagnostic {
-	seal := input.Seal
-	if v.Reference().Equal(cxcontract.ReferenceForMode(v.mode)) &&
-		seal.InvocationState == exitrecord.InvocationStarted && seal.Error == "" && seal.ExitCode > 0 {
-		for _, entry := range seal.RawManifest {
-			if entry.Path == "raw/stdout" && entry.Size == 0 {
-				return outputdiagnostic.OutputDiagnostic{
-					Code:    "provider_startup_failed",
-					Message: "Codex exited before emitting structured task events; no structured cause is available.",
-				}
-			}
-		}
+func (v interpreter) rejectionDiagnostic(input predicate.Input, parseErr error, refusal string, missingLogin bool) outputdiagnostic.OutputDiagnostic {
+	current := v.Reference().Equal(cxcontract.ReferenceForMode(v.mode))
+	if !current && !v.historicalV4 || !exitedBeforeEvents(input.Seal) {
+		return cxoutcome.Diagnostic(parseErr, refusal)
 	}
-	return cxoutcome.Diagnostic(parseErr, refusal)
+	if current && missingLogin {
+		return authdiagnostic.ProviderSignInFailureDiagnostic()
+	}
+	return outputdiagnostic.OutputDiagnostic{
+		Code:    "provider_startup_failed",
+		Message: "Codex exited before emitting structured task events; no structured cause is available.",
+	}
+}
+
+func exitedBeforeEvents(seal exitrecord.ProviderExitRecord) bool {
+	if seal.InvocationState != exitrecord.InvocationStarted || seal.Error != "" || seal.ExitCode <= 0 {
+		return false
+	}
+	return slices.ContainsFunc(seal.RawManifest, func(entry rawmanifest.RawManifestEntry) bool {
+		return entry.Path == "raw/stdout" && entry.Size == 0
+	})
 }
 
 func validateCurrentEvaluationInput(input predicate.Input, raw predicate.Evidence, out io.Writer, reference predicateref.PredicateRef) error {
@@ -132,15 +142,20 @@ func (v interpreter) Recover(input predicate.Input, raw predicate.Evidence, out 
 	return evaluateCurrentInterpreterAgainst(v, input, raw, out, input.Seal.Predicate)
 }
 
-func readCurrentEvidence(raw predicate.Evidence, requireItemStart bool) (currentEventState, error) {
+func readCurrentEvidence(raw predicate.Evidence, requireItemStart bool) (currentEventState, bool, error) {
 	var state currentEventState
+	var missingLogin bool
 	stdoutErr := raw.Read(predicate.Stdout, func(reader io.Reader) error {
 		var err error
 		state, err = parseCurrentStdout(reader, requireItemStart)
 		return err
 	})
-	stderrErr := raw.Read(predicate.Stderr, providerjson.DrainReader)
-	return state, errors.Join(stdoutErr, stderrErr)
+	stderrErr := raw.Read(predicate.Stderr, func(reader io.Reader) error {
+		var err error
+		missingLogin, err = signin.Missing(reader)
+		return err
+	})
+	return state, missingLogin, errors.Join(stdoutErr, stderrErr)
 }
 
 var _ predicate.RecoveryInterpreter = interpreter{}
