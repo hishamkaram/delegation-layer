@@ -292,6 +292,31 @@ func TestAWriterThatEndsStartsTheLimitOnlyAfterAFailure(t *testing.T) {
 	}
 }
 
+// The turn's end and the writer's end arrive in either order.
+func TestAWriterThatEndsAfterTheTurnStartsTheSameLimit(t *testing.T) {
+	for name, test := range map[string]struct {
+		fault error
+		want  bool
+	}{
+		"the write was refused":       {errors.New("the project changed"), true},
+		"the provider closed its end": {syscall.EPIPE, false},
+		"every frame was written":     {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, c := preparedInteraction(t)
+			protocol := &closingProtocol{}
+			c.protocol, c.user, c.budget = protocol, protocol, newBlockedFixture(t, 0).budget
+			ended := closingInvocation{c, t}
+			ended.print("done")
+			ended.requireLimit(false)
+			c.writeFault = test.fault
+			close(c.writerDone)
+			runfixture.Require(t, c.writerEnded())
+			ended.requireLimit(test.want)
+		})
+	}
+}
+
 func TestATurnThatEndsStartsTheLimitOnlyAfterAFailure(t *testing.T) {
 	for line, want := range map[string]bool{"done": false, "failed": true} {
 		t.Run(line, func(t *testing.T) {

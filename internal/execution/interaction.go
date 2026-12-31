@@ -562,13 +562,13 @@ func (c *interactiveInvocation) writerEnded() error {
 	if c.user == nil {
 		return nil
 	}
+	if c.writeFault != nil && !pipeClosed(c.writeFault) {
+		c.expectClose()
+	}
 	if c.finished {
 		return c.recordClosed()
 	}
 	c.stopAwaiting()
-	if c.writeFault != nil && !pipeClosed(c.writeFault) {
-		c.expectClose()
-	}
 	// Others see the end only after every receipt of the writer is saved.
 	err := errors.Join(c.flushWritten(), c.td.CloseInbox())
 	for {
