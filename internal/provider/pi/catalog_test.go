@@ -18,7 +18,7 @@ func TestPiCurrentPolicyEvaluatesThroughCatalogRegistry(t *testing.T) {
 	registry := catalog.Registry()
 	stdout := pievidence.WithLines(pievidence.Stream(pifixture.UUID, "catalog answer", true), `{"type":"agent_settled","aborted":true}`)
 	for _, mode := range []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite} {
-		for reference, wantVerdict := range map[string]string{picontract.ReferenceForMode(mode).Version: task.VerdictRejected, picontract.PriorVersionForMode(mode): task.VerdictCommitted} {
+		for reference, wantVerdict := range map[string]string{picontract.ReferenceForMode(mode).Version: task.VerdictRejected, picontract.PreOutcomeVersionForMode(mode): task.VerdictCommitted} {
 			resolved, resolveErr := registry.Resolve(picontract.ReferenceForVersion(mode, reference))
 			if resolveErr != nil {
 				t.Fatal(resolveErr)

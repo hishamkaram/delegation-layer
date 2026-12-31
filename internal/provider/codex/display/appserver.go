@@ -130,7 +130,7 @@ func warning(name string) func(providerjson.Value, display.Emit) error {
 		if err != nil {
 			return err
 		}
-		return notice(display.Warning, fields, params, name, emit)
+		return field.Notice(display.Warning, fields, params, name, emit)
 	}
 }
 

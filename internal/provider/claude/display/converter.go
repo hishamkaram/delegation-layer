@@ -64,11 +64,7 @@ func information(line providerjson.Value, emit display.Emit) error {
 	if level != display.Warning && level != display.Error {
 		return nil
 	}
-	content, err := field.Required(fields, line, "content")
-	if err != nil {
-		return err
-	}
-	return display.EmitNotice(level, content, emit)
+	return field.Notice(level, fields, line, "content", emit)
 }
 
 // failures shows why a turn failed. The answer itself was already shown as the

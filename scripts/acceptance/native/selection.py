@@ -36,11 +36,12 @@ def _scenario(provider: str, mode: str, requested: str | None) -> str:
     if mode == "unrestricted" and scenario != mode_switch.SCENARIO:
         raise AcceptanceFailure("unrestricted permission is supported only by the mode-switch scenario")
     if scenario == mode_switch.SCENARIO and not mode_switch.supports(provider, mode):
-        raise AcceptanceFailure("mode-switch scenario requires claude:print, ccr:print or codex:exec in a permission "
-                                "mode that supports interaction")
+        raise AcceptanceFailure("mode-switch scenario requires claude:print, ccr:print, codex:exec or pi:json in a "
+                                "permission mode that supports interaction")
     if scenario in GUIDANCE_SCENARIOS and not guidance.supports(scenario, provider, mode):
         raise AcceptanceFailure(f"{scenario} scenario does not support {provider} {mode}: use claude:print or ccr:print "
-                                "with workspace-write; guidance also supports codex:exec with read-only")
+                                "with workspace-write; guidance also supports codex:exec with read-only and pi:json "
+                                "with workspace-write")
     if scenario == "read-only" and mode != "read-only":
         raise AcceptanceFailure("read-only scenario requires --permission read-only")
     if scenario == "write" and mode != "workspace-write":

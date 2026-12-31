@@ -1,11 +1,9 @@
-"""The Codex control accepts only guidance Codex returned, with every answer kept."""
+"""The Codex oracle accepts only guidance Codex returned, with every answer kept."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import sys
-import tempfile
 import unittest
 
 repository_root = str(Path(__file__).resolve().parents[5])
@@ -60,15 +58,6 @@ class CodexGuidanceTests(unittest.TestCase):
         with self.assertRaises(BlockedFailure):
             codex.verify_read(codex.COMMAND, [COMMAND_STARTED, COMMAND_ENDED, ACCEPTED, RETURNED], MESSAGE)
 
-    def test_acknowledgement_is_final_and_follows_the_send(self):
-        def states(*names: str) -> list[dict[str, object]]:
-            return [{"delivery": {"message_id": MESSAGE, "state": name}} for name in names]
-        codex.verify_delivery(codex.COMMAND, states("queued", "unknown", "sent", "acknowledged"), MESSAGE)
-        codex.verify_delivery(codex.COMMAND, states("queued", "unknown", "acknowledged"), MESSAGE)
-        for observed in (states("queued", "sent"), states("acknowledged", "sent"), states("acknowledged"), []):
-            with self.subTest(observed=observed), self.assertRaises(AcceptanceFailure):
-                codex.verify_delivery(codex.COMMAND, observed, MESSAGE)
-
     def test_every_completed_answer_must_be_published(self):
         single = codex.expected_answers([RETURNED, answer("one", "first"), DONE], MESSAGE)
         both = codex.expected_answers([answer("one", "first"), RETURNED, answer("two", "second")], MESSAGE)
@@ -94,13 +83,6 @@ class CodexGuidanceTests(unittest.TestCase):
         for text in ("first", " \n", "\u001c"):
             with self.subTest(text=text), self.assertRaises(BlockedFailure):
                 codex.expected_answers([answer("one", text, None), RETURNED, final], MESSAGE)
-
-    def test_an_unfinished_live_line_is_not_read(self):
-        with tempfile.TemporaryDirectory(prefix="guidance-") as directory:
-            path = Path(directory) / "stdout"
-            self.assertEqual(codex.live_events(path), [])
-            path.write_bytes(json.dumps(DONE).encode() + b'\n{"method":')
-            self.assertEqual(codex.live_events(path), [DONE])
 
 
 if __name__ == "__main__":

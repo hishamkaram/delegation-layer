@@ -10,11 +10,19 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
 	"github.com/hishamkaram/delegation-layer/internal/task/stoprecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
+
+// causeTerminator is a lifetime that records why it ended the task.
+type causeTerminator interface {
+	TerminateForCause(context.Context, string) error
+}
+
+var errCauseUnsupported = errors.New("lifetime does not support this stop cause")
 
 type Stopper struct {
 	client   *pueue.Client
@@ -31,6 +39,9 @@ func (s *Stopper) PrepareBudget(deadline time.Time) (execexpiry.BudgetRequest, e
 }
 
 func (s *Stopper) PrepareStop(deadline time.Time, cause string) (execexpiry.BudgetRequest, error) {
+	if cause == lifetimerecord.LifetimeTerminationRecovery {
+		return s.prepareRecovery()
+	}
 	permit, request, err := s.prepareStopForCause(deadline, cause)
 	if err != nil {
 		return nil, err
@@ -46,6 +57,19 @@ func (s *Stopper) PrepareStop(deadline time.Time, cause string) (execexpiry.Budg
 	}, nil
 }
 
+// prepareRecovery ends a provider that cannot finish starting. No limit that the
+// user set has expired, so no stop request is saved: the guardian's termination
+// record alone says what happened.
+func (s *Stopper) prepareRecovery() (execexpiry.BudgetRequest, error) {
+	lifetime, ok := s.lifetime.(causeTerminator)
+	if !ok {
+		return nil, errCauseUnsupported
+	}
+	return func(ctx context.Context) error {
+		return lifetime.TerminateForCause(execution.DetachBudgetRequestContext(ctx), lifetimerecord.LifetimeTerminationRecovery)
+	}, nil
+}
+
 func (s *Stopper) stopLifetime(ctx context.Context, permit *taskdir.StopPermit, request *stoprecord.StopRequestRecord) error {
 	if permit == nil || request == nil || request.NumericTaskID == nil {
 		return errors.Join(task.ErrInvalidPermit, permit.Release())
@@ -55,12 +79,10 @@ func (s *Stopper) stopLifetime(ctx context.Context, permit *taskdir.StopPermit, 
 	}
 	var terminateErr error
 	if request.Cause == silencepolicy.StopCauseOutputSilence {
-		if lifetime, ok := s.lifetime.(interface {
-			TerminateForCause(context.Context, string) error
-		}); ok {
+		if lifetime, ok := s.lifetime.(causeTerminator); ok {
 			terminateErr = lifetime.TerminateForCause(ctx, request.Cause)
 		} else {
-			terminateErr = errors.New("lifetime does not support output silence cause")
+			terminateErr = errCauseUnsupported
 		}
 	} else {
 		terminateErr = s.lifetime.Terminate(ctx)

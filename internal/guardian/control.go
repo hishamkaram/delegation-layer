@@ -13,7 +13,6 @@ import (
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/task/lifetime/launchset"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
-	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimefacts"
 )
 
@@ -167,7 +166,7 @@ func (g *Guardian) handleMessage(ctx context.Context, message guardianwire.Messa
 		return false, g.handleFinish(ctx, message)
 	case guardianwire.Stop:
 		cause := lifetimerecord.LifetimeTerminationBudget
-		if message.Cause == silencepolicy.StopCauseOutputSilence {
+		if message.Cause != "" {
 			cause = message.Cause
 		}
 		return g.handleTermination(ctx, message, cause)

@@ -71,7 +71,7 @@ func TestExistingAndSuccessorUseProvidedEnvironmentWhenNoneIsRecorded(t *testing
 	fixture := newPiSuccessorFixture(t, picontract.ModeReadOnly)
 	ambientHome := os.Getenv("HOME")
 	environment, home, cliPath := selectedPiEnvironment(t)
-	predecessor := picontract.PriorReferenceForMode(fixture.request.Mode)
+	predecessor := picontract.PreOutcomeReferenceForMode(fixture.request.Mode)
 	meta := fixture.meta(predecessor)
 
 	existing, err := fixture.catalog.ExistingCandidate(fixture.request, meta, environment)
@@ -96,7 +96,7 @@ func TestRecordedLaunchEnvironmentResolvesExecutableFromProvidedScope(t *testing
 	recorded, recordedHome, _ := selectedPiEnvironment(t)
 	withoutPath := slices.DeleteFunc(slices.Clone(recorded), func(entry string) bool { return strings.HasPrefix(entry, "PATH=") })
 	for recordedName, environment := range map[string][]string{"recorded": recorded, "recorded without PATH": withoutPath} {
-		meta := fixture.meta(picontract.PriorReferenceForMode(fixture.request.Mode))
+		meta := fixture.meta(picontract.PreOutcomeReferenceForMode(fixture.request.Mode))
 		meta.Environment, meta.EnvironmentRecorded = environment, true
 		candidate, err := fixture.catalog.ExistingCandidate(fixture.request, meta, provided)
 		if err != nil {
@@ -107,7 +107,7 @@ func TestRecordedLaunchEnvironmentResolvesExecutableFromProvidedScope(t *testing
 			t.Fatalf("%s existing executable fingerprint is not the provided scope's", recordedName)
 		}
 	}
-	meta := fixture.meta(picontract.PriorReferenceForMode(fixture.request.Mode))
+	meta := fixture.meta(picontract.PreOutcomeReferenceForMode(fixture.request.Mode))
 	meta.Environment, meta.EnvironmentRecorded = []string{}, true
 	providedWithoutPath := slices.DeleteFunc(slices.Clone(provided), func(entry string) bool { return strings.HasPrefix(entry, "PATH=") })
 	if _, err := PrepareExistingCandidate(fixture.request, meta, providedWithoutPath); err == nil || strings.Contains(err.Error(), "provider executable") {
@@ -125,7 +125,7 @@ func TestSuccessorLaunchesUnderProvidedScopeDespiteRecordedEnvironment(t *testin
 	recorded, recordedHome, _ := selectedPiEnvironment(t)
 	withoutPath := slices.DeleteFunc(slices.Clone(recorded), func(entry string) bool { return strings.HasPrefix(entry, "PATH=") })
 	for recordedName, environment := range map[string][]string{"recorded": recorded, "recorded without PATH": withoutPath} {
-		meta := fixture.meta(picontract.PriorReferenceForMode(fixture.request.Mode))
+		meta := fixture.meta(picontract.PreOutcomeReferenceForMode(fixture.request.Mode))
 		meta.Environment, meta.EnvironmentRecorded = environment, true
 		candidate, err := fixture.catalog.SuccessorCandidate(fixture.request, meta, provided)
 		if err != nil {
@@ -142,7 +142,7 @@ func TestRecordedEmptyEnvironmentDoesNotFallBackToProvided(t *testing.T) {
 	fixture := newPiSuccessorFixture(t, picontract.ModeReadOnly)
 	provided, _, _ := selectedPiEnvironment(t)
 	for name, recorded := range map[string][]string{"nil": nil, "empty": {}} {
-		meta := fixture.meta(picontract.PriorReferenceForMode(fixture.request.Mode))
+		meta := fixture.meta(picontract.PreOutcomeReferenceForMode(fixture.request.Mode))
 		meta.Environment, meta.EnvironmentRecorded = recorded, true
 		if _, err := PrepareExistingCandidate(fixture.request, meta, provided); err == nil {
 			t.Fatalf("recorded %s environment fell back to the provided one", name)

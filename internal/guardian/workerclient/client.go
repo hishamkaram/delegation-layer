@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskconnector "github.com/hishamkaram/delegation-layer/internal/task/connector"
+	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
@@ -203,9 +204,10 @@ func (c *WorkerClient) Terminate(ctx context.Context) error {
 	return c.TerminateForCause(ctx, "budget")
 }
 
-// TerminateForCause preserves the runner-selected expiry in canonical closure.
+// TerminateForCause preserves the runner-selected cause in canonical closure:
+// an expired limit, or recovery for a provider that cannot finish starting.
 func (c *WorkerClient) TerminateForCause(ctx context.Context, cause string) error {
-	if !silencepolicy.IsDeadlineStopCause(cause) {
+	if !silencepolicy.IsDeadlineStopCause(cause) && cause != lifetimerecord.LifetimeTerminationRecovery {
 		return taskfault.ErrInvalidEnum
 	}
 	if c == nil {
@@ -217,7 +219,7 @@ func (c *WorkerClient) TerminateForCause(ctx context.Context, cause string) erro
 		return nil
 	}
 	message := c.message(guardianwire.Stop, 0, 0)
-	if cause == silencepolicy.StopCauseOutputSilence {
+	if cause != lifetimerecord.LifetimeTerminationBudget {
 		message.Cause = cause
 	}
 	err := c.controlCall(ctx, message)

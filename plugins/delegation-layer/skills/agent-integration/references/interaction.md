@@ -9,9 +9,10 @@ Delegate commands; do not open a terminal session with the provider.
 Read the selected provider's `interaction` capability and
 `interaction.supported_modes`. `clarification` and `steering` are independent.
 Clarification answers a provider's native structured question; steering sends
-new guidance to an open turn. `codex:exec`, `claude:print` and `ccr:print` advertise both. A
-running task can offer less, for example no questions when Claude or a CCR route runs
-without Claude's question tool: read `interaction.capabilities` of the task. Use the returned capabilities
+new guidance to an open turn. `codex:exec`, `claude:print` and `ccr:print` advertise
+both; `pi:json` advertises steering only. A running task can offer less, for example no
+questions when Claude or a CCR route runs without Claude's question tool: read
+`interaction.capabilities` of the task. Use the returned capabilities
 for the selected provider and mode rather than assuming the two are paired.
 Add `--interactive` to dispatch when the chosen provider and permission mode
 support the interaction you need. Keep the user's exact provider, model,
@@ -47,7 +48,9 @@ has no request to `reply` to and raises no alert; it shows as text in
 Without an interactive channel, a provider can skip a native question and finish
 anyway. Put decisions that matter in the brief. `opencode:run` reports a skipped
 question with the [`question_unshown` diagnostic](result-handling.md#observe-and-collect);
-`antigravity:print` skips it without any report.
+`antigravity:print` skips it without any report. A Pi extension cannot ask in an
+ordinary `pi:json` task, and nothing reports what it skipped. In an interactive one
+its question is declined and [reported](result-handling.md#observe-and-collect).
 
 ## How the mode is chosen
 
@@ -215,6 +218,11 @@ first one. The task ends when Claude has no work left and does not wait for a me
 dropped. Claude is told that Delegate passed the message on and that nobody verified
 its author, so the model can still decline it.
 
+Pi reads guidance after its current tools finish or, while it writes an answer, after
+that answer. The result then holds both answers as separate sections. A message that
+Pi finished without reading is `rejected`; the finished answer still counts, so send
+the message with `continue` if it still matters.
+
 ## Name who wrote a message
 
 Several people and agents can write to one task. Add `--author LABEL` to `reply`
@@ -244,7 +252,7 @@ in `events` and report it; do not send another reply to the same request.
 | `queued` | Delegate durably accepted the message; native delivery is pending. |
 | `unknown` | Delivery was reserved or attempted, but its result is uncertain. |
 | `sent` | The native input write completed; no native acknowledgement is established. |
-| `acknowledged` | A correlated native response acknowledged the message. For guidance, Codex returned the message as model input, or Claude reported that the model read it. It never proves that the model followed guidance: check the result. |
+| `acknowledged` | A correlated native response acknowledged the message. For guidance, Codex returned the message as model input, Claude reported that the model read it, or Pi took it from its queue. It never proves that the model followed guidance: check the result. |
 | `rejected` | The message could not be delivered or the native protocol rejected it. Read the reason. |
 
 Guidance to Codex stays `sent` after Codex accepts it, until Codex returns it.

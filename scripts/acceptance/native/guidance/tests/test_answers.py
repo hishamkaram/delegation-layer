@@ -20,8 +20,8 @@ TWO_ANSWERS = (b"[delegate responses v1]\n"
 
 class SectionTests(unittest.TestCase):
     def test_every_answer_is_read_with_its_origin(self):
-        self.assertEqual(sections(TWO_ANSWERS), [("caller", b"first"), ("guidance", b"second")])
-        self.assertEqual(sections(b"only"), [("caller", b"only")])
+        self.assertEqual(sections(TWO_ANSWERS), [(0, "caller", b"first"), (2, "guidance", b"second")])
+        self.assertEqual(sections(b"only"), [(0, "caller", b"only")])
         for name, payload in (("short body", TWO_ANSWERS[:-3]), ("wrong size", TWO_ANSWERS.replace(b"=6", b"=5")),
                               ("trailing text", TWO_ANSWERS + b"more")):
             with self.subTest(name), self.assertRaises(AcceptanceFailure):

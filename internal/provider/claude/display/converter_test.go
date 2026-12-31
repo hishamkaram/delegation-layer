@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/provider/testsupport/displayfixture"
+	"github.com/hishamkaram/delegation-layer/internal/provider/display/displaytest"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 func show(t *testing.T, lines ...string) []string {
 	t.Helper()
-	return displayfixture.Show(t, ForTask(taskspec.TaskRecord{}), strings.Join(lines, "\n")+"\n")
+	return displaytest.Lines(t, ForTask(taskspec.TaskRecord{}), strings.Join(lines, "\n")+"\n")
 }
 
 // The recorded file is shortened output of Claude Code 2.1.358: guidance during
@@ -22,7 +22,7 @@ func TestRecordedGuidedOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	displayfixture.RequireShown(t, show(t, strings.TrimSpace(string(recorded))), []string{
+	displaytest.Require(t, show(t, strings.TrimSpace(string(recorded))), []string{
 		"running tool-1 Bash [sleep 6]",
 		"completed tool-1  [] printed (Bash completed with no output)",
 		"replace event-9/0 1 " + "In the autumn of 1874, Tobias Wren climbed the hundred and twelve steps of the lighthouse each dusk, carrying oil for the lamp and a heel of bread for the gull that waited at the gallery rail. When the great storm came, the keeper stayed awake for three nights, turning the stalled lens by hand so that its beam would keep sweeping the black water. On the fourth morning a battered schooner slipped safely past the rocks, and its crew rang their bell until the sound reached the tower, where the keeper had finally fallen asleep.",
@@ -40,7 +40,7 @@ func userLine(content, more string) string {
 
 func TestToolsSayWhatTheyDoAndHowTheyEnded(t *testing.T) {
 	const nested = `,"parent_tool_use_id":"agent"`
-	displayfixture.RequireShown(t, show(
+	displaytest.Require(t, show(
 		t,
 		assistantLine(`{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"x.go","limit":5}},{"type":"tool_use","id":"b","name":"mcp__docs__find","input":{"query":"q","n":1}},{"type":"server_tool_use","id":"c","name":"web_search","input":{"query":"go"}}`, ""),
 		userLine(`[{"type":"tool_result","tool_use_id":"a","is_error":true,"content":"no such file"},{"type":"text","text":"given"},{"type":"tool_result","tool_use_id":"b","content":[{"type":"text","text":"one"},{"type":"image"},{"type":"text","text":" two"}]}]`, ""),
@@ -54,7 +54,7 @@ func TestToolsSayWhatTheyDoAndHowTheyEnded(t *testing.T) {
 }
 
 func TestReportsAboutTheRunAreNotices(t *testing.T) {
-	displayfixture.RequireShown(t, show(
+	displaytest.Require(t, show(
 		t,
 		assistantLine(`{"type":"text","text":"Please run /login"}`, `,"error":"authentication_failed"`),
 		`{"type":"result","subtype":"success","is_error":true,"result":"Please run /login"}`,
@@ -66,7 +66,7 @@ func TestReportsAboutTheRunAreNotices(t *testing.T) {
 }
 
 func TestWhatTheAgentWasGivenOrThoughtIsNotShown(t *testing.T) {
-	displayfixture.RequireShown(t, show(
+	displaytest.Require(t, show(
 		t,
 		userLine(`"the brief"`, `,"isReplay":true`), userLine(`[{"type":"text","text":"a notification"}]`, ""),
 		assistantLine(`{"type":"thinking","thinking":"private"},{"type":"redacted_thinking","data":"x"}`, ""),

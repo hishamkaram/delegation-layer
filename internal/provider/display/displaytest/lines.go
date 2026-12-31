@@ -1,4 +1,6 @@
-package displayfixture
+// Package displaytest writes display output as short lines that a converter's
+// test can compare.
+package displaytest
 
 import (
 	"errors"
@@ -11,8 +13,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 )
 
-// Show converts every line and writes each output as one short line.
-func Show(t testing.TB, converter display.Converter, output string) []string {
+// Lines converts every line and writes each output as one short line.
+func Lines(t *testing.T, converter display.Converter, output string) []string {
 	t.Helper()
 	var shown []string
 	semantic, read := providerjson.Records(strings.NewReader(output), strings.NewReader(output), func(line providerjson.Value, _ uint64) error {
@@ -51,8 +53,8 @@ func brief(sent display.Output) string {
 	return "no kind"
 }
 
-// RequireShown compares what Show returned with the expected lines.
-func RequireShown(t testing.TB, got, want []string) {
+// Require compares two lists of short lines.
+func Require(t *testing.T, got, want []string) {
 	t.Helper()
 	if !slices.Equal(got, want) {
 		t.Errorf("shown:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

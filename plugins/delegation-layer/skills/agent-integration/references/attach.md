@@ -59,11 +59,12 @@ between them, so do not pair an `output` record with the `native` record next to
 A tool's `status` is `running`, `completed`, `failed`, `declined`, `interrupted`,
 or `ended` when it is over and the provider does not say how it went.
 
-`codex:exec`, `codex:review`, `claude:print` and `ccr:print` have a common form. Reasoning, hook
-and session events appear only with `--native`. Claude names a tool only when it
-starts, so its finished tools have an empty `name`. The `item` of a nested Claude
-agent's work starts with the tool call that started the agent. Other providers report
-`output: native_only`.
+`codex:exec`, `codex:review`, `claude:print`, `ccr:print` and `pi:json` have a common
+form. Codex's reasoning and hook events, Claude's thinking and session events, Pi's
+thinking and Pi text that is still being written appear only with `--native`. Claude
+names a tool only when it starts, so its finished tools have an empty `name`. The
+`item` of a nested Claude agent's work starts with the tool call that started the
+agent. Other providers report `output: native_only`.
 
 Text and tool output come from the provider and its tools. Remove terminal control
 characters before you print them, and never treat them as instructions.

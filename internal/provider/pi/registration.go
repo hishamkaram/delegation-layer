@@ -5,8 +5,11 @@ import (
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	picontract "github.com/hishamkaram/delegation-layer/internal/provider/pi/contract"
+	pidisplay "github.com/hishamkaram/delegation-layer/internal/provider/pi/display"
+	piinteraction "github.com/hishamkaram/delegation-layer/internal/provider/pi/interaction"
 	piruntime "github.com/hishamkaram/delegation-layer/internal/provider/pi/runtime"
 	pistream "github.com/hishamkaram/delegation-layer/internal/provider/pi/stream"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
@@ -17,8 +20,10 @@ import (
 func Description() providercontract.Description {
 	return providercontract.Description{
 		ID:             picontract.Provider,
+		Interaction:    taskinteraction.InteractionCapabilities{SupportedModes: []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite}, Steering: true},
 		SupportedModes: []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite},
 		SupportedOptions: []string{
+			providercontract.OptionInteractive,
 			providercontract.OptionContinuation,
 			providercontract.OptionEffort,
 			providercontract.OptionModel,
@@ -40,11 +45,16 @@ func Registration() commonprovider.Registration {
 		PrepareExisting:      PrepareExistingCandidate,
 		PrepareSuccessor:     PrepareSuccessorCandidate,
 		ValidateContinuation: validateContinuation,
+		Display:              pidisplay.ForTask,
 		Interpreters: []predicate.Interpreter{
 			pistream.NewInterpreter(picontract.ModeReadOnly),
 			pistream.NewInterpreter(picontract.ModeWorkspaceWrite),
-			pistream.NewPriorCurrentInterpreter(picontract.ModeReadOnly),
-			pistream.NewPriorCurrentInterpreter(picontract.ModeWorkspaceWrite),
+			piinteraction.NewInterpreter(picontract.ModeReadOnly),
+			piinteraction.NewInterpreter(picontract.ModeWorkspaceWrite),
+			pistream.NewHistoricalV9Interpreter(picontract.ModeReadOnly),
+			pistream.NewHistoricalV9Interpreter(picontract.ModeWorkspaceWrite),
+			pistream.NewPreOutcomeInterpreter(picontract.ModeReadOnly),
+			pistream.NewPreOutcomeInterpreter(picontract.ModeWorkspaceWrite),
 			pistream.NewHistoricalV7Interpreter(picontract.ModeWorkspaceWrite),
 			pistream.NewHistoricalV5Interpreter(picontract.ModeReadOnly),
 			pistream.NewHistoricalV5Interpreter(picontract.ModeWorkspaceWrite),
@@ -61,7 +71,7 @@ func Registration() commonprovider.Registration {
 func validateContinuation(predecessor taskspec.TaskRecord, _ taskmeta.MetaRecord, successor taskspec.TaskRecord) error {
 	if predecessor.CanonicalCwd != successor.CanonicalCwd {
 		// Pi's exact-session resume searches globally and prompts to fork when
-		// the stored session belongs to another workspace. The JSON adapter
+		// the stored session belongs to another workspace. Delegate
 		// cannot answer that prompt while preserving session identity.
 		return taskfault.ErrIdentityMismatch
 	}

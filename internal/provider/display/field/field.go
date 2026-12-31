@@ -1,4 +1,4 @@
-// Package field reads the fields of one provider object for display.
+// Package field reads the fields of a provider's output that people are shown.
 package field
 
 import (
@@ -53,4 +53,31 @@ func IsString(value providerjson.Value) (bool, error) {
 		return false, err
 	}
 	return first[0] == '"', nil
+}
+
+// Notice shows a string field of parent as what the provider says itself.
+func Notice(level display.Level, fields map[string]providerjson.Value, parent providerjson.Value, name string, emit display.Emit) error {
+	message, err := Required(fields, parent, name)
+	if err != nil {
+		return err
+	}
+	return display.EmitNotice(level, message, emit)
+}
+
+// AddContent joins the texts of a tool result, which is a list of blocks where
+// only the text blocks have a text.
+func AddContent(output *display.Tail, content providerjson.Value) error {
+	return content.Array(func(block providerjson.Value) error { return AddText(output, block, "text") })
+}
+
+// AddText adds a string field of object to output, if it has one.
+func AddText(output *display.Tail, object providerjson.Value, name string) error {
+	fields, err := object.Object(name)
+	if err != nil {
+		return err
+	}
+	if written, ok := Present(fields, name); ok {
+		return output.Add(written)
+	}
+	return nil
 }

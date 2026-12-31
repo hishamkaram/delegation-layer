@@ -6,14 +6,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 )
 
-func notice(level display.Level, fields map[string]providerjson.Value, parent providerjson.Value, name string, emit display.Emit) error {
-	message, err := field.Required(fields, parent, name)
-	if err != nil {
-		return err
-	}
-	return display.EmitNotice(level, message, emit)
-}
-
 // nestedNotice shows the message of an error object.
 func nestedNotice(fields map[string]providerjson.Value, parent providerjson.Value, name string, emit display.Emit) error {
 	failure, err := field.Required(fields, parent, name)
@@ -24,7 +16,7 @@ func nestedNotice(fields map[string]providerjson.Value, parent providerjson.Valu
 	if err != nil {
 		return err
 	}
-	return notice(display.Error, message, failure, "message", emit)
+	return field.Notice(display.Error, message, failure, "message", emit)
 }
 
 func objectNotice(object providerjson.Value, name string, emit display.Emit) error {

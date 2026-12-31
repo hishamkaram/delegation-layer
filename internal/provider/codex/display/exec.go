@@ -31,7 +31,7 @@ func event(line providerjson.Value, emit display.Emit) error {
 		}
 		return convertItem(value, "", kind == "item.completed", emit)
 	case "error":
-		return notice(display.Error, fields, line, "message", emit)
+		return field.Notice(display.Error, fields, line, "message", emit)
 	case "turn.failed":
 		return nestedNotice(fields, line, "error", emit)
 	default:

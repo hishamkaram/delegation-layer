@@ -51,6 +51,14 @@ type Protocol interface {
 	Complete() error
 }
 
+// ClosingObserver opts a protocol into a limit on a provider that must close by
+// itself once its input is closed. After a failed conversation the limit starts at
+// once. After a completed one, it starts when a record shows that the provider
+// waits for an answer, which cannot arrive any more.
+type ClosingObserver interface {
+	ObserveClosing(providerjson.Value) Progress
+}
+
 // InteractionProtocol adds the optional user channel to the same transport.
 // Encode translates one durable user message into a native frame.
 type InteractionProtocol interface {
@@ -82,8 +90,22 @@ func IsInteractionFault(sealed string) bool { return strings.HasPrefix(sealed, i
 type InteractionUpdate struct {
 	Outbound [][]byte
 	Events   []taskinteraction.InteractionEvent
+	Progress Progress
 	Done     bool
 }
+
+// Progress is what a transition tells about a provider that can be held up by a
+// question nobody can answer. The runner owns the limit that follows from it.
+type Progress uint8
+
+const (
+	// ProgressUnchanged tells nothing new.
+	ProgressUnchanged Progress = iota
+	// ProgressBlocked means that the provider may never go on by itself.
+	ProgressBlocked
+	// ProgressResumed means that the provider went on.
+	ProgressResumed
+)
 
 // ValidateProtocolSelection is the canonical transport selection rule. A
 // non-interactive task uses finite stdin or a machine Protocol. An interactive

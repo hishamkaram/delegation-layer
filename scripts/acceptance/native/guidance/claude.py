@@ -198,7 +198,7 @@ def run(owner) -> int:
     payload = read_outcome_payload(record["directory"], record["outcome"])
     verify_deliveries(state, messages, sealed_events(record["directory"], read_json(record["directory"] / "provider.exit")))
     answers = sections(payload)
-    origins = [origin for origin, _ in answers]
+    origins = [answer.origin for answer in answers]
     expected = ["caller", "guidance", "task-notification"] if beside_agent else ["caller", "guidance"]
     require(origins == expected, f"the result has the answers {origins}, not {expected}")
     observed = verify_watch(watch.finish(), payload, messages)
@@ -216,7 +216,7 @@ def run(owner) -> int:
         "tasks": {"fresh": task_id}, "provider_sessions": {"fresh": session},
         "answer_origins": origins, "attach": observed,
         # Judged on the answer each message belongs to: the last message has its own answer.
-        "followed": [message.word.encode() in answers[0 if index < len(messages) - 1 else 1][1]
+        "followed": [message.word.encode() in answers[0 if index < len(messages) - 1 else 1].body
                      for index, message in enumerate(messages)],
         "provider_launches": 1, "replay_launches": 0,
         "credentials_in_receipt": False,

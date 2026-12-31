@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 from scripts.acceptance.native.constants import GUIDANCE_SCENARIO
-from scripts.acceptance.native.guidance import claude, codex
+from scripts.acceptance.native.guidance import claude, codex, moments, pi
 
-CODEX_PROVIDER = "codex:exec"
+# These guide one task at each moment of a turn.
+CONTROLS = {"codex:exec": codex.CONTROL, "pi:json": pi.CONTROL}
+# These guide one task at every moment and prove that a live attach shows it.
 CLAUDE_PROVIDERS = frozenset({"claude:print", "ccr:print"})
 
 
 def supports(scenario: str, provider: str, permission: str) -> bool:
-    if provider == CODEX_PROVIDER:
-        return scenario == GUIDANCE_SCENARIO and permission == "read-only"
+    if control := CONTROLS.get(provider):
+        return scenario == GUIDANCE_SCENARIO and permission == control.permission
     return provider in CLAUDE_PROVIDERS and permission == "workspace-write"
 
 
 def run(owner) -> int:
-    return codex.run(owner) if owner.provider == CODEX_PROVIDER else claude.run(owner)
+    if control := CONTROLS.get(owner.provider):
+        return moments.run(owner, control)
+    return claude.run(owner)

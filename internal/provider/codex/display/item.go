@@ -89,7 +89,7 @@ func message(i item, emit display.Emit) error {
 
 // itemWarning: Codex calls these items errors and defines them as not fatal.
 func itemWarning(i item, emit display.Emit) error {
-	return notice(display.Warning, i.fields, i.value, "message", emit)
+	return field.Notice(display.Warning, i.fields, i.value, "message", emit)
 }
 
 func command(i item, emit display.Emit) error {
@@ -176,7 +176,7 @@ func serverTool(i item, emit display.Emit) error {
 func (i item) returned() (*display.ToolOutput, error) {
 	var output display.Tail
 	if failure, ok := field.Present(i.fields, "error"); ok {
-		if err := addTexts(&output, failure, "message"); err != nil {
+		if err := field.AddText(&output, failure, "message"); err != nil {
 			return nil, err
 		}
 	}
@@ -186,27 +186,12 @@ func (i item) returned() (*display.ToolOutput, error) {
 			return nil, err
 		}
 		if content, sent := field.Present(fields, "content"); sent {
-			if err = addContent(&output, content); err != nil {
+			if err = field.AddContent(&output, content); err != nil {
 				return nil, err
 			}
 		}
 	}
 	return output.Output(), nil
-}
-
-func addContent(output *display.Tail, content providerjson.Value) error {
-	return content.Array(func(block providerjson.Value) error { return addTexts(output, block, "text") })
-}
-
-func addTexts(output *display.Tail, object providerjson.Value, name string) error {
-	fields, err := object.Object(name)
-	if err != nil {
-		return err
-	}
-	if written, ok := field.Present(fields, name); ok {
-		return output.Add(written)
-	}
-	return nil
 }
 
 func namedTool(i item, emit display.Emit) error {
@@ -220,7 +205,7 @@ func namedTool(i item, emit display.Emit) error {
 	}
 	if content, ok := field.Present(i.fields, "contentItems"); ok && i.ended {
 		var output display.Tail
-		if err = addContent(&output, content); err != nil {
+		if err = field.AddContent(&output, content); err != nil {
 			return err
 		}
 		tool.Output = output.Output()

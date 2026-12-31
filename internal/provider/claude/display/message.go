@@ -173,16 +173,7 @@ func returned(fields map[string]providerjson.Value) (*display.ToolOutput, error)
 		err = output.Add(content)
 		return output.Output(), err
 	}
-	err = content.Array(func(value providerjson.Value) error {
-		block, blockErr := value.Object("text")
-		if blockErr != nil {
-			return blockErr
-		}
-		if written, ok := field.Present(block, "text"); ok {
-			return output.Add(written)
-		}
-		return nil
-	})
+	err = field.AddContent(&output, content)
 	return output.Output(), err
 }
 

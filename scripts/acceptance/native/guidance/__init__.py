@@ -1,1 +1,1 @@
-"""Live controls for guidance sent to a running task."""
+"""Live control of guidance sent to a running task: shared steps and one oracle per provider."""
