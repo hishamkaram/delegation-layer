@@ -160,9 +160,10 @@ func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, s
 		if startErr == nil {
 			c.fault = c.run()
 			c.stopAwaiting()
-			if c.fault != nil || c.protocol.Complete() != nil {
-				c.expectClose()
-			}
+		}
+		// A start can fail after the provider runs. It then has no conversation.
+		if startErr != nil || c.fault != nil || c.protocol.Complete() != nil {
+			c.expectClose()
 		}
 		close(c.protocolDone)
 		// A clean Done leaves input to the writer, which closes it after the last
@@ -178,7 +179,7 @@ func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, s
 		}
 		<-c.closerDone
 		// The writer can fail after the output of a finished turn has ended.
-		if startErr == nil && c.failure() != nil {
+		if c.failure() != nil {
 			c.expectClose()
 		}
 	}()

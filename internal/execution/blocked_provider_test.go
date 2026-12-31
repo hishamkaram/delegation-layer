@@ -373,6 +373,47 @@ func TestTheLimitDoesNotWaitForAHangingWriter(t *testing.T) {
 	<-c.done
 }
 
+// lateStartFault is a lifetime whose own step fails after the provider started.
+type lateStartFault struct{ projectFixture }
+
+func (lateStartFault) StartCommand(_ *exec.Cmd, start func() error) error {
+	return errors.Join(start(), errors.New("the lifetime failed after the start"))
+}
+
+// The provider runs, but no conversation begins. Only the limit can end it.
+func TestAStartThatFailsAfterTheProviderRunsStartsTheLimit(t *testing.T) {
+	td, permit, plan, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) {
+		meta.RequestedConfig.Interactive = true
+		meta.RequestedConfig.Budget = "1h0m0s"
+	})
+	clock := newSilenceTestClock()
+	exited, stopped := make(chan struct{}), make(chan string, 1)
+	protocol := &closingProtocol{}
+	opts := Options{Clock: clock, Interaction: protocol, Lifetime: lateStartFault{projectFixture{protocol}}, Hooks: Hooks{
+		Wait: func(cmd *exec.Cmd) error {
+			<-exited
+			return cmd.Wait()
+		},
+	}, Stopper: silenceTestStopper{prepare: func(_ time.Time, cause string) (expiry.BudgetRequest, error) {
+		return func(context.Context) error { stopped <- cause; close(exited); return nil }, nil
+	}}}
+	done := make(chan outcome.Result, 1)
+	go func() { done <- Run(td, permit, plan, opts) }()
+	awaitBlockedLimit(t, clock)
+	clock.advance(documentedLimit)
+	select {
+	case result := <-done:
+		if result.Error == nil || result.Outcome != nil {
+			t.Fatalf("a failed start was accepted: %+v", result)
+		}
+	case <-time.After(hanglimit.Duration):
+		t.Fatal("a provider without a conversation did not end")
+	}
+	if cause := <-stopped; cause != "recovery" {
+		t.Fatalf("cause=%q", cause)
+	}
+}
+
 type closingInvocation struct {
 	*interactiveInvocation
 	t *testing.T
