@@ -255,7 +255,7 @@ the code alone does not say what to do:
 | --- | --- | --- |
 | `interaction_unavailable` | `task_not_started`, `interaction_not_ready` | The provider cannot take messages yet. `next_action` is `retry_later`: send the same message again once `interaction.capabilities` shows the ability. |
 | `interaction_unavailable` | `task_not_interactive` | The task was started without `--interactive` and never takes messages. |
-| `interaction_unavailable` | `clarification_unsupported`, `steering_unsupported` | This provider takes no answers, or no guidance. |
+| `interaction_unavailable` | `clarification_unsupported`, `steering_unsupported` | This task takes no answers, or no guidance. `interaction.capabilities` of the task shows what it takes; another task of the same provider can take more. |
 | `interaction_closed` | | The task takes no more messages. See [continuation](continuation.md). |
 | `interaction_conflict` | `request_already_answered` | [Another answer won](#when-another-answer-won). |
 | `interaction_conflict` | | The message ID is already used for other content or another author. |
