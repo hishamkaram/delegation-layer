@@ -15,10 +15,16 @@ func FillSubmission(response *controlresponse.Envelope, receipt taskdir.Interact
 		return
 	}
 	response.Delivery = &receipt.Delivery
-	if receipt.AuthorDropped {
-		response.Diagnostics = append(response.Diagnostics, outputdiagnostic.OutputDiagnostic{
-			Code: author.NotRecorded, Field: "author",
-			Message: "The task's runner is from an earlier release and cannot store who wrote a message. The message was accepted without its author.",
-		})
+	response.Diagnostics = append(response.Diagnostics, Diagnostics(receipt)...)
+}
+
+// Diagnostics names what was not saved with an admitted message.
+func Diagnostics(receipt taskdir.InteractionReceipt) []outputdiagnostic.OutputDiagnostic {
+	if !receipt.AuthorDropped {
+		return nil
 	}
+	return []outputdiagnostic.OutputDiagnostic{{
+		Code: author.NotRecorded, Field: "author",
+		Message: "The task's runner is from an earlier release and cannot store who wrote a message. The message was accepted without its author.",
+	}}
 }

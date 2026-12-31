@@ -149,6 +149,8 @@ type SchedulerOptions struct {
 type AttachOptions struct {
 	AttachAll    bool
 	AttachNative bool
+	// AttachInput reads messages for the task from standard input.
+	AttachInput bool
 	// AttachAfter is the cursor of the last record the caller handled.
 	AttachAfter string
 }

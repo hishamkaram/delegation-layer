@@ -161,6 +161,9 @@ func (s *session) sendEnd(ctx context.Context, state activity.State, outcome *ta
 	if err = s.fillContinuation(ctx, evidence, &end); err != nil {
 		return 0, err
 	}
+	if err = s.answerWaiting(ctx); err != nil {
+		return 0, err
+	}
 	s.cursor.Ended = &exit
 	return exit, s.send(record.Record{Type: record.TypeEnd, End: &end})
 }

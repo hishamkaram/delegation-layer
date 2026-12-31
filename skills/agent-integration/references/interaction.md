@@ -226,6 +226,24 @@ ID is refused with `failure.reason_code: request_already_answered` and
 ended. `failure.winner_message_id` names the accepted reply. Read that message
 in `events` and report it; do not send another reply to the same request.
 
+## When a message is refused
+
+`reply`, `steer` and [`attach --input`](attach.md#send-messages) refuse a message
+with the same `code`. The refused message was not saved. `reason_code` is present when
+the code alone does not say what to do:
+
+| `code` | `reason_code` | What to do |
+| --- | --- | --- |
+| `interaction_unavailable` | `task_not_started`, `interaction_not_ready` | The provider cannot take messages yet. `next_action` is `retry_later`: send the same message again once `interaction.capabilities` shows the ability. |
+| `interaction_unavailable` | `task_not_interactive` | The task was started without `--interactive` and never takes messages. |
+| `interaction_unavailable` | `clarification_unsupported`, `steering_unsupported` | This provider takes no answers, or no guidance. |
+| `interaction_closed` | | The task takes no more messages. See [continuation](continuation.md). |
+| `interaction_conflict` | `request_already_answered` | [Another answer won](#when-another-answer-won). |
+| `interaction_conflict` | | The message ID is already used for other content or another author. |
+| `interaction_request_invalid` | `answer_is_option_label` | Send the `value` of the choice under a new message ID. |
+| `interaction_request_invalid` | `message_too_large` | A saved message is at most 512 KiB. Shorten it, or name a file the task can read. |
+| `interaction_request_invalid` | | The answers do not fit the question, or the text is empty. Compare them with the open request. |
+
 ## Interpret delivery precisely
 
 | State | What it establishes |

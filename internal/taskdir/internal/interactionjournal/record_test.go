@@ -43,15 +43,15 @@ func TestNoninteractiveControlReportsUnavailableWithoutCreatingInteraction(t *te
 func TestMissingInteractionLockPreservesInteractiveRequestFaults(t *testing.T) {
 	for _, corrupt := range []bool{false, true} {
 		t.Run(fmt.Sprintf("corrupt=%t", corrupt), func(t *testing.T) {
-			store := storefixture.Open(t, taskdir.InitStore)
-			req, meta, brief := taskfixture.Input(t, store.RootID)
-			req.RequestedConfig.Interactive = true
-			meta.RequestedConfig = req.RequestedConfig
-			td, err := store.CreateTask(req.TaskID, req, brief, meta)
-			testassert.Must(t, err)
-			t.Cleanup(func() { testassert.Must(t, td.Close()) })
+			td := createInteractive(t)
+			var err error
 			if corrupt {
 				testassert.Must(t, os.WriteFile(filepath.Join(td.Dir, "meta.json"), []byte("{"), 0o600))
+			} else {
+				// This task has recorded its start, so it once had the lock.
+				permit := executionfixture.Consume(t, td.PrepareStart)
+				t.Cleanup(func() { testassert.Must(t, permit.Release()) })
+				testassert.Must(t, td.RecordStarted(0))
 			}
 			_, err = td.SubmitInteractionContext(t.Context(), taskinteraction.InteractionMessage{ID: strings.Repeat("b", 32), Kind: "steer", Text: "guidance"}, nil)
 			if err == nil || errors.Is(err, taskinteraction.ErrInteractionUnavailable) {

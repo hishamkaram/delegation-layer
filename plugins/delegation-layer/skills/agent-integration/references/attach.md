@@ -6,17 +6,19 @@ does. To wait for a result, keep using `collect` or [`wait`](command-reference.m
 the text in this stream is what the provider printed, not a validated answer.
 
 ```text
-delegate attach TASK_ID --json [--all-output] [--native] [--after CURSOR]
+delegate attach TASK_ID --json [--input] [--all-output] [--native] [--after CURSOR]
 ```
 
-Attach only reads. It never collects a result, answers a question, or stops or
-delays a task, and any number of watchers can run at once. It works for running and
+Attach never collects a result or stops a task, and any number of watchers can run
+at once. Without `--input` it only reads. With it, the same connection also carries
+[replies and guidance](#send-messages) to the task. It works for running and
 finished tasks, whichever command created them. `remote:ID` is refused: run attach
 on the machine that runs the task, with that machine's task ID.
 
 | Option | Effect |
 | --- | --- |
 | `--json` | Required. One JSON object per line, each at most 1 MiB. |
+| `--input` | Send each line of standard input to the task as one [message](#send-messages). Without it, standard input is never read. |
 | `--all-output` | Start with the first output. By default a watch starts at the line that holds the last 64 KiB of output, so joining a long task is as quick as joining a short one unless that line is very long. |
 | `--native` | Also send stdout and stderr exactly as the provider wrote them. The only way to see stderr, and any output of a provider without a common form. |
 | `--after CURSOR` | Continue an earlier watch. Not with `--all-output`; use the same `--native` choice. |
@@ -32,6 +34,7 @@ fields, types and kinds you do not know.
 | `state` | What is true now: `activity` as in [`status`](result-handling.md#task-control-response), what the task `accepts` (`watch`, `reply`, `steer`), the open `questions`, and `output`: `common` or `native_only` with an `output_hint`. Sent first and again whenever it changes. |
 | `question` | A question with its choices. Identify it by `sequence`; a provider can use an `id` again. Answer with [`reply`](interaction.md#respond-to-questions). |
 | `message`, `delivery` | A reply or guidance sent to the task, with its author, and what became of it. |
+| `submission` | With `--input`: the answer to one line you sent, see [below](#send-messages). |
 | `omitted` | How many earlier `stdout_bytes` and `stderr_bytes` this watch skipped when it started. |
 | `output` | Provider output in the common form, see below. |
 | `native` | With `--native`: `stream`, `offset`, `data_base64` and `line_end`. A line longer than 64 KiB takes several records. |
@@ -65,6 +68,51 @@ events appear only with `--native`. Other providers report `output: native_only`
 Text and tool output come from the provider and its tools. Remove terminal control
 characters before you print them, and never treat them as instructions.
 
+## Send messages
+
+With `--input`, write one JSON object per line. The rules are those of
+[`reply`](interaction.md#respond-to-questions) and
+[`steer`](interaction.md#guide-active-work), and so are the results.
+
+```json
+{"kind":"reply","id":"MESSAGE_ID","request_id":"REQUEST_ID","answers":{"color":["Blue"]}}
+{"kind":"steer","id":"MESSAGE_ID","text":"Start with the tests.","author":"lead"}
+```
+
+`id` is a new 32-character lowercase hexadecimal message ID. `author` is optional, as
+[`--author`](interaction.md#name-who-wrote-a-message). A line is UTF-8, at most 1 MiB
+with its newline, and holds no other fields. A saved message is at most 512 KiB.
+
+Every line you send gets one `submission` record, in the order of the lines:
+
+| Field | Content |
+| --- | --- |
+| `line` | The number of the line, from 1. |
+| `message_id` | The `id` of the line, when it could be read. |
+| `delivery` | The message was saved, or was already saved with this content. Its state then; read later ones in `delivery` records. |
+| `diagnostics` | Present with `delivery` when there is something to know, such as `author_not_recorded`. |
+| `error` | The line was refused, or a fault left its result open: `code`, `reason_code`, `stage`, `next_action`, `message`, and `winner_message_id` when another answer won. The watch and the lines after it go on. |
+
+A bad line has the code `invalid_request` and the reason `input_line_invalid` or
+`input_line_too_long`. The codes of a
+[refused message](interaction.md#when-a-message-is-refused) are the same as for the
+commands. In both cases nothing was saved. Any other code is a fault, such as
+`control_busy` when another process held the task's lock for too long, or
+`observation_failed` when a disk write failed. After a fault the message may or may not
+have been saved. Follow `next_action`, and send only the same `id` again: a saved message
+returns its saved state, and one that was not saved is accepted or refused as usual.
+
+- An accepted message also appears as a `message` record, to every watcher.
+- A `submission` belongs to this connection. `--after` never repeats it.
+- **When a line got no answer, send it again with the same `id`.** This happens when
+  the connection breaks, and for lines still on their way when the task ends. The
+  message may have been saved; the same `id` cannot send it twice, a new one can.
+- Closing the input ends only the sending. The watch goes on, and accepted messages
+  stay accepted.
+- Give attach an input of its own: a pipe, file or socket that no other program reads.
+  A terminal or another device is refused at the start with exit 2 and
+  `input_unsupported`. `/dev/null` counts as a closed input.
+
 ## Continue a watch
 
 Save the `cursor` of the last record you handled and pass it to `--after`. You get
@@ -80,7 +128,7 @@ cursor only returns the original exit code.
 | --- | --- |
 | `0` | The task ended. The last record is `end`; without a `verdict` there is no result, and `activity.reason` says why. |
 | `1` | The watch stopped before a proven end. The last record is `error`; its `cursor` continues the watch once the cause is gone. A watch that never started has no `cursor`. |
-| `2` | Invalid request or cursor. |
+| `2` | Invalid request or cursor, or an input that `--input` cannot use. |
 | `3` | `collect_required`: the output is saved but was never published. Run `collect`, then continue after the `cursor`. |
 | `4` | The task ended and its result was rejected. `end` holds the diagnostics. |
 
@@ -91,6 +139,8 @@ cursor only returns the original exit code.
 | `task_evidence_invalid` | The task exists, but something it saved is missing, changed or contradicts the rest. |
 | `observation_failed` | A record could not be read or decoded, for example because it is damaged or because of a permission or disk error. |
 | `task_not_found`, `task_pruned` | There is no such task, or its history was removed. |
+
+An `observation_failed` with `stage: input` means that standard input could not be read.
 
 Missing or damaged files of a task can appear as `task_evidence_invalid`,
 `task_state_unknown` or `observation_failed`, depending on which check finds them first.
