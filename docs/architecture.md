@@ -1362,8 +1362,9 @@ The existing runner budget owner also arbitrates optional output silence from
 monotonic positive capture reads. The interaction engine tells it when a question
 opens or the last one closes, and the limit is paused in between; the wall budget
 is not. Guardian termination, stop receipts and
-continuation use the same cause-aware lifecycle path. Native Wait disarms only
-the silence timer before stream joins; wall-budget cleanup remains enforced.
+continuation use the same cause-aware lifecycle path. Native Wait disarms the
+silence and blocked-provider limits before stream joins, unless one already
+elapsed; wall-budget cleanup remains enforced.
 Status timestamps are approximate capture metadata, not another timeout owner.
 
 ## Task history retention
