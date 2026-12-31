@@ -327,6 +327,30 @@ not list them. Do not reply to an ended task. Follow the ordinary continuation g
 Delegate reports the task resumable. Preserve any verified answers in the new
 brief; uncertain delivery must not become an automatic replay.
 
+## Diagnostics of an interactive task
+
+For `opencode:run`, locate the task's raw stdout with public `logs` and read only the
+record at the reported `event` line. Report its text with the result if it answers the
+brief:
+
+- `question_declined`: Delegate could not show a question, so it declined it.
+- `turn_ended_after_question`: the turn ended after a question, usually because the
+  question was declined or cancelled. The task is rejected.
+- `guided_message_left_out`: an earlier message may be a finished answer, but it is
+  not in the result.
+- `guided_message_may_be_progress`: an earlier message in the result may only report
+  progress.
+
+`extension_question_declined` on an interactive `pi:json` task means that a Pi
+extension asked a person something and Delegate declined. Read the question with
+[`attach`](attach.md) and check whether the declined step matters for the result. A
+rejected result with `startup_blocked_by_extension` means that such a question kept
+Pi from starting. Report it: the user must change or disable that extension before
+the task can run, or run it as an ordinary task. `extension_question_at_exit` means
+that an extension asked while Pi was closing. A committed result is complete. With
+a rejected or timed-out one, read what Pi wrote with `attach` before you repeat the
+work.
+
 ## After an upgrade
 
 An event watch or terminal workbench left open from the earlier release cannot

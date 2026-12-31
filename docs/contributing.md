@@ -1035,7 +1035,9 @@ The verifier recognizes one-target make commands in inline code or command
 lines. Targets must exist; compound commands/options in those references are
 unsupported. A future command is explicitly marked planned on the same line.
 Do not leave unfinished scaffolding. `make verify-skills` checks metadata,
-links, commands and optional evaluation structure; it does not run a model.
+links, commands and optional evaluation structure; it does not run a model. It also
+refuses a file of the published `agent-integration` skill above 64 KiB, because the
+install check cannot read a larger one. Move situational text to another reference.
 
 An optional skills/name/evals/cases.json declares schema_version 1, the skill
 name and nonempty cases. Each case/control has an ID, visible prompt/inputs

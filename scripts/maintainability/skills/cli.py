@@ -3,7 +3,8 @@
 
 This checker is intentionally narrower than YAML or Markdown.  It validates
 the two-line metadata contract, required repository skills and authority links,
-local links, explicit scaffold markers, and command-shaped ``make`` references.
+local links, explicit scaffold markers, command-shaped ``make`` references and
+the size of published skill files.
 It does not attempt to render Markdown or infer the quality of a skill's prose.
 """
 
@@ -23,6 +24,7 @@ from scripts.maintainability.skills.document import SkillDocument, parse_skill
 from scripts.maintainability.skills.layout import REQUIRED_SKILLS, skill_files, skill_path_error
 from scripts.maintainability.skills.links import validate_links, validate_required_authority_links
 from scripts.maintainability.skills.scaffolds import validate_markers
+from scripts.maintainability.skills.size import validate_sizes
 
 
 def verify(root: Path, required_skills: Sequence[str] = REQUIRED_SKILLS) -> list[str]:
@@ -71,6 +73,7 @@ def verify(root: Path, required_skills: Sequence[str] = REQUIRED_SKILLS) -> list
         errors.extend(validate_markers(document))
         errors.extend(validate_commands(document, make_targets))
         errors.extend(cases.check_skill(document.path.parent))
+    errors.extend(validate_sizes(root))
     return sorted(set(errors))
 
 
