@@ -1511,6 +1511,14 @@ Delivery acknowledgement is not task success. A later conversational turn still
 uses a separate linked task. See the
 [interaction reference](../skills/agent-integration/references/interaction.md).
 
+Claude can start native turns of its own for guidance, so its first result does not
+end the task. `internal/provider/claude/stream` alone decides when it is over, with one
+reducer for the live task and for replay: every answer, background agent and question
+is settled, no turn is queued and the session reports idle. Guidance written at that
+moment could still be on its way. Delegate therefore asks Claude one small question
+after the last guidance and closes input when it is answered, because Claude answers
+in order. It never waits for proof that a message was read.
+
 ### Task state
 
 `internal/tasklifecycle/observe/activity` owns the one-word task state. `Read`

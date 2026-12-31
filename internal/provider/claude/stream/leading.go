@@ -51,7 +51,7 @@ func (a *completionAttribution) applyLeading(state *eventState, event clwire.Eve
 // routeLeadingResult claims a result whose origin is a task notification; a
 // result of any other origin is the caller's candidate principal.
 func (a *completionAttribution) routeLeadingResult(state *eventState, event clwire.Event) bool {
-	completion, err := decodeClaudeResultCompletion(event.Value, a.advisoryWire())
+	completion, err := a.decodeCompletion(event.Value)
 	if err != nil || !completion.origin.present || completion.origin.kind != claudeOriginTaskNotification {
 		return false
 	}

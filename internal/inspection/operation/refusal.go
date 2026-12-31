@@ -32,7 +32,7 @@ func (o *Operation) CompletePredecessorRefusalContext(ctx context.Context, now t
 		return err
 	}
 	prior := o.request.Task.PriorSession
-	if prior == nil || prior.PredecessorTaskID == "" || o.request.Task.RequestedConfig.Interactive {
+	if prior == nil || prior.PredecessorTaskID == "" {
 		return task.ErrEvidenceFault
 	}
 	if o.Expired(now) {

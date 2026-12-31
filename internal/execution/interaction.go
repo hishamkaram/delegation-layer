@@ -218,14 +218,15 @@ func (c *interactiveInvocation) completionDiagnostic() string {
 	}
 }
 
-// Called only after the protocol and writer workers have joined. Native
-// completion is independent of whether a concurrent user message reached stdin.
+// Called only after the protocol and writer workers have joined. The protocol
+// owns whether the native turn completed; that is independent of whether a
+// concurrent user message, or a last question about it, reached stdin.
 // Keep that delivery unknown; expected pipe closure cannot revoke completion.
 // A machine reply is protocol state, so its write failure is never forgiven.
 func (c *interactiveInvocation) completionError() error {
 	protocolErr := c.protocol.Complete()
 	writeErr := c.writeFault
-	if c.user != nil && c.finished && protocolErr == nil && (errors.Is(writeErr, os.ErrClosed) || errors.Is(writeErr, io.ErrClosedPipe) || errors.Is(writeErr, syscall.EPIPE)) {
+	if c.user != nil && protocolErr == nil && (errors.Is(writeErr, os.ErrClosed) || errors.Is(writeErr, io.ErrClosedPipe) || errors.Is(writeErr, syscall.EPIPE)) {
 		writeErr = nil
 	}
 	return errors.Join(c.fault, writeErr, c.closeFault, protocolErr)

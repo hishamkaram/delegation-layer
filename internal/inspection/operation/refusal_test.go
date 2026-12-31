@@ -114,7 +114,7 @@ func TestPredecessorRefusalForAnotherPredecessorIsEvidenceFault(t *testing.T) {
 	}
 }
 
-func TestPredecessorRefusalRequiresNoninteractiveContinuationAndOpenDeadline(t *testing.T) {
+func TestPredecessorRefusalRequiresContinuationAndOpenDeadline(t *testing.T) {
 	_, plain := opfixture.Open(t, OpenOperation, "")
 	permit, err := plain.ClaimStart(time.Unix(101, 0))
 	opfixture.Must(t, err)
@@ -124,8 +124,10 @@ func TestPredecessorRefusalRequiresNoninteractiveContinuationAndOpenDeadline(t *
 	}
 
 	interactive := continuationRefusalOperation(t, func(request *taskspec.TaskRecord) { request.RequestedConfig.Interactive = true })
-	if err = interactive.CompletePredecessorRefusalContext(t.Context(), time.Unix(102, 0)); !errors.Is(err, task.ErrEvidenceFault) {
-		t.Fatalf("interactive refusal = %v, want evidence fault", err)
+	opfixture.Must(t, interactive.CompletePredecessorRefusalContext(t.Context(), time.Unix(102, 0)))
+	refusal, err := interactive.ReadPredecessorRefusalContext(t.Context())
+	if err != nil || refusal == nil || refusal.Reason != contract.RefusalPredecessorPruned {
+		t.Fatalf("interactive refusal = %+v, %v; want the pruned predecessor", refusal, err)
 	}
 
 	expired := continuationRefusalOperation(t, nil)

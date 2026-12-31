@@ -11,16 +11,15 @@ import (
 )
 
 // Select selects the production successor factory
-// for a prospective noninteractive exact-session continuation. Its admission
+// for a prospective exact-session continuation. Its admission
 // compiled the candidate through Catalog.SuccessorCandidate from the immediate
 // predecessor's immutable records, so the worker reads those records through
 // its already open store and repeats the catalog's compatibility check. No
 // predecessor resolution, recovery, or session handoff happens here. An
-// admitted task reconstructs from its own record, and injected factories and
-// interactive continuations keep their current preparation. A predecessor
-// retired by task retention is a pure task.ErrTaskPruned.
+// admitted task reconstructs from its own record, and injected factories keep
+// their own preparation. A predecessor retired by task retention is a pure task.ErrTaskPruned.
 func Select(ctx context.Context, store *taskdir.Store, req taskspec.TaskRecord, meta *metarecord.MetaRecord, catalog commonprovider.Catalog, useCatalog bool) (*metarecord.MetaRecord, error) {
-	if !useCatalog || meta != nil || req.PriorSession == nil || req.RequestedConfig.Interactive {
+	if !useCatalog || meta != nil || req.PriorSession == nil {
 		return nil, nil
 	}
 	predecessor, predecessorMeta, err := load(ctx, store, req.PriorSession.PredecessorTaskID)

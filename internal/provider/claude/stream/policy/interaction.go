@@ -10,6 +10,8 @@ import (
 func Interaction(mode string, reference predicateref.PredicateRef) Completion {
 	switch {
 	case reference.Equal(clcontract.InteractionReference(mode)):
+		return Guidance
+	case reference.Equal(clcontract.AuthenticationInteractionReference(mode)):
 		return Authentication
 	case reference.Equal(clcontract.FollowUpInteractionReference(mode)):
 		return FollowUp

@@ -1,14 +1,13 @@
 package display
 
 import (
-	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/provider/display"
+	"github.com/hishamkaram/delegation-layer/internal/provider/testsupport/displayfixture"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
@@ -17,53 +16,6 @@ func converter(interactive bool) display.Converter {
 	var record taskspec.TaskRecord
 	record.RequestedConfig.Interactive = interactive
 	return ForTask(record)
-}
-
-// show converts every line and writes each output as one short line.
-func show(t *testing.T, converter display.Converter, output string) []string {
-	t.Helper()
-	var shown []string
-	semantic, read := providerjson.Records(strings.NewReader(output), strings.NewReader(output), func(line providerjson.Value, _ uint64) error {
-		return converter.Line(line, func(sent display.Output) error {
-			shown = append(shown, brief(sent))
-			return nil
-		})
-	})
-	if err := errors.Join(semantic, read); err != nil {
-		t.Fatal(err)
-	}
-	return shown
-}
-
-func brief(sent display.Output) string {
-	switch sent.Kind {
-	case display.KindText:
-		return fmt.Sprintf("%s %s %d %s", sent.Text.Mode, sent.Text.Item, sent.Text.Part, sent.Text.Text)
-	case display.KindTool:
-		tool := sent.Tool
-		line := fmt.Sprintf("%s %s %s [%s]", tool.Status, tool.Item, tool.Name, tool.Summary)
-		if tool.ExitCode != nil {
-			line += fmt.Sprintf(" exit %d", *tool.ExitCode)
-		}
-		if tool.Output != nil {
-			line += " printed " + tool.Output.Tail
-		}
-		return line
-	case display.KindNotice:
-		return fmt.Sprintf("%s: %s", sent.Notice.Level, sent.Notice.Text)
-	case display.KindUnknown:
-		return "unknown " + sent.Unknown.Name
-	case display.KindUnreadable:
-		return fmt.Sprintf("unreadable %d+%d %s", sent.Unreadable.Offset, sent.Unreadable.Length, sent.Unreadable.Reason)
-	}
-	return "no kind"
-}
-
-func requireShown(t *testing.T, got, want []string) {
-	t.Helper()
-	if !slices.Equal(got, want) {
-		t.Errorf("shown:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
 }
 
 func recorded(t *testing.T, name string) string {
@@ -78,7 +30,7 @@ func recorded(t *testing.T, name string) string {
 // The recorded files are shortened output of codex-cli 0.180.0.
 func TestRecordedExecOutput(t *testing.T) {
 	const cat, missing, edit = "[/bin/zsh -lc 'cat calc.go']", "[/bin/zsh -lc 'sleep 4; ls missing-file']", "[update /work/calc/calc.go]"
-	requireShown(t, show(t, converter(false), recorded(t, "exec.jsonl")), []string{
+	displayfixture.RequireShown(t, displayfixture.Show(t, converter(false), recorded(t, "exec.jsonl")), []string{
 		"warning: Codex is ignoring 1 unrecognized configuration setting.",
 		"running item_11 exec []",
 		"running item_12 command " + cat,
@@ -95,7 +47,7 @@ func TestRecordedExecOutput(t *testing.T) {
 
 func TestRecordedReviewOutput(t *testing.T) {
 	const diff = "[/bin/zsh -lc 'git diff HEAD -- calc.go']"
-	requireShown(t, show(t, converter(false), recorded(t, "review.jsonl")), []string{
+	displayfixture.RequireShown(t, displayfixture.Show(t, converter(false), recorded(t, "review.jsonl")), []string{
 		"running item_14 exec []",
 		"running item_15 command " + diff,
 		"completed item_15 command " + diff + " exit 0 printed -func Add(a, b int) int { return a + b }\n+func Add(a, b int) int { return a - b }\n",
@@ -110,7 +62,7 @@ func TestRecordedInteractiveOutput(t *testing.T) {
 	for _, piece := range []string{"I", "’ll", " read", " `", "calc", ".go", "`,", " ask", " greeting", " choice", ",", " then", " wait", " for", " reply", ".\n"} {
 		want = append(want, "append "+turn+"msg-1 1 "+piece)
 	}
-	requireShown(t, show(t, converter(true), recorded(t, "appserver.jsonl")), append(
+	displayfixture.RequireShown(t, displayfixture.Show(t, converter(true), recorded(t, "appserver.jsonl")), append(
 		want,
 		"replace "+turn+"msg-1 1 I’ll read `calc.go`, ask greeting choice, then wait for reply.\n",
 		"replace "+turn+"call-ask 1 Which greeting should begin your addition poem?\n- Hello\n- Hi",
@@ -158,8 +110,8 @@ func TestItemsInBothSpellings(t *testing.T) {
 		"new item": {`{"id":"i","type":"brand_new"}`, `{"id":"i","type":"brand_new"}`, "unknown brand_new"},
 	} {
 		server := strings.Replace(test.want, " i ", " th/tu/i ", 1)
-		requireShown(t, show(t, converter(false), `{"type":"item.completed","item":`+test.exec+"}\n"), []string{test.want})
-		requireShown(t, show(t, converter(true), `{"method":"item/completed","params":{"threadId":"th","turnId":"tu","item":`+test.server+"}}\n"), []string{server})
+		displayfixture.RequireShown(t, displayfixture.Show(t, converter(false), `{"type":"item.completed","item":`+test.exec+"}\n"), []string{test.want})
+		displayfixture.RequireShown(t, displayfixture.Show(t, converter(true), `{"method":"item/completed","params":{"threadId":"th","turnId":"tu","item":`+test.server+"}}\n"), []string{server})
 		if t.Failed() {
 			t.Fatal(name)
 		}
@@ -167,7 +119,7 @@ func TestItemsInBothSpellings(t *testing.T) {
 }
 
 func TestExecEvents(t *testing.T) {
-	requireShown(t, show(t, converter(false), strings.Join([]string{
+	displayfixture.RequireShown(t, displayfixture.Show(t, converter(false), strings.Join([]string{
 		`{"type":"item.updated","item":{"id":"p","type":"todo_list","items":[{"text":"first","completed":true},{"text":"second","completed":false}]}}`,
 		`{"type":"item.completed","item":{"id":"r","type":"reasoning","text":"thought"}}`,
 		`{"type":"item.started","item":{"id":"m","type":"agent_message","text":""}}`,
@@ -180,7 +132,7 @@ func TestExecEvents(t *testing.T) {
 }
 
 func TestInteractiveNotifications(t *testing.T) {
-	requireShown(t, show(t, converter(true), strings.Join([]string{
+	displayfixture.RequireShown(t, displayfixture.Show(t, converter(true), strings.Join([]string{
 		`{"method":"turn/plan/updated","params":{"threadId":"th","turnId":"tu","plan":[{"step":"a","status":"completed"},{"step":"b","status":"inProgress"},{"step":"c","status":"pending"}]}}`,
 		`{"method":"error","params":{"error":{"message":"busy"},"willRetry":true,"threadId":"th","turnId":"tu"}}`,
 		`{"method":"configWarning","params":{"summary":"old key"}}`,
@@ -204,7 +156,7 @@ func TestDamagedLinesAreNamedAndTheRestIsShown(t *testing.T) {
 		`{"type":"item.completed","item":{"id":"m","type":"file_change","changes":{}}}`,
 		`{"type":"turn.failed","error":"text"}`,
 	} {
-		shown := show(t, converter(false), damaged+"\n"+good+"\n")
+		shown := displayfixture.Show(t, converter(false), damaged+"\n"+good+"\n")
 		if len(shown) != 2 || !strings.HasPrefix(shown[0], fmt.Sprintf("unreadable 0+%d ", len(damaged))) || shown[1] != "replace m 1 fine" {
 			t.Errorf("%s: %q", damaged, shown)
 		}

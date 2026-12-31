@@ -2,6 +2,7 @@ package display
 
 import (
 	"github.com/hishamkaram/delegation-layer/internal/provider/display"
+	"github.com/hishamkaram/delegation-layer/internal/provider/display/field"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 )
 
@@ -14,7 +15,7 @@ func notification(line providerjson.Value, emit display.Emit) error {
 	if err != nil {
 		return err
 	}
-	name, ok := present(fields, "method")
+	name, ok := field.Present(fields, "method")
 	if _, conversation := fields["id"]; conversation || !ok {
 		return nil
 	}
@@ -26,7 +27,7 @@ func notification(line providerjson.Value, emit display.Emit) error {
 	if !ok {
 		return nil
 	}
-	params, err := required(fields, line, "params")
+	params, err := field.Required(fields, line, "params")
 	if err != nil {
 		return err
 	}
@@ -56,7 +57,7 @@ func threadItem(params providerjson.Value, ended bool, emit display.Emit) error 
 	if err != nil {
 		return err
 	}
-	value, err := required(fields, params, "item")
+	value, err := field.Required(fields, params, "item")
 	if err != nil {
 		return err
 	}
@@ -72,11 +73,11 @@ func messagePiece(params providerjson.Value, emit display.Emit) error {
 	if err != nil {
 		return err
 	}
-	id, err := identifier(fields, params, "itemId")
+	id, err := field.Identifier(fields, params, "itemId")
 	if err != nil {
 		return err
 	}
-	delta, err := required(fields, params, "delta")
+	delta, err := field.Required(fields, params, "delta")
 	if err != nil {
 		return err
 	}
@@ -92,7 +93,7 @@ func planUpdate(params providerjson.Value, emit display.Emit) error {
 	if err != nil {
 		return err
 	}
-	steps, err := required(fields, params, "plan")
+	steps, err := field.Required(fields, params, "plan")
 	if err != nil {
 		return err
 	}
@@ -109,7 +110,7 @@ func turnEnd(params providerjson.Value, emit display.Emit) error {
 	if err != nil {
 		return err
 	}
-	turn, err := required(fields, params, "turn")
+	turn, err := field.Required(fields, params, "turn")
 	if err != nil {
 		return err
 	}
@@ -117,30 +118,30 @@ func turnEnd(params providerjson.Value, emit display.Emit) error {
 	if err != nil {
 		return err
 	}
-	if _, failed := present(fields, "error"); !failed {
+	if _, failed := field.Present(fields, "error"); !failed {
 		return nil
 	}
 	return nestedNotice(fields, turn, "error", emit)
 }
 
-func warning(field string) func(providerjson.Value, display.Emit) error {
+func warning(name string) func(providerjson.Value, display.Emit) error {
 	return func(params providerjson.Value, emit display.Emit) error {
-		fields, err := params.Object(field)
+		fields, err := params.Object(name)
 		if err != nil {
 			return err
 		}
-		return notice(display.Warning, fields, params, field, emit)
+		return notice(display.Warning, fields, params, name, emit)
 	}
 }
 
 // turnKey starts the item key. Codex numbers items per turn and can run several
 // threads, so an item ID alone does not name one item.
 func turnKey(fields map[string]providerjson.Value, params providerjson.Value) (string, error) {
-	thread, err := identifier(fields, params, "threadId")
+	thread, err := field.Identifier(fields, params, "threadId")
 	if err != nil {
 		return "", err
 	}
-	turn, err := identifier(fields, params, "turnId")
+	turn, err := field.Identifier(fields, params, "turnId")
 	if err != nil {
 		return "", err
 	}

@@ -126,7 +126,8 @@ func sameClaudeInit(left, right initState) bool {
 }
 
 func (p *claudeInteraction) isFinished() bool {
-	return p.resultSeen && p.state.attribution.settled() && len(p.agents) == 0 && len(p.pending) == 0 && (p.sessionState == "" || p.sessionState == "idle")
+	idle := p.sessionState == "idle" || (p.sessionState == "" && !p.state.attribution.acceptsGuidance())
+	return p.resultSeen && p.state.attribution.settled() && len(p.agents) == 0 && len(p.pending) == 0 && idle
 }
 
 func (p *claudeInteraction) readyEvent() (taskinteraction.InteractionEvent, error) {
@@ -138,7 +139,7 @@ func (p *claudeInteraction) readyEvent() (taskinteraction.InteractionEvent, erro
 			return taskinteraction.InteractionEvent{}, err
 		}
 	}
-	caps := taskinteraction.InteractionCapabilities{Clarification: true, SupportedModes: []string{p.state.mode}}
+	caps := taskinteraction.InteractionCapabilities{Clarification: !p.state.init.noQuestions, Steering: p.state.attribution.acceptsGuidance(), SupportedModes: []string{p.state.mode}}
 	return taskinteraction.InteractionEvent{Kind: "ready", TurnID: p.turnID, Capabilities: &caps}, nil
 }
 

@@ -178,12 +178,27 @@ Read-only selects native plan mode; workspace-write selects
 `bypassPermissions`. Claude loads its own settings, tools, extensions,
 MCP servers, and login. Permission bypass does not prove that a managed sandbox
 is disabled; this profile currently refuses unrestricted execution rather than
-silently running narrower. Interactive tasks support root clarification questions,
-but not active-turn steering. `continue` can switch a conversation between
-ordinary and interactive in either direction.
+silently running narrower. Interactive tasks support root clarification questions
+and [guidance](../skills/agent-integration/references/interaction.md#guide-active-work).
+`continue` can switch a conversation between ordinary and interactive in either
+direction.
 
-Validated root follow-up answers are published with the caller's answer in
-native order. Read the complete payload, including every attributed section;
+A hook of yours that runs on submitted prompts also sees guidance and can block it.
+Claude reports a block only for guidance that starts its own turn; Delegate then marks
+the message `rejected`. A message that the hook stops with `continue: false` is marked
+`rejected` too, but its text stays in the conversation, so Claude can still see it in a
+later turn.
+Guidance that starts its own turn needs Claude Code 2.1.268 or later: an older version
+does not state which message it answered, or in which order, and Delegate then rejects
+the task. Interactive tasks started by an earlier release still accept
+answers, but no guidance.
+
+Ordinary and interactive tasks have a
+[common output form](../skills/agent-integration/references/attach.md#common-output)
+for `attach` and the working detail. It follows Claude Code 2.1.358.
+
+Validated root follow-up answers and answers to guidance are published with the
+caller's answer in native order. Read the complete payload, including every attributed section;
 a progress update is not completion. Native background-agent follow-ups are
 part of that invocation, separate from recurring background-task scheduling.
 Earlier tasks retain their recorded interpretation.

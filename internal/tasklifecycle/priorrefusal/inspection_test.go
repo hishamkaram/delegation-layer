@@ -54,6 +54,9 @@ func TestInspectionRefusalCandidateAdmitsOnlyAPureWorkerRefusal(t *testing.T) {
 	}
 	interactive := base
 	interactive.RequestedConfig.Interactive = true
+	if !priorrefusal.Candidate(request, interactive, inspectionUnavailableCreation()) {
+		t.Fatal("pure inspection worker refusal of an interactive continuation was not a candidate")
+	}
 	otherPredecessor := request
 	otherPredecessor.ResumeTask = strings.Repeat("e", 32)
 	created := inspectionUnavailableCreation()
@@ -73,7 +76,6 @@ func TestInspectionRefusalCandidateAdmitsOnlyAPureWorkerRefusal(t *testing.T) {
 		created taskcreation.CreationResult
 	}{
 		"fresh dispatch":                {fresh, taskspec.TaskRecord{TaskID: base.TaskID}, inspectionUnavailableCreation()},
-		"interactive continuation":      {request, interactive, inspectionUnavailableCreation()},
 		"another predecessor":           {otherPredecessor, base, inspectionUnavailableCreation()},
 		"created record":                {request, base, created},
 		"submitted task":                {request, base, submitted},

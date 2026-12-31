@@ -68,7 +68,15 @@ func advisoryInteractionEdits() []contractEdit {
 	}
 }
 
+// InteractionReference is the current interactive revision, which accepts
+// guidance while the task runs.
 func InteractionReference(mode string) predicateref.PredicateRef {
+	return predicateref.PredicateRef{Adapter: Provider, Mode: mode, Version: "interactive-v9", SHA256: taskdigest.ComputeSHA256([]byte(GuidanceInteractionContract() + mode + "\n"))}
+}
+
+// AuthenticationInteractionReference is the frozen interactive-v8 revision. It
+// accepts no guidance and stays the recovery target of earlier revisions.
+func AuthenticationInteractionReference(mode string) predicateref.PredicateRef {
 	return predicateref.PredicateRef{Adapter: Provider, Mode: mode, Version: "interactive-v8", SHA256: taskdigest.ComputeSHA256([]byte(AuthenticationInteractionContract() + mode + "\n"))}
 }
 

@@ -51,7 +51,7 @@ between them, so do not pair an `output` record with the `native` record next to
 | `kind` | Content |
 | --- | --- |
 | `text` | What the agent wrote for one `item`. `mode: append` adds a piece. `mode: replace` is the finished text: part 1 discards what the item showed, later parts extend it, and `more: false` marks the last part. |
-| `tool` | One step: `item`, `name`, `status`, a `summary` of up to 4 KiB, `exit_code`, and for a finished tool `output` with the last 64 KiB as `tail`, the total `bytes` and `truncated`. A later record with the same `item` replaces it. |
+| `tool` | One step: `item`, `name`, `status`, a `summary` of up to 4 KiB, `exit_code`, and for a finished tool `output` with the last 64 KiB as `tail`, the total `bytes` and `truncated`. A later record with the same `item` replaces it, but one with an empty `name` ends the step and keeps the `name` and `summary` you have. |
 | `notice` | What the provider itself reports about the run: `level` (`warning` or `error`) and `text`. |
 | `unknown` | The `name` of a provider item this release cannot describe. |
 | `unreadable` | `offset`, `length` and `reason` of a line that is not what the provider promised. |
@@ -59,8 +59,11 @@ between them, so do not pair an `output` record with the `native` record next to
 A tool's `status` is `running`, `completed`, `failed`, `declined`, `interrupted`,
 or `ended` when it is over and the provider does not say how it went.
 
-`codex:exec` and `codex:review` have a common form. Codex's reasoning and hook
-events appear only with `--native`. Other providers report `output: native_only`.
+`codex:exec`, `codex:review` and `claude:print` have a common form. Reasoning, hook
+and session events appear only with `--native`. Claude names a tool only when it
+starts, so its finished tools have an empty `name`. The `item` of a nested Claude
+agent's work starts with the tool call that started the agent. Other providers report
+`output: native_only`.
 
 Text and tool output come from the provider and its tools. Remove terminal control
 characters before you print them, and never treat them as instructions.

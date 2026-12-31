@@ -108,12 +108,12 @@ func (r eofRevision) require(t *testing.T, tail []string, want eofExpectation) {
 	t.Helper()
 	lines := append(closedInteractiveTrace(r.mode), tail...)
 	got, answer := evaluateInteractiveTrace(t, r.sealed, lines)
-	// Only the current revision frames accepted follow-up answers; every
-	// retained revision publishes the principal alone.
+	// Only the projecting revisions frame accepted follow-up answers; the
+	// others publish the principal alone.
 	wantAnswer := ""
 	if want.sealed == task.VerdictCommitted {
 		wantAnswer = clstreamfixture.TracePrincipalText
-		if r.sealed.Reference().Equal(clcontract.InteractionReference(r.mode)) {
+		if reference := r.sealed.Reference(); reference.Equal(clcontract.InteractionReference(r.mode)) || reference.Equal(clcontract.AuthenticationInteractionReference(r.mode)) {
 			wantAnswer = expectedResponses(t, lines)
 		}
 	}
@@ -132,7 +132,8 @@ func RequireSettlement(t *testing.T, mode string, interactiveProfileFor func(*te
 	strict := []eofRevision{
 		newEOFRevision(t, interactiveProfileFor, "interactive-v5", mode, clcontract.ScopedInteractionReference(mode)),
 		newEOFRevision(t, interactiveProfileFor, "interactive-v6", mode, clcontract.AdvisoryInteractionReference(mode)),
-		newEOFRevision(t, interactiveProfileFor, "interactive-v7", mode, clcontract.InteractionReference(mode)),
+		newEOFRevision(t, interactiveProfileFor, "interactive-v8", mode, clcontract.AuthenticationInteractionReference(mode)),
+		newEOFRevision(t, interactiveProfileFor, "interactive-v9", mode, clcontract.InteractionReference(mode)),
 	}
 	for _, tc := range eofRevisionCases(mode) {
 		t.Run(mode+"/"+tc.name, func(t *testing.T) {

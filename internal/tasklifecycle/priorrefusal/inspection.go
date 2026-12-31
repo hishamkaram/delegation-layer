@@ -25,7 +25,7 @@ import (
 // cause other than the worker's recorded unavailable outcome.
 func Candidate(request dispatchrequest.DispatchRequest, base taskspec.TaskRecord, created taskcreation.CreationResult) bool {
 	prior := base.PriorSession
-	if request.ResumeTask == "" || prior == nil || prior.PredecessorTaskID != request.ResumeTask || base.RequestedConfig.Interactive {
+	if request.ResumeTask == "" || prior == nil || prior.PredecessorTaskID != request.ResumeTask {
 		return false
 	}
 	if created.Stage != taskcreation.CreationAdmission || created.TaskRecord != taskcreation.CreationRecordUnobserved || created.Submission != nil {

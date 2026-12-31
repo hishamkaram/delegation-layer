@@ -4,6 +4,7 @@ package claude
 import (
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
 	clcontract "github.com/hishamkaram/delegation-layer/internal/provider/claude/contract"
+	cldisplay "github.com/hishamkaram/delegation-layer/internal/provider/claude/display"
 	clruntime "github.com/hishamkaram/delegation-layer/internal/provider/claude/runtime"
 	clstream "github.com/hishamkaram/delegation-layer/internal/provider/claude/stream"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
@@ -16,7 +17,7 @@ func Description() providercontract.Description {
 	return providercontract.Description{
 		ByteCwd:          true,
 		ID:               clcontract.Provider,
-		Interaction:      taskinteraction.InteractionCapabilities{SupportedModes: []string{clcontract.Mode, clcontract.WorkspaceWriteMode}, Clarification: true},
+		Interaction:      taskinteraction.InteractionCapabilities{SupportedModes: []string{clcontract.Mode, clcontract.WorkspaceWriteMode}, Clarification: true, Steering: true},
 		SupportedModes:   []string{clcontract.Mode, clcontract.WorkspaceWriteMode},
 		SupportedOptions: []string{providercontract.OptionInteractive, providercontract.OptionContinuation, providercontract.OptionEffort, providercontract.OptionModel},
 		Continuation:     providercontract.ContinuationNative,
@@ -34,6 +35,7 @@ func Registration() commonprovider.Registration {
 		Prepare:          PrepareCandidate,
 		PrepareExisting:  PrepareExistingCandidate,
 		PrepareSuccessor: PrepareSuccessorCandidate,
+		Display:          cldisplay.ForTask,
 		Interpreters:     clstream.Interpreters(),
 	}
 }

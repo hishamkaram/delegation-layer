@@ -19,7 +19,13 @@ import (
 // judges a native successor. A legacy native OAuth record
 // derives a fresh policy proof from the caller's inspection instead of
 // retaining the predecessor's. The predecessor record is never modified.
+//
+// An interactive turn always takes the current profile. An earlier predicate
+// judges the predecessor's protocol, which the new turn does not speak.
 func PrepareSuccessorCandidate(request taskspec.TaskRecord, predecessor taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
+	if request.RequestedConfig.Interactive {
+		return PrepareCandidate(request, environment)
+	}
 	if providernative.HasNativeProfile(predecessor) {
 		return prepareNativeSuccessorCandidate(request, predecessor, environment)
 	}

@@ -81,7 +81,7 @@ func assertInteractiveLaunch(t *testing.T, request taskspec.TaskRecord, profile 
 	if !profile.Plan.Predicate.Equal(clcontract.InteractionReference(clcontract.Mode)) {
 		t.Fatalf("interactive predicate=%+v", profile.Plan.Predicate)
 	}
-	wantArguments, inputs, err := clargs.PrintArgumentsWithPermission(request, clargs.NativeDefaultPermission(clcontract.Mode))
+	wantArguments, inputs, err := clargs.PrintArgumentsWithPermission(request, clargs.NativeDefaultPermission(clcontract.Mode), clcontract.InteractionReference(clcontract.Mode))
 	if err != nil {
 		t.Fatal(err)
 	}

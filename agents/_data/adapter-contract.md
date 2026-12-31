@@ -195,9 +195,12 @@ makes it `acknowledged`. That message also separates the answer before the
 guidance from the answer after it. Usage follows `codex exec`: the sum of
 increases in the task turn's reported totals.
 `claude:print` uses stream-json input and the documented SDK stdio host
-permission handler for `AskUserQuestion` only. It retains native permission mode
-and does not implement steering. Other adapters reject the interactive option
-and retain ordinary continuation.
+permission handler for `AskUserQuestion` only, and retains native permission mode.
+It takes guidance as a stream-json user message that is marked as not typed by a
+person: `isSynthetic`, `client_composed` and no `origin`. An adapter never marks a
+message as a person's; an author label proves nothing. The message ID is the native
+`uuid`, and only its echo or a result that names it acknowledges the message.
+Other adapters reject the interactive option and retain ordinary continuation.
 
 A registration's `DefaultInteractive` is the mode for a new task whose caller
 chose none. Local dispatch and preflight read it, never the load of a saved

@@ -14,7 +14,8 @@ This document establishes the normative operational invariants for the delegatio
 - **One Task = One Turn**: A task represents one initial user-request turn and
   at most one provider launch. Explicit native clarification replies and
   active-turn steering belong to that same task; they do not create another
-  initial user message, reset its budget, or grant another launch. Provider-owned
+  initial user message, reset its budget, or grant another launch. Guidance may
+  make the provider add native turns to the same invocation. Provider-owned
   background-agent completion remains within the original invocation. A new
   user-request turn requires a separate continuation task.
 - **Continuation by Reference**: Resuming or continuing a conversation creates a new task with a new unique task ID bound to an explicit layer-recorded session handle.

@@ -38,4 +38,8 @@ const (
 	// Authentication adds structured root authentication
 	// diagnosis while retaining the follow-up verdict and answer policy.
 	Authentication
+	// Guidance adds messages sent while the task runs: their results are
+	// answers, their echoes are receipts, and only an explicitly idle session
+	// ends the task.
+	Guidance
 )

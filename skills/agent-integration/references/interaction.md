@@ -9,8 +9,9 @@ Delegate commands; do not open a terminal session with the provider.
 Read the selected provider's `interaction` capability and
 `interaction.supported_modes`. `clarification` and `steering` are independent.
 Clarification answers a provider's native structured question; steering sends
-new guidance to an open turn. The current `claude:print` profile advertises
-clarification only; `codex:exec` advertises both. Use the returned capabilities
+new guidance to an open turn. `codex:exec` and `claude:print` advertise both. A
+running task can offer less, for example no questions when Claude runs without its
+question tool: read `interaction.capabilities` of the task. Use the returned capabilities
 for the selected provider and mode rather than assuming the two are paired.
 Add `--interactive` to dispatch when the chosen provider and permission mode
 support the interaction you need. Keep the user's exact provider, model,
@@ -204,6 +205,14 @@ effort, workspace, permission, or budget. Once the turn ends, use `continue`
 for another authorized turn instead. Do not cancel and redispatch simply to
 send guidance.
 
+Claude reads guidance when the running tool ends, or answers it after its current
+answer. The second case gives the result one more section, marked
+`origin=guidance`; read [every section](result-handling.md#observe-and-collect). If
+that later turn fails, the task is rejected and no answer is published, not even the
+first one. The task ends when Claude has no work left and does not wait for a message that Claude
+dropped. Claude is told that Delegate passed the message on and that nobody verified
+its author, so the model can still decline it.
+
 ## Name who wrote a message
 
 Several people and agents can write to one task. Add `--author LABEL` to `reply`
@@ -233,13 +242,15 @@ in `events` and report it; do not send another reply to the same request.
 | `queued` | Delegate durably accepted the message; native delivery is pending. |
 | `unknown` | Delivery was reserved or attempted, but its result is uncertain. |
 | `sent` | The native input write completed; no native acknowledgement is established. |
-| `acknowledged` | A correlated native response acknowledged the message. For guidance to Codex, Codex returned that message as model input. This does not prove the model followed guidance. |
+| `acknowledged` | A correlated native response acknowledged the message. For guidance, Codex returned the message as model input, or Claude reported that the model read it. It never proves that the model followed guidance: check the result. |
 | `rejected` | The message could not be delivered or the native protocol rejected it. Read the reason. |
 
 Guidance to Codex stays `sent` after Codex accepts it, until Codex returns it.
 If the task ends first, it stays `sent`: report its delivery as unconfirmed,
 because Codex may still have read it, and do not send it again. Tasks started by Delegate 0.14.0 or earlier show `acknowledged`
 as soon as Codex accepted the guidance.
+Guidance to Claude that stays `sent` was written but never confirmed as read, for
+example because a hook dropped it during a tool.
 
 If a submission response was lost, repeat the **same message ID, exact content
 and author** to recover its receipt. Never allocate a fresh ID to retry an
