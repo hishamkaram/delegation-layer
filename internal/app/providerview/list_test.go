@@ -20,6 +20,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/nativecatalog"
 
 	commonprovider "github.com/hishamkaram/delegation-layer/internal/provider"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 )
 
 func TestProvidersJSONIsBoundedDeterministicAndDoesNotUseTaskFields(t *testing.T) {
@@ -129,6 +130,7 @@ func TestDispatchUnsupportedOptionRefusesBeforeSupervisorBinding(t *testing.T) {
 	// Use a deliberately limited catalog so this admission regression remains
 	// independent of the native adapter gaining additional options.
 	registration.Description.SupportedOptions = []string{providercontract.OptionContinuation}
+	registration.Description.Interaction = taskinteraction.InteractionCapabilities{}
 	catalog, catalogErr := commonprovider.NewCatalog(registration)
 	if catalogErr != nil {
 		t.Fatal(catalogErr)

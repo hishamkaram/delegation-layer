@@ -29,7 +29,18 @@ func RuntimeRequirements() providercontract.RuntimeCapability {
 	}
 }
 
+// interactiveRequirements returns the flags of the agy acp launch plan.
+func interactiveRequirements() providercontract.RuntimeCapability {
+	return providercontract.RuntimeCapability{
+		HelpArgs:      []string{"acp"},
+		RequiredFlags: []string{"--sandbox", "--add-dir", "--dangerously-skip-permissions"},
+	}
+}
+
 func ForRequest(request taskspec.TaskRecord) providercontract.RuntimeCapability {
+	if request.RequestedConfig.Interactive {
+		return interactiveRequirements()
+	}
 	requirements := RuntimeRequirements()
 	requirements.RequiredFlags = slices.Clone(requirements.RequiredFlags)
 	if request.RequestedConfig.Model != "" {
