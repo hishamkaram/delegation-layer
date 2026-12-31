@@ -251,11 +251,12 @@ Two reports start this limit:
 
 The budget owner in `internal/execution` counts from the first report. Until the
 provider goes on, further reports do not extend it. Going on or exiting clears it
-unless it already elapsed, and a user's budget or silence limit wins a tie. A stopped
-provider publishes no answer, not even a finished one: its sealed output cannot tell
-this stop from a cancel. The runner asks the guardian to stop with the existing
-`recovery` cause, so the task is never reported as timed out. A guardian that cannot
-take the cause ends the task the same way.
+unless it already elapsed; after a failed conversation only exiting does. A user's
+budget or silence limit wins a tie. A stopped provider publishes no answer, not even
+a finished one: its sealed output cannot tell this stop from a cancel. The runner
+asks the guardian to stop with the existing `recovery` cause, so the task is never
+reported as timed out. A guardian that cannot take the cause ends the task the same
+way.
 
 ## Optional provider-output silence
 

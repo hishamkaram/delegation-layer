@@ -1,7 +1,6 @@
 package execution
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -224,24 +225,70 @@ func (p *closingProtocol) ObserveClosing(v providerjson.Value) transport.Progres
 }
 
 func TestAQuestionStartsTheLimitOnlyOnceTheInputIsClosed(t *testing.T) {
-	question := func(c *interactiveInvocation) {
-		data := []byte("late")
-		runfixture.Require(t, c.consumeRecord(providerjson.Value{Reader: bytes.NewReader(data), End: int64(len(data))}))
-	}
-	f := newBlockedFixture(t, 0)
-	protocol := &closingProtocol{}
-	c := &interactiveInvocation{protocol: protocol, user: protocol, budget: f.budget}
-	question(c)
-	f.budget.mu.Lock()
-	early := f.budget.blockedDeadline
-	f.budget.mu.Unlock()
-	if !early.IsZero() {
-		t.Fatalf("a question that can still be answered set a limit at %s", early)
-	}
+	c := newClosingInvocation(t)
+	c.print("late")
+	c.requireLimit(false)
 	c.inputClosed.Store(true)
-	question(c)
-	if armed, limit := awaitSilenceTimer(t, f.clock), f.clock.Now().Add(documentedLimit); !armed.Equal(limit) {
-		t.Fatalf("limit=%s, want %s", armed, limit)
+	c.print("late")
+	c.requireLimit(true)
+}
+
+func TestOnlyAFailedConversationKeepsTheLimit(t *testing.T) {
+	c := newClosingInvocation(t)
+	c.print("blocked")
+	c.requireLimit(true)
+	c.print("resumed")
+	c.requireLimit(false)
+	// Output from before the failure can still arrive after it.
+	c.expectClose()
+	c.print("resumed")
+	c.requireLimit(true)
+}
+
+func TestAWriterThatEndsStartsTheLimitOnlyAfterAFailure(t *testing.T) {
+	refused := errors.New("the project changed")
+	for name, test := range map[string]struct {
+		protocol transport.InteractionProtocol
+		fault    error
+		want     bool
+	}{
+		"the write was refused":                    {&closingProtocol{}, refused, true},
+		"the provider closed its end":              {&closingProtocol{}, syscall.EPIPE, false},
+		"the provider need not close by the limit": {&userfixture.Protocol{}, refused, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, c := preparedInteraction(t)
+			c.protocol, c.user, c.budget = test.protocol, test.protocol, newBlockedFixture(t, 0).budget
+			c.writeFault = test.fault
+			close(c.writerDone)
+			runfixture.Require(t, c.writerEnded())
+			closingInvocation{c, t}.requireLimit(test.want)
+		})
+	}
+}
+
+type closingInvocation struct {
+	*interactiveInvocation
+	t *testing.T
+}
+
+func newClosingInvocation(t *testing.T) closingInvocation {
+	t.Helper()
+	protocol := &closingProtocol{}
+	return closingInvocation{&interactiveInvocation{protocol: protocol, user: protocol, budget: newBlockedFixture(t, 0).budget}, t}
+}
+
+func (c closingInvocation) print(line string) {
+	c.t.Helper()
+	runfixture.Require(c.t, c.consumeRecord(providerjson.Value{Reader: strings.NewReader(line), End: int64(len(line))}))
+}
+
+func (c closingInvocation) requireLimit(want bool) {
+	c.t.Helper()
+	c.budget.mu.Lock()
+	defer c.budget.mu.Unlock()
+	if got := !c.budget.blockedDeadline.IsZero(); got != want {
+		c.t.Fatalf("limit=%t, want %t", got, want)
 	}
 }
 

@@ -57,8 +57,11 @@ type interactiveInvocation struct {
 	pending      []byte
 	// awaiting holds the questions a person can still answer. Only the engine
 	// goroutine uses it; the budget owner derives its silence pause from it.
-	awaiting   map[string]struct{}
-	finished   bool
+	awaiting map[string]struct{}
+	finished bool
+	// mustClose is true once the conversation failed. Records that the provider
+	// printed before cannot show any more that it goes on.
+	mustClose  bool
 	fault      error
 	writeFault error
 	closeFault error
@@ -373,7 +376,9 @@ func (c *interactiveInvocation) followProgress(progress transport.Progress) {
 	case transport.ProgressBlocked:
 		c.budget.providerBlocked()
 	case transport.ProgressResumed:
-		c.budget.providerResumed()
+		if !c.mustClose {
+			c.budget.providerResumed()
+		}
 	}
 }
 
@@ -610,6 +615,7 @@ func (c *interactiveInvocation) flushWritten() error {
 // input closes, so it has nothing left to do, and it publishes no result.
 func (c *interactiveInvocation) expectClose() {
 	if _, ok := c.protocol.(transport.ClosingObserver); ok {
+		c.mustClose = true
 		c.followProgress(transport.ProgressBlocked)
 	}
 }
