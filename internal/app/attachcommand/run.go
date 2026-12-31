@@ -1,5 +1,5 @@
 // Package attachcommand connects the attach command to the task store and to
-// standard output.
+// standard input and output.
 package attachcommand
 
 import (
@@ -7,12 +7,14 @@ import (
 	"errors"
 	"io"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/attachcommand/submitter"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	commandoutput "github.com/hishamkaram/delegation-layer/internal/app/output"
 	"github.com/hishamkaram/delegation-layer/internal/app/storeaccess"
 	"github.com/hishamkaram/delegation-layer/internal/app/tasktarget"
 	"github.com/hishamkaram/delegation-layer/internal/attach"
 	"github.com/hishamkaram/delegation-layer/internal/attach/cursor"
+	"github.com/hishamkaram/delegation-layer/internal/attach/input"
 	"github.com/hishamkaram/delegation-layer/internal/attach/record"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/provider"
@@ -42,9 +44,9 @@ func (o *output) emit(sent record.Record) error {
 }
 
 // Run watches one task and writes its records until the task ends.
-func Run(ctx context.Context, a commandinput.Values, catalog provider.Catalog, registry predicate.Registry, stdout, stderr io.Writer) int {
+func Run(ctx context.Context, a commandinput.Values, catalog provider.Catalog, registry predicate.Registry, stdin io.Reader, stdout, stderr io.Writer) int {
 	out := &output{writer: stdout}
-	exit, after, err := watch(ctx, a, catalog, registry, out)
+	exit, after, err := watch(ctx, a, catalog, registry, stdin, out)
 	if err == nil {
 		return exit
 	}
@@ -58,7 +60,14 @@ func Run(ctx context.Context, a commandinput.Values, catalog provider.Catalog, r
 	return exit
 }
 
-func watch(ctx context.Context, a commandinput.Values, catalog provider.Catalog, registry predicate.Registry, out *output) (exit int, after string, resultErr error) {
+func watch(ctx context.Context, a commandinput.Values, catalog provider.Catalog, registry predicate.Registry, stdin io.Reader, out *output) (exit int, after string, resultErr error) {
+	options := attach.Options{All: a.AttachAll, Native: a.AttachNative, After: a.AttachAfter}
+	if a.AttachInput {
+		var err error
+		if options.Input, err = input.NewReader(stdin); err != nil {
+			return exitInvalidRequest, "", err
+		}
+	}
 	root, err := statepath.ResolveRoot(a.Root)
 	if err != nil {
 		return exitFailed, "", taskread.Classify("root", err)
@@ -68,14 +77,28 @@ func watch(ctx context.Context, a commandinput.Values, catalog provider.Catalog,
 		return exitFailed, "", taskread.Classify("root", err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, store.Close()) }()
-	exit, after, err = attach.Run(ctx, store, catalog, a.TaskID, attach.Options{All: a.AttachAll, Native: a.AttachNative, After: a.AttachAfter}, out.emit)
+	if options.Input != nil {
+		pin, pinErr := store.PinRootContext(ctx)
+		if pinErr != nil {
+			return exitFailed, "", taskread.Classify("root", pinErr)
+		}
+		options.Submit = submitter.Submitter{Root: root, Registry: registry, Pin: pin, TaskID: a.TaskID}.Submit
+	}
+	exit, after, err = attach.Run(ctx, store, catalog, a.TaskID, options, out.emit)
 	return exit, after, tasktarget.ReadError(a.TaskID, err)
 }
 
 // describe turns a stopped watch into its public failure and exit status.
 func describe(err error) (*record.Error, int) {
 	var stopped *attach.StoppedError
+	var unsupported *input.UnsupportedError
+	stage := "task"
+	if broken := (*input.ReadError)(nil); errors.As(err, &broken) {
+		stage = "input"
+	}
 	switch {
+	case errors.As(err, &unsupported):
+		return &record.Error{Code: string(taskread.InvalidRequest), ReasonCode: "input_unsupported", Stage: "input", NextAction: "correct_request", Message: err.Error()}, exitInvalidRequest
 	case errors.Is(err, cursor.ErrInvalid):
 		return &record.Error{Code: string(taskread.InvalidCursor), Stage: "task", NextAction: "attach_without_after", Message: err.Error()}, exitInvalidRequest
 	case errors.As(err, &stopped) && stopped.CollectRequired:
@@ -83,6 +106,6 @@ func describe(err error) (*record.Error, int) {
 	case errors.As(err, &stopped):
 		return &record.Error{Code: "task_state_unknown", ReasonCode: string(stopped.State.Reason), Stage: "task", NextAction: "inspect_task", Message: err.Error()}, exitFailed
 	}
-	known := taskread.Classify("task", err)
+	known := taskread.Classify(stage, err)
 	return &record.Error{Code: string(known.Code), ReasonCode: known.ReasonCode, Stage: known.Stage, NextAction: known.NextAction, Message: err.Error()}, exitFailed
 }

@@ -350,7 +350,8 @@ semantics; committed results require their exact descriptor and complete payload
 verification before each bounded range. Reply/steer remain separately guarded
 mutations with stable message IDs and exact delivery states.
 
-Ordinary `attach` is not a guarded read. It can watch a task that a Gateway created,
+Ordinary `attach` is not a guarded read, and `attach --input` is not a guarded
+mutation: use the guarded reply and steer here. Attach can watch a task that a Gateway created,
 unlike ordinary `result read` and `result save`, because any program of the same user
 can already read that task's files. Guarded responses omit `activity`, and with it
 the working detail.

@@ -154,3 +154,28 @@ func TestChoiceIsAnsweredByItsValue(t *testing.T) {
 		}
 	}
 }
+
+func TestAMessageLearnsWhichAbilityTheTaskLacks(t *testing.T) {
+	question := InteractionRequest{ID: "request", TurnID: "turn", Questions: []InteractionQuestion{{ID: "q", Text: "?", FreeText: true}}}
+	steer := InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", TurnID: "turn", Text: "Focus"}
+	reply := InteractionMessage{ID: strings.Repeat("a", 32), Kind: "reply", TurnID: "turn", RequestID: "request", Answers: map[string][]string{"q": {"yes"}}}
+	state := InteractionState{TurnID: "turn", PendingRequests: []InteractionRequest{question}}
+	able := state
+	able.Capabilities = InteractionCapabilities{Clarification: true, Steering: true}
+	for name, test := range map[string]struct {
+		message InteractionMessage
+		reason  UnavailableReason
+	}{"steer": {steer, SteeringUnsupported}, "reply": {reply, ClarificationUnsupported}} {
+		var unavailable *UnavailableError
+		if err := ValidateInteractionMessage(test.message, state); !errors.As(err, &unavailable) || unavailable.Reason != test.reason {
+			t.Errorf("%s without the ability: %v", name, err)
+		}
+		if err := ValidateInteractionMessage(test.message, able); err != nil {
+			t.Errorf("%s with the ability: %v", name, err)
+		}
+	}
+	reply.Text = "also this"
+	if err := ValidateInteractionMessage(reply, able); !errors.Is(err, ErrInteractionRequest) {
+		t.Errorf("an answer with extra text: %v", err)
+	}
+}

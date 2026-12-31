@@ -97,7 +97,7 @@
   },
   {
     "path": "internal/taskdir/lifetime_test.go",
-    "sha256": "9b5cf61678cd0a140cdc939c3549be9ef094dafc11111cae4cc2136923883dcd",
+    "sha256": "6f5b333186b7dcc1e15a5dd1b64bcac78806b73e20678632a3c7028b6aca0646",
     "owner": "taskdir task lifetime journal tests",
     "invariant": "No record may outlive its required binding or claim a failed proof. Legacy records must remain readable without rewriting them.",
     "consumers": "Task registration, launch, cancellation and worker Wait tests",

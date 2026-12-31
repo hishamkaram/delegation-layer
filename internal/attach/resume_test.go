@@ -47,7 +47,7 @@ func (b *bySource) add(t *testing.T, sent record.Record) {
 	case record.TypeEnd:
 		b.ends++
 	case record.TypeState:
-	case record.TypeOmitted, record.TypeError:
+	case record.TypeOmitted, record.TypeError, record.TypeSubmission:
 		t.Fatalf("unexpected record %+v", sent)
 	}
 }

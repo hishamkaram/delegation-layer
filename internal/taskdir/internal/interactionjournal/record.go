@@ -12,7 +12,6 @@ import (
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/interactionpage"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
 )
 
 const (
@@ -69,7 +68,7 @@ func (state Snapshot) Encode(root, id string, event taskinteraction.InteractionE
 	if err := taskinteraction.ApplyInteractionEvent(&state.InteractionState, event); err != nil {
 		return "", nil, err
 	}
-	data, err := recordcodec.MarshalControl(Record{task.SchemaVersion, root, id, event})
+	data, err := controlrecord.MarshalCanonical(Record{task.SchemaVersion, root, id, event})
 	if err != nil {
 		return "", nil, err
 	}
