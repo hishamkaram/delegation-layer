@@ -42,7 +42,14 @@ type blockedFixture struct {
 // newBlockedFixture arms a budget, or none when it is zero.
 func newBlockedFixture(t *testing.T, budget time.Duration) *blockedFixture {
 	t.Helper()
-	f := &blockedFixture{t: t, clock: newSilenceTestClock(), stopped: make(chan silenceRunStop, 1)}
+	clock := newSilenceTestClock()
+	return newBlockedFixtureWithClock(t, clock, clock, budget)
+}
+
+// newBlockedFixtureWithClock gives the budget owner its own view of the clock.
+func newBlockedFixtureWithClock(t *testing.T, clock *silenceTestClock, view expiry.Clock, budget time.Duration) *blockedFixture {
+	t.Helper()
+	f := &blockedFixture{t: t, clock: clock, stopped: make(chan silenceRunStop, 1)}
 	opts := Options{Stopper: silenceTestStopper{prepare: func(deadline time.Time, cause string) (expiry.BudgetRequest, error) {
 		return func(context.Context) error { f.stopped <- silenceRunStop{deadline, cause}; return nil }, nil
 	}}}
@@ -50,7 +57,7 @@ func newBlockedFixture(t *testing.T, budget time.Duration) *blockedFixture {
 	if budget > 0 {
 		deadline = f.clock.Now().Add(budget)
 	}
-	f.budget = armBudgetUntil(f.clock, deadline, opts)
+	f.budget = armBudgetUntil(view, deadline, opts)
 	if budget > 0 {
 		awaitSilenceTimer(t, f.clock)
 	}
@@ -101,6 +108,26 @@ func TestABlockedProviderEndsAfterAFixedLimitWithoutABudget(t *testing.T) {
 	f.clock.advance(documentedLimit - time.Second)
 	f.budget.providerBlocked()
 	f.clock.advance(time.Second)
+	f.requireStop("recovery", limit)
+}
+
+// lateTimerClock lets time pass between the choice of a duration and the start of
+// its timer.
+type lateTimerClock struct {
+	*silenceTestClock
+	late time.Duration
+}
+
+func (c lateTimerClock) NewTimer(d time.Duration) expiry.Timer {
+	c.advance(c.late)
+	return c.silenceTestClock.NewTimer(d)
+}
+
+func TestALimitThatPassesWhileItsTimerStartsStillEndsTheProvider(t *testing.T) {
+	clock := newSilenceTestClock()
+	f := newBlockedFixtureWithClock(t, clock, lateTimerClock{clock, documentedLimit}, 0)
+	limit := clock.Now().Add(documentedLimit)
+	f.budget.providerBlocked()
 	f.requireStop("recovery", limit)
 }
 
