@@ -37,8 +37,8 @@ def _scenario(provider: str, mode: str, requested: str | None) -> str:
     if mode == "unrestricted" and scenario != mode_switch.SCENARIO:
         raise AcceptanceFailure("unrestricted permission is supported only by the mode-switch scenario")
     if scenario == mode_switch.SCENARIO and not mode_switch.supports(provider, mode):
-        raise AcceptanceFailure("mode-switch scenario requires claude:print, ccr:print, codex:exec, opencode:run or "
-                                "pi:json in a permission mode that supports interaction")
+        raise AcceptanceFailure("mode-switch scenario requires antigravity:print, claude:print, ccr:print, codex:exec, "
+                                "opencode:run or pi:json in a permission mode that supports interaction")
     if scenario in GUIDANCE_SCENARIOS and not guidance.supports(scenario, provider, mode):
         raise AcceptanceFailure(guidance.requirement(scenario))
     if scenario == "read-only" and mode != "read-only":
@@ -71,8 +71,8 @@ def _scenario(provider: str, mode: str, requested: str | None) -> str:
         raise AcceptanceFailure("Pi session-miss scenario requires pi:json read-only")
     if scenario == unshown_question.SCENARIO and (provider != "opencode:run" or mode != "read-only"):
         raise AcceptanceFailure("unshown-question scenario requires opencode:run read-only")
-    if scenario in dialogue.SCENARIOS and (provider != "opencode:run" or mode != "workspace-write"):
-        raise AcceptanceFailure(f"{scenario} scenario requires opencode:run workspace-write")
+    if scenario in dialogue.SCENARIOS and not dialogue.supports(scenario, provider, mode):
+        raise AcceptanceFailure(dialogue.requirement(scenario))
     return scenario
 
 
