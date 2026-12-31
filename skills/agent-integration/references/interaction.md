@@ -10,9 +10,9 @@ Read the selected provider's `interaction` capability and
 `interaction.supported_modes`. `clarification` and `steering` are independent.
 Clarification answers a provider's native structured question; steering sends
 new guidance to an open turn. The current `claude:print` profile advertises
-clarification only; `codex:exec` and `opencode:run` advertise both. An OpenCode
-release without guidance support shows `steering: false` in the running task's
-`interaction.capabilities`. Use the returned capabilities
+clarification only, `pi:json` advertises steering only, and `codex:exec` and
+`opencode:run` advertise both. An OpenCode release without guidance support shows
+`steering: false` in the running task's `interaction.capabilities`. Use the returned capabilities
 for the selected provider and mode rather than assuming the two are paired.
 Add `--interactive` to dispatch when the chosen provider and permission mode
 support the interaction you need. Keep the user's exact provider, model,
@@ -46,7 +46,9 @@ has no request to `reply` to and raises no alert; it shows as text in
 Without an interactive channel, a provider can skip a native question and finish
 anyway. Put decisions that matter in the brief. `opencode:run` reports a skipped
 question with the [`question_unshown` diagnostic](result-handling.md#observe-and-collect);
-`antigravity:print` skips it without any report.
+`antigravity:print` skips it without any report. A Pi extension cannot ask in an
+ordinary `pi:json` task, and nothing reports what it skipped. In an interactive one
+its question is declined and [reported](result-handling.md#observe-and-collect).
 
 ## How the mode is chosen
 
@@ -228,6 +230,11 @@ Steering is guidance to the existing turn. It does not change provider, model,
 effort, workspace, permission, or budget. Once the turn ends, use `continue`
 for another authorized turn instead. Do not cancel and redispatch simply to
 send guidance.
+
+Pi reads guidance after its current tools finish or, while it writes an answer, after
+that answer. The result then holds both answers as separate sections. A message that
+Pi finished without reading is `rejected`; the finished answer still counts, so send
+the message with `continue` if it still matters.
 
 ## Name who wrote a message
 

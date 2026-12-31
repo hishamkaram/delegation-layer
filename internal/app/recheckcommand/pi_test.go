@@ -162,8 +162,8 @@ func TestPiConsumerOfflineRecheck(t *testing.T) {
 		source := piConsumerRecheckSource(t, mode, version)
 		target := picontract.ReferenceForMode(mode)
 		recovery, err := registry.ResolveRecovery(source)
-		if err != nil || !recovery.Target().Equal(target) || target.Version != "9" {
-			t.Fatalf("%s v%s recovery target=%+v err=%v want v9 %+v", mode, version, recovery, err, target)
+		if err != nil || !recovery.Target().Equal(target) || target.Version != "10" {
+			t.Fatalf("%s v%s recovery target=%+v err=%v want v10 %+v", mode, version, recovery, err, target)
 		}
 		for _, testCase := range cases {
 			t.Run(mode+"/"+testCase.name, func(t *testing.T) {

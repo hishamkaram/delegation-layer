@@ -21,7 +21,7 @@ func TestCaptureRecordViewsRemainReadableUntilObservationCompletes(t *testing.T)
 	captured, err := New(td, "stdout")
 	runfixture.Require(t, err)
 	observer := &retainingRecordObserver{}
-	go captured.Run(observer, nil, nil, func(string) {})
+	go captured.Run(observer, nil, nil, nil, func(string) {})
 	data := `{"opaque":"` + strings.Repeat("x", 2<<20) + `","type":"first"}` + "\n" + `{"type":"last"}`
 	_, err = io.Copy(captured.Writer(), strings.NewReader(data))
 	runfixture.Require(t, err)

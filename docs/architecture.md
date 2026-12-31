@@ -1492,7 +1492,11 @@ Explicit interaction uses a core-owned bounded stdio channel. Adapters translate
 native messages; they do not own process control or terminal sessions.
 The runner journals questions, while reply/steer commands append messages under
 the journal's lock. Delivery is reserved durably before writing a native frame;
-uncertain delivery is not automatically replayed.
+uncertain delivery is not automatically replayed. An adapter may use another native
+mode for this channel: Pi runs its RPC mode for interactive tasks and its JSON mode
+for ordinary ones. The
+[adapter contract](../agents/_data/adapter-contract.md#native-interaction) owns each
+provider's rules and the [limit on a blocked provider](../agents/_data/adapter-contract.md#blocked-provider).
 
 The runner's `ready` event records `interaction_version`. Writers add an author or
 option values only from version 2, and optional questions, choice limits and
@@ -1530,7 +1534,8 @@ output metadata only.
 
 `internal/tasklifecycle/observe/workingdetail` adds what a working task does. It
 converts the whole lines in the last 64 KiB of stdout, so its cost does not grow with
-the output. `status`, the workbench and `attach` all use it.
+the output. `status`, the workbench and `attach` all use it. While a task is still
+starting it shows only the newest warning, such as a declined extension question.
 
 ### Watching a task
 

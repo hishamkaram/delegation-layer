@@ -70,7 +70,7 @@ func CopyMessage(reader io.Reader, start, end int64, out io.Writer) error {
 			return nil
 		}
 		found = true
-		return copyPiMessageValue(providerjson.Value{Reader: record.Reader, Start: start, End: end}, out)
+		return CopyRecordMessage(record, start, end, out)
 	})
 	if err := errors.Join(semanticErr, readErr); err != nil {
 		return err
@@ -81,7 +81,10 @@ func CopyMessage(reader io.Reader, start, end int64, out io.Writer) error {
 	return nil
 }
 
-func copyPiMessageValue(message providerjson.Value, out io.Writer) error {
+// CopyRecordMessage writes the text of the message at start and end inside
+// record, which the caller is reading.
+func CopyRecordMessage(record providerjson.Value, start, end int64, out io.Writer) error {
+	message := providerjson.Value{Reader: record.Reader, Start: start, End: end}
 	fields, err := message.Object("role", "content")
 	if err != nil {
 		return err
@@ -175,3 +178,4 @@ func Summarize(content providerjson.Value, keepText bool) (Summary, error) {
 
 func (summary Summary) Seen() bool     { return summary.seen }
 func (summary Summary) Nonblank() bool { return summary.nonblank }
+func (summary Summary) Len() int64     { return summary.length }

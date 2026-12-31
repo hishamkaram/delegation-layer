@@ -33,7 +33,7 @@ from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
 from scripts.acceptance.native.constants import CANCELLATION_GATE
 from scripts.acceptance.native.constants import cancellation_budget
 from scripts.acceptance.native import dialogue
-from scripts.acceptance.native import guidance
+from scripts.acceptance.native.guidance import scenario as guidance
 from scripts.acceptance.native import mode_switch
 from scripts.acceptance.native import unshown_question
 from scripts.acceptance.native.selection import CONTINUATION_COMMANDS

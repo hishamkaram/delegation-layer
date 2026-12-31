@@ -129,6 +129,16 @@ func newAppInteractiveTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *tas
 // newReadyInteractiveTask has a ready provider that asked nothing yet.
 func newReadyInteractiveTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *taskdir.StartPermit) {
 	t.Helper()
+	store, td, permit := newStartingInteractiveTask(t)
+	if err := td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn", Capabilities: &taskinteraction.InteractionCapabilities{Clarification: true}}); err != nil {
+		t.Fatal(err)
+	}
+	return store, td, permit
+}
+
+// newStartingInteractiveTask has a started provider that is not ready yet.
+func newStartingInteractiveTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *taskdir.StartPermit) {
+	t.Helper()
 	store, source, _ := lifecyclefixture.NewAppTestTask(t, false)
 	req, meta, err := source.PreparedRecords()
 	if err != nil {
@@ -162,9 +172,7 @@ func newReadyInteractiveTask(t *testing.T) (*taskdir.Store, *taskdir.TaskDir, *t
 			t.Error(releaseErr)
 		}
 	})
-	for _, fn := range []func() error{func() error { return td.RecordStarted(0) }, td.BeginInteraction, func() error {
-		return td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn", Capabilities: &taskinteraction.InteractionCapabilities{Clarification: true}})
-	}} {
+	for _, fn := range []func() error{func() error { return td.RecordStarted(0) }, td.BeginInteraction} {
 		if err = fn(); err != nil {
 			t.Fatal(err)
 		}

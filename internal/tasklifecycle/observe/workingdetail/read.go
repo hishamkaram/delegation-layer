@@ -21,42 +21,47 @@ type Converters interface {
 	Display(taskspec.TaskRecord) (display.Converter, bool)
 }
 
-// Fill sets the detail of a task that is working. Any other state, a provider
-// without a converter and a failed read leave it empty.
+// Fill sets the detail of a task that works, and of one that starts and warns.
+// Any other state, a provider without a converter and a failed read leave it
+// empty.
 func Fill(ctx context.Context, store *taskdir.ReadOnlyStore, converters Converters, id string, state *activity.State) error {
-	if state == nil || state.Name != activity.Working {
+	if state == nil || state.Name != activity.Working && state.Name != activity.Starting {
 		return nil
 	}
-	detail, err := read(ctx, store, converters, id)
+	now, err := read(ctx, store, converters, id)
 	if err != nil {
 		return fmt.Errorf("working detail: %w", err)
 	}
-	state.Detail = detail
+	if state.Name == activity.Starting {
+		state.Detail = now.newestWarning()
+	} else {
+		state.Detail = now.newestStep()
+	}
 	return nil
 }
 
-func read(ctx context.Context, store *taskdir.ReadOnlyStore, converters Converters, id string) (_ string, resultErr error) {
+func read(ctx context.Context, store *taskdir.ReadOnlyStore, converters Converters, id string) (_ progress, resultErr error) {
 	request, err := store.ReadTaskRequest(ctx, id)
 	if err != nil {
-		return "", err
+		return progress{}, err
 	}
 	converter, found := converters.Display(*request)
 	if !found {
-		return "", nil
+		return progress{}, nil
 	}
 	file, err := store.OpenCapturedFile(ctx, id, "stdout")
 	if err != nil || file == nil {
-		return "", err
+		return progress{}, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
 	start := max(file.Size()-tailBytes, 0)
 	tail := make([]byte, file.Size()-start)
 	if _, err = io.ReadFull(io.NewSectionReader(file, start, int64(len(tail))), tail); err != nil {
-		return "", err
+		return progress{}, err
 	}
 	if start > 0 {
 		// The first line began before the tail.
 		_, tail, _ = bytes.Cut(tail, []byte{'\n'})
 	}
-	return newest(tail, converter)
+	return follow(tail, converter)
 }

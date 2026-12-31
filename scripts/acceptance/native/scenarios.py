@@ -33,7 +33,7 @@ from scripts.acceptance.native.continuation_scope import require_session_miss
 from scripts.acceptance.native import cancellation
 from scripts.acceptance.native import extensions
 from scripts.acceptance.native import dialogue
-from scripts.acceptance.native import guidance
+from scripts.acceptance.native.guidance import scenario as guidance
 from scripts.acceptance.native import mode_switch
 from scripts.acceptance.native import unshown_question
 from scripts.acceptance.native.permissions import enabled as permission_checks_enabled

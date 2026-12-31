@@ -10,7 +10,7 @@ Install and authenticate each provider through its own setup guide.
 | `codex:review` | `read-only` | `native-sandbox` | `review-target`, `model`, `effort` | `codex exec review` |
 | `ccr:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model` (required alias), `effort` | CCR foreground launch |
 | `claude:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `claude` print mode |
-| `pi:json` | `read-only`, `workspace-write` | `tool-allowlist` plus disabled extensions for read-only | `continuation`, `model`, `effort` | `pi --mode json` |
+| `pi:json` | `read-only`, `workspace-write` | `tool-allowlist` plus disabled extensions for read-only | `continuation`, `model`, `effort`, `interactive` | `pi --mode json`; interactive tasks `pi --mode rpc` |
 | `opencode:run` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `opencode acp` |
 
 For catalog/capability fields and readiness limits, use
@@ -216,6 +216,39 @@ Malformed or overlapping session configuration refuses preparation.
 Workspace-write selects built-in `read,bash,edit,write` tools.
 Pi owns extensions, authentication, and permissions; no independent filesystem
 sandbox is added. Continuation requires the exact recorded session and workspace.
+
+`--interactive` runs Pi's RPC mode, which accepts
+[guidance](../skills/agent-integration/references/interaction.md#guide-active-work)
+while Pi works. Tools, extensions, model, effort and session directory are the same
+as for an ordinary task, and `continue` can switch a conversation between the two
+modes. Pi has no native question tool, so `reply` is refused.
+
+### Pi extension questions
+
+A Pi extension can ask a person for a choice, a confirmation or text. Delegate
+never answers for a person. In an interactive task it declines the question at
+once, shows a warning in `attach` and adds the `extension_question_declined`
+diagnostic to the result. Pi continues the way the extension handles a declined
+question. An ordinary task has no way to ask, as in Pi's own JSON mode.
+
+While Pi is starting it reads no answer. A question with its own time limit ends by
+itself. After one without a limit, Pi either exits at once or waits. Delegate stops
+a waiting Pi 2 minutes after the first such question unless the task's own limit
+comes first. Either way the result is rejected with `startup_blocked_by_extension`.
+Read the question with `attach`, then change or disable the extension.
+
+An extension can also ask while Pi closes. Pi reads no answer then, and the result
+carries the `extension_question_at_exit` diagnostic. If Pi closes by itself, the
+answer is published as usual. If a question without a time limit keeps Pi open,
+Delegate stops it after the same 2 minutes, or your own limit does so first. A task
+stopped this way has no result; `attach` still shows what Pi wrote.
+
+If Pi refuses the task or its conversation with Delegate fails, Pi also gets 2
+minutes to close.
+
+An extension can also start another run after Pi finished. Delegate checks once
+whether Pi is still working and includes a run that has started by then. A run
+started later is not part of the task.
 
 ## OpenCode
 

@@ -568,13 +568,20 @@ func TestChosenValueReachesTheProviderUnchanged(t *testing.T) {
 }
 
 // Expected input closure after native completion leaves only user delivery
-// unknown. The same state on a machine transport is a lost protocol reply.
+// unknown, also when the provider ended by itself before the last frame. The
+// same state on a machine transport is a lost protocol reply.
 func TestCompletionForgivesClosedInputOnlyForUserDelivery(t *testing.T) {
 	for _, closed := range []error{os.ErrClosed, io.ErrClosedPipe, brokenPipe(t)} {
 		protocol := &userfixture.Protocol{Done: true}
-		user := &interactiveInvocation{protocol: protocol, user: protocol, finished: true, writeFault: closed}
-		if err := user.completionError(); err != nil {
-			t.Fatalf("historical user closure %v became a fault: %v", closed, err)
+		for _, finished := range []bool{true, false} {
+			user := &interactiveInvocation{protocol: protocol, user: protocol, finished: finished, writeFault: closed}
+			if err := user.completionError(); err != nil {
+				t.Fatalf("user closure %v with finished=%t became a fault: %v", closed, finished, err)
+			}
+		}
+		incomplete := &userfixture.Protocol{}
+		if err := (&interactiveInvocation{protocol: incomplete, user: incomplete, writeFault: closed}).completionError(); !errors.Is(err, closed) {
+			t.Fatalf("closure %v before native completion was forgiven: %v", closed, err)
 		}
 		machine := &interactiveInvocation{protocol: protocol, finished: true, writeFault: closed}
 		if err := machine.completionError(); !errors.Is(err, closed) {

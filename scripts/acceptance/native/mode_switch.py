@@ -25,6 +25,7 @@ PERMISSIONS = {
     "claude:print": frozenset({"read-only", "workspace-write"}),
     "codex:exec": frozenset({"read-only", "workspace-write", "unrestricted"}),
     "opencode:run": frozenset({"read-only", "workspace-write"}),
+    "pi:json": frozenset({"read-only", "workspace-write"}),
 }
 FIRST_ANSWER = "DELEGATION_LIVE_NOTED"
 

@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/hishamkaram/delegation-layer/internal/provider/display"
+	"github.com/hishamkaram/delegation-layer/internal/provider/display/field"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson/fieldfault"
 )
@@ -12,23 +13,9 @@ import (
 // maxIdentifierBytes lets a child session ID and an item ID fit in one item key.
 const maxIdentifierBytes = display.MaxNameBytes/2 - 1
 
-// present returns a field that OpenCode sent with a value; null means none.
-func present(fields map[string]providerjson.Value, name string) (providerjson.Value, bool) {
-	value, ok := fields[name]
-	return value, ok && !providerjson.IsBoundedNull(value)
-}
-
-func required(fields map[string]providerjson.Value, parent providerjson.Value, name string) (providerjson.Value, error) {
-	value, ok := present(fields, name)
-	if !ok {
-		return value, &fieldfault.FieldError{Code: "missing_field", Offset: parent.Start, Field: name}
-	}
-	return value, nil
-}
-
 // object returns the named members of a required object field.
 func object(fields map[string]providerjson.Value, parent providerjson.Value, name string, members ...string) (map[string]providerjson.Value, error) {
-	value, err := required(fields, parent, name)
+	value, err := field.Required(fields, parent, name)
 	if err != nil {
 		return nil, err
 	}
@@ -36,20 +23,11 @@ func object(fields map[string]providerjson.Value, parent providerjson.Value, nam
 }
 
 func identifier(fields map[string]providerjson.Value, parent providerjson.Value, name string) (string, error) {
-	value, err := required(fields, parent, name)
+	value, err := field.Required(fields, parent, name)
 	if err != nil {
 		return "", err
 	}
 	return value.String(maxIdentifierBytes)
-}
-
-// text returns the start of a string field, or nothing when OpenCode sent none.
-func text(fields map[string]providerjson.Value, name string, limit int) (string, bool, error) {
-	value, ok := present(fields, name)
-	if !ok {
-		return "", false, nil
-	}
-	return display.Head(value, limit)
 }
 
 // failureNotice shows the most exact message of an error object: ACP and
@@ -59,7 +37,7 @@ func failureNotice(failure providerjson.Value, emit display.Emit) error {
 	if err != nil {
 		return err
 	}
-	if direct, ok := present(fields, "message"); ok {
+	if direct, ok := field.Present(fields, "message"); ok {
 		return display.EmitNotice(display.Error, direct, emit)
 	}
 	message, err := nested(fields, "message", "data")
@@ -69,7 +47,7 @@ func failureNotice(failure providerjson.Value, emit display.Emit) error {
 	if message != nil {
 		return display.EmitNotice(display.Error, *message, emit)
 	}
-	name, err := required(fields, failure, "name")
+	name, err := field.Required(fields, failure, "name")
 	if err != nil {
 		return err
 	}
@@ -98,7 +76,7 @@ func exitCode(fields map[string]providerjson.Value, path ...string) (*int, error
 // path is missing or is not an object.
 func nested(fields map[string]providerjson.Value, name string, path ...string) (*providerjson.Value, error) {
 	for index, step := range path {
-		value, ok := present(fields, step)
+		value, ok := field.Present(fields, step)
 		if !ok {
 			return nil, nil
 		}
@@ -116,7 +94,7 @@ func nested(fields map[string]providerjson.Value, name string, path ...string) (
 		}
 		fields = members
 	}
-	value, ok := present(fields, name)
+	value, ok := field.Present(fields, name)
 	if !ok {
 		return nil, nil
 	}

@@ -14,10 +14,14 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 )
 
+// stopReasonLength ends a turn at the model's output limit.
+const stopReasonLength = "length"
+
 func parseStdout(reader io.Reader, options ...parserOptions) (eventState, error) {
 	state := eventState{current: true, allowNativeRetry: true, settledTerminal: true, rejectTrailingRetryEnd: true, requireAgentEndErrorMatch: true}
 	if len(options) > 0 {
 		state.nativeOutcome = options[0].nativeOutcome
+		state.extensionMessages = options[0].extensionMessages
 	}
 	semanticErr, readErr := providerjson.ReadRecords(reader, func(value providerjson.Value, _ uint64) error {
 		if state.semanticErr != nil {
@@ -53,6 +57,9 @@ func applyPiCurrentEvent(state *eventState, event pievent.Record) {
 		return
 	}
 	if state.nativeOutcome && piCurrentObservationalEvent(event.Type) {
+		return
+	}
+	if state.extensionMessages && applyPiExtensionMessage(state, event) {
 		return
 	}
 	if state.agentSettled && state.settledTerminal {
@@ -164,6 +171,7 @@ func applyPiCurrentAfterAgentEnd(state *eventState, event pievent.Record) {
 func beginPiCurrentCycle(state *eventState) {
 	state.agentStarted = false
 	state.agentEnded = false
+	state.agentSettled = false
 	state.turnStarted = false
 	state.turnEnded = false
 	state.turnStopReason = ""
@@ -182,6 +190,7 @@ func beginPiCurrentCycle(state *eventState) {
 	state.currentTurnMessageEnd = 0
 	state.retryPending = false
 	state.nativeOutcomeFailed = false
+	state.turnFailed = false
 	state.providerFail = state.stickyProviderFail
 }
 
@@ -233,6 +242,9 @@ func applyPiCurrentTurnStart(state *eventState) {
 		return
 	}
 	if state.turnEnded {
+		if state.extensionMessages && state.turnStopReason == stopReasonLength && !state.turnFailed {
+			state.providerFail = state.stickyProviderFail
+		}
 		state.turnEnded = false
 		state.turnStopReason = ""
 		state.turnErrorMessage = ""
@@ -264,6 +276,7 @@ func applyPiCurrentMessageStart(state *eventState, fields map[string]providerjso
 	state.usage.Observe(decoded.usage)
 	state.messageUsage = nil
 	state.messageOpen = true
+	state.interactive.observeMessage(decoded.role)
 }
 
 func applyPiCurrentMessageUpdate(state *eventState, fields map[string]providerjson.Value, value providerjson.Value) {
@@ -373,6 +386,9 @@ func applyPiCurrentTurnEnd(state *eventState, fields map[string]providerjson.Val
 	state.turnStopReason = message.stopReason
 	state.turnErrorMessage = message.errorMessage
 	state.turnEnded = true
+	state.turnFailed = state.turnFailed || message.errorMessage != "" || (failedAssistantStopReason(message.stopReason) && message.stopReason != stopReasonLength)
+	state.answerCut = state.answerCut || (message.stopReason == stopReasonLength && message.text.Nonblank())
+	state.interactive.observeTurn(value, message)
 }
 
 func (state *eventState) validatePiCurrentTurnEndMessage(message piCurrentMessage) error {

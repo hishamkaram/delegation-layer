@@ -2,6 +2,7 @@ package display
 
 import (
 	"github.com/hishamkaram/delegation-layer/internal/provider/display"
+	"github.com/hishamkaram/delegation-layer/internal/provider/display/field"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 )
 
@@ -12,7 +13,7 @@ func event(line providerjson.Value, emit display.Emit) error {
 	if err != nil {
 		return err
 	}
-	name, err := required(fields, line, "type")
+	name, err := field.Required(fields, line, "type")
 	if err != nil {
 		return err
 	}
@@ -24,13 +25,13 @@ func event(line providerjson.Value, emit display.Emit) error {
 	case "thread.started", "turn.started", "turn.completed":
 		return nil
 	case "item.started", "item.updated", "item.completed":
-		value, err := required(fields, line, "item")
+		value, err := field.Required(fields, line, "item")
 		if err != nil {
 			return err
 		}
 		return convertItem(value, "", kind == "item.completed", emit)
 	case "error":
-		return notice(display.Error, fields, line, "message", emit)
+		return field.Notice(display.Error, fields, line, "message", emit)
 	case "turn.failed":
 		return nestedNotice(fields, line, "error", emit)
 	default:

@@ -58,8 +58,9 @@ const (
 
 // State is what a task is doing now. LastOutputAt is set only for Unknown,
 // where it is the last sign of life; it never proves that the task runs.
-// Detail is set only for Working, by package workingdetail: one line about the
-// newest command or text in the output. It is help for a person, not evidence.
+// Detail is set only by package workingdetail: one line about the newest command
+// or text of a Working task, or the newest warning of a Starting one. It is help
+// for a person, not evidence.
 type State struct {
 	Name         Name   `json:"state"`
 	Reason       Reason `json:"reason,omitempty"`

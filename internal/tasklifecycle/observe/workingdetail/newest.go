@@ -1,4 +1,5 @@
-// Package workingdetail says in one line what a working task does right now.
+// Package workingdetail says in one line what a working task does right now, or
+// what a starting task warns about.
 // It reads what the provider printed last, so it helps a person and proves
 // nothing about the task.
 package workingdetail
@@ -15,9 +16,8 @@ import (
 // maxBytes bounds the line shown to a person.
 const maxBytes = 256
 
-// newest returns the last thing among the running tools and the text in whole
-// lines of output. It is empty when they show neither.
-func newest(output []byte, converter display.Converter) (string, error) {
+// follow reads whole lines of output in order.
+func follow(output []byte, converter display.Converter) (progress, error) {
 	now := progress{texts: map[string]string{}, tools: map[string]display.Tool{}}
 	for len(output) > 0 {
 		line, rest, finished := bytes.Cut(output, []byte{'\n'})
@@ -26,10 +26,10 @@ func newest(output []byte, converter display.Converter) (string, error) {
 		}
 		output = rest
 		if err := converter.Line(providerjson.Value{Reader: bytes.NewReader(line), End: int64(len(line))}, now.add); err != nil {
-			return "", err
+			return progress{}, err
 		}
 	}
-	return now.line(), nil
+	return now, nil
 }
 
 // step is one item that is still worth showing.
@@ -37,9 +37,10 @@ type step struct{ item, text string }
 
 // progress keeps the items in the order in which they last changed.
 type progress struct {
-	steps []step
-	texts map[string]string
-	tools map[string]display.Tool
+	steps   []step
+	texts   map[string]string
+	tools   map[string]display.Tool
+	warning string
 }
 
 func (p *progress) add(output display.Output) error {
@@ -62,7 +63,11 @@ func (p *progress) add(output display.Output) error {
 		default:
 			p.change(tool.Item, tool.Name+": "+tool.Summary)
 		}
-	case display.KindNotice, display.KindUnknown, display.KindUnreadable:
+	case display.KindNotice:
+		if output.Notice.Level == display.Warning {
+			p.warning = output.Notice.Text
+		}
+	case display.KindUnknown, display.KindUnreadable:
 	}
 	return nil
 }
@@ -80,7 +85,12 @@ func (p *progress) change(item, text string) {
 	}
 }
 
-func (p *progress) line() string {
+// newestWarning is what holds a task that starts, if anything does.
+func (p *progress) newestWarning() string { return plain(p.warning) }
+
+// newestStep is the last thing among the running tools and the text. It is
+// empty when the output shows neither.
+func (p *progress) newestStep() string {
 	if len(p.steps) == 0 {
 		return ""
 	}

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/hishamkaram/delegation-layer/internal/provider/display"
+	"github.com/hishamkaram/delegation-layer/internal/provider/display/field"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson/fieldfault"
 )
@@ -31,7 +32,7 @@ func convertItem(value providerjson.Value, turn string, ended bool, emit display
 	if err != nil {
 		return err
 	}
-	kind, err := required(fields, value, "type")
+	kind, err := field.Required(fields, value, "type")
 	if err != nil {
 		return err
 	}
@@ -79,7 +80,7 @@ func message(i item, emit display.Emit) error {
 	if !i.ended {
 		return nil
 	}
-	written, err := required(i.fields, i.value, "text")
+	written, err := field.Required(i.fields, i.value, "text")
 	if err != nil {
 		return err
 	}
@@ -88,7 +89,7 @@ func message(i item, emit display.Emit) error {
 
 // itemWarning: Codex calls these items errors and defines them as not fatal.
 func itemWarning(i item, emit display.Emit) error {
-	return notice(display.Warning, i.fields, i.value, "message", emit)
+	return field.Notice(display.Warning, i.fields, i.value, "message", emit)
 }
 
 func command(i item, emit display.Emit) error {
@@ -102,7 +103,7 @@ func command(i item, emit display.Emit) error {
 	if i.ended {
 		var output display.Tail
 		for _, name := range []string{"aggregated_output", "aggregatedOutput"} {
-			if printed, ok := present(i.fields, name); ok {
+			if printed, ok := field.Present(i.fields, name); ok {
 				if err = output.Add(printed); err != nil {
 					return err
 				}
@@ -115,7 +116,7 @@ func command(i item, emit display.Emit) error {
 
 func (i item) exitCode() (*int, error) {
 	for _, name := range []string{"exit_code", "exitCode"} {
-		value, ok := present(i.fields, name)
+		value, ok := field.Present(i.fields, name)
 		if !ok {
 			continue
 		}
@@ -137,7 +138,7 @@ func fileChange(i item, emit display.Emit) error {
 	if err != nil {
 		return err
 	}
-	if changes, ok := present(i.fields, "changes"); ok {
+	if changes, ok := field.Present(i.fields, "changes"); ok {
 		if tool.Summary, tool.SummaryTruncated, err = changeSummary(changes); err != nil {
 			return err
 		}
@@ -146,11 +147,11 @@ func fileChange(i item, emit display.Emit) error {
 }
 
 func serverTool(i item, emit display.Emit) error {
-	server, _, err := text(i.fields, "server", display.MaxNameBytes/2-1)
+	server, _, err := field.Text(i.fields, "server", display.MaxNameBytes/2-1)
 	if err != nil {
 		return err
 	}
-	name, _, err := text(i.fields, "tool", display.MaxNameBytes/2)
+	name, _, err := field.Text(i.fields, "tool", display.MaxNameBytes/2)
 	if err != nil {
 		return err
 	}
@@ -158,7 +159,7 @@ func serverTool(i item, emit display.Emit) error {
 	if err != nil {
 		return err
 	}
-	if arguments, ok := present(i.fields, "arguments"); ok {
+	if arguments, ok := field.Present(i.fields, "arguments"); ok {
 		if tool.Summary, tool.SummaryTruncated, err = display.HeadJSON(arguments, display.MaxSummaryBytes); err != nil {
 			return err
 		}
@@ -174,18 +175,18 @@ func serverTool(i item, emit display.Emit) error {
 // returned joins the texts that a server tool gave back or failed with.
 func (i item) returned() (*display.ToolOutput, error) {
 	var output display.Tail
-	if failure, ok := present(i.fields, "error"); ok {
-		if err := addTexts(&output, failure, "message"); err != nil {
+	if failure, ok := field.Present(i.fields, "error"); ok {
+		if err := field.AddText(&output, failure, "message"); err != nil {
 			return nil, err
 		}
 	}
-	if result, ok := present(i.fields, "result"); ok {
+	if result, ok := field.Present(i.fields, "result"); ok {
 		fields, err := result.Object("content")
 		if err != nil {
 			return nil, err
 		}
-		if content, sent := present(fields, "content"); sent {
-			if err = addContent(&output, content); err != nil {
+		if content, sent := field.Present(fields, "content"); sent {
+			if err = field.AddContent(&output, content); err != nil {
 				return nil, err
 			}
 		}
@@ -193,23 +194,8 @@ func (i item) returned() (*display.ToolOutput, error) {
 	return output.Output(), nil
 }
 
-func addContent(output *display.Tail, content providerjson.Value) error {
-	return content.Array(func(block providerjson.Value) error { return addTexts(output, block, "text") })
-}
-
-func addTexts(output *display.Tail, object providerjson.Value, name string) error {
-	fields, err := object.Object(name)
-	if err != nil {
-		return err
-	}
-	if written, ok := present(fields, name); ok {
-		return output.Add(written)
-	}
-	return nil
-}
-
 func namedTool(i item, emit display.Emit) error {
-	name, _, err := text(i.fields, "tool", display.MaxNameBytes)
+	name, _, err := field.Text(i.fields, "tool", display.MaxNameBytes)
 	if err != nil {
 		return err
 	}
@@ -217,9 +203,9 @@ func namedTool(i item, emit display.Emit) error {
 	if err != nil {
 		return err
 	}
-	if content, ok := present(i.fields, "contentItems"); ok && i.ended {
+	if content, ok := field.Present(i.fields, "contentItems"); ok && i.ended {
 		var output display.Tail
-		if err = addContent(&output, content); err != nil {
+		if err = field.AddContent(&output, content); err != nil {
 			return err
 		}
 		tool.Output = output.Output()
@@ -240,7 +226,7 @@ func todoList(i item, emit display.Emit) error {
 	if err != nil {
 		return err
 	}
-	steps, err := required(i.fields, i.value, "items")
+	steps, err := field.Required(i.fields, i.value, "items")
 	if err != nil {
 		return err
 	}
@@ -263,12 +249,12 @@ func step(name string) itemConverter {
 // tool fills what every tool has. summary names the string field to show.
 func (i item) tool(name, summary string) (display.Tool, error) {
 	tool := display.Tool{Item: i.key, Name: name}
-	reported, _, err := text(i.fields, "status", display.MaxNameBytes)
+	reported, _, err := field.Text(i.fields, "status", display.MaxNameBytes)
 	if err != nil {
 		return tool, err
 	}
 	tool.Status = i.status(reported)
-	tool.Summary, tool.SummaryTruncated, err = text(i.fields, summary, display.MaxSummaryBytes)
+	tool.Summary, tool.SummaryTruncated, err = field.Text(i.fields, summary, display.MaxSummaryBytes)
 	return tool, err
 }
 
@@ -292,7 +278,7 @@ func changeSummary(changes providerjson.Value) (string, bool, error) {
 		if err != nil {
 			return err
 		}
-		path, _, err := text(fields, "path", display.MaxSummaryBytes)
+		path, _, err := field.Text(fields, "path", display.MaxSummaryBytes)
 		if err != nil {
 			return err
 		}
@@ -309,7 +295,7 @@ func changeSummary(changes providerjson.Value) (string, bool, error) {
 
 // changeKind reads "add" from codex exec and {"type":"add"} from the app server.
 func changeKind(fields map[string]providerjson.Value) (string, error) {
-	kind, ok := present(fields, "kind")
+	kind, ok := field.Present(fields, "kind")
 	if !ok {
 		return "change", nil
 	}
@@ -321,7 +307,7 @@ func changeKind(fields map[string]providerjson.Value) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	name, _, err := text(nested, "type", maxIdentifierBytes)
+	name, _, err := field.Text(nested, "type", maxIdentifierBytes)
 	return name, err
 }
 
@@ -341,7 +327,7 @@ func planSummary(steps providerjson.Value, textField string) (string, bool, erro
 		if err != nil {
 			return err
 		}
-		words, _, err := text(fields, textField, display.MaxSummaryBytes)
+		words, _, err := field.Text(fields, textField, display.MaxSummaryBytes)
 		if err != nil {
 			return err
 		}
@@ -357,7 +343,7 @@ func planSummary(steps providerjson.Value, textField string) (string, bool, erro
 }
 
 func stepMark(fields map[string]providerjson.Value) (string, error) {
-	if done, ok := present(fields, "completed"); ok {
+	if done, ok := field.Present(fields, "completed"); ok {
 		raw, err := done.Raw(8)
 		if err != nil {
 			return "", err
@@ -367,7 +353,7 @@ func stepMark(fields map[string]providerjson.Value) (string, error) {
 		}
 		return "[ ]", nil
 	}
-	status, _, err := text(fields, "status", maxIdentifierBytes)
+	status, _, err := field.Text(fields, "status", maxIdentifierBytes)
 	switch status {
 	case "completed":
 		return "[x]", err

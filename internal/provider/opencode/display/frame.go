@@ -2,6 +2,7 @@ package display
 
 import (
 	"github.com/hishamkaram/delegation-layer/internal/provider/display"
+	"github.com/hishamkaram/delegation-layer/internal/provider/display/field"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 )
 
@@ -9,10 +10,10 @@ import (
 // itself, which the task's journal already shows; a reply is shown only when it
 // says what went wrong.
 func frame(line providerjson.Value, fields map[string]providerjson.Value, emit display.Emit) error {
-	if failure, failed := present(fields, "error"); failed {
+	if failure, failed := field.Present(fields, "error"); failed {
 		return failureNotice(failure, emit)
 	}
-	method, _, err := text(fields, "method", display.MaxNameBytes)
+	method, _, err := field.Text(fields, "method", display.MaxNameBytes)
 	if err != nil || method != "session/update" {
 		return err
 	}
@@ -20,7 +21,7 @@ func frame(line providerjson.Value, fields map[string]providerjson.Value, emit d
 	if err != nil {
 		return err
 	}
-	value, err := required(params, line, "update")
+	value, err := field.Required(params, line, "update")
 	if err != nil {
 		return err
 	}
@@ -32,7 +33,7 @@ func update(value providerjson.Value, emit display.Emit) error {
 	if err != nil {
 		return err
 	}
-	name, err := required(fields, value, "sessionUpdate")
+	name, err := field.Required(fields, value, "sessionUpdate")
 	if err != nil {
 		return err
 	}
@@ -60,7 +61,7 @@ func messagePiece(value providerjson.Value, fields map[string]providerjson.Value
 		return err
 	}
 	// An older OpenCode names no message. Its text then forms one item.
-	message, _, err := text(fields, "messageId", maxIdentifierBytes)
+	message, _, err := field.Text(fields, "messageId", maxIdentifierBytes)
 	if err != nil {
 		return err
 	}
@@ -68,7 +69,7 @@ func messagePiece(value providerjson.Value, fields map[string]providerjson.Value
 	if err != nil {
 		return err
 	}
-	written, isText := present(content, "text")
+	written, isText := field.Present(content, "text")
 	if !isText {
 		return nil
 	}
@@ -86,15 +87,15 @@ func toolUpdate(value providerjson.Value, fields map[string]providerjson.Value, 
 	if err != nil {
 		return err
 	}
-	status, _, err := text(fields, "status", display.MaxNameBytes)
+	status, _, err := field.Text(fields, "status", display.MaxNameBytes)
 	if err != nil {
 		return err
 	}
 	tool := display.Tool{Item: item + call, Status: toolStatus(status)}
-	if tool.Name, _, err = text(fields, "name", display.MaxNameBytes); err != nil {
+	if tool.Name, _, err = field.Text(fields, "name", display.MaxNameBytes); err != nil {
 		return err
 	}
-	if tool.Summary, tool.SummaryTruncated, err = text(fields, "title", display.MaxSummaryBytes); err != nil {
+	if tool.Summary, tool.SummaryTruncated, err = field.Text(fields, "title", display.MaxSummaryBytes); err != nil {
 		return err
 	}
 	if tool.Summary == tool.Name {
@@ -113,7 +114,7 @@ func toolUpdate(value providerjson.Value, fields map[string]providerjson.Value, 
 
 // printed joins the texts that a finished tool gave back.
 func printed(fields map[string]providerjson.Value) (*display.ToolOutput, error) {
-	content, ok := present(fields, "content")
+	content, ok := field.Present(fields, "content")
 	if !ok {
 		return nil, nil
 	}
@@ -123,18 +124,11 @@ func printed(fields map[string]providerjson.Value) (*display.ToolOutput, error) 
 		if err != nil {
 			return err
 		}
-		inner, ok := present(outer, "content")
+		inner, ok := field.Present(outer, "content")
 		if !ok {
 			return nil
 		}
-		words, err := inner.Object("text")
-		if err != nil {
-			return err
-		}
-		if written, isText := present(words, "text"); isText {
-			return output.Add(written)
-		}
-		return nil
+		return field.AddText(&output, inner, "text")
 	})
 	return output.Output(), err
 }
@@ -153,7 +147,7 @@ func toolStatus(status string) display.Status {
 // itemKey starts the key of an item. A child session numbers its own items.
 func itemKey(fields map[string]providerjson.Value) (string, error) {
 	const name = "opencode/child-session"
-	meta, ok := present(fields, "_meta")
+	meta, ok := field.Present(fields, "_meta")
 	if !ok {
 		return "", nil
 	}
@@ -161,7 +155,7 @@ func itemKey(fields map[string]providerjson.Value) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	value, tagged := present(tags, name)
+	value, tagged := field.Present(tags, name)
 	if !tagged {
 		return "", nil
 	}
