@@ -427,7 +427,11 @@ repair again.
 
 `provider_startup_failed` means a process exited with a positive status
 before structured events. It does not identify authentication or configuration
-as the cause. Preserve the task and reported diagnostics.
+as the cause. Preserve the task and reported diagnostics. A missing Codex
+sign-in reports `provider_authentication_failed` instead, in ordinary and
+interactive tasks: run `codex login` in the context the task uses, then start a
+new task. For a custom Codex provider with its own token, renew that token
+instead.
 
 A provider may reject a model, deny a command under its native restrictions,
 or change its output contract. Compare the reported evidence with the

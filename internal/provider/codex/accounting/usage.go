@@ -11,9 +11,9 @@ import (
 	taskusage "github.com/hishamkaram/delegation-layer/internal/task/usage"
 )
 
-// Totals mirrors the five counters copied by the observed Codex event
-// processor from ThreadTokenUsage.total. Pointers preserve a missing counter;
-// no task delta or synthetic total is calculated.
+// Totals mirrors the five counters of codex exec, which come from
+// ThreadTokenUsage.total. Pointers preserve a missing counter; no task delta
+// or synthetic total is calculated.
 type Totals struct {
 	present     bool
 	unreliable  bool
@@ -95,26 +95,34 @@ func ParseCurrent(value providerjson.Value) *Totals {
 	if usageErr != nil {
 		return &Totals{present: true, unreliable: true}
 	} else if usage, ok := usageFields["usage"]; ok {
-		totals, reliable := parseCurrentUsage(usage)
+		totals, reliable := parseCurrentUsage(usage, execCounters)
 		totals.unreliable = !reliable
 		return totals
 	}
 	return nil
 }
 
-func parseCurrentUsage(value providerjson.Value) (*Totals, bool) {
+// counterNames are the five counters in the spelling of one Codex output.
+type counterNames struct{ input, cachedInput, cacheWrite, output, reasoning string }
+
+var (
+	execCounters      = counterNames{"input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens"}
+	appServerCounters = counterNames{"inputTokens", "cachedInputTokens", "cacheWriteInputTokens", "outputTokens", "reasoningOutputTokens"}
+)
+
+func parseCurrentUsage(value providerjson.Value, names counterNames) (*Totals, bool) {
 	usage := &Totals{present: true}
-	fields, err := value.Object("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens")
+	fields, err := value.Object(names.input, names.cachedInput, names.cacheWrite, names.output, names.reasoning)
 	if err != nil {
 		return usage, false
 	}
 	reliable := true
 	known := 0
-	usage.input, reliable = currentUsageCounter(fields, "input_tokens", reliable, &known)
-	usage.cachedInput, reliable = currentUsageCounter(fields, "cached_input_tokens", reliable, &known)
-	usage.cacheWrite, reliable = currentUsageCounter(fields, "cache_write_input_tokens", reliable, &known)
-	usage.output, reliable = currentUsageCounter(fields, "output_tokens", reliable, &known)
-	usage.reasoning, reliable = currentUsageCounter(fields, "reasoning_output_tokens", reliable, &known)
+	usage.input, reliable = currentUsageCounter(fields, names.input, reliable, &known)
+	usage.cachedInput, reliable = currentUsageCounter(fields, names.cachedInput, reliable, &known)
+	usage.cacheWrite, reliable = currentUsageCounter(fields, names.cacheWrite, reliable, &known)
+	usage.output, reliable = currentUsageCounter(fields, names.output, reliable, &known)
+	usage.reasoning, reliable = currentUsageCounter(fields, names.reasoning, reliable, &known)
 	if known == 0 {
 		reliable = false
 	}

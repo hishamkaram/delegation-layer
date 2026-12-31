@@ -9,10 +9,14 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
+	"github.com/hishamkaram/delegation-layer/internal/provider/codex/accounting"
 	cxargs "github.com/hishamkaram/delegation-layer/internal/provider/codex/arguments"
 	cxcontract "github.com/hishamkaram/delegation-layer/internal/provider/codex/contract"
 	cxidentity "github.com/hishamkaram/delegation-layer/internal/provider/codex/identity"
+	"github.com/hishamkaram/delegation-layer/internal/provider/codex/interaction/guidance"
+	"github.com/hishamkaram/delegation-layer/internal/provider/codex/interaction/turnanswers"
 	cxoutcome "github.com/hishamkaram/delegation-layer/internal/provider/codex/internal/outcome"
+	"github.com/hishamkaram/delegation-layer/internal/provider/codex/settings"
 	"github.com/hishamkaram/delegation-layer/internal/provider/codex/streamfield"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -33,26 +37,34 @@ type appServerEnvelope struct {
 }
 
 type appServerProtocol struct {
-	request       taskspec.TaskRecord
-	expected      tasksession.SessionExpectation
-	record        func(tasksession.SessionIdentity) error
-	brief         string
-	phase         int
-	threadID      string
-	turnID        string
-	completed     bool
-	failed        bool
-	replay        bool
-	final         string
-	finalStart    int64
-	finalEnd      int64
-	finalSeen     bool
-	finalNonblank bool
-	requests      map[string]json.RawMessage
-	steering      map[string]bool
-	agentItems    map[string]bool
-	revision      Revision
-	startedIn     func(reported string) bool
+	request        taskspec.TaskRecord
+	expected       tasksession.SessionExpectation
+	record         func(tasksession.SessionIdentity) error
+	brief          string
+	phase          int
+	threadID       string
+	turnID         string
+	completed      bool
+	failed         bool
+	signInRejected bool
+	replay         bool
+	final          string // interactive-v1 only; later revisions use answers
+	answers        turnanswers.Selection
+	line           uint64 // of the record being replayed; live capture has none
+	usage          accounting.Turn
+	requests       map[string]json.RawMessage
+	steering       map[string]bool   // revisions before Current
+	guidance       *guidance.Tracker // Current
+	agentItems     map[string]bool
+	revision       Revision
+	startedIn      func(reported string) bool
+}
+
+func newReplayProtocol(expected tasksession.SessionExpectation, revision Revision) *appServerProtocol {
+	return &appServerProtocol{
+		expected: expected, phase: 1, replay: true, revision: revision,
+		requests: map[string]json.RawMessage{}, steering: map[string]bool{}, agentItems: map[string]bool{}, guidance: guidance.NewReplay(),
+	}
 }
 
 // NewProtocol returns the live protocol for a task. startedIn reports whether
@@ -67,7 +79,10 @@ func NewProtocol(request taskspec.TaskRecord, expected tasksession.SessionExpect
 	if !expected.Required && expected.ID != "" {
 		return nil, taskfault.ErrIdentityMismatch
 	}
-	return &appServerProtocol{request: request, expected: expected, record: record, requests: map[string]json.RawMessage{}, steering: map[string]bool{}, agentItems: make(map[string]bool), revision: revision, startedIn: startedIn}, nil
+	return &appServerProtocol{
+		request: request, expected: expected, record: record, revision: revision, startedIn: startedIn,
+		requests: map[string]json.RawMessage{}, steering: map[string]bool{}, agentItems: map[string]bool{}, guidance: guidance.New(),
+	}, nil
 }
 
 func (p *appServerProtocol) UseRecordCapture() bool { return p.revision.UsesRecordCapture() }
@@ -112,7 +127,7 @@ func (p *appServerProtocol) response(envelope appServerEnvelope) (exectransport.
 	if err := json.Unmarshal(envelope.ID, &id); err != nil {
 		return exectransport.InteractionUpdate{}, err
 	}
-	if strings.HasPrefix(id, "delegate-steer-") {
+	if strings.HasPrefix(id, steerRequestPrefix) {
 		return p.steerResponse(id, envelope)
 	}
 	if len(envelope.Error) > 0 && string(envelope.Error) != "null" {
@@ -142,6 +157,9 @@ func (p *appServerProtocol) startThread() (exectransport.InteractionUpdate, erro
 	if p.request.RequestedConfig.Model != "" {
 		params["model"] = p.request.RequestedConfig.Model
 	}
+	if effort := cxargs.NativeEffort(p.request.RequestedConfig.Effort); effort != "" && p.revision.matchesExec() {
+		params["config"] = map[string]string{"model_reasoning_effort": effort}
+	}
 	method := "thread/start"
 	if p.expected.Required {
 		method = "thread/resume"
@@ -168,20 +186,23 @@ func (p *appServerProtocol) startTurn(result json.RawMessage) (exectransport.Int
 	if err := json.Unmarshal(result, &response); err != nil {
 		return exectransport.InteractionUpdate{}, err
 	}
-	return p.submitBrief(response.Thread.ID, response.Sandbox.Type, providerjson.Value{Reader: bytes.NewReader(result), End: int64(len(result))})
+	return p.submitBrief(response.Thread.ID, settings.Reported{Sandbox: response.Sandbox.Type}, providerjson.Value{Reader: bytes.NewReader(result), End: int64(len(result))})
 }
 
 // submitBrief accepts the thread Codex set up and starts its first turn. The
-// directory is confirmed only live: replay has no task directory to compare.
-func (p *appServerProtocol) submitBrief(threadID, sandbox string, result providerjson.Value) (exectransport.InteractionUpdate, error) {
+// directory and settings are confirmed only live: replay has no request to
+// compare them with.
+func (p *appServerProtocol) submitBrief(threadID string, reported settings.Reported, result providerjson.Value) (exectransport.InteractionUpdate, error) {
 	if !cxidentity.MatchesExpectation(p.expected, threadID) {
 		return exectransport.InteractionUpdate{}, taskfault.ErrIdentityMismatch
 	}
-	if !p.replay && !p.startedIn(reportedDirectory(result)) {
-		return exectransport.InteractionUpdate{}, cxoutcome.ErrStartupDirectory
-	}
-	if p.request.Mode == cxcontract.UnrestrictedMode && sandbox != "dangerFullAccess" {
-		return exectransport.InteractionUpdate{}, cxoutcome.ErrFullAccessUnconfirmed
+	if !p.replay {
+		if !p.startedIn(reportedDirectory(result)) {
+			return exectransport.InteractionUpdate{}, cxoutcome.ErrStartupDirectory
+		}
+		if err := p.confirmSettings(reported); err != nil {
+			return exectransport.InteractionUpdate{}, err
+		}
 	}
 	p.threadID = threadID
 	p.phase = 3
@@ -191,12 +212,19 @@ func (p *appServerProtocol) submitBrief(threadID, sandbox string, result provide
 		}
 	}
 	params := map[string]any{"threadId": p.threadID, "input": appServerText(p.brief)}
-	if effort := p.request.RequestedConfig.Effort; effort != "" && effort != "default" {
+	if effort := cxargs.NativeEffort(p.request.RequestedConfig.Effort); effort != "" && !p.revision.matchesExec() {
 		params["effort"] = effort
 	}
 	frame, err := appServerFrame("delegate-turn", "turn/start", params)
 	p.brief = ""
 	return exectransport.InteractionUpdate{Outbound: [][]byte{frame}}, err
+}
+
+func (p *appServerProtocol) confirmSettings(reported settings.Reported) error {
+	if p.revision.matchesExec() {
+		return settings.Confirm(p.request, reported)
+	}
+	return settings.ConfirmFullAccess(p.request, reported)
 }
 
 // reportedDirectory returns the directory in a thread response. A missing or
@@ -399,11 +427,14 @@ func (p *appServerProtocol) Encode(message taskinteraction.InteractionMessage) (
 	}
 	switch message.Kind {
 	case "steer":
+		if p.revision.matchesExec() {
+			return p.encodeGuidance(message)
+		}
 		if len(p.steering) >= cxcontract.MaxTrackedItems {
 			return nil, taskinteraction.ErrInteractionUnavailable
 		}
 		p.steering[message.ID] = true
-		return appServerFrame("delegate-steer-"+message.ID, "turn/steer", map[string]any{"threadId": p.threadID, "expectedTurnId": p.turnID, "input": appServerText(message.Text)})
+		return appServerFrame(steerRequestPrefix+message.ID, "turn/steer", map[string]any{"threadId": p.threadID, "expectedTurnId": p.turnID, "input": appServerText(message.Text)})
 	case "reply":
 		nativeID, exists := p.requests[message.RequestID]
 		if !exists {
@@ -420,7 +451,7 @@ func (p *appServerProtocol) Encode(message taskinteraction.InteractionMessage) (
 }
 
 func (p *appServerProtocol) steerResponse(id string, envelope appServerEnvelope) (exectransport.InteractionUpdate, error) {
-	messageID := strings.TrimPrefix(id, "delegate-steer-")
+	messageID := strings.TrimPrefix(id, steerRequestPrefix)
 	if p.replay {
 		return exectransport.InteractionUpdate{}, recordid.ValidateTaskID(messageID)
 	}
@@ -431,7 +462,7 @@ func (p *appServerProtocol) steerResponse(id string, envelope appServerEnvelope)
 	delivery := taskinteraction.InteractionDelivery{MessageID: messageID, State: "acknowledged"}
 	if len(envelope.Error) > 0 && string(envelope.Error) != "null" {
 		delivery.State = "rejected"
-		delivery.Reason = "Codex rejected steering"
+		delivery.Reason = steeringRejected
 	} else {
 		var result struct {
 			TurnID string `json:"turnId"`

@@ -10,10 +10,15 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	answertext "github.com/hishamkaram/delegation-layer/internal/provider/codex/answer"
 	cxcontract "github.com/hishamkaram/delegation-layer/internal/provider/codex/contract"
+	"github.com/hishamkaram/delegation-layer/internal/provider/codex/interaction/questions"
+	"github.com/hishamkaram/delegation-layer/internal/provider/codex/interaction/turnanswers"
 	cxoutcome "github.com/hishamkaram/delegation-layer/internal/provider/codex/internal/outcome"
+	"github.com/hishamkaram/delegation-layer/internal/provider/codex/settings"
+	"github.com/hishamkaram/delegation-layer/internal/provider/codex/signin"
 	"github.com/hishamkaram/delegation-layer/internal/provider/codex/streamfield"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	authdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/authentication"
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
@@ -23,6 +28,7 @@ import (
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
+	taskusage "github.com/hishamkaram/delegation-layer/internal/task/usage"
 )
 
 func evaluateCurrentInteraction(v interactionInterpreter, input predicate.Input, raw predicate.Evidence, out io.Writer) (taskinterpretation.Interpretation, error) {
@@ -39,46 +45,58 @@ func evaluateCurrentInteractionAgainst(v interactionInterpreter, input predicate
 	if raw == nil || out == nil {
 		return taskinterpretation.Interpretation{}, task.ErrEvidenceFault
 	}
-	p := &appServerProtocol{expected: input.ExpectedSession, phase: 1, requests: map[string]json.RawMessage{}, steering: map[string]bool{}, agentItems: make(map[string]bool), replay: true, revision: v.revision}
+	p := newReplayProtocol(input.ExpectedSession, v.revision)
 	readErr, semanticErr := readCurrentInteraction(raw, p)
 	if readErr != nil {
 		return taskinterpretation.Interpretation{}, readErr
 	}
 	if refusal := cxoutcome.SealRefusal(input.Seal); refusal != "" {
-		result := cxoutcome.Rejected(refusal)
-		result.Diagnostics = []outputdiagnostic.OutputDiagnostic{cxoutcome.Diagnostic(nil, refusal)}
-		return result, nil
+		if semanticErr == nil && p.signInExplains(input) {
+			return p.reject(refusal, authdiagnostic.ProviderSignInFailureDiagnostic()), nil
+		}
+		return p.reject(refusal, cxoutcome.Diagnostic(nil, refusal)), nil
 	}
-	completeErr := p.Complete()
 	if semanticErr == nil {
-		semanticErr = completeErr
+		semanticErr = p.Complete()
 	}
 	if semanticErr != nil {
-		result := cxoutcome.Rejected(cxoutcome.Incomplete)
-		result.Diagnostics = []outputdiagnostic.OutputDiagnostic{cxoutcome.Diagnostic(semanticErr, cxoutcome.Incomplete)}
-		return currentInteractionRejection(result)
+		return p.reject(cxoutcome.Incomplete, cxoutcome.Diagnostic(semanticErr, cxoutcome.Incomplete)), nil
 	}
 	if !cxoutcome.IdentityMatches(input, p.threadID) {
-		result := cxoutcome.Rejected(cxoutcome.Identity)
-		result.Diagnostics = []outputdiagnostic.OutputDiagnostic{cxoutcome.Diagnostic(nil, cxoutcome.Identity)}
-		return result, nil
+		return p.reject(cxoutcome.Identity, cxoutcome.Diagnostic(nil, cxoutcome.Identity)), nil
 	}
-	if !p.finalSeen || !p.finalNonblank {
-		result := cxoutcome.Rejected(cxoutcome.Empty)
-		result.Diagnostics = []outputdiagnostic.OutputDiagnostic{cxoutcome.Diagnostic(nil, cxoutcome.Empty)}
-		return result, nil
+	answers, nonblank := p.answers.Answers()
+	if !nonblank {
+		return p.reject(cxoutcome.Empty, cxoutcome.Diagnostic(nil, cxoutcome.Empty)), nil
 	}
-	if _, err := answertext.CopyInteractive(raw, p.finalStart, p.finalEnd, io.Discard); err != nil {
+	if err := answertext.CopyInteractive(raw, answers, out); err != nil {
 		return taskinterpretation.Interpretation{}, err
 	}
-	if _, err := answertext.CopyInteractive(raw, p.finalStart, p.finalEnd, out); err != nil {
-		return taskinterpretation.Interpretation{}, err
-	}
-	return taskinterpretation.Interpretation{Verdict: task.VerdictCommitted, Session: &tasksession.SessionIdentity{Provider: cxcontract.Provider, ConversationID: p.threadID}}, nil
+	return taskinterpretation.Interpretation{
+		Verdict:     task.VerdictCommitted,
+		Session:     &tasksession.SessionIdentity{Provider: cxcontract.Provider, ConversationID: p.threadID},
+		Usage:       p.usage.Totals().Records(taskusage.UsageReliabilityReported),
+		Diagnostics: p.warnings(),
+	}, nil
 }
 
-func currentInteractionRejection(result taskinterpretation.Interpretation) (taskinterpretation.Interpretation, error) {
-	return result, nil
+// warnings lists what may be missing beside the answers.
+func (p *appServerProtocol) warnings() []outputdiagnostic.OutputDiagnostic {
+	return append(p.usage.Totals().Warning(), p.answers.Diagnostics()...)
+}
+
+// reject explains the rejection first, before any warning.
+func (p *appServerProtocol) reject(refusal string, cause outputdiagnostic.OutputDiagnostic) taskinterpretation.Interpretation {
+	result := cxoutcome.RejectedWithUsage(refusal, p.usage.Totals().Records(taskusage.UsageReliabilityUnreliable))
+	result.Diagnostics = append([]outputdiagnostic.OutputDiagnostic{cause}, p.warnings()...)
+	return result
+}
+
+// signInExplains reports whether a refused login is the only reason the turn
+// failed. Live execution seals every failed turn with the same general error,
+// which would otherwise hide this cause.
+func (p *appServerProtocol) signInExplains(input predicate.Input) bool {
+	return p.signInRejected && cxoutcome.OnlyTurnFailed(input.Seal) && cxoutcome.IdentityMatches(input, p.threadID)
 }
 
 func (v interactionInterpreter) CanRecover(source predicateref.PredicateRef) bool {
@@ -136,11 +154,11 @@ func (p *appServerProtocol) currentResponse(fields map[string]providerjson.Value
 	if err != nil {
 		return exectransport.InteractionUpdate{}, err
 	}
-	if strings.HasPrefix(id, "delegate-steer-") {
+	if strings.HasPrefix(id, steerRequestPrefix) {
 		return p.currentSteerResponse(id, fields)
 	}
 	if errorValue, exists := fields["error"]; exists {
-		null, nullErr := currentValueIsNull(errorValue)
+		null, nullErr := streamfield.IsNull(errorValue)
 		if nullErr != nil {
 			return exectransport.InteractionUpdate{}, nullErr
 		}
@@ -187,33 +205,7 @@ func (p *appServerProtocol) startTurnRecord(result providerjson.Value) (exectran
 	if err != nil {
 		return exectransport.InteractionUpdate{}, taskfault.ErrIdentityMismatch
 	}
-	sandbox := ""
-	if p.request.Mode == cxcontract.UnrestrictedMode {
-		sandbox = reportedSandbox(result)
-	}
-	return p.submitBrief(threadID, sandbox, result)
-}
-
-// reportedSandbox returns the sandbox type in a thread response. A missing or
-// unreadable report confirms no sandbox and returns the empty string.
-func reportedSandbox(result providerjson.Value) string {
-	fields, err := result.Object("sandbox")
-	if err != nil {
-		return ""
-	}
-	sandbox, ok := fields["sandbox"]
-	if !ok {
-		return ""
-	}
-	fields, err = sandbox.Object("type")
-	if err != nil {
-		return ""
-	}
-	sandboxType, err := streamfield.RequiredString(fields, "type", streamfield.MaxItemTypeBytes)
-	if err != nil {
-		return ""
-	}
-	return sandboxType
+	return p.submitBrief(threadID, settings.Read(result), result)
 }
 
 func (p *appServerProtocol) turnResponseRecord(result providerjson.Value) (exectransport.InteractionUpdate, error) {
@@ -246,13 +238,19 @@ func (p *appServerProtocol) currentNotification(method string, nativeID []byte, 
 	case "turn/completed":
 		return p.currentTurnCompleted(fields)
 	case "item/completed":
-		return exectransport.InteractionUpdate{}, p.currentItemCompleted(fields, record)
+		return p.currentItemCompleted(fields, record)
 	case requestUserInputMethod:
 		return p.currentRequestInput(nativeID, fields)
 	case "serverRequest/resolved":
 		return p.currentRequestResolved(fields)
 	case "error":
 		return exectransport.InteractionUpdate{}, p.currentError(fields)
+	case "thread/tokenUsage/updated":
+		if p.revision.matchesExec() {
+			p.observeUsage(fields)
+			return exectransport.InteractionUpdate{}, nil
+		}
+		return p.unrecognizedMethod(method, nativeID, fields)
 	default:
 		return p.unrecognizedMethod(method, nativeID, fields)
 	}
@@ -355,6 +353,9 @@ func (p *appServerProtocol) currentTurnCompleted(fields map[string]providerjson.
 	if err != nil {
 		return exectransport.InteractionUpdate{}, err
 	}
+	if failed {
+		p.observeSignIn(turnFields["error"])
+	}
 	p.completed = true
 	p.failed = p.failed || failed
 	return exectransport.InteractionUpdate{Done: true}, nil
@@ -363,7 +364,7 @@ func (p *appServerProtocol) currentTurnCompleted(fields map[string]providerjson.
 func currentTurnFailedStatus(status string, fields map[string]providerjson.Value) (bool, error) {
 	failed := status != "completed"
 	if value, exists := fields["error"]; exists {
-		null, err := currentValueIsNull(value)
+		null, err := streamfield.IsNull(value)
 		if err != nil {
 			return false, err
 		}
@@ -372,66 +373,67 @@ func currentTurnFailedStatus(status string, fields map[string]providerjson.Value
 	return failed, nil
 }
 
-func (p *appServerProtocol) currentItemCompleted(fields map[string]providerjson.Value, record providerjson.Value) error {
+func (p *appServerProtocol) currentItemCompleted(fields map[string]providerjson.Value, record providerjson.Value) (exectransport.InteractionUpdate, error) {
 	params, err := streamfield.Params(fields)
 	if err != nil {
-		return err
+		return exectransport.InteractionUpdate{}, err
 	}
 	selected, err := params.Object("threadId", "turnId", "item")
 	if err != nil {
-		return err
+		return exectransport.InteractionUpdate{}, err
 	}
 	threadID, err := streamfield.RequiredString(selected, "threadId", streamfield.MaxItemIDBytes)
 	if err != nil {
-		return err
+		return exectransport.InteractionUpdate{}, err
 	}
 	if threadID != p.threadID {
-		return nil
+		return exectransport.InteractionUpdate{}, nil
 	}
 	turnID, err := streamfield.RequiredString(selected, "turnId", streamfield.MaxItemIDBytes)
 	if err != nil {
-		return err
+		return exectransport.InteractionUpdate{}, err
 	}
 	if turnID != p.turnID || p.completed {
-		return taskinteraction.ErrInteractionConflict
+		return exectransport.InteractionUpdate{}, taskinteraction.ErrInteractionConflict
 	}
-	return p.currentCompletedAgentMessage(selected, record)
-}
-
-func (p *appServerProtocol) currentCompletedAgentMessage(selected map[string]providerjson.Value, record providerjson.Value) error {
-	itemValue, ok := selected["item"]
+	item, ok := selected["item"]
 	if !ok {
-		return errors.New("codex app-server item is missing")
+		return exectransport.InteractionUpdate{}, errors.New("codex app-server item is missing")
 	}
-	itemFields, err := itemValue.Object("type")
+	itemFields, err := item.Object("type")
 	if err != nil {
-		return err
+		return exectransport.InteractionUpdate{}, err
 	}
 	typeName, err := streamfield.RequiredString(itemFields, "type", streamfield.MaxItemTypeBytes)
 	if err != nil {
-		return err
+		return exectransport.InteractionUpdate{}, err
 	}
-	if typeName != "agentMessage" {
-		return nil
+	switch {
+	case typeName == "agentMessage":
+		return exectransport.InteractionUpdate{}, p.currentCompletedAgentMessage(item, record)
+	case typeName == "userMessage" && p.revision.matchesExec():
+		return p.guidanceReturned(item)
+	default:
+		return exectransport.InteractionUpdate{}, nil
 	}
-	itemFields, err = itemValue.Object("type", "phase", "id")
+}
+
+func (p *appServerProtocol) currentCompletedAgentMessage(item, record providerjson.Value) error {
+	itemFields, err := item.Object("type", "phase", "id")
 	if err != nil {
 		return err
 	}
-	phase := ""
-	if phaseValue, exists := itemFields["phase"]; exists {
-		phase, err = phaseValue.String(streamfield.MaxItemTypeBytes)
-		if err != nil {
-			return err
-		}
+	phase, err := p.optionalText(itemFields, "phase", streamfield.MaxItemTypeBytes)
+	if err != nil {
+		return err
 	}
 	if err = p.recordCurrentAgentItem(itemFields); err != nil {
 		return err
 	}
-	if phase == "commentary" {
+	if !turnanswers.IsAnswer(phase) {
 		return nil
 	}
-	itemFields, err = itemValue.Object("type", "phase", "text")
+	itemFields, err = item.Object("type", "phase", "text")
 	if err != nil {
 		return err
 	}
@@ -443,11 +445,24 @@ func (p *appServerProtocol) currentCompletedAgentMessage(selected map[string]pro
 	if err != nil {
 		return err
 	}
-	p.finalStart = record.Start
-	p.finalEnd = record.End
-	p.finalSeen = true
-	p.finalNonblank = nonblank
+	p.answers.Complete(turnanswers.Message{Line: p.line, Start: record.Start, End: record.End, Phase: phase, Nonblank: nonblank})
 	return nil
+}
+
+// optionalText returns the empty string for an absent field. Codex writes a
+// missing value as null, which revisions before Current do not accept.
+func (p *appServerProtocol) optionalText(fields map[string]providerjson.Value, name string, limit int) (string, error) {
+	value, exists := fields[name]
+	if !exists {
+		return "", nil
+	}
+	if p.revision.matchesExec() {
+		null, err := streamfield.IsNull(value)
+		if err != nil || null {
+			return "", err
+		}
+	}
+	return value.String(limit)
 }
 
 func (p *appServerProtocol) recordCurrentAgentItem(itemFields map[string]providerjson.Value) error {
@@ -498,7 +513,7 @@ func (p *appServerProtocol) currentRequestInput(nativeID []byte, fields map[stri
 	}
 	blocking := false
 	if blockingValue, exists := selected["isBlocking"]; exists {
-		blocking, err = currentBool(blockingValue)
+		blocking, err = streamfield.Bool(blockingValue)
 		if err != nil {
 			return exectransport.InteractionUpdate{}, err
 		}
@@ -508,79 +523,12 @@ func (p *appServerProtocol) currentRequestInput(nativeID []byte, fields map[stri
 		return exectransport.InteractionUpdate{}, taskinteraction.ErrInteractionRequest
 	}
 	request := taskinteraction.InteractionRequest{ID: requestID, TurnID: p.turnID, Blocking: blocking}
-	request.Questions, err = currentQuestions(questionsValue)
+	request.Questions, err = questions.Parse(questionsValue)
 	if err != nil {
 		return exectransport.InteractionUpdate{}, err
 	}
 	p.requests[requestID] = json.RawMessage(nativeID)
 	return exectransport.InteractionUpdate{Events: []taskinteraction.InteractionEvent{{Kind: "request", Request: &request}}}, nil
-}
-
-func currentQuestions(value providerjson.Value) ([]taskinteraction.InteractionQuestion, error) {
-	var questions []taskinteraction.InteractionQuestion
-	err := value.Array(func(value providerjson.Value) error {
-		if len(questions) >= cxcontract.MaxInteractionQuestions {
-			return taskinteraction.ErrInteractionRequest
-		}
-		question, err := currentQuestion(value)
-		if err != nil {
-			return err
-		}
-		questions = append(questions, question)
-		return nil
-	})
-	return questions, err
-}
-
-func currentQuestion(value providerjson.Value) (taskinteraction.InteractionQuestion, error) {
-	fields, err := value.Object("id", "question", "isOther", "options")
-	if err != nil {
-		return taskinteraction.InteractionQuestion{}, err
-	}
-	id, err := streamfield.RequiredString(fields, "id", cxcontract.MaxInteractionQuestionID)
-	if err != nil || id == "" {
-		return taskinteraction.InteractionQuestion{}, taskinteraction.ErrInteractionRequest
-	}
-	text, err := streamfield.RequiredString(fields, "question", cxcontract.MaxInteractionQuestionText)
-	if err != nil {
-		return taskinteraction.InteractionQuestion{}, taskinteraction.ErrInteractionRequest
-	}
-	isOther := false
-	if otherValue, exists := fields["isOther"]; exists {
-		isOther, err = currentBool(otherValue)
-		if err != nil {
-			return taskinteraction.InteractionQuestion{}, taskinteraction.ErrInteractionRequest
-		}
-	}
-	question := taskinteraction.InteractionQuestion{ID: id, Text: text, FreeText: isOther}
-	if optionsValue, exists := fields["options"]; exists {
-		question.Options, err = currentQuestionOptions(optionsValue)
-		if err != nil {
-			return taskinteraction.InteractionQuestion{}, err
-		}
-	}
-	question.FreeText = question.FreeText || len(question.Options) == 0
-	return question, nil
-}
-
-func currentQuestionOptions(value providerjson.Value) ([]string, error) {
-	var options []string
-	err := value.Array(func(value providerjson.Value) error {
-		if len(options) >= cxcontract.MaxInteractionOptions {
-			return taskinteraction.ErrInteractionRequest
-		}
-		fields, err := value.Object("label")
-		if err != nil {
-			return err
-		}
-		label, err := streamfield.RequiredString(fields, "label", cxcontract.MaxInteractionOptionLabel)
-		if err != nil || label == "" {
-			return taskinteraction.ErrInteractionRequest
-		}
-		options = append(options, label)
-		return nil
-	})
-	return options, err
 }
 
 func (p *appServerProtocol) currentRequestResolved(fields map[string]providerjson.Value) (exectransport.InteractionUpdate, error) {
@@ -637,7 +585,7 @@ func (p *appServerProtocol) currentError(fields map[string]providerjson.Value) e
 	if !retryOK || !errorOK {
 		return task.ErrEvidenceFault
 	}
-	willRetry, err := currentBool(willRetryValue)
+	willRetry, err := streamfield.Bool(willRetryValue)
 	if err != nil {
 		return err
 	}
@@ -654,12 +602,56 @@ func (p *appServerProtocol) currentError(fields map[string]providerjson.Value) e
 	if turnID != p.turnID {
 		return taskfault.ErrIdentityMismatch
 	}
-	p.failed = p.failed || !willRetry
+	if !willRetry {
+		p.failed = true
+		p.observeSignIn(errorValue)
+	}
 	return nil
 }
 
+// observeSignIn records a refused login from an error that ended the turn.
+func (p *appServerProtocol) observeSignIn(failure providerjson.Value) {
+	if p.revision.matchesExec() && failure.Reader != nil && signin.Rejected(failure) {
+		p.signInRejected = true
+	}
+}
+
+// observeUsage adds an update for the root turn. A resumed thread first
+// repeats the totals of an earlier turn. Usage is advisory, so an unreadable
+// update is only marked.
+func (p *appServerProtocol) observeUsage(fields map[string]providerjson.Value) {
+	params, err := streamfield.Params(fields)
+	if err != nil {
+		p.usage.MarkUnreadable()
+		return
+	}
+	selected, err := params.Object("threadId", "turnId", "tokenUsage")
+	if err != nil {
+		p.usage.MarkUnreadable()
+		return
+	}
+	threadID, threadErr := streamfield.RequiredString(selected, "threadId", streamfield.MaxItemIDBytes)
+	turnID, turnErr := streamfield.RequiredString(selected, "turnId", streamfield.MaxItemIDBytes)
+	if threadErr != nil || turnErr != nil {
+		p.usage.MarkUnreadable()
+		return
+	}
+	if threadID != p.threadID || turnID != p.turnID || p.completed {
+		return
+	}
+	tokenUsage, ok := selected["tokenUsage"]
+	if !ok {
+		p.usage.MarkUnreadable()
+		return
+	}
+	p.usage.Observe(tokenUsage)
+}
+
 func (p *appServerProtocol) currentSteerResponse(id string, fields map[string]providerjson.Value) (exectransport.InteractionUpdate, error) {
-	messageID := strings.TrimPrefix(id, "delegate-steer-")
+	messageID := strings.TrimPrefix(id, steerRequestPrefix)
+	if p.revision.matchesExec() {
+		return p.guidanceAnswered(messageID, fields)
+	}
 	if p.replay {
 		return exectransport.InteractionUpdate{}, recordid.ValidateTaskID(messageID)
 	}
@@ -669,13 +661,13 @@ func (p *appServerProtocol) currentSteerResponse(id string, fields map[string]pr
 	delete(p.steering, messageID)
 	delivery := taskinteraction.InteractionDelivery{MessageID: messageID, State: "acknowledged"}
 	if errorValue, exists := fields["error"]; exists {
-		null, err := currentValueIsNull(errorValue)
+		null, err := streamfield.IsNull(errorValue)
 		if err != nil {
 			return exectransport.InteractionUpdate{}, err
 		}
 		if !null {
 			delivery.State = "rejected"
-			delivery.Reason = "Codex rejected steering"
+			delivery.Reason = steeringRejected
 		}
 	} else {
 		resultValue, ok := fields["result"]
@@ -702,42 +694,12 @@ func currentJSONIDString(raw []byte) (string, error) {
 	return id, nil
 }
 
-func currentBool(value providerjson.Value) (bool, error) {
-	raw, err := value.Raw(32)
-	if err != nil {
-		return false, err
-	}
-	var decoded bool
-	if err = json.Unmarshal(raw, &decoded); err != nil {
-		return false, taskinteraction.ErrInteractionRequest
-	}
-	return decoded, nil
-}
-
-func currentValueIsNull(value providerjson.Value) (bool, error) {
-	position := value.Start
-	for position < value.End {
-		var one [1]byte
-		n, err := value.Reader.ReadAt(one[:], position)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return false, err
-		}
-		if n == 0 {
-			return false, io.ErrUnexpectedEOF
-		}
-		if !strings.ContainsRune(" \t\r\n", rune(one[0])) {
-			return one[0] == 'n', nil
-		}
-		position++
-	}
-	return false, io.ErrUnexpectedEOF
-}
-
 func readCurrentInteraction(raw predicate.Evidence, protocol *appServerProtocol) (error, error) {
 	var semanticErr error
 	stdoutErr := raw.Read(predicate.Stdout, func(reader io.Reader) error {
 		var readErr error
-		semanticErr, readErr = providerjson.ReadRecords(reader, func(value providerjson.Value, _ uint64) error {
+		semanticErr, readErr = providerjson.ReadRecords(reader, func(value providerjson.Value, line uint64) error {
+			protocol.line = line
 			_, receiveErr := protocol.ReceiveRecord(value)
 			if receiveErr != nil {
 				return receiveErr

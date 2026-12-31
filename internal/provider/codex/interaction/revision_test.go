@@ -31,16 +31,22 @@ var frozenInteractionDigests = map[string]map[string]string{
 		cxcontract.Mode:               "3c35dd1876911b593a7cf677f59bad9eebfc9f17372503d1f3f6fe815f8a7e42",
 		cxcontract.WorkspaceWriteMode: "48307e62a0b5e26cb916b263100f035db4a79f4ea2c814f7bd2493a59a5dfda2",
 	},
+	"interactive-v3": {
+		cxcontract.Mode:               "3a206bd66103d5a52201e8f98c4636a028caa5799ee5b439699e03b28b1ab1e9",
+		cxcontract.WorkspaceWriteMode: "4eb8991c56850f2f1dc7a8c3e7c00f6aa5e09493b487bd24ea9c05a445ffb8a8",
+		cxcontract.UnrestrictedMode:   "5d1de2d37b0de058636102243e29e2e8f22c4fb006ca09f2d073b6b8f900879c",
+	},
 }
 
 func TestShippedInteractivePredicatesAreFrozen(t *testing.T) {
-	for _, mode := range interactionModes {
-		for version, reference := range map[string]predicateref.PredicateRef{
-			"interactive-v1": cxinteraction.HistoricalReference(mode),
-			"interactive-v2": cxinteraction.StrictReference(mode),
-		} {
-			if reference.Version != version || reference.SHA256 != frozenInteractionDigests[version][mode] {
-				t.Fatalf("%s %s reference changed: %+v", version, mode, reference)
+	for version, referenceFor := range map[string]func(string) predicateref.PredicateRef{
+		"interactive-v1": cxinteraction.HistoricalReference,
+		"interactive-v2": cxinteraction.StrictReference,
+		"interactive-v3": cxinteraction.TolerantReference,
+	} {
+		for mode, digest := range frozenInteractionDigests[version] {
+			if reference := referenceFor(mode); reference.Version != version || reference.SHA256 != digest || !hasCodexInterpreter(reference) {
+				t.Fatalf("%s %s reference changed or is not registered: %+v", version, mode, reference)
 			}
 		}
 	}
@@ -52,13 +58,13 @@ func TestSuccessorInteractivePredicateIsDistinctAndBindsItsContract(t *testing.T
 	}
 	for _, mode := range interactionModes {
 		current := cxinteraction.CurrentReference(mode)
-		if current.Version != "interactive-v3" || current.Adapter != cxcontract.Provider || current.Mode != mode {
+		if current.Version != "interactive-v4" || current.Adapter != cxcontract.Provider || current.Mode != mode {
 			t.Fatalf("current reference=%+v", current)
 		}
 		if current.SHA256 != taskdigest.ComputeSHA256([]byte(cxinteraction.CurrentContract+mode+"\n")) {
 			t.Fatalf("current digest does not cover canonical contract bytes: %+v", current)
 		}
-		for _, frozen := range []predicateref.PredicateRef{cxinteraction.HistoricalReference(mode), cxinteraction.StrictReference(mode)} {
+		for _, frozen := range []predicateref.PredicateRef{cxinteraction.HistoricalReference(mode), cxinteraction.StrictReference(mode), cxinteraction.TolerantReference(mode)} {
 			if current.Equal(frozen) || current.SHA256 == frozen.SHA256 {
 				t.Fatalf("current %+v collides with frozen %+v", current, frozen)
 			}
@@ -86,15 +92,17 @@ func TestRegistrationResolvesEveryInteractiveRevisionAndOneRecoveryPath(t *testi
 		}
 		for source, target := range map[predicateref.PredicateRef]predicateref.PredicateRef{
 			cxinteraction.HistoricalReference(mode): cxinteraction.StrictReference(mode),
-			cxinteraction.StrictReference(mode):     cxinteraction.CurrentReference(mode),
+			cxinteraction.StrictReference(mode):     cxinteraction.TolerantReference(mode),
 		} {
 			recovery, recoverErr := registry.ResolveRecovery(source)
 			if recoverErr != nil || !recovery.Target().Equal(target) {
 				t.Fatalf("%s recovery of %+v = %v, %v", mode, source, recovery, recoverErr)
 			}
 		}
-		if _, recoverErr := registry.ResolveRecovery(cxinteraction.CurrentReference(mode)); !errors.Is(recoverErr, predicate.ErrRecoveryUnsupported) {
-			t.Fatalf("current predicate has a recovery source: %v", recoverErr)
+		for _, reference := range []predicateref.PredicateRef{cxinteraction.TolerantReference(mode), cxinteraction.CurrentReference(mode)} {
+			if _, recoverErr := registry.ResolveRecovery(reference); !errors.Is(recoverErr, predicate.ErrRecoveryUnsupported) {
+				t.Fatalf("%s can be assessed again by a later revision: %v", reference.Version, recoverErr)
+			}
 		}
 	}
 }
@@ -110,9 +118,9 @@ func TestRecoveryAssessesSealedStrictTraceWithoutChangingTheSeal(t *testing.T) {
 	if strict.Verdict != task.VerdictRejected {
 		t.Fatalf("frozen strict replay changed: %+v", strict)
 	}
-	recoverer, ok := cxinteraction.NewInterpreter(cxcontract.Mode).(predicate.RecoveryInterpreter)
-	if !ok || !recoverer.CanRecover(seal.Predicate) || !recoverer.Target().Equal(cxinteraction.CurrentReference(cxcontract.Mode)) {
-		t.Fatal("current interpreter does not declare interactive-v2 recovery")
+	recoverer, ok := cxinteraction.NewTolerantInterpreter(cxcontract.Mode).(predicate.RecoveryInterpreter)
+	if !ok || !recoverer.CanRecover(seal.Predicate) || !recoverer.Target().Equal(cxinteraction.TolerantReference(cxcontract.Mode)) {
+		t.Fatal("interactive-v3 interpreter does not declare interactive-v2 recovery")
 	}
 	var answer bytes.Buffer
 	result, err := recoverer.Recover(predicate.Input{Seal: seal}, &cxfixture.Evidence{Stdout: stdout}, &answer)
@@ -129,9 +137,9 @@ func TestRecoveryNeverCommitsTheIncompleteOriginalTrace(t *testing.T) {
 	// the turn never started and the supervisor sealed a protocol fault.
 	incomplete := nativeSetupTrace()[:7]
 	stdout := []byte(strings.Join(incomplete, "\n") + "\n")
-	recoverer, ok := cxinteraction.NewInterpreter(cxcontract.Mode).(predicate.RecoveryInterpreter)
+	recoverer, ok := cxinteraction.NewTolerantInterpreter(cxcontract.Mode).(predicate.RecoveryInterpreter)
 	if !ok {
-		t.Fatal("current interpreter is not a recoverer")
+		t.Fatal("interactive-v3 interpreter is not a recoverer")
 	}
 	for name, alter := range map[string]func(*exitrecord.ProviderExitRecord){
 		"sealed protocol fault": func(s *exitrecord.ProviderExitRecord) { s.Error = "interactive protocol fault" },
@@ -159,17 +167,20 @@ func TestRecoveryNeverCommitsTheIncompleteOriginalTrace(t *testing.T) {
 }
 
 func TestRecoveryRefusesSourcesOutsideItsDeclaration(t *testing.T) {
-	current, strict := cxinteraction.NewInterpreter(cxcontract.Mode), cxinteraction.NewStrictInterpreter(cxcontract.Mode)
+	current, tolerant, strict := cxinteraction.NewInterpreter(cxcontract.Mode), cxinteraction.NewTolerantInterpreter(cxcontract.Mode), cxinteraction.NewStrictInterpreter(cxcontract.Mode)
 	for _, test := range []struct {
 		name        string
 		interpreter predicate.Interpreter
 		source      predicateref.PredicateRef
 		want        bool
 	}{
-		{"current from v2", current, cxinteraction.StrictReference(cxcontract.Mode), true},
-		{"current from v1", current, cxinteraction.HistoricalReference(cxcontract.Mode), false},
+		{"current from v3", current, cxinteraction.TolerantReference(cxcontract.Mode), false},
+		{"current from v2", current, cxinteraction.StrictReference(cxcontract.Mode), false},
 		{"current from itself", current, cxinteraction.CurrentReference(cxcontract.Mode), false},
-		{"current from other mode", current, cxinteraction.StrictReference(cxcontract.WorkspaceWriteMode), false},
+		{"v3 from v2", tolerant, cxinteraction.StrictReference(cxcontract.Mode), true},
+		{"v3 from v1", tolerant, cxinteraction.HistoricalReference(cxcontract.Mode), false},
+		{"v3 from itself", tolerant, cxinteraction.TolerantReference(cxcontract.Mode), false},
+		{"v3 from other mode", tolerant, cxinteraction.StrictReference(cxcontract.WorkspaceWriteMode), false},
 		{"v2 from v1", strict, cxinteraction.HistoricalReference(cxcontract.Mode), true},
 		{"v2 from itself", strict, cxinteraction.StrictReference(cxcontract.Mode), false},
 		{"v2 from current", strict, cxinteraction.CurrentReference(cxcontract.Mode), false},
@@ -180,13 +191,13 @@ func TestRecoveryRefusesSourcesOutsideItsDeclaration(t *testing.T) {
 			t.Fatalf("%s: CanRecover=%v want=%v", test.name, ok && recoverer.CanRecover(test.source), test.want)
 		}
 	}
-	recoverer, ok := current.(predicate.RecoveryInterpreter)
+	recoverer, ok := tolerant.(predicate.RecoveryInterpreter)
 	if !ok {
-		t.Fatal("current interpreter is not a recoverer")
+		t.Fatal("interactive-v3 interpreter is not a recoverer")
 	}
 	seal := cxfixture.Seal(nil, nil)
 	seal.Predicate = cxinteraction.HistoricalReference(cxcontract.Mode)
 	if _, err := recoverer.Recover(predicate.Input{Seal: seal}, &cxfixture.Evidence{}, &bytes.Buffer{}); !errors.Is(err, task.ErrIncompatiblePredicate) {
-		t.Fatalf("recovery from v1 by the current interpreter: %v", err)
+		t.Fatalf("recovery from v1 by the interactive-v3 interpreter: %v", err)
 	}
 }

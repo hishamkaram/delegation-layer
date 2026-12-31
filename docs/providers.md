@@ -116,7 +116,7 @@ Delete the entries you did not approve. A task in a linked or managed worktree
 saved the path of the main repository. Codex does not record who added an entry,
 so Delegate neither edits nor reports them.
 
-Two interactive setup checks stop a task before Delegate sends the brief. The
+Interactive setup checks stop a task before Delegate sends the brief. The
 rejected result carries one of these diagnostics. Fix the cause, then dispatch a
 new task. If the refused task was itself a continuation, run `delegate continue`
 on it instead to keep the conversation. Changing the permission always needs a
@@ -128,6 +128,35 @@ new task.
 - `full_access_unconfirmed`: Codex did not confirm full access for an
   `unrestricted` task. Check for a Codex policy that limits permissions, or
   request `workspace-write`.
+- `sandbox_unconfirmed`, `model_unconfirmed` or `effort_unconfirmed`: Codex
+  reported another sandbox, model or effort than the task requested. Check for a
+  Codex policy or configuration that changes it. A model or effort the task did
+  not request is not checked.
+
+Interactive and ordinary tasks report the same usage fields, taken from Codex's
+own totals. A model call that guidance interrupts may not appear in those totals.
+Malformed usage adds a warning. If Codex reports no usage, the result has none.
+Neither rejects an answer.
+
+Guidance is `acknowledged` only when Codex returns it as model input, and a
+refusal shows Codex's reason; see
+[delivery states](../skills/agent-integration/references/interaction.md#interpret-delivery-precisely).
+If Codex finishes an answer and guidance then leads to another one, the result
+keeps both, in order. It starts with `[delegate responses v1]`, and a line such as
+`[delegate response result_index=1 origin=guidance bytes=13]` precedes each
+answer. A single answer is the exact result, without such lines.
+
+Codex does not always say whether a message is an answer or progress. Such a
+message is left out when guidance and then another answer follow it. The result
+then carries the `possible_answer_omitted` diagnostic; `event` is the line of the
+first such message in the task's `raw/stdout`, and `offset` is its byte position.
+
+A missing Codex sign-in rejects ordinary and interactive tasks with the same
+`provider_authentication_failed` diagnostic. Run `codex login` in the context the
+task uses, then start a new task. An interactive task reports the same diagnostic
+when the service refuses the login. If your Codex configuration selects a custom
+provider with its own token, renew that token instead; `codex login` does not
+change it.
 
 `codex:review` is native read-only Git review with an explicit target.
 See [review scope](../skills/agent-integration/references/command-reference.md#codex-review).

@@ -120,6 +120,9 @@ MODEL_DISCOVERY_TIMEOUT_SECONDS = 330
 MODEL_DISCOVERY_OPERATION_BUDGET = CaseTaskBudget(
     TASK_BUDGET, MODEL_DISCOVERY_TASK_BUDGET, MODEL_DISCOVERY_TASK_BUDGET_NANOS,
     MODEL_DISCOVERY_TIMEOUT_SECONDS)
+# Scenarios whose every task runs interactively.
+INTERACTIVE_SCENARIOS = frozenset({
+    "interactive", "cancel-question", "mcp-interactive", "hooks-interactive", "guidance"})
 MAX_RAW_BYTES = 8 * 1024 * 1024
 MAX_CONTROL_BYTES = 1 << 20
 AUTHENTICATION_STATUS_CODES = frozenset({401, 403})

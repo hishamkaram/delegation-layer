@@ -41,11 +41,13 @@ func Registration() commonprovider.Registration {
 		Display:          cxdisplay.ForTask,
 		Interpreters: []predicate.Interpreter{
 			cxstream.NewInterpreter(cxcontract.Mode), cxstream.NewInterpreter(cxcontract.WorkspaceWriteMode), cxstream.NewInterpreter(cxcontract.UnrestrictedMode),
+			cxstream.NewHistoricalV4Interpreter(cxcontract.Mode), cxstream.NewHistoricalV4Interpreter(cxcontract.WorkspaceWriteMode), cxstream.NewHistoricalV4Interpreter(cxcontract.UnrestrictedMode),
 			cxstream.NewHistoricalV3Interpreter(cxcontract.Mode), cxstream.NewHistoricalV3Interpreter(cxcontract.WorkspaceWriteMode),
 			cxstream.NewHistoricalCurrentInterpreter(cxcontract.Mode), cxstream.NewHistoricalCurrentInterpreter(cxcontract.WorkspaceWriteMode),
 			cxstream.NewHistoricalRuntimeInterpreter(cxcontract.Mode), cxstream.NewHistoricalRuntimeInterpreter(cxcontract.WorkspaceWriteMode),
 			cxstream.NewLegacyInterpreter(),
 			cxinteraction.NewInterpreter(cxcontract.Mode), cxinteraction.NewInterpreter(cxcontract.WorkspaceWriteMode), cxinteraction.NewInterpreter(cxcontract.UnrestrictedMode),
+			cxinteraction.NewTolerantInterpreter(cxcontract.Mode), cxinteraction.NewTolerantInterpreter(cxcontract.WorkspaceWriteMode), cxinteraction.NewTolerantInterpreter(cxcontract.UnrestrictedMode),
 			cxinteraction.NewStrictInterpreter(cxcontract.Mode), cxinteraction.NewStrictInterpreter(cxcontract.WorkspaceWriteMode),
 			cxinteraction.NewHistoricalInterpreter(cxcontract.Mode), cxinteraction.NewHistoricalInterpreter(cxcontract.WorkspaceWriteMode),
 		},

@@ -29,6 +29,7 @@ func TestDescriptionExposesRuntimeCapabilities(t *testing.T) {
 	}
 	for _, ref := range []predicateref.PredicateRef{
 		cxcontract.ReferenceForMode(cxcontract.Mode), cxcontract.ReferenceForMode(cxcontract.WorkspaceWriteMode),
+		cxcontract.HistoricalV4ReferenceForMode(cxcontract.Mode), cxcontract.HistoricalV4ReferenceForMode(cxcontract.WorkspaceWriteMode), cxcontract.HistoricalV4ReferenceForMode(cxcontract.UnrestrictedMode),
 		cxcontract.HistoricalV3ReferenceForMode(cxcontract.Mode), cxcontract.HistoricalV3ReferenceForMode(cxcontract.WorkspaceWriteMode),
 		cxcontract.HistoricalCurrentRuntimeReferenceForMode(cxcontract.Mode), cxcontract.HistoricalCurrentRuntimeReferenceForMode(cxcontract.WorkspaceWriteMode),
 		cxcontract.HistoricalRuntimeReferenceForMode(cxcontract.Mode), cxcontract.HistoricalRuntimeReferenceForMode(cxcontract.WorkspaceWriteMode),

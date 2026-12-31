@@ -40,10 +40,11 @@ type liveSession struct {
 	events    []taskinteraction.InteractionEvent
 	done      bool
 	directory string
+	mode      string
 }
 
 func (s *liveSession) feed(line string) (exectransport.InteractionUpdate, error) {
-	line = strings.ReplaceAll(line, traceDirectory, s.directory)
+	line = placeTrace(line, s.directory, s.mode)
 	update, err := s.protocol.ReceiveRecord(providerjson.Value{Reader: strings.NewReader(line), End: int64(len(line))})
 	if err != nil {
 		return update, err
@@ -52,6 +53,13 @@ func (s *liveSession) feed(line string) (exectransport.InteractionUpdate, error)
 	s.events = append(s.events, update.Events...)
 	s.done = s.done || update.Done
 	return update, nil
+}
+
+// placeTrace makes a recorded line report the directory and sandbox of the task
+// it is replayed for.
+func placeTrace(line, directory, mode string) string {
+	line = strings.ReplaceAll(line, traceDirectory, directory)
+	return strings.ReplaceAll(line, traceSandbox, nativeSandboxes[mode])
 }
 
 func (s *liveSession) feedAll(t *testing.T, lines []string) {
@@ -94,7 +102,7 @@ func startLiveSession(t *testing.T, profile providerprofile.PreparedProfile, exp
 	if !ok || !live.UseRecordCapture() {
 		t.Fatalf("protocol %T does not use record capture", protocol)
 	}
-	session := &liveSession{protocol: live, directory: profile.Plan.Directory}
+	session := &liveSession{protocol: live, directory: profile.Plan.Directory, mode: profile.Plan.Predicate.Mode}
 	frames, err := live.Start([]byte("brief"))
 	if err != nil || len(frames) != 1 || !bytes.Contains(frames[0], []byte(`"method":"initialize"`)) {
 		t.Fatalf("start frames=%q err=%v", frames, err)
@@ -261,7 +269,7 @@ func TestSavedInteractiveTasksReconstructTheirOwnRevision(t *testing.T) {
 			if live, ok := protocol.(exectransport.CurrentRecordInteractionProtocol); !ok || live.UseRecordCapture() != revision.UsesRecordCapture() {
 				t.Fatalf("%s revision %d record capture mismatch", mode, revision)
 			}
-			requireRevisionBehavior(t, revision, protocol, profile.Plan.Directory)
+			requireRevisionBehavior(t, revision, protocol, profile.Plan.Directory, mode)
 		}
 		meta := cxprofile.Meta(fresh)
 		meta.Predicate = cxinteraction.CurrentReference(otherMode(mode))
@@ -275,13 +283,13 @@ func TestSavedInteractiveTasksReconstructTheirOwnRevision(t *testing.T) {
 // standard thread/started notification, and requires each frozen revision to
 // keep its original verdict: only interactive-v2 treats thread/started as a
 // protocol fault.
-func requireRevisionBehavior(t *testing.T, revision cxinteraction.Revision, protocol exectransport.InteractionProtocol, directory string) {
+func requireRevisionBehavior(t *testing.T, revision cxinteraction.Revision, protocol exectransport.InteractionProtocol, directory, mode string) {
 	t.Helper()
 	if _, err := protocol.Start([]byte("brief")); err != nil {
 		t.Fatal(err)
 	}
 	for _, line := range nativeSetupTrace()[:5] {
-		_, err := receiveLive(protocol, strings.ReplaceAll(line, traceDirectory, directory))
+		_, err := receiveLive(protocol, placeTrace(line, directory, mode))
 		faulted := revision == cxinteraction.Strict && strings.Contains(line, `"method":"thread/started"`)
 		if faulted != errors.Is(err, taskinteraction.ErrInteractionRequest) || (!faulted && err != nil) {
 			t.Fatalf("revision %d on %s: %v", revision, line, err)

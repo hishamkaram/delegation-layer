@@ -8,7 +8,9 @@ import (
 )
 
 // Lease holds the maintenance lease acquisition until the
-// observation has ended, so the scan itself is the interrupted step.
+// observation has ended, so the scan itself is the interrupted step. Release
+// must close only after the scan's own derived context has ended; otherwise the
+// scan can still finish.
 type Lease struct {
 	faultfixture.BaseFaultInjector
 	Release <-chan struct{}

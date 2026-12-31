@@ -12,7 +12,6 @@ from scripts.acceptance.evidence.files import write_json
 from scripts.acceptance.evidence.records import parse_json_output
 from scripts.acceptance.evidence.validation import AcceptanceFailure
 from scripts.acceptance.evidence.validation import require
-from scripts.acceptance.native import guidance
 from scripts.acceptance.native import mode_switch
 from scripts.acceptance.native.binding_policy import dispatch_binding
 from scripts.acceptance.native.diagnostics import _delegate_status_summary
@@ -20,6 +19,7 @@ from scripts.acceptance.native.errors import BlockedFailure
 from scripts.acceptance.native.errors import BlockReason
 from scripts.acceptance.native.failure_diagnostics import authentication_unavailable
 from scripts.acceptance.native.provider_policy import authentication_blocked
+from scripts.acceptance.native.constants import INTERACTIVE_SCENARIOS
 from scripts.acceptance.native.constants import TASK_BUDGET
 from scripts.acceptance.native.constants import WATCH_SECONDS
 from scripts.acceptance.native.constants import case_task_budget
@@ -55,8 +55,7 @@ def dispatch_argv(owner, task_id: str, brief: Path,
         argv.extend(["--model", model])
     if effort:
         argv.extend(["--effort", effort])
-    if getattr(acceptance, "scenario", None) in {"interactive", "cancel-question", "mcp-interactive", "hooks-interactive",
-                                                  guidance.SCENARIO}:
+    if getattr(acceptance, "scenario", None) in INTERACTIVE_SCENARIOS:
         argv.append("--interactive")
     if getattr(acceptance, "scenario", None) == mode_switch.SCENARIO:
         argv.extend(mode_switch.flags(mode_switch.TURNS[0].name))
