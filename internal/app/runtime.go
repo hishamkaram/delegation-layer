@@ -262,7 +262,7 @@ func runInspectionCommand(a Arguments, deps Dependencies, stdout, stderr io.Writ
 		return runModels(a, stdout, deps.normalized()), true
 	case "attach":
 		deps = deps.normalized()
-		return attachcommand.Run(context.Background(), a.Values, deps.Catalog, deps.PredicateRegistry(), stdout, stderr), true
+		return attachcommand.Run(context.Background(), a.Values, deps.Catalog, deps.PredicateRegistry(), deps.Input, stdout, stderr), true
 	default:
 		return 0, false
 	}

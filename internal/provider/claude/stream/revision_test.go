@@ -165,7 +165,7 @@ func TestCurrentRevisionsRecoverScopedSealsWithoutRewriting(t *testing.T) {
 	for _, mode := range []string{clcontract.Mode, clcontract.WorkspaceWriteMode} {
 		lines := []string{interactiveInitLine(mode), opaque, principalLine()}
 		requireScopedSealRecovers(t, registry, clcontract.ScopedReference(mode), clcontract.ReferenceForMode(mode), lines)
-		requireScopedSealRecovers(t, registry, clcontract.ScopedInteractionReference(mode), clcontract.InteractionReference(mode), wrapInteractiveSession(lines))
+		requireScopedSealRecovers(t, registry, clcontract.ScopedInteractionReference(mode), clcontract.AuthenticationInteractionReference(mode), wrapInteractiveSession(lines))
 		// The current and the principal-only advisory revisions are no
 		// source: the advisory one shares the current verdict rules.
 		for _, reference := range []predicateref.PredicateRef{clcontract.ReferenceForMode(mode), clcontract.AdvisoryReference(mode)} {

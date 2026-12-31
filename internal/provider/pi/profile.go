@@ -289,15 +289,6 @@ func nativeApproval(mode string) (string, error) {
 	}
 }
 
-// currentReference names the evidence policy of a fresh task, which depends on
-// the transport that the request selects.
-func currentReference(request taskspec.TaskRecord) predicateref.PredicateRef {
-	if request.RequestedConfig.Interactive {
-		return picontract.InteractiveReference(request.Mode)
-	}
-	return picontract.ReferenceForMode(request.Mode)
-}
-
 // profilePredicateReference keeps a recorded policy and refuses one of the
 // other transport, because its rules cannot read this task's output.
 func profilePredicateReference(profile profileKind, request taskspec.TaskRecord, stored predicateref.PredicateRef) (predicateref.PredicateRef, error) {

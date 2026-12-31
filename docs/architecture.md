@@ -161,7 +161,10 @@ cache or transfer receipt grants another launch or renews the execution budget.
 | `internal/retention` | Pure task-retirement eligibility and per-invocation tallies; no I/O or clock. |
 | `internal/provider` | Prepare provider launches and interpret native evidence through pure contracts. |
 | `internal/provider/display` | The common form of provider output that people see. Each `internal/provider/X/display` converts one captured line to it, without memory of earlier lines. |
-| `internal/attach` | Watch one task from saved records: starting place, cursor, order and proven end. It writes nothing. |
+| `internal/attach` | Watch one task from saved records: starting place, cursor, order and proven end. It writes nothing itself; a function it is given saves the messages of `internal/attach/input`. |
+| `internal/attach/input` | Turn standard input into messages: line limits, strict form and what is left of a line between two looks. |
+| `internal/app/attachcommand/submitter` | Save one message of a watch through the same entry point as `reply` and `steer`, in the root that is watched. |
+| `internal/inputpoll` | One bounded wait and read of an input that can stay silent. `attach` and the connector's request reader share it. |
 | `internal/provider/answers` | The one result format for a turn that gave several answers. Each provider decides what counts as an answer. |
 | `internal/provider/acp/elicitation` | Translate ACP form questions to Delegate questions and checked answers back. It knows no provider; its `pending` package owns that each request gets one reply. |
 | `internal/inspection/group` | Group journal, generation chain and migration. The operation journal owns individual inspection attempts. |
@@ -1363,8 +1366,9 @@ The existing runner budget owner also arbitrates optional output silence from
 monotonic positive capture reads. The interaction engine tells it when a question
 opens or the last one closes, and the limit is paused in between; the wall budget
 is not. Guardian termination, stop receipts and
-continuation use the same cause-aware lifecycle path. Native Wait disarms only
-the silence timer before stream joins; wall-budget cleanup remains enforced.
+continuation use the same cause-aware lifecycle path. Native Wait disarms the
+silence and blocked-provider limits before stream joins, unless one already
+elapsed; wall-budget cleanup remains enforced.
 Status timestamps are approximate capture metadata, not another timeout owner.
 
 ## Task history retention
@@ -1523,6 +1527,14 @@ Delivery acknowledgement is not task success. A later conversational turn still
 uses a separate linked task. See the
 [interaction reference](../skills/agent-integration/references/interaction.md).
 
+Claude can start native turns of its own for guidance, so its first result does not
+end the task. `internal/provider/claude/stream` alone decides when it is over, with one
+reducer for the live task and for replay: every answer, background agent and question
+is settled, no turn is queued and the session reports idle. Guidance written at that
+moment could still be on its way. Delegate therefore asks Claude one small question
+after the last guidance and closes input when it is answered, because Claude answers
+in order. It never waits for proof that a message was read.
+
 ### Task state
 
 `internal/tasklifecycle/observe/activity` owns the one-word task state. `Read`
@@ -1547,6 +1559,12 @@ and a task does not know that it is watched.
 | Interaction journal and captured output | `internal/taskdir` | The task's runner; a reply or steer adds its message to the journal | `InteractionFollower` and `CapturedFile`, which hand out only new events and notice a replaced or shortened file |
 | Position of one watch, the cursor | `internal/attach/cursor` | That watch | The caller, who passes it back |
 | Whether the task is over | `internal/attach/ending`, from the task state | None; derived | That watch |
+
+With `--input`, one loop does everything. Its pause between two looks at the records
+is a bounded wait for a line; a line is saved, answered with a `submission` record and
+the loop goes on. So the cursor, the input and the output have one owner and need no
+lock. While a message waits for a lock of the task, only this watch waits. The message
+rules stay in `internal/task/interaction` and `internal/taskdir`; attach adds none.
 
 A result can be published while the runner still holds the task. Attach sends the
 end when the result is published, or when the runner has let go, no message is still

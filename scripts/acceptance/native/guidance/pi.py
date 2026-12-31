@@ -8,13 +8,11 @@ was doing when it accepted the guidance.
 from __future__ import annotations
 
 from collections.abc import Sequence
-import re
 
 from scripts.acceptance.evidence.validation import AcceptanceFailure, require
 from scripts.acceptance.native.errors import BlockedFailure
+from scripts.acceptance.native.guidance.answers import sections
 from scripts.acceptance.native.guidance.control import Control, Event, Evidence, Moment
-
-SECTION = re.compile(rb"^\[delegate response result_index=(\d+) origin=(\w+) bytes=(\d+)\]\n", re.MULTILINE)
 
 TOOL = Moment("during-tool", (
     "Run the shell command `sleep 20` exactly once and wait until it ends. Then reply with exactly "
@@ -59,23 +57,12 @@ def verify_accepted(moment: Moment, events: Sequence[Event], message_id: str) ->
     raise AcceptanceFailure(f"{moment.name}: Pi never answered the guidance")
 
 
-def answers(payload: bytes) -> list[tuple[str, bytes]]:
-    """Split a result into its answers and their origins; a plain result is one caller answer."""
-    if not payload.startswith(b"[delegate responses v1]\n"):
-        return [("caller", payload)]
-    found = []
-    for index, match in enumerate(SECTION.finditer(payload)):
-        size = int(match[3])
-        require(int(match[1]) == index, "result sections are out of order")
-        found.append((match[2].decode(), payload[match.end():match.end() + size]))
-    return found
-
-
 def verify_answers(moment: Moment, payload: bytes, word: str) -> None:
-    found = answers(payload)
-    origins = tuple(origin for origin, _ in found)
+    found = sections(payload)
+    require([answer.result_index for answer in found] == list(range(len(found))), "result sections are out of order")
+    origins = tuple(answer.origin for answer in found)
     require(origins == ORIGINS[moment.name], f"{moment.name} result has the wrong answers: {origins}")
-    require(found[-1][1].strip() == word.encode(), f"{moment.name} final answer does not follow the guidance")
+    require(found[-1].body.strip() == word.encode(), f"{moment.name} final answer does not follow the guidance")
 
 
 def verify(moment: Moment, evidence: Evidence) -> dict[str, object]:

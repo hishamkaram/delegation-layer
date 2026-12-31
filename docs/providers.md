@@ -8,7 +8,7 @@ Install and authenticate each provider through its own setup guide.
 | `antigravity:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `native-timeout` | `agy` |
 | `codex:exec` | `read-only`, `workspace-write`, `unrestricted` | `native-sandbox` | `continuation`, `model`, `effort`, `interactive` | `codex exec` |
 | `codex:review` | `read-only` | `native-sandbox` | `review-target`, `model`, `effort` | `codex exec review` |
-| `ccr:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model` (required alias), `effort` | CCR foreground launch |
+| `ccr:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model` (required alias), `effort`, `interactive` | CCR foreground launch |
 | `claude:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `claude` print mode |
 | `pi:json` | `read-only`, `workspace-write` | `tool-allowlist` plus disabled extensions for read-only | `continuation`, `model`, `effort`, `interactive` | `pi --mode json`; interactive tasks `pi --mode rpc` |
 | `opencode:run` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `opencode acp` |
@@ -178,12 +178,27 @@ Read-only selects native plan mode; workspace-write selects
 `bypassPermissions`. Claude loads its own settings, tools, extensions,
 MCP servers, and login. Permission bypass does not prove that a managed sandbox
 is disabled; this profile currently refuses unrestricted execution rather than
-silently running narrower. Interactive tasks support root clarification questions,
-but not active-turn steering. `continue` can switch a conversation between
-ordinary and interactive in either direction.
+silently running narrower. Interactive tasks support root clarification questions
+and [guidance](../skills/agent-integration/references/interaction.md#guide-active-work).
+`continue` can switch a conversation between ordinary and interactive in either
+direction.
 
-Validated root follow-up answers are published with the caller's answer in
-native order. Read the complete payload, including every attributed section;
+A hook of yours that runs on submitted prompts also sees guidance and can block it.
+Claude reports a block only for guidance that starts its own turn; Delegate then marks
+the message `rejected`. A message that the hook stops with `continue: false` is marked
+`rejected` too, but its text stays in the conversation, so Claude can still see it in a
+later turn.
+Guidance that starts its own turn needs Claude Code 2.1.268 or later: an older version
+does not state which message it answered, or in which order, and Delegate then rejects
+the task. Interactive tasks started by an earlier release still accept
+answers, but no guidance.
+
+Ordinary and interactive tasks have a
+[common output form](../skills/agent-integration/references/attach.md#common-output)
+for `attach` and the working detail. It follows Claude Code 2.1.358.
+
+Validated root follow-up answers and answers to guidance are published with the
+caller's answer in native order. Read the complete payload, including every attributed section;
 a progress update is not completion. Native background-agent follow-ups are
 part of that invocation, separate from recurring background-task scheduling.
 Earlier tasks retain their recorded interpretation.
@@ -374,6 +389,12 @@ Both CCR and Claude Code must be installed with a configured provider route.
 alias. Read [CCR model selection](../skills/agent-integration/references/ccr.md).
 Read-only uses plan mode; workspace-write uses `bypassPermissions`.
 This adapter uses foreground work, not CCR detached jobs.
+
+An interactive task keeps the same launch and adds Claude's stream protocol, so
+questions, guidance, results and `attach` output work as described for
+[Claude](#claude). Whether the model follows guidance depends on the route.
+A route without Claude's question tool offers no questions; guidance still works.
+A continuation can change the mode and keeps the recorded route.
 
 A route-preserving continuation retains its recorded route and refuses an
 override that changes it. Historical modeled sessions resolve their alias

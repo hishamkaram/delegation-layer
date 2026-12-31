@@ -49,6 +49,8 @@ type initState struct {
 	model          string
 	tools          []string
 	mcpServerCount int
+	// noQuestions is set only by the guidance policy.
+	noQuestions bool
 }
 
 func (s *eventState) markSemantic(reason string) {

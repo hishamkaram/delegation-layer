@@ -24,19 +24,22 @@ import (
 // attributedRevision pairs the print and interactive interpreters of one
 // scoped attribution revision family under test.
 type attributedRevision struct {
-	name        string
-	advisory    bool
+	name     string
+	advisory bool
+	// projects marks a revision that publishes every accepted root answer.
+	projects    bool
 	print       func(mode string) predicate.Interpreter
 	interactive func(mode string) predicate.Interpreter
 }
 
-// attributedRevisions are the frozen scoped revisions and the current
-// advisory revisions that share the scoped reducer.
+// attributedRevisions are the retained scoped revisions and the current ones
+// that share the scoped reducer.
 func attributedRevisions() []attributedRevision {
 	return []attributedRevision{
 		{name: "scoped", print: newScopedInterpreter, interactive: newScopedInteractionInterpreter},
 		{name: "advisory", advisory: true, print: newAdvisoryInterpreter, interactive: newAdvisoryInteractionInterpreter},
-		{name: "follow-up", advisory: true, print: func(mode string) predicate.Interpreter { return NewInterpreter(mode) }, interactive: newInteractionInterpreter},
+		{name: "authentication", advisory: true, projects: true, print: func(mode string) predicate.Interpreter { return NewInterpreter(mode) }, interactive: newAuthenticationInteractionInterpreter},
+		{name: "guidance", advisory: true, projects: true, print: func(mode string) predicate.Interpreter { return NewInterpreter(mode) }, interactive: newInteractionInterpreter},
 	}
 }
 
@@ -53,7 +56,7 @@ func evaluateRevisionStdout(t *testing.T, v predicate.Interpreter, stdout []byte
 func liveInteractionWithPolicy(t *testing.T, mode string, policy clpolicyversion.Completion) *claudeInteraction {
 	t.Helper()
 	request := taskspec.TaskRecord{RootID: clsessionfixture.RootID, TaskID: clsessionfixture.TaskID, Mode: mode}
-	protocol, err := newClaudeInteractionWithCapture(request, tasksession.SessionExpectation{Required: true, ID: clsessionfixture.UUID}, nil, true, policy)
+	protocol, err := newClaudeInteractionWithCapture(clcontract.Provider, request, tasksession.SessionExpectation{Required: true, ID: clsessionfixture.UUID}, nil, true, policy)
 	if err != nil {
 		t.Fatal(err)
 	}

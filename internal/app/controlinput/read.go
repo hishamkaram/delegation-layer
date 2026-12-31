@@ -8,11 +8,16 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/boundedio"
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/inputpoll"
 	"golang.org/x/sys/unix"
 )
+
+// pollInterval only paces the wait; input or cancellation ends it.
+const pollInterval = 25 * time.Millisecond
 
 func ReadJSON(ctx context.Context, path string, input io.Reader, destination any) (resultErr error) {
 	if path != "-" {
@@ -72,11 +77,11 @@ func (r reader) Read(buffer []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
+		if !inputpoll.Supported(info.Mode()) {
+			return 0, errors.New("connector JSON stdin must be a regular file, pipe or socket")
+		}
 		if info.Mode().IsRegular() {
 			return input.Read(buffer)
-		}
-		if info.Mode()&(os.ModeNamedPipe|os.ModeSocket) == 0 {
-			return 0, errors.New("connector JSON stdin must be a regular file, pipe or socket")
 		}
 		return r.readPollable(input, buffer)
 	case *bytes.Reader, *bytes.Buffer, *strings.Reader:
@@ -87,55 +92,11 @@ func (r reader) Read(buffer []byte) (int, error) {
 }
 
 func (r reader) readPollable(file *os.File, buffer []byte) (int, error) {
-	connection, err := file.SyscallConn()
-	if err != nil {
-		return 0, err
-	}
-	var count int
-	var readErr error
-	controlErr := connection.Control(func(fd uintptr) {
-		count, readErr = r.readPollDescriptor(fd, buffer)
-	})
-	if controlErr != nil {
-		return count, errors.Join(readErr, controlErr)
-	}
-	return count, readErr
-}
-
-func (r reader) readPollDescriptor(fd uintptr, buffer []byte) (int, error) {
-	if fd > 1<<31-1 {
-		return 0, errors.New("connector JSON input descriptor outside poll range")
-	}
-	// The range check above makes the native poll descriptor conversion exact.
-	poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 	for {
-		if err := r.ctx.Err(); err != nil {
-			return 0, err
+		count, ready, err := inputpoll.Read(r.ctx, file, buffer, pollInterval)
+		if ready || err != nil {
+			return count, err
 		}
-		count, err := unix.Poll(poll, 25)
-		if errors.Is(err, unix.EINTR) {
-			continue
-		}
-		if err != nil {
-			return 0, err
-		}
-		if count == 0 {
-			continue
-		}
-		if poll[0].Revents&unix.POLLNVAL != 0 {
-			return 0, errors.New("connector JSON input descriptor invalid")
-		}
-		n, readErr := unix.Read(int(fd), buffer)
-		if errors.Is(readErr, unix.EINTR) || errors.Is(readErr, unix.EAGAIN) {
-			continue
-		}
-		if readErr != nil {
-			return 0, readErr
-		}
-		if n == 0 {
-			return 0, io.EOF
-		}
-		return n, nil
 	}
 }
 

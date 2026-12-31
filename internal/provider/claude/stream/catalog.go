@@ -19,6 +19,7 @@ func Interpreters() []predicate.Interpreter {
 		newLegacyInterpreter(),
 		newInteractionInterpreter(clcontract.Mode),
 		newInteractionInterpreter(clcontract.WorkspaceWriteMode),
+		newAuthenticationInteractionInterpreter(clcontract.Mode), newAuthenticationInteractionInterpreter(clcontract.WorkspaceWriteMode),
 		interactionInterpreter{mode: clcontract.Mode, historical: true},
 		interactionInterpreter{mode: clcontract.WorkspaceWriteMode, historical: true},
 		newPreviousNativeProbeInterpreter(clcontract.Mode),

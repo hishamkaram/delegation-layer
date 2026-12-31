@@ -61,7 +61,7 @@ func messagePiece(value providerjson.Value, fields map[string]providerjson.Value
 		return err
 	}
 	// An older OpenCode names no message. Its text then forms one item.
-	message, _, err := field.Text(fields, "messageId", maxIdentifierBytes)
+	message, _, err := field.Text(fields, "messageId", field.MaxIdentifierBytes)
 	if err != nil {
 		return err
 	}
@@ -83,7 +83,7 @@ func toolUpdate(value providerjson.Value, fields map[string]providerjson.Value, 
 	if err != nil {
 		return err
 	}
-	call, err := identifier(fields, value, "toolCallId")
+	call, err := field.Identifier(fields, value, "toolCallId")
 	if err != nil {
 		return err
 	}
@@ -163,6 +163,6 @@ func itemKey(fields map[string]providerjson.Value) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	id, err := identifier(child, value, "id")
+	id, err := field.Identifier(child, value, "id")
 	return id + "/", err
 }

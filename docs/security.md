@@ -89,7 +89,9 @@ does not sandbox what it does.
 questions and answers to its own standard output, for any program that runs as the
 same user. Provider output is untrusted: `--native`, text and tool output keep the
 provider's bytes, control characters included. The one-line working detail in
-`status` and the workbench has them removed.
+`status` and the workbench has them removed. With `--input` it also sends what it
+reads on standard input to the task, as `reply` and `steer` do, so let only programs
+you trust write there. Without that flag it reads no input and writes no task record.
 
 Replies answer specific native questions; steering supplies guidance within
 the existing task. Neither changes permission, model, workspace, or deadline.

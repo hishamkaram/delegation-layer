@@ -116,13 +116,13 @@ func TestAuthenticationRevisionKeepsRetainedReferences(t *testing.T) {
 		if mode == clcontract.WorkspaceWriteMode {
 			wantVersion = "native-permissions-v8"
 		}
-		if current.Version != wantVersion || clcontract.InteractionReference(mode).Version != "interactive-v8" {
+		if current.Version != wantVersion || clcontract.InteractionReference(mode).Version != "interactive-v9" {
 			t.Fatalf("fresh revisions=%+v %+v", current, clcontract.InteractionReference(mode))
 		}
-		for _, ref := range []predicateref.PredicateRef{clcontract.FollowUpReference(mode), clcontract.FollowUpInteractionReference(mode)} {
+		for _, ref := range []predicateref.PredicateRef{clcontract.FollowUpReference(mode), clcontract.FollowUpInteractionReference(mode), clcontract.AuthenticationInteractionReference(mode)} {
 			requireRetainedAuthenticationReference(t, registry, ref)
 		}
-		if !strings.Contains(clcontract.ContractForMode(mode), clcontract.AuthenticationPolicy) || !strings.Contains(clcontract.AuthenticationInteractionContract(), clcontract.AuthenticationPolicy) {
+		if !strings.Contains(clcontract.ContractForMode(mode), clcontract.AuthenticationPolicy) || !strings.Contains(clcontract.GuidanceInteractionContract(), clcontract.AuthenticationPolicy) {
 			t.Fatal("fresh contract omits auth policy")
 		}
 	}
@@ -135,7 +135,7 @@ func requireRetainedAuthenticationReference(t *testing.T, registry predicate.Reg
 		t.Fatalf("retained reference missing: %+v %v", ref, err)
 	}
 	request := taskspec.TaskRecord{Mode: ref.Mode}
-	request.RequestedConfig.Interactive = ref.Version == "interactive-v7"
+	request.RequestedConfig.Interactive = strings.HasPrefix(ref.Version, "interactive-")
 	options, err := clselection.Normalize(request, clselection.Options{PredicateReference: ref})
 	if err != nil || !options.PredicateReference.Equal(ref) || options.PermissionMode != clargs.NativeDefaultPermission(ref.Mode) {
 		t.Fatalf("retained reconstruction failed: %+v %v", options, err)

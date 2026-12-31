@@ -22,17 +22,24 @@ type interactionInterpreter struct {
 	mode       string
 	historical bool
 	reference  *predicateref.PredicateRef
+	// recovers marks the revision that rechecks evidence of earlier ones.
+	recovers bool
 	// completion is the reducer bound to this revision's identity: the current
-	// revision diagnoses authentication and projects follow-ups, interactive-v7
-	// keeps its follow-up policy, interactive-v6 keeps its principal-only
-	// advisory policy, interactive-v5 keeps its scoped attribution,
+	// revision accepts guidance, interactive-v8 diagnoses authentication,
+	// interactive-v7 keeps its follow-up policy, interactive-v6 its
+	// principal-only advisory policy, interactive-v5 its scoped attribution,
 	// interactive-v4 its unscoped attribution, and the zero value is the frozen
 	// single-result policy.
 	completion clpolicyversion.Completion
 }
 
 func newInteractionInterpreter(mode string) predicate.Interpreter {
-	return interactionInterpreter{mode: mode, completion: clpolicyversion.Authentication}
+	return interactionInterpreter{mode: mode, completion: clpolicyversion.Guidance}
+}
+
+func newAuthenticationInteractionInterpreter(mode string) predicate.Interpreter {
+	reference := clcontract.AuthenticationInteractionReference(mode)
+	return interactionInterpreter{mode: mode, reference: &reference, completion: clpolicyversion.Authentication, recovers: true}
 }
 
 func newAdvisoryInteractionInterpreter(mode string) predicate.Interpreter {
@@ -93,7 +100,7 @@ func (v interactionInterpreter) evaluateAgainst(input predicate.Input, raw predi
 	if !interactionStreamComplete(semantic, p.Complete()) {
 		return v.incompleteInteractionResult(input, p), nil
 	}
-	if refusal := refusalFor(input, p.state); refusal != "" {
+	if refusal := refusalForProvider(input, p.state, p.provider); refusal != "" {
 		return v.refusedInteractionResult(input, refusal, p), nil
 	}
 	if err := v.writeInteractionAnswer(raw, p, out); err != nil {
@@ -103,7 +110,7 @@ func (v interactionInterpreter) evaluateAgainst(input predicate.Input, raw predi
 }
 
 func newSealedClaudeInteraction(v interactionInterpreter, input predicate.Input) *claudeInteraction {
-	p := &claudeInteraction{state: eventState{mode: v.mode, current: !v.historical, attribution: newCompletionAttribution(v.completion)}, turnID: "sealed", pending: map[string]claudePendingQuestion{}, agents: map[string]bool{}}
+	p := &claudeInteraction{provider: v.Reference().Adapter, state: eventState{mode: v.mode, current: !v.historical, attribution: newCompletionAttribution(v.completion)}, turnID: "sealed", sealed: true, pending: map[string]claudePendingQuestion{}, agents: map[string]bool{}}
 	if input.RecordedSession != nil {
 		p.expected = input.RecordedSession.ConversationID
 	} else if input.ExpectedSession.Required {
@@ -184,15 +191,18 @@ func (v interactionInterpreter) incompleteInteractionResult(input predicate.Inpu
 
 func (v interactionInterpreter) refusedInteractionResult(input predicate.Input, refusal string, p *claudeInteraction) taskinterpretation.Interpretation {
 	result := rejectedWithUsage(refusal, p.state.usageRecords(taskusage.UsageReliabilityUnreliable))
+	if p.state.attribution.acceptsGuidance() {
+		result.Quota = claudeQuotaAdvice(input, p.state, refusal, p.provider)
+	}
 	if !v.historical {
-		result.Diagnostics = append(result.Diagnostics, claudeRejectionDiagnostic(input, p.state, refusal, clcontract.Provider))
+		result.Diagnostics = append(result.Diagnostics, claudeRejectionDiagnostic(input, p.state, refusal, p.provider))
 		result.Diagnostics = append(result.Diagnostics, p.state.result.Usage.Warning(p.state.current)...)
 	}
 	return result
 }
 
 func (v interactionInterpreter) committedInteractionResult(p *claudeInteraction) taskinterpretation.Interpretation {
-	result := taskinterpretation.Interpretation{Verdict: task.VerdictCommitted, Session: &tasksession.SessionIdentity{Provider: clcontract.Provider, ConversationID: p.expected}, Usage: p.state.usageRecords(taskusage.UsageReliabilityReported)}
+	result := taskinterpretation.Interpretation{Verdict: task.VerdictCommitted, Session: &tasksession.SessionIdentity{Provider: p.provider, ConversationID: p.expected}, Usage: p.state.usageRecords(taskusage.UsageReliabilityReported)}
 	if !v.historical {
 		result.Diagnostics = p.state.result.Usage.Warning(p.state.current)
 	}
@@ -201,12 +211,12 @@ func (v interactionInterpreter) committedInteractionResult(p *claudeInteraction)
 
 func (v interactionInterpreter) Target() predicateref.PredicateRef { return v.Reference() }
 
-// CanRecover makes the current follow-up interactive parser the single
-// recovery target for every earlier interactive revision of this mode whose
-// rejected evidence it can accept. The frozen principal-only interactive-v6
-// shares the current verdict rules, so it is never a source.
+// CanRecover keeps interactive-v8 the single recovery target for every earlier
+// interactive revision of this mode whose rejected evidence it can accept. The
+// frozen principal-only interactive-v6 shares its verdict rules, so it is never
+// a source. The guidance revision needs evidence those tasks never recorded.
 func (v interactionInterpreter) CanRecover(source predicateref.PredicateRef) bool {
-	if v.historical || v.reference != nil {
+	if !v.recovers {
 		return false
 	}
 	return source.Equal(clcontract.HistoricalInteractionReference(v.mode)) || source.Equal(clcontract.PreviousInteractionReference(v.mode)) ||

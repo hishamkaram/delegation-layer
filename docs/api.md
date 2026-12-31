@@ -22,7 +22,8 @@ owns the envelope, authority fields, and descriptor rules.
 for apps that show a running task: one JSON record per line, resumable from the
 last record handled. It has its own record schema and exit codes, separate from the
 task envelope. It reads any local task of this root, including one that the
-Gateway created. Stream text is what the provider printed; `result` records and
+Gateway created. With `--input` the same connection sends replies and guidance, one
+JSON object per line. Stream text is what the provider printed; `result` records and
 the `end` verdict carry the validated answer.
 
 ## Verified local answer export

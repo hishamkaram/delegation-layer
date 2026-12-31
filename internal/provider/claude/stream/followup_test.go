@@ -79,20 +79,21 @@ func TestFrozenInteractiveV6ReplaysLiveShapedTracePrincipalOnly(t *testing.T) {
 			t.Fatalf("%s interactive-v6 replay changed: %+v answer=%q", mode, got, answer)
 		}
 		requireInteractiveRecoveryOwnership(t, registry, mode)
-		if clpolicyversion.Interaction(mode, clcontract.InteractionReference(mode)) != clpolicyversion.Authentication ||
+		if clpolicyversion.Interaction(mode, clcontract.InteractionReference(mode)) != clpolicyversion.Guidance ||
+			clpolicyversion.Interaction(mode, clcontract.AuthenticationInteractionReference(mode)) != clpolicyversion.Authentication ||
 			clpolicyversion.Interaction(mode, clcontract.AdvisoryInteractionReference(mode)) != clpolicyversion.Advisory {
 			t.Fatalf("%s live completion policy binding changed", mode)
 		}
 	}
 }
 
-// requireInteractiveRecoveryOwnership requires the current interactive-v7 to
-// own recovery of the scoped interactive-v5, and the frozen interactive-v6 to
-// be neither a target nor a source: it shares the current verdict rules, so a
+// requireInteractiveRecoveryOwnership requires the frozen interactive-v8 to
+// own recovery of the scoped interactive-v5, and the current interactive-v9 to
+// own none. The frozen interactive-v6 is neither a target nor a source: it shares the current verdict rules, so a
 // recheck could only reject again.
 func requireInteractiveRecoveryOwnership(t *testing.T, registry predicate.Registry, mode string) {
 	t.Helper()
-	for reference, wantScoped := range map[predicateref.PredicateRef]bool{clcontract.InteractionReference(mode): true, clcontract.AdvisoryInteractionReference(mode): false} {
+	for reference, wantScoped := range map[predicateref.PredicateRef]bool{clcontract.AuthenticationInteractionReference(mode): true, clcontract.InteractionReference(mode): false, clcontract.AdvisoryInteractionReference(mode): false} {
 		resolved, err := registry.Resolve(reference)
 		if err != nil {
 			t.Fatal(err)

@@ -3,6 +3,7 @@ package stream
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
@@ -93,8 +94,9 @@ func TestCurrentNativeNegativeKeepsTransportAndSealPrecedence(t *testing.T) {
 	for _, mode := range []string{clcontract.Mode, clcontract.WorkspaceWriteMode} {
 		initial := interactiveInitLine(mode)
 		for name, lines := range map[string][]string{
-			"unsettled agent":    {initial, interactiveAgent, principal},
-			"unsettled question": {initial, question, principal},
+			"unsettled agent": {initial, interactiveAgent, principal},
+			// The session offers the question tool; without it v9 denies the question.
+			"unsettled question": {strings.Replace(initial, `"tools":[`, `"tools":["AskUserQuestion",`, 1), question, principal},
 			"unsettled cycle":    {initial, principal, interactiveAssistant("neutral")},
 			"unsettled batch":    {initial, principal, clstreamfixture.AttributedResultLine("", clstreamfixture.NotificationAttribution(1), 0, "0.2")},
 		} {
@@ -151,7 +153,7 @@ func requireWrongSessionPrecedesNegative(t *testing.T, mode string, lines []stri
 	t.Helper()
 	other := tasksession.SessionExpectation{Required: true, ID: "123e4567-e89b-12d3-a456-426614174001"}
 	request := taskspec.TaskRecord{RootID: clsessionfixture.RootID, TaskID: clsessionfixture.TaskID, Mode: mode}
-	protocol, err := newClaudeInteractionWithCapture(request, other, nil, true, clpolicyversion.Advisory)
+	protocol, err := newClaudeInteractionWithCapture(clcontract.Provider, request, other, nil, true, clpolicyversion.Advisory)
 	if err != nil {
 		t.Fatal(err)
 	}

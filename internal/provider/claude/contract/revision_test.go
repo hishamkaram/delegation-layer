@@ -78,3 +78,20 @@ func requireContractEdits(t *testing.T, label, frozen, derived string, edits []c
 		}
 	}
 }
+
+// TestGuidanceRevisionPinsIdentityAndEveryContractEdit pins the current
+// interactive revision and the frozen one it was derived from.
+func TestGuidanceRevisionPinsIdentityAndEveryContractEdit(t *testing.T) {
+	for _, revision := range []struct{ mode, retained, current string }{
+		{Mode, clrevisionfixture.AuthenticationReadInteractiveDigest, clrevisionfixture.GuidanceReadInteractiveDigest},
+		{WorkspaceWriteMode, clrevisionfixture.AuthenticationWriteInteractiveDigest, clrevisionfixture.GuidanceWriteInteractiveDigest},
+	} {
+		if reference := AuthenticationInteractionReference(revision.mode); reference.Version != "interactive-v8" || reference.SHA256 != revision.retained {
+			t.Fatalf("retained interactive identity changed: %+v", reference)
+		}
+		if reference := InteractionReference(revision.mode); reference.Version != "interactive-v9" || reference.SHA256 != revision.current {
+			t.Fatalf("guidance identity changed: %+v", reference)
+		}
+	}
+	requireContractEdits(t, "interactive guidance", AuthenticationInteractionContract(), GuidanceInteractionContract(), guidanceInteractionEdits())
+}

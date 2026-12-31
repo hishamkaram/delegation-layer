@@ -85,7 +85,7 @@ func (td *TaskDir) configuredInteractionRequest() (*taskspec.TaskRecord, error) 
 		return nil, err
 	}
 	if !req.RequestedConfig.Interactive {
-		return nil, taskinteraction.ErrInteractionUnavailable
+		return nil, &taskinteraction.UnavailableError{Reason: taskinteraction.NotInteractive}
 	}
 	return req, nil
 }
@@ -268,7 +268,15 @@ func (td *TaskDir) interactionOpen(ctx context.Context, state taskinteraction.In
 		return err
 	}
 	if !consumed {
-		return taskinteraction.ErrInteractionUnavailable
+		// Its deadline or a stop can close a task before its launch.
+		closed, closureErr := td.lifetimeClosed(ctx)
+		if closureErr != nil {
+			return closureErr
+		}
+		if closed {
+			return taskinteraction.ErrInteractionClosed
+		}
+		return &taskinteraction.UnavailableError{Reason: taskinteraction.NotStarted}
 	}
 	lost, err := td.interactionRunnerLost(ctx, state)
 	if err != nil {
@@ -298,6 +306,10 @@ func (td *TaskDir) interactionRunnerLost(ctx context.Context, state taskinteract
 	if err != nil || released {
 		return released, err
 	}
+	return td.lifetimeClosed(ctx)
+}
+
+func (td *TaskDir) lifetimeClosed(ctx context.Context) (bool, error) {
 	evidence, err := lifetimeread.LoadEvidence(ctx, td)
 	if err != nil {
 		return false, err
@@ -310,7 +322,7 @@ func (td *TaskDir) interactionDeadlineOpen(req *taskspec.TaskRecord, state taski
 	var started startedrecord.ProviderStartedRecord
 	err := td.store.readRecord(filepath.Join(td.Dir, "provider.started.json"), &started)
 	if task.RecordAbsent(err) {
-		return taskinteraction.ErrInteractionUnavailable
+		return &taskinteraction.UnavailableError{Reason: taskinteraction.NotReady}
 	}
 	if err != nil {
 		return err
@@ -338,6 +350,9 @@ type AdmissionCheck func(taskinteraction.InteractionMessage, taskinteraction.Int
 // An optional check sees the state the message would join. A repeat of a recorded
 // message still returns its receipt, and a lost reply its winner, without it.
 func (td *TaskDir) SubmitInteractionContext(ctx context.Context, message taskinteraction.InteractionMessage, check AdmissionCheck) (receipt InteractionReceipt, resultErr error) {
+	if err := td.journalBegun(ctx); err != nil {
+		return receipt, err
+	}
 	resultErr = td.withInteractionContext(ctx, func() error {
 		events, state, err := td.interactionRecords()
 		if err != nil {
@@ -362,12 +377,37 @@ func (td *TaskDir) SubmitInteractionContext(ctx context.Context, message taskint
 			return err
 		}
 		if err = td.appendInteractionContext(ctx, state, taskinteraction.InteractionEvent{Kind: "message", Message: &message}); err != nil {
-			return err
+			return refusedForSize(err)
 		}
 		receipt.Delivery = taskinteraction.InteractionDelivery{MessageID: message.ID, State: "queued"}
 		return nil
 	})
 	return receipt, resultErr
+}
+
+// refusedForSize blames the message for a record that is too large itself. Such
+// a record is measured before anything is staged.
+func refusedForSize(err error) error {
+	var tooLarge *interactionpage.RecordTooLargeError
+	if errors.As(err, &tooLarge) {
+		return &taskinteraction.TooLargeError{Limit: tooLarge.Limit}
+	}
+	return err
+}
+
+// journalBegun refuses a message while the runner has not made its journal. The
+// launch mark comes before the journal, so its absence alone does not say
+// whether the task waits, starts or has ended. A task that recorded its start
+// has had a journal; then the missing lock stays the fault it is.
+func (td *TaskDir) journalBegun(ctx context.Context) error {
+	begun, err := td.store.entryExists(filepath.Join(td.Dir, ".interaction.lock"))
+	if err != nil || begun {
+		return err
+	}
+	if _, err = td.configuredInteractionRequest(); err != nil {
+		return err
+	}
+	return td.interactionOpen(ctx, taskinteraction.InteractionState{})
 }
 
 // settledInteraction answers a message from what the journal already holds: the

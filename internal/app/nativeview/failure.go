@@ -1,6 +1,8 @@
 package nativeview
 
 import (
+	"slices"
+
 	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 
@@ -24,11 +26,12 @@ func project(failure *taskread.Error) *failureview.Failure {
 	return &failureview.Failure{Code: string(failure.Code), ReasonCode: failure.ReasonCode, Stage: failure.Stage, NextAction: failure.NextAction, WinnerMessageID: failure.WinnerMessageID}
 }
 
-// RefusedMessage describes a refusal whose reason the sender can act on. It
-// returns nil for any other error, including a refusal beside another fault.
+// RefusedMessage describes a refused message. It returns nil for any other
+// error, including a refusal beside another fault.
 func RefusedMessage(err error) *failureview.Failure {
 	failure := taskread.Classify("observe", err)
-	if failure.ReasonCode == "" {
+	refusals := []taskread.Code{taskread.InteractionUnavailable, taskread.InteractionConflict, taskread.InteractionClosed, taskread.InteractionRequestInvalid}
+	if !slices.Contains(refusals, failure.Code) {
 		return nil
 	}
 	return project(failure)

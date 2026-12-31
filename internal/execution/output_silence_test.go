@@ -333,7 +333,7 @@ func TestProviderWaitDisarmsSilenceBeforeCaptureCompletion(t *testing.T) {
 	b.configureOutputSilence(time.Second)
 	b.providerStarted()
 	awaitSilenceTimer(t, c)
-	b.providerWaited()
+	b.providerWaited(opts)
 	select {
 	case <-c.stopped:
 	case <-time.After(hanglimit.Duration):

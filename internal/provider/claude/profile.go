@@ -55,7 +55,7 @@ func prepareNativeCandidateWithContract(request taskspec.TaskRecord, scope, reco
 	if err != nil {
 		return providercandidate.ProfileCandidate{}, err
 	}
-	arguments, inputs, err := clargs.PrintArgumentsWithPermission(request, options.PermissionMode)
+	arguments, inputs, err := clargs.PrintArgumentsWithPermission(request, options.PermissionMode, options.PredicateReference)
 	if err != nil {
 		return providercandidate.ProfileCandidate{}, err
 	}

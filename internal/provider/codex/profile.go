@@ -67,8 +67,11 @@ func PrepareExistingCandidate(request taskspec.TaskRecord, meta taskmeta.MetaRec
 // predicate describes only the predecessor's protocol, so an ordinary successor
 // takes the current exec predicate instead.
 func PrepareSuccessorCandidate(request taskspec.TaskRecord, predecessor taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
+	if request.RequestedConfig.Interactive {
+		return PrepareCandidate(request, environment)
+	}
 	inputs := recordedInputs(predecessor)
-	if _, interactive := cxinteraction.RevisionOf(inputs.storedPredicate, request.Mode); interactive && !request.RequestedConfig.Interactive {
+	if _, interactive := cxinteraction.RevisionOf(inputs.storedPredicate, request.Mode); interactive {
 		inputs.storedPredicate = cxcontract.ReferenceForMode(request.Mode)
 	}
 	inputs.environment, inputs.lookupScope = environment, environment

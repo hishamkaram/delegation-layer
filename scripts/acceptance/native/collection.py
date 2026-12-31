@@ -30,7 +30,6 @@ from scripts.acceptance.native.permissions import enabled as permission_checks_e
 from scripts.acceptance.native.permissions import sealed_events
 from scripts.acceptance.native.planning import verify_plan
 from scripts.acceptance.native import extensions
-from scripts.acceptance.native.guidance import scenario as guidance
 from scripts.acceptance.native import mode_switch
 from scripts.acceptance.native.failure_diagnostics import authentication_unavailable
 from scripts.acceptance.native.production_acp import OPENCODE_PROVIDER
@@ -41,8 +40,9 @@ from scripts.acceptance.supervisor.queue_policy import done_result
 from scripts.acceptance.supervisor.implicit import empty_private_queue, require_terminal_default_group
 from scripts.acceptance.tasks.publication import verify_collected_outcome
 from scripts.acceptance.tasks.publication import read_outcome_payload
-from scripts.acceptance.native.constants import INTERACTIVE_SCENARIOS
 from scripts.acceptance.native.constants import CANONICAL_TIMEOUT_RESUME_SOURCE_BUDGET
+from scripts.acceptance.native.constants import GUIDANCE_SCENARIO
+from scripts.acceptance.native.constants import INTERACTIVE_SCENARIOS
 from scripts.acceptance.native.constants import TIMEOUT_RESUME_SOURCE_BUDGET_NANOS
 from scripts.acceptance.native.constants import case_task_budget
 
@@ -212,7 +212,7 @@ def collect(owner, name: str, task_id: str) -> dict[str, object]:
         verify_plan(published_payload, acceptance.planning_checkpoint, original)
     elif acceptance.scenario == "interactive" and acceptance.provider == "claude:print":
         verify_interactive_answer(published_payload, name)
-    elif acceptance.mode == "read-only" and acceptance.scenario not in {mode_switch.SCENARIO, guidance.SCENARIO}:
+    elif acceptance.mode == "read-only" and acceptance.scenario not in {mode_switch.SCENARIO, GUIDANCE_SCENARIO}:
         if acceptance.provider == "codex:review":
             verify_review_answer(published_payload, name)
         else:

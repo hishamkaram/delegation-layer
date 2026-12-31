@@ -2,6 +2,7 @@ package transport
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
@@ -72,6 +73,8 @@ type WrittenObserver interface {
 	Written(messageID string) []taskinteraction.InteractionEvent
 }
 
+const interactionFaultPrefix = "interactive protocol did not complete: "
+
 // ProtocolFault is the invocation error sealed for a machine protocol that
 // ended with err. Provider interpreters read it back to explain a refusal.
 func ProtocolFault(err error) string {
@@ -81,8 +84,11 @@ func ProtocolFault(err error) string {
 // InteractionFault is the invocation error sealed for an interactive protocol
 // that ended with err. Provider interpreters read it back to explain a refusal.
 func InteractionFault(err error) string {
-	return "interactive protocol did not complete: " + err.Error()
+	return interactionFaultPrefix + err.Error()
 }
+
+// IsInteractionFault reports whether a sealed error is an InteractionFault.
+func IsInteractionFault(sealed string) bool { return strings.HasPrefix(sealed, interactionFaultPrefix) }
 
 // InteractionUpdate is a bounded protocol transition. Outbound frames omit the
 // newline, which is supplied by the execution core. Done closes native stdin.

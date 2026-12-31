@@ -9,17 +9,20 @@ Delegate commands; do not open a terminal session with the provider.
 Read the selected provider's `interaction` capability and
 `interaction.supported_modes`. `clarification` and `steering` are independent.
 Clarification answers a provider's native structured question; steering sends
-new guidance to an open turn. The current `claude:print` profile advertises
-clarification only, `pi:json` advertises steering only, and `codex:exec` and
-`opencode:run` advertise both. An OpenCode release without guidance support shows
-`steering: false` in the running task's `interaction.capabilities`. Use the returned capabilities
+new guidance to an open turn. `codex:exec`, `claude:print`, `ccr:print` and
+`opencode:run` advertise both; `pi:json` advertises steering only. A running task can
+offer less, for example no questions when Claude or a CCR route runs without Claude's
+question tool, or no guidance when the installed OpenCode does not support it: read
+`interaction.capabilities` of the task. Use the returned capabilities
 for the selected provider and mode rather than assuming the two are paired.
 Add `--interactive` to dispatch when the chosen provider and permission mode
 support the interaction you need. Keep the user's exact provider, model,
 effort, workspace, permission, and budget.
 
 Without a named provider, `dispatch --auto --interactive` selects among
-providers that support interaction; it does not require steering. When steering
+providers that support interaction; it does not require steering. It skips
+`ccr:print` without `--model`; with one, it can pick `ccr:print`, which reads the
+model as a CCR alias, so name the provider when you name a model. When steering
 is needed, explicitly select a provider advertising `steering: true`. If a
 named provider lacks the needed capability, explain that limit without denying
 any supported clarification. When native continuation is available, offer a
@@ -231,6 +234,14 @@ effort, workspace, permission, or budget. Once the turn ends, use `continue`
 for another authorized turn instead. Do not cancel and redispatch simply to
 send guidance.
 
+Claude reads guidance when the running tool ends, or answers it after its current
+answer. The second case gives the result one more section, marked
+`origin=guidance`; read [every section](result-handling.md#observe-and-collect). If
+that later turn fails, the task is rejected and no answer is published, not even the
+first one. The task ends when Claude has no work left and does not wait for a message that Claude
+dropped. Claude is told that Delegate passed the message on and that nobody verified
+its author, so the model can still decline it.
+
 Pi reads guidance after its current tools finish or, while it writes an answer, after
 that answer. The result then holds both answers as separate sections. A message that
 Pi finished without reading is `rejected`; the finished answer still counts, so send
@@ -258,6 +269,26 @@ ID is refused with `failure.reason_code: request_already_answered` and
 ended. `failure.winner_message_id` names the accepted reply. Read that message
 in `events` and report it; do not send another reply to the same request.
 
+## When a message is refused
+
+`reply`, `steer` and [`attach --input`](attach.md#send-messages) refuse a message
+with the same `code`. The refused message was not saved. `reason_code` is present when
+the code alone does not say what to do:
+
+| `code` | `reason_code` | What to do |
+| --- | --- | --- |
+| `interaction_unavailable` | `task_not_started`, `interaction_not_ready` | The provider cannot take messages yet. `next_action` is `retry_later`: send the same message again once `interaction.capabilities` shows the ability. |
+| `interaction_unavailable` | `task_not_interactive` | The task was started without `--interactive` and never takes messages. |
+| `interaction_unavailable` | `clarification_unsupported`, `steering_unsupported` | This task takes no answers, or no guidance. `interaction.capabilities` of the task shows what it takes; another task of the same provider can take more. |
+| `interaction_closed` | | The task takes no more messages. See [continuation](continuation.md). |
+| `interaction_conflict` | `request_already_answered` | [Another answer won](#when-another-answer-won). |
+| `interaction_conflict` | | The message ID is already used for other content or another author. |
+| `interaction_request_invalid` | `answer_is_option_label` | Send the `value` of the choice under a new message ID. |
+| `interaction_request_invalid` | `answers_do_not_match` | A required question has no answer, a question is unknown, or an answer is not one it takes. Correct it under a new message ID. |
+| `interaction_request_invalid` | `question_needs_answer` | The provider takes no decline or cancel for this question. Answer it. |
+| `interaction_request_invalid` | `message_too_large` | A saved message is at most 512 KiB. Shorten it, or name a file the task can read. |
+| `interaction_request_invalid` | | The request ID is not an open question, or the text is empty. Compare the message with the open request. |
+
 ## Interpret delivery precisely
 
 | State | What it establishes |
@@ -265,13 +296,15 @@ in `events` and report it; do not send another reply to the same request.
 | `queued` | Delegate durably accepted the message; native delivery is pending. |
 | `unknown` | Delivery was reserved or attempted, but its result is uncertain. |
 | `sent` | The native input write completed; no native acknowledgement is established. OpenCode confirms no message, so this is its final state. |
-| `acknowledged` | A correlated native response acknowledged the message. For guidance to Codex, Codex returned that message as model input. This does not prove the model followed guidance. |
+| `acknowledged` | A correlated native response acknowledged the message. For guidance, Codex returned the message as model input, Claude reported that the model read it, or Pi took it from its queue. It never proves that the model followed guidance: check the result. |
 | `rejected` | The message could not be delivered or the native protocol rejected it. Read the reason. |
 
 Guidance to Codex stays `sent` after Codex accepts it, until Codex returns it.
 If the task ends first, it stays `sent`: report its delivery as unconfirmed,
 because Codex may still have read it, and do not send it again. Tasks started by Delegate 0.14.0 or earlier show `acknowledged`
 as soon as Codex accepted the guidance.
+Guidance to Claude that stays `sent` was written but never confirmed as read, for
+example because a hook dropped it during a tool.
 
 If a submission response was lost, repeat the **same message ID, exact content
 and author** to recover its receipt. Never allocate a fresh ID to retry an

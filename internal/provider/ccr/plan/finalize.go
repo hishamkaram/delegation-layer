@@ -8,6 +8,7 @@ import (
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	ccrcontract "github.com/hishamkaram/delegation-layer/internal/provider/ccr/contract"
 	clidentity "github.com/hishamkaram/delegation-layer/internal/provider/claude/identity"
+	clstream "github.com/hishamkaram/delegation-layer/internal/provider/claude/stream"
 	providercli "github.com/hishamkaram/delegation-layer/internal/provider/cli"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	providerfacts "github.com/hishamkaram/delegation-layer/internal/provider/facts"
@@ -33,6 +34,12 @@ func Finalize(request taskspec.TaskRecord, args []string, permission string, cli
 		Identity: func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.IdentityObserver, error) {
 			return clidentity.NewStreamIdentityObserver(ccrcontract.Provider, request.RootID, request.TaskID, expected, record)
 		},
+	}
+	if request.RequestedConfig.Interactive {
+		profile.Identity = nil
+		profile.Interaction = func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.InteractionProtocol, error) {
+			return clstream.NewGuidanceInteraction(request, expected, record, reference)
+		}
 	}
 	if err = profile.Validate(request); err != nil {
 		return providerprofile.PreparedProfile{}, err

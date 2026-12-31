@@ -5,6 +5,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	ccrcontract "github.com/hishamkaram/delegation-layer/internal/provider/ccr/contract"
+	clargs "github.com/hishamkaram/delegation-layer/internal/provider/claude/arguments"
 	clidentity "github.com/hishamkaram/delegation-layer/internal/provider/claude/identity"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
@@ -25,7 +26,8 @@ func ForPreparation(request taskspec.TaskRecord, revision ccrcontract.Preparatio
 	if err != nil {
 		return nil, "", err
 	}
-	args = append(args, "--print", "--permission-mode", permission, "--", "--input-format", "text", "--output-format", "stream-json", "--verbose", "--permission-prompts", "none")
+	args = append(args, "--print", "--permission-mode", permission, "--")
+	args = append(args, protocolArguments(request.RequestedConfig.Interactive)...)
 	if effort := request.RequestedConfig.Effort; effort != "" && effort != "default" {
 		args = append(args, "--effort", effort)
 	}
@@ -34,6 +36,15 @@ func ForPreparation(request taskspec.TaskRecord, revision ccrcontract.Preparatio
 		return nil, "", err
 	}
 	return args, permission, nil
+}
+
+// protocolArguments are Claude's own stream options, which CCR forwards.
+func protocolArguments(interactive bool) []string {
+	args := append(clargs.FormatArguments(interactive), clargs.PromptArguments(interactive)...)
+	if interactive {
+		args = append(args, clargs.GuidanceArguments()...)
+	}
+	return args
 }
 
 func permissionFor(request taskspec.TaskRecord) (string, error) {

@@ -23,8 +23,8 @@ import (
 )
 
 // isCurrentRecheckTarget reports whether reference is one of the eight exact
-// current revisions: Claude print native-permissions-v7 (read-only) and -v8
-// (write), interactive-v8, and the unchanged CCR v7 and v7-modeled.
+// revisions that recover earlier ones: Claude print native-permissions-v7 (read-only) and -v8
+// (write), the retained interactive-v8, and the unchanged CCR v7 and v7-modeled.
 func isCurrentRecheckTarget(reference predicateref.PredicateRef) bool {
 	switch reference.Version + "@" + reference.SHA256 {
 	case "native-permissions-v7@2530e7b7bcf98a8220c6b7e638ccd56f2630ff9c28f815f0c7442b6269ba9b56",

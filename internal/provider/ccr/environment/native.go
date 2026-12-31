@@ -9,10 +9,14 @@ import (
 	clenv "github.com/hishamkaram/delegation-layer/internal/provider/claude/environment"
 )
 
-func Native(values []string) ([]string, []string, error) {
+// Native returns the launch environment and the writable roots of one task.
+func Native(values []string, interactive bool) ([]string, []string, error) {
 	environment, roots, err := clenv.NativeEnvironment(values)
 	if err != nil {
 		return nil, nil, err
+	}
+	if interactive {
+		environment = clenv.WithSessionState(environment)
 	}
 	entries := make(map[string]string)
 	for _, entry := range environment {

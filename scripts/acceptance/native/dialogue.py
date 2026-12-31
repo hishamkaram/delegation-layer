@@ -9,7 +9,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 import json
-import re
 import secrets
 import time
 
@@ -19,6 +18,7 @@ from scripts.acceptance.evidence.validation import AcceptanceFailure, require
 from scripts.acceptance.native.constants import CaseTaskBudget, ORDINARY_TASK_BUDGET, TIMEOUT_SOURCE_RUNNER_RESULTS
 from scripts.acceptance.native.constants import WATCH_SECONDS
 from scripts.acceptance.native.errors import BlockedFailure
+from scripts.acceptance.native.guidance.answers import sections
 from scripts.acceptance.native.permissions import sealed_stdout
 from scripts.acceptance.native.workspace import workspace_snapshot
 from scripts.acceptance.paths.operations import write_bytes
@@ -27,8 +27,6 @@ from scripts.acceptance.supervisor.queue_policy import done_result
 
 UNANSWERED_BUDGET = CaseTaskBudget("1m", "1m0s", 60_000_000_000, 90)
 SLEEP_COMMAND = "sleep 12"
-SEVERAL_ANSWERS = b"[delegate responses v1]\n"
-ANSWER_HEADER = re.compile(rb"\[delegate response result_index=(\d+) origin=(caller|guidance) bytes=(\d+)\]\n")
 ASK = ("First call your native `question` tool exactly once, with the single question `Choose a color`, the header "
        "`Color` and the options `Blue` and `Green`. Wait for the answer. ")
 # OpenCode's own words for a question call that its client cannot show. A call
@@ -134,19 +132,10 @@ def _apply(stream: Stream, known: dict[str, Message], update: Mapping[str, objec
 
 def result_parts(payload: bytes) -> list[tuple[str, str]]:
     """Split a result into its answers; a plain result is one caller answer."""
-    if not payload.startswith(SEVERAL_ANSWERS):
-        return [("caller", payload.decode())]
-    parts: list[tuple[str, str]] = []
-    rest = payload[len(SEVERAL_ANSWERS):]
-    while rest:
-        header = ANSWER_HEADER.match(rest)
-        if header is None or int(header.group(1)) != len(parts):
-            raise AcceptanceFailure("a result with several answers is malformed")
-        end = header.end() + int(header.group(3))
-        require(rest[end:end + 1] == b"\n", "an answer of the result has the wrong length")
-        parts.append((header.group(2).decode(), rest[header.end():end].decode()))
-        rest = rest[end + 1:]
-    return parts
+    found = sections(payload)
+    require([answer.result_index for answer in found] == list(range(len(found))), "the answers are not numbered in order")
+    require({answer.origin for answer in found} <= {"caller", "guidance"}, "an answer has an unexpected origin")
+    return [(answer.origin, answer.body.decode()) for answer in found]
 
 
 def verify_guided_answer(payload: bytes, stream: Stream) -> dict[str, object]:

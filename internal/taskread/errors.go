@@ -66,6 +66,9 @@ const AnswersDoNotMatch = "answers_do_not_match"
 // whose provider only takes an answer. The request stays open.
 const QuestionNeedsAnswer = "question_needs_answer"
 
+// MessageTooLarge is the reason code of a message that cannot be saved whole.
+const MessageTooLarge = "message_too_large"
+
 // Error keeps the actionable public category and the original local cause.
 // Unknown faults never acquire retry permission through string matching.
 type Error struct {
@@ -108,9 +111,18 @@ func Classify(stage string, err error) *Error {
 // chosen only because no other fault is present.
 func explainRefusal(result *Error) {
 	var answered *taskinteraction.ReplyConflictError
+	var unavailable *taskinteraction.UnavailableError
+	var tooLarge *taskinteraction.TooLargeError
 	switch {
 	case result.Code == InteractionConflict && errors.As(result.cause, &answered):
 		result.ReasonCode, result.WinnerMessageID = RequestAlreadyAnswered, answered.WinnerMessageID
+	case result.Code == InteractionUnavailable && errors.As(result.cause, &unavailable):
+		result.ReasonCode = string(unavailable.Reason)
+		if unavailable.Reason.Passing() {
+			result.NextAction = "retry_later"
+		}
+	case result.Code == InteractionRequestInvalid && errors.As(result.cause, &tooLarge):
+		result.ReasonCode, result.NextAction = MessageTooLarge, "correct_request"
 	case result.Code == InteractionRequestInvalid && errors.Is(result.cause, choice.ErrValuesNotShown):
 		result.ReasonCode = OptionValuesNotShown
 	case result.Code == InteractionRequestInvalid && errors.Is(result.cause, choice.ErrLabel):
@@ -200,12 +212,20 @@ func classifyControlFault(stage string, err error) Code {
 		return UnsupportedFeature
 	case stage == "guard" && prooferr.DecisionIs(err, taskfault.ErrIdentityMismatch):
 		return RootMismatch
-	case lockcontention.Only(err):
+	case lockcontention.Only(err), expiredLockWait(err):
 		return ControlBusy
 	default:
 		return classifyReadFault(stage, err)
 
 	}
+}
+
+// expiredLockWait reports a bounded wait for a lock that somebody else held
+// until its deadline. Nothing was read or written under that lock.
+func expiredLockWait(err error) bool {
+	return errors.Is(err, task.ErrLockBusy) && prooferr.AllErrorCauses(err, func(cause error) bool {
+		return errors.Is(cause, task.ErrLockBusy) || errors.Is(cause, context.DeadlineExceeded)
+	})
 }
 
 func pureObservationTimeout(err error) bool {

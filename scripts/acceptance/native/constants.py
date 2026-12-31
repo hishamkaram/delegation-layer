@@ -77,6 +77,13 @@ def case_task_budget(provider: str) -> CaseTaskBudget:
 
 
 CANCELLATION_SCENARIOS = frozenset({"cancel-output", "cancel-question"})
+GUIDANCE_SCENARIO = "guidance"
+GUIDANCE_AGENT_SCENARIO = "guidance-agent"
+GUIDANCE_SCENARIOS = frozenset({GUIDANCE_SCENARIO, GUIDANCE_AGENT_SCENARIO})
+# Scenarios whose every task must request and persist interactive mode.
+INTERACTIVE_SCENARIOS = GUIDANCE_SCENARIOS | {
+    "interactive", "cancel-question", "mcp-interactive", "hooks-interactive",
+    "guided-tool", "guided-answer", "answered-question", "declined-question", "unanswered-question"}
 CANCELLATION_GATE = "acceptance-native-cancellation"
 # Zero is only the derived unlimited projection; the canonical text is the authority.
 UNLIMITED_CANCEL_BUDGET = CaseTaskBudget("unlimited", "unlimited", 0, WATCH_SECONDS)
@@ -120,10 +127,6 @@ MODEL_DISCOVERY_TIMEOUT_SECONDS = 330
 MODEL_DISCOVERY_OPERATION_BUDGET = CaseTaskBudget(
     TASK_BUDGET, MODEL_DISCOVERY_TASK_BUDGET, MODEL_DISCOVERY_TASK_BUDGET_NANOS,
     MODEL_DISCOVERY_TIMEOUT_SECONDS)
-# Scenarios whose every task runs interactively.
-INTERACTIVE_SCENARIOS = frozenset({
-    "interactive", "cancel-question", "mcp-interactive", "hooks-interactive", "guidance",
-    "guided-tool", "guided-answer", "answered-question", "declined-question", "unanswered-question"})
 MAX_RAW_BYTES = 8 * 1024 * 1024
 MAX_CONTROL_BYTES = 1 << 20
 AUTHENTICATION_STATUS_CODES = frozenset({401, 403})

@@ -23,7 +23,7 @@ func event(line providerjson.Value, fields map[string]providerjson.Value, emit d
 		if err != nil {
 			return err
 		}
-		item, _, err := field.Text(part, "id", maxIdentifierBytes)
+		item, _, err := field.Text(part, "id", field.MaxIdentifierBytes)
 		if err != nil {
 			return err
 		}
@@ -89,11 +89,11 @@ func finishedTool(line providerjson.Value, fields map[string]providerjson.Value,
 // finishedItem is the tool's own ID. OpenCode 1 calls it callID, and id is the
 // part's.
 func finishedItem(part map[string]providerjson.Value) (string, error) {
-	call, _, err := field.Text(part, "callID", maxIdentifierBytes)
+	call, _, err := field.Text(part, "callID", field.MaxIdentifierBytes)
 	if err != nil || call != "" {
 		return call, err
 	}
-	call, _, err = field.Text(part, "id", maxIdentifierBytes)
+	call, _, err = field.Text(part, "id", field.MaxIdentifierBytes)
 	return call, err
 }
 

@@ -125,7 +125,7 @@ func liveAttributedInteraction(t *testing.T) *claudeInteraction {
 func liveAttributedInteractionIn(t *testing.T, mode string) *claudeInteraction {
 	t.Helper()
 	request := taskspec.TaskRecord{RootID: clsessionfixture.RootID, TaskID: clsessionfixture.TaskID, Mode: mode}
-	protocol, err := newClaudeInteractionWithCapture(request, tasksession.SessionExpectation{Required: true, ID: clsessionfixture.UUID}, nil, true, clpolicyversion.Scoped)
+	protocol, err := newClaudeInteractionWithCapture(clcontract.Provider, request, tasksession.SessionExpectation{Required: true, ID: clsessionfixture.UUID}, nil, true, clpolicyversion.Scoped)
 	if err != nil {
 		t.Fatal(err)
 	}

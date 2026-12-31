@@ -10,9 +10,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/providerjson/fieldfault"
 )
 
-// maxIdentifierBytes lets a child session ID and an item ID fit in one item key.
-const maxIdentifierBytes = display.MaxNameBytes/2 - 1
-
 // object returns the named members of a required object field.
 func object(fields map[string]providerjson.Value, parent providerjson.Value, name string, members ...string) (map[string]providerjson.Value, error) {
 	value, err := field.Required(fields, parent, name)
@@ -20,14 +17,6 @@ func object(fields map[string]providerjson.Value, parent providerjson.Value, nam
 		return nil, err
 	}
 	return value.Object(members...)
-}
-
-func identifier(fields map[string]providerjson.Value, parent providerjson.Value, name string) (string, error) {
-	value, err := field.Required(fields, parent, name)
-	if err != nil {
-		return "", err
-	}
-	return value.String(maxIdentifierBytes)
 }
 
 // failureNotice shows the most exact message of an error object: ACP and

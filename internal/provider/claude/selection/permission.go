@@ -54,7 +54,7 @@ func nativeDefaultPermissionReferences(mode string) []predicateref.PredicateRef 
 // current one and the revisions retained for admitted tasks.
 func interactiveReferences(mode string) []predicateref.PredicateRef {
 	return []predicateref.PredicateRef{
-		clcontract.InteractionReference(mode), clcontract.FollowUpInteractionReference(mode), clcontract.AdvisoryInteractionReference(mode), clcontract.ScopedInteractionReference(mode), clcontract.UnscopedInteractionReference(mode),
+		clcontract.InteractionReference(mode), clcontract.AuthenticationInteractionReference(mode), clcontract.FollowUpInteractionReference(mode), clcontract.AdvisoryInteractionReference(mode), clcontract.ScopedInteractionReference(mode), clcontract.UnscopedInteractionReference(mode),
 		clcontract.PreAttributionInteractionReference(mode), clcontract.PreviousInteractionReference(mode), clcontract.HistoricalInteractionReference(mode),
 	}
 }

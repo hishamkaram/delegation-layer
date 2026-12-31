@@ -40,7 +40,7 @@ func convertItem(value providerjson.Value, turn string, ended bool, emit display
 	if err != nil {
 		return err
 	}
-	id, err := identifier(fields, value, "id")
+	id, err := field.Identifier(fields, value, "id")
 	if err != nil {
 		return err
 	}
@@ -299,24 +299,16 @@ func changeKind(fields map[string]providerjson.Value) (string, error) {
 	if !ok {
 		return "change", nil
 	}
-	if first, err := firstByte(kind); err != nil || first == '"' {
-		name, _, readErr := display.Head(kind, maxIdentifierBytes)
+	if isName, err := field.IsString(kind); err != nil || isName {
+		name, _, readErr := display.Head(kind, field.MaxIdentifierBytes)
 		return name, readErr
 	}
 	nested, err := kind.Object("type")
 	if err != nil {
 		return "", err
 	}
-	name, _, err := field.Text(nested, "type", maxIdentifierBytes)
+	name, _, err := field.Text(nested, "type", field.MaxIdentifierBytes)
 	return name, err
-}
-
-func firstByte(value providerjson.Value) (byte, error) {
-	var first [1]byte
-	if _, err := value.Reader.ReadAt(first[:], value.Start); err != nil {
-		return 0, err
-	}
-	return first[0], nil
 }
 
 // planSummary marks each step as done, being done or still open.
@@ -353,7 +345,7 @@ func stepMark(fields map[string]providerjson.Value) (string, error) {
 		}
 		return "[ ]", nil
 	}
-	status, _, err := field.Text(fields, "status", maxIdentifierBytes)
+	status, _, err := field.Text(fields, "status", field.MaxIdentifierBytes)
 	switch status {
 	case "completed":
 		return "[x]", err

@@ -33,7 +33,7 @@ func ForRequest(request taskspec.TaskRecord) providercontract.RuntimeCapability 
 func ForPredicate(request taskspec.TaskRecord, reference predicateref.PredicateRef) providercontract.RuntimeCapability {
 	if reference.Equal(clcontract.FollowUpReference(request.Mode)) || reference.Equal(clcontract.FollowUpInteractionReference(request.Mode)) || reference.Equal(clcontract.ReferenceForMode(request.Mode)) || reference.Equal(clcontract.ProjectionReference(request.Mode)) || reference.Equal(clcontract.AdvisoryReference(request.Mode)) ||
 		reference.Equal(clcontract.ScopedReference(request.Mode)) || reference.Equal(clcontract.PreAttributionReferenceForMode(request.Mode)) ||
-		clcontract.IsUnscopedReference(request.Mode, reference) || reference.Equal(clcontract.InteractionReference(request.Mode)) || reference.Equal(clcontract.AdvisoryInteractionReference(request.Mode)) ||
+		clcontract.IsUnscopedReference(request.Mode, reference) || reference.Equal(clcontract.InteractionReference(request.Mode)) || reference.Equal(clcontract.AuthenticationInteractionReference(request.Mode)) || reference.Equal(clcontract.AdvisoryInteractionReference(request.Mode)) ||
 		reference.Equal(clcontract.ScopedInteractionReference(request.Mode)) ||
 		reference.Equal(clcontract.UnscopedInteractionReference(request.Mode)) || reference.Equal(clcontract.PreAttributionInteractionReference(request.Mode)) {
 		return ForRequest(request)
