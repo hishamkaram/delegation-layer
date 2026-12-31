@@ -16,6 +16,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
 	"github.com/hishamkaram/delegation-layer/internal/execution/outcome"
+	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/clockfixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/runfixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/userfixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/transport"
@@ -330,6 +331,48 @@ func TestATurnThatEndsStartsTheLimitOnlyAfterAFailure(t *testing.T) {
 	}
 }
 
+// The output can end before the writer does, and both before the process.
+func TestTheEndOfTheOutputStartsTheLimitOnlyAfterAFailure(t *testing.T) {
+	for name, test := range map[string]struct {
+		output string
+		want   bool
+	}{
+		"the turn finished":                       {"done\n", false},
+		"the turn never ended":                    {"", true},
+		"the turn failed":                         {"failed\n", true},
+		"a write was refused beside the turn end": {"send\ndone\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, c := preparedInteraction(t)
+			protocol := &closingProtocol{}
+			c.protocol, c.user, c.validateProject = protocol, protocol, projectFixture{protocol}.ValidateProject
+			c.start(newBlockedFixture(t, 0).budget, clockfixture.NewManual(), nil)
+			c.Observe([]byte(test.output))
+			c.endOutput(nil)
+			<-c.done
+			closingInvocation{c, t}.requireLimit(test.want)
+		})
+	}
+}
+
+// The limit is what ends a project check that hangs, so it cannot wait for it.
+func TestTheLimitDoesNotWaitForAHangingWriter(t *testing.T) {
+	_, c := preparedInteraction(t)
+	protocol, f := &closingProtocol{}, newBlockedFixture(t, 0)
+	c.protocol, c.user = protocol, protocol
+	c.validateProject = func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	c.start(f.budget, clockfixture.NewManual(), nil)
+	c.Observe([]byte("send\n"))
+	c.endOutput(nil)
+	limit := awaitSilenceTimer(t, f.clock)
+	f.clock.advance(documentedLimit)
+	f.requireStop("recovery", limit)
+	<-c.done
+}
+
 type closingInvocation struct {
 	*interactiveInvocation
 	t *testing.T
@@ -357,20 +400,46 @@ func (c closingInvocation) requireLimit(want bool) {
 
 func TestRunSealsWhyItEndedABlockedProvider(t *testing.T) {
 	// A failed conversation needs no further question to start the limit.
-	for name, closing := range map[string][2]string{
-		"it asked after its turn": {"done\n", "late\n"},
-		"the protocol refused":    {"unknown\n", ""},
-		"the writer failed":       {"send\n", ""},
-		"its turn failed":         {"failed\n", ""},
+	for name, closing := range map[string]closingOutput{
+		"it asked after its turn":          {before: "done\n", after: "late\n"},
+		"the protocol refused":             {before: "unknown\n"},
+		"the writer failed":                {before: "send\n"},
+		"its turn failed":                  {before: "failed\n"},
+		"its output ended before its turn": {ends: true},
 	} {
 		t.Run(name, func(t *testing.T) { requireBlockedProviderSeal(t, closing) })
 	}
 }
 
+// closingOutput is what a provider prints before and after Delegate closes its
+// input, or that it ends its output while the input is still open.
+type closingOutput struct {
+	before, after string
+	ends          bool
+}
+
+func (o closingOutput) print(dst io.Writer, src io.Reader, goOn, exited <-chan struct{}) error {
+	if _, err := io.WriteString(dst, "blocked\n"); err != nil {
+		return err
+	}
+	<-goOn
+	if _, err := io.WriteString(dst, "resumed\n"+o.before); err != nil || o.ends {
+		return err
+	}
+	// The fixture process ends when its input does.
+	if _, err := io.Copy(dst, src); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(dst, o.after); err != nil {
+		return err
+	}
+	<-exited
+	return nil
+}
+
 // requireBlockedProviderSeal runs a provider that asks, goes on after half the
-// limit, and never exits by itself once Delegate has closed its input. closing is
-// what it prints before and after that end.
-func requireBlockedProviderSeal(t *testing.T, closing [2]string) {
+// limit, and never exits by itself once Delegate has closed its input.
+func requireBlockedProviderSeal(t *testing.T, closing closingOutput) {
 	t.Helper()
 	td, permit, plan, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) {
 		meta.RequestedConfig.Interactive = true
@@ -386,22 +455,7 @@ func requireBlockedProviderSeal(t *testing.T, closing [2]string) {
 		},
 		Capture: func(name string, dst io.Writer, src io.Reader) error {
 			if name == "stdout" {
-				if _, err := io.WriteString(dst, "blocked\n"); err != nil {
-					return err
-				}
-				<-goOn
-				if _, err := io.WriteString(dst, "resumed\n"+closing[0]); err != nil {
-					return err
-				}
-				// The fixture process ends when its input does.
-				if _, err := io.Copy(dst, src); err != nil {
-					return err
-				}
-				if _, err := io.WriteString(dst, closing[1]); err != nil {
-					return err
-				}
-				<-exited
-				return nil
+				return closing.print(dst, src, goOn, exited)
 			}
 			_, err := io.Copy(dst, src)
 			return err

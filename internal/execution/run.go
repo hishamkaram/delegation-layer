@@ -100,11 +100,11 @@ func Run(td *taskdir.TaskDir, permit *taskdir.StartPermit, plan Plan, opts Optio
 
 func runPreparedInvocation(i *invocation, request *taskspec.TaskRecord, plan Plan, opts Options, allowRuntimeRefresh bool) (result outcome.Result) {
 	launchPlan, startErr := prepareLaunchPlan(i, request, plan, opts, allowRuntimeRefresh)
-	var outputLost func()
+	var outputEnded func(error)
 	if i.interaction != nil {
-		outputLost = i.interaction.loseOutput
+		outputEnded = i.interaction.endOutput
 	}
-	go i.stdout.Run(opts.Identity, i.activity, outputLost, opts.Hooks.Capture, opts.emit)
+	go i.stdout.Run(opts.Identity, i.activity, outputEnded, opts.Hooks.Capture, opts.emit)
 	go i.stderr.Run(opts.Identity, i.activity, nil, opts.Hooks.Capture, opts.emit)
 	if startErr == nil {
 		startErr = i.start(opts)

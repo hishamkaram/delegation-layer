@@ -128,9 +128,17 @@ func (c *interactiveInvocation) Observe(data []byte) {
 	}
 }
 
-// loseOutput ends the conversation: an answer that was not saved never arrives
-// here, and both sides would wait for the other.
-func (c *interactiveInvocation) loseOutput() { close(c.outputLost) }
+// endOutput ends the conversation when the provider's output does, not when its
+// process exits: a provider that waits for the end of its input would never exit.
+// The same holds for output that could not be saved, as its answer never arrives.
+func (c *interactiveInvocation) endOutput(lost error) {
+	if lost != nil {
+		close(c.outputLost)
+		return
+	}
+	close(c.chunks)
+	close(c.records)
+}
 
 func (c *interactiveInvocation) ObserveRecord(v providerjson.Value) error {
 	select {
@@ -152,7 +160,7 @@ func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, s
 		if startErr == nil {
 			c.fault = c.run()
 			c.stopAwaiting()
-			if c.fault != nil {
+			if c.fault != nil || c.protocol.Complete() != nil {
 				c.expectClose()
 			}
 		}
@@ -169,6 +177,10 @@ func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, s
 			c.fault = errors.Join(c.fault, c.td.CloseInbox())
 		}
 		<-c.closerDone
+		// The writer can fail after the output of a finished turn has ended.
+		if startErr == nil && c.failure() != nil {
+			c.expectClose()
+		}
 	}()
 }
 
@@ -220,12 +232,14 @@ func (c *interactiveInvocation) settle() error {
 	}
 }
 
+// Complete waits for the end of the output, which the capture worker reports.
 func (c *interactiveInvocation) Complete() error {
-	close(c.chunks)
-	if c.records != nil {
-		close(c.records)
-	}
 	<-c.done
+	return c.failure()
+}
+
+// failure is called only after the protocol and writer workers have joined.
+func (c *interactiveInvocation) failure() error {
 	if c.user == nil {
 		return c.completionError()
 	}

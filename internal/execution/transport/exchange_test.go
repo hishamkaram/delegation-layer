@@ -28,6 +28,7 @@ import (
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
 const (
@@ -241,6 +242,30 @@ func TestRunInteractiveSelectionSupersedesSuppliedIdentityObserver(t *testing.T)
 	runfixture.Require(t, err)
 	if !state.Closed {
 		t.Fatalf("interactive journal was not closed and sealed: %+v", state)
+	}
+}
+
+// The provider waits for the end of its input and Delegate waits for the provider,
+// so the end of the output alone must end the conversation.
+func TestAProviderThatEndsItsOutputBeforeItsTurnLosesItsInput(t *testing.T) {
+	td, permit, plan, _ := runfixture.WithPlan(t, "protocol-output-ends", func(meta *taskmeta.MetaRecord, _ *execution.Plan) {
+		meta.RequestedConfig.Interactive = true
+		meta.RequestedConfig.Budget = "1h0m0s"
+	})
+	done := make(chan outcome.Result, 1)
+	go func() {
+		done <- execution.Run(td, permit, plan, execution.Options{Interaction: &userfixture.Protocol{}})
+	}()
+	select {
+	case result := <-done:
+		if !errors.Is(result.ReceiptError, task.ErrEvidenceFault) {
+			t.Fatalf("an unfinished turn was accepted: %+v", result)
+		}
+	case <-time.After(hanglimit.Duration):
+		t.Fatal("the provider and Delegate wait for each other")
+	}
+	if got := string(rawStream(t, td, "stderr")); got != "stdin-eof\n" {
+		t.Fatalf("the provider did not end by itself: %q", got)
 	}
 }
 

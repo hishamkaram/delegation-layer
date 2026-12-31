@@ -95,6 +95,7 @@ func newMachineRun(c *interactiveInvocation, reader *os.File) *machineRun {
 func (m *machineRun) release(t *testing.T) {
 	t.Helper()
 	readerErr := releaseFile(t, m.reader)
+	m.c.endOutput(nil)
 	engineErr := m.c.Complete()
 	m.budget.complete(Options{})
 	m.err = errors.Join(readerErr, engineErr, m.budget.await())

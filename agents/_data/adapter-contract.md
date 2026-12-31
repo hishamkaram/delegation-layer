@@ -298,8 +298,9 @@ Two reports start this limit:
   startup, when it reads no answer.
 - `transport.ClosingObserver` opts in a provider that must close once its input is
   closed. After a failed conversation, which includes output that could not be
-  saved, the limit starts at once. After a completed one, it starts only when the
-  observer sees a question, so that a slow but healthy close keeps its answer.
+  saved or that ended before the turn did, the limit starts at once. After a
+  completed one, it starts only when the observer sees a question, so that a slow
+  but healthy close keeps its answer.
 
 The budget owner in `internal/execution` counts from the first report. Until the
 provider goes on, further reports do not extend it. Going on or exiting clears it

@@ -59,6 +59,7 @@ func newQuestionFixture(t *testing.T, encodeFault error) *questionFixture {
 	engine.start(f.budget, f.inbox, nil)
 	t.Cleanup(func() {
 		// Most tests end before the turn does, which is an evidence fault.
+		engine.endOutput(nil)
 		if err := engine.Complete(); err != nil && !errors.Is(err, task.ErrEvidenceFault) {
 			t.Error(err)
 		}
