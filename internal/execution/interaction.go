@@ -220,12 +220,13 @@ func (c *interactiveInvocation) completionDiagnostic() string {
 
 // Called only after the protocol and writer workers have joined. Native
 // completion is independent of whether a concurrent user message reached stdin.
-// Keep that delivery unknown; expected pipe closure cannot revoke completion.
+// Keep that delivery unknown; expected pipe closure cannot revoke completion,
+// including that of a provider that ended by itself before the last frame.
 // A machine reply is protocol state, so its write failure is never forgiven.
 func (c *interactiveInvocation) completionError() error {
 	protocolErr := c.protocol.Complete()
 	writeErr := c.writeFault
-	if c.user != nil && c.finished && protocolErr == nil && (errors.Is(writeErr, os.ErrClosed) || errors.Is(writeErr, io.ErrClosedPipe) || errors.Is(writeErr, syscall.EPIPE)) {
+	if c.user != nil && protocolErr == nil && (errors.Is(writeErr, os.ErrClosed) || errors.Is(writeErr, io.ErrClosedPipe) || errors.Is(writeErr, syscall.EPIPE)) {
 		writeErr = nil
 	}
 	return errors.Join(c.fault, writeErr, c.closeFault, protocolErr)
@@ -318,6 +319,7 @@ func (c *interactiveInvocation) newInboxTimer() expiry.Timer {
 }
 
 func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error {
+	c.followStartup(update.Startup)
 	if c.user == nil {
 		return c.applyMachine(update)
 	}
@@ -349,6 +351,19 @@ func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error 
 		return c.closeFault
 	}
 	return nil
+}
+
+func (c *interactiveInvocation) followStartup(startup transport.Startup) {
+	if c.budget == nil {
+		return
+	}
+	switch startup {
+	case transport.StartupUnchanged:
+	case transport.StartupBlocked:
+		c.budget.startupBlocked()
+	case transport.StartupFinished:
+		c.budget.startupFinished()
+	}
 }
 
 // recordEvents journals each event before the silence pause and the alert

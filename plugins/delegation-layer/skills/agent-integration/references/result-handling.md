@@ -143,7 +143,8 @@ terminal workbench shows the same state for the same records:
 `records_unreadable`, `administratively_settled`, `runner_gone`,
 `queue_unconfirmed`, `not_submitted` or `not_reported`. While a local task is
 `working`, `activity.detail` can name the newest running tool or the last line of
-text, in at most 256 bytes of provider output on one line. It is there for a person
+text, in at most 256 bytes of provider output on one line. While it is `starting`,
+the detail can only be the newest warning. It is there for a person
 to read, only for providers with a [common output form](attach.md#common-output), and
 never evidence. The state is read from the
 task's records each time and is never saved. It is not publication authority:
@@ -334,6 +335,13 @@ read only the record at the reported `event` line, and check whether the result
 depends on an assumption the user should decide. If it does, get that decision
 and give it in a [continuation](continuation.md). A missing diagnostic does not
 prove that nothing was asked: only `opencode:run` reports it.
+
+`extension_question_declined` on an interactive `pi:json` task means that a Pi
+extension asked a person something and Delegate declined. Read the question with
+[`attach`](attach.md) and check whether the declined step matters for the result. A
+rejected result with `startup_blocked_by_extension` means that such a question kept
+Pi from starting. Report it: the user must change or disable that extension before
+the task can run, or run it as an ordinary task.
 
 A progress-only answer is not completion. First inspect all validated answers
 and artifacts; if work remains, use a supported exact-session continuation

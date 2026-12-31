@@ -26,6 +26,10 @@ type parserOptions struct {
 	// native failure fields and documented display events are interpreted.
 	// Earlier current-wire revisions leave it false and stay byte-frozen.
 	nativeOutcome bool
+	// extensionMessages binds the current parser to the v10 policy: complete
+	// extension messages may stand outside a turn, and a later turn of the same
+	// cycle supersedes one that the output limit cut off.
+	extensionMessages bool
 }
 
 type eventState struct {
@@ -49,7 +53,11 @@ type eventState struct {
 	requireAgentEndErrorMatch bool
 	nativeOutcome             bool
 	nativeOutcomeFailed       bool
+	extensionMessages         bool
+	extensionMessageOpen      bool
 	retryPending              bool
+	// interactive holds what only an RPC task keeps. It is nil for JSON mode.
+	interactive *interactiveState
 
 	lastMessageText       []byte
 	lastMessageSeen       bool

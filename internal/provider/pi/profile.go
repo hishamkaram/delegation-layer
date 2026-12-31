@@ -20,6 +20,7 @@ import (
 	picontract "github.com/hishamkaram/delegation-layer/internal/provider/pi/contract"
 	pienv "github.com/hishamkaram/delegation-layer/internal/provider/pi/environment"
 	piidentity "github.com/hishamkaram/delegation-layer/internal/provider/pi/identity"
+	piinteraction "github.com/hishamkaram/delegation-layer/internal/provider/pi/interaction"
 	pipolicy "github.com/hishamkaram/delegation-layer/internal/provider/pi/policy"
 	piruntime "github.com/hishamkaram/delegation-layer/internal/provider/pi/runtime"
 	pisession "github.com/hishamkaram/delegation-layer/internal/provider/pi/session"
@@ -84,6 +85,10 @@ const (
 // through scope, the environment the caller prepares under.
 func prepareCandidate(request taskspec.TaskRecord, profile profileKind, storedPredicate predicateref.PredicateRef, environmentValues, scope []string, allowStaticAdmit bool) (providercandidate.ProfileCandidate, error) {
 	native := profile != legacyProfile
+	predicateReference, err := profilePredicateReference(profile, request, storedPredicate)
+	if err != nil {
+		return providercandidate.ProfileCandidate{}, err
+	}
 	environment, err := prepareCandidateEnvironment(request, profile, environmentValues)
 	if err != nil {
 		return providercandidate.ProfileCandidate{}, err
@@ -116,7 +121,6 @@ func prepareCandidate(request taskspec.TaskRecord, profile profileKind, storedPr
 			return providercandidate.ProfileCandidate{}, err
 		}
 	}
-	predicateReference := profilePredicateReference(native, request.Mode, storedPredicate)
 	candidate := providercandidate.ProfileCandidate{
 		Directory:     request.CanonicalCwd,
 		WritableRoots: slices.Clone(environment.WritableRoots),
@@ -247,9 +251,15 @@ func buildPreparedCandidate(request taskspec.TaskRecord, native bool, arguments 
 		RuntimePreflightSHA256: preflightSHA256,
 		Effective:              effectivepolicy.CloneEffectiveConfig(effective),
 		WritableRoots:          slices.Clone(environment.WritableRoots),
-		Identity: func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.IdentityObserver, error) {
+	}
+	if request.RequestedConfig.Interactive {
+		prepared.Interaction = func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.InteractionProtocol, error) {
+			return piinteraction.NewProtocol(request, expected, record)
+		}
+	} else {
+		prepared.Identity = func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.IdentityObserver, error) {
 			return piidentity.NewIdentityObserver(expected, record)
-		},
+		}
 	}
 	if err := prepared.ValidateAdmission(request); err != nil {
 		return providerprofile.PreparedProfile{}, err
@@ -279,17 +289,48 @@ func nativeApproval(mode string) (string, error) {
 	}
 }
 
-func profilePredicateReference(native bool, mode string, stored predicateref.PredicateRef) predicateref.PredicateRef {
-	if !native {
-		return picontract.LegacyReference()
+// currentReference names the evidence policy of a fresh task, which depends on
+// the transport that the request selects.
+func currentReference(request taskspec.TaskRecord) predicateref.PredicateRef {
+	if request.RequestedConfig.Interactive {
+		return picontract.InteractiveReference(request.Mode)
 	}
-	switch {
-	case mode == picontract.ModeReadOnly && (stored.Equal(picontract.ReadOnlyV2Reference()) || stored.Equal(picontract.ReadOnlyV3Reference()) || stored.Equal(picontract.ReadOnlyV4Reference()) || stored.Equal(picontract.ReadOnlyV5Reference()) || stored.Equal(picontract.ReadOnlyV6Reference())):
-		return stored
-	case mode == picontract.ModeWorkspaceWrite && (stored.Equal(picontract.WorkspaceWriteV3Reference()) || stored.Equal(picontract.WorkspaceWriteV4Reference()) || stored.Equal(picontract.WorkspaceWriteV5Reference()) || stored.Equal(picontract.WorkspaceWriteV7Reference()) || stored.Equal(picontract.WorkspaceWriteV8Reference())):
-		return stored
+	return picontract.ReferenceForMode(request.Mode)
+}
+
+// profilePredicateReference keeps a recorded policy and refuses one of the
+// other transport, because its rules cannot read this task's output.
+func profilePredicateReference(profile profileKind, request taskspec.TaskRecord, stored predicateref.PredicateRef) (predicateref.PredicateRef, error) {
+	if request.RequestedConfig.Interactive {
+		current := picontract.InteractiveReference(request.Mode)
+		fresh := stored.Equal(predicateref.PredicateRef{})
+		if profile != nativeCurrentProfile || !fresh && !stored.Equal(current) {
+			return predicateref.PredicateRef{}, fmt.Errorf("%w: stored Pi predicate is not interactive", picontract.ErrUnsupportedProfile)
+		}
+		return current, nil
 	}
-	return picontract.ReferenceForMode(mode)
+	if stored.Equal(picontract.InteractiveReference(request.Mode)) {
+		return predicateref.PredicateRef{}, fmt.Errorf("%w: stored Pi predicate is interactive", picontract.ErrUnsupportedProfile)
+	}
+	if profile == legacyProfile {
+		return picontract.LegacyReference(), nil
+	}
+	if supersededReference(request.Mode, stored) {
+		return stored, nil
+	}
+	return picontract.ReferenceForMode(request.Mode), nil
+}
+
+// supersededReference reports whether an ordinary task of mode was recorded
+// under an earlier revision that it must keep.
+func supersededReference(mode string, stored predicateref.PredicateRef) bool {
+	versions := []string{"3", "4", "5", "7", "8", "9"}
+	if mode == picontract.ModeReadOnly {
+		versions = []string{"2", "3", "4", "5", "6", "9"}
+	}
+	return slices.ContainsFunc(versions, func(version string) bool {
+		return stored.Equal(picontract.ReferenceForVersion(mode, version))
+	})
 }
 
 func historicalNativePredicate(reference predicateref.PredicateRef) bool {

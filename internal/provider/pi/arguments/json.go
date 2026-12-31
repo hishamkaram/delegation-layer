@@ -13,9 +13,9 @@ import (
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
-// jsonArguments constructs the direct Pi JSON invocation. The brief is kept
-// on the execution core's stdin, which Pi consumes as the initial prompt in
-// noninteractive mode. Session continuation is bound to one exact ID rather
+// jsonArguments constructs the direct Pi invocation. The brief is kept on the
+// execution core's stdin: in JSON mode Pi consumes it as the initial prompt, and
+// an interactive task sends it as an RPC command instead. Session continuation is bound to one exact ID rather
 // than Pi's "most recent" shorthand.
 func jsonArguments(request taskspec.TaskRecord) ([]string, error) {
 	return JsonArgumentsForProfile(request, true, true)
@@ -36,7 +36,7 @@ func JsonArgumentsForProfileWithSessionDir(request taskspec.TaskRecord, native, 
 	if !native && request.Mode != picontract.ModeReadOnly {
 		return nil, fmt.Errorf("%w: Pi legacy profile supports read-only only", picontract.ErrUnsupportedProfile)
 	}
-	arguments := []string{"--mode", "json"}
+	arguments := []string{"--mode", outputMode(request)}
 	if request.Mode == picontract.ModeReadOnly {
 		arguments = append(arguments, "--tools", picontract.ReadOnlyTools)
 	} else if native && currentNative {
@@ -61,6 +61,14 @@ func JsonArgumentsForProfileWithSessionDir(request taskspec.TaskRecord, native, 
 		arguments = append(arguments, "--session", prior.ConversationID)
 	}
 	return arguments, nil
+}
+
+// outputMode is the only launch difference of an interactive task.
+func outputMode(request taskspec.TaskRecord) string {
+	if request.RequestedConfig.Interactive {
+		return "rpc"
+	}
+	return "json"
 }
 
 func appendSessionDirectory(arguments []string, native, currentNative bool, mode, sessionDir string) ([]string, error) {

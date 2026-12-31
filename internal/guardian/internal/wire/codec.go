@@ -12,6 +12,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
 )
@@ -221,11 +222,17 @@ func readLifetimeFrame[T lifetimeFrame](c *Codec, value *T) error {
 	return controlrecord.DecodeStrict(data[:len(data)-1], value)
 }
 
+// namedStopCause reports whether a stop message names cause. The execution
+// budget is the cause of a message that names none.
+func namedStopCause(cause string) bool {
+	return cause == silencepolicy.StopCauseOutputSilence || cause == lifetimerecord.LifetimeTerminationRecovery
+}
+
 func validateLifetimeMessage(message Message) error {
 	if message.Version != ProtocolVersion || recordid.ValidateTaskID(message.TaskID) != nil {
 		return task.ErrEvidenceFault
 	}
-	if message.Cause != "" && (message.Type != Stop || message.Cause != silencepolicy.StopCauseOutputSilence) {
+	if message.Cause != "" && (message.Type != Stop || !namedStopCause(message.Cause)) {
 		return task.ErrEvidenceFault
 	}
 	switch message.Type {

@@ -21,7 +21,7 @@ REQUIRE_GO_GUARDS := python3 -m scripts.maintainability.gotests.results
 VERIFY_SKILLS := python3 scripts/maintainability/skills/cli.py
 VERIFY_ACCEPTANCE_OWNERSHIP := python3 scripts/maintainability/ownership/cli.py
 
-.PHONY: tools tool-versions fmt fmt-check config-check vet lint verify-gates verify-tooling-regressions verify-skills verify-diagram-checksums verify-acceptance-ownership skill-package-check plugin-package-check test-race test-python test-native-harness test-evidence-tools build smoke-cli vuln check acceptance-protocol supervisor-fixtures acceptance-supervisor acceptance-private-cli acceptance-private-cli-default-stop acceptance-supervisor-handoff acceptance-supervisor-upgrade-recovery acceptance-workspaces acceptance-agy codex-acceptance-tools acceptance-codex acceptance-codex-timeout-resume acceptance-codex-review claude-acceptance-tools acceptance-claude acceptance-claude-interactive acceptance-pi acceptance-opencode acceptance-native acceptance-native-lifetime
+.PHONY: tools tool-versions fmt fmt-check config-check vet lint verify-gates verify-tooling-regressions verify-skills verify-diagram-checksums verify-acceptance-ownership skill-package-check plugin-package-check test-race test-python test-native-harness test-evidence-tools build smoke-cli vuln check acceptance-protocol supervisor-fixtures acceptance-supervisor acceptance-private-cli acceptance-private-cli-default-stop acceptance-supervisor-handoff acceptance-supervisor-upgrade-recovery acceptance-workspaces acceptance-agy codex-acceptance-tools acceptance-codex acceptance-codex-timeout-resume acceptance-codex-review claude-acceptance-tools acceptance-claude acceptance-claude-interactive acceptance-pi acceptance-pi-guidance acceptance-opencode acceptance-native acceptance-native-lifetime
 
 tools: tools-go
 	python3 scripts/maintainability/static/tools.py install
@@ -388,6 +388,9 @@ acceptance-claude-interactive: build test-native-harness nested-survival-fixture
 
 acceptance-pi: build test-native-harness nested-survival-fixture task-inventory-fixture
 	./scripts/acceptance/native/run.sh pi:json
+
+acceptance-pi-guidance: build test-native-harness nested-survival-fixture task-inventory-fixture
+	./scripts/acceptance/native/run.sh pi:json --permission workspace-write --scenario guidance
 
 acceptance-opencode: build test-native-harness nested-survival-fixture task-inventory-fixture
 	./scripts/acceptance/native/run.sh opencode:run

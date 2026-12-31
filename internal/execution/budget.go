@@ -3,12 +3,24 @@ package execution
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
 	"github.com/hishamkaram/delegation-layer/internal/execution/internal/budgetctx"
+	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
+)
+
+const (
+	budgetCause = "budget"
+	// blockedStartupCause ends a provider that cannot finish starting. It is
+	// not a limit that the user set, so nothing records it as a timeout.
+	blockedStartupCause = lifetimerecord.LifetimeTerminationRecovery
+	// blockedStartupLimit leaves time for a provider that starts without waiting
+	// for the answer, or that stops waiting by itself.
+	blockedStartupLimit = 2 * time.Minute
 )
 
 // budgetOwner linearizes observed completion versus observed expiry. It owns
@@ -39,7 +51,11 @@ type budgetOwner struct {
 	// silenceSince starts the current silence window: the last output, or the
 	// end of the last pause.
 	silenceSince time.Time
-	activity     chan struct{}
+	// startupDeadline is set once, by the first report that the provider's
+	// startup may be blocked. Only the end of startup clears it.
+	startupDeadline time.Time
+	startupOver     bool
+	activity        chan struct{}
 }
 
 func armBudget(clock expiry.Clock, budget time.Duration, opts Options) (*budgetOwner, time.Time) {
@@ -73,7 +89,7 @@ func armBudgetUntilContext(parent context.Context, clock expiry.Clock, deadline 
 		workCancel:   workCancel,
 		wake:         make(chan struct{}, 1),
 		activity:     make(chan struct{}, 1),
-		cause:        "budget",
+		cause:        budgetCause,
 		preparedDone: make(chan struct{}),
 		done:         make(chan struct{}),
 	}
@@ -122,14 +138,12 @@ func (b *budgetOwner) prepareExpiry(deadline time.Time, opts Options) (expiry.Bu
 	}
 	var request expiry.BudgetRequest
 	var err error
-	if b.cause == silencepolicy.StopCauseOutputSilence {
-		if stopper, ok := opts.Stopper.(expiry.CauseStopper); ok {
-			request, err = stopper.PrepareStop(b.silenceDeadline(), b.cause)
-		} else {
-			err = errors.New("output silence expired without a cause-aware stop capability")
-		}
-	} else {
+	if b.cause == budgetCause {
 		request, err = opts.Stopper.PrepareBudget(deadline)
+	} else if stopper, ok := opts.Stopper.(expiry.CauseStopper); ok {
+		request, err = stopper.PrepareStop(b.causeDeadline(), b.cause)
+	} else {
+		err = fmt.Errorf("%s expired without a cause-aware stop capability", b.cause)
 	}
 	b.prepared = true
 	close(b.preparedDone)
@@ -255,14 +269,15 @@ func (b *budgetOwner) await() error {
 	return b.stopErr
 }
 
-// awaitExpiry is the sole timer observer for wall and output-silence expiry.
-// Activity changes only its monotonic deadline; it cannot revoke a selected stop.
+// awaitExpiry is the sole timer observer for wall, output-silence and blocked
+// startup expiry. Activity changes only the silence deadline; it cannot revoke
+// a selected stop.
 func (b *budgetOwner) awaitExpiry(ctx context.Context, opts Options) bool {
-	var silence expiry.Timer
-	var silenceC <-chan time.Time
+	var limit expiry.Timer
+	var limitC <-chan time.Time
 	defer func() {
-		if silence != nil {
-			silence.Stop()
+		if limit != nil {
+			limit.Stop()
 		}
 	}()
 	for {
@@ -274,31 +289,49 @@ func (b *budgetOwner) awaitExpiry(ctx context.Context, opts Options) bool {
 		case <-b.wake:
 			return true
 		case <-b.activity:
-		case <-silenceC:
+		case <-limitC:
 		}
 		b.mu.Lock()
-		if silence != nil {
-			silence.Stop()
-			silence = nil
-			silenceC = nil
+		if limit != nil {
+			limit.Stop()
+			limit = nil
+			limitC = nil
 		}
-		now := b.clock.Now()
-		if !b.completed && !b.expired && b.silenceCounting() {
-			if b.silenceExpired(now) {
-				b.expired = true
-				if !b.wallExpired(now) {
-					b.cause = silencepolicy.StopCauseOutputSilence
-				}
-				b.workCancel()
-				opts.emit("output-silence-observed")
-				b.mu.Unlock()
-				return true
-			}
-			silence = b.clock.NewTimer(b.silenceDeadline().Sub(now))
-			silenceC = silence.C()
-		}
+		expired, remaining := b.checkLimits(opts)
 		b.mu.Unlock()
+		if expired {
+			return true
+		}
+		if remaining > 0 {
+			limit = b.clock.NewTimer(remaining)
+			limitC = limit.C()
+		}
 	}
+}
+
+// checkLimits stops the work when a limit besides the budget has passed.
+// Otherwise it returns the time to the next one, or zero without one. It needs
+// mu.
+func (b *budgetOwner) checkLimits(opts Options) (expired bool, remaining time.Duration) {
+	if b.completed || b.expired {
+		return false, 0
+	}
+	now := b.clock.Now()
+	silent := b.silenceExpired(now)
+	if silent || b.startupExpired(now) {
+		b.expired, b.cause = true, b.expiredCause(now)
+		b.workCancel()
+		if silent {
+			opts.emit("output-silence-observed")
+		} else {
+			opts.emit("blocked-startup-observed")
+		}
+		return true, 0
+	}
+	if next := b.nextLimit(); !next.IsZero() {
+		return false, next.Sub(now)
+	}
+	return false, 0
 }
 
 func (b *budgetOwner) configureOutputSilence(duration time.Duration) {
@@ -335,6 +368,7 @@ func (b *budgetOwner) outputActivity() {
 func (b *budgetOwner) providerWaited() {
 	b.mu.Lock()
 	b.silenceActive = false
+	b.endStartup()
 	b.mu.Unlock()
 	b.wakeActivity()
 }
@@ -362,6 +396,52 @@ func (b *budgetOwner) setSilencePaused(paused bool) {
 	b.wakeActivity()
 }
 
+// startupBlocked starts the fixed limit for a provider that may never finish
+// starting. Only the first report counts, so further ones cannot extend it.
+func (b *budgetOwner) startupBlocked() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.startupOver || !b.startupDeadline.IsZero() || b.completed || b.expired {
+		return
+	}
+	b.startupDeadline = b.clock.Now().Add(blockedStartupLimit)
+	b.wakeActivity()
+}
+
+// startupFinished drops the startup limit. A limit that already elapsed is
+// recorded first, so a late start cannot revive the task.
+func (b *budgetOwner) startupFinished() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.completed || b.expired {
+		return
+	}
+	if b.startupExpired(b.clock.Now()) && b.observeClockExpiryLocked(Options{}) {
+		select {
+		case b.wake <- struct{}{}:
+		default:
+		}
+		return
+	}
+	b.endStartup()
+	b.wakeActivity()
+}
+
+// endStartup needs mu.
+func (b *budgetOwner) endStartup() {
+	b.startupOver, b.startupDeadline = true, time.Time{}
+}
+
+// expiredLimit returns the cause of the limit that ended the task, or "".
+func (b *budgetOwner) expiredLimit() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.expired {
+		return ""
+	}
+	return b.cause
+}
+
 func (b *budgetOwner) wakeActivity() {
 	select {
 	case b.activity <- struct{}{}:
@@ -372,24 +452,54 @@ func (b *budgetOwner) wakeActivity() {
 // Authorization and completion cannot let delayed timer delivery extend an
 // elapsed deadline. The caller holds mu; wall expiry wins a simultaneous tie.
 func (b *budgetOwner) observeClockExpiryLocked(opts Options) bool {
-	now := b.clock.Now()
-	wall := b.wallExpired(now)
-	silence := b.silenceExpired(now)
-	if !wall && !silence {
+	cause := b.expiredCause(b.clock.Now())
+	if cause == "" {
 		return false
 	}
 	if !b.expired {
-		b.expired = true
-		if !wall {
-			b.cause = silencepolicy.StopCauseOutputSilence
-		}
+		b.expired, b.cause = true, cause
 		b.workCancel()
 		opts.emit("deadline-observed")
 	}
 	return true
 }
 
-// The silence rules below read state guarded by mu.
+// The rules below read state guarded by mu.
+
+// expiredCause names the limit that has passed. The limits that the user set
+// win over the startup limit, and the budget wins over all.
+func (b *budgetOwner) expiredCause(now time.Time) string {
+	switch {
+	case b.wallExpired(now):
+		return budgetCause
+	case b.silenceExpired(now):
+		return silencepolicy.StopCauseOutputSilence
+	case b.startupExpired(now):
+		return blockedStartupCause
+	}
+	return ""
+}
+
+// causeDeadline is the elapsed deadline of a cause other than the budget.
+func (b *budgetOwner) causeDeadline() time.Time {
+	if b.cause == blockedStartupCause {
+		return b.startupDeadline
+	}
+	return b.silenceDeadline()
+}
+
+// nextLimit is the nearest running deadline besides the budget, if any.
+func (b *budgetOwner) nextLimit() time.Time {
+	if b.silenceCounting() && (b.startupDeadline.IsZero() || b.silenceDeadline().Before(b.startupDeadline)) {
+		return b.silenceDeadline()
+	}
+	return b.startupDeadline
+}
+
+func (b *budgetOwner) startupExpired(now time.Time) bool {
+	return !b.startupDeadline.IsZero() && !now.Before(b.startupDeadline)
+}
+
 func (b *budgetOwner) silenceCounting() bool {
 	return b.silenceDuration > 0 && b.silenceActive && !b.silencePaused
 }

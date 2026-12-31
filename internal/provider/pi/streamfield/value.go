@@ -2,6 +2,7 @@ package streamfield
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -46,4 +47,36 @@ func OptionalNonnegativeInt(fields map[string]providerjson.Value, name string) (
 		return nil, fmt.Errorf("%s is not a nonnegative integer", name)
 	}
 	return &number, nil
+}
+
+// OptionalBool distinguishes an absent field from one that is not a boolean.
+func OptionalBool(fields map[string]providerjson.Value, name string) (value, present bool, err error) {
+	field, ok := fields[name]
+	if !ok {
+		return false, false, nil
+	}
+	raw, err := field.Raw(8)
+	if err != nil {
+		return false, true, err
+	}
+	switch string(bytes.TrimSpace(raw)) {
+	case "true":
+		return true, true, nil
+	case "false":
+		return false, true, nil
+	default:
+		return false, true, errors.New(name + " is not a boolean")
+	}
+}
+
+// RequiredBool reads a field that the native contract always writes.
+func RequiredBool(fields map[string]providerjson.Value, name string) (bool, error) {
+	value, present, err := OptionalBool(fields, name)
+	if err != nil {
+		return false, err
+	}
+	if !present {
+		return false, fmt.Errorf("%s is missing", name)
+	}
+	return value, nil
 }

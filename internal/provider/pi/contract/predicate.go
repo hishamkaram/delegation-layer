@@ -28,16 +28,18 @@ const (
 	// predicateVersion identifies the pre-v5 interpreter contract, independent
 	// of the installed Pi CLI release. v5 is the historical native contract;
 	// read-only v6 added the startup extension boundary and workspace-write v8
-	// selected the documented built-in write tools. Fresh tasks in both modes
-	// use v9, which additionally honors Pi's native settlement and retry
-	// outcome fields. Each mode keeps its prior bytes registered for replay.
+	// selected the documented built-in write tools. v9 additionally honors Pi's
+	// native settlement and retry outcome fields. Fresh ordinary tasks in both
+	// modes use v10, which also accepts messages that an extension adds between
+	// turns. Every earlier revision stays registered for replay.
 	PredicateVersion        = "4"
 	CurrentPredicateVersion = "5"
 	PriorReadOnlyVersion    = "6"
 	PriorWorkspaceVersion   = "8"
 	OutcomeEvidenceVersion  = "9"
-	CurrentReadOnlyVersion  = OutcomeEvidenceVersion
-	CurrentWorkspaceVersion = OutcomeEvidenceVersion
+	ExtensionMessageVersion = "10"
+	CurrentReadOnlyVersion  = ExtensionMessageVersion
+	CurrentWorkspaceVersion = ExtensionMessageVersion
 	HistoricalPredicateV3   = "3"
 	HistoricalPredicateV2   = "2"
 	LegacyPredicateVersion  = "1"
@@ -138,12 +140,34 @@ func outcomeContractV9(prior, priorVersion string) string {
 		"provider error, agent_settled.aborted=true, auto_retry_end.success=false, non-boolean or duplicate aborted or success values, nonzero exit,", 1)
 }
 
-func readOnlyContractV9Current() string {
+func readOnlyContractV9Historical() string {
 	return outcomeContractV9(readOnlyContractV6Historical(), PriorReadOnlyVersion)
 }
 
-func workspaceContractV9Current() string {
+func workspaceContractV9Historical() string {
 	return outcomeContractV9(workspaceContractV8Historical(), PriorWorkspaceVersion)
+}
+
+// extensionMessageContractV10 derives the current contract from the v9 bytes of
+// the same mode. It accepts complete extension messages outside a turn, and it
+// lets a later turn of the same cycle supersede a turn cut off by the output
+// limit, which Pi itself continues.
+func extensionMessageContractV10(prior string) string {
+	contract := strings.Replace(prior, `"version":"`+OutcomeEvidenceVersion+`"`, `"version":"`+ExtensionMessageVersion+`"`, 1)
+	contract = strings.Replace(contract,
+		"message events may occur between turn_start and turn_end;",
+		"message events may occur between turn_start and turn_end; a message_start and its message_end with role custom are an extension message, which may also occur outside a turn, after agent_end and after agent_settled, and which is never an answer or usage; an incomplete extension message rejects;", 1)
+	return strings.Replace(contract,
+		"stopReason=stop is required for the final turn;",
+		"stopReason=stop is required for the final turn; a turn with stopReason=length and no error does not reject when a later turn of the same cycle completes;", 1)
+}
+
+func readOnlyContractV10Current() string {
+	return extensionMessageContractV10(readOnlyContractV9Historical())
+}
+
+func workspaceContractV10Current() string {
+	return extensionMessageContractV10(workspaceContractV9Historical())
 }
 
 // Contract returns the immutable evidence policy for mode. An empty or
@@ -155,9 +179,9 @@ func Contract(mode ...string) string {
 	}
 	switch selected {
 	case ModeReadOnly:
-		return readOnlyContractV9Current()
+		return readOnlyContractV10Current()
 	case ModeWorkspaceWrite:
-		return workspaceContractV9Current()
+		return workspaceContractV10Current()
 	default:
 		return ""
 	}
@@ -232,6 +256,14 @@ func WorkspaceWriteV8Reference() predicateref.PredicateRef {
 	return ReferenceForVersion(ModeWorkspaceWrite, PriorWorkspaceVersion)
 }
 
+func ReadOnlyV9Reference() predicateref.PredicateRef {
+	return ReferenceForVersion(ModeReadOnly, OutcomeEvidenceVersion)
+}
+
+func WorkspaceWriteV9Reference() predicateref.PredicateRef {
+	return ReferenceForVersion(ModeWorkspaceWrite, OutcomeEvidenceVersion)
+}
+
 func ReferenceForVersion(mode, version string) predicateref.PredicateRef {
 	contract := ContractForVersion(mode, version)
 	if contract == "" {
@@ -254,8 +286,11 @@ func ContractForVersion(mode, version string) string {
 		if version == PriorWorkspaceVersion {
 			return workspaceContractV8Historical()
 		}
+		if version == OutcomeEvidenceVersion {
+			return workspaceContractV9Historical()
+		}
 		if version == CurrentWorkspaceVersion {
-			return workspaceContractV9Current()
+			return workspaceContractV10Current()
 		}
 		return workspaceContractForVersion(version)
 	default:
@@ -277,8 +312,10 @@ func readOnlyContractForVersion(version string) string {
 		return readOnlyContractV5Historical()
 	case PriorReadOnlyVersion:
 		return readOnlyContractV6Historical()
+	case OutcomeEvidenceVersion:
+		return readOnlyContractV9Historical()
 	case CurrentReadOnlyVersion:
-		return readOnlyContractV9Current()
+		return readOnlyContractV10Current()
 	default:
 		return ""
 	}

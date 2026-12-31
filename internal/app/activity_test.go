@@ -175,6 +175,40 @@ func TestEveryLocalViewShowsTheSameWorkingDetail(t *testing.T) {
 	}
 }
 
+// A task that starts has done no step yet, but what holds it must be visible.
+func TestAStartingTaskShowsOnlyItsNewestWarning(t *testing.T) {
+	store, td, _ := newStartingInteractiveTask(t)
+	catalog := displayfixture.Catalog(t, func(taskspec.TaskRecord) display.Converter {
+		return display.Converter{Revision: "step-1", Convert: func(line providerjson.Value, emit display.Emit) error {
+			text, err := line.String(1 << 10)
+			if err != nil {
+				return err
+			}
+			if warning, found := strings.CutPrefix(text, "warning: "); found {
+				return emit(display.Output{Kind: display.KindNotice, Notice: &display.Notice{Level: display.Warning, Text: warning}})
+			}
+			return display.EmitText(line, "step", display.Replace, emit)
+		}}
+	})
+	output, err := td.OpenRawWriter("stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = output.Write([]byte("\"warning: An extension asked\"\n\"Reading\"\n"))
+	if err = errors.Join(err, output.Close()); err != nil {
+		t.Fatal(err)
+	}
+	want := activity.State{Name: activity.Starting, Detail: "An extension asked"}
+	deps := Dependencies{ResourceChecker: resourcecheck.Clear(), Catalog: catalog}
+	shown := status(Arguments{Values: commandinput.Values{Root: store.Root, TaskID: td.TaskID}}, deps).response.Activity
+	if shown == nil || *shown != want {
+		t.Errorf("status shows %+v", shown)
+	}
+	if listed := taskListState(t, store.Root, td.TaskID, catalog); listed == nil || *listed != want {
+		t.Errorf("the task list shows %+v", listed)
+	}
+}
+
 func taskListState(t *testing.T, root, id string, converters workingdetail.Converters) (state *activity.State) {
 	t.Helper()
 	home := t.TempDir()

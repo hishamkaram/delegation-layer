@@ -236,6 +236,12 @@ func TestBudgetClosureKeepsCancellationAndCausePrecedence(t *testing.T) {
 		requireBudgetClosureLifetime(t, fixture.td, lifetimerecord.LifetimeTerminationRequested)
 		requireInterruptedExitCodes(t, fixture, "observed", "continue_task")
 	})
+	// A blocked startup that the runner ended, but could not report.
+	t.Run("recovery closure", func(t *testing.T) {
+		fixture := newRebootFixture(t, rebootrunner.Setup{Prior: testPriorSession(), Identity: true, Stage: rebootjournal.ClosedRecovery, LaunchEnvironment: true})
+		requireBudgetClosureLifetime(t, fixture.td, lifetimerecord.LifetimeTerminationRecovery)
+		requireInterruptedExitCodes(t, fixture, "observed", "continue_task")
+	})
 }
 
 func TestBudgetClosureWithoutWorkerWaitStaysPending(t *testing.T) {

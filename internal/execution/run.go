@@ -391,11 +391,12 @@ func sealAndPublish(td *taskdir.TaskDir, i *invocation, plan Plan, startErr erro
 	if dispositionErr != nil {
 		return nil, nil, dispositionErr
 	}
-	i.budget.mu.Lock()
-	if i.budget.expired && i.budget.cause == silencepolicy.StopCauseOutputSilence {
+	switch i.budget.expiredLimit() {
+	case silencepolicy.StopCauseOutputSilence:
 		diagnostic = "provider output silence timeout"
+	case blockedStartupCause:
+		diagnostic = "provider startup stayed blocked after a question that nobody could answer"
 	}
-	i.budget.mu.Unlock()
 	if err := td.ImportOutputArtifacts(); err != nil {
 		return nil, nil, err
 	}

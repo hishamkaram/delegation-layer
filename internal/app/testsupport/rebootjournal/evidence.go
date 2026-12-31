@@ -36,6 +36,9 @@ const (
 	// ClosedRequested is the same native closure after a user
 	// stop won the recorded termination cause.
 	ClosedRequested
+	// ClosedRecovery is the same native closure after the runner ended a
+	// provider that could not finish starting.
+	ClosedRecovery
 	// ClosedUnboundWorker is a cooperative scope whose started
 	// worker's identity was never recorded: the live guardian recorded the
 	// worker's exact Wait without a worker binding, then a recovery
@@ -104,6 +107,8 @@ func recordExactRebootClosure(ctx context.Context, t *testing.T, td *taskdir.Tas
 		recordNativeLifetimeClosure(ctx, t, td, silencepolicy.StopCauseOutputSilence)
 	case ClosedRequested:
 		recordNativeLifetimeClosure(ctx, t, td, lifetimerecord.LifetimeTerminationRequested)
+	case ClosedRecovery:
+		recordNativeLifetimeClosure(ctx, t, td, lifetimerecord.LifetimeTerminationRecovery)
 	}
 }
 

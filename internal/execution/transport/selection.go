@@ -76,8 +76,22 @@ func InteractionFault(err error) string {
 type InteractionUpdate struct {
 	Outbound [][]byte
 	Events   []taskinteraction.InteractionEvent
+	Startup  Startup
 	Done     bool
 }
+
+// Startup is what a transition tells about a provider that has not taken the
+// brief yet. The runner owns the limit that follows from it.
+type Startup uint8
+
+const (
+	// StartupUnchanged tells nothing new.
+	StartupUnchanged Startup = iota
+	// StartupBlocked means that the provider may never finish starting.
+	StartupBlocked
+	// StartupFinished means that the provider reads its input.
+	StartupFinished
+)
 
 // ValidateProtocolSelection is the canonical transport selection rule. A
 // non-interactive task uses finite stdin or a machine Protocol. An interactive

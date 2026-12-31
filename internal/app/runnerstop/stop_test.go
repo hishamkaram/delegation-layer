@@ -84,6 +84,47 @@ func TestBudgetLifetimeAcknowledgesWithoutClaimingTerminationObservation(t *test
 	assertNoSupervisorEvents(t, &supervisorEvents)
 }
 
+type recordingLifetime struct {
+	runnerBudgetLifetime
+	causes []string
+}
+
+func (l *recordingLifetime) TerminateForCause(_ context.Context, cause string) error {
+	l.causes = append(l.causes, cause)
+	return nil
+}
+
+// Ending a blocked startup is not an expired limit, so it must leave no stop
+// record that a reader would show as a timeout.
+func TestRecoveryStopNamesItsCauseAndSavesNoRequest(t *testing.T) {
+	store, td, _ := lifecyclefixture.NewAppTestTask(t, false)
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
+	meta := lifecyclefixturebudgetfixture.PrepareAppBudgetRecords(t, td)
+	var supervisorEvents atomic.Int32
+	stopper := newAppBudgetStopper(t, td, meta, &supervisorEvents)
+
+	stopper.lifetime = &runnerBudgetLifetime{}
+	if _, err := stopper.PrepareStop(time.Now(), "recovery"); !errors.Is(err, errCauseUnsupported) {
+		t.Fatalf("lifetime without causes: %v", err)
+	}
+	lifetime := &recordingLifetime{}
+	stopper.lifetime = lifetime
+	request, err := stopper.PrepareStop(time.Now(), "recovery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = request(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(lifetime.causes, []string{"recovery"}) || lifetime.terminateCalls.Load() != 0 {
+		t.Fatalf("causes=%v plain terminations=%d", lifetime.causes, lifetime.terminateCalls.Load())
+	}
+	if records, err := td.ReadStopRecords(); err != nil || len(records) != 0 {
+		t.Fatalf("stop records=%+v %v", records, err)
+	}
+	assertNoSupervisorEvents(t, &supervisorEvents)
+}
+
 func newAppBudgetStopper(t *testing.T, td *taskdir.TaskDir, meta *metarecord.MetaRecord, supervisorEvents *atomic.Int32) *Stopper {
 	t.Helper()
 	client, err := pueue.NewClient(meta.SupervisorConfig, pueue.Options{Observer: func(queueprotocol.CommandEvent) {
