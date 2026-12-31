@@ -1,6 +1,7 @@
 package interactionpage
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -13,6 +14,16 @@ const (
 	interactionPageBytes  = controlrecord.MaxControlRecordSize / 2
 	interactionStateBytes = controlrecord.MaxControlRecordSize / 4
 )
+
+// RecordTooLargeError means that one record alone passes the limit. A state or
+// journal that is full fails with the plain ErrControlRecordTooBig instead.
+type RecordTooLargeError struct{ Limit int }
+
+func (e *RecordTooLargeError) Error() string {
+	return fmt.Sprintf("interaction record exceeds its limit of %d bytes", e.Limit)
+}
+
+func (*RecordTooLargeError) Unwrap() error { return controlrecord.ErrControlRecordTooBig }
 
 func Events(events []taskinteraction.InteractionEvent, state taskinteraction.InteractionState, after uint64) ([]taskinteraction.InteractionEvent, uint64, error) {
 	if after > state.Cursor {
@@ -42,7 +53,7 @@ func Events(events []taskinteraction.InteractionEvent, state taskinteraction.Int
 // lastSequence, so its cursor is the longest one.
 func CheckSize(data []byte, state taskinteraction.InteractionState, lastSequence uint64) error {
 	if len(data) > interactionPageBytes {
-		return controlrecord.ErrControlRecordTooBig
+		return &RecordTooLargeError{Limit: interactionPageBytes}
 	}
 	if state.Closed {
 		return checkStateSize(state)

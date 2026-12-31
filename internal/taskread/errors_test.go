@@ -46,6 +46,8 @@ func TestTaskReadQueueDeadlineRequiresPureObservationCauses(t *testing.T) {
 		{"expired unknown pending", errors.Join(queueprotocol.ErrUnknown, queueprotocol.ErrInFlight, context.DeadlineExceeded), taskread.ObservationTimeout, "retry_later"},
 		{"unknown", queueprotocol.ErrUnknown, taskread.ObservationFailed, "stop_and_report"},
 		{"unknown pending without deadline", errors.Join(queueprotocol.ErrUnknown, queueprotocol.ErrInFlight), taskread.ObservationFailed, "stop_and_report"},
+		{"expired lock wait", fmt.Errorf("%w: %w", task.ErrLockBusy, context.DeadlineExceeded), taskread.ControlBusy, "retry_later"},
+		{"expired lock wait beside a fault", errors.Join(task.ErrLockBusy, context.DeadlineExceeded, os.ErrPermission), taskread.ObservationFailed, "stop_and_report"},
 		{"joined permission", errors.Join(queueprotocol.ErrUnknown, context.DeadlineExceeded, os.ErrPermission), taskread.ObservationFailed, "stop_and_report"},
 		{"joined operational", errors.Join(queueprotocol.ErrUnknown, context.DeadlineExceeded, commandstatus.ErrStatusOperational), taskread.ObservationFailed, "stop_and_report"},
 		{"typed cleanup", readCleanupError{cause: errors.Join(queueprotocol.ErrUnknown, context.DeadlineExceeded)}, taskread.ObservationFailed, "stop_and_report"},
@@ -113,6 +115,12 @@ func TestInteractionRefusalNeverHidesAnotherFault(t *testing.T) {
 		reason, next string
 	}{
 		{taskinteraction.ErrInteractionUnavailable, taskread.InteractionUnavailable, "", "stop_and_report"},
+		{&taskinteraction.UnavailableError{Reason: taskinteraction.NotInteractive}, taskread.InteractionUnavailable, "task_not_interactive", "stop_and_report"},
+		{&taskinteraction.UnavailableError{Reason: taskinteraction.NotStarted}, taskread.InteractionUnavailable, "task_not_started", "retry_later"},
+		{&taskinteraction.UnavailableError{Reason: taskinteraction.NotReady}, taskread.InteractionUnavailable, "interaction_not_ready", "retry_later"},
+		{&taskinteraction.UnavailableError{Reason: taskinteraction.ClarificationUnsupported}, taskread.InteractionUnavailable, "clarification_unsupported", "stop_and_report"},
+		{&taskinteraction.UnavailableError{Reason: taskinteraction.SteeringUnsupported}, taskread.InteractionUnavailable, "steering_unsupported", "stop_and_report"},
+		{&taskinteraction.TooLargeError{Limit: 1}, taskread.InteractionRequestInvalid, "message_too_large", "correct_request"},
 		{taskinteraction.ErrInteractionClosed, taskread.InteractionClosed, "", "stop_and_report"},
 		{taskinteraction.ErrInteractionRequest, taskread.InteractionRequestInvalid, "", "stop_and_report"},
 		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, choice.ErrValuesNotShown), taskread.InteractionRequestInvalid, "option_values_not_shown", "stop_and_report"},

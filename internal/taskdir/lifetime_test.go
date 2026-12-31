@@ -931,27 +931,50 @@ func TestRecordLifetimeLaunchContextRetainsMaintenanceDeadline(t *testing.T) {
 			testassert.Must(t, store.maintLock.Unlock())
 		}
 	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
 	facts := lifetimefacts.LifetimeLaunchFacts{Sequence: 1, PID: 702, ProcessStart: "context-lock-deadline", PGID: 702}
-	completed := make(chan error, 1)
-	go func() {
-		_, err := td.RecordLifetimeLaunchContext(ctx, facts)
-		completed <- err
-	}()
-	var got error
-	select {
-	case got = <-completed:
-		testassert.Must(t, store.maintLock.Unlock())
-		locked = false
-	case <-time.After(hanglimit.Duration):
-		testassert.Must(t, store.maintLock.Unlock())
-		locked = false
-		<-completed
-		t.Fatal("lifetime launch ignored the caller deadline while maintenance was held")
+	const promptly = 500 * time.Millisecond
+	type launchReturn struct {
+		err     error
+		expired bool
+		late    time.Duration
 	}
-	if !errors.Is(got, context.DeadlineExceeded) || !errors.Is(got, task.ErrLockBusy) {
-		t.Fatalf("contended lifetime launch error = %v, want bounded lock deadline", got)
+	var got launchReturn
+	// A slow host can use up a budget before the launch waits for the lock, and
+	// that expiry carries no ErrLockBusy. It can also delay the return. Either
+	// way the next budget is tried. A launch that waits by a limit of its own is
+	// late for a shorter budget and early for a longer one.
+	for budget := range hanglimit.Budgets {
+		deadline := time.Now().Add(budget)
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		completed := make(chan launchReturn, 1)
+		go func() {
+			_, err := td.RecordLifetimeLaunchContext(ctx, facts)
+			completed <- launchReturn{err: err, expired: ctx.Err() != nil, late: time.Since(deadline)}
+		}()
+		select {
+		case got = <-completed:
+		case <-time.After(hanglimit.Duration):
+			cancel()
+			testassert.Must(t, store.maintLock.Unlock())
+			locked = false
+			<-completed
+			t.Fatal("lifetime launch ignored the caller deadline while maintenance was held")
+		}
+		cancel()
+		if !got.expired {
+			t.Fatalf("lifetime launch stopped before its deadline: %v", got.err)
+		}
+		if !errors.Is(got.err, context.DeadlineExceeded) || errors.Is(got.err, task.ErrLockBusy) && got.late < promptly {
+			break
+		}
+	}
+	testassert.Must(t, store.maintLock.Unlock())
+	locked = false
+	if !errors.Is(got.err, context.DeadlineExceeded) || !errors.Is(got.err, task.ErrLockBusy) {
+		t.Fatalf("contended lifetime launch error = %v, want bounded lock deadline", got.err)
+	}
+	if got.late >= promptly {
+		t.Fatalf("lifetime launch returned %v after its deadline", got.late)
 	}
 	if _, err := os.Stat(filepath.Join(td.Dir, lifetimepath.Directory, launchinventory.TaskName(1))); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expired launch published a record: %v", err)

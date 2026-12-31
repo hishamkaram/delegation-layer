@@ -24,16 +24,17 @@ const (
 type Type string
 
 const (
-	TypeState    Type = "state"
-	TypeQuestion Type = "question"
-	TypeMessage  Type = "message"
-	TypeDelivery Type = "delivery"
-	TypeOmitted  Type = "omitted"
-	TypeOutput   Type = "output"
-	TypeNative   Type = "native"
-	TypeResult   Type = "result"
-	TypeEnd      Type = "end"
-	TypeError    Type = "error"
+	TypeState      Type = "state"
+	TypeQuestion   Type = "question"
+	TypeMessage    Type = "message"
+	TypeDelivery   Type = "delivery"
+	TypeSubmission Type = "submission"
+	TypeOmitted    Type = "omitted"
+	TypeOutput     Type = "output"
+	TypeNative     Type = "native"
+	TypeResult     Type = "result"
+	TypeEnd        Type = "end"
+	TypeError      Type = "error"
 )
 
 // Record is one line. A watch that starts again after Cursor continues with
@@ -45,16 +46,17 @@ type Record struct {
 	TaskID        string `json:"task_id"`
 	Cursor        string `json:"cursor,omitempty"`
 
-	State    *State          `json:"state,omitempty"`
-	Question *Question       `json:"question,omitempty"`
-	Message  *Message        `json:"message,omitempty"`
-	Delivery *Delivery       `json:"delivery,omitempty"`
-	Omitted  *Omitted        `json:"omitted,omitempty"`
-	Output   *display.Output `json:"output,omitempty"`
-	Native   *Native         `json:"native,omitempty"`
-	Result   *Result         `json:"result,omitempty"`
-	End      *End            `json:"end,omitempty"`
-	Error    *Error          `json:"error,omitempty"`
+	State      *State          `json:"state,omitempty"`
+	Question   *Question       `json:"question,omitempty"`
+	Message    *Message        `json:"message,omitempty"`
+	Delivery   *Delivery       `json:"delivery,omitempty"`
+	Submission *Submission     `json:"submission,omitempty"`
+	Omitted    *Omitted        `json:"omitted,omitempty"`
+	Output     *display.Output `json:"output,omitempty"`
+	Native     *Native         `json:"native,omitempty"`
+	Result     *Result         `json:"result,omitempty"`
+	End        *End            `json:"end,omitempty"`
+	Error      *Error          `json:"error,omitempty"`
 }
 
 // OutputForm says whether this release can show the provider's output in the
@@ -94,6 +96,18 @@ type Delivery struct {
 	taskinteraction.InteractionDelivery
 }
 
+// Submission answers one line of this watch's input. It is not saved and never
+// sent again; an accepted message is also a Message. Either Delivery is set, or
+// Error says why the line was refused or which fault left its result open. The
+// watch goes on after both.
+type Submission struct {
+	Line        uint64                               `json:"line"`
+	MessageID   string                               `json:"message_id,omitempty"`
+	Delivery    *taskinteraction.InteractionDelivery `json:"delivery,omitempty"`
+	Diagnostics []taskdiagnostic.OutputDiagnostic    `json:"diagnostics,omitempty"`
+	Error       *Error                               `json:"error,omitempty"`
+}
+
 // Omitted counts earlier output bytes that a watch skipped when it started.
 type Omitted struct {
 	StdoutBytes int64 `json:"stdout_bytes,omitempty"`
@@ -126,14 +140,17 @@ type End struct {
 	Continuation *currentview.CurrentContinuation      `json:"continuation,omitempty"`
 }
 
-// Error says why a watch stopped before the end. A watch can continue after
-// its cursor once the cause is gone.
+// Error says why a watch stopped before the end, or inside a Submission why a
+// line has no delivery. A stopped watch can continue after its cursor once the
+// cause is gone.
 type Error struct {
 	Code       string `json:"code"`
 	ReasonCode string `json:"reason_code,omitempty"`
 	Stage      string `json:"stage"`
 	NextAction string `json:"next_action"`
-	Message    string `json:"message"`
+	// WinnerMessageID names the reply that a question took instead.
+	WinnerMessageID string `json:"winner_message_id,omitempty"`
+	Message         string `json:"message"`
 }
 
 var ErrTooLarge = errors.New("attach record exceeds its size limit")

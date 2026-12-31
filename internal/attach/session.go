@@ -1,5 +1,6 @@
 // Package attach lets a person or program watch one task: what it says, what it
-// asks and how it ends. It only reads saved records and never changes a task.
+// asks and how it ends. It only reads saved records; messages for the task go
+// through the caller's Submit.
 package attach
 
 import (
@@ -11,6 +12,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/attach/cursor"
 	"github.com/hishamkaram/delegation-layer/internal/attach/ending"
+	"github.com/hishamkaram/delegation-layer/internal/attach/input"
 	"github.com/hishamkaram/delegation-layer/internal/attach/lines"
 	"github.com/hishamkaram/delegation-layer/internal/attach/record"
 	"github.com/hishamkaram/delegation-layer/internal/provider"
@@ -46,7 +48,14 @@ type Options struct {
 	Native bool
 	// After continues an earlier watch.
 	After string
+	// Input holds messages for the task. Submit answers each of its lines. Both
+	// are set or neither is.
+	Input  *input.Reader
+	Submit Submit
 }
+
+// Submit saves the message of one line, or says why it was refused.
+type Submit func(context.Context, input.Line) record.Submission
 
 // Emit receives records in order. A slow receiver only delays this watch.
 type Emit func(record.Record) error
@@ -75,6 +84,8 @@ type session struct {
 	converter display.Converter
 	form      record.OutputForm
 	emit      Emit
+	input     *input.Reader
+	submit    Submit
 
 	cursor  cursor.Cursor
 	streams []*stream
@@ -92,7 +103,7 @@ func Run(ctx context.Context, store *taskdir.ReadOnlyStore, catalog provider.Cat
 	if err = damagedNotMissing(ctx, store, id, err); err != nil {
 		return 1, "", fmt.Errorf("reading the request of task %s: %w", id, err)
 	}
-	s := &session{store: store, catalog: catalog, request: saved.Request, emit: emit, form: record.NativeOnly, journal: newJournal(store, id)}
+	s := &session{store: store, catalog: catalog, request: saved.Request, emit: emit, input: options.Input, submit: options.Submit, form: record.NativeOnly, journal: newJournal(store, id)}
 	if converter, found := catalog.Display(*saved.Request); found {
 		s.converter, s.form = converter, record.Common
 	}
@@ -174,7 +185,7 @@ func (s *session) skipToTails() error {
 }
 
 func (s *session) watch(ctx context.Context) (int, error) {
-	pause := shortestPause
+	pause, heard := shortestPause, false
 	for {
 		// The state goes first, so it already knows the questions that follow.
 		arrived := s.journal.read(ctx)
@@ -191,12 +202,12 @@ func (s *session) watch(ctx context.Context) (int, error) {
 				return exit, endErr
 			}
 		}
-		if arrived || moved {
+		if arrived || moved || heard {
 			pause = shortestPause
 		} else {
 			pause = min(pause*3/2, longestPause)
 		}
-		if err = wait(ctx, pause); err != nil {
+		if heard, err = s.listen(ctx, pause); err != nil {
 			return 0, err
 		}
 	}

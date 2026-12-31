@@ -288,7 +288,10 @@ func ValidateInteractionMessage(message InteractionMessage, state InteractionSta
 	if state.Closed {
 		return ErrInteractionClosed
 	}
-	if message.TurnID == "" || message.TurnID != state.TurnID {
+	if state.TurnID == "" {
+		return &UnavailableError{Reason: NotReady}
+	}
+	if message.TurnID != state.TurnID {
 		return ErrInteractionUnavailable
 	}
 	if err := author.Validate(message.Author); err != nil {
@@ -301,8 +304,11 @@ func ValidateInteractionMessage(message InteractionMessage, state InteractionSta
 	case "steer":
 		return validateInteractionSteer(message, state)
 	case "reply":
-		if !state.Capabilities.Clarification || message.Text != "" {
-			return ErrInteractionUnavailable
+		if !state.Capabilities.Clarification {
+			return &UnavailableError{Reason: ClarificationUnsupported}
+		}
+		if message.Text != "" {
+			return ErrInteractionRequest
 		}
 		for _, request := range state.PendingRequests {
 			if request.ID == message.RequestID {
@@ -347,7 +353,7 @@ func validateInteractionAnswer(value string, question InteractionQuestion) error
 
 func validateInteractionSteer(message InteractionMessage, state InteractionState) error {
 	if !state.Capabilities.Steering {
-		return ErrInteractionUnavailable
+		return &UnavailableError{Reason: SteeringUnsupported}
 	}
 	if strings.TrimSpace(message.Text) == "" || len(message.Text) > task.MaxBriefSize || !utf8.ValidString(message.Text) || message.RequestID != "" || len(message.Answers) != 0 {
 		return ErrInteractionRequest
