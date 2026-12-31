@@ -132,7 +132,7 @@ func TestAnExitedProviderIsNotStoppedAsBlocked(t *testing.T) {
 	f := newBlockedFixture(t, 0)
 	f.budget.providerBlocked()
 	awaitSilenceTimer(t, f.clock)
-	f.budget.providerWaited()
+	f.budget.providerWaited(Options{})
 	f.awaitDropped()
 	// Its last output can still arrive after it exited.
 	f.budget.providerBlocked()
@@ -140,17 +140,39 @@ func TestAnExitedProviderIsNotStoppedAsBlocked(t *testing.T) {
 	f.requireNoStop()
 }
 
-func TestGoingOnLateCannotReviveABlockedProvider(t *testing.T) {
-	f := newBlockedFixture(t, 0)
-	limit := f.clock.Now().Add(documentedLimit)
-	f.budget.providerBlocked()
-	awaitSilenceTimer(t, f.clock)
-	// Move the clock without delivering the timer.
+// passUndelivered moves the clock without delivering the timer.
+func (f *blockedFixture) passUndelivered(now time.Time) {
 	f.clock.mu.Lock()
-	f.clock.now = limit
-	f.clock.mu.Unlock()
-	f.budget.providerResumed()
-	f.requireStop("recovery", limit)
+	defer f.clock.mu.Unlock()
+	f.clock.now = now
+}
+
+func TestGoingOnOrExitingLateCannotReviveABlockedProvider(t *testing.T) {
+	for name, late := range map[string]func(*budgetOwner){
+		"goes on": (*budgetOwner).providerResumed,
+		"exits":   func(b *budgetOwner) { b.providerWaited(Options{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newBlockedFixture(t, 0)
+			limit := f.clock.Now().Add(documentedLimit)
+			f.budget.providerBlocked()
+			awaitSilenceTimer(t, f.clock)
+			f.passUndelivered(limit)
+			late(f.budget)
+			f.requireStop("recovery", limit)
+		})
+	}
+}
+
+func TestExitingLateCannotReviveASilentProvider(t *testing.T) {
+	f := newBlockedFixture(t, time.Hour)
+	f.budget.configureOutputSilence(time.Minute)
+	limit := f.clock.Now().Add(time.Minute)
+	f.budget.providerStarted()
+	awaitSilenceTimer(t, f.clock)
+	f.passUndelivered(limit)
+	f.budget.providerWaited(Options{})
+	f.requireStop(silencepolicy.StopCauseOutputSilence, limit)
 }
 
 func TestLimitsOfTheUserWinOverTheBlockedLimit(t *testing.T) {

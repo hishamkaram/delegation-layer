@@ -42,7 +42,7 @@ func PrepareExistingCandidate(request taskspec.TaskRecord, meta taskmeta.MetaRec
 // prepare launches with values and resolves the executable through scope, the
 // environment the caller prepares under.
 func prepare(request taskspec.TaskRecord, scope, values, recordedRoots []string, reference predicateref.PredicateRef) (providercandidate.ProfileCandidate, error) {
-	environment, roots, err := ccrenv.Native(values)
+	environment, roots, err := ccrenv.Native(values, request.RequestedConfig.Interactive)
 	if err != nil {
 		return providercandidate.ProfileCandidate{}, err
 	}
@@ -65,7 +65,7 @@ func prepare(request taskspec.TaskRecord, scope, values, recordedRoots []string,
 		Directory: request.CanonicalCwd, WritableRoots: slices.Clone(roots), Inspection: &definition,
 		AcceptRefreshedNativeFacts: ccrroute.RefreshedFactsDecision(reference, request.Mode),
 		Finalize: func(data json.RawMessage, _ time.Time) (providerprofile.PreparedProfile, error) {
-			revision, selectedReference, selectionErr := ccrroute.Select(reference, request.Mode, data)
+			revision, selectedReference, selectionErr := ccrroute.Select(reference, request, data)
 			if selectionErr != nil {
 				return providerprofile.PreparedProfile{}, selectionErr
 			}

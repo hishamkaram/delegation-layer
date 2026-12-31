@@ -49,7 +49,8 @@ class ModeSwitchTests(unittest.TestCase):
     def test_only_permission_modes_with_both_interaction_modes_are_supported(self):
         for provider, permission in (("codex:exec", "read-only"), ("codex:exec", "workspace-write"),
                                      ("codex:exec", "unrestricted"), ("claude:print", "read-only"),
-                                     ("claude:print", "workspace-write"), ("pi:json", "read-only"),
+                                     ("claude:print", "workspace-write"), ("ccr:print", "read-only"),
+                                     ("ccr:print", "workspace-write"), ("pi:json", "read-only"),
                                      ("pi:json", "workspace-write")):
             self.assertEqual(_scenario(provider, permission, mode_switch.SCENARIO), "mode-switch")
         for provider, permission in (("claude:print", "unrestricted"), ("codex:review", "read-only"),

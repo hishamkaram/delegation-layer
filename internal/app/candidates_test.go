@@ -101,7 +101,7 @@ func TestContinuationFactoryAdmitsSuccessorsThroughOwnPreparation(t *testing.T) 
 		{name: "interactive continuation", prepare: func() error {
 			_, err := continuationDependencies(deps, metarecord.MetaRecord{}).PrepareCandidate(interactive, os.Environ())
 			return err
-		}, want: "fresh"},
+		}, want: "successor"},
 		{name: "immutable existing task", prepare: func() error {
 			_, _, err := admissionCandidateSource{dependencies: deps}.ForTask(request, &metarecord.MetaRecord{}, os.Environ())
 			return err
@@ -508,23 +508,23 @@ func TestInspectionCandidateDependenciesReadPredecessorOnlyForProspectiveSuccess
 	fresh := prospective
 	fresh.PriorSession = nil
 	production := Dependencies{ResourceChecker: resourcecheck.Clear(), Environment: os.Environ()}.normalized()
-	for name, request := range map[string]taskspec.TaskRecord{"interactive continuation": interactive, "fresh or models task": fresh} {
-		if _, err := inspectionCandidateDependencies(t.Context(), production, fixture.store, request, nil); err != nil {
-			t.Fatalf("%s opened a predecessor: %v", name, err)
-		}
+	if _, err := inspectionCandidateDependencies(t.Context(), production, fixture.store, fresh, nil); err != nil {
+		t.Fatalf("fresh or models task opened a predecessor: %v", err)
 	}
 	if _, err := inspectionCandidateDependencies(t.Context(), production, fixture.store, prospective, &metarecord.MetaRecord{}); err != nil {
 		t.Fatalf("admitted successor opened its predecessor: %v", err)
 	}
-	if _, err := inspectionCandidateDependencies(t.Context(), production, fixture.store, prospective, nil); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("prospective successor without predecessor = %v, want the store's absence", err)
+	for name, request := range map[string]taskspec.TaskRecord{"ordinary": prospective, "interactive": interactive} {
+		if _, err := inspectionCandidateDependencies(t.Context(), production, fixture.store, request, nil); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s prospective successor without predecessor = %v, want the store's absence", name, err)
+		}
 	}
 }
 
 // TestCatalogExistingClassifiesAdmittedInteractiveContinuation proves that an
 // already admitted interactive continuation reconstructs from its own record,
-// while a prospective one still prepares fresh and a custom preparer keeps
-// its override.
+// while a prospective one asks the provider for its successor profile and a
+// custom preparer keeps its override.
 func TestCatalogExistingClassifiesAdmittedInteractiveContinuation(t *testing.T) {
 	faults := map[string]error{"fresh": errors.New("fresh"), "existing": errors.New("existing"), "successor": errors.New("successor")}
 	deps := continuationDependencies(Dependencies{ResourceChecker: resourcecheck.Clear(), Catalog: candidateFactoryCatalog(t, faults)}, metarecord.MetaRecord{})
@@ -547,7 +547,7 @@ func TestCatalogExistingClassifiesAdmittedInteractiveContinuation(t *testing.T) 
 		want       error
 		historical bool
 	}{
-		{name: "prospective interactive", deps: deps, request: request, want: faults["fresh"]},
+		{name: "prospective interactive", deps: deps, request: request, want: faults["successor"]},
 		{name: "admitted interactive", deps: deps, request: request, meta: &metarecord.MetaRecord{}, want: faults["existing"], historical: true},
 		{name: "prospective ordinary", deps: deps, request: ordinary, want: faults["successor"]},
 		{name: "admitted ordinary", deps: deps, request: ordinary, meta: &metarecord.MetaRecord{}, want: faults["existing"], historical: true},

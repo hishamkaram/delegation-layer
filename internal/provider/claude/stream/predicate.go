@@ -306,10 +306,6 @@ func readEvidence(raw predicate.Evidence, v interpreter) (eventState, error) {
 	return stdout, errors.Join(stdoutErr, stderrErr)
 }
 
-func refusalFor(input predicate.Input, state eventState) string {
-	return refusalForProvider(input, state, clcontract.Provider)
-}
-
 func refusalForProvider(input predicate.Input, state eventState, providerID string) string {
 	if refusal := sealRefusal(input.Seal); refusal != "" {
 		return refusal

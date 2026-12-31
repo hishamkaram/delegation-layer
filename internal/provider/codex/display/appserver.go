@@ -73,7 +73,7 @@ func messagePiece(params providerjson.Value, emit display.Emit) error {
 	if err != nil {
 		return err
 	}
-	id, err := identifier(fields, params, "itemId")
+	id, err := field.Identifier(fields, params, "itemId")
 	if err != nil {
 		return err
 	}
@@ -137,11 +137,11 @@ func warning(name string) func(providerjson.Value, display.Emit) error {
 // turnKey starts the item key. Codex numbers items per turn and can run several
 // threads, so an item ID alone does not name one item.
 func turnKey(fields map[string]providerjson.Value, params providerjson.Value) (string, error) {
-	thread, err := identifier(fields, params, "threadId")
+	thread, err := field.Identifier(fields, params, "threadId")
 	if err != nil {
 		return "", err
 	}
-	turn, err := identifier(fields, params, "turnId")
+	turn, err := field.Identifier(fields, params, "turnId")
 	if err != nil {
 		return "", err
 	}

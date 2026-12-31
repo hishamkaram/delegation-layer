@@ -240,11 +240,8 @@ func (b *budgetOwner) complete(opts Options) {
 		}
 		// A delayed timer delivery cannot let work completed after the
 		// deadline cancel the observer before it records expiry.
-		if !b.expired && b.observeClockExpiryLocked(opts) {
-			select {
-			case b.wake <- struct{}{}:
-			default:
-			}
+		if !b.expired {
+			b.recordElapsed(opts)
 		}
 		if b.expired && !b.prepared {
 			prepared := b.preparedDone
@@ -366,11 +363,18 @@ func (b *budgetOwner) outputActivity() {
 	b.wakeActivity()
 }
 
-func (b *budgetOwner) providerWaited() {
+// providerWaited drops the limits that only a running provider can break. A
+// limit that already elapsed is recorded first, so exiting late cannot revive
+// the task, and a recorded one keeps the deadline that its stop reports.
+func (b *budgetOwner) providerWaited(opts Options) {
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.exited = true
+	if b.completed || b.expired || b.recordElapsed(opts) {
+		return
+	}
 	b.silenceActive = false
-	b.exited, b.blockedDeadline = true, time.Time{}
-	b.mu.Unlock()
+	b.blockedDeadline = time.Time{}
 	b.wakeActivity()
 }
 
@@ -383,11 +387,7 @@ func (b *budgetOwner) setSilencePaused(paused bool) {
 	if b.silenceDuration == 0 || b.completed || b.expired || b.silencePaused == paused {
 		return
 	}
-	if b.observeClockExpiryLocked(Options{}) {
-		select {
-		case b.wake <- struct{}{}:
-		default:
-		}
+	if b.recordElapsed(Options{}) {
 		return
 	}
 	b.silencePaused = paused
@@ -417,11 +417,7 @@ func (b *budgetOwner) providerResumed() {
 	if b.completed || b.expired {
 		return
 	}
-	if b.blockedExpired(b.clock.Now()) && b.observeClockExpiryLocked(Options{}) {
-		select {
-		case b.wake <- struct{}{}:
-		default:
-		}
+	if b.blockedExpired(b.clock.Now()) && b.recordElapsed(Options{}) {
 		return
 	}
 	b.blockedDeadline = time.Time{}
@@ -456,6 +452,19 @@ func (b *budgetOwner) observeClockExpiryLocked(opts Options) bool {
 		b.expired, b.cause = true, cause
 		b.workCancel()
 		opts.emit("deadline-observed")
+	}
+	return true
+}
+
+// recordElapsed records a limit that has passed and wakes the timer observer,
+// whose own timer may not have been delivered yet. It needs mu.
+func (b *budgetOwner) recordElapsed(opts Options) bool {
+	if !b.observeClockExpiryLocked(opts) {
+		return false
+	}
+	select {
+	case b.wake <- struct{}{}:
+	default:
 	}
 	return true
 }

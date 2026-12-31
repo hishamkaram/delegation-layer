@@ -21,6 +21,9 @@ func (a *completionAttribution) advisoryWire() bool { return a != nil && a.advis
 
 // decodeEvent is the one record projection of the immutable policy.
 func (a *completionAttribution) decodeEvent(value providerjson.Value) (clwire.Event, error) {
+	if a.acceptsGuidance() {
+		return clwire.DecodeGuidance(value)
+	}
 	if a.advisoryWire() {
 		return clwire.DecodeAdvisory(value)
 	}
@@ -43,7 +46,7 @@ func (a *completionAttribution) decodeInit(fields map[string]providerjson.Value,
 	if err != nil {
 		return initState{}, err
 	}
-	return initState{sessionID: sessionID, permission: permission, model: advisoryClaudeInitModel(fields)}, nil
+	return initState{sessionID: sessionID, permission: permission, model: advisoryClaudeInitModel(fields), noQuestions: a.acceptsGuidance() && lacksQuestionTool(fields)}, nil
 }
 
 // sameInit compares a repeated system/init with the initial one: the advisory
@@ -88,4 +91,20 @@ func advisoryClaudeInitModel(fields map[string]providerjson.Value) string {
 		return ""
 	}
 	return model
+}
+
+// lacksQuestionTool reports a well-formed tool list without the question tool.
+// A missing or malformed list says nothing, so questions stay available.
+func lacksQuestionTool(fields map[string]providerjson.Value) bool {
+	tools, ok := fields["tools"]
+	if !ok || providerjson.IsBoundedNull(tools) {
+		return false
+	}
+	found := false
+	err := tools.Array(func(element providerjson.Value) error {
+		name, nameErr := element.String(streamfield.MaxModelNameBytes)
+		found = found || name == questionTool
+		return nameErr
+	})
+	return err == nil && !found
 }

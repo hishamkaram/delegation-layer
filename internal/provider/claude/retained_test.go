@@ -40,7 +40,7 @@ func TestRetainedRevisionsAreReplayOnlyAndNeverRecoverySources(t *testing.T) {
 			t.Fatalf("%s retained print alias gained a recovery role: %v", mode, err)
 		}
 		recovery, err := registry.ResolveRecovery(clcontract.UnscopedInteractionReference(mode))
-		if err != nil || !recovery.Target().Equal(clcontract.InteractionReference(mode)) {
+		if err != nil || !recovery.Target().Equal(clcontract.AuthenticationInteractionReference(mode)) {
 			t.Fatalf("%s interactive-v4 recovery=%v err=%v", mode, recovery, err)
 		}
 	}
@@ -52,13 +52,13 @@ func TestRetainedRevisionsAreReplayOnlyAndNeverRecoverySources(t *testing.T) {
 	}
 }
 
-// requireRetainedRecoveryRoles requires only the current interactive revision
+// requireRetainedRecoveryRoles requires only the frozen interactive-v8
 // to accept a retained source, and no retained revision to recover anything.
 func requireRetainedRecoveryRoles(t *testing.T, recovery predicate.RecoveryInterpreter, retained []predicateref.PredicateRef) {
 	t.Helper()
 	reference := recovery.Reference()
 	for _, source := range retained {
-		if recovery.CanRecover(source) != (reference.Equal(clcontract.InteractionReference(source.Mode)) && source.Version == "interactive-v4") {
+		if recovery.CanRecover(source) != (reference.Equal(clcontract.AuthenticationInteractionReference(source.Mode)) && source.Version == "interactive-v4") {
 			t.Fatalf("%s/%s recovery eligibility of %s/%s", reference.Mode, reference.Version, source.Mode, source.Version)
 		}
 	}

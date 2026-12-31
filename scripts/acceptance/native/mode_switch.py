@@ -22,6 +22,7 @@ from scripts.acceptance.tasks.publication import read_outcome_payload
 SCENARIO = "mode-switch"
 # Every permission mode in which the provider offers both interaction modes.
 PERMISSIONS = {
+    "ccr:print": frozenset({"read-only", "workspace-write"}),
     "claude:print": frozenset({"read-only", "workspace-write"}),
     "codex:exec": frozenset({"read-only", "workspace-write", "unrestricted"}),
     "pi:json": frozenset({"read-only", "workspace-write"}),

@@ -234,8 +234,9 @@ func (c *interactiveInvocation) completionDiagnostic() string {
 	}
 }
 
-// Called only after the protocol and writer workers have joined. Native
-// completion is independent of whether a concurrent user message reached stdin.
+// Called only after the protocol and writer workers have joined. The protocol
+// owns whether the native turn completed; that is independent of whether a
+// concurrent user message, or a last question about it, reached stdin.
 // Keep that delivery unknown; expected pipe closure cannot revoke completion,
 // including that of a provider that ended by itself before the last frame.
 // A machine reply is protocol state, so its write failure is never forgiven.

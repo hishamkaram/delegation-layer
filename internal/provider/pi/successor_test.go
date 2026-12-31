@@ -3,6 +3,7 @@ package pi
 import (
 	"errors"
 	"os"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -134,6 +135,39 @@ func TestPiSuccessorFollowsItsOwnTransport(t *testing.T) {
 				requireOnlyTransportDiffers(t, text.Plan.Arguments, live.Plan.Arguments)
 				if !slices.Equal(text.Plan.Environment, live.Plan.Environment) {
 					t.Fatal("the transport changed the launch environment")
+				}
+			})
+		}
+	}
+}
+
+// An interactive successor speaks RPC, which no earlier rule can read, so it is
+// prepared like a fresh task whatever its predecessor was recorded under.
+func TestPiInteractiveSuccessorOfAnOlderRecordTakesTheCurrentProfile(t *testing.T) {
+	for mode, versions := range map[string][]string{
+		picontract.ModeReadOnly:       {"2", "3", "4", "5", "6", "9"},
+		picontract.ModeWorkspaceWrite: {"3", "4", "5", "7", "8", "9"},
+	} {
+		fixture := newPiSuccessorFixture(t, mode)
+		fixture.request.RequestedConfig.Interactive = true
+		candidate, err := fixture.catalog.Candidate(fixture.request, os.Environ())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh := finalizeProfile(t, candidate, fixture.now)
+		predecessors := map[string]taskmeta.MetaRecord{"legacy": {Predicate: picontract.LegacyReference()}}
+		for _, version := range versions {
+			predecessors["v"+version] = fixture.meta(picontract.ReferenceForVersion(mode, version))
+		}
+		for name, predecessor := range predecessors {
+			t.Run(mode+"/after-"+name, func(t *testing.T) {
+				candidate, err := fixture.catalog.SuccessorCandidate(fixture.request, predecessor, os.Environ())
+				if err != nil {
+					t.Fatal(err)
+				}
+				live := finalizeProfile(t, candidate, fixture.now)
+				if !reflect.DeepEqual(live.Plan, fresh.Plan) || !effectivepolicy.CompareEffectiveConfigs(live.Effective, fresh.Effective) || live.Interaction == nil {
+					t.Fatalf("successor %+v, fresh %+v", live.Plan, fresh.Plan)
 				}
 			})
 		}

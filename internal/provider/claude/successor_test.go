@@ -121,6 +121,7 @@ func TestOrdinarySuccessorOfInteractiveTaskUsesTheCurrentPrintPredicate(t *testi
 		fresh := freshCallerAdmission(t, fixture.request, caller)
 		for name, source := range map[string]predicateref.PredicateRef{
 			"current":         clcontract.InteractionReference(mode),
+			"authentication":  clcontract.AuthenticationInteractionReference(mode),
 			"follow-up":       clcontract.FollowUpInteractionReference(mode),
 			"advisory":        clcontract.AdvisoryInteractionReference(mode),
 			"scoped":          clcontract.ScopedInteractionReference(mode),
@@ -136,6 +137,37 @@ func TestOrdinarySuccessorOfInteractiveTaskUsesTheCurrentPrintPredicate(t *testi
 				if _, err := PrepareExistingCandidate(fixture.request, meta, caller.values); !errors.Is(err, clcontract.ErrUnsupportedProfile) {
 					t.Fatalf("reconstruction error=%v, want ErrUnsupportedProfile", err)
 				}
+			})
+		}
+	}
+}
+
+// TestInteractiveSuccessorTakesTheCurrentInteractiveProfile covers turning
+// the interactive mode on, or keeping it, between turns: whatever judged the
+// predecessor, the new turn is the caller's own current interactive admission.
+func TestInteractiveSuccessorTakesTheCurrentInteractiveProfile(t *testing.T) {
+	for _, mode := range []string{clcontract.Mode, clcontract.WorkspaceWriteMode} {
+		fixture := newSuccessorFixture(t, mode)
+		fixture.request.RequestedConfig.Interactive = true
+		caller := newSuccessorCaller(t, "successor")
+		fresh := freshCallerAdmission(t, fixture.request, caller)
+		if !fresh.Plan.Predicate.Equal(clcontract.InteractionReference(mode)) || fresh.Interaction == nil {
+			t.Fatalf("%s fresh interactive admission=%+v", mode, fresh.Plan.Predicate)
+		}
+		for name, source := range map[string]predicateref.PredicateRef{
+			"ordinary":                 clcontract.ReferenceForMode(mode),
+			"ordinary pre-attribution": clcontract.PreAttributionReferenceForMode(mode),
+			"ordinary historical":      clcontract.HistoricalNativeReferenceForMode(mode),
+			"interactive":              clcontract.InteractionReference(mode),
+			"interactive retained":     clcontract.AuthenticationInteractionReference(mode),
+			"interactive historical":   clcontract.HistoricalInteractionReference(mode),
+		} {
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				successor := fixture.admit(t, PrepareSuccessorCandidate, source, caller.values)
+				if successor.Interaction == nil {
+					t.Fatal("interactive successor has no live protocol")
+				}
+				requireSameAdmission(t, "interactive successor", successor, fresh)
 			})
 		}
 	}
@@ -195,13 +227,6 @@ func TestSuccessorCandidateLeavesEveryOtherRecordAsReconstructed(t *testing.T) {
 			meta.EffectiveConfig.Policy = &policy
 			meta.Predicate = clcontract.PreAttributionReferenceForMode(mode)
 			requireSameCandidateOutcome(t, fixture.request, meta, caller)
-		})
-		t.Run(mode+"/interactive request", func(t *testing.T) {
-			request := fixture.request
-			request.RequestedConfig.Interactive = true
-			meta := fixture.meta
-			meta.Predicate = clcontract.PreAttributionReferenceForMode(mode)
-			requireSameCandidateOutcome(t, request, meta, caller)
 		})
 	}
 }

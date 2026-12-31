@@ -493,14 +493,34 @@ func TestSuccessorOfLegacyRecordUsesCurrentEnvironment(t *testing.T) {
 	}
 }
 
-func TestSuccessorKeepsInteractivePredicateGuard(t *testing.T) {
-	fixture := newSuccessorFixture(t, cxcontract.Mode)
-	fixture.request.RequestedConfig.Interactive = true
-	if _, err := PrepareSuccessorCandidate(fixture.request, nativePolicyMeta(cxcontract.Reference(), ""), fixture.providedEnv); !errors.Is(err, cxcontract.ErrUnsupportedProfile) {
-		t.Fatalf("noninteractive predecessor predicate error=%v want ErrUnsupportedProfile", err)
-	}
+// TestInteractiveSuccessorTakesTheCurrentInteractiveProfile covers both an
+// ordinary and an interactive predecessor: the new turn speaks the app-server
+// protocol, so the caller's own current profile judges it.
+func TestInteractiveSuccessorTakesTheCurrentInteractiveProfile(t *testing.T) {
 	reference := cxinteraction.CurrentReference(cxcontract.Mode)
-	candidate, err := PrepareSuccessorCandidate(fixture.request, nativePolicyMeta(reference, cxfixture.SpecHash), fixture.providedEnv)
+	for name, meta := range map[string]taskmeta.MetaRecord{
+		"ordinary predecessor":    nativePolicyMeta(cxcontract.Reference(), ""),
+		"interactive predecessor": nativePolicyMeta(reference, cxfixture.SpecHash),
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newSuccessorFixture(t, cxcontract.Mode)
+			fixture.request.RequestedConfig.Interactive = true
+			successor := requireInteractiveAdmission(t, PrepareSuccessorCandidate, fixture, meta)
+			fresh := requireInteractiveAdmission(t, func(request taskspec.TaskRecord, _ taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
+				return PrepareCandidate(request, environment)
+			}, fixture, meta)
+			if !successor.Plan.Predicate.Equal(reference) || !reflect.DeepEqual(successor.Plan, fresh.Plan) ||
+				!effectivepolicy.CompareEffectiveConfigs(successor.Effective, fresh.Effective) || !slices.Equal(successor.WritableRoots, fresh.WritableRoots) {
+				t.Fatalf("successor=%+v argv=%q, fresh=%+v argv=%q", successor.Plan.Predicate, successor.Plan.Arguments, fresh.Plan.Predicate, fresh.Plan.Arguments)
+			}
+			requireNoPath(t, "interactive successor environment", successor.Plan.Environment, fixture.saved.paths())
+		})
+	}
+}
+
+func requireInteractiveAdmission(t *testing.T, prepare providercandidate.PrepareExistingCandidate, fixture successorFixture, meta taskmeta.MetaRecord) providerprofile.PreparedProfile {
+	t.Helper()
+	candidate, err := prepare(fixture.request, meta, fixture.providedEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,10 +528,10 @@ func TestSuccessorKeepsInteractivePredicateGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !profile.Plan.Predicate.Equal(reference) || profile.Interaction == nil {
-		t.Fatalf("interactive successor predicate=%+v", profile.Plan.Predicate)
+	if profile.Interaction == nil {
+		t.Fatal("interactive admission has no live protocol")
 	}
-	requireNoPath(t, "interactive successor environment", profile.Plan.Environment, fixture.saved.paths())
+	return profile
 }
 
 // The filtered inspection environment is what the supervisor later replays, so

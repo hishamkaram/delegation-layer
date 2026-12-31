@@ -29,6 +29,12 @@ unattended tool execution. Neither is an independent Delegate sandbox. Preserve
 requested effort through `--effort`; unknown effort metadata is not an allowlist
 or a reason to invent a level. Leave effort unspecified unless requested.
 
+Add `--interactive` for native questions and guidance; read
+[interaction](interaction.md). A route is another model, and `acknowledged` proves
+only that it read the guidance. In tests with one third-party route, the model followed
+some guidance it read while working and ignored the rest. It refused all guidance that
+arrived after its answer. Put what the task must do in the brief, and check the result.
+
 Delegate uses CCR's foreground provider-only route. Model/provider setup and
 credentials belong to CCR. Never run `ccr launch`, configure CCR, inspect its
 SQLite database, call Claude directly, or select another integration to bypass a

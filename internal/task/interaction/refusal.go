@@ -25,9 +25,9 @@ func (r UnavailableReason) describe() string {
 	case NotReady:
 		return "the task's provider is not ready for messages"
 	case ClarificationUnsupported:
-		return "the task's provider does not take answers"
+		return "the task does not take answers"
 	case SteeringUnsupported:
-		return "the task's provider does not take guidance"
+		return "the task does not take guidance"
 	default:
 		return string(r)
 	}

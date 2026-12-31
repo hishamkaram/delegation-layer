@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 
 from scripts.acceptance.evidence.validation import require
 from scripts.acceptance.native.errors import BlockedFailure
+from scripts.acceptance.native.guidance.answers import sections
 from scripts.acceptance.native.guidance.control import Control, Event, Evidence, Moment
 
 MARKED_PHASES = ("final_answer", "partial_answer")
@@ -99,13 +100,11 @@ def verify_answers(moment: Moment, payload: bytes, answers: Sequence[str]) -> No
     if len(answers) == 1:
         require(payload == answers[0].encode(), f"{moment.name}: the single answer is not byte-exact")
         return
-    position = 0
+    published = iter([(answer.origin, answer.body) for answer in sections(payload)])
     for origin, answer in zip(("caller", "guidance"), answers, strict=True):
-        body = answer.encode()
-        section = f"origin={origin} bytes={len(body)}]\n".encode() + body + b"\n"
-        found = payload.find(section, position)
-        require(found >= 0, f"{moment.name}: the {origin} answer is missing or out of order")
-        position = found + len(section)
+        # Membership consumes the iterator, so the next answer must come later.
+        require((origin, answer.encode()) in published,
+                f"{moment.name}: the {origin} answer is missing or out of order")
 
 
 def verify(moment: Moment, evidence: Evidence) -> dict[str, object]:

@@ -46,6 +46,9 @@ type claudeResultCompletion struct {
 	terminalUnsupported bool
 	queuedTurns         *int64
 	zeroTurns           bool
+	// answeredTurns and userMessages are read only by the guidance policy.
+	answeredTurns bool
+	userMessages  []string
 }
 
 // completionFault is one completion refusal and, for an unsupported
@@ -91,6 +94,7 @@ func decodeClaudeResultCompletion(value providerjson.Value, advisory bool) (clau
 	}
 	if turns, turnsErr := claudeStrictOptionalCounter(fields, "num_turns"); turnsErr == nil && turns != nil {
 		completion.zeroTurns = *turns == 0
+		completion.answeredTurns = *turns > 0
 	}
 	return completion, nil
 }

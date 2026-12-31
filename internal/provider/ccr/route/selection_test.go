@@ -12,6 +12,7 @@ import (
 	providerrefusal "github.com/hishamkaram/delegation-layer/internal/provider/refusal"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
 // modeledRouteReferences are the exact recorded references whose modeled
@@ -85,7 +86,7 @@ func TestRouteSelectorKeepsMalformedFactsDistinctFromCapabilityChange(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, err = Select(reference, config.ModeReadOnly, facts)
+		_, _, err = Select(reference, taskspec.TaskRecord{Mode: config.ModeReadOnly}, facts)
 		if !errors.Is(err, providercontract.ErrProfileUnavailable) || providerrefusal.NativeCapabilityUnavailable(err) {
 			t.Errorf("%s malformed facts error=%v", reference.Version, err)
 		}

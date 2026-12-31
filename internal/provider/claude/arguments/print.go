@@ -8,9 +8,11 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	clcontract "github.com/hishamkaram/delegation-layer/internal/provider/claude/contract"
+	"github.com/hishamkaram/delegation-layer/internal/provider/claude/guidance"
 	clidentity "github.com/hishamkaram/delegation-layer/internal/provider/claude/identity"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/launchfiles"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
@@ -24,7 +26,12 @@ const (
 // printArguments declares Claude's native headless print plan. The shared
 // runner delivers the brief over stdin and owns the process lifetime.
 func PrintArguments(request taskspec.TaskRecord) ([]string, []launchfiles.InputFile, error) {
-	return printArgumentsWithReadOnlyPermission(request, "plan")
+	permissionMode := NativeDefaultPermission(request.Mode)
+	reference := clcontract.ReferenceForMode(request.Mode)
+	if request.RequestedConfig.Interactive {
+		reference = clcontract.InteractionReference(request.Mode)
+	}
+	return PrintArgumentsWithPermission(request, permissionMode, reference)
 }
 
 func HistoricalNativePrintArguments(request taskspec.TaskRecord) ([]string, []launchfiles.InputFile, error) {
@@ -32,37 +39,52 @@ func HistoricalNativePrintArguments(request taskspec.TaskRecord) ([]string, []la
 	if request.Mode == clcontract.WorkspaceWriteMode {
 		permissionMode = "acceptEdits"
 	}
-	return PrintArgumentsWithPermission(request, permissionMode)
+	return PrintArgumentsWithPermission(request, permissionMode, clcontract.LegacyNativeReferenceForMode(request.Mode))
 }
 
-func printArgumentsWithReadOnlyPermission(request taskspec.TaskRecord, readOnlyPermission string) ([]string, []launchfiles.InputFile, error) {
-	permissionMode := readOnlyPermission
-	if request.Mode == clcontract.WorkspaceWriteMode {
-		permissionMode = "bypassPermissions"
-	}
-	return PrintArgumentsWithPermission(request, permissionMode)
-}
-
-func PrintArgumentsWithPermission(request taskspec.TaskRecord, permissionMode string) ([]string, []launchfiles.InputFile, error) {
+// PrintArgumentsWithPermission builds the launch of the admitted predicate
+// revision. A retained revision keeps the arguments it was admitted with.
+func PrintArgumentsWithPermission(request taskspec.TaskRecord, permissionMode string, reference predicateref.PredicateRef) ([]string, []launchfiles.InputFile, error) {
 	if err := ValidateRequest(request); err != nil {
 		return nil, nil, err
 	}
 	if !NativePermissionAllowed(request.Mode, permissionMode) {
 		return nil, nil, fmt.Errorf("%w: unsupported Claude native permission mode %q", clcontract.ErrUnsupportedProfile, permissionMode)
 	}
-	inputFormat, prompts := "text", "none"
-	if request.RequestedConfig.Interactive {
-		inputFormat, prompts = "stream-json", "host"
-	}
-	arguments := []string{
-		"--print", "--input-format", inputFormat, "--output-format", "stream-json", "--verbose",
-		"--permission-mode", permissionMode, "--permission-prompts", prompts,
-	}
-	if request.RequestedConfig.Interactive {
-		arguments = append(arguments, "--permission-prompt-tool", "stdio")
+	interactive := request.RequestedConfig.Interactive
+	arguments := append([]string{"--print"}, FormatArguments(interactive)...)
+	arguments = append(arguments, "--permission-mode", permissionMode)
+	arguments = append(arguments, PromptArguments(interactive)...)
+	if interactive && reference.Equal(clcontract.InteractionReference(request.Mode)) {
+		arguments = append(arguments, GuidanceArguments()...)
 	}
 	arguments = appendModelArguments(arguments, request)
 	return appendSessionArguments(request, arguments, nil)
+}
+
+// FormatArguments select Claude's stream output, and stream input when the host
+// holds a conversation with it.
+func FormatArguments(interactive bool) []string {
+	input := "text"
+	if interactive {
+		input = "stream-json"
+	}
+	return []string{"--input-format", input, "--output-format", "stream-json", "--verbose"}
+}
+
+// PromptArguments say who answers Claude's permission prompts: nobody, or the
+// host over the stream.
+func PromptArguments(interactive bool) []string {
+	if !interactive {
+		return []string{"--permission-prompts", "none"}
+	}
+	return []string{"--permission-prompts", "host", "--permission-prompt-tool", "stdio"}
+}
+
+// GuidanceArguments are the options that the guidance contract needs beyond the
+// stream-json host protocol: receipts of read messages, and what guidance is.
+func GuidanceArguments() []string {
+	return []string{"--replay-user-messages", "--append-system-prompt", guidance.SystemPrompt}
 }
 
 func NativePermissionAllowed(mode, permissionMode string) bool {

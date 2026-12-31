@@ -6,17 +6,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 )
 
-// maxIdentifierBytes lets a thread, a turn and an item ID fit in one item key.
-const maxIdentifierBytes = display.MaxNameBytes/3 - 1
-
-func identifier(fields map[string]providerjson.Value, parent providerjson.Value, name string) (string, error) {
-	value, err := field.Required(fields, parent, name)
-	if err != nil {
-		return "", err
-	}
-	return value.String(maxIdentifierBytes)
-}
-
 // nestedNotice shows the message of an error object.
 func nestedNotice(fields map[string]providerjson.Value, parent providerjson.Value, name string, emit display.Emit) error {
 	failure, err := field.Required(fields, parent, name)

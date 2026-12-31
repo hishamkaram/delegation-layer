@@ -30,9 +30,9 @@ from scripts.acceptance.native.constants import PI_SESSION_MISS_GATE
 from scripts.acceptance.native.constants import PI_SESSION_MISS_SCENARIO
 from scripts.acceptance.native.constants import case_task_budget
 from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
+from scripts.acceptance.native.constants import GUIDANCE_SCENARIOS
 from scripts.acceptance.native.constants import CANCELLATION_GATE
 from scripts.acceptance.native.constants import cancellation_budget
-from scripts.acceptance.native.guidance import scenario as guidance
 from scripts.acceptance.native import mode_switch
 from scripts.acceptance.native import unshown_question
 from scripts.acceptance.native.selection import CONTINUATION_COMMANDS
@@ -62,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
         "read-only", "write", "permissions", "planning", "cancel-output", "cancel-question",
         "mcp", "mcp-interactive", "hooks", "hooks-interactive",
         "timeout-resume", "interactive", "non-git", PI_SESSION_MISS_SCENARIO,
-        unshown_question.SCENARIO, mode_switch.SCENARIO, guidance.SCENARIO))
+        unshown_question.SCENARIO, mode_switch.SCENARIO, *sorted(GUIDANCE_SCENARIOS)))
     parser.add_argument("--cancel-budget", choices=("finite", "unlimited"),
                         help="required explicit task-budget selection for cancellation scenarios")
     parser.add_argument("--mcp-era", choices=("legacy", "modern"),

@@ -21,7 +21,8 @@ import (
 //
 // Invariant: results carry consecutive result_index values from 0 once any
 // counter is seen. After the principal result, every later result has a
-// task-notification origin without subkind; a follow-up cycle ends only with a
+// task-notification origin without subkind, or answers guidance under the
+// guidance policy; a follow-up cycle ends only with a
 // non-empty attributed result, and no cycle or batch acknowledgement remains
 // pending at EOF. Under the scoped policy only root messages open or advance a
 // cycle, and the principal result may be preceded by leading acknowledgements
@@ -69,6 +70,10 @@ type completionAttribution struct {
 	principalFault completionFault
 	fault          completionFault
 	settledUsage   accounting.Settlement
+	// guidance is fixed by the immutable completion policy; see guidance.go.
+	guidance bool
+	queued   bool
+	receipt  guidanceReceipt
 }
 
 func newCompletionAttribution(policy clpolicyversion.Completion) *completionAttribution {
@@ -79,6 +84,8 @@ func newCompletionAttribution(policy clpolicyversion.Completion) *completionAttr
 		return &completionAttribution{scoped: true}
 	case clpolicyversion.Advisory:
 		return &completionAttribution{scoped: true, advisory: true}
+	case clpolicyversion.Guidance:
+		return &completionAttribution{scoped: true, advisory: true, project: true, failedRequests: true, authentication: true, guidance: true}
 	case clpolicyversion.Authentication:
 		return &completionAttribution{scoped: true, advisory: true, project: true, failedRequests: true, authentication: true}
 	case clpolicyversion.FollowUp:
@@ -99,6 +106,11 @@ func applyClaudeCompletionEvent(state *eventState, event clwire.Event) {
 	attribution.observeAuthentication(state, event)
 	if attribution.rejectsMessageScope(event) {
 		state.markSemantic(event.TypeName + " parent_tool_use_id is neither null nor a nonblank string")
+		return
+	}
+	if event.Echo != nil {
+		// A receipt is bound to the session and is nothing else.
+		bindClaudeCurrentSession(state, event)
 		return
 	}
 	if attribution == nil || !state.resultSeen {
@@ -159,11 +171,12 @@ func isClaudeFollowUpCycleEvent(event clwire.Event) bool {
 }
 
 func (a *completionAttribution) acceptPrincipal(state *eventState, value providerjson.Value) {
-	completion, err := decodeClaudeResultCompletion(value, a.advisoryWire())
+	completion, err := a.decodeCompletion(value)
 	if err != nil {
 		state.markSemantic(err.Error())
 		return
 	}
+	a.observeGuidance(&completion)
 	if completion.origin.present && completion.origin.kind != claudeOriginHuman {
 		state.markSemantic("first result is not attributed to the caller turn")
 		return
@@ -198,11 +211,12 @@ func (a *completionAttribution) acceptPrincipal(state *eventState, value provide
 }
 
 func (a *completionAttribution) acceptFollowUp(state *eventState, event clwire.Event) {
-	completion, err := decodeClaudeResultCompletion(event.Value, a.advisoryWire())
+	completion, err := a.decodeCompletion(event.Value)
 	if err != nil {
 		state.markSemantic(err.Error())
 		return
 	}
+	a.observeGuidance(&completion)
 	a.consumeAuthentication(completion)
 	quota := a.consumeQuota(completion)
 	if reason := followUpSequenceFault(a, completion); reason != "" {
@@ -217,6 +231,9 @@ func (a *completionAttribution) acceptFollowUp(state *eventState, event clwire.E
 	a.nextIndex++
 	a.followUps++
 	a.settledUsage = result.Usage.Settlement()
+	if a.settleUnansweredGuidance(result, completion) {
+		return
+	}
 	fault := a.statedFault(result, completion)
 	if fault.refusal == refusalEmpty && completion.zeroTurns {
 		// A coalesced batch acknowledges each earlier completion with an
@@ -224,7 +241,11 @@ func (a *completionAttribution) acceptFollowUp(state *eventState, event clwire.E
 		a.batchPending = true
 		return
 	}
-	a.cycleOpen, a.cycleInit, a.cycleMessages, a.batchPending = false, false, false, false
+	a.cycleOpen, a.cycleInit, a.cycleMessages = false, false, false
+	if !a.answersGuidance(completion) {
+		// Only a background answer settles a batch; guidance has its own turn.
+		a.batchPending = false
+	}
 	if fault.refusal == refusalEmpty {
 		fault = completionFault{refusal: refusalIncomplete}
 	}
@@ -235,7 +256,7 @@ func (a *completionAttribution) acceptFollowUp(state *eventState, event clwire.E
 		a.recordFollowUpFault(fault)
 	} else if a.project {
 		a.hasFollowUpAnswers = true
-		a.selected = &claudeSelectedAnswer{index: a.nextIndex - 1, origin: answers.TaskNotification, text: result.CurrentAnswer}
+		a.selected = &claudeSelectedAnswer{index: a.nextIndex - 1, origin: a.followUpOrigin(completion), text: result.CurrentAnswer}
 	}
 }
 
@@ -245,6 +266,9 @@ func followUpSequenceFault(a *completionAttribution, completion claudeResultComp
 	}
 	if *completion.index != a.nextIndex {
 		return "result_index is not consecutive"
+	}
+	if a.answersGuidance(completion) {
+		return ""
 	}
 	if completion.origin.kind != claudeOriginTaskNotification || completion.origin.subkindPresent {
 		return "later result is not an attributed background notification"
@@ -297,9 +321,10 @@ func (a *completionAttribution) acceptFollowUpMessage(state *eventState, event c
 }
 
 // settled reports whether no follow-up cycle or batch acknowledgement awaits
-// its answering result. The interactive closure observer reads it.
+// its answering result, and the latest result stated no queued turn. The
+// interactive closure observer reads it.
 func (a *completionAttribution) settled() bool {
-	return a == nil || (!a.cycleOpen && !a.batchPending)
+	return a == nil || (!a.cycleOpen && !a.batchPending && !a.queued)
 }
 
 // finish runs once after EOF. Follow-up accounting replaces, never adds to,
@@ -313,7 +338,7 @@ func (a *completionAttribution) finish(state *eventState) {
 		state.markSemantic("a follow-up cycle has no attributed result before EOF")
 		return
 	}
-	if a.batchPending {
+	if a.batchPending || a.queued {
 		a.recordFollowUpFault(completionFault{refusal: refusalIncomplete})
 	}
 	if a.followUps == 0 {

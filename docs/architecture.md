@@ -1365,8 +1365,9 @@ The existing runner budget owner also arbitrates optional output silence from
 monotonic positive capture reads. The interaction engine tells it when a question
 opens or the last one closes, and the limit is paused in between; the wall budget
 is not. Guardian termination, stop receipts and
-continuation use the same cause-aware lifecycle path. Native Wait disarms only
-the silence timer before stream joins; wall-budget cleanup remains enforced.
+continuation use the same cause-aware lifecycle path. Native Wait disarms the
+silence and blocked-provider limits before stream joins, unless one already
+elapsed; wall-budget cleanup remains enforced.
 Status timestamps are approximate capture metadata, not another timeout owner.
 
 ## Task history retention
@@ -1517,6 +1518,14 @@ policy. Unlimited interaction has no wall deadline.
 Delivery acknowledgement is not task success. A later conversational turn still
 uses a separate linked task. See the
 [interaction reference](../skills/agent-integration/references/interaction.md).
+
+Claude can start native turns of its own for guidance, so its first result does not
+end the task. `internal/provider/claude/stream` alone decides when it is over, with one
+reducer for the live task and for replay: every answer, background agent and question
+is settled, no turn is queued and the session reports idle. Guidance written at that
+moment could still be on its way. Delegate therefore asks Claude one small question
+after the last guidance and closes input when it is answered, because Claude answers
+in order. It never waits for proof that a message was read.
 
 ### Task state
 

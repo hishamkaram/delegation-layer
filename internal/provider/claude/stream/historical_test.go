@@ -192,7 +192,7 @@ func TestFrozenInteractiveV3SystemOnlyPostClosureInterpretationUnchanged(t *test
 func TestFrozenLiveInteractionKeepsUnscopedToolResultResolution(t *testing.T) {
 	const question = `{"type":"control_request","request_id":"native-question","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","tool_use_id":"toolu_question","input":{"questions":[{"question":"Choose","options":[{"label":"Blue"}]}]}}}`
 	request := taskspec.TaskRecord{RootID: clsessionfixture.RootID, TaskID: clsessionfixture.TaskID, Mode: clcontract.Mode}
-	protocol, err := newClaudeInteractionWithCapture(request, tasksession.SessionExpectation{Required: true, ID: clsessionfixture.UUID}, nil, true, clpolicyversion.Unscoped)
+	protocol, err := newClaudeInteractionWithCapture(clcontract.Provider, request, tasksession.SessionExpectation{Required: true, ID: clsessionfixture.UUID}, nil, true, clpolicyversion.Unscoped)
 	if err != nil {
 		t.Fatal(err)
 	}

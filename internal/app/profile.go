@@ -76,9 +76,9 @@ func scopedDependencies(deps Dependencies, values []string, recorded bool) (Depe
 
 // continuationDependencies attaches the predecessor's recorded provider
 // preparation contract to every candidate compiled for this successor. The
-// production catalog owns the interpretation: a normal turn is a new task
-// admitted through Catalog.SuccessorCandidate, while an interactive turn builds
-// the current profile. Immutable reconstruction of an existing task stays on
+// production catalog owns the interpretation: every turn is a new task admitted
+// through Catalog.SuccessorCandidate, whose provider selects the profile the
+// turn takes. Immutable reconstruction of an existing task stays on
 // Catalog.ExistingCandidate. Injected profile hooks retain their test and
 // acceptance behavior.
 func continuationDependencies(deps Dependencies, predecessorMeta metarecord.MetaRecord) Dependencies {

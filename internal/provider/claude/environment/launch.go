@@ -7,6 +7,15 @@ import (
 	clargs "github.com/hishamkaram/delegation-layer/internal/provider/claude/arguments"
 )
 
+const sessionStateKey = "CLAUDE_CODE_SDK_READS_SESSION_STATE="
+
+// WithSessionState asks Claude to report when a session is running or idle,
+// which every interactive contract reads.
+func WithSessionState(values []string) []string {
+	values = slices.DeleteFunc(slices.Clone(values), func(value string) bool { return strings.HasPrefix(value, sessionStateKey) })
+	return append(values, sessionStateKey+"1")
+}
+
 // ForLaunch keeps the executable lookup scope separate from recorded launch values.
 func ForLaunch(mode, permission string, interactive bool, scope, recordedEnvironment, recordedRoots []string) (Profile, error) {
 	environmentValues := scope
@@ -22,8 +31,7 @@ func ForLaunch(mode, permission string, interactive bool, scope, recordedEnviron
 		return Profile{}, err
 	}
 	if interactive {
-		environment.Values = slices.DeleteFunc(environment.Values, func(value string) bool { return strings.HasPrefix(value, "CLAUDE_CODE_SDK_READS_SESSION_STATE=") })
-		environment.Values = append(environment.Values, "CLAUDE_CODE_SDK_READS_SESSION_STATE=1")
+		environment.Values = WithSessionState(environment.Values)
 	}
 	if len(recordedRoots) > 0 {
 		environment.WritableRoots = slices.Clone(recordedRoots)

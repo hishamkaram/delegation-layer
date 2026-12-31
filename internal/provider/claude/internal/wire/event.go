@@ -48,6 +48,8 @@ type Event struct {
 	Fields   map[string]providerjson.Value
 	Value    providerjson.Value
 	Scope    claudeMessageScope
+	// Echo is set only by DecodeGuidance.
+	Echo *Echo
 }
 
 // claudeCurrentEventFields selects the top-level fields of one event. The advisory

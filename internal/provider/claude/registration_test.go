@@ -53,6 +53,8 @@ func TestDescriptionExposesRuntimeCapabilities(t *testing.T) {
 		clcontract.AdvisoryReference(clcontract.WorkspaceWriteMode),
 		clcontract.AdvisoryInteractionReference(clcontract.Mode),
 		clcontract.AdvisoryInteractionReference(clcontract.WorkspaceWriteMode),
+		clcontract.AuthenticationInteractionReference(clcontract.Mode),
+		clcontract.AuthenticationInteractionReference(clcontract.WorkspaceWriteMode),
 	} {
 		if _, err := registry.Resolve(ref); err != nil {
 			t.Fatalf("required predicate %+v is not resolvable: %v", ref, err)
@@ -72,7 +74,7 @@ func TestInteractionRegistration(t *testing.T) {
 			t.Fatalf("interactive predicate %+v is not resolvable: %v", ref, err)
 		}
 	}
-	if !description.Interaction.Clarification || description.Interaction.Steering != false {
+	if !description.Interaction.Clarification || !description.Interaction.Steering {
 		t.Fatalf("wrong interaction capabilities: %+v", description.Interaction)
 	}
 }
@@ -92,10 +94,10 @@ func TestRetainedClaudeRevisionsAreReplayOnlyWithOneRecoveryTarget(t *testing.T)
 			{name: "native", source: clcontract.HistoricalNativeReferenceForMode(mode), target: clcontract.ReferenceForMode(mode)},
 			{name: "previous probe", source: clcontract.PreviousNativeProbeReferenceForMode(mode), target: clcontract.ReferenceForMode(mode)},
 			{name: "pre-attribution", source: clcontract.PreAttributionReferenceForMode(mode), target: clcontract.ReferenceForMode(mode)},
-			{name: "interactive", source: clcontract.HistoricalInteractionReference(mode), target: clcontract.InteractionReference(mode)},
-			{name: "interactive previous probe", source: clcontract.PreviousInteractionReference(mode), target: clcontract.InteractionReference(mode)},
-			{name: "interactive pre-attribution", source: clcontract.PreAttributionInteractionReference(mode), target: clcontract.InteractionReference(mode)},
-			{name: "interactive unscoped", source: clcontract.UnscopedInteractionReference(mode), target: clcontract.InteractionReference(mode)},
+			{name: "interactive", source: clcontract.HistoricalInteractionReference(mode), target: clcontract.AuthenticationInteractionReference(mode)},
+			{name: "interactive previous probe", source: clcontract.PreviousInteractionReference(mode), target: clcontract.AuthenticationInteractionReference(mode)},
+			{name: "interactive pre-attribution", source: clcontract.PreAttributionInteractionReference(mode), target: clcontract.AuthenticationInteractionReference(mode)},
+			{name: "interactive unscoped", source: clcontract.UnscopedInteractionReference(mode), target: clcontract.AuthenticationInteractionReference(mode)},
 		}
 		for _, test := range tests {
 			t.Run(mode+"/"+test.name, func(t *testing.T) {

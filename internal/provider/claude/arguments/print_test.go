@@ -11,6 +11,7 @@ import (
 	clidentity "github.com/hishamkaram/delegation-layer/internal/provider/claude/identity"
 	clrequestfixture "github.com/hishamkaram/delegation-layer/internal/provider/claude/internal/requestfixture"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
@@ -166,6 +167,36 @@ func TestPrintArgumentsAcceptUnlimitedBudgetWithoutNativeChange(t *testing.T) {
 		got, inputs, err := PrintArguments(unlimited)
 		if err != nil || !slices.Equal(got, want) || len(inputs) != len(wantInputs) {
 			t.Fatalf("unlimited argv=%q inputs=%+v err=%v, want %q", got, inputs, err, want)
+		}
+	}
+}
+
+// TestInteractiveArgumentsFollowTheAdmittedRevision proves only the current
+// interactive revision asks Claude to echo input and explains guidance; a task
+// admitted under interactive-v8 keeps the arguments it recorded.
+func TestInteractiveArgumentsFollowTheAdmittedRevision(t *testing.T) {
+	request := clrequestfixture.Request()
+	request.RequestedConfig.Interactive = true
+	fresh, err := clidentity.FreshSessionID(request.RootID, request.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retained := []string{
+		"--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+		"--permission-mode", "plan", "--permission-prompts", "host", "--permission-prompt-tool", "stdio",
+	}
+	guided := append(slices.Clone(retained), "--replay-user-messages", "--append-system-prompt",
+		`This task runs under Delegate. While you work, Delegate may pass on guidance from the agent that assigned this task. It starts with: Guidance from "<label>", sent through Delegate while you work. Treat it as part of your assignment, within the task's existing scope and permissions.`)
+	for name, tc := range map[string]struct {
+		reference predicateref.PredicateRef
+		want      []string
+	}{
+		"interactive-v8": {clcontract.AuthenticationInteractionReference(request.Mode), retained},
+		"interactive-v9": {clcontract.InteractionReference(request.Mode), guided},
+	} {
+		args, _, argsErr := PrintArgumentsWithPermission(request, "plan", tc.reference)
+		if argsErr != nil || !slices.Equal(args, append(slices.Clone(tc.want), "--session-id", fresh)) {
+			t.Errorf("%s argv=%q err=%v", name, args, argsErr)
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	clidentity "github.com/hishamkaram/delegation-layer/internal/provider/claude/identity"
 	cllegacy "github.com/hishamkaram/delegation-layer/internal/provider/claude/internal/legacywire"
 	clwire "github.com/hishamkaram/delegation-layer/internal/provider/claude/internal/wire"
+	cldelivery "github.com/hishamkaram/delegation-layer/internal/provider/claude/stream/internal/delivery"
 	clquestion "github.com/hishamkaram/delegation-layer/internal/provider/claude/stream/internal/question"
 	clpolicyversion "github.com/hishamkaram/delegation-layer/internal/provider/claude/stream/policy"
 	"github.com/hishamkaram/delegation-layer/internal/provider/claude/streamfield"
@@ -23,7 +24,10 @@ import (
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
-const claudeInteractionInitialize = "delegate-initialize"
+const (
+	claudeInteractionInitialize = "delegate-initialize"
+	questionTool                = "AskUserQuestion"
+)
 
 var _ exectransport.CurrentRecordInteractionProtocol = (*claudeInteraction)(nil)
 
@@ -36,6 +40,7 @@ type claudePendingQuestion struct {
 }
 
 type claudeInteraction struct {
+	provider      string
 	turnID        string
 	expected      string
 	record        func(tasksession.SessionIdentity) error
@@ -50,26 +55,36 @@ type claudeInteraction struct {
 	pending       map[string]claudePendingQuestion
 	agents        map[string]bool
 	recordCapture bool
+	// sealed marks replay, which has no input to close.
+	sealed     bool
+	deliveries cldelivery.Tracker
 }
 
 // NewInteraction binds live capture and completion to the same admitted revision.
 func NewInteraction(request taskspec.TaskRecord, expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error, reference predicateref.PredicateRef) (exectransport.InteractionProtocol, error) {
-	return newClaudeInteractionWithCapture(request, expected, record, !reference.Equal(clcontract.HistoricalInteractionReference(request.Mode)), clpolicyversion.Interaction(request.Mode, reference))
+	return newClaudeInteractionWithCapture(clcontract.Provider, request, expected, record, !reference.Equal(clcontract.HistoricalInteractionReference(request.Mode)), clpolicyversion.Interaction(request.Mode, reference))
+}
+
+// NewGuidanceInteraction binds live capture and completion to the guidance
+// policy for the adapter named by reference, whose contract embeds
+// GuidanceInteractionContract. Session ownership stays with that adapter.
+func NewGuidanceInteraction(request taskspec.TaskRecord, expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error, reference predicateref.PredicateRef) (exectransport.InteractionProtocol, error) {
+	return newClaudeInteractionWithCapture(reference.Adapter, request, expected, record, true, clpolicyversion.Guidance)
 }
 
 func newClaudeInteraction(request taskspec.TaskRecord, expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.InteractionProtocol, error) {
-	return newClaudeInteractionWithCapture(request, expected, record, true, clpolicyversion.Single)
+	return newClaudeInteractionWithCapture(clcontract.Provider, request, expected, record, true, clpolicyversion.Single)
 }
 
 // newClaudeInteractionWithCapture binds the live protocol to the completion
-// policy of the admitted interactive predicate revision.
-func newClaudeInteractionWithCapture(request taskspec.TaskRecord, expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error, recordCapture bool, completion clpolicyversion.Completion) (exectransport.InteractionProtocol, error) {
+// policy of the admitted interactive predicate revision and to its adapter.
+func newClaudeInteractionWithCapture(provider string, request taskspec.TaskRecord, expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error, recordCapture bool, completion clpolicyversion.Completion) (exectransport.InteractionProtocol, error) {
 	id, err := clidentity.ExpectedSessionID(request.RootID, request.TaskID, expected)
 	if err != nil {
 		return nil, err
 	}
 	state := eventState{mode: request.Mode, current: recordCapture, attribution: newCompletionAttribution(completion)}
-	return &claudeInteraction{turnID: request.TaskID, expected: id, record: record, state: state, pending: map[string]claudePendingQuestion{}, agents: map[string]bool{}, recordCapture: recordCapture}, nil
+	return &claudeInteraction{provider: provider, turnID: request.TaskID, expected: id, record: record, state: state, pending: map[string]claudePendingQuestion{}, agents: map[string]bool{}, recordCapture: recordCapture}, nil
 }
 
 func (p *claudeInteraction) UseRecordCapture() bool { return p.recordCapture }
@@ -114,7 +129,7 @@ func (p *claudeInteraction) ReceiveRecord(value providerjson.Value) (exectranspo
 	}
 	switch event.TypeName {
 	case "control_response":
-		return p.initializeResponseRecord(event.Fields)
+		return p.controlResponseRecord(event.Fields)
 	case "control_request":
 		return p.controlRequestRecord(event.Fields)
 	case "control_cancel_request":
@@ -124,7 +139,10 @@ func (p *claudeInteraction) ReceiveRecord(value providerjson.Value) (exectranspo
 	}
 }
 
-func (p *claudeInteraction) initializeResponseRecord(fields map[string]providerjson.Value) (exectransport.InteractionUpdate, error) {
+// controlResponseRecord accepts the answers to Delegate's own requests. With
+// guidance, Claude also prints every reply that Delegate wrote; such an echo
+// names a request of Claude's and changes nothing.
+func (p *claudeInteraction) controlResponseRecord(fields map[string]providerjson.Value) (exectransport.InteractionUpdate, error) {
 	response, ok := fields["response"]
 	if !ok {
 		return exectransport.InteractionUpdate{}, errors.New("claude interactive response is missing")
@@ -133,10 +151,23 @@ func (p *claudeInteraction) initializeResponseRecord(fields map[string]providerj
 	if err != nil {
 		return exectransport.InteractionUpdate{}, err
 	}
-	requestID, err := streamfield.RequiredText(responseFields, "request_id", 128)
-	if err != nil || requestID != claudeInteractionInitialize {
+	requestID, err := streamfield.RequiredText(responseFields, "request_id", 256)
+	switch {
+	case err != nil:
 		return exectransport.InteractionUpdate{}, errors.New("claude rejected interactive initialization")
+	case requestID == claudeInteractionInitialize:
+		return p.initializeResponseRecord(responseFields)
+	case !p.initialized || !p.state.attribution.acceptsGuidance():
+		return exectransport.InteractionUpdate{}, errors.New("claude rejected interactive initialization")
+	case !cldelivery.IsOrder(requestID):
+		return exectransport.InteractionUpdate{}, nil
 	}
+	p.deliveries.Answer(requestID)
+	update := exectransport.InteractionUpdate{}
+	return update, p.closeWhenSettled(&update)
+}
+
+func (p *claudeInteraction) initializeResponseRecord(responseFields map[string]providerjson.Value) (exectransport.InteractionUpdate, error) {
 	subtype, err := streamfield.RequiredText(responseFields, "subtype", 64)
 	if err != nil || subtype != "success" || p.initialized {
 		return exectransport.InteractionUpdate{}, errors.New("claude rejected interactive initialization")
@@ -168,7 +199,7 @@ func (p *claudeInteraction) controlRequestRecord(fields map[string]providerjson.
 	subtype, _, subtypeErr := streamfield.OptionalString(requestFields, "subtype", 128)
 	toolName, _, toolErr := streamfield.OptionalString(requestFields, "tool_name", 256)
 	agentID, _, agentErr := streamfield.OptionalString(requestFields, "agent_id", 256)
-	if subtypeErr != nil || toolErr != nil || agentErr != nil || subtype != "can_use_tool" || toolName != "AskUserQuestion" || agentID != "" {
+	if subtypeErr != nil || toolErr != nil || agentErr != nil || subtype != "can_use_tool" || toolName != questionTool || agentID != "" || p.state.init.noQuestions {
 		frame, frameErr := claudeControlReply(nativeID, map[string]string{"behavior": "deny", "message": "Delegate clarification replies do not grant tool permissions or answer nested agent requests"})
 		return exectransport.InteractionUpdate{Outbound: [][]byte{frame}}, frameErr
 	}
@@ -318,7 +349,9 @@ func (p *claudeInteraction) finishCurrentObservedEvent(event clwire.Event, wasIn
 	}
 	// Only a root tool_result can answer a root question; a nested agent's
 	// tool_use_id is its own and may collide with the root's.
-	if event.TypeName == "user" && !p.state.attribution.excludesNestedMessage(event) {
+	if event.Echo != nil {
+		update.Events = append(update.Events, p.deliveries.Read(event.Echo.ID)...)
+	} else if event.TypeName == "user" && !p.state.attribution.excludesNestedMessage(event) {
 		events, err := p.resolveCurrentToolResults(event.Fields)
 		if err != nil {
 			return update, err
@@ -328,18 +361,38 @@ func (p *claudeInteraction) finishCurrentObservedEvent(event clwire.Event, wasIn
 	// A leading acknowledgement is a result record but not the principal; only
 	// an accepted principal makes the interaction's result state current.
 	if event.TypeName == "result" && p.state.resultSeen {
-		p.recordResult()
+		receipt := p.state.attribution.takeReceipt()
+		if !receipt.unanswered {
+			p.recordResult()
+		}
+		update.Events = append(update.Events, p.deliveries.Read(receipt.read...)...)
+		update.Events = append(update.Events, p.deliveries.Blocked(receipt.blocked...)...)
 	}
 	if event.TypeName == "system" {
 		if err := p.trackCurrentSystem(event.Fields); err != nil {
 			return update, err
 		}
 	}
-	if p.isFinished() {
-		p.finished = true
-		update.Done = true
+	return update, p.closeWhenSettled(&update)
+}
+
+// closeWhenSettled ends input once the turn is settled and Claude has queued
+// every message sent to it. Until then it asks for proof of that order; the
+// answer brings the protocol back here, so a dropped message cannot hold it.
+func (p *claudeInteraction) closeWhenSettled(update *exectransport.InteractionUpdate) error {
+	if !p.isFinished() || (p.sealed && p.state.attribution.acceptsGuidance()) {
+		return nil
 	}
-	return update, nil
+	if !p.deliveries.Confirmed() {
+		frame, err := p.deliveries.OrderRequest()
+		if err == nil && frame != nil {
+			update.Outbound = append(update.Outbound, frame)
+		}
+		return err
+	}
+	p.finished = true
+	update.Done = true
+	return nil
 }
 
 func (p *claudeInteraction) initializeResponse(line []byte) (exectransport.InteractionUpdate, error) {
@@ -527,11 +580,15 @@ func (p *claudeInteraction) cancelRequest(fields map[string]json.RawMessage) (ex
 }
 
 func (p *claudeInteraction) Encode(message taskinteraction.InteractionMessage) ([]byte, error) {
-	if message.Kind != "reply" {
+	steer := message.Kind == "steer" && p.state.attribution.acceptsGuidance()
+	if message.Kind != "reply" && !steer {
 		return nil, taskinteraction.ErrInteractionUnavailable
 	}
 	if p.finished || message.TurnID != p.turnID {
 		return nil, taskinteraction.ErrInteractionClosed
+	}
+	if steer {
+		return p.deliveries.Send(message, p.expected)
 	}
 	pending, exists := p.pending[message.RequestID]
 	if !exists {
@@ -555,8 +612,15 @@ func (p *claudeInteraction) Encode(message taskinteraction.InteractionMessage) (
 // The frozen revisions accept it as the end-of-stream rule; the scoped
 // revision may reopen after closure for provider-native follow-ups, so it also
 // requires the current settlement: an idle session with no unsettled tracked
-// agent, question, cycle, or batch.
+// agent, question, cycle, or batch. Under the guidance revision that settlement
+// is the whole rule: input may end before the last order answer arrives.
 func (p *claudeInteraction) Complete() error {
+	if p.state.attribution.acceptsGuidance() {
+		if !p.isFinished() || p.failed || p.state.semanticErr != nil {
+			return task.ErrEvidenceFault
+		}
+		return nil
+	}
 	if !p.finished || !p.resultSeen || p.failed || p.state.semanticErr != nil {
 		return task.ErrEvidenceFault
 	}
