@@ -500,8 +500,12 @@ func (c *interactiveInvocation) applyMachine(update transport.InteractionUpdate)
 	c.finished = true
 	// Done ends the frame queue without blocking behind the writer. The writer
 	// drains every earlier frame, then closes input; it never signals a process.
-	// The provider must exit naturally; otherwise the original supervisor budget wins.
+	// The provider must exit naturally; otherwise the original supervisor budget
+	// wins, or the limit on closing after a failed turn.
 	c.closeOutbound()
+	if c.protocol.Complete() != nil {
+		c.expectClose()
+	}
 	return nil
 }
 
@@ -531,6 +535,9 @@ func (c *interactiveInvocation) deliver() error {
 		c.finished = true
 		c.stopAwaiting()
 		c.closeInput()
+		// A saved stop ends the conversation, but the command that saved it can
+		// end before it stops the provider.
+		c.expectClose()
 		return c.closeFault
 	}
 	if refusedOnly(err, taskinteraction.ErrInteractionUnavailable) {
@@ -577,11 +584,11 @@ func (c *interactiveInvocation) reject(id, reason string) error {
 // The frame that failed keeps its unknown delivery; the frames behind it never
 // reached the provider.
 func (c *interactiveInvocation) writerEnded() error {
+	if c.writeFault != nil && (c.user == nil || !pipeClosed(c.writeFault)) {
+		c.expectClose()
+	}
 	if c.user == nil {
 		return nil
-	}
-	if c.writeFault != nil && !pipeClosed(c.writeFault) {
-		c.expectClose()
 	}
 	if c.finished {
 		return c.recordClosed()
@@ -681,19 +688,14 @@ func (c *interactiveInvocation) flushWritten() error {
 // expectClose starts the limit for a provider whose conversation failed. Its
 // input closes, so it has nothing left to do, and it publishes no result.
 func (c *interactiveInvocation) expectClose() {
-	if _, ok := c.protocol.(transport.ClosingObserver); ok {
-		c.mustClose = true
-		c.followProgress(transport.ProgressBlocked)
-	}
+	c.mustClose = true
+	c.followProgress(transport.ProgressBlocked)
 }
 
 // followLostInput judges a provider that stopped reading before its turn ended. It
 // must close by itself, as when Delegate closes the input. The turn can still end
 // well, because its last output can follow; that drops the limit again.
 func (c *interactiveInvocation) followLostInput() {
-	if _, ok := c.protocol.(transport.ClosingObserver); !ok {
-		return
-	}
 	if c.protocol.Complete() == nil {
 		c.followProgress(transport.ProgressResumed)
 		return

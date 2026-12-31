@@ -290,10 +290,10 @@ func TestAWriterThatEndsStartsTheLimitOnlyAfterAFailure(t *testing.T) {
 		fault    error
 		want     bool
 	}{
-		"the write was refused":                    {&closingProtocol{}, refused, true},
-		"the provider closed its end":              {&closingProtocol{}, syscall.EPIPE, true},
-		"a run that settled closed its end":        {&closingProtocol{Protocol: userfixture.Protocol{Done: true}}, syscall.EPIPE, false},
-		"the provider need not close by the limit": {&userfixture.Protocol{}, refused, false},
+		"the write was refused":                 {&closingProtocol{}, refused, true},
+		"the provider closed its end":           {&closingProtocol{}, syscall.EPIPE, true},
+		"a run that settled closed its end":     {&closingProtocol{Protocol: userfixture.Protocol{Done: true}}, syscall.EPIPE, false},
+		"a provider without a closing observer": {&userfixture.Protocol{}, refused, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, c := preparedInteraction(t)
@@ -426,6 +426,37 @@ func TestARunThatSettlesAfterItsInputClosedDropsTheLimit(t *testing.T) {
 	ended.requireLimit(true)
 	ended.print("settled")
 	ended.requireLimit(false)
+}
+
+// Every provider must close after a failed conversation, whatever its protocol adds.
+func TestAFailedConversationStartsTheLimitForEveryProtocol(t *testing.T) {
+	for name, user := range map[string]bool{"interactive": true, "machine": false} {
+		t.Run(name, func(t *testing.T) {
+			_, c := preparedInteraction(t)
+			protocol := &userfixture.Protocol{}
+			c.protocol, c.user = protocol, nil
+			if user {
+				c.user = protocol
+			}
+			c.start(newBlockedFixture(t, 0).budget, clockfixture.NewManual(), nil)
+			c.Observe([]byte("unknown\n"))
+			c.endOutput(nil)
+			<-c.done
+			closingInvocation{c, t}.requireLimit(true)
+		})
+	}
+}
+
+// The command that saved a stop can end before it stops anything.
+func TestASavedStopStartsTheLimit(t *testing.T) {
+	_, c := preparedInteraction(t)
+	c.budget = newBlockedFixture(t, 0).budget
+	runfixture.Require(t, c.consume([]byte("ready\n")))
+	stop, err := c.td.PrepareStop(strings.Repeat("c", 32), "user", time.Time{})
+	runfixture.Require(t, err)
+	runfixture.Require(t, stop.Release())
+	runfixture.Require(t, c.pollInbox())
+	closingInvocation{c, t}.requireLimit(true)
 }
 
 // lateStartFault is a lifetime whose own step fails after the provider started.

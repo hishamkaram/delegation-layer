@@ -45,6 +45,11 @@ Check the actual tool decision and side effects. A synchronous pre-tool hook
 can prevent an action; a post-tool failure cannot undo an action already taken.
 Local task-scope closure does not establish cancellation of a remote MCP job.
 
+In an interactive task, and in an ordinary OpenCode task, Delegate and the provider
+hold a conversation. If it fails, the task publishes no result, and the provider gets
+2 minutes to close. Then Delegate stops it, even with an unlimited budget. Your own
+limit still applies if it comes first.
+
 ## Antigravity
 
 Setup: [official CLI guide](https://antigravity.google/docs/getting-started?tab=cli).
@@ -299,9 +304,6 @@ carries the `extension_question_at_exit` diagnostic. If Pi closes by itself, the
 answer is published as usual. If a question without a time limit keeps Pi open,
 Delegate stops it after the same 2 minutes, or your own limit does so first. A task
 stopped this way has no result; `attach` still shows what Pi wrote.
-
-If Pi refuses the task or its conversation with Delegate fails, Pi also gets 2
-minutes to close.
 
 An extension can also start another run after Pi finished. Delegate checks once
 whether Pi is still working and includes a run that has started by then. A run

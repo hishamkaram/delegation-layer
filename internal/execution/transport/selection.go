@@ -53,12 +53,11 @@ type Protocol interface {
 	Complete() error
 }
 
-// ClosingObserver opts a protocol into a limit on a provider that must close by
-// itself once its input is closed, by the runner or by the provider. After a failed
-// conversation the limit starts at once, and also when the provider stops reading
-// before its turn ends; a turn that then completes drops it. After a completed one, it
+// ClosingObserver is implemented by a protocol whose provider can ask a question
+// while it closes. After a completed conversation, the runner's limit on closing
 // starts when a record shows that the provider waits for an answer, which cannot
-// arrive any more.
+// arrive any more. A conversation that did not complete needs no observer: the
+// runner limits it for every protocol.
 type ClosingObserver interface {
 	ObserveClosing(providerjson.Value) Progress
 }
