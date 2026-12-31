@@ -43,7 +43,7 @@ const (
 	configuring
 	// prompting lasts from the brief until every prompt is answered.
 	prompting
-	// finished ignores whatever Antigravity still prints.
+	// finished ignores what Antigravity still prints, except another answer.
 	finished
 )
 
@@ -119,7 +119,7 @@ func (p *protocol) Receive(line []byte) (exectransport.InteractionUpdate, error)
 
 func (p *protocol) ReceiveRecord(value providerjson.Value) (exectransport.InteractionUpdate, error) {
 	if p.phase == finished {
-		return exectransport.InteractionUpdate{}, nil
+		return exectransport.InteractionUpdate{}, afterEnd(value)
 	}
 	p.at = stdoutline.Location{Line: p.at.Line + 1, Offset: value.Start}
 	message, err := acpwire.Decode(value)
@@ -136,6 +136,17 @@ func (p *protocol) ReceiveRecord(value providerjson.Value) (exectransport.Intera
 	default:
 		return exectransport.InteractionUpdate{}, fmt.Errorf("%w: unknown message kind", acpwire.ErrProtocol)
 	}
+}
+
+// afterEnd refuses an answer that arrives when nothing waits for one. The sealed
+// output does not show which prompts were sent, so a replay could take it for
+// the end of the turn. Nothing else that comes then belongs to the turn.
+func afterEnd(value providerjson.Value) error {
+	message, err := acpwire.Decode(value)
+	if err == nil && message.Kind == acpwire.Response {
+		return fmt.Errorf("%w: answer after the turn ended", acpwire.ErrProtocol)
+	}
+	return nil
 }
 
 func (p *protocol) response(message acpwire.Message) (exectransport.InteractionUpdate, error) {

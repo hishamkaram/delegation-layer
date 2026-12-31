@@ -8,6 +8,7 @@ import (
 
 	agycontract "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/contract"
 	agyfixture "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
@@ -119,28 +120,32 @@ func TestOptionThatAgyDidNotTake(t *testing.T) {
 	for name, test := range map[string]struct {
 		launch launch
 		lines  []string
-		option string
+		say    string
 	}{
-		"mode":           {ordinary(write), []string{configured(3, "default", "gemini-4-neon", "high")}, "mode"},
-		"unknown model":  {with("nope", ""), []string{mode, refused("4", -32602)}, "model"},
-		"unknown effort": {with("", "max"), []string{mode, refused("4", -32602)}, "effort"},
-		"other effort":   {with("", "low"), []string{mode, configured(4, "accept-edits", "gemini-4-neon", "high")}, "effort"},
+		"mode":           {ordinary(write), []string{configured(3, "default", "gemini-4-neon", "high")}, "did not take the mode."},
+		"unknown model":  {with("nope", ""), []string{mode, refused("4", -32602)}, "did not take the model."},
+		"unknown effort": {with("", "max"), []string{mode, refused("4", -32602)}, "did not take the effort."},
+		"other effort":   {with("", "low"), []string{mode, configured(4, "accept-edits", "gemini-4-neon", "high")}, "did not take the effort."},
 		"effort changes the model": {
 			with("gemini-4-neon", "low"),
 			[]string{mode, configured(4, "accept-edits", "gemini-4-neon", "high"), configured(5, "accept-edits", "gemini-4-carbon", "low")},
-			"model",
+			"did not take the model.",
 		},
-		"model changes the mode": {with("gemini-4-neon", ""), []string{mode, configured(4, "default", "gemini-4-neon", "high")}, "mode"},
+		"model changes the mode": {with("gemini-4-neon", ""), []string{mode, configured(4, "default", "gemini-4-neon", "high")}, "did not take the mode."},
 		"model ID names another effort": {
-			with("gemini-4-neon-low", "high"), []string{mode, configured(4, "accept-edits", "gemini-4-neon", "low")}, "another effort",
+			with("gemini-4-neon-low", "high"), []string{mode, configured(4, "accept-edits", "gemini-4-neon", "low")}, "The model ID names one effort and --effort names another. Leave out --effort or make them match.",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := test.launch.play(t, agy(append([]string{initialized, opened}, test.lines...)...))
-			if c.fault == nil || !strings.Contains(c.fault.Error(), test.option) || c.sentWith("session/prompt") {
+			if c.fault == nil || c.sentWith("session/prompt") {
 				t.Fatalf("fault %v, sent %v", c.fault, c.sent)
 			}
-			test.launch.interpret(t, c).requireRefusal(t, "provider-failed: option_refused", "provider_failed")
+			result := test.launch.interpret(t, c)
+			result.requireRefusal(t, "provider-failed: option_refused", "provider_failed")
+			if message := result.Diagnostics[0].Message; strings.TrimPrefix(message, "Antigravity ") != test.say {
+				t.Fatalf("message = %q", message)
+			}
 		})
 	}
 }
@@ -212,6 +217,39 @@ func TestGuidanceAfterTheEndIsRefused(t *testing.T) {
 	}
 }
 
+// The run cannot know what such an answer belongs to, and the sealed output does
+// not show which prompts were sent, so the live run has to refuse it.
+func TestAnswerAfterTheEndRejects(t *testing.T) {
+	for name, extra := range map[string]string{
+		"to guidance that was never sent":   answered("delegate-steer-" + secondSteer),
+		"an error to guidance never sent":   refused(`"delegate-steer-`+secondSteer+`"`, -32603),
+		"to the brief once more":            answered(briefID),
+		"to a setup request once more":      configured(3, "accept-edits", "gemini-4-neon", "high"),
+		"to a request with an ID of others": `{"jsonrpc":"2.0","id":"other","result":{}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			kind := ordinary(write)
+			c := kind.play(t, begun(chunk("step-1", "ONE"), answered(briefID), chunk("step-2", "NOT ASKED"), extra))
+			if c.done != 4 || c.fault == nil {
+				t.Fatalf("done at %d, fault %v", c.done, c.fault)
+			}
+			if got := kind.interpret(t, c); got.Verdict != task.VerdictRejected {
+				t.Fatalf("result = %+v, answer %q", got.Interpretation, got.answer)
+			}
+		})
+	}
+}
+
+// Nothing waits any more, so the task fails, but the message is known to be refused.
+func TestLastGuidanceRefused(t *testing.T) {
+	kind := ordinary(write)
+	c := kind.play(t, slices.Concat(begun(chunk("step-1", "ONE")), []step{{Steer: firstSteer}}, agy(answered(briefID), refused(`"delegate-steer-`+firstSteer+`"`, -32603))))
+	if c.done != 6 || c.fault != nil || c.complete == nil || c.delivery(firstSteer) != "rejected" {
+		t.Fatalf("done at %d, fault %v, complete %v, message %q", c.done, c.fault, c.complete, c.delivery(firstSteer))
+	}
+	kind.interpret(t, c).requireRefusal(t, "provider-failed: native_error", "provider_failed")
+}
+
 func TestTurnThatDoesNotComplete(t *testing.T) {
 	steered := append(begun(chunk("step-1", "ONE")), step{Steer: firstSteer})
 	steer := "delegate-steer-" + firstSteer
@@ -221,7 +259,6 @@ func TestTurnThatDoesNotComplete(t *testing.T) {
 	}{
 		"no answer to the brief":        {begun(chunk("step-1", "ONE")), "provider-failed: seal_error", "provider_failed"},
 		"no answer to guidance":         {slices.Concat(steered, agy(answered(briefID), chunk("step-1", "more"))), "provider-failed: seal_error", "provider_failed"},
-		"an error after guidance":       {slices.Concat(steered, agy(answered(briefID), refused(`"`+steer+`"`, -32603))), "provider-failed: native_error", "provider_failed"},
 		"an error to the brief":         {begun(refused(`"delegate-brief"`, -32603)), "provider-failed: native_error", "provider_failed"},
 		"another stop reason":           {begun(chunk("step-1", "ONE"), strings.Replace(answered(briefID), "end_turn", "max_tokens", 1)), "provider-failed: stop_reason=max_tokens", "provider_failed"},
 		"a failure while guidance runs": {slices.Concat(steered, agy(answered(briefID), chunk("step-3", "\n⚠ boom\n"), answered(steer))), "provider-failed: failure_notice", "provider_failed"},

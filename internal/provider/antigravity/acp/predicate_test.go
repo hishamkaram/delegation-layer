@@ -19,8 +19,8 @@ import (
 // Sealed tasks name these digests, so a change needs a new contract version.
 func TestContractDigestsArePinned(t *testing.T) {
 	for mode, want := range map[string]string{
-		readOnly: "59a3e9832446c3cc3d4aabd21cf2ac2960a8864403246e5b7d604a9732a59bc5",
-		write:    "98b976344c8e449444c3382543cac47bca532a1b983aab5c4210fbfab109886c",
+		readOnly: "32e5a0e20300b9e2bb80aac4dc10cf88ddfb6998802f20d68d9bb54144cbd56e",
+		write:    "1fefa4e2e08367e2c2e451ae177f4c2240753edd1537cf9e2767134fcf1d1f34",
 	} {
 		reference := NewInterpreter(mode).Reference()
 		if reference.SHA256 != want || reference.Version != "acp-interactive-v1" || reference.Adapter != agycontract.Provider || reference.Mode != mode {

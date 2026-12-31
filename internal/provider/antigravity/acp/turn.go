@@ -20,7 +20,7 @@ const (
 	stopEndTurn  = "end_turn"
 	messageChunk = "agent_message_chunk"
 
-	reasonRefused = "Antigravity refused the guidance. It takes none while a question waits for an answer"
+	reasonRefused = "Antigravity refused the guidance. One known cause is a question that still waits for an answer"
 )
 
 // typedAnswers is how Antigravity names the field that takes a typed answer.
@@ -68,15 +68,15 @@ func (p *protocol) endTurn(result providerjson.Value) error {
 	return nil
 }
 
-// promptRefused rejects guidance that Antigravity answered with an error while
-// the turn goes on. An error on the last waiting prompt belongs to the turn. A
-// replay cannot see which prompts wait, so it judges that at the end.
+// promptRefused rejects guidance that Antigravity answered with an error, and the
+// turn goes on. An error to the brief fails the turn at once. When the last answer
+// of the turn is an error, Complete fails it.
 func (p *protocol) promptRefused(id string, failure providerjson.Value) (exectransport.InteractionUpdate, error) {
 	if _, err := acpwire.ErrorCode(failure); err != nil {
 		return exectransport.InteractionUpdate{}, err
 	}
 	p.refusedLast = true
-	if id == prompt.Brief || (!p.replay && !p.prompts.Waiting()) {
+	if id == prompt.Brief {
 		return exectransport.InteractionUpdate{}, errPromptRefused
 	}
 	return p.settle(id, "rejected", reasonRefused), nil

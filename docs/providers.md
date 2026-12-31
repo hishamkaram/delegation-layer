@@ -79,8 +79,9 @@ very long answer.
 ### Interactive tasks
 
 `--interactive` lets you answer Antigravity's questions and guide it while it works,
-in both permission modes. The task then runs `agy acp`. `continue` can switch a
-conversation between ordinary and interactive turns either way. The
+in both permission modes. The task then runs `agy acp`, checked with Antigravity
+1.6.7; with a release that lacks this command the task is rejected. `continue` can
+switch a conversation between ordinary and interactive turns either way. The
 [interaction reference](../skills/agent-integration/references/interaction.md) owns
 the commands.
 
@@ -99,7 +100,8 @@ the commands.
   allows what an ordinary task may do.
 - **Time limit.** `--native-timeout` works only for ordinary tasks. With an interactive
   one, Delegate refuses it with `unsupported_option` before a task is created. Use
-  `--budget`, or add `--interactive=false` when you continue an interactive task.
+  `--budget`. An interactive turn that continues an ordinary one drops its native
+  timeout, and later turns do not get it back.
 - **Model and effort.** A model ID that names one effort while `--effort` names another
   is rejected before the brief is sent.
 

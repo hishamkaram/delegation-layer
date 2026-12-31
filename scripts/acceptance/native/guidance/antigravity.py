@@ -85,15 +85,21 @@ def verify_accepted(moment: Moment, events: Sequence[Event], message_id: str) ->
     return taken + 1
 
 
-def _text(events: Sequence[Event], message: object) -> str:
-    parts = []
-    for event in events:
+def _native_answers(evidence: Evidence, taken: int) -> list[bytes]:
+    """Return what agy wrote before and after it took the guidance; a message it was writing stays whole."""
+    end = next(index for index, event in enumerate(evidence.events) if _answered(event, f"delegate-steer-{evidence.message_id}"))
+    before: set[object] = set()
+    caller, guided = [], []
+    for index, event in enumerate(evidence.events[:end]):
         update = _update(event)
         content = update.get("content")
-        if (update.get("sessionUpdate") == "agent_message_chunk" and update.get("messageId") == message and
-                isinstance(content, dict)):
-            parts.append(str(content.get("text", "")))
-    return "".join(parts)
+        if update.get("sessionUpdate") != "agent_message_chunk" or not isinstance(content, dict):
+            continue
+        message = update.get("messageId")
+        if index < taken:
+            before.add(message)
+        (caller if message in before else guided).append(str(content.get("text", "")))
+    return [text.encode() for text in ("".join(caller), "".join(guided)) if text.strip()]
 
 
 def verify_answers(moment: Moment, evidence: Evidence, taken: int) -> int:
@@ -106,9 +112,8 @@ def verify_answers(moment: Moment, evidence: Evidence, taken: int) -> int:
     # agy can answer while the command still runs, and once more when it ends.
     require(set(found[-1].body.split()) == {evidence.word.encode()},
             f"{moment.name} final answer does not follow the guidance")
-    if moment == FINAL_TEXT:
-        essay = _text(evidence.events, _open_text(evidence.events[:taken - 1]))
-        require(found[0].body.decode().endswith(essay), "the answer that agy was writing is not whole in the result")
+    require([answer.body for answer in found] == _native_answers(evidence, taken),
+            "the result does not hold exactly what agy wrote")
     return len(found)
 
 

@@ -61,7 +61,7 @@ func reported(fault error) string {
 		return refusalAuthentication
 	case errors.Is(fault, taskfault.ErrIdentityMismatch):
 		return refusalIdentity
-	case errors.Is(fault, setting.ErrRefused):
+	case errors.Is(fault, setting.ErrRefused), errors.Is(fault, setting.ErrTwoEfforts):
 		return refusalFailed + ": option_refused"
 	case errors.As(fault, &failure):
 		return refusalFailed + ": " + failure.code
@@ -106,6 +106,8 @@ func explain(refusal string, fault error) outputdiagnostic.OutputDiagnostic {
 	message := "The Antigravity run failed or was interrupted."
 	var failure *turnError
 	switch {
+	case errors.Is(fault, setting.ErrTwoEfforts):
+		message = "The model ID names one effort and --effort names another. Leave out --effort or make them match."
 	case errors.Is(fault, setting.ErrRefused):
 		message = "Antigravity did not take the " + strings.TrimPrefix(fault.Error(), setting.ErrRefused.Error()+": ") + "."
 	case errors.As(fault, &failure):

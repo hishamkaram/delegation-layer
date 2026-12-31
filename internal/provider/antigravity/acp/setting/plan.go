@@ -19,6 +19,9 @@ const levelOption = "thought_level"
 // ErrRefused reports an option that Antigravity did not take as requested.
 var ErrRefused = errors.New("requested session option was not taken")
 
+// ErrTwoEfforts reports a model ID that names another effort than the request.
+var ErrTwoEfforts = errors.New("the model ID names another effort than the one requested")
+
 // Option is one option to set.
 type Option struct{ ID, Value string }
 
@@ -101,7 +104,7 @@ func (p *Plan) confirmModel(requested string, current map[string]string) error {
 	}
 	level := current[levelOption]
 	if p.effort != "" && level != "" && level != p.effort && requested == p.model+"-"+level {
-		return fmt.Errorf("%w: the model ID names another effort than the one requested", ErrRefused)
+		return ErrTwoEfforts
 	}
 	return nil
 }

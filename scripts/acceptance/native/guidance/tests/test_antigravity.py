@@ -61,10 +61,19 @@ class AntigravityGuidanceTests(unittest.TestCase):
             self.assertNotIsInstance(raised.exception, BlockedFailure)
 
     def test_the_result_keeps_the_whole_answer_and_ends_with_the_word(self):
-        essay = [text("step-1", "es"), TAKEN, text("step-1", "say"), WORD, LAST]
-        progress = BUNDLE.replace(b"bytes=5]\nessay", b"bytes=7]\nWaiting")
-        for moment, payload in ((agy.TOOL, b"\n\nword"), (agy.TOOL, b"word\n\nword"), (agy.TOOL, progress), (agy.FINAL_TEXT, BUNDLE)):
-            agy.verify_answers(moment, Evidence(essay, MESSAGE, payload, "word"), 2)
+        essay = [text("step-1", "es"), TAKEN, text("step-1", "say"), WORD, LAST, text("step-9", "late")]
+        longer = [text("step-0", "Hm. "), *essay]
+        twice = [RUNS, TAKEN, text("step-2", "word"), RAN, text("step-3", "\n\nword"), LAST]
+        for moment, events, payload in (
+                (agy.TOOL, [RUNS, TAKEN, RAN, WORD, LAST], b"word"), (agy.TOOL, twice, b"word\n\nword"),
+                (agy.TOOL, [text("step-1", "essay"), RUNS, TAKEN, RAN, WORD, LAST], BUNDLE),
+                (agy.FINAL_TEXT, essay, BUNDLE),
+                (agy.FINAL_TEXT, longer, BUNDLE.replace(b"bytes=5]\nessay", b"bytes=9]\nHm. essay"))):
+            agy.verify_answers(moment, Evidence(events, MESSAGE, payload, "word"), events.index(TAKEN) + 1)
+        for name, events, payload in (
+                ("lost text", longer, BUNDLE), ("invented text", essay, BUNDLE.replace(b"bytes=5]\nessay", b"bytes=9]\nHm. essay"))):
+            with self.subTest(name), self.assertRaises(AcceptanceFailure):
+                agy.verify_answers(agy.FINAL_TEXT, Evidence(events, MESSAGE, payload, "word"), events.index(TAKEN) + 1)
         for name, moment, payload in (
                 ("not followed", agy.TOOL, b"UNGUIDED"), ("both", agy.TOOL, b"word UNGUIDED"), ("one answer", agy.FINAL_TEXT, b"word"),
                 ("wrong last answer", agy.FINAL_TEXT, BUNDLE.replace(b"word", b"none")),

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	agycontract "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/contract"
+	"github.com/hishamkaram/delegation-layer/internal/provider/antigravity/nativemode"
 	providercli "github.com/hishamkaram/delegation-layer/internal/provider/cli"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	providerfacts "github.com/hishamkaram/delegation-layer/internal/provider/facts"
@@ -46,7 +47,7 @@ func ForRequest(request taskspec.TaskRecord) providercontract.RuntimeCapability 
 	if request.RequestedConfig.Model != "" {
 		requirements.RequiredFlags = append(requirements.RequiredFlags, "--model")
 	}
-	if effort := request.RequestedConfig.Effort; effort != "" && effort != "default" {
+	if nativemode.ExplicitEffort(request.RequestedConfig.Effort) {
 		requirements.RequiredFlags = append(requirements.RequiredFlags, "--effort")
 	}
 	return requirements
