@@ -239,7 +239,8 @@ Claude/Codex credential-validity profiles can require a finite successor budget.
 
 Antigravity’s `--native-timeout` is positive and must fit a finite task budget.
 Unlimited imposes no upper bound; omitting the native timeout maps to
-`--print-timeout 0s`.
+`--print-timeout 0s`. Interactive Antigravity tasks refuse it; continue one with
+`--interactive=false` to use it.
 
 ## Output-silence policy
 

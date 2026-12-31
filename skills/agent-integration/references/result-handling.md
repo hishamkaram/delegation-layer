@@ -340,7 +340,7 @@ prove that nothing was asked: only `opencode:run` reports it.
 saying whether it was an answer. Read the record at `event` the same way, and
 report its text with the result if it answers the brief.
 
-An interactive `opencode:run` or `pi:json` task has more diagnostics. Before you report
+An interactive `opencode:run`, `pi:json` or `antigravity:print` task has more diagnostics. Before you report
 its result or repeat its work, read
 [what they mean](interaction.md#diagnostics-of-an-interactive-task).
 

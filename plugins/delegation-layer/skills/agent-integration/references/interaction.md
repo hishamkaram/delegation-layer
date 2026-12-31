@@ -9,8 +9,8 @@ Delegate commands; do not open a terminal session with the provider.
 Read the selected provider's `interaction` capability and
 `interaction.supported_modes`. `clarification` and `steering` are independent.
 Clarification answers a provider's native structured question; steering sends
-new guidance to an open turn. `codex:exec`, `claude:print`, `ccr:print` and
-`opencode:run` advertise both; `pi:json` advertises steering only. A running task can
+new guidance to an open turn. `codex:exec`, `claude:print`, `ccr:print`,
+`opencode:run` and `antigravity:print` advertise both; `pi:json` advertises steering only. A running task can
 offer less, for example no questions when Claude or a CCR route runs without Claude's
 question tool, or no guidance when the installed OpenCode does not support it: read
 `interaction.capabilities` of the task. Use the returned capabilities
@@ -49,7 +49,7 @@ has no request to `reply` to and raises no alert; it shows as text in
 Without an interactive channel, a provider can skip a native question and finish
 anyway. Put decisions that matter in the brief. `opencode:run` reports a skipped
 question with the [`question_unshown` diagnostic](result-handling.md#observe-and-collect);
-`antigravity:print` skips it without any report. A Pi extension cannot ask in an
+an ordinary `antigravity:print` task skips it without any report. A Pi extension cannot ask in an
 ordinary `pi:json` task, and nothing reports what it skipped. In an interactive one
 its question is declined and [reported](result-handling.md#observe-and-collect).
 
@@ -141,7 +141,8 @@ delegate reply "$task_id" --request "$request_id" --decline \
 
 The provider may end its turn after that. OpenCode does, and its task is then
 rejected with the `turn_ended_after_question` diagnostic. To let the work go on
-without an answer, skip the optional questions instead. A request that is not
+without an answer, skip the optional questions instead. Antigravity skips the question
+and goes on. A request that is not
 dismissible, such as every Codex and Claude question, refuses both flags with
 `failure.reason_code: question_needs_answer` and stays open. Refuse a question only
 when the user decided so.
@@ -247,6 +248,9 @@ that answer. The result then holds both answers as separate sections. A message 
 Pi finished without reading is `rejected`; the finished answer still counts, so send
 the message with `continue` if it still matters.
 
+Antigravity takes guidance at once, also while a command runs. Text that it was
+writing stays in the result, and the answer to the guidance follows as its own section.
+
 ## Name who wrote a message
 
 Several people and agents can write to one task. Add `--author LABEL` to `reply`
@@ -295,8 +299,8 @@ the code alone does not say what to do:
 | --- | --- |
 | `queued` | Delegate durably accepted the message; native delivery is pending. |
 | `unknown` | Delivery was reserved or attempted, but its result is uncertain. |
-| `sent` | The native input write completed; no native acknowledgement is established. OpenCode confirms no message, so this is its final state. |
-| `acknowledged` | A correlated native response acknowledged the message. For guidance, Codex returned the message as model input, Claude reported that the model read it, or Pi took it from its queue. It never proves that the model followed guidance: check the result. |
+| `sent` | The native input write completed; no native acknowledgement is established. This is the final state of every OpenCode message and of an answer to an Antigravity question, because neither is confirmed. |
+| `acknowledged` | A correlated native response acknowledged the message. For guidance, Codex returned the message as model input, Claude reported that the model read it, Pi took it from its queue, or Antigravity answered it. It never proves that the model followed guidance: check the result. |
 | `rejected` | The message could not be delivered or the native protocol rejected it. Read the reason. |
 
 Guidance to Codex stays `sent` after Codex accepts it, until Codex returns it.
@@ -340,6 +344,8 @@ brief:
   not in the result.
 - `guided_message_may_be_progress`: an earlier message in the result may only report
   progress.
+
+`question_declined` means the same for an interactive `antigravity:print` task.
 
 `extension_question_declined` on an interactive `pi:json` task means that a Pi
 extension asked a person something and Delegate declined. Read the question with

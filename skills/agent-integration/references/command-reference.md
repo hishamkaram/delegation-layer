@@ -127,7 +127,7 @@ delegate dispatch [--auto | --provider ID] --brief FILE \
 | `--budget DURATION\|unlimited` | Required for each new turn, preflight and schedule: positive Go duration or exact `unlimited`. No default; queue time excluded. |
 | `--model MODEL` | Exact selector for a profile advertising `model`: Codex, CCR, Claude, AGY, Pi, or OpenCode. CCR requires a configured alias. |
 | `--effort VALUE` | Advertised effort selector; omitted or `default` preserves native defaults. |
-| `--native-timeout DURATION` | Positive Antigravity print timeout; see [execution budgets](continuation.md#execution-budgets). |
+| `--native-timeout DURATION` | Positive Antigravity print timeout, for ordinary tasks only; see [execution budgets](continuation.md#execution-budgets). |
 | `--output-silence-timeout DURATION` | Optional provider-output silence limit; see [policy](continuation.md#output-silence-policy). |
 | `--interactive[=false]` | `--interactive` enables the profile's advertised native interaction; steering is a separate capability. `--interactive=false` asks for an ordinary task. Omit both to use the provider's default; remote tasks and schedules are then ordinary. See [interaction](interaction.md#how-the-mode-is-chosen). |
 | `--review-target TARGET` | Required only for native [Codex review](#codex-review). |
@@ -145,8 +145,8 @@ requires an explicit provider or auto. See [Teams](#teams) for saved defaults.
 
 Codex maps effort to TOML `model_reasoning_effort` for ordinary turns or a
 native parameter for interactive turns. CCR, Claude, and AGY pass their native
-effort flag. Pi maps it to `--thinking`; OpenCode sends acknowledged ACP
-session options, with model before effort. CCR treats model as a CCR alias.
+effort flag. Pi maps it to `--thinking`; OpenCode and interactive AGY tasks send
+acknowledged ACP session options, with model before effort. CCR treats model as a CCR alias.
 
 Raw provider arguments, token ceilings, and dollar ceilings are not public
 options. Preserve the selected workspace; do not initialize Git or change

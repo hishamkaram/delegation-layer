@@ -8,7 +8,7 @@ This document defines the normative requirements for provider adapters
 
 | Adapter | Capability Profile | Approval Policy | Command Shape & Flags | Deferred Capabilities |
 |---|---|---|---|---|
-| `antigravity:print` | `read-only`, `workspace-write` | native `plan` for read-only; native automatic approval (`always-proceed`) for writes | read-only: `agy --sandbox --mode plan --add-dir <canonical-workspace> ...`; write: `agy --sandbox --mode accept-edits --dangerously-skip-permissions --add-dir <canonical-workspace> ...` | extra writable roots |
+| `antigravity:print` | `read-only`, `workspace-write` | native `plan` for read-only; native automatic approval (`always-proceed`) for writes | read-only: `agy --sandbox --mode plan --add-dir <canonical-workspace> ...`; write: `agy --sandbox --mode accept-edits --dangerously-skip-permissions --add-dir <canonical-workspace> ...`; interactive: `agy acp --sandbox --add-dir <canonical-workspace>`, plus the same bypass for writes, with the mode set in the session | extra writable roots |
 | `codex:exec` | `read-only`, `workspace-write`, `unrestricted` | requested native sandbox/full-access contract | `codex exec ... --sandbox read-only|workspace-write|danger-full-access ...` | ephemeral sessions |
 | `codex:review` | `read-only` | native review operation | `codex exec review --uncommitted|--base <branch>|--commit <sha> ...` | no continuation or workspace-write |
 | `claude:print` | `read-only`, `workspace-write` | native `plan` for read-only; `bypassPermissions` for unattended writes | `claude --print ... --permission-mode <mode> ...` | independent containment |
@@ -208,6 +208,8 @@ protocol before any output.
 advertises form questions and, when `initialize` offers it, sends guidance as
 `_session/steering`. It has its own output contract, `acp-interactive-v1`; ordinary
 tasks keep `acp-v2`.
+`antigravity:print` runs `agy acp` for an interactive task and print mode for an
+ordinary one, both in the same conversation, described below.
 `pi:json` uses Pi's RPC mode, described below.
 Other adapters reject the interactive option and retain ordinary continuation.
 
@@ -215,6 +217,29 @@ An ACP adapter translates form questions with `internal/provider/acp/elicitation
 and keeps its own request frames, session checks and provider conventions. The
 shared package shows a form only when it understands every part of it. The adapter
 declines any other form and reports it.
+
+`internal/provider/antigravity/acp` owns the interactive Antigravity turn, live and
+in replay, under the output contract `acp-interactive-v1`:
+
+- The mode, then an explicit model, then an explicit effort are set as session
+  options, and the brief is sent only after Antigravity reports each value. A resumed
+  session starts with Antigravity's defaults, so every turn sets them again.
+- Guidance is a second `session/prompt` during the turn. This is Antigravity's own
+  behavior, not an ACP rule. Antigravity then answers the earlier prompt with
+  `end_turn` at once, while its text continues. The turn is over only when no sent
+  prompt waits for an answer; the first `end_turn` never ends a guided turn.
+- An `end_turn` answer makes guidance `acknowledged`. A JSON-RPC error makes it
+  `rejected`, and the turn goes on. Nothing is sent twice. An error to the last prompt
+  that waits fails the turn.
+- The result is all text of the main agent, as in print mode. Each prompt answer
+  starts a new section; a message still open at that moment stays whole.
+- Every permission request is refused, in both modes. The launch flags already allow
+  what print mode allows, so an approval here would allow more.
+- Antigravity can report a failure as text with `end_turn`. The turn is rejected when
+  the message before a prompt answer has the exact form of that notice. A notice in
+  another form would pass as an answer.
+- `--native-timeout` belongs to print mode. An interactive request that uses it is
+  refused before a task exists.
 
 `internal/provider/pi/interaction` owns Pi's command and guidance state:
 

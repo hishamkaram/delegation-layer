@@ -5,7 +5,7 @@ Install and authenticate each provider through its own setup guide.
 
 | Profile | Permission mode | Read-only mechanism | Request options | Native command |
 | --- | --- | --- | --- | --- |
-| `antigravity:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `native-timeout` | `agy` |
+| `antigravity:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `native-timeout`, `interactive` | `agy` print mode; interactive tasks `agy acp` |
 | `codex:exec` | `read-only`, `workspace-write`, `unrestricted` | `native-sandbox` | `continuation`, `model`, `effort`, `interactive` | `codex exec` |
 | `codex:review` | `read-only` | `native-sandbox` | `review-target`, `model`, `effort` | `codex exec review` |
 | `ccr:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model` (required alias), `effort`, `interactive` | CCR foreground launch |
@@ -66,10 +66,50 @@ A validated login failure is reported as `authentication-unavailable`.
 Previously admitted tasks retain their recorded context; a new continuation
 uses its current caller's context.
 
-Antigravity can also ask a question that nobody sees. It skips the question and
-continues, and Delegate cannot report it: with Antigravity 1.6.4, a task that
-asked a question returned the same JSON fields as one that did not, and wrote
-nothing to stderr. If a decision matters, put it in the brief.
+An ordinary Antigravity task can ask a question that nobody sees. It skips the
+question and continues, and Delegate cannot report it: with Antigravity 1.6.4, a task
+that asked a question returned the same JSON fields as one that did not, and wrote
+nothing to stderr. If a decision matters, put it in the brief or use an interactive
+task.
+
+With Antigravity 1.6.7, a final answer above about 190 KB loses its end, in ordinary
+and interactive tasks alike, and nothing reports it. Ask for a file when you expect a
+very long answer.
+
+### Interactive tasks
+
+`--interactive` lets you answer Antigravity's questions and guide it while it works,
+in both permission modes. The task then runs `agy acp`. `continue` can switch a
+conversation between ordinary and interactive turns either way. The
+[interaction reference](../skills/agent-integration/references/interaction.md) owns
+the commands.
+
+- **Questions.** You choose one of the offered values or type your own answer.
+  Declining or cancelling skips the question, and Antigravity goes on without an
+  answer. A form that Delegate cannot show is declined, and the result carries
+  `question_declined` with the line of the request.
+- **Guidance.** Antigravity takes guidance at once, also while a command runs, and the
+  command is not stopped. It can answer while that command still runs and once more
+  when it ends.
+- **Delivery.** Guidance becomes `acknowledged` when Antigravity answers it. This does
+  not prove that the model followed it. An answer to a question stays `sent`, because
+  Antigravity never confirms one.
+- **Permissions.** They mean the same as in an ordinary task. An answer never allows a
+  tool, and Delegate refuses every permission request, because the launch already
+  allows what an ordinary task may do.
+- **Time limit.** `--native-timeout` works only for ordinary tasks. With an interactive
+  one, Delegate refuses it with `unsupported_option` before a task is created. Use
+  `--budget`, or add `--interactive=false` when you continue an interactive task.
+- **Model and effort.** A model ID that names one effort while `--effort` names another
+  is rejected before the brief is sent.
+
+When guidance arrives while Antigravity is writing, the result keeps that text and the
+later answer, each with a header that says whether it answers the brief or followed
+guidance.
+
+Antigravity reports some failures as ordinary text. Delegate rejects a turn whose last
+message has the form of such a notice. If a later release words it differently, the
+notice can appear as the answer, so read the result before you rely on it.
 
 ## Codex
 

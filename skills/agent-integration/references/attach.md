@@ -62,9 +62,10 @@ between them, so do not pair an `output` record with the `native` record next to
 A tool's `status` is `running`, `completed`, `failed`, `declined`, `interrupted`,
 or `ended` when it is over and the provider does not say how it went.
 
-`codex:exec`, `codex:review`, `claude:print`, `ccr:print`, `opencode:run` and `pi:json`
-have a common form. Codex's reasoning and hook events, Claude's thinking and session
-events, OpenCode's thoughts and plans, Pi's thinking and Pi text that is still being
+`codex:exec`, `codex:review`, `claude:print`, `ccr:print`, `opencode:run`, `pi:json` and
+`antigravity:print` have a common form. An ordinary Antigravity task writes its whole
+answer at the end, so it shows one text and no tools. Codex's reasoning and hook events, Claude's thinking and session
+events, OpenCode's and Antigravity's thoughts and plans, Pi's thinking and Pi text that is still being
 written appear only with `--native`. Claude and OpenCode name a tool only when it
 starts, so a finished tool can have an empty `name`. The `item` of a nested Claude
 agent's work starts with the tool call that started the agent; that of an OpenCode
