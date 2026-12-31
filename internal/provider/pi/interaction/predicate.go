@@ -60,16 +60,24 @@ func (i interpreter) Evaluate(input predicate.Input, raw predicate.Evidence, out
 	return result, nil
 }
 
-// replay reads the sealed output through the live protocol. fault is what the
-// protocol refused; err is a failure to read the evidence.
+// replay reads the sealed output through the live protocol, as the runner does.
+// fault is what the protocol refused; err is a failure to read the evidence.
 func replay(raw predicate.Evidence) (run *protocol, fault, err error) {
 	run = newReplay()
 	stdoutErr := raw.Read(predicate.Stdout, func(reader io.Reader) error {
-		var readErr error
-		fault, readErr = providerjson.ReadRecords(reader, func(value providerjson.Value, _ uint64) error {
-			_, receiveErr := run.ReceiveRecord(value)
-			return receiveErr
+		var refused error
+		malformed, readErr := providerjson.ReadRecords(reader, func(value providerjson.Value, _ uint64) error {
+			if refused == nil {
+				_, refused = run.ReceiveRecord(value)
+			} else {
+				run.ObserveClosing(value)
+			}
+			return nil
 		})
+		// Like the runner, the first refusal decides.
+		if fault = refused; fault == nil {
+			fault = malformed
+		}
 		return readErr
 	})
 	return run, fault, errors.Join(stdoutErr, raw.Read(predicate.Stderr, providerjson.DrainReader))

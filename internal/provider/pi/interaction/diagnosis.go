@@ -68,8 +68,9 @@ func blockedStartup() outputdiagnostic.OutputDiagnostic {
 	}
 }
 
-// questionAtExit is reported beside any result. Only a Pi that closed by itself
-// publishes its answer, because a stopped one can also have been cancelled.
+// questionAtExit is reported beside any result and any fault. Only a Pi that
+// closed by itself publishes its answer, because a stopped one can also have
+// been cancelled.
 func questionAtExit() outputdiagnostic.OutputDiagnostic {
 	return outputdiagnostic.OutputDiagnostic{
 		Code:    "extension_question_at_exit",

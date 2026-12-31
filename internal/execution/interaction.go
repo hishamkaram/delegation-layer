@@ -139,6 +139,10 @@ func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, s
 				c.fault = errors.Join(c.fault, c.td.CloseInbox())
 			}
 			c.stopAwaiting()
+			if c.fault != nil {
+				c.closeInput()
+				c.observeClosing()
+			}
 		}
 		close(c.protocolDone)
 		// A clean Done leaves input to the writer, which closes it after the last
@@ -585,6 +589,26 @@ func (c *interactiveInvocation) flushWritten() error {
 			}
 		default:
 			return nil
+		}
+	}
+}
+
+// observeClosing follows a provider that closes after a fault, because a question
+// nobody can answer can hold it then too. Nothing it prints changes the fault.
+func (c *interactiveInvocation) observeClosing() {
+	observer, ok := c.protocol.(transport.ClosingObserver)
+	if !ok || c.records == nil {
+		return
+	}
+	for {
+		select {
+		case <-c.budget.workContext.Done():
+			return
+		case v, open := <-c.records:
+			if !open {
+				return
+			}
+			c.followProgress(observer.ObserveClosing(v))
 		}
 	}
 }

@@ -11,8 +11,7 @@ import (
 
 // Protocol is a line protocol: "ask ID" opens a question, "offer ID" opens one
 // whose options have values, "resolved ID" confirms either and "done" ends the
-// turn. "blocked" and "resumed" report whether the
-// provider can go on.
+// turn. "blocked" and "resumed" report whether the provider can go on.
 type Protocol struct {
 	Done bool
 	// EncodeFault refuses every message the provider would be sent.

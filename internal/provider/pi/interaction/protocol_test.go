@@ -86,6 +86,16 @@ func TestABriefThatStartsNoRunEndsAtOnce(t *testing.T) {
 			result := s.judge()
 			pievidence.RequireRejected(t, result, "invalid-output")
 			requireDiagnostics(t, result, test.code)
+
+			// An extension can still ask while Pi closes, and keep it open.
+			question := `{"type":"extension_ui_request","id":"q1","method":"confirm","title":"Save?"}`
+			s.print(question, "not JSON")
+			if !slices.Equal(s.progress, []exectransport.Progress{exectransport.ProgressResumed, exectransport.ProgressBlocked}) {
+				t.Fatalf("progress=%v", s.progress)
+			}
+			stopped := judgeExit(t, 143, tasksession.SessionExpectation{}, s.printed...)
+			pievidence.RequireRejected(t, stopped, "provider-failed: exit_code=143")
+			requireDiagnostics(t, stopped, test.code, "extension_question_at_exit")
 		})
 	}
 }

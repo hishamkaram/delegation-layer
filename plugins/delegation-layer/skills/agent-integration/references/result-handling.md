@@ -342,7 +342,7 @@ extension asked a person something and Delegate declined. Read the question with
 rejected result with `startup_blocked_by_extension` means that such a question kept
 Pi from starting. Report it: the user must change or disable that extension before
 the task can run, or run it as an ordinary task. `extension_question_at_exit` means
-that an extension asked after Pi had finished. A committed result is complete. With
+that an extension asked while Pi was closing. A committed result is complete. With
 a rejected or timed-out one, read what Pi wrote with `attach` before you repeat the
 work.
 

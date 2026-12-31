@@ -111,6 +111,9 @@ func TestATurnCutOffByTheOutputLimitCanBeFollowedByAnAnswer(t *testing.T) {
 			stdout := threeTurnStream(strings.Replace(cutOff, `"length"`, `"`+reason+`"`, 1), cutOff)
 			pievidence.RequireRejected(t, evaluatePiOutcome(t, mode, stdout), refusalProviderFailed)
 		}
+		// Unless Pi retried it, because a new cycle starts clean.
+		retried := bytes.ReplaceAll(piNativeRetryStream(pifixture.UUID, "the answer", true), []byte(`"toolUse"`), []byte(`"length"`))
+		pievidence.RequireCommitted(t, evaluatePiOutcome(t, mode, retried), "the answer")
 		// An explicit error keeps the result that v9 gives it.
 		prior := pievidence.Evaluate(t, NewHistoricalV9Interpreter(mode), twoTurnStream(failed))
 		pievidence.RequireRejected(t, evaluatePiOutcome(t, mode, twoTurnStream(failed)), prior.Interpretation.Refusal)
@@ -148,6 +151,16 @@ func TestTextThatTheOutputLimitCutOffIsReported(t *testing.T) {
 		pievidence.RequireCommitted(t, plain, "the answer")
 		if got := codes(plain); slices.Contains(got, "earlier_text_cut_off") {
 			t.Fatalf("diagnostics=%v", got)
+		}
+		// v9 accepts such text only in an earlier cycle, and never reported it.
+		const failure = `[{"type":"thinking"}],"stopReason":"error","errorMessage":"retryable provider error"`
+		cycles := bytes.ReplaceAll(piNativeRetryStream(pifixture.UUID, "the answer", true), []byte(failure), []byte(`[{"type":"text","text":"half of"}],"stopReason":"length"`))
+		for interpreter, reported := range map[predicate.Interpreter]bool{NewHistoricalV9Interpreter(mode): false, NewInterpreter(mode): true} {
+			result := pievidence.Evaluate(t, interpreter, cycles)
+			pievidence.RequireCommitted(t, result, "the answer")
+			if got := codes(result); slices.Contains(got, "earlier_text_cut_off") != reported {
+				t.Fatalf("rule=%s diagnostics=%v", interpreter.Reference().Version, got)
+			}
 		}
 	}
 }

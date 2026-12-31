@@ -77,8 +77,8 @@ type protocol struct {
 	// blocked is true while Pi has not started and an extension has asked a
 	// question without a time limit, which can hold it forever.
 	blocked bool
-	// askedAtExit is true once an extension asked a question after the run was
-	// over. Pi reads no answer any more.
+	// askedAtExit is true once an extension asked a question after the
+	// conversation was over. Pi reads no answer any more.
 	askedAtExit bool
 	replay      bool
 }
@@ -127,7 +127,7 @@ func (p *protocol) Receive(line []byte) (exectransport.InteractionUpdate, error)
 
 func (p *protocol) ReceiveRecord(value providerjson.Value) (exectransport.InteractionUpdate, error) {
 	if p.phase == finished {
-		return p.lateRecord(value), nil
+		return exectransport.InteractionUpdate{Progress: p.ObserveClosing(value)}, nil
 	}
 	event, err := pievent.DecodeRecord(value, true)
 	if err != nil {
@@ -145,23 +145,23 @@ func (p *protocol) ReceiveRecord(value providerjson.Value) (exectransport.Intera
 	}
 }
 
-// lateRecord looks only for a question that an extension asks while Pi closes,
-// because it can keep Pi from closing. Nothing else that Pi prints after the
-// run, valid or not, changes the run.
-func (p *protocol) lateRecord(value providerjson.Value) exectransport.InteractionUpdate {
+// ObserveClosing looks only for a question that an extension asks while Pi
+// closes, because it can keep Pi from closing. Nothing else that Pi prints after
+// the conversation, valid or not, changes the run.
+func (p *protocol) ObserveClosing(value providerjson.Value) exectransport.Progress {
 	event, err := pievent.DecodeRecord(value, true)
 	if err != nil || event.Type != pievent.ExtensionRequest {
-		return exectransport.InteractionUpdate{}
+		return exectransport.ProgressUnchanged
 	}
 	dialog, awaited, err := pievent.DecodeDialog(value)
 	if err != nil || !awaited {
-		return exectransport.InteractionUpdate{}
+		return exectransport.ProgressUnchanged
 	}
 	p.askedAtExit = true
 	if dialog.Timed {
-		return exectransport.InteractionUpdate{}
+		return exectransport.ProgressUnchanged
 	}
-	return exectransport.InteractionUpdate{Progress: exectransport.ProgressBlocked}
+	return exectransport.ProgressBlocked
 }
 
 // runEvent applies one event of the run that the brief started. Pi starts that

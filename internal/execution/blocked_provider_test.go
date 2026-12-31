@@ -14,6 +14,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/execution/outcome"
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/runfixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/userfixture"
+	"github.com/hishamkaram/delegation-layer/internal/execution/transport"
+	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
@@ -168,28 +170,55 @@ func TestLimitsOfTheUserWinOverTheBlockedLimit(t *testing.T) {
 	})
 }
 
+// closingProtocol also reports a question that comes after a fault.
+type closingProtocol struct{ userfixture.Protocol }
+
+func (p *closingProtocol) ObserveClosing(v providerjson.Value) transport.Progress {
+	line, err := v.Raw(64)
+	if err != nil {
+		return transport.ProgressUnchanged
+	}
+	update, err := p.Receive(line)
+	if err != nil {
+		return transport.ProgressUnchanged
+	}
+	return update.Progress
+}
+
 func TestRunSealsWhyItEndedABlockedProvider(t *testing.T) {
+	for name, printed := range map[string][2]string{
+		"after it ended its turn":    {"blocked\n", "resumed\ndone\nblocked\n"},
+		"after the protocol refused": {"blocked\n", "resumed\nunknown\nunknown\nblocked\n"},
+	} {
+		t.Run(name, func(t *testing.T) { requireBlockedProviderSeal(t, printed) })
+	}
+}
+
+// requireBlockedProviderSeal runs a provider that asks, goes on after half the
+// limit, asks again and then never exits by itself.
+func requireBlockedProviderSeal(t *testing.T, printed [2]string) {
+	t.Helper()
 	td, permit, plan, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) {
 		meta.RequestedConfig.Interactive = true
 		meta.RequestedConfig.Budget = "1h0m0s"
 	})
 	clock := newSilenceTestClock()
 	exited, goOn, stopped := make(chan struct{}), make(chan struct{}), make(chan string, 1)
-	opts := Options{Clock: clock, Interaction: &userfixture.Protocol{}, Hooks: Hooks{
+	opts := Options{Clock: clock, Interaction: &closingProtocol{}, Hooks: Hooks{
 		Wait: func(cmd *exec.Cmd) error {
 			<-exited
 			return cmd.Wait()
 		},
-		// The provider goes on after one question, ends its turn and asks again.
 		Capture: func(name string, dst io.Writer, src io.Reader) error {
 			if name == "stdout" {
-				if _, err := io.WriteString(dst, "blocked\n"); err != nil {
+				if _, err := io.WriteString(dst, printed[0]); err != nil {
 					return err
 				}
 				<-goOn
-				if _, err := io.WriteString(dst, "resumed\ndone\nblocked\n"); err != nil {
+				if _, err := io.WriteString(dst, printed[1]); err != nil {
 					return err
 				}
+				<-exited
 			}
 			_, err := io.Copy(dst, src)
 			return err

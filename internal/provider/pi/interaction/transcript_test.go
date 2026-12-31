@@ -13,6 +13,7 @@ import (
 	picontract "github.com/hishamkaram/delegation-layer/internal/provider/pi/contract"
 	pievidence "github.com/hishamkaram/delegation-layer/internal/provider/pi/internal/evidencefixture"
 	pifixture "github.com/hishamkaram/delegation-layer/internal/provider/pi/internal/testsupport"
+	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
 )
@@ -142,12 +143,25 @@ func (s *session) keep(frames [][]byte) {
 	}
 }
 
-// print passes Pi's lines to the protocol until one is refused.
+func (s *session) follow(progress exectransport.Progress) {
+	if progress != exectransport.ProgressUnchanged {
+		s.progress = append(s.progress, progress)
+	}
+}
+
+// print passes Pi's lines to the protocol, and after a refusal only watches how
+// Pi closes, as the runner does.
 func (s *session) print(lines ...string) {
 	s.t.Helper()
 	for _, line := range lines {
 		s.printed = append(s.printed, line)
 		if s.fault != nil {
+			observer, ok := s.protocol.(exectransport.ClosingObserver)
+			if !ok {
+				s.t.Fatal("the protocol does not watch how Pi closes")
+			}
+			data := []byte(line)
+			s.follow(observer.ObserveClosing(providerjson.Value{Reader: bytes.NewReader(data), End: int64(len(data))}))
 			continue
 		}
 		update, err := s.protocol.Receive([]byte(line))
@@ -160,9 +174,7 @@ func (s *session) print(lines ...string) {
 		}
 		s.keep(update.Outbound)
 		s.done = s.done || update.Done
-		if update.Progress != exectransport.ProgressUnchanged {
-			s.progress = append(s.progress, update.Progress)
-		}
+		s.follow(update.Progress)
 		for _, event := range update.Events {
 			switch event.Kind {
 			case "ready":

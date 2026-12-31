@@ -206,7 +206,7 @@ Other adapters reject the interactive option and retain ordinary continuation.
 - `agent_settled` ends the task only after an idle `get_state` answer, because an
   extension can start another run.
 - Extension dialogs are declined and reported, never answered or journaled as
-  questions. After the run, when Pi reads no answer, they are only reported.
+  questions. While Pi closes and reads no answer, they are only reported.
 
 Ordinary tasks run Pi's JSON mode. `internal/provider/pi/stream` owns the turn rules
 of both modes, so they cannot differ by accident.
@@ -239,8 +239,9 @@ stderr; outcome.json remains terminal authority.
 
 A protocol reports through `InteractionUpdate.Progress` that a question nobody can
 answer may hold the provider, and later that the provider went on. Pi reports it for
-an extension's question at startup and for one after the run, when it reads no
-answer. The budget owner in `internal/execution` allows 2 minutes from the first
+an extension's question at startup and for one while Pi closes, when it reads no
+answer. `transport.ClosingObserver` extends this to a provider that closes after a
+protocol fault. The budget owner in `internal/execution` allows 2 minutes from the first
 report. Until the provider goes on, further reports do not extend it. Going on or
 exiting clears it unless it already elapsed, and a user's budget or silence limit
 wins a tie. A stopped provider publishes no answer, not even a finished one: its

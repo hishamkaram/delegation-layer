@@ -50,6 +50,13 @@ type Protocol interface {
 	Complete() error
 }
 
+// ClosingObserver opts a protocol into the records that a provider prints after a
+// fault ended the conversation and closed its input. Only the progress counts,
+// because no answer can reach the provider any more.
+type ClosingObserver interface {
+	ObserveClosing(providerjson.Value) Progress
+}
+
 // InteractionProtocol adds the optional user channel to the same transport.
 // Encode translates one durable user message into a native frame.
 type InteractionProtocol interface {
