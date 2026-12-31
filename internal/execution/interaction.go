@@ -29,6 +29,8 @@ const (
 	unreachable = "the provider no longer reads messages"
 )
 
+var errOutputLost = errors.New("the provider's output could not be saved")
+
 type interactionFrame struct {
 	data      []byte
 	messageID string
@@ -47,6 +49,7 @@ type interactiveInvocation struct {
 	records      chan providerjson.Value
 	outbound     chan interactionFrame
 	written      chan string
+	outputLost   chan struct{}
 	protocolDone chan struct{}
 	writerDone   chan struct{}
 	closerDone   chan struct{}
@@ -107,7 +110,7 @@ func newInteractiveInvocation(td *taskdir.TaskDir, protocol transport.Protocol, 
 		td: td, protocol: protocol, user: user, input: input, brief: brief,
 		awaiting: map[string]struct{}{}, alerts: noAlerts{},
 		records: make(chan providerjson.Value, 16), chunks: make(chan []byte, 16), outbound: make(chan interactionFrame, outboundFrames), written: make(chan string, 16),
-		protocolDone: make(chan struct{}), writerDone: make(chan struct{}), closerDone: make(chan struct{}), done: make(chan struct{}),
+		outputLost: make(chan struct{}), protocolDone: make(chan struct{}), writerDone: make(chan struct{}), closerDone: make(chan struct{}), done: make(chan struct{}),
 	}
 }
 
@@ -121,6 +124,10 @@ func (c *interactiveInvocation) Observe(data []byte) {
 	case <-c.protocolDone:
 	}
 }
+
+// loseOutput ends the conversation: an answer that was not saved never arrives
+// here, and both sides would wait for the other.
+func (c *interactiveInvocation) loseOutput() { close(c.outputLost) }
 
 func (c *interactiveInvocation) ObserveRecord(v providerjson.Value) error {
 	select {
@@ -274,6 +281,8 @@ func (c *interactiveInvocation) run() error {
 				continue
 			}
 			err = c.consume(data)
+		case <-c.outputLost:
+			err = errOutputLost
 		case id := <-c.written:
 			err = c.recordSent(id)
 		case <-writerDone:
