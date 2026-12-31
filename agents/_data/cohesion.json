@@ -1,7 +1,7 @@
 [
   {
     "path": "Makefile",
-    "sha256": "dbbccf8902ec49edcf479e296895ba6b6b0942fb313c8658f76aa4d4cbde241c",
+    "sha256": "40107e9b93ba3648fba77adca85705f9de040eb8e8f864bfbe6469bd701beede",
     "owner": "Repository make target graph",
     "invariant": "Local and CI targets select the same commands, propagate failures and cover every required test exactly once across the startup and macOS race partitions.",
     "consumers": "Contributors, CI workflows, skill command validation and native startup and build composition tests",

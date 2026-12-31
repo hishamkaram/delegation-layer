@@ -19,9 +19,9 @@ import (
 // current wire and keeps its pre-v9 evidence policy frozen.
 func priorCurrentWire(mode string) []predicate.Interpreter {
 	if mode == picontract.ModeReadOnly {
-		return []predicate.Interpreter{NewPriorCurrentInterpreter(mode), NewHistoricalV5Interpreter(mode)}
+		return []predicate.Interpreter{NewPreOutcomeInterpreter(mode), NewHistoricalV5Interpreter(mode)}
 	}
-	return []predicate.Interpreter{NewPriorCurrentInterpreter(mode), NewHistoricalV7Interpreter(mode), NewHistoricalV5Interpreter(mode)}
+	return []predicate.Interpreter{NewPreOutcomeInterpreter(mode), NewHistoricalV7Interpreter(mode), NewHistoricalV5Interpreter(mode)}
 }
 
 func TestPiPriorCurrentRevisionsKeepTheirFrozenEvidencePolicy(t *testing.T) {
@@ -49,7 +49,7 @@ func TestPiPriorCurrentRevisionsKeepTheirFrozenEvidencePolicy(t *testing.T) {
 func TestPiPriorCurrentRevisionsAreReplayOnly(t *testing.T) {
 	for _, mode := range []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite} {
 		current := NewInterpreter(mode).Reference()
-		for _, interpreter := range priorCurrentWire(mode) {
+		for _, interpreter := range append(priorCurrentWire(mode), NewHistoricalV9Interpreter(mode)) {
 			recoverable, ok := interpreter.(predicate.RecoveryInterpreter)
 			if !ok {
 				t.Fatalf("v%s interpreter does not expose recovery", interpreter.Reference().Version)
@@ -101,7 +101,7 @@ func TestPiRecoveryReassessesPriorSealedEvidenceWithoutChangingTheSeal(t *testin
 
 func TestPiV9ContractBindsOutcomePolicyAndPriorBytesStayDistinct(t *testing.T) {
 	for _, mode := range []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite} {
-		contract := picontract.Contract(mode)
+		contract := picontract.ContractForVersion(mode, "9")
 		for _, phrase := range []string{
 			`"version":"9"`,
 			"agent_settled.aborted=true",
@@ -112,15 +112,29 @@ func TestPiV9ContractBindsOutcomePolicyAndPriorBytesStayDistinct(t *testing.T) {
 				t.Fatalf("%s v9 contract is missing %q", mode, phrase)
 			}
 		}
-		prior := picontract.ContractForVersion(mode, picontract.PriorVersionForMode(mode))
+		prior := picontract.ContractForVersion(mode, picontract.PreOutcomeVersionForMode(mode))
 		if prior == "" || prior == contract || strings.Contains(prior, "agent_settled.aborted") {
 			t.Fatalf("%s prior contract changed or aliases v9", mode)
 		}
-		if picontract.ReferenceForMode(mode).SHA256 != picontract.ContractDigest(mode) || picontract.ReferenceForMode(mode).Equal(picontract.PriorReferenceForMode(mode)) {
-			t.Fatalf("%s v9 reference is not distinct and bound to its contract", mode)
+		if picontract.ReferenceForVersion(mode, "9").Equal(picontract.PreOutcomeReferenceForMode(mode)) {
+			t.Fatalf("%s v9 reference is not distinct", mode)
 		}
 	}
-	if got, want := picontract.Version, "9"; got != want {
+}
+
+func TestPiV10ContractBindsExtensionMessagesAndV9BytesStayDistinct(t *testing.T) {
+	for _, mode := range []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite} {
+		contract, prior := picontract.Contract(mode), picontract.ContractForVersion(mode, "9")
+		for _, phrase := range []string{`"version":"10"`, "with role custom are an extension message", "a turn with stopReason=length and no error does not reject"} {
+			if strings.Count(contract, phrase) != 1 || strings.Contains(prior, phrase) {
+				t.Fatalf("%s: phrase %q is not exactly in the v10 contract", mode, phrase)
+			}
+		}
+		if picontract.ReferenceForMode(mode).SHA256 != picontract.ContractDigest(mode) {
+			t.Fatalf("%s v10 reference is not bound to its contract", mode)
+		}
+	}
+	if got, want := picontract.Version, "10"; got != want {
 		t.Fatalf("exported adapter version=%q want %q", got, want)
 	}
 }

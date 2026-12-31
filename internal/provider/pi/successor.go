@@ -15,13 +15,13 @@ import (
 // filtered values, derived roots, session directory, capability proof, and
 // executable lookup never inherit the predecessor's saved ones; an invalid
 // caller environment fails rather than falling back to the record. A
-// predecessor admitted under the prior fresh-default revision of its mode
-// shares the current launch contract, so its successor is interpreted by the
-// current native-outcome policy. Every other record keeps its recorded
-// predicate and launch profile. The predecessor record is never modified.
+// predecessor that launched like a fresh task of its mode, interactive or not,
+// passes on no predicate: the successor's own transport selects the current
+// one. Every other record keeps its recorded predicate and launch profile. The
+// predecessor record is never modified.
 func PrepareSuccessorCandidate(request taskspec.TaskRecord, predecessor taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
-	if providernative.HasNativeProfile(predecessor) && predecessor.Predicate.Equal(picontract.PriorReferenceForMode(request.Mode)) {
-		predecessor.Predicate = picontract.ReferenceForMode(request.Mode)
+	if providernative.HasNativeProfile(predecessor) && picontract.SharesCurrentLaunch(request.Mode, predecessor.Predicate) {
+		predecessor.Predicate = currentReference(request)
 	}
 	profile := recordedProfile(predecessor)
 	return prepareCandidate(request, profile, predecessor.Predicate, environment, environment, retainsStaticAdmission(predecessor, profile))

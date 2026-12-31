@@ -69,10 +69,15 @@ func NewHistoricalV7Interpreter(mode string) predicate.Interpreter {
 	return interpreter{mode: mode, version: "7"}
 }
 
-// newPriorCurrentInterpreter replays the previous fresh-default revision of
-// mode (read-only v6, workspace-write v8) with its frozen evidence policy.
-func NewPriorCurrentInterpreter(mode string) predicate.Interpreter {
-	return interpreter{mode: mode, version: picontract.PriorVersionForMode(mode)}
+// NewPreOutcomeInterpreter replays the last fresh-default revision of mode
+// before v9 (read-only v6, workspace-write v8) with its frozen evidence policy.
+func NewPreOutcomeInterpreter(mode string) predicate.Interpreter {
+	return interpreter{mode: mode, version: picontract.PreOutcomeVersionForMode(mode)}
+}
+
+// NewHistoricalV9Interpreter replays v9 of mode with its frozen evidence policy.
+func NewHistoricalV9Interpreter(mode string) predicate.Interpreter {
+	return interpreter{mode: mode, version: picontract.OutcomeEvidenceVersion}
 }
 
 func (i interpreter) Reference() predicateref.PredicateRef {
@@ -107,12 +112,7 @@ func (i interpreter) evaluateAgainst(input predicate.Input, raw predicate.Eviden
 		return taskinterpretation.Interpretation{}, err
 	}
 	if refusal := refusalFor(input, stdout); refusal != "" {
-		result := taskinterpretation.Interpretation{Verdict: task.VerdictRejected, Refusal: refusal, Usage: stdout.usage.Records(taskusage.UsageReliabilityUnreliable)}
-		if stdout.current {
-			result.Diagnostics = append(result.Diagnostics, piCurrentDiagnostic(refusal))
-			result.Diagnostics = append(result.Diagnostics, stdout.usage.Warning()...)
-		}
-		return result, nil
+		return rejected(stdout, refusal), nil
 	}
 	if stdout.current {
 		if err = raw.Read(predicate.Stdout, func(reader io.Reader) error {
@@ -123,16 +123,35 @@ func (i interpreter) evaluateAgainst(input predicate.Input, raw predicate.Eviden
 	} else if err = writeAnswer(out, stdout.turnText); err != nil {
 		return taskinterpretation.Interpretation{}, err
 	}
-	session := tasksession.SessionIdentity{Provider: picontract.Provider, ConversationID: stdout.sessionID}
+	return committed(stdout), nil
+}
+
+func rejected(state eventState, refusal string) taskinterpretation.Interpretation {
+	result := taskinterpretation.Interpretation{Verdict: task.VerdictRejected, Refusal: refusal, Usage: state.usage.Records(taskusage.UsageReliabilityUnreliable)}
+	if state.current {
+		result.Diagnostics = append(result.Diagnostics, piCurrentDiagnostic(refusal))
+		result.Diagnostics = append(result.Diagnostics, state.usage.Warning()...)
+	}
+	return result
+}
+
+func committed(state eventState) taskinterpretation.Interpretation {
+	session := tasksession.SessionIdentity{Provider: picontract.Provider, ConversationID: state.sessionID}
 	result := taskinterpretation.Interpretation{
 		Verdict: task.VerdictCommitted,
 		Session: &session,
-		Usage:   stdout.usage.Records(taskusage.UsageReliabilityReported),
+		Usage:   state.usage.Records(taskusage.UsageReliabilityReported),
 	}
-	if stdout.current {
-		result.Diagnostics = stdout.usage.Warning()
+	if state.current {
+		result.Diagnostics = state.usage.Warning()
 	}
-	return result, nil
+	if state.extensionMessages && state.answerCut {
+		result.Diagnostics = append(result.Diagnostics, outputdiagnostic.OutputDiagnostic{
+			Code:    "earlier_text_cut_off",
+			Message: "Pi reached its output limit earlier in this task and then went on. The text that was cut off is not part of the result; delegate attach shows it.",
+		})
+	}
+	return result
 }
 
 func validateEvaluationInput(input predicate.Input, raw predicate.Evidence, out io.Writer, reference predicateref.PredicateRef) error {
@@ -155,7 +174,7 @@ func validateEvaluationInput(input predicate.Input, raw predicate.Evidence, out 
 // interpreter values expose it as well, but CanRecover keeps them replay-only.
 func (i interpreter) Target() predicateref.PredicateRef { return i.Reference() }
 
-// CanRecover permits the current native-outcome parser to reassess the
+// CanRecover permits the current parser to reassess the
 // sealed evidence of every earlier current-wire revision for the same Pi
 // permission mode. Those revisions share the wire, so the original seal and
 // outcome stay untouched while the corrected policy is applied to the same
@@ -173,11 +192,14 @@ func (i interpreter) CanRecover(source predicateref.PredicateRef) bool {
 }
 
 // currentEvidencePolicy reports whether the predicate revision reads the
-// record-aware current wire and the parser policy its contract binds. Only
-// the v9 contract opts into native outcome fields; the earlier current-wire
-// revisions (v5, read-only v6, workspace-write v7 and v8) keep the zero policy.
+// record-aware current wire and the parser policy its contract binds. v9 opts
+// into native outcome fields and v10 also accepts extension messages between
+// turns; the earlier current-wire revisions (v5, read-only v6, workspace-write
+// v7 and v8) keep the zero policy.
 func currentEvidencePolicy(mode, version string) (parserOptions, bool) {
 	switch {
+	case version == picontract.ExtensionMessageVersion && picontract.ValidMode(mode):
+		return parserOptions{nativeOutcome: true, extensionMessages: true}, true
 	case version == picontract.OutcomeEvidenceVersion && picontract.ValidMode(mode):
 		return parserOptions{nativeOutcome: true}, true
 	case version == picontract.CurrentPredicateVersion:
@@ -224,7 +246,7 @@ func refusalFor(input predicate.Input, state eventState) string {
 	if refusal := sealRefusal(input.Seal); refusal != "" {
 		return refusal
 	}
-	if state.semanticFault() {
+	if state.semanticFault() || state.extensionMessageOpen {
 		return refusalMalformed
 	}
 	if state.providerFail {

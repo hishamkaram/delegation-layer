@@ -1,0 +1,384 @@
+package execution
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/hishamkaram/delegation-layer/internal/execution/expiry"
+	"github.com/hishamkaram/delegation-layer/internal/execution/outcome"
+	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/runfixture"
+	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/userfixture"
+	"github.com/hishamkaram/delegation-layer/internal/execution/transport"
+	"github.com/hishamkaram/delegation-layer/internal/providerjson"
+	taskconnector "github.com/hishamkaram/delegation-layer/internal/task/connector"
+	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
+	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
+)
+
+// documentedLimit is the documented wait. A test must not follow a changed value.
+const documentedLimit = 2 * time.Minute
+
+type blockedFixture struct {
+	t       *testing.T
+	clock   *silenceTestClock
+	budget  *budgetOwner
+	stopped chan silenceRunStop
+}
+
+// newBlockedFixture arms a budget, or none when it is zero.
+func newBlockedFixture(t *testing.T, budget time.Duration) *blockedFixture {
+	t.Helper()
+	f := &blockedFixture{t: t, clock: newSilenceTestClock(), stopped: make(chan silenceRunStop, 1)}
+	opts := Options{Stopper: silenceTestStopper{prepare: func(deadline time.Time, cause string) (expiry.BudgetRequest, error) {
+		return func(context.Context) error { f.stopped <- silenceRunStop{deadline, cause}; return nil }, nil
+	}}}
+	var deadline time.Time
+	if budget > 0 {
+		deadline = f.clock.Now().Add(budget)
+	}
+	f.budget = armBudgetUntil(f.clock, deadline, opts)
+	if budget > 0 {
+		awaitSilenceTimer(t, f.clock)
+	}
+	t.Cleanup(func() { f.budget.complete(opts); runfixture.Require(t, f.budget.await()) })
+	return f
+}
+
+func (f *blockedFixture) requireStop(cause string, deadline time.Time) {
+	f.t.Helper()
+	select {
+	case stop := <-f.stopped:
+		if stop.cause != cause || !stop.deadline.Equal(deadline) {
+			f.t.Fatalf("stop=%+v, want %s at %s", stop, cause, deadline)
+		}
+	case <-time.After(hanglimit.Duration):
+		f.t.Fatalf("no %s stop", cause)
+	}
+}
+
+// requireNoStop joins the timer owner first, so no stop can come later.
+func (f *blockedFixture) requireNoStop() {
+	f.t.Helper()
+	f.budget.complete(Options{})
+	runfixture.Require(f.t, f.budget.await())
+	select {
+	case stop := <-f.stopped:
+		f.t.Fatalf("stopped a provider that went on: %+v", stop)
+	default:
+	}
+}
+
+func (f *blockedFixture) awaitDropped() {
+	f.t.Helper()
+	select {
+	case <-f.clock.stopped:
+	case <-time.After(hanglimit.Duration):
+		f.t.Fatal("the blocked limit stayed armed")
+	}
+}
+
+func TestABlockedProviderEndsAfterAFixedLimitWithoutABudget(t *testing.T) {
+	f := newBlockedFixture(t, 0)
+	limit := f.clock.Now().Add(documentedLimit)
+	f.budget.providerBlocked()
+	if armed := awaitSilenceTimer(t, f.clock); !armed.Equal(limit) {
+		t.Fatalf("limit=%s, want %s", armed, limit)
+	}
+	f.clock.advance(documentedLimit - time.Second)
+	f.budget.providerBlocked()
+	f.clock.advance(time.Second)
+	f.requireStop("recovery", limit)
+}
+
+func TestAProviderThatGoesOnDropsTheLimit(t *testing.T) {
+	f := newBlockedFixture(t, 0)
+	f.budget.providerBlocked()
+	awaitSilenceTimer(t, f.clock)
+	f.budget.providerResumed()
+	f.awaitDropped()
+	f.clock.advance(2 * documentedLimit)
+	f.requireNoStop()
+}
+
+func TestAProviderThatBlocksAgainGetsAFullLimit(t *testing.T) {
+	f := newBlockedFixture(t, 0)
+	f.budget.providerBlocked()
+	awaitSilenceTimer(t, f.clock)
+	f.budget.providerResumed()
+	f.awaitDropped()
+	f.clock.advance(2 * documentedLimit)
+	limit := f.clock.Now().Add(documentedLimit)
+	f.budget.providerBlocked()
+	if armed := awaitSilenceTimer(t, f.clock); !armed.Equal(limit) {
+		t.Fatalf("limit=%s, want %s", armed, limit)
+	}
+	f.clock.advance(documentedLimit)
+	f.requireStop("recovery", limit)
+}
+
+func TestAnExitedProviderIsNotStoppedAsBlocked(t *testing.T) {
+	f := newBlockedFixture(t, 0)
+	f.budget.providerBlocked()
+	awaitSilenceTimer(t, f.clock)
+	f.budget.providerWaited()
+	f.awaitDropped()
+	// Its last output can still arrive after it exited.
+	f.budget.providerBlocked()
+	f.clock.advance(2 * documentedLimit)
+	f.requireNoStop()
+}
+
+func TestGoingOnLateCannotReviveABlockedProvider(t *testing.T) {
+	f := newBlockedFixture(t, 0)
+	limit := f.clock.Now().Add(documentedLimit)
+	f.budget.providerBlocked()
+	awaitSilenceTimer(t, f.clock)
+	// Move the clock without delivering the timer.
+	f.clock.mu.Lock()
+	f.clock.now = limit
+	f.clock.mu.Unlock()
+	f.budget.providerResumed()
+	f.requireStop("recovery", limit)
+}
+
+func TestLimitsOfTheUserWinOverTheBlockedLimit(t *testing.T) {
+	t.Run("budget", func(t *testing.T) {
+		f := newBlockedFixture(t, documentedLimit)
+		deadline := f.clock.Now().Add(documentedLimit)
+		f.budget.providerBlocked()
+		awaitSilenceTimer(t, f.clock)
+		f.clock.advance(documentedLimit)
+		f.requireStop("budget", deadline)
+	})
+	t.Run("output silence", func(t *testing.T) {
+		f := newBlockedFixture(t, time.Hour)
+		deadline := f.clock.Now().Add(documentedLimit)
+		f.budget.configureOutputSilence(documentedLimit)
+		f.budget.providerStarted()
+		awaitSilenceTimer(t, f.clock)
+		f.budget.providerBlocked()
+		awaitSilenceTimer(t, f.clock)
+		f.clock.advance(documentedLimit)
+		f.requireStop(silencepolicy.StopCauseOutputSilence, deadline)
+	})
+}
+
+// closingProtocol reports "late", a question that comes once the input is
+// closed. "send" writes a frame that the project check then refuses.
+type closingProtocol struct {
+	userfixture.Protocol
+	refuse atomic.Bool
+}
+
+func (p *closingProtocol) Receive(line []byte) (transport.InteractionUpdate, error) {
+	switch string(line) {
+	case "late":
+		return transport.InteractionUpdate{}, nil
+	case "send":
+		p.refuse.Store(true)
+		return transport.InteractionUpdate{Outbound: [][]byte{[]byte("frame")}}, nil
+	default:
+		return p.Protocol.Receive(line)
+	}
+}
+
+// projectFixture is a project whose check refuses once, so that only the writer
+// sees the failure, and a lifetime that adds nothing.
+type projectFixture struct{ protocol *closingProtocol }
+
+func (p projectFixture) WithProjectDirectory(_ context.Context, start func(*os.File, taskconnector.ProjectLaunchContext) error) error {
+	return start(nil, taskconnector.ProjectLaunchContext{})
+}
+
+func (projectFixture) StartCommand(_ *exec.Cmd, start func() error) error { return start() }
+func (projectFixture) StartProjectCommand(_ *exec.Cmd, _ *os.File, _ taskconnector.ProjectLaunchContext, start func() error) error {
+	return start()
+}
+func (projectFixture) FinishCommand(context.Context, *exec.Cmd) error { return nil }
+func (projectFixture) Terminate(context.Context) error                { return nil }
+func (projectFixture) CloseTask(context.Context) error                { return nil }
+
+func (p projectFixture) ValidateProject(context.Context) error {
+	if p.protocol.refuse.CompareAndSwap(true, false) {
+		return errors.New("the project changed")
+	}
+	return nil
+}
+
+func (p *closingProtocol) ObserveClosing(v providerjson.Value) transport.Progress {
+	if line, err := v.Raw(64); err != nil || string(line) != "late" {
+		return transport.ProgressUnchanged
+	}
+	return transport.ProgressBlocked
+}
+
+func TestAQuestionStartsTheLimitOnlyOnceTheInputIsClosed(t *testing.T) {
+	c := newClosingInvocation(t)
+	c.print("late")
+	c.requireLimit(false)
+	c.inputClosed.Store(true)
+	c.print("late")
+	c.requireLimit(true)
+}
+
+func TestOnlyAFailedConversationKeepsTheLimit(t *testing.T) {
+	c := newClosingInvocation(t)
+	c.print("blocked")
+	c.requireLimit(true)
+	c.print("resumed")
+	c.requireLimit(false)
+	// Output from before the failure can still arrive after it.
+	c.expectClose()
+	c.print("resumed")
+	c.requireLimit(true)
+}
+
+func TestAWriterThatEndsStartsTheLimitOnlyAfterAFailure(t *testing.T) {
+	refused := errors.New("the project changed")
+	for name, test := range map[string]struct {
+		protocol transport.InteractionProtocol
+		fault    error
+		want     bool
+	}{
+		"the write was refused":                    {&closingProtocol{}, refused, true},
+		"the provider closed its end":              {&closingProtocol{}, syscall.EPIPE, false},
+		"the provider need not close by the limit": {&userfixture.Protocol{}, refused, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, c := preparedInteraction(t)
+			c.protocol, c.user, c.budget = test.protocol, test.protocol, newBlockedFixture(t, 0).budget
+			c.writeFault = test.fault
+			close(c.writerDone)
+			runfixture.Require(t, c.writerEnded())
+			closingInvocation{c, t}.requireLimit(test.want)
+		})
+	}
+}
+
+type closingInvocation struct {
+	*interactiveInvocation
+	t *testing.T
+}
+
+func newClosingInvocation(t *testing.T) closingInvocation {
+	t.Helper()
+	protocol := &closingProtocol{}
+	return closingInvocation{&interactiveInvocation{protocol: protocol, user: protocol, budget: newBlockedFixture(t, 0).budget}, t}
+}
+
+func (c closingInvocation) print(line string) {
+	c.t.Helper()
+	runfixture.Require(c.t, c.consumeRecord(providerjson.Value{Reader: strings.NewReader(line), End: int64(len(line))}))
+}
+
+func (c closingInvocation) requireLimit(want bool) {
+	c.t.Helper()
+	c.budget.mu.Lock()
+	defer c.budget.mu.Unlock()
+	if got := !c.budget.blockedDeadline.IsZero(); got != want {
+		c.t.Fatalf("limit=%t, want %t", got, want)
+	}
+}
+
+func TestRunSealsWhyItEndedABlockedProvider(t *testing.T) {
+	// A failed conversation needs no further question to start the limit.
+	for name, closing := range map[string][2]string{
+		"it asked after its turn": {"done\n", "late\n"},
+		"the protocol refused":    {"unknown\n", ""},
+		"the writer failed":       {"send\n", ""},
+	} {
+		t.Run(name, func(t *testing.T) { requireBlockedProviderSeal(t, closing) })
+	}
+}
+
+// requireBlockedProviderSeal runs a provider that asks, goes on after half the
+// limit, and never exits by itself once Delegate has closed its input. closing is
+// what it prints before and after that end.
+func requireBlockedProviderSeal(t *testing.T, closing [2]string) {
+	t.Helper()
+	td, permit, plan, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) {
+		meta.RequestedConfig.Interactive = true
+		meta.RequestedConfig.Budget = "1h0m0s"
+	})
+	clock := newSilenceTestClock()
+	exited, goOn, stopped := make(chan struct{}), make(chan struct{}), make(chan string, 1)
+	protocol := &closingProtocol{}
+	opts := Options{Clock: clock, Interaction: protocol, project: projectFixture{protocol}, Lifetime: projectFixture{protocol}, Hooks: Hooks{
+		Wait: func(cmd *exec.Cmd) error {
+			<-exited
+			return cmd.Wait()
+		},
+		Capture: func(name string, dst io.Writer, src io.Reader) error {
+			if name == "stdout" {
+				if _, err := io.WriteString(dst, "blocked\n"); err != nil {
+					return err
+				}
+				<-goOn
+				if _, err := io.WriteString(dst, "resumed\n"+closing[0]); err != nil {
+					return err
+				}
+				// The fixture process ends when its input does.
+				if _, err := io.Copy(dst, src); err != nil {
+					return err
+				}
+				if _, err := io.WriteString(dst, closing[1]); err != nil {
+					return err
+				}
+				<-exited
+				return nil
+			}
+			_, err := io.Copy(dst, src)
+			return err
+		},
+	}, Stopper: silenceTestStopper{prepare: func(_ time.Time, cause string) (expiry.BudgetRequest, error) {
+		return func(context.Context) error { stopped <- cause; close(exited); return nil }, nil
+	}}}
+	done := make(chan outcome.Result, 1)
+	go func() { done <- Run(td, permit, plan, opts) }()
+	awaitBlockedLimit(t, clock)
+	clock.advance(documentedLimit / 2)
+	close(goOn)
+	awaitBlockedLimit(t, clock)
+	clock.advance(documentedLimit)
+	select {
+	case result := <-done:
+		runfixture.Require(t, result.Error)
+		runfixture.Require(t, result.StopError)
+	case <-time.After(hanglimit.Duration):
+		t.Fatal("a blocked provider did not end")
+	}
+	if cause := <-stopped; cause != "recovery" {
+		t.Fatalf("cause=%q", cause)
+	}
+	data, err := os.ReadFile(filepath.Join(td.Dir, "provider.exit"))
+	runfixture.Require(t, err)
+	var seal exitrecord.ProviderExitRecord
+	runfixture.Require(t, json.Unmarshal(data, &seal))
+	const want = "provider neither went on nor closed in time"
+	if seal.Error != want {
+		t.Fatalf("seal=%+v", seal)
+	}
+	if records, err := td.ReadStopRecords(); err != nil || len(records) != 0 {
+		t.Fatalf("stop records=%+v %v", records, err)
+	}
+}
+
+// awaitBlockedLimit waits for a full limit from now and skips other timers.
+func awaitBlockedLimit(t *testing.T, clock *silenceTestClock) {
+	t.Helper()
+	limit := clock.Now().Add(documentedLimit)
+	for !awaitSilenceTimer(t, clock).Equal(limit) {
+	}
+}

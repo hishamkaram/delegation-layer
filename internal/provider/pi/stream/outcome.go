@@ -1,9 +1,7 @@
 package stream
 
 import (
-	"bytes"
-	"errors"
-
+	"github.com/hishamkaram/delegation-layer/internal/provider/pi/streamfield"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 )
 
@@ -26,7 +24,7 @@ func applyPiCurrentSettledOutcome(state *eventState, fields map[string]providerj
 	if !state.nativeOutcome {
 		return
 	}
-	aborted, present, err := piCurrentOptionalBool(fields, "aborted")
+	aborted, present, err := streamfield.OptionalBool(fields, "aborted")
 	if err != nil {
 		state.markSemantic("agent_settled aborted is not a boolean")
 		return
@@ -43,31 +41,12 @@ func applyPiCurrentRetryOutcome(state *eventState, fields map[string]providerjso
 	if !state.nativeOutcome {
 		return
 	}
-	success, present, err := piCurrentOptionalBool(fields, "success")
+	success, present, err := streamfield.OptionalBool(fields, "success")
 	if err != nil {
 		state.markSemantic("auto_retry_end success is not a boolean")
 		return
 	}
 	if present && !success {
 		state.nativeOutcomeFailed = true
-	}
-}
-
-func piCurrentOptionalBool(fields map[string]providerjson.Value, name string) (value, present bool, err error) {
-	field, ok := fields[name]
-	if !ok {
-		return false, false, nil
-	}
-	raw, err := field.Raw(8)
-	if err != nil {
-		return false, true, err
-	}
-	switch string(bytes.TrimSpace(raw)) {
-	case "true":
-		return true, true, nil
-	case "false":
-		return false, true, nil
-	default:
-		return false, true, errors.New(name + " is not a boolean")
 	}
 }

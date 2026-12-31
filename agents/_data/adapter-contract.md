@@ -13,7 +13,7 @@ This document defines the normative requirements for provider adapters
 | `codex:review` | `read-only` | native review operation | `codex exec review --uncommitted|--base <branch>|--commit <sha> ...` | no continuation or workspace-write |
 | `claude:print` | `read-only`, `workspace-write` | native `plan` for read-only; `bypassPermissions` for unattended writes | `claude --print ... --permission-mode <mode> ...` | independent containment |
 | `ccr:print` | `read-only`, `workspace-write` | Claude native `plan` for read-only; `bypassPermissions` for unattended writes | `ccr launch --model <alias> --auth-mode provider-only --print --permission-mode <mode> -- ...` | subscription pools, independent containment |
-| `pi:json` | `read-only`, `workspace-write` | read-only uses read,grep,find,ls with extensions disabled; workspace-write uses Pi's built-in read,bash,edit,write tools and provider-native approval | `pi --mode json ...`; read-only adds `--tools read,grep,find,ls --no-extensions`; workspace-write adds `--tools read,bash,edit,write` | independent containment |
+| `pi:json` | `read-only`, `workspace-write` | read-only uses read,grep,find,ls with extensions disabled; workspace-write uses Pi's built-in read,bash,edit,write tools and provider-native approval | `pi --mode json ...`, or `pi --mode rpc ...` for an interactive task; read-only adds `--tools read,grep,find,ls --no-extensions`; workspace-write adds `--tools read,bash,edit,write` | independent containment |
 | `opencode:run` | `read-only`, `workspace-write` | native ACP `plan`/`build` mode; native permission requests answered `reject_once` for read-only and `allow_once` for workspace-write | `opencode acp` started in the workspace directory; mode, model, and effort are acknowledged `session/set_config_option` values | interactive clarification and steering, independent containment |
 
 Native owns permission intent/default resolution. Gateway-v2 omission selects
@@ -196,8 +196,27 @@ guidance from the answer after it. Usage follows `codex exec`: the sum of
 increases in the task turn's reported totals.
 `claude:print` uses stream-json input and the documented SDK stdio host
 permission handler for `AskUserQuestion` only. It retains native permission mode
-and does not implement steering. Other adapters reject the interactive option
-and retain ordinary continuation.
+and does not implement steering. `pi:json` uses Pi's RPC mode, described below.
+Other adapters reject the interactive option and retain ordinary continuation.
+
+`internal/provider/pi/interaction` owns Pi's command and guidance state:
+
+- `get_state` binds the session before the brief is sent. `ready` follows the start
+  of the run that the brief started.
+- Guidance uses `steer`, never `prompt`, because `steer` cannot start a run or an
+  extension command.
+- Guidance is `acknowledged` when Pi queued it and the queue was seen empty at that
+  point or later. It is `rejected` when Pi refused it, an extension consumed it, or
+  Pi became idle and nothing left the queue since Delegate sent it. Otherwise it
+  stays `sent`. Message texts are never compared, because extensions can change them.
+- `agent_settled` ends the task only after an idle `get_state` answer, because an
+  extension can start another run. Delegate asks again after a reply to an extension
+  question, so the end also proves that Pi has read that reply.
+- Extension dialogs are declined and reported, never answered or journaled as
+  questions. While Pi closes and reads no answer, they are only reported.
+
+Ordinary tasks run Pi's JSON mode. `internal/provider/pi/stream` owns the turn rules
+of both modes, so they cannot differ by accident.
 
 A registration's `DefaultInteractive` is the mode for a new task whose caller
 chose none. Local dispatch and preflight read it, never the load of a saved
@@ -222,6 +241,28 @@ Delivery reservation is durable before writing; uncertain messages are never
 replayed. Native acknowledgement and completion of requested work remain
 separate facts. The core seals the closed interaction journal with stdout and
 stderr; outcome.json remains terminal authority.
+
+## Blocked provider
+
+The runner allows 2 minutes to a provider that can neither go on nor close by itself.
+Two reports start this limit:
+
+- `InteractionUpdate.Progress` says that a question nobody can answer may hold the
+  provider, and later that it went on. Pi reports it for an extension's question at
+  startup, when it reads no answer.
+- `transport.ClosingObserver` opts in a provider that must close once its input is
+  closed. After a failed conversation, which includes output that could not be
+  saved, the limit starts at once. After a completed one, it starts only when the
+  observer sees a question, so that a slow but healthy close keeps its answer.
+
+The budget owner in `internal/execution` counts from the first report. Until the
+provider goes on, further reports do not extend it. Going on or exiting clears it
+unless it already elapsed; after a failed conversation only exiting does. A user's
+budget or silence limit wins a tie. A stopped provider publishes no answer, not even
+a finished one: its sealed output cannot tell this stop from a cancel. The runner
+asks the guardian to stop with the existing `recovery` cause, so the task is never
+reported as timed out. A guardian that cannot take the cause ends the task the same
+way.
 
 ## Optional provider-output silence
 

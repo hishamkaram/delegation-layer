@@ -50,10 +50,14 @@ func requirePiDescription(t *testing.T, description providercontract.Description
 	if !slices.Equal(description.SupportedModes, []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite}) {
 		t.Fatalf("supported modes=%q", description.SupportedModes)
 	}
-	for _, option := range []string{providercontract.OptionContinuation, providercontract.OptionModel, providercontract.OptionEffort} {
+	for _, option := range []string{providercontract.OptionContinuation, providercontract.OptionModel, providercontract.OptionEffort, providercontract.OptionInteractive} {
 		if !slices.Contains(description.SupportedOptions, option) {
 			t.Fatalf("supported options=%q missing %q", description.SupportedOptions, option)
 		}
+	}
+	// Pi has no way to ask the user, so an interactive task only takes guidance.
+	if interaction := description.Interaction; !interaction.Steering || interaction.Clarification || !slices.Equal(interaction.SupportedModes, description.SupportedModes) {
+		t.Fatalf("interaction=%+v", interaction)
 	}
 	if len(description.Runtime.RequiredFlags) == 0 {
 		t.Fatal("runtime flag requirements are missing")
@@ -68,6 +72,10 @@ func requirePiInterpreters(t *testing.T, registration commonprovider.Registratio
 	}{
 		{"current read-only", picontract.ReferenceForMode(picontract.ModeReadOnly)},
 		{"current workspace-write", picontract.ReferenceForMode(picontract.ModeWorkspaceWrite)},
+		{"interactive read-only", picontract.InteractiveReference(picontract.ModeReadOnly)},
+		{"interactive workspace-write", picontract.InteractiveReference(picontract.ModeWorkspaceWrite)},
+		{"read-only v9", picontract.ReadOnlyV9Reference()},
+		{"workspace-write v9", picontract.WorkspaceWriteV9Reference()},
 		{"read-only v6", picontract.ReadOnlyV6Reference()},
 		{"workspace-write v8", picontract.WorkspaceWriteV8Reference()},
 		{"workspace-write v7", picontract.WorkspaceWriteV7Reference()},
@@ -110,16 +118,19 @@ func TestPredicateReferencesRemainStable(t *testing.T) {
 		{"workspace-write v7", picontract.WorkspaceWriteV7Reference(), "2136f5a6611eaa4aaec6f91237b823317b18462046ed29a76c2043abdc632e4f"},
 		{"read-only v6", picontract.ReadOnlyV6Reference(), "c46b9cae81cb9ddf21d0882d87df4aaf52fbccce5537c59953d46731d3fdf55c"},
 		{"workspace-write v8", picontract.WorkspaceWriteV8Reference(), "6f7c216d7a8bbc7961a8fd7f4dbef1b9c429789ba2d180e4ba052935fd4a382b"},
+		{"workspace-write v5", picontract.WorkspaceWriteV5Reference(), "75afe2b6776748249776a8749ecc20865ae5516020828a88f27917667ace405a"},
+		{"read-only v9", picontract.ReadOnlyV9Reference(), "fbb7bebfdebf10ec748c51404dde9273dabac73dc17b85f3eed0362ca7538b51"},
+		{"workspace-write v9", picontract.WorkspaceWriteV9Reference(), "ed00e30acc7473e113571fc3cd7fd9a2419d06077755ceb807577f3726be2d6b"},
 	} {
 		if got := frozen.reference.SHA256; got != frozen.digest {
 			t.Fatalf("%s digest changed: %s", frozen.name, got)
 		}
 	}
 	for _, mode := range []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite} {
-		if got := picontract.ReferenceForMode(mode); got.Version != "9" || got.SHA256 != picontract.ContractDigest(mode) {
-			t.Fatalf("current %s reference is not bound to v9 contract: %+v", mode, got)
+		if got := picontract.ReferenceForMode(mode); got.Version != "10" || got.SHA256 != picontract.ContractDigest(mode) {
+			t.Fatalf("current %s reference is not bound to v10 contract: %+v", mode, got)
 		}
-		if picontract.ReferenceForMode(mode).Equal(picontract.PriorReferenceForMode(mode)) {
+		if picontract.ReferenceForMode(mode).Equal(picontract.PreOutcomeReferenceForMode(mode)) {
 			t.Fatalf("prior fresh-default %s predicate was not retained as distinct historical", mode)
 		}
 	}

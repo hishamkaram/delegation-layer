@@ -61,7 +61,9 @@ func (w observedWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (c *Stream) Run(observer transport.IdentityObserver, activity func(), copyHook func(string, io.Writer, io.Reader) error, emit func(string)) {
+// Run saves the stream until its end. It calls lost once if saving fails, because
+// the observer sees only saved bytes and would wait for the rest.
+func (c *Stream) Run(observer transport.IdentityObserver, activity, lost func(), copyHook func(string, io.Writer, io.Reader) error, emit func(string)) {
 	var dst io.Writer = c.raw
 	if c.name == "stdout" && observer != nil {
 		if records, ok := observer.(transport.RecordIdentityObserver); ok {
@@ -83,6 +85,9 @@ func (c *Stream) Run(observer transport.IdentityObserver, activity func(), copyH
 	if err == nil {
 		emit(c.name + "-eof")
 	} else {
+		if lost != nil {
+			lost()
+		}
 		// Once capture is faulty no seal is possible, but we still own the pipe.
 		// Drain it to natural EOF so a finite child can finish without backpressure
 		// or a reader-close-induced broken pipe. Preserve the original failure.

@@ -10,7 +10,7 @@ from scripts.acceptance.native.constants import PI_SESSION_MISS_SCENARIO
 from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
 from scripts.acceptance.native.constants import cancellation_budget
 from scripts.acceptance.native import extensions
-from scripts.acceptance.native import guidance
+from scripts.acceptance.native.guidance import scenario as guidance
 from scripts.acceptance.native import hooks
 from scripts.acceptance.native import mode_switch
 from scripts.acceptance.native import unshown_question
@@ -35,10 +35,10 @@ def _scenario(provider: str, mode: str, requested: str | None) -> str:
     if mode == "unrestricted" and scenario != mode_switch.SCENARIO:
         raise AcceptanceFailure("unrestricted permission is supported only by the mode-switch scenario")
     if scenario == mode_switch.SCENARIO and not mode_switch.supports(provider, mode):
-        raise AcceptanceFailure("mode-switch scenario requires claude:print or codex:exec in a permission "
+        raise AcceptanceFailure("mode-switch scenario requires claude:print, codex:exec or pi:json in a permission "
                                 "mode that supports interaction")
-    if scenario == guidance.SCENARIO and (provider != "codex:exec" or mode != "read-only"):
-        raise AcceptanceFailure("guidance scenario requires codex:exec read-only")
+    if scenario == guidance.SCENARIO and not guidance.supports(provider, mode):
+        raise AcceptanceFailure(guidance.REQUIREMENT)
     if scenario == "read-only" and mode != "read-only":
         raise AcceptanceFailure("read-only scenario requires --permission read-only")
     if scenario == "write" and mode != "workspace-write":

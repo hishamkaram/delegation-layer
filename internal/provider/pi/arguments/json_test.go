@@ -53,6 +53,28 @@ func TestJSONArgumentsMapCallerPermissionAndContinuation(t *testing.T) {
 	}
 }
 
+// An interactive task launches Pi like an ordinary one, apart from the mode.
+func TestInteractiveArgumentsDifferOnlyInTheirMode(t *testing.T) {
+	for _, mode := range []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite} {
+		request := pifixture.Request(mode)
+		request.RequestedConfig.Model = "openai/gpt-5"
+		request.RequestedConfig.Effort = "high"
+		request.PriorSession = &taskspec.PriorSession{Provider: picontract.Provider, ConversationID: pifixture.UUID, PredecessorTaskID: "abcdef0123456789abcdef0123456789"}
+		ordinary, err := JsonArgumentsForProfileWithSessionDir(request, true, true, "/sessions")
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.RequestedConfig.Interactive = true
+		interactive, err := JsonArgumentsForProfileWithSessionDir(request, true, true, "/sessions")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(interactive[:2], []string{"--mode", "rpc"}) || !slices.Equal(interactive[2:], ordinary[2:]) {
+			t.Fatalf("interactive argv=%q ordinary argv=%q", interactive, ordinary)
+		}
+	}
+}
+
 func TestLegacyJSONArgumentsRetainHistoricalStartupControls(t *testing.T) {
 	args, err := LegacyJSONArguments(pifixture.Request(picontract.ModeReadOnly))
 	if err != nil {

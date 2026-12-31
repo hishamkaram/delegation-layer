@@ -19,6 +19,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/runfixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/stopfixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/tracefixture"
+	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/userfixture"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
@@ -215,6 +216,33 @@ func TestFailedCaptureStillDrainsFiniteChild(t *testing.T) {
 	runfixture.Require(t, err)
 	if inspection.SealExists {
 		t.Fatal("failed capture was sealed")
+	}
+}
+
+// The provider waits for its input to end, and Delegate for an answer that was
+// never saved.
+func TestLostOutputEndsAnInteractiveConversation(t *testing.T) {
+	td, permit, plan, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) {
+		meta.RequestedConfig.Interactive = true
+	})
+	injected := errors.New("the disk is full")
+	done := make(chan outcome.Result, 1)
+	go func() {
+		done <- Run(td, permit, plan, Options{Interaction: &userfixture.Protocol{}, Hooks: Hooks{Capture: func(name string, w io.Writer, r io.Reader) error {
+			if name == "stdout" {
+				return injected
+			}
+			_, err := io.Copy(w, r)
+			return err
+		}}})
+	}()
+	select {
+	case r := <-done:
+		if !errors.Is(r.Error, injected) || r.Outcome != nil {
+			t.Fatalf("lost output was not reported: %+v", r)
+		}
+	case <-time.After(hanglimit.Duration):
+		t.Fatal("the task waits for output that was lost")
 	}
 }
 
