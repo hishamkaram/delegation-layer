@@ -1,6 +1,7 @@
 package display
 
 import (
+	acpdisplay "github.com/hishamkaram/delegation-layer/internal/provider/acp/display"
 	"github.com/hishamkaram/delegation-layer/internal/provider/display"
 	"github.com/hishamkaram/delegation-layer/internal/provider/display/field"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
@@ -19,7 +20,7 @@ func event(line providerjson.Value, fields map[string]providerjson.Value, emit d
 	}
 	switch kind {
 	case "text":
-		part, err := object(fields, line, "part", "id", "text")
+		part, err := field.Object(fields, line, "part", "id", "text")
 		if err != nil {
 			return err
 		}
@@ -53,11 +54,11 @@ func event(line providerjson.Value, fields map[string]providerjson.Value, emit d
 }
 
 func finishedTool(line providerjson.Value, fields map[string]providerjson.Value, emit display.Emit) error {
-	part, err := object(fields, line, "part", "id", "callID", "tool", "state")
+	part, err := field.Object(fields, line, "part", "id", "callID", "tool", "state")
 	if err != nil {
 		return err
 	}
-	state, err := object(part, line, "state", "status", "title", "input", "output", "error", "metadata")
+	state, err := field.Object(part, line, "state", "status", "title", "input", "output", "error", "metadata")
 	if err != nil {
 		return err
 	}
@@ -65,7 +66,7 @@ func finishedTool(line providerjson.Value, fields map[string]providerjson.Value,
 	if err != nil {
 		return err
 	}
-	tool := display.Tool{Status: toolStatus(status)}
+	tool := display.Tool{Status: acpdisplay.ToolStatus(status)}
 	if tool.Item, err = finishedItem(part); err != nil {
 		return err
 	}
@@ -111,11 +112,11 @@ func finishedOutput(state map[string]providerjson.Value) (*display.ToolOutput, e
 
 // finishedExitCode: OpenCode 2 nests the tool's metadata once more.
 func finishedExitCode(state map[string]providerjson.Value) (*int, error) {
-	code, err := exitCode(state, "metadata")
+	code, err := field.ExitCode(state, "exit", "metadata")
 	if err != nil || code != nil {
 		return code, err
 	}
-	return exitCode(state, "metadata", "metadata")
+	return field.ExitCode(state, "exit", "metadata", "metadata")
 }
 
 // finishedSummary is the title, or the input when the title only repeats the

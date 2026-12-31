@@ -23,5 +23,5 @@ func convert(line providerjson.Value, emit display.Emit) error {
 	if _, run := fields["type"]; run {
 		return event(line, fields, emit)
 	}
-	return frame(line, fields, emit)
+	return frames.Convert(line, fields, emit)
 }

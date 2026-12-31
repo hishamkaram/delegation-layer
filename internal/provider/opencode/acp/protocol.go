@@ -8,7 +8,8 @@ import (
 
 	opconfig "github.com/hishamkaram/delegation-layer/internal/config"
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
-	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
+	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/acp/wire"
+	ocwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/nativemode"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
@@ -95,7 +96,7 @@ func (p *acpProtocol) Start(brief []byte) ([][]byte, error) {
 		return nil, fmt.Errorf("%w: protocol already started", acpwire.ErrProtocol)
 	}
 	p.started = true
-	prompt, err := acpwire.EncodePrompt(brief)
+	prompt, err := ocwire.EncodePrompt(brief)
 	if err != nil {
 		return nil, err
 	}

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/hishamkaram/delegation-layer/internal/provider/acp/stdoutline"
+	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/guided"
-	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/stdoutline"
-	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 )
 

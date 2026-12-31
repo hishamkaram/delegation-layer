@@ -5,7 +5,7 @@ package asked
 import (
 	"fmt"
 
-	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/stdoutline"
+	"github.com/hishamkaram/delegation-layer/internal/provider/acp/stdoutline"
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 )
 

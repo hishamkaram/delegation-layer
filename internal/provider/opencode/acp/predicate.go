@@ -215,7 +215,7 @@ func evaluateWholeTurn(replay acpReplay, out io.Writer) (taskinterpretation.Inte
 func acpRejection(refusal string, session *acpSession, explanation outputdiagnostic.OutputDiagnostic, selection ...outputdiagnostic.OutputDiagnostic) taskinterpretation.Interpretation {
 	result := outputcheck.RejectedWithUsage(refusal, session.usage.Records(taskusage.UsageReliabilityUnreliable))
 	diagnostics := append([]outputdiagnostic.OutputDiagnostic{explanation}, selection...)
-	diagnostics = append(append(diagnostics, session.usage.Warning()...), session.questions.Diagnostics()...)
+	diagnostics = append(append(diagnostics, session.usage.Warning("OpenCode")...), session.questions.Diagnostics()...)
 	for _, diagnostic := range session.declinedQuestions() {
 		if diagnostic.Code != explanation.Code {
 			diagnostics = append(diagnostics, diagnostic)
@@ -228,7 +228,7 @@ func acpRejection(refusal string, session *acpSession, explanation outputdiagnos
 // acpCommitted commits the replayed session with any answer selection
 // diagnostics, the optional usage warning, then any unshown question.
 func acpCommitted(session *acpSession, selection ...outputdiagnostic.OutputDiagnostic) taskinterpretation.Interpretation {
-	diagnostics := append(append([]outputdiagnostic.OutputDiagnostic(nil), selection...), session.usage.Warning()...)
+	diagnostics := append(append([]outputdiagnostic.OutputDiagnostic(nil), selection...), session.usage.Warning("OpenCode")...)
 	diagnostics = append(append(diagnostics, session.questions.Diagnostics()...), session.declinedQuestions()...)
 	return taskinterpretation.Interpretation{
 		Verdict:     task.VerdictCommitted,

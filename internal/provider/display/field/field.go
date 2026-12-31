@@ -2,7 +2,9 @@
 package field
 
 import (
+	"errors"
 	"io"
+	"strconv"
 
 	"github.com/hishamkaram/delegation-layer/internal/provider/display"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
@@ -80,4 +82,61 @@ func AddText(output *display.Tail, object providerjson.Value, name string) error
 		return output.Add(written)
 	}
 	return nil
+}
+
+// Object returns the named members of a required object field.
+func Object(fields map[string]providerjson.Value, parent providerjson.Value, name string, members ...string) (map[string]providerjson.Value, error) {
+	value, err := Required(fields, parent, name)
+	if err != nil {
+		return nil, err
+	}
+	return value.Object(members...)
+}
+
+// ExitCode reads the exit code that a command tool leaves in the member name of
+// its own metadata. Any other tool puts there what it likes, so another shape is
+// no code.
+func ExitCode(fields map[string]providerjson.Value, name string, path ...string) (*int, error) {
+	value, err := Nested(fields, name, path...)
+	if err != nil || value == nil {
+		return nil, err
+	}
+	raw, err := value.Raw(32)
+	var shape *fieldfault.FieldError
+	if err != nil && !errors.As(err, &shape) {
+		return nil, err
+	}
+	if code, parseErr := strconv.Atoi(string(raw)); err == nil && parseErr == nil {
+		return &code, nil
+	}
+	return nil, nil
+}
+
+// Nested follows path to an optional member. Nothing is there when a step of the
+// path is missing or is not an object.
+func Nested(fields map[string]providerjson.Value, name string, path ...string) (*providerjson.Value, error) {
+	for index, step := range path {
+		value, ok := Present(fields, step)
+		if !ok {
+			return nil, nil
+		}
+		next := name
+		if index+1 < len(path) {
+			next = path[index+1]
+		}
+		members, err := value.Object(next)
+		var shape *fieldfault.FieldError
+		if errors.As(err, &shape) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		fields = members
+	}
+	value, ok := Present(fields, name)
+	if !ok {
+		return nil, nil
+	}
+	return &value, nil
 }

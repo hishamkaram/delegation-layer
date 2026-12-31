@@ -3,13 +3,13 @@ package acp
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 
 	opconfig "github.com/hishamkaram/delegation-layer/internal/config"
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
+	"github.com/hishamkaram/delegation-layer/internal/provider/acp/accounting"
 	"github.com/hishamkaram/delegation-layer/internal/provider/acp/elicitation"
-	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/accounting"
-	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
+	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/acp/wire"
+	ocwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
@@ -20,7 +20,7 @@ import (
 // protocol fault. A native JSON-RPC error ends the turn and closes input.
 func (s *acpSession) response(message acpwire.Message) (exectransport.InteractionUpdate, error) {
 	if s.user != nil {
-		if messageID, steering, err := acpwire.SteeringMessageID(message.ID); err != nil || steering {
+		if messageID, steering, err := ocwire.SteeringMessageID(message.ID); err != nil || steering {
 			return s.steered(messageID, message, err)
 		}
 	}
@@ -56,35 +56,19 @@ func (s *acpSession) response(message acpwire.Message) (exectransport.Interactio
 
 // initialized validates protocol negotiation and, for a continuation, the
 // native session/resume capability, then opens or resumes the session.
-// session/resume attaches the exact recorded session without replaying its
-// history as updates.
 func (s *acpSession) initialized(result providerjson.Value) (exectransport.InteractionUpdate, error) {
-	fields, err := result.Object("protocolVersion", "agentCapabilities", "_meta")
+	fields, err := acpwire.Negotiated(result)
 	if err != nil {
-		return exectransport.InteractionUpdate{}, fmt.Errorf("%w: initialize result: %w", acpwire.ErrProtocol, err)
-	}
-	version, ok := fields["protocolVersion"]
-	if !ok {
-		return exectransport.InteractionUpdate{}, fmt.Errorf("%w: initialize result has no protocolVersion", acpwire.ErrProtocol)
-	}
-	if raw, rawErr := version.Raw(16); rawErr != nil || string(raw) != strconv.Itoa(acpwire.ProtocolVersion) {
-		return exectransport.InteractionUpdate{}, fmt.Errorf("%w: native agent did not negotiate ACP protocol version %d", acpwire.ErrProtocol, acpwire.ProtocolVersion)
+		return exectransport.InteractionUpdate{}, err
 	}
 	if s.user != nil {
-		s.user.steerable = acpwire.SteeringSupported(fields)
+		s.user.steerable = ocwire.SteeringSupported(fields)
 	}
 	if s.expected == "" {
 		return acpSend(s, acpPhaseOpening, acpwire.MethodSessionNew, acpwire.NewSessionParams{Cwd: s.outboundCwd()})
 	}
-	capabilities, err := acpwire.RequiredObject(fields, "agentCapabilities", "sessionCapabilities")
-	if err == nil {
-		capabilities, err = acpwire.RequiredObject(capabilities, "sessionCapabilities", "resume")
-	}
-	if err == nil {
-		_, err = acpwire.RequiredObject(capabilities, "resume")
-	}
-	if err != nil {
-		return exectransport.InteractionUpdate{}, fmt.Errorf("native agent does not advertise session/resume: %w", err)
+	if err = acpwire.Resumable(fields); err != nil {
+		return exectransport.InteractionUpdate{}, err
 	}
 	return acpSend(s, acpPhaseOpening, acpwire.MethodSessionResume, acpwire.ResumeSessionParams{SessionID: s.expected, Cwd: s.outboundCwd()})
 }
@@ -106,7 +90,7 @@ func (s *acpSession) opened(result providerjson.Value) (exectransport.Interactio
 	}
 	id := s.expected
 	if _, present := fields["sessionId"]; present || id == "" {
-		if id, err = acpwire.SessionID(fields, "sessionId"); err != nil {
+		if id, err = ocwire.SessionID(fields, "sessionId"); err != nil {
 			return exectransport.InteractionUpdate{}, err
 		}
 	}
@@ -229,7 +213,7 @@ func (s *acpSession) notification(message acpwire.Message) (exectransport.Intera
 	switch {
 	case message.Method == acpwire.MethodSessionUpdate:
 		return exectransport.InteractionUpdate{}, s.sessionUpdate(message)
-	case message.Method == acpwire.MethodCancelRequest && s.user != nil:
+	case message.Method == ocwire.MethodCancelRequest && s.user != nil:
 		return s.withdrawn(message.Params)
 	default:
 		return exectransport.InteractionUpdate{}, nil
@@ -241,11 +225,11 @@ func (s *acpSession) sessionUpdate(message acpwire.Message) error {
 	if err != nil {
 		return fmt.Errorf("%w: session/update params: %w", acpwire.ErrProtocol, err)
 	}
-	id, err := acpwire.SessionID(fields, "sessionId")
+	id, err := ocwire.SessionID(fields, "sessionId")
 	if err != nil {
 		return err
 	}
-	if err = acpwire.RequireTaskSession(s.session, id); err != nil {
+	if err = ocwire.RequireTaskSession(s.session, id); err != nil {
 		return err
 	}
 	update, err := acpwire.RequiredObject(fields, "update", "sessionUpdate", "content", "_meta")
@@ -265,7 +249,7 @@ func (s *acpSession) sessionUpdate(message acpwire.Message) error {
 	if kind != "agent_message_chunk" {
 		return nil
 	}
-	child, err := acpwire.ChildTagged(update)
+	child, err := ocwire.ChildTagged(update)
 	if err != nil || child {
 		return err
 	}
@@ -314,7 +298,7 @@ func (s *acpSession) agentRequest(message acpwire.Message) (exectransport.Intera
 	if message.Method == elicitation.Method && s.user != nil {
 		return s.question(id, message.Params)
 	}
-	return s.reply(func() ([]byte, error) { return acpwire.EncodeMethodNotFound(id) })
+	return s.reply(func() ([]byte, error) { return ocwire.EncodeMethodNotFound(id) })
 }
 
 // permission applies the deterministic mode policy: workspace-write selects
@@ -329,17 +313,17 @@ func (s *acpSession) permission(id json.RawMessage, params providerjson.Value) (
 	if err != nil {
 		return exectransport.InteractionUpdate{}, fmt.Errorf("%w: permission params: %w", acpwire.ErrProtocol, err)
 	}
-	session, err := acpwire.SessionID(fields, "sessionId")
+	session, err := ocwire.SessionID(fields, "sessionId")
 	if err != nil {
 		return exectransport.InteractionUpdate{}, err
 	}
-	if err = acpwire.RequireTaskSession(s.session, session); err != nil {
+	if err = ocwire.RequireTaskSession(s.session, session); err != nil {
 		return exectransport.InteractionUpdate{}, err
 	}
 	if _, err = acpwire.RequiredObject(fields, "toolCall"); err != nil {
 		return exectransport.InteractionUpdate{}, err
 	}
-	toolKind := acpwire.ToolKind(fields["toolCall"])
+	toolKind := ocwire.ToolKind(fields["toolCall"])
 	options, ok := fields["options"]
 	if !ok {
 		return exectransport.InteractionUpdate{}, fmt.Errorf("%w: permission request has no options", acpwire.ErrProtocol)

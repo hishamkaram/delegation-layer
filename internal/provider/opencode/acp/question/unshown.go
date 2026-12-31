@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/stdoutline"
+	"github.com/hishamkaram/delegation-layer/internal/provider/acp/stdoutline"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson/fieldfault"
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"

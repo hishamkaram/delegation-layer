@@ -7,10 +7,10 @@ import (
 	"io"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	"github.com/hishamkaram/delegation-layer/internal/provider/acp/stdoutline"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/guided"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/messageid"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/question"
-	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/stdoutline"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/outputcheck"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/task"
