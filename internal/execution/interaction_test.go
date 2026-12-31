@@ -260,6 +260,20 @@ func TestAWriterThatEndsAfterTheTurnChangesNothing(t *testing.T) {
 	runfixture.Require(t, c.budget.await())
 }
 
+// A provider can take minutes to exit after its last turn. Others must not wait
+// for that to see that the interaction is over.
+func TestAFinishedTurnClosesTheJournalBeforeTheProviderExits(t *testing.T) {
+	_, c := preparedInteraction(t)
+	runfixture.Require(t, c.consume([]byte("ready\ndone\n")))
+	close(c.writerDone)
+	runfixture.Require(t, c.writerEnded())
+	state, err := c.td.JournaledInteraction()
+	runfixture.Require(t, err)
+	if !state.Closed {
+		t.Fatal("the journal stayed open while the provider was still exiting")
+	}
+}
+
 // The provider can end its turn before the writer reports the answer it took.
 func TestAWrittenAnswerEndsItsQuestionEvenAfterTheTurn(t *testing.T) {
 	for name, turnEndsFirst := range map[string]bool{"receipt first": false, "turn first": true} {
