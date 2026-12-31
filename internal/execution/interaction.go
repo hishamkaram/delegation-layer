@@ -66,6 +66,9 @@ type interactiveInvocation struct {
 	closing bool
 	// failed is true once the conversation can publish no result any more.
 	failed bool
+	// stopped is true once the engine found a saved stop. A turn that completes
+	// first can still publish its result.
+	stopped bool
 	// asked is true while a question that nobody can answer may hold the provider.
 	asked       bool
 	fault       error
@@ -438,7 +441,7 @@ func (c *interactiveInvocation) endTurn() {
 func (c *interactiveInvocation) limitProvider() {
 	switch {
 	case c.budget == nil:
-	case c.failed || c.asked || c.inputLost():
+	case c.failed || c.stopped || c.asked || c.inputLost():
 		c.budget.providerBlocked()
 	default:
 		c.budget.providerResumed()
@@ -548,10 +551,11 @@ func (c *interactiveInvocation) deliver() error {
 		c.finished = true
 		c.stopAwaiting()
 		c.closeInput()
-		// A saved stop ends the conversation, but the command that saved it can
-		// end before it stops the provider.
-		c.failed = true
-		return c.closeFault
+		// The command that saved a stop can end before it stops the provider. A
+		// deadline closes the inbox too, but there the budget ends the task.
+		stops, stopErr := c.td.ReadStopRecords()
+		c.stopped = len(stops) > 0
+		return errors.Join(c.closeFault, stopErr)
 	}
 	if refusedOnly(err, taskinteraction.ErrInteractionUnavailable) {
 		return nil

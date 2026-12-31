@@ -291,15 +291,17 @@ stderr; outcome.json remains terminal authority.
 ## Blocked provider
 
 The runner allows 2 minutes to a provider that can neither go on nor close by itself.
-It applies to every native protocol. Four things start this limit:
+It applies to every native protocol. Five things start this limit:
 
 - `InteractionUpdate.Progress` says that a question nobody can answer may hold the
   provider, and later that it went on. Pi reports it for an extension's question at
   startup, when it reads no answer.
 - A conversation that failed: its input closes and it publishes no result. This
-  includes a start that failed after the provider ran, output that could not be
-  saved or that ended before the turn did, and a saved stop that nobody carried
-  out.
+  includes a start that failed after the provider ran, and output that could not be
+  saved or that ended before the turn did.
+- A saved stop that the runner finds during an interactive turn, because the command
+  that saved it can end before it stops the provider. A turn that completes, and a
+  provider that closes, within the limit still publishes the result.
 - A write that shows that the provider closed its input before its turn ended. A
   turn that still completes drops the limit, and a run that starts after it brings
   the limit back.

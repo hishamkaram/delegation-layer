@@ -526,6 +526,20 @@ func TestASavedStopStartsTheLimit(t *testing.T) {
 	closingInvocation{c, t}.requireLimit(true)
 }
 
+// The wall clock runs on while a machine sleeps, and the budget does not. The
+// deadline then closes the inbox, but the budget alone ends the task.
+func TestADeadlineThatOnlyTheWallClockPassedStartsNoLimit(t *testing.T) {
+	_, c := preparedInteraction(t)
+	c.budget = newBlockedFixture(t, time.Hour).budget // its clock is in the past
+	runfixture.Require(t, c.consume([]byte("ready\n")))
+	runfixture.Require(t, c.pollInbox())
+	c.limitProvider()
+	if !c.inputClosed.Load() {
+		t.Fatal("the deadline did not close the inbox")
+	}
+	closingInvocation{c, t}.requireLimit(false)
+}
+
 // lateStartFault is a lifetime whose own step fails after the provider started.
 type lateStartFault struct{ projectFixture }
 
