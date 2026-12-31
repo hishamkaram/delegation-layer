@@ -335,7 +335,7 @@ func (i *invocation) start(opts Options) error {
 		opts.emit("started")
 		go func() {
 			waitErr := opts.wait(i.cmd)
-			i.budget.providerWaited()
+			i.budget.providerWaited(opts)
 			opts.emit("wait-completed")
 			i.wait <- waitErr
 		}()
