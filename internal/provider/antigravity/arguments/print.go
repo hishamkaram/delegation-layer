@@ -9,6 +9,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	agycontract "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/contract"
+	"github.com/hishamkaram/delegation-layer/internal/provider/antigravity/nativemode"
 	printidentity "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/printstream/identity"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
@@ -56,7 +57,7 @@ func validatePrintOptions(request taskspec.TaskRecord) error {
 	if model := request.RequestedConfig.Model; model != "" && !validNativeOptionText(model) {
 		return fmt.Errorf("%w: model contains invalid bounded text", agycontract.ErrUnsupportedProfile)
 	}
-	if effort := request.RequestedConfig.Effort; effort != "" && effort != "default" && !validNativeOptionText(effort) {
+	if effort := request.RequestedConfig.Effort; nativemode.ExplicitEffort(effort) && !validNativeOptionText(effort) {
 		return fmt.Errorf("%w: effort contains invalid bounded text", agycontract.ErrUnsupportedProfile)
 	}
 	return nil
@@ -78,7 +79,7 @@ func validatePrintWorkspace(request taskspec.TaskRecord) error {
 
 func fixedPrintArguments(request taskspec.TaskRecord, timeout string) []string {
 	return []string{
-		"--sandbox", "--mode", sandboxMode(request.Mode), "--add-dir", request.CanonicalCwd, "--output-format", "json", "--input-format", "text",
+		"--sandbox", "--mode", nativemode.ForPermission(request.Mode), "--add-dir", request.CanonicalCwd, "--output-format", "json", "--input-format", "text",
 		"--disable-slash-commands", "--print-timeout", timeout,
 	}
 }
@@ -87,7 +88,7 @@ func appendModelArguments(arguments []string, request taskspec.TaskRecord) []str
 	if model := request.RequestedConfig.Model; model != "" {
 		arguments = append(arguments, "--model", model)
 	}
-	if effort := request.RequestedConfig.Effort; effort != "" && effort != "default" {
+	if effort := request.RequestedConfig.Effort; nativemode.ExplicitEffort(effort) {
 		arguments = append(arguments, "--effort", effort)
 	}
 	return arguments
@@ -105,13 +106,6 @@ func appendConversationArguments(request taskspec.TaskRecord, arguments []string
 
 func validMode(mode string) bool {
 	return mode == agycontract.ModeReadOnly || mode == agycontract.ModeWorkspaceWrite
-}
-
-func sandboxMode(mode string) string {
-	if mode == agycontract.ModeReadOnly {
-		return "plan"
-	}
-	return "accept-edits"
 }
 
 func validNativeOptionText(value string) bool {
