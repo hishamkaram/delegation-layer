@@ -33,7 +33,7 @@ import (
 // capability probe and the single stdio transport. environment is the caller's
 // selected launch environment.
 func PrepareCandidate(request taskspec.TaskRecord, environment []string) (providercandidate.ProfileCandidate, error) {
-	return prepareCandidate(request, environment, oclaunch.ACP, nil, acpprotocol.ReferenceForMode(request.Mode), true)
+	return prepareCandidate(request, environment, oclaunch.ACP, nil, acpprotocol.CurrentReference(request.Mode, request.RequestedConfig.Interactive), true)
 }
 
 // PrepareExistingCandidate selects the preparation contract recorded by an
@@ -59,6 +59,9 @@ func PrepareExistingCandidate(request taskspec.TaskRecord, meta taskmeta.MetaRec
 // and is the launch environment only when meta saved none. predicateReference
 // is the output contract selected by the caller.
 func prepareCandidate(request taskspec.TaskRecord, scope []string, dialect oclaunch.Dialect, meta *taskmeta.MetaRecord, predicateReference predicateref.PredicateRef, allowStaticAdmit bool) (providercandidate.ProfileCandidate, error) {
+	if err := validateInteractive(request, dialect, predicateReference); err != nil {
+		return providercandidate.ProfileCandidate{}, err
+	}
 	native := dialect.Native()
 	arguments, err := ocargs.Run(request, dialect)
 	if err != nil {
@@ -105,6 +108,20 @@ func prepareCandidate(request taskspec.TaskRecord, scope []string, dialect oclau
 		}
 	}
 	return candidate, nil
+}
+
+// validateInteractive requires the output contract and the launch dialect to
+// fit the request: only ACP carries questions and guidance, and only the
+// interactive contract can read them back.
+func validateInteractive(request taskspec.TaskRecord, dialect oclaunch.Dialect, reference predicateref.PredicateRef) error {
+	interactive := request.RequestedConfig.Interactive
+	if interactive && dialect != oclaunch.ACP {
+		return fmt.Errorf("%w: this OpenCode session cannot continue as an interactive task", nativemode.ErrUnsupportedProfile)
+	}
+	if interactive != reference.Equal(acpprotocol.InteractiveReferenceForMode(request.Mode)) {
+		return fmt.Errorf("%w: OpenCode ACP predicate does not match the interactive request", nativemode.ErrUnsupportedProfile)
+	}
+	return nil
 }
 
 func candidateInspection(cli providercli.CLIInfo, request taskspec.TaskRecord, environment []string, dialect oclaunch.Dialect) (providerinspection.InspectionDefinition, error) {
@@ -172,13 +189,18 @@ func buildNativePreparedProfile(request taskspec.TaskRecord, arguments, launchEn
 		Effective:              effectivepolicy.CloneEffectiveConfig(effective),
 		WritableRoots:          slices.Clone(environment.WritableRoots),
 	}
-	if dialect == oclaunch.ACP {
-		// The ACP protocol is the sole stdout observer and records the exact
-		// native session itself, so the profile has no identity observer.
+	// An ACP protocol is the sole stdout observer and records the exact native
+	// session itself, so its profile has no identity observer.
+	switch {
+	case dialect == oclaunch.ACP && request.RequestedConfig.Interactive:
+		prepared.Interaction = func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.InteractionProtocol, error) {
+			return acpprotocol.NewInteraction(request, expected, record)
+		}
+	case dialect == oclaunch.ACP:
 		prepared.Protocol = func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.Protocol, error) {
 			return acpprotocol.NewProtocol(request, expected, record)
 		}
-	} else {
+	default:
 		prepared.Identity = func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.IdentityObserver, error) {
 			return runidentity.NewIdentityObserver(request.TaskID, expected, record)
 		}

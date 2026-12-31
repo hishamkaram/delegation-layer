@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/stdoutline"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson/fieldfault"
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
@@ -20,26 +21,19 @@ const (
 	unshownText = "The question couldn't be shown to the user in this client. Continue without an answer: make reasonable assumptions and state them, or ask the user in your reply if you can't proceed."
 )
 
-// Location is one stdout record: its one-based line and the zero-based byte
-// offset of its first byte. The zero value names no record.
-type Location struct {
-	Line   uint64
-	Offset int64
-}
-
 // Observer keeps the location of the first report in one turn and never any
 // provider text, so its state is bounded however many questions a turn asks.
 // A nil Observer observes nothing and reports nothing.
 type Observer struct {
-	first Location
+	first stdoutline.Location
 	err   error
 }
 
 // Observe checks one tool_call_update. An update whose fields are missing or
 // unusable is not a report, because tool calls never decide a turn. A failure
 // to read the evidence is kept for Fault.
-func (o *Observer) Observe(update providerjson.Value, at Location) {
-	if o == nil || o.err != nil || o.first != (Location{}) {
+func (o *Observer) Observe(update providerjson.Value, at stdoutline.Location) {
+	if o == nil || o.err != nil || o.first != (stdoutline.Location{}) {
 		return
 	}
 	unshown, err := reportsUnshown(update)
@@ -84,9 +78,9 @@ func equals(fields map[string]providerjson.Value, name, want string) (bool, erro
 }
 
 // First returns the location of the first report, or the zero Location.
-func (o *Observer) First() Location {
+func (o *Observer) First() stdoutline.Location {
 	if o == nil {
-		return Location{}
+		return stdoutline.Location{}
 	}
 	return o.first
 }
@@ -104,7 +98,7 @@ func (o *Observer) Fault() error {
 // record is. It copies no provider text, since a question can be private.
 func (o *Observer) Diagnostics() []outputdiagnostic.OutputDiagnostic {
 	first := o.First()
-	if first == (Location{}) {
+	if first == (stdoutline.Location{}) {
 		return nil
 	}
 	return []outputdiagnostic.OutputDiagnostic{{

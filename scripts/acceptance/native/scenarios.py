@@ -32,6 +32,7 @@ from scripts.acceptance.native.continuation_scope import require_session_directo
 from scripts.acceptance.native.continuation_scope import require_session_miss
 from scripts.acceptance.native import cancellation
 from scripts.acceptance.native import extensions
+from scripts.acceptance.native import dialogue
 from scripts.acceptance.native import guidance
 from scripts.acceptance.native import mode_switch
 from scripts.acceptance.native import unshown_question
@@ -186,6 +187,8 @@ def run(owner) -> int:
         return mode_switch.run(acceptance)
     if acceptance.scenario == guidance.SCENARIO:
         return guidance.run(acceptance)
+    if acceptance.scenario in dialogue.SCENARIOS:
+        return dialogue.run(acceptance)
     if acceptance.scenario == "timeout-resume":
         return acceptance.run_timeout_resume()
     if acceptance.scenario == "interactive":

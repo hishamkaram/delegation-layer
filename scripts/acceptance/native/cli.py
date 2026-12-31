@@ -32,6 +32,7 @@ from scripts.acceptance.native.constants import case_task_budget
 from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
 from scripts.acceptance.native.constants import CANCELLATION_GATE
 from scripts.acceptance.native.constants import cancellation_budget
+from scripts.acceptance.native import dialogue
 from scripts.acceptance.native import guidance
 from scripts.acceptance.native import mode_switch
 from scripts.acceptance.native import unshown_question
@@ -62,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
         "read-only", "write", "permissions", "planning", "cancel-output", "cancel-question",
         "mcp", "mcp-interactive", "hooks", "hooks-interactive",
         "timeout-resume", "interactive", "non-git", PI_SESSION_MISS_SCENARIO,
-        unshown_question.SCENARIO, mode_switch.SCENARIO, guidance.SCENARIO))
+        unshown_question.SCENARIO, mode_switch.SCENARIO, guidance.SCENARIO, *sorted(dialogue.SCENARIOS)))
     parser.add_argument("--cancel-budget", choices=("finite", "unlimited"),
                         help="required explicit task-budget selection for cancellation scenarios")
     parser.add_argument("--mcp-era", choices=("legacy", "modern"),
@@ -104,6 +105,7 @@ def _budget_fields(args: argparse.Namespace) -> dict[str, object]:
         return {"task_budget": None, "canonical_task_budget": None}
     budget = (MODEL_DISCOVERY_OPERATION_BUDGET if args.discover_models else
               cancellation_budget(args.cancel_budget) if args.scenario in CANCELLATION_SCENARIOS
+              else dialogue.CONTROLS[args.scenario].budget if args.scenario in dialogue.SCENARIOS
               else case_task_budget(args.provider))
     return {"task_budget": budget.requested, "canonical_task_budget": budget.canonical}
 

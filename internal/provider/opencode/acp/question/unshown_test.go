@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/stdoutline"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 )
@@ -58,12 +59,12 @@ func TestObserverRecognizesOnlyTheUnshownQuestionReport(t *testing.T) {
 	for name, testCase := range cases {
 		t.Run(name, func(t *testing.T) {
 			observer := &Observer{}
-			at := Location{Line: 7, Offset: 512}
+			at := stdoutline.Location{Line: 7, Offset: 512}
 			observer.Observe(value(testCase.update), at)
 			if err := observer.Fault(); err != nil {
 				t.Fatalf("unusable tool data became a read fault: %v", err)
 			}
-			if got := observer.First() == at; got != testCase.want || (!got && observer.First() != Location{}) {
+			if got := observer.First() == at; got != testCase.want || (!got && observer.First() != stdoutline.Location{}) {
 				t.Fatalf("first=%+v want report=%t", observer.First(), testCase.want)
 			}
 			if got := len(observer.Diagnostics()) == 1; got != testCase.want {
@@ -76,7 +77,7 @@ func TestObserverRecognizesOnlyTheUnshownQuestionReport(t *testing.T) {
 func TestObserverLocatesTheFirstReportWithoutItsText(t *testing.T) {
 	observer := &Observer{}
 	for index, text := range []string{failed(`"Cancelled"`), failed(nativeText), failed(nativeText)} {
-		observer.Observe(value(text), Location{Line: uint64(index + 1), Offset: int64(index * 100)})
+		observer.Observe(value(text), stdoutline.Location{Line: uint64(index + 1), Offset: int64(index * 100)})
 	}
 	diagnostics := observer.Diagnostics()
 	if len(diagnostics) != 1 || diagnostics[0].Code != "question_unshown" || diagnostics[0].Event != 2 || diagnostics[0].Offset != 100 || !strings.Contains(diagnostics[0].Message, "line 2 ") {
@@ -113,17 +114,17 @@ func TestObserverKeepsAnEvidenceReadFailure(t *testing.T) {
 	readErr := errors.New("disk read failed")
 	reader := &faultReader{Reader: bytes.NewReader([]byte(text)), at: int64(strings.Index(text, "couldn't")), err: readErr}
 	observer := &Observer{}
-	observer.Observe(providerjson.Value{Reader: reader, End: int64(len(text))}, Location{Line: 1})
-	observer.Observe(value(text), Location{Line: 2})
-	if !errors.Is(observer.Fault(), readErr) || observer.First() != (Location{}) || observer.Diagnostics() != nil {
+	observer.Observe(providerjson.Value{Reader: reader, End: int64(len(text))}, stdoutline.Location{Line: 1})
+	observer.Observe(value(text), stdoutline.Location{Line: 2})
+	if !errors.Is(observer.Fault(), readErr) || observer.First() != (stdoutline.Location{}) || observer.Diagnostics() != nil {
 		t.Fatalf("fault=%v first=%+v diagnostics=%+v", observer.Fault(), observer.First(), observer.Diagnostics())
 	}
 }
 
 func TestNilObserverReportsNothing(t *testing.T) {
 	var observer *Observer
-	observer.Observe(value(failed(nativeText)), Location{Line: 1})
-	if observer.Fault() != nil || observer.First() != (Location{}) || observer.Diagnostics() != nil {
+	observer.Observe(value(failed(nativeText)), stdoutline.Location{Line: 1})
+	if observer.Fault() != nil || observer.First() != (stdoutline.Location{}) || observer.Diagnostics() != nil {
 		t.Fatal("a nil observer reported something")
 	}
 }

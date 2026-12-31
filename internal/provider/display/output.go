@@ -63,7 +63,10 @@ const (
 	Ended Status = "ended"
 )
 
-// Tool is one step the agent took. A later Tool with the same item replaces it.
+// Tool is one step the agent took. A later Tool with the same item replaces it,
+// but an empty Name or Summary keeps the earlier one: a provider can send them
+// only once, and a converter remembers nothing. A reader that never saw the name
+// shows UnnamedTool.
 type Tool struct {
 	Item             string      `json:"item"`
 	Name             string      `json:"name"`
@@ -72,6 +75,25 @@ type Tool struct {
 	SummaryTruncated bool        `json:"summary_truncated,omitempty"`
 	ExitCode         *int        `json:"exit_code,omitempty"`
 	Output           *ToolOutput `json:"output,omitempty"`
+}
+
+// UnnamedTool stands for a name that the reader has not seen.
+const UnnamedTool = "tool"
+
+// After returns the tool as a reader shows it that already showed earlier for
+// the same item. The zero Tool stands for nothing shown. A summary that only
+// repeats the name says nothing.
+func (t Tool) After(earlier Tool) Tool {
+	if t.Name == "" {
+		t.Name = earlier.Name
+	}
+	if t.Name == "" {
+		t.Name = UnnamedTool
+	}
+	if t.Summary == "" || t.Summary == t.Name {
+		t.Summary, t.SummaryTruncated = earlier.Summary, earlier.SummaryTruncated
+	}
+	return t
 }
 
 // ToolOutput is the end of what a finished tool printed.

@@ -259,6 +259,75 @@ func TestACPV1RecordReconstructsV1AndItsSuccessorUsesV2(t *testing.T) {
 	}
 }
 
+// A follow-up's own request picks its contract, whichever way the predecessor
+// ran, and both resume the exact recorded session.
+func TestSuccessorFollowsItsOwnInteractiveRequest(t *testing.T) {
+	for _, mode := range []string{oclaunch.ModeReadOnly, oclaunch.ModeWorkspaceWrite} {
+		fixture := newSuccessorFixture(t, mode, oclaunch.NativeV2)
+		interactive := fixture.request
+		interactive.RequestedConfig.Interactive = true
+		for name, predecessor := range map[string]taskmeta.MetaRecord{
+			"ordinary":    fixture.acp,
+			"interactive": withPredicate(fixture.acp, acpprotocol.InteractiveReferenceForMode(mode)),
+			"native run":  fixture.run,
+		} {
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				requireACPSuccessor(t, fixture.request, predecessor, os.Environ())
+				candidate, err := PrepareSuccessorCandidate(interactive, predecessor, os.Environ())
+				if err != nil {
+					t.Fatal(err)
+				}
+				requireInteractiveResume(t, requireStaticAdmission(t, candidate), mode)
+			})
+		}
+		// An admitted record keeps the contract it was admitted with.
+		recorded := withPredicate(fixture.acp, acpprotocol.InteractiveReferenceForMode(mode))
+		candidate, err := PrepareExistingCandidate(interactive, recorded, os.Environ())
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireInteractiveResume(t, requireStaticAdmission(t, candidate), mode)
+		for name, refused := range map[string]func() error{
+			"interactive record read as ordinary": func() error {
+				_, err := PrepareExistingCandidate(fixture.request, recorded, os.Environ())
+				return err
+			},
+			"ordinary record read as interactive": func() error { _, err := PrepareExistingCandidate(interactive, fixture.acp, os.Environ()); return err },
+			"run record read as interactive":      func() error { _, err := PrepareExistingCandidate(interactive, fixture.run, os.Environ()); return err },
+		} {
+			if err := refused(); !errors.Is(err, nativemode.ErrUnsupportedProfile) {
+				t.Errorf("%s/%s: %v", mode, name, err)
+			}
+		}
+	}
+}
+
+func TestPureRecordCannotContinueAsAnInteractiveTask(t *testing.T) {
+	scenario := newSuccessorScenario(t, oclaunch.ModeReadOnly)
+	scenario.request.RequestedConfig.Interactive = true
+	if _, err := PrepareSuccessorCandidate(scenario.request, scenario.pure, scenario.scope); !errors.Is(err, nativemode.ErrUnsupportedProfile) {
+		t.Fatalf("interactive successor of a pure record: %v", err)
+	}
+}
+
+func requireInteractiveResume(t *testing.T, admitted providerprofile.PreparedProfile, mode string) {
+	t.Helper()
+	if !slices.Equal(admitted.Plan.Arguments, []string{"acp"}) || !admitted.Plan.Predicate.Equal(acpprotocol.InteractiveReferenceForMode(mode)) || admitted.Protocol != nil || admitted.Identity != nil || admitted.Interaction == nil {
+		t.Fatalf("not an interactive ACP admission: argv=%q predicate=%+v", admitted.Plan.Arguments, admitted.Plan.Predicate)
+	}
+	protocol, err := admitted.Interaction(tasksession.SessionExpectation{Required: true, ID: ocfixture.Session}, func(tasksession.SessionIdentity) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = protocol.Start([]byte("follow-up brief")); err != nil {
+		t.Fatal(err)
+	}
+	update, err := protocol.Receive([]byte(ocfixture.InitializeResult(1, true)))
+	if err != nil || len(update.Outbound) != 1 || !bytes.Contains(update.Outbound[0], []byte(`"method":"session/resume","params":{"sessionId":"`+ocfixture.Session+`"`)) {
+		t.Fatalf("the exact recorded session is not resumed: frames=%d err=%v", len(update.Outbound), err)
+	}
+}
+
 // namedPredecessor is an admitted predecessor record under one dialect.
 type namedPredecessor struct {
 	name string

@@ -210,6 +210,21 @@ func TestLateAnswerIsToldWhichMessageWon(t *testing.T) {
 	}
 }
 
+// The live controls tell a turn that ended first from any other refusal by these
+// words (ENDED in scripts/acceptance/native/dialogue.py).
+func TestMessageAfterTheTurnEndedNamesTheEnd(t *testing.T) {
+	store, td, _ := newReadyInteractiveTask(t)
+	if err := td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "closed"}); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "guidance.txt")
+	testfile.Write(t, file, []byte("Look at latency"))
+	late := interactionCommand(Arguments{Values: commandinput.Values{Command: "steer", Root: store.Root, TaskID: td.TaskID, Brief: file, MessageOptions: commandinput.MessageOptions{MessageID: strings.Repeat("b", 32)}}}, storeDependencies{})
+	if late.code != 2 || late.response.Delivery != nil || late.response.Error != "task interaction has ended" {
+		t.Fatalf("late guidance: %+v", late)
+	}
+}
+
 func TestRemoteLateAnswerIsToldWhichMessageWon(t *testing.T) {
 	store, td, _ := newAppInteractiveTask(t)
 	submit := func(id string) controlresponse.Envelope {

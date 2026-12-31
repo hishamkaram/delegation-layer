@@ -16,6 +16,7 @@ from scripts.acceptance.native.permissions import PermissionProbe
 from scripts.acceptance.native.permissions import claude_plan_read_enabled
 from scripts.acceptance.native.permissions import enabled as permission_checks_enabled
 from scripts.acceptance.native.planning import REQUIREMENTS
+from scripts.acceptance.native import dialogue
 from scripts.acceptance.native import extensions
 from scripts.acceptance.paths.operations import write_bytes
 from scripts.acceptance.native.constants import TIMEOUT_LEASE_SETUP_SECONDS
@@ -71,7 +72,9 @@ def write_binding(owner, task_id: str, provider_identity: dict[str, str]) -> Non
             "first admitted provider identity is unavailable")
     args = getattr(acceptance, "args", None)
     budget = (cancellation_budget(getattr(args, "cancel_budget", None))
-              if acceptance.scenario in CANCELLATION_SCENARIOS else case_task_budget(acceptance.provider))
+              if acceptance.scenario in CANCELLATION_SCENARIOS else
+              dialogue.CONTROLS[acceptance.scenario].budget if acceptance.scenario in dialogue.SCENARIOS else
+              case_task_budget(acceptance.provider))
     write_json(binding, {
         "schema_version": 2,
         "representation": "installed-paths",

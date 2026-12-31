@@ -51,7 +51,7 @@ between them, so do not pair an `output` record with the `native` record next to
 | `kind` | Content |
 | --- | --- |
 | `text` | What the agent wrote for one `item`. `mode: append` adds a piece. `mode: replace` is the finished text: part 1 discards what the item showed, later parts extend it, and `more: false` marks the last part. |
-| `tool` | One step: `item`, `name`, `status`, a `summary` of up to 4 KiB, `exit_code`, and for a finished tool `output` with the last 64 KiB as `tail`, the total `bytes` and `truncated`. A later record with the same `item` replaces it. |
+| `tool` | One step: `item`, `name`, `status`, a `summary` of up to 4 KiB, `exit_code`, and for a finished tool `output` with the last 64 KiB as `tail`, the total `bytes` and `truncated`. A later record with the same `item` replaces it, but an empty `name` or `summary` keeps the earlier one. A step whose name the watch never saw is called `tool`. |
 | `notice` | What the provider itself reports about the run: `level` (`warning` or `error`) and `text`. |
 | `unknown` | The `name` of a provider item this release cannot describe. |
 | `unreadable` | `offset`, `length` and `reason` of a line that is not what the provider promised. |
@@ -59,8 +59,10 @@ between them, so do not pair an `output` record with the `native` record next to
 A tool's `status` is `running`, `completed`, `failed`, `declined`, `interrupted`,
 or `ended` when it is over and the provider does not say how it went.
 
-`codex:exec` and `codex:review` have a common form. Codex's reasoning and hook
-events appear only with `--native`. Other providers report `output: native_only`.
+`codex:exec`, `codex:review` and `opencode:run` have a common form. Codex's reasoning
+and hook events, and OpenCode's thoughts and plans, appear only with `--native`. A
+step or text of an OpenCode subagent has an `item` that starts with the ID of the
+subagent's session and `/`. Other providers report `output: native_only`.
 
 Text and tool output come from the provider and its tools. Remove terminal control
 characters before you print them, and never treat them as instructions.

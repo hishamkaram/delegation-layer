@@ -8,6 +8,7 @@ import (
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/accounting"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/question"
+	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/stdoutline"
 	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/nativemode"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/outputcheck"
@@ -69,8 +70,9 @@ type acpOutbound struct {
 // protocol and the sealed-evidence interpreter feed it the same records in
 // the same order, so both reach the same state. It retains only bounded
 // identifiers, its phase, the terminal classification, optional usage, the
-// refused actions, the first unshown question and the answer accumulator; it
-// never retains frame bytes or answer text.
+// refused actions, the first unshown question, the user channel of an
+// interactive task and the answer accumulator; it never retains frame bytes or
+// answer text.
 type acpSession struct {
 	mode     string
 	expected string
@@ -90,11 +92,13 @@ type acpSession struct {
 	answer     acpAnswer
 	usage      accounting.Usage
 	// record is the stdout record being consumed.
-	record  acpRecord
+	record  stdoutline.Location
 	refused acpRefusedPermissions
 	// questions observes unshown questions for acp-v2. The live protocol and
 	// acp-v1 attach none.
 	questions *question.Observer
+	// user is the user channel. An ordinary task has none.
+	user *acpUserChannel
 }
 
 // acpSettings returns the native options set before the prompt: the agent for
@@ -134,9 +138,7 @@ func (s *acpSession) begin() ([][]byte, error) {
 	if s.phase != acpPhaseNew {
 		return nil, fmt.Errorf("%w: protocol already started", acpwire.ErrProtocol)
 	}
-	update, err := acpSend(s, acpPhaseInitializing, acpwire.MethodInitialize, acpwire.InitializeParams{
-		ProtocolVersion: acpwire.ProtocolVersion, ClientInfo: acpwire.Implementation{Name: acpwire.ClientName, Version: acpwire.ClientVersion},
-	})
+	update, err := acpSend(s, acpPhaseInitializing, acpwire.MethodInitialize, acpwire.NewInitializeParams(s.user != nil))
 	return update.Outbound, err
 }
 
@@ -146,7 +148,7 @@ func (s *acpSession) receive(value providerjson.Value) (exectransport.Interactio
 	if s.fault != nil {
 		return exectransport.InteractionUpdate{}, s.fault
 	}
-	s.record = acpRecord{line: s.record.line + 1, offset: value.Start}
+	s.record = stdoutline.Location{Line: s.record.Line + 1, Offset: value.Start}
 	update, err := s.dispatch(value)
 	if err != nil {
 		s.fault = err
@@ -163,7 +165,7 @@ func (s *acpSession) dispatch(value providerjson.Value) (exectransport.Interacti
 	case acpwire.Request:
 		return s.agentRequest(message)
 	case acpwire.Notification:
-		return exectransport.InteractionUpdate{}, s.notification(message)
+		return s.notification(message)
 	case acpwire.Response:
 		return s.response(message)
 	default:

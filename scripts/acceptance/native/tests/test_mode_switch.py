@@ -49,10 +49,11 @@ class ModeSwitchTests(unittest.TestCase):
     def test_only_permission_modes_with_both_interaction_modes_are_supported(self):
         for provider, permission in (("codex:exec", "read-only"), ("codex:exec", "workspace-write"),
                                      ("codex:exec", "unrestricted"), ("claude:print", "read-only"),
-                                     ("claude:print", "workspace-write")):
+                                     ("claude:print", "workspace-write"), ("opencode:run", "read-only"),
+                                     ("opencode:run", "workspace-write")):
             self.assertEqual(_scenario(provider, permission, mode_switch.SCENARIO), "mode-switch")
         for provider, permission in (("claude:print", "unrestricted"), ("codex:review", "read-only"),
-                                     ("opencode:run", "read-only")):
+                                     ("opencode:run", "unrestricted")):
             with self.subTest(provider=provider), self.assertRaises(AcceptanceFailure):
                 _scenario(provider, permission, mode_switch.SCENARIO)
 

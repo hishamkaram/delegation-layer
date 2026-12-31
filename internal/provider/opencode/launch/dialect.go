@@ -135,7 +135,7 @@ func (dialect Dialect) NativeEffectiveConfig(request taskspec.TaskRecord, roots 
 
 // RecordedPredicate returns the predicate a reconstructed record keeps. A
 // Native run record keeps any registered run revision; an ACP record keeps
-// exactly its recorded ACP revision of its mode, acp-v1 or acp-v2. The
+// exactly its recorded ACP revision of its mode. The
 // pure-mode dialect keeps its recorded predicate, or the legacy one when none
 // was recorded.
 func (dialect Dialect) RecordedPredicate(mode string, recorded predicateref.PredicateRef) (predicateref.PredicateRef, error) {

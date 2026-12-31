@@ -31,6 +31,7 @@ from scripts.acceptance.native_evidence.contract import MAX_INPUT_BYTES
 from scripts.acceptance.native_evidence.lifetime_closure import LIFETIME_CLOSURE_KIND
 from scripts.acceptance.native_evidence.lifetime_closure import LIFETIME_CLOSURE_SCHEMA_VERSION
 from scripts.acceptance.native_evidence.lifetime_closure import lifetime_closure_error
+from scripts.acceptance.native import dialogue
 from scripts.acceptance.native.task_ops import ModelDiscoveryCleanupOps
 from scripts.acceptance.native.timeouts import TimeoutLeaseOwner
 from scripts.acceptance.native.constants import CANCELLATION_SCENARIOS
@@ -236,8 +237,9 @@ def record_lifetime_closure(owner) -> None:
         "model_discovery": (managed_root_closure(acceptance.models_state, set())
                             if discovery_required else None),
     }
-    # Only the timeout source is expected to close by its own budget.
+    # Only the timeout source and an unanswered question are expected to close by their own budget.
     budget = [acceptance.tasks["timeout-source"]] if "timeout-source" in acceptance.tasks else []
+    budget += dialogue.budget_tasks(getattr(acceptance, "scenario", None), acceptance.tasks)
     requested = ([acceptance.tasks["cancel"]]
                  if getattr(acceptance, "scenario", None) in CANCELLATION_SCENARIOS else [])
     error = lifetime_closure_error(proof, task_ids=sorted(task_ids), budget_task_ids=budget,

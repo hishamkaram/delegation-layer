@@ -163,6 +163,7 @@ cache or transfer receipt grants another launch or renews the execution budget.
 | `internal/provider/display` | The common form of provider output that people see. Each `internal/provider/X/display` converts one captured line to it, without memory of earlier lines. |
 | `internal/attach` | Watch one task from saved records: starting place, cursor, order and proven end. It writes nothing. |
 | `internal/provider/answers` | The one result format for a turn that gave several answers. Each provider decides what counts as an answer. |
+| `internal/provider/acp/elicitation` | Translate ACP form questions to Delegate questions and checked answers back. It knows no provider; its `pending` package owns that each request gets one reply. |
 | `internal/inspection/group` | Group journal, generation chain and migration. The operation journal owns individual inspection attempts. |
 | `internal/admission` | Coordinate required inspections. `inspectionbinding` matches saved requests, `inspectioncompletion` decides completion eligibility and `inspectionpoll` owns retries and polling deadlines. |
 | `internal/tasklifecycle` | Create, submit, reconcile, collect and continue ordinary turns. |
@@ -1494,9 +1495,16 @@ the journal's lock. Delivery is reserved durably before writing a native frame;
 uncertain delivery is not automatically replayed.
 
 The runner's `ready` event records `interaction_version`. Writers add an author or
-option values to a journal only when that version is present, because journals are
-decoded strictly and an earlier runner would reject the new field. A remote
-destination declares the same support as `interaction-version-2` in its `Hello`.
+option values only from version 2, and optional questions, choice limits and
+refusals only from version 3, because journals are decoded strictly and an earlier
+runner would reject the new field. A remote destination declares the same support as
+`interaction-version-2` and `interaction-version-3` in its `Hello`.
+
+A reply is checked against its question before it is saved, so a wrong answer is
+refused and the question stays open. When the turn ends, the runner first stops
+accepting messages, then closes input, waits for the writer's last receipts and only
+then records `closed`. For a provider that never confirms an answer, the protocol
+resolves the question when the answer is written.
 
 One pure function ends an interaction, whether the journal has a `closed` event or
 only stop, deadline or outcome records prove the end. It moves pending requests to

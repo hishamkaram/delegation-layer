@@ -23,8 +23,9 @@ func TestDescriptionAdvertisesDirectRuntimeCapabilities(t *testing.T) {
 	if len(description.Runtime.RequiredFlags) != 0 || !slices.Equal(description.Runtime.HelpArgs, []string{"acp"}) {
 		t.Fatalf("runtime=%+v", description.Runtime)
 	}
-	if slices.Contains(description.SupportedOptions, providercontract.OptionInteractive) {
-		t.Fatal("OpenCode advertises interactive tasks without a proven native question protocol")
+	if interaction := description.Interaction; !slices.Contains(description.SupportedOptions, providercontract.OptionInteractive) ||
+		!interaction.Clarification || !interaction.Steering || !slices.Equal(interaction.SupportedModes, description.SupportedModes) {
+		t.Fatalf("interactive capability=%+v options=%q", interaction, description.SupportedOptions)
 	}
 	assertOpenCodeRegistration(t, Registration())
 }
@@ -35,7 +36,7 @@ func assertOpenCodeRegistration(t *testing.T, registration commonprovider.Regist
 	t.Helper()
 	var want []predicateref.PredicateRef
 	for _, references := range []func(string) predicateref.PredicateRef{
-		acpprotocol.ReferenceForMode, acpprotocol.V1ReferenceForMode, runcontract.ReferenceForMode, runcontract.HistoricalCurrentV4ReferenceForMode, runcontract.HistoricalCurrentReferenceForMode, runcontract.HistoricalReferenceForMode, runcontract.LegacyReferenceForMode,
+		acpprotocol.ReferenceForMode, acpprotocol.InteractiveReferenceForMode, acpprotocol.V1ReferenceForMode, runcontract.ReferenceForMode, runcontract.HistoricalCurrentV4ReferenceForMode, runcontract.HistoricalCurrentReferenceForMode, runcontract.HistoricalReferenceForMode, runcontract.LegacyReferenceForMode,
 	} {
 		want = append(want, references(oclaunch.ModeReadOnly), references(oclaunch.ModeWorkspaceWrite))
 	}

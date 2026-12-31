@@ -18,7 +18,7 @@ const maxBytes = 256
 // newest returns the last thing among the running tools and the text in whole
 // lines of output. It is empty when they show neither.
 func newest(output []byte, converter display.Converter) (string, error) {
-	now := progress{texts: map[string]string{}}
+	now := progress{texts: map[string]string{}, tools: map[string]display.Tool{}}
 	for len(output) > 0 {
 		line, rest, finished := bytes.Cut(output, []byte{'\n'})
 		if !finished {
@@ -39,6 +39,7 @@ type step struct{ item, text string }
 type progress struct {
 	steps []step
 	texts map[string]string
+	tools map[string]display.Tool
 }
 
 func (p *progress) add(output display.Output) error {
@@ -51,7 +52,8 @@ func (p *progress) add(output display.Output) error {
 		p.texts[text.Item] += text.Text
 		p.change(text.Item, lastLine(p.texts[text.Item]))
 	case display.KindTool:
-		tool := output.Tool
+		tool := output.Tool.After(p.tools[output.Tool.Item])
+		p.tools[tool.Item] = tool
 		switch {
 		case tool.Status != display.Running:
 			p.change(tool.Item, "")

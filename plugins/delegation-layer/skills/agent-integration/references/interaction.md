@@ -10,7 +10,9 @@ Read the selected provider's `interaction` capability and
 `interaction.supported_modes`. `clarification` and `steering` are independent.
 Clarification answers a provider's native structured question; steering sends
 new guidance to an open turn. The current `claude:print` profile advertises
-clarification only; `codex:exec` advertises both. Use the returned capabilities
+clarification only; `codex:exec` and `opencode:run` advertise both. An OpenCode
+release without guidance support shows `steering: false` in the running task's
+`interaction.capabilities`. Use the returned capabilities
 for the selected provider and mode rather than assuming the two are paired.
 Add `--interactive` to dispatch when the chosen provider and permission mode
 support the interaction you need. Keep the user's exact provider, model,
@@ -84,14 +86,19 @@ row; use `continue` to keep the predecessor's mode.
    --json` with that same root. Exit 3 is pending, not completion. Collection
    returns early when there is an outstanding native question.
 2. Read `interaction.pending_requests`. Use the returned request ID, question
-   IDs, `options` or `choices`, `multiple`, and `free_text`; do not invent or
-   guess IDs.
+   IDs, `options` or `choices`, `multiple`, `min_choices`, `max_choices`,
+   `optional` and `free_text`; do not invent or guess IDs.
 3. Answer facts already supplied by the user or verified during the task.
    Ask the user for missing preferences, business decisions, new scope, or
    authorization. Do not guess an answer to keep the worker moving. A question
    reply does not approve tool access or change the task's permission mode.
 4. Write one JSON object mapping **every question ID in that request** to an
-   array of answer strings. A single-choice question takes one value. Answer
+   array of answer strings. You may leave out a question marked `optional`, which
+   skips it; `{}` skips them all when every question is optional. A single-choice
+   question takes one value. With `multiple`, give each value once and respect
+   `min_choices` and `max_choices`. An answer that does not fit is refused with
+   `failure.reason_code: answers_do_not_match`, and the question stays open:
+   correct it and reply under a new message ID. Answer
    `options` with the exact option text. Answer `choices` with the `value` of a
    choice and show its `label` to a person; a label sent as the answer is
    refused, even with `free_text`, with
@@ -115,6 +122,24 @@ row; use `continue` to keep the predecessor's mode.
 
 6. Keep collecting. A receipt is not task completion. Only the task's
    authoritative `outcome` establishes the final result.
+
+### Refuse a question
+
+When the request has `dismissible: true`, a reply can refuse it instead of
+answering. Use `--decline` to refuse to answer or `--cancel` to close it without a
+decision, in place of `--answers`:
+
+```sh
+delegate reply "$task_id" --request "$request_id" --decline \
+  --id "$message_id" --json
+```
+
+The provider may end its turn after that. OpenCode does, and its task is then
+rejected with the `turn_ended_after_question` diagnostic. To let the work go on
+without an answer, skip the optional questions instead. A request that is not
+dismissible, such as every Codex and Claude question, refuses both flags with
+`failure.reason_code: question_needs_answer` and stays open. Refuse a question only
+when the user decided so.
 
 Follow the main skill's [root rule](../SKILL.md#3-prepare-separate-paths-and-a-finite-brief)
 for dispatch, collection, reply, and steering. The examples use the CLI default;
@@ -232,7 +257,7 @@ in `events` and report it; do not send another reply to the same request.
 | --- | --- |
 | `queued` | Delegate durably accepted the message; native delivery is pending. |
 | `unknown` | Delivery was reserved or attempted, but its result is uncertain. |
-| `sent` | The native input write completed; no native acknowledgement is established. |
+| `sent` | The native input write completed; no native acknowledgement is established. OpenCode confirms no message, so this is its final state. |
 | `acknowledged` | A correlated native response acknowledged the message. For guidance to Codex, Codex returned that message as model input. This does not prove the model followed guidance. |
 | `rejected` | The message could not be delivered or the native protocol rejected it. Read the reason. |
 
@@ -266,4 +291,6 @@ brief; uncertain delivery must not become an automatic replay.
 
 An event watch or terminal workbench left open from the earlier release cannot
 read interactive tasks started by the new one and reports an error. Restart it.
+A remote machine with an earlier release takes only answers: a refusal or a reply
+that skips every question is refused before anything is sent.
 Tasks started before the upgrade stay readable and still accept replies.

@@ -13,10 +13,13 @@ import (
 
 // TestPredicateContractDigestsArePinned binds every registered OpenCode
 // contract to its exact bytes. Historical run revisions and acp-v1 never
-// change; acp-v2 is the current revision.
+// change; acp-v2 is the current revision of ordinary tasks and
+// acp-interactive-v1 that of interactive ones.
 func TestPredicateContractDigestsArePinned(t *testing.T) {
 	want := map[string]map[string]string{
 		oclaunch.ModeReadOnly: {
+			"acp-interactive-v1": "790a53268e9adbfd10751fe3428302b4172f4fb35647a18e8703bc0c2c989379",
+
 			"acp-v2": "baa34ff1bf27c2a15152509de747058d8ac00d48b373729c934c19466d84af57",
 			"acp-v1": "84091a88654cbbef98c32c623559b98a510f5edc7e7efc7df47373a47a8115ca",
 			"5":      "a5908a2a500a4fc4203b6b16d403e3b2f350380645ee38b4fcdd445ea03b1a3f",
@@ -26,6 +29,8 @@ func TestPredicateContractDigestsArePinned(t *testing.T) {
 			"1":      "b81dbba63db7fe7b902a2cbefaeb277cae79378b3823cd68bfd44989188fa7ec",
 		},
 		oclaunch.ModeWorkspaceWrite: {
+			"acp-interactive-v1": "2513ce04dfda71d2815ffe4cf33ca906b5f3f4f42a4ca231487b525af9d90db5",
+
 			"acp-v2": "e06654f08b1808e1cecd621efe0a7dba2e1179895d2253e754e34a14162f9214",
 			"acp-v1": "10d0b4534c133b94adebcb4c4403bd25ae5af9da50732cd28d2f30712d1c1059",
 			"5":      "da63dc56abdbe64127c204b3e3afddb3f41f7b9ce12d2d6b2a7c397cee41c8be",
@@ -37,7 +42,7 @@ func TestPredicateContractDigestsArePinned(t *testing.T) {
 	}
 	for mode, digests := range want {
 		for _, reference := range []predicateref.PredicateRef{
-			acpprotocol.ReferenceForMode(mode), acpprotocol.V1ReferenceForMode(mode), runcontract.ReferenceForMode(mode), runcontract.HistoricalCurrentV4ReferenceForMode(mode),
+			acpprotocol.InteractiveReferenceForMode(mode), acpprotocol.ReferenceForMode(mode), acpprotocol.V1ReferenceForMode(mode), runcontract.ReferenceForMode(mode), runcontract.HistoricalCurrentV4ReferenceForMode(mode),
 			runcontract.HistoricalCurrentReferenceForMode(mode), runcontract.HistoricalReferenceForMode(mode), runcontract.LegacyReferenceForMode(mode),
 		} {
 			if reference.Adapter != oclaunch.Provider || reference.Mode != mode || reference.SHA256 != digests[reference.Version] {

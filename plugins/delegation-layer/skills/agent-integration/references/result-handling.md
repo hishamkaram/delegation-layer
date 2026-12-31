@@ -339,6 +339,17 @@ prove that nothing was asked: only `opencode:run` reports it.
 saying whether it was an answer. Read the record at `event` the same way, and
 report its text with the result if it answers the brief.
 
+An interactive `opencode:run` result can carry more. Read the record at the `event`
+line in the same way:
+
+- `question_declined`: Delegate could not show a question, so it declined it.
+- `turn_ended_after_question`: the turn ended after a question, usually because the
+  question was declined or cancelled. The task is rejected.
+- `guided_message_left_out`: an earlier message may be a finished answer, but it is
+  not in the result.
+- `guided_message_may_be_progress`: an earlier message in the result may only report
+  progress.
+
 A progress-only answer is not completion. First inspect all validated answers
 and artifacts; if work remains, use a supported exact-session continuation
 under [continuation guidance](continuation.md). Existing permissions and
