@@ -403,6 +403,8 @@ func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error 
 	c.closeOutbound()
 	if c.protocol.Complete() != nil {
 		c.expectClose()
+	} else {
+		c.followProgress(transport.ProgressResumed)
 	}
 	if c.writerGone() {
 		return errors.Join(c.closeFault, c.recordClosed())
@@ -512,6 +514,7 @@ func (c *interactiveInvocation) queue(frame interactionFrame) error {
 		return taskinteraction.ErrInteractionClosed
 	}
 	if c.writerGone() {
+		c.followLostInput()
 		return c.drop(frame)
 	}
 	select {
@@ -583,6 +586,7 @@ func (c *interactiveInvocation) writerEnded() error {
 	if c.finished {
 		return c.recordClosed()
 	}
+	c.followLostInput()
 	c.stopAwaiting()
 	// Others see the end only after every receipt of the writer is saved.
 	err := errors.Join(c.flushWritten(), c.td.CloseInbox())
@@ -681,6 +685,20 @@ func (c *interactiveInvocation) expectClose() {
 		c.mustClose = true
 		c.followProgress(transport.ProgressBlocked)
 	}
+}
+
+// followLostInput judges a provider that stopped reading before its turn ended. It
+// must close by itself, as when Delegate closes the input. The turn can still end
+// well, because its last output can follow; that drops the limit again.
+func (c *interactiveInvocation) followLostInput() {
+	if _, ok := c.protocol.(transport.ClosingObserver); !ok {
+		return
+	}
+	if c.protocol.Complete() == nil {
+		c.followProgress(transport.ProgressResumed)
+		return
+	}
+	c.followProgress(transport.ProgressBlocked)
 }
 
 // followClosing looks for a question that a provider asks after its input was

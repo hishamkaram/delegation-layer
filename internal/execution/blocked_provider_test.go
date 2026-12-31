@@ -199,11 +199,20 @@ func TestLimitsOfTheUserWinOverTheBlockedLimit(t *testing.T) {
 }
 
 // closingProtocol reports "late", a question that comes once the input is
-// closed. "send" writes a frame that the project check then refuses, and "failed"
-// ends the turn without a result.
+// closed. "send" writes a frame that the project check then refuses, "failed" ends
+// the turn without a result, and "settled" completes it without ending it. first
+// is a frame that opens the conversation.
 type closingProtocol struct {
 	userfixture.Protocol
+	first  string
 	refuse atomic.Bool
+}
+
+func (p *closingProtocol) Start([]byte) ([][]byte, error) {
+	if p.first == "" {
+		return nil, nil
+	}
+	return [][]byte{[]byte(p.first)}, nil
 }
 
 func (p *closingProtocol) Receive(line []byte) (transport.InteractionUpdate, error) {
@@ -215,6 +224,9 @@ func (p *closingProtocol) Receive(line []byte) (transport.InteractionUpdate, err
 		return transport.InteractionUpdate{Outbound: [][]byte{[]byte("frame")}}, nil
 	case "failed":
 		return transport.InteractionUpdate{Done: true}, nil
+	case "settled":
+		p.Done = true
+		return transport.InteractionUpdate{Outbound: [][]byte{[]byte("idle?")}}, nil
 	default:
 		return p.Protocol.Receive(line)
 	}
@@ -279,7 +291,8 @@ func TestAWriterThatEndsStartsTheLimitOnlyAfterAFailure(t *testing.T) {
 		want     bool
 	}{
 		"the write was refused":                    {&closingProtocol{}, refused, true},
-		"the provider closed its end":              {&closingProtocol{}, syscall.EPIPE, false},
+		"the provider closed its end":              {&closingProtocol{}, syscall.EPIPE, true},
+		"a run that settled closed its end":        {&closingProtocol{Protocol: userfixture.Protocol{Done: true}}, syscall.EPIPE, false},
 		"the provider need not close by the limit": {&userfixture.Protocol{}, refused, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -371,6 +384,48 @@ func TestTheLimitDoesNotWaitForAHangingWriter(t *testing.T) {
 	f.clock.advance(documentedLimit)
 	f.requireStop("recovery", limit)
 	<-c.done
+}
+
+// A provider that reads nothing cannot go on, unless its turn was about to end.
+func TestAProviderThatClosesItsInputHasTheLimitUntilItsTurnEnds(t *testing.T) {
+	for name, test := range map[string]struct {
+		output string
+		want   bool
+	}{
+		"the turn finished":    {"done\n", false},
+		"the turn never ended": {"", true},
+		"the turn failed":      {"failed\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			invocation, c := preparedInteraction(t)
+			protocol, f := &closingProtocol{first: "handshake"}, newBlockedFixture(t, 0)
+			c.protocol, c.user = protocol, protocol
+			runfixture.Require(t, invocation.stdin.Close())
+			unread, err := os.Open(os.DevNull)
+			runfixture.Require(t, err)
+			invocation.stdin = unread
+			c.start(f.budget, clockfixture.NewManual(), nil)
+			awaitSilenceTimer(t, f.clock)
+			c.Observe([]byte(test.output))
+			c.endOutput(nil)
+			<-c.done
+			closingInvocation{c, t}.requireLimit(test.want)
+		})
+	}
+}
+
+// Pi ends a run without Done: it settles, and asks a question that is lost.
+func TestARunThatSettlesAfterItsInputClosedDropsTheLimit(t *testing.T) {
+	_, c := preparedInteraction(t)
+	protocol := &closingProtocol{}
+	c.protocol, c.user, c.budget = protocol, protocol, newBlockedFixture(t, 0).budget
+	c.writeFault = syscall.EPIPE
+	close(c.writerDone)
+	runfixture.Require(t, c.writerEnded())
+	ended := closingInvocation{c, t}
+	ended.requireLimit(true)
+	ended.print("settled")
+	ended.requireLimit(false)
 }
 
 // lateStartFault is a lifetime whose own step fails after the provider started.
