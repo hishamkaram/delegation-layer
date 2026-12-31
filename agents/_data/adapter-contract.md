@@ -186,8 +186,14 @@ user settings or permission mode. A fresh `thread/start` never names `cwd`,
 because Codex would save a writable project as trusted in the user's settings;
 the process directory selects the task directory instead. `thread/resume` names
 `cwd`, because Codex otherwise returns to the directory saved with the thread.
-A live task sends the brief only after Codex reports the task directory and, for
-`unrestricted`, full access; interpretation of saved output checks neither.
+A live task sends the brief only after Codex reports the task directory, the
+requested sandbox and any requested model and effort; interpretation of saved
+output checks none of them. Guidance carries its Delegate message ID as
+`clientUserMessageId`. An accepted `turn/steer` leaves it `sent`; only the
+returned user message with that `clientId`, on the task's own thread and turn,
+makes it `acknowledged`. That message also separates the answer before the
+guidance from the answer after it. Usage follows `codex exec`: the sum of
+increases in the task turn's reported totals.
 `claude:print` uses stream-json input and the documented SDK stdio host
 permission handler for `AskUserQuestion` only. It retains native permission mode
 and does not implement steering. Other adapters reject the interactive option

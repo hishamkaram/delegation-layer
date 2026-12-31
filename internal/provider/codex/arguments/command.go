@@ -68,6 +68,15 @@ func NativeSandboxMode(mode string) string {
 	return mode
 }
 
+// NativeEffort returns the effort Codex must be told, or the empty string when
+// its own default applies.
+func NativeEffort(requested string) string {
+	if requested == "default" {
+		return ""
+	}
+	return requested
+}
+
 func ReviewArguments(request taskspec.TaskRecord) ([]string, int, error) {
 	if err := validateReviewRequest(request); err != nil {
 		return nil, 0, err
@@ -194,7 +203,7 @@ func appendModelArguments(arguments []string, request taskspec.TaskRecord) []str
 	if model := request.RequestedConfig.Model; model != "" {
 		arguments = append(arguments, "--model", model)
 	}
-	if effort := request.RequestedConfig.Effort; effort != "" && effort != "default" {
+	if effort := NativeEffort(request.RequestedConfig.Effort); effort != "" {
 		arguments = append(arguments, "-c", "model_reasoning_effort="+strconv.Quote(effort))
 	}
 	return arguments

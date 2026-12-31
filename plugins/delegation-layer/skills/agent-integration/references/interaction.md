@@ -233,8 +233,13 @@ in `events` and report it; do not send another reply to the same request.
 | `queued` | Delegate durably accepted the message; native delivery is pending. |
 | `unknown` | Delivery was reserved or attempted, but its result is uncertain. |
 | `sent` | The native input write completed; no native acknowledgement is established. |
-| `acknowledged` | A correlated native response acknowledged the message. This does not prove the model followed guidance. |
+| `acknowledged` | A correlated native response acknowledged the message. For guidance to Codex, Codex returned that message as model input. This does not prove the model followed guidance. |
 | `rejected` | The message could not be delivered or the native protocol rejected it. Read the reason. |
+
+Guidance to Codex stays `sent` after Codex accepts it, until Codex returns it.
+If the task ends first, it stays `sent`: report its delivery as unconfirmed,
+because Codex may still have read it, and do not send it again. Tasks started by Delegate 0.14.0 or earlier show `acknowledged`
+as soon as Codex accepted the guidance.
 
 If a submission response was lost, repeat the **same message ID, exact content
 and author** to recover its receipt. Never allocate a fresh ID to retry an

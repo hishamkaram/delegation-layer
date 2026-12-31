@@ -24,6 +24,7 @@ type interpreter struct {
 	mode              string
 	adapter           string
 	legacy            bool
+	historicalV4      bool
 	historicalV3      bool
 	historicalCurrent bool
 	historicalRuntime bool
@@ -41,6 +42,10 @@ func NewInterpreter(modes ...string) predicate.Interpreter {
 
 func NewReviewInterpreter() predicate.Interpreter {
 	return interpreter{mode: cxcontract.Mode, adapter: cxcontract.ReviewProvider}
+}
+
+func NewHistoricalV4Interpreter(mode string) predicate.Interpreter {
+	return interpreter{mode: mode, adapter: cxcontract.Provider, historicalV4: true}
 }
 
 func NewHistoricalV3Interpreter(mode string) predicate.Interpreter {
@@ -71,6 +76,9 @@ func (v interpreter) Reference() predicateref.PredicateRef {
 	}
 	if v.legacy {
 		return cxcontract.LegacyReference()
+	}
+	if v.historicalV4 {
+		return cxcontract.HistoricalV4ReferenceForMode(v.mode)
 	}
 	if v.historicalV3 {
 		return cxcontract.HistoricalV3ReferenceForMode(v.mode)

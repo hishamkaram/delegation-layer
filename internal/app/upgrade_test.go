@@ -231,7 +231,7 @@ func TestSupervisorUpgradeStatusDiagnosticFailureStopsFurtherMaintenance(t *test
 	}
 }
 
-func drainingStatusUnderInterruption(t *testing.T, interrupt func(context.Context) (context.Context, context.CancelFunc)) commandResult {
+func drainingStatusUnderInterruption(t *testing.T, interrupt func(context.Context) (context.Context, <-chan struct{}, context.CancelFunc)) commandResult {
 	t.Helper()
 	fixture := prepareHistoricalObservationPhase(t, queueprotocol.StateRunning)
 	supervisorfixturegeneration.WriteUpgradeDrain(t, fixture.store, fixture.predecessor)
@@ -252,9 +252,9 @@ func drainingStatusUnderInterruption(t *testing.T, interrupt func(context.Contex
 	// The clock advances only once the scan is stalled on its lease, so the
 	// interruption never lands on an earlier step.
 	return responseclock.Run(t, func() commandResult {
-		ctx, cancel := interrupt(t.Context())
+		ctx, ended, cancel := interrupt(t.Context())
 		defer cancel()
-		store.SetFaultInjector(&maintenancestall.Lease{Release: ctx.Done()})
+		store.SetFaultInjector(&maintenancestall.Lease{Release: ended})
 		return commandOutcome(upgradestatus.Status(ctx, store, deps.supervisorLookup, supervisorControlOptions(deps), supervisorview.New("status"), observed))
 	})
 }
@@ -265,17 +265,25 @@ func drainingStatusUnderInterruption(t *testing.T, interrupt func(context.Contex
 func TestDrainingStatusMaintenanceInterruptionGuidance(t *testing.T) {
 	for _, fixture := range []struct {
 		name      string
-		interrupt func(context.Context) (context.Context, context.CancelFunc)
+		interrupt func(context.Context) (context.Context, <-chan struct{}, context.CancelFunc)
 		reason    string
 		next      string
 	}{
-		{"deadline", func(parent context.Context) (context.Context, context.CancelFunc) {
-			return context.WithTimeout(parent, 300*time.Millisecond)
+		{"deadline", func(parent context.Context) (context.Context, <-chan struct{}, context.CancelFunc) {
+			// The scan's own deadline comes before this one.
+			ctx, cancel := context.WithTimeout(parent, 300*time.Millisecond)
+			return ctx, ctx.Done(), cancel
 		}, supervisormaintenance.MaintenanceDeadlineReason, "run_supervisor_ensure_owner"},
-		{"cancellation", func(parent context.Context) (context.Context, context.CancelFunc) {
+		{"cancellation", func(parent context.Context) (context.Context, <-chan struct{}, context.CancelFunc) {
 			ctx, cancel := context.WithCancel(parent)
-			time.AfterFunc(300*time.Millisecond, cancel)
-			return ctx, cancel
+			ended := make(chan struct{})
+			// ctx.Done closes before the scan's derived context is canceled;
+			// cancel returns only after it is.
+			time.AfterFunc(300*time.Millisecond, func() {
+				cancel()
+				close(ended)
+			})
+			return ctx, ended, cancel
 		}, supervisormaintenance.MaintenanceCanceledReason, "stop_and_report"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {

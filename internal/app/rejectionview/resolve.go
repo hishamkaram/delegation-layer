@@ -7,8 +7,24 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/macsession"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	authdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/authentication"
+	taskoutcome "github.com/hishamkaram/delegation-layer/internal/task/outcome"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/resumption"
 )
+
+const (
+	claudePrint = "claude:print"
+	codexExec   = "codex:exec"
+)
+
+// refusedLogin returns the provider whose own evidence says that it could not
+// sign in. Only these providers report that evidence.
+func refusedLogin(outcome *taskoutcome.OutcomeRecord) (string, bool) {
+	if outcome == nil || outcome.Verdict != task.VerdictRejected || !authdiagnostic.HasProviderAuthenticationFailure(outcome.Diagnostics) {
+		return "", false
+	}
+	adapter := outcome.Predicate.Adapter
+	return adapter, adapter == claudePrint || adapter == codexExec
+}
 
 // Apply selects collect's recovery guidance for a rejected
 // outcome. providerSession is the recorded session of the provider that ran the
@@ -29,9 +45,9 @@ func Apply(response *controlresponse.Envelope, available *bool, providerSession 
 	if *available {
 		failure.NextAction = "recheck"
 	}
-	if response.Outcome != nil && response.Outcome.Verdict == task.VerdictRejected && response.Outcome.Predicate.Adapter == "claude:print" && authdiagnostic.HasProviderAuthenticationFailure(response.Outcome.Diagnostics) {
+	if adapter, refused := refusedLogin(response.Outcome); refused {
 		failure.NextAction = "run_native_provider_login"
-		if providerSession == macsession.StatusNonGUI {
+		if adapter == claudePrint && providerSession == macsession.StatusNonGUI {
 			// The session is context, not the proven cause: logging in again
 			// cannot help while the runtime cannot reach the login Keychain.
 			failure.NextAction = runtimesession.RestartInGUI

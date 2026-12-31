@@ -105,7 +105,7 @@ func TestCodexRecoveryHasOneProductionTarget(t *testing.T) {
 				t.Fatalf("source=%+v recovery=%v err=%v", source, recovery, err)
 			}
 		}
-		for _, source := range []predicateref.PredicateRef{cxcontract.HistoricalV3ReferenceForMode(mode), cxcontract.ReferenceForMode(mode)} {
+		for _, source := range []predicateref.PredicateRef{cxcontract.HistoricalV3ReferenceForMode(mode), cxcontract.HistoricalV4ReferenceForMode(mode), cxcontract.ReferenceForMode(mode)} {
 			if _, err := registry.Resolve(source); err != nil {
 				t.Fatal(err)
 			}

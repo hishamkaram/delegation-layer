@@ -70,7 +70,7 @@ func threadSetup(t *testing.T, request taskspec.TaskRecord, expected tasksession
 // threadResponse is Codex's answer to a thread request. The fields are result
 // members after the thread, such as `,"cwd":"/project"`.
 func threadResponse(fields string) string {
-	return fmt.Sprintf(`{"id":"delegate-thread","result":{"thread":{"id":%q},"sandbox":{"type":"dangerFullAccess"}%s}}`, cxfixture.ThreadID, fields)
+	return fmt.Sprintf(`{"id":"delegate-thread","result":{"thread":{"id":%q}%s}}`, cxfixture.ThreadID, fields)
 }
 
 func reportedDirectory(directory string) string {
@@ -124,7 +124,7 @@ func TestBriefIsSentOnlyWhenCodexReportsTheTaskDirectory(t *testing.T) {
 		for _, revision := range cxinteraction.Revisions() {
 			for _, expected := range []tasksession.SessionExpectation{{}, {Required: true, ID: cxfixture.ThreadID}} {
 				t.Run(fmt.Sprintf("%s/revision=%d/resume=%t", name, revision, expected.Required), func(t *testing.T) {
-					requireBrief(t, request, expected, revision, threadResponse(test.fields), test.accepted)
+					requireBrief(t, request, expected, revision, threadResponse(test.fields+`,"sandbox":{"type":"readOnly"}`), test.accepted)
 				})
 			}
 		}
@@ -142,7 +142,7 @@ func TestPreparedTaskComparesCodexDirectoryWithItsOwn(t *testing.T) {
 		if _, err := session.feed(`{"id":"delegate-init","result":{}}`); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := session.feed(threadResponse(reportedDirectory(directory))); !errors.Is(err, want) {
+		if _, err := session.feed(threadResponse(reportedDirectory(directory) + `,"sandbox":{"type":"readOnly"}`)); !errors.Is(err, want) {
 			t.Fatalf("directory %q err=%v, want %v", directory, err, want)
 		}
 	}

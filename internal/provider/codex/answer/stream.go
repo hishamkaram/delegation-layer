@@ -150,23 +150,13 @@ func currentAppServerFinalText(value providerjson.Value) (providerjson.Value, er
 	if !ok {
 		return providerjson.Value{}, errors.New("selected Codex item is missing")
 	}
-	itemFields, err := itemValue.Object("type", "phase")
+	itemFields, err := itemValue.Object("type", "text")
 	if err != nil {
 		return providerjson.Value{}, err
 	}
 	typeName, err := streamfield.RequiredString(itemFields, "type", streamfield.MaxItemTypeBytes)
 	if err != nil || typeName != "agentMessage" {
 		return providerjson.Value{}, errors.New("selected Codex item is not an agent message")
-	}
-	if phaseValue, exists := itemFields["phase"]; exists {
-		phase, phaseErr := phaseValue.String(streamfield.MaxItemTypeBytes)
-		if phaseErr != nil || phase == "commentary" {
-			return providerjson.Value{}, errors.New("selected Codex item is not a final agent message")
-		}
-	}
-	itemFields, err = itemValue.Object("type", "phase", "text")
-	if err != nil {
-		return providerjson.Value{}, err
 	}
 	textValue, ok := itemFields["text"]
 	if !ok {
@@ -183,41 +173,49 @@ func CopyExec(raw predicate.Evidence, start, end int64, out io.Writer) (Digest, 
 	return copySelected(raw, start, end, out, currentFinalText, "answer")
 }
 
-func CopyInteractive(raw predicate.Evidence, start, end int64, out io.Writer) (Digest, error) {
-	return copySelected(raw, start, end, out, currentAppServerFinalText, "interaction answer")
-}
-
 func copySelected(raw predicate.Evidence, start, end int64, out io.Writer, extract func(providerjson.Value) (providerjson.Value, error), label string) (Digest, error) {
 	digest := newCurrentDigest()
 	writer := &currentOutputWriter{digest: digest, out: out}
-	var found bool
+	err := visitSelected(raw, []Span{{Start: start, End: end}}, extract, label, func(_ int, text providerjson.Value) error {
+		return text.CopyString(writer)
+	})
+	if err != nil {
+		return Digest{}, err
+	}
+	return *digest, nil
+}
+
+// visitSelected calls visit once for the text of every selected record, in
+// stream order. spans must be in that order too.
+func visitSelected(raw predicate.Evidence, spans []Span, extract func(providerjson.Value) (providerjson.Value, error), label string, visit func(index int, text providerjson.Value) error) error {
+	next := 0
 	var semanticErr, readErr error
 	readErr = raw.Read(predicate.Stdout, func(reader io.Reader) error {
 		semanticErr, readErr = providerjson.ReadRecords(reader, func(value providerjson.Value, _ uint64) error {
-			if value.Start != start || value.End != end {
+			if next == len(spans) || value.Start != spans[next].Start || value.End != spans[next].End {
 				return nil
 			}
-			found = true
-			textValue, err := extract(value)
+			text, err := extract(value)
 			if err != nil {
 				return err
 			}
-			return textValue.CopyString(writer)
+			next++
+			return visit(next-1, text)
 		})
 		return readErr
 	})
 	if readErr != nil {
-		return Digest{}, readErr
+		return readErr
 	}
 	if semanticErr != nil {
 		var writeErr *currentAnswerWriteError
 		if errors.As(semanticErr, &writeErr) {
-			return Digest{}, writeErr.err
+			return writeErr.err
 		}
-		return Digest{}, fmt.Errorf("streaming current Codex %s: %w", label, semanticErr)
+		return fmt.Errorf("streaming current Codex %s: %w", label, semanticErr)
 	}
-	if !found {
-		return Digest{}, fmt.Errorf("selected Codex %s record was not found", label)
+	if next != len(spans) {
+		return fmt.Errorf("selected Codex %s record was not found", label)
 	}
-	return *digest, nil
+	return nil
 }

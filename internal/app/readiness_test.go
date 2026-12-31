@@ -290,6 +290,9 @@ func checkCurrentReadDeadline(t *testing.T, attributed bool, mode string) {
 		changeCurrentReadAuthority(t, f, mode, cancel)
 		if mode == "total_budget_during_cleanup" {
 			<-ctx.Done()
+			// Done closes before the command's derived context is canceled;
+			// cancel returns only after it is.
+			cancel()
 			gate.release()
 		}
 		result := call.wait(t)

@@ -11,6 +11,7 @@ import (
 	cxfixture "github.com/hishamkaram/delegation-layer/internal/provider/codex/internal/evidencefixture"
 	cxoutcome "github.com/hishamkaram/delegation-layer/internal/provider/codex/internal/outcome"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	authdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/authentication"
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 )
@@ -71,5 +72,48 @@ func assertHistoricalStartupDiagnostic(t *testing.T, seal exitrecord.ProviderExi
 		}
 	} else if !reflect.DeepEqual(old, current) {
 		t.Fatalf("historical diagnostic changed: old=%+v current=%+v", old, current)
+	}
+}
+
+// A missing login leaves no structured output, so only the exact line Codex
+// prints for it, together with an early exit, names that cause.
+func TestMissingLoginIsNamedOnlyForAnEarlyExit(t *testing.T) {
+	const line = "Error: Not logged in. Run `codex login` or set CODEX_API_KEY.\n"
+	exited := func(seal *exitrecord.ProviderExitRecord) { seal.ExitCode = 1 }
+	for _, test := range []struct {
+		name   string
+		stdout []byte
+		stderr string
+		alter  func(*exitrecord.ProviderExitRecord)
+		want   string
+	}{
+		{name: "missing login", stderr: line, alter: exited, want: "provider_authentication_failed"},
+		{name: "login text inside another line", stderr: "log: " + line, alter: exited, want: "provider_startup_failed"},
+		{name: "structured output started", stdout: []byte("{"), stderr: line, alter: exited, want: "malformed_json"},
+		{name: "signal", stderr: line, alter: func(seal *exitrecord.ProviderExitRecord) { seal.ExitCode = -1 }, want: "provider_failed"},
+		{name: "runner error", stderr: line, alter: func(seal *exitrecord.ProviderExitRecord) { seal.ExitCode, seal.Error = 1, "runner failure" }, want: "provider_failed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			seal := cxfixture.AlteredSeal(test.stdout, nil, test.alter)
+			evidence := func() *cxfixture.Evidence {
+				return &cxfixture.Evidence{Stdout: test.stdout, StderrReader: &trackingEOFReader{data: []byte(test.stderr)}}
+			}
+			result, err := NewInterpreter().Evaluate(predicate.Input{Seal: seal}, evidence(), &bytes.Buffer{})
+			if err != nil || result.Verdict != task.VerdictRejected || len(result.Diagnostics) != 1 || result.Diagnostics[0].Code != test.want {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+			if named := authdiagnostic.HasProviderAuthenticationFailure(result.Diagnostics); named != (test.want == "provider_authentication_failed") {
+				t.Fatalf("diagnostics=%+v", result.Diagnostics)
+			}
+			seal.Predicate = cxcontract.HistoricalV4ReferenceForMode(cxcontract.Mode)
+			recorded, err := NewHistoricalV4Interpreter(cxcontract.Mode).Evaluate(predicate.Input{Seal: seal}, evidence(), &bytes.Buffer{})
+			want := test.want
+			if want == "provider_authentication_failed" {
+				want = "provider_startup_failed"
+			}
+			if err != nil || len(recorded.Diagnostics) != 1 || recorded.Diagnostics[0].Code != want {
+				t.Fatalf("recorded result=%+v err=%v", recorded, err)
+			}
+		})
 	}
 }

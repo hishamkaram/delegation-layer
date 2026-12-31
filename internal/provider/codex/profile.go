@@ -130,7 +130,7 @@ func prepareCandidate(request taskspec.TaskRecord, inputs candidateInputs) (prov
 			predicateReference = storedPredicate
 		}
 	}
-	skipGitCheck := native && predicateReference.Equal(cxcontract.ReferenceForMode(request.Mode))
+	skipGitCheck := native && cxcontract.SkipsGitCheck(predicateReference, request.Mode)
 	arguments, output, err := profileArguments(request, native, review, skipGitCheck)
 	if err != nil {
 		return providercandidate.ProfileCandidate{}, err

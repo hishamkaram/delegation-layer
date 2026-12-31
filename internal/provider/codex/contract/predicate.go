@@ -24,7 +24,8 @@ const (
 
 	// predicateVersion identifies this interpreter's output contract. It is
 	// independent of the installed Codex CLI release.
-	PredicateVersion             = "runtime-reported-v4"
+	PredicateVersion             = "runtime-reported-v5"
+	historicalV4PredicateVersion = "runtime-reported-v4"
 	historicalV3PredicateVersion = "runtime-reported-v3"
 	// historicalCurrentPredicateVersion identifies the v0.1.22 current-runtime
 	// contract. It remains registered for already sealed tasks and recovery.
@@ -85,12 +86,19 @@ const contractV4 = `{"adapter":"codex:exec","mode":"read-only","version":"runtim
 
 const workspaceWriteContractV4 = `{"adapter":"codex:exec","mode":"workspace-write","version":"runtime-reported-v4","native":"Codex exec JSONL producer","sandbox":"workspace-write","events":"the same completion-tolerant selected-field JSONL thread, turn, item, identity, usage, and terminal-result rules as the read-only interpreter; no provider record or answer size cap","output":"codex-last-message.txt is optional evidence; present empty or conflicting bytes reject; final text is compared by streamed length and SHA-256; no newline is synthesized","failure":"malformed JSONL, conflicting identities, terminal failure/interruption, missing final, nonzero exit, seal error, or exceeded relevant item-state bound rejects","launch":"ordinary exec and exact-session resume include --skip-git-repo-check independently of the selected native sandbox","diagnostics":"a started process with positive exit status, empty sealed runner error, and zero sealed stdout bytes reports provider_startup_failed without interpreting stderr"}` + "\n"
 
+// contractV5 is a v4 contract that also names a missing login. The tests pin
+// its digests, so a change to this derivation cannot go unnoticed.
+func contractV5(v4 string) string {
+	contract := strings.Replace(v4, `"version":"runtime-reported-v4"`, `"version":"runtime-reported-v5"`, 1)
+	return strings.Replace(contract, `reports provider_startup_failed without interpreting stderr"`, `reports provider_authentication_failed when one complete stderr line is exactly the Codex missing-login message, and otherwise provider_startup_failed; no other stderr text is interpreted"`, 1)
+}
+
 // Contract returns the canonical bytes whose digest identifies this
 // interpreter.
-func Contract() string { return contractV4 }
+func Contract() string { return ContractForMode(Mode) }
 
 // ContractDigest returns the lowercase SHA-256 digest bound into Reference.
-func ContractDigest() string { return taskdigest.ComputeSHA256([]byte(contractV4)) }
+func ContractDigest() string { return taskdigest.ComputeSHA256([]byte(Contract())) }
 
 // Reference returns the exact predicate reference for Codex exec JSONL.
 func Reference() predicateref.PredicateRef {
@@ -111,6 +119,10 @@ func WorkspaceWriteReference() predicateref.PredicateRef {
 
 // ContractForMode returns the immutable output contract for mode.
 func ContractForMode(mode string) string {
+	return contractV5(historicalV4ContractForMode(mode))
+}
+
+func historicalV4ContractForMode(mode string) string {
 	if mode == UnrestrictedMode {
 		contract := strings.Replace(workspaceWriteContractV4, `"mode":"workspace-write"`, `"mode":"unrestricted"`, 1)
 		return strings.Replace(contract, `"sandbox":"workspace-write"`, `"sandbox":"danger-full-access"`, 1)
@@ -131,6 +143,22 @@ func ReferenceForMode(mode string) predicateref.PredicateRef {
 		return predicateref.PredicateRef{}
 	}
 	return predicateref.PredicateRef{Adapter: Provider, Mode: mode, Version: PredicateVersion, SHA256: taskdigest.ComputeSHA256([]byte(contract))}
+}
+
+// HistoricalV4ReferenceForMode returns the frozen predecessor of the current
+// predicate, for tasks recorded with it.
+func HistoricalV4ReferenceForMode(mode string) predicateref.PredicateRef {
+	contract := historicalV4ContractForMode(mode)
+	if contract == "" {
+		return predicateref.PredicateRef{}
+	}
+	return predicateref.PredicateRef{Adapter: Provider, Mode: mode, Version: historicalV4PredicateVersion, SHA256: taskdigest.ComputeSHA256([]byte(contract))}
+}
+
+// SkipsGitCheck reports whether tasks with this predicate start codex exec
+// with --skip-git-repo-check.
+func SkipsGitCheck(reference predicateref.PredicateRef, mode string) bool {
+	return reference.Equal(ReferenceForMode(mode)) || reference.Equal(HistoricalV4ReferenceForMode(mode))
 }
 
 const reviewContract = `{"adapter":"codex:review","mode":"read-only","version":"review-runtime-v1","native":"Codex exec review JSONL producer","events":"the same completion-tolerant selected-field JSONL thread, turn, item, identity, usage, and terminal-result rules as Codex exec runtime-reported-v3","output":"the native review target supplies the review scope; the final answer is selected from stdout and no output-file artifact is declared","success":"exit_code=0, sealed error empty, exact expected and recorded thread identity, successful turn.completed, and final agent message non-whitespace","failure":"malformed JSONL, conflicting identities, terminal failure/interruption, missing final, nonzero exit, seal error, or an exceeded relevant item-state bound rejects"}` + "\n"
@@ -197,7 +225,7 @@ func LegacyReference() predicateref.PredicateRef {
 
 // WorkspaceWriteContract returns the canonical workspace-write output
 // contract bytes for callers that need to inspect the registered predicate.
-func WorkspaceWriteContract() string { return workspaceWriteContractV4 }
+func WorkspaceWriteContract() string { return ContractForMode(WorkspaceWriteMode) }
 
 // validThreadID accepts the canonical UUID-shaped identifiers emitted by
 // Codex. Matching against expected and recorded identities remains exact.
