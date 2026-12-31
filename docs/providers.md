@@ -208,12 +208,14 @@ a waiting Pi 2 minutes after the first such question unless the task's own limit
 comes first. Either way the result is rejected with `startup_blocked_by_extension`.
 Read the question with `attach`, then change or disable the extension.
 
-An extension can also ask while Pi closes, after the work is finished or after Pi
-refused the task. Pi reads no answer then, and the result carries the `extension_question_at_exit` diagnostic. If
-Pi closes by itself, the answer is published as usual. If a question without a time
-limit keeps Pi open, Delegate stops it after the same 2 minutes, or your own limit
-does so first. A task stopped this way has no result; `attach` still shows what Pi
-wrote.
+An extension can also ask while Pi closes. Pi reads no answer then, and the result
+carries the `extension_question_at_exit` diagnostic. If Pi closes by itself, the
+answer is published as usual. If a question without a time limit keeps Pi open,
+Delegate stops it after the same 2 minutes, or your own limit does so first. A task
+stopped this way has no result; `attach` still shows what Pi wrote.
+
+If Pi refuses the task or its conversation with Delegate fails, Pi also gets 2
+minutes to close.
 
 An extension can also start another run after Pi finished. Delegate checks once
 whether Pi is still working and includes a run that has started by then. A run

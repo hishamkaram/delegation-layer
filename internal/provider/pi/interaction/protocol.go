@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -28,7 +29,7 @@ import (
 const (
 	identityID  = "delegate-session"
 	briefID     = "delegate-brief"
-	stateID     = "delegate-state"
+	statePrefix = "delegate-state-"
 	steerPrefix = "delegate-steer-"
 )
 
@@ -72,12 +73,8 @@ type protocol struct {
 	// compacting is true while Pi summarizes the session, which can follow
 	// settlement and can be followed by another run.
 	compacting bool
-	// stateChecks counts the idle questions Pi still owes an answer, and
-	// staleChecks those among them that Pi can answer before it reads the last
-	// reply to an extension.
-	stateChecks, staleChecks int
-	// declined is true once an extension's question was turned down.
-	declined bool
+	// declined counts the questions of extensions that were turned down.
+	declined int
 	// blocked is true while Pi has not started and an extension has asked a
 	// question without a time limit, which can hold it forever.
 	blocked bool
@@ -205,14 +202,18 @@ func (p *protocol) ready() exectransport.InteractionUpdate {
 // Any later run or compaction takes it back.
 func (p *protocol) settled() bool { return p.turns.Settled() && !p.compacting }
 
+// stateID names the idle check that follows every reply sent so far. Pi reads its
+// input in order, so its answer proves that it has read them all. The sealed
+// output holds the ID, so a replay ends the run at the same answer.
+func (p *protocol) stateID() string { return statePrefix + strconv.Itoa(p.declined) }
+
 // checkIdle asks Pi whether it is idle once it settled and owes no answer. The
 // events alone cannot tell that an extension has just started another run.
 func (p *protocol) checkIdle() (exectransport.InteractionUpdate, error) {
 	if !p.settled() || p.guidance.unanswered() {
 		return exectransport.InteractionUpdate{}, nil
 	}
-	p.stateChecks++
-	frame, err := command(stateID, "get_state", "")
+	frame, err := command(p.stateID(), "get_state", "")
 	return exectransport.InteractionUpdate{Outbound: [][]byte{frame}}, err
 }
 
@@ -237,8 +238,8 @@ func (p *protocol) response(value providerjson.Value) (exectransport.Interaction
 		return p.submitBrief(data)
 	case id == briefID && p.phase == submitting:
 		return exectransport.InteractionUpdate{}, p.briefAnswer(success, data)
-	case id == stateID && p.phase == running && success:
-		return p.stateAnswer(data)
+	case strings.HasPrefix(id, statePrefix) && p.phase == running && success:
+		return p.stateAnswer(id, data)
 	default:
 		return exectransport.InteractionUpdate{}, taskinteraction.ErrInteractionRequest
 	}
@@ -287,7 +288,7 @@ func (p *protocol) briefAnswer(success bool, data providerjson.Value) error {
 // stateAnswer ends the run when Pi is idle. Pi answers in event order, so an
 // idle answer holds exactly when the events before it settled. While Pi is
 // busy, a later settlement asks again.
-func (p *protocol) stateAnswer(data providerjson.Value) (exectransport.InteractionUpdate, error) {
+func (p *protocol) stateAnswer(id string, data providerjson.Value) (exectransport.InteractionUpdate, error) {
 	state, err := decodeState(data)
 	if err != nil {
 		return exectransport.InteractionUpdate{}, invalidOutput(err)
@@ -295,12 +296,7 @@ func (p *protocol) stateAnswer(data providerjson.Value) (exectransport.Interacti
 	if state.session != p.session {
 		return exectransport.InteractionUpdate{}, taskfault.ErrIdentityMismatch
 	}
-	p.stateChecks = max(0, p.stateChecks-1)
-	if p.staleChecks > 0 {
-		p.staleChecks--
-		return exectransport.InteractionUpdate{}, nil
-	}
-	if state.busy || !p.settled() {
+	if id != p.stateID() || state.busy || !p.settled() {
 		return exectransport.InteractionUpdate{}, nil
 	}
 	p.phase = finished
@@ -419,7 +415,7 @@ func (p *protocol) extensionRequest(value providerjson.Value) (exectransport.Int
 	if !awaited {
 		return exectransport.InteractionUpdate{}, nil
 	}
-	p.declined = true
+	p.declined++
 	progress := exectransport.ProgressUnchanged
 	if p.phase == identifying && !dialog.Timed {
 		p.blocked, progress = true, exectransport.ProgressBlocked
@@ -432,16 +428,10 @@ func (p *protocol) extensionRequest(value providerjson.Value) (exectransport.Int
 	if err != nil {
 		return exectransport.InteractionUpdate{}, err
 	}
-	update := exectransport.InteractionUpdate{Outbound: [][]byte{frame}, Progress: progress}
-	if p.stateChecks == 0 {
-		return update, nil
-	}
-	// Done closes the input, so ask again: only an answer to a later question
-	// proves that Pi has read this reply.
-	p.staleChecks = p.stateChecks
+	// The end of the run closes the input, so an earlier idle check no longer
+	// counts: Pi may answer it before it reads this reply.
 	again, err := p.checkIdle()
-	update.Outbound = append(update.Outbound, again.Outbound...)
-	return update, err
+	return exectransport.InteractionUpdate{Outbound: append([][]byte{frame}, again.Outbound...), Progress: progress}, err
 }
 
 // Complete reports whether the run ended. A Pi that exits by itself after it

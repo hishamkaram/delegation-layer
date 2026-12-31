@@ -238,17 +238,24 @@ stderr; outcome.json remains terminal authority.
 
 ## Blocked provider
 
-A protocol reports through `InteractionUpdate.Progress` that a question nobody can
-answer may hold the provider, and later that the provider went on. Pi reports it for
-an extension's question at startup, when it reads no answer. Once Delegate has closed
-the provider's input, for whatever reason, the runner itself asks an optional
-`transport.ClosingObserver` about every record, because no answer can arrive then. The budget owner in `internal/execution` allows 2 minutes from the first
-report. Until the provider goes on, further reports do not extend it. Going on or
-exiting clears it unless it already elapsed, and a user's budget or silence limit
-wins a tie. A stopped provider publishes no answer, not even a finished one: its
-sealed output cannot tell this stop from a cancel. The runner asks the guardian to stop with the
-existing `recovery` cause, so the task is never reported as timed out. A guardian
-that cannot take the cause ends the task the same way.
+The runner allows 2 minutes to a provider that can neither go on nor close by itself.
+Two reports start this limit:
+
+- `InteractionUpdate.Progress` says that a question nobody can answer may hold the
+  provider, and later that it went on. Pi reports it for an extension's question at
+  startup, when it reads no answer.
+- `transport.ClosingObserver` opts in a provider that must close once its input is
+  closed. After a failed conversation the limit starts at once. After a completed
+  one, it starts only when the observer sees a question, so that a slow but healthy
+  close keeps its answer.
+
+The budget owner in `internal/execution` counts from the first report. Until the
+provider goes on, further reports do not extend it. Going on or exiting clears it
+unless it already elapsed, and a user's budget or silence limit wins a tie. A stopped
+provider publishes no answer, not even a finished one: its sealed output cannot tell
+this stop from a cancel. The runner asks the guardian to stop with the existing
+`recovery` cause, so the task is never reported as timed out. A guardian that cannot
+take the cause ends the task the same way.
 
 ## Optional provider-output silence
 

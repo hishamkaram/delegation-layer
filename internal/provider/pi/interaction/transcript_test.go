@@ -37,9 +37,14 @@ func stateAnswer(id, session string, streaming, compacting bool) string {
 
 var (
 	bound = stateAnswer("delegate-session", pifixture.UUID, false, false)
-	idle  = stateAnswer("delegate-state", pifixture.UUID, false, false)
-	busy  = stateAnswer("delegate-state", pifixture.UUID, true, false)
+	idle  = idleAfter(0)
+	busy  = stateAnswer("delegate-state-0", pifixture.UUID, true, false)
 )
+
+// idleAfter answers the idle check that follows that many replies to questions.
+func idleAfter(questions int) string {
+	return stateAnswer(fmt.Sprintf("delegate-state-%d", questions), pifixture.UUID, false, false)
+}
 
 func userMessage(text string) []string {
 	message := fmt.Sprintf(`{"role":"user","content":[{"type":"text","text":%q}]}`, text)

@@ -395,7 +395,7 @@ func sealAndPublish(td *taskdir.TaskDir, i *invocation, plan Plan, startErr erro
 	case silencepolicy.StopCauseOutputSilence:
 		diagnostic = "provider output silence timeout"
 	case blockedCause:
-		diagnostic = "provider stayed blocked after a question that nobody could answer"
+		diagnostic = "provider neither went on nor closed in time"
 	}
 	if err := td.ImportOutputArtifacts(); err != nil {
 		return nil, nil, err

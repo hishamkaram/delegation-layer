@@ -51,7 +51,7 @@ func (i interpreter) Evaluate(input predicate.Input, raw predicate.Evidence, out
 	switch {
 	case run.blocked:
 		result.Diagnostics = []outputdiagnostic.OutputDiagnostic{blockedStartup()}
-	case run.declined:
+	case run.declined > 0:
 		result.Diagnostics = append(result.Diagnostics, declinedDialog())
 	}
 	if run.askedAtExit {

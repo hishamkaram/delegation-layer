@@ -50,9 +50,10 @@ type Protocol interface {
 	Complete() error
 }
 
-// ClosingObserver opts a protocol into the records that a provider prints once its
-// input is closed, for whatever reason. Only the progress counts, because no
-// answer can reach the provider any more.
+// ClosingObserver opts a protocol into a limit on a provider that must close by
+// itself once its input is closed. After a failed conversation the limit starts at
+// once. After a completed one, it starts when a record shows that the provider
+// waits for an answer, which cannot arrive any more.
 type ClosingObserver interface {
 	ObserveClosing(providerjson.Value) Progress
 }

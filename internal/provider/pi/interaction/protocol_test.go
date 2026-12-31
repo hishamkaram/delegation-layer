@@ -63,7 +63,7 @@ func TestAContinuedRunRefusesAnotherSession(t *testing.T) {
 
 	changed := newRunningSession(t)
 	changed.print(answered("the answer")[1:]...)
-	changed.print(settled, stateAnswer("delegate-state", otherSession, false, false))
+	changed.print(settled, stateAnswer("delegate-state-0", otherSession, false, false))
 	requireFault(t, changed.fault, taskfault.ErrIdentityMismatch)
 }
 
@@ -289,7 +289,10 @@ func TestExtensionQuestionsAreDeclinedAtOnce(t *testing.T) {
 				t.Fatalf("sent=%v", sent)
 			}
 			s.print(answered("the answer")[1:]...)
-			s.print(settled, idle)
+			s.print(settled, idleAfter(1))
+			if !s.done {
+				t.Fatal("the task did not end")
+			}
 			result := s.judge()
 			pievidence.RequireCommitted(t, result, "the answer")
 			requireDiagnostics(t, result, "extension_question_declined")
@@ -319,15 +322,32 @@ func TestTheTaskEndsOnlyAfterPiReadEveryReply(t *testing.T) {
 	if !slices.Equal(kinds, []any{"extension_ui_response", "get_state", "extension_ui_response", "get_state"}) {
 		t.Fatalf("sent=%v", kinds)
 	}
-	// Pi answers in the order it reads: the first two came before the last reply.
-	s.print(idle, idle)
+	s.print(idle, idleAfter(1))
 	if s.done {
 		t.Fatal("the task ended before Pi read the last reply")
 	}
-	s.print(idle)
+	s.print(idleAfter(2))
 	if !s.done {
 		t.Fatal("the task did not end")
 	}
+	result := s.judge()
+	pievidence.RequireCommitted(t, result, "the answer")
+	requireDiagnostics(t, result, "extension_question_declined")
+}
+
+// Delegate asks for no idle check while Pi owes it an answer to guidance. The
+// sealed output does not show that, but it must end the run at the same place.
+func TestAReplayEndsTheRunWhereTheLiveTaskDid(t *testing.T) {
+	const question = `{"type":"extension_ui_request","id":"q1","method":"confirm","title":"Save?"}`
+	s := newRunningSession(t)
+	s.requireSteer(first, "use blue")
+	s.print(answered("the answer")[1:]...)
+	s.print(settled, question, steerAnswer(first, "handled"), idleAfter(1))
+	if s.fault != nil || !s.done {
+		t.Fatalf("fault=%v done=%t", s.fault, s.done)
+	}
+	// An extension starts another run too late to belong to the task.
+	s.print(agentStart)
 	result := s.judge()
 	pievidence.RequireCommitted(t, result, "the answer")
 	requireDiagnostics(t, result, "extension_question_declined")

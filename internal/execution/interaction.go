@@ -143,8 +143,7 @@ func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, s
 			}
 			c.stopAwaiting()
 			if c.fault != nil {
-				c.closeInput()
-				c.observeClosing()
+				c.expectClose()
 			}
 		}
 		close(c.protocolDone)
@@ -233,10 +232,15 @@ func (c *interactiveInvocation) completionDiagnostic() string {
 func (c *interactiveInvocation) completionError() error {
 	protocolErr := c.protocol.Complete()
 	writeErr := c.writeFault
-	if c.user != nil && protocolErr == nil && (errors.Is(writeErr, os.ErrClosed) || errors.Is(writeErr, io.ErrClosedPipe) || errors.Is(writeErr, syscall.EPIPE)) {
+	if c.user != nil && protocolErr == nil && pipeClosed(writeErr) {
 		writeErr = nil
 	}
 	return errors.Join(c.fault, writeErr, c.closeFault, protocolErr)
+}
+
+// pipeClosed reports a write that found the pipe closed at either end.
+func pipeClosed(err error) bool {
+	return errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, syscall.EPIPE)
 }
 
 func (c *interactiveInvocation) run() error {
@@ -517,6 +521,9 @@ func (c *interactiveInvocation) writerEnded() error {
 		return nil
 	}
 	c.stopAwaiting()
+	if c.writeFault != nil && !pipeClosed(c.writeFault) {
+		c.expectClose()
+	}
 	err := c.td.CloseInbox()
 	for {
 		select {
@@ -599,30 +606,20 @@ func (c *interactiveInvocation) flushWritten() error {
 	}
 }
 
-// followClosing looks for a question that a provider asks after its input was
-// closed. Nobody can answer it, and it can keep the provider from closing.
-func (c *interactiveInvocation) followClosing(v providerjson.Value) {
-	if observer, ok := c.protocol.(transport.ClosingObserver); ok && c.inputClosed.Load() {
-		c.followProgress(observer.ObserveClosing(v))
+// expectClose starts the limit for a provider whose conversation failed. Its
+// input closes, so it has nothing left to do, and it publishes no result.
+func (c *interactiveInvocation) expectClose() {
+	if _, ok := c.protocol.(transport.ClosingObserver); ok {
+		c.followProgress(transport.ProgressBlocked)
 	}
 }
 
-// observeClosing follows the provider after a fault, until it ends. Nothing it
-// prints changes the fault.
-func (c *interactiveInvocation) observeClosing() {
-	if _, ok := c.protocol.(transport.ClosingObserver); !ok || c.records == nil {
-		return
-	}
-	for {
-		select {
-		case <-c.budget.workContext.Done():
-			return
-		case v, open := <-c.records:
-			if !open {
-				return
-			}
-			c.followClosing(v)
-		}
+// followClosing looks for a question that a provider asks after its input was
+// closed. Nobody can answer it, and it can keep the provider from closing.
+// Without one, a provider that finished its work may take its time to close.
+func (c *interactiveInvocation) followClosing(v providerjson.Value) {
+	if observer, ok := c.protocol.(transport.ClosingObserver); ok && c.inputClosed.Load() {
+		c.followProgress(observer.ObserveClosing(v))
 	}
 }
 

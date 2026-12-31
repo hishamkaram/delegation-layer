@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -222,20 +223,43 @@ func (p *closingProtocol) ObserveClosing(v providerjson.Value) transport.Progres
 	return transport.ProgressBlocked
 }
 
+func TestAQuestionStartsTheLimitOnlyOnceTheInputIsClosed(t *testing.T) {
+	question := func(c *interactiveInvocation) {
+		data := []byte("late")
+		runfixture.Require(t, c.consumeRecord(providerjson.Value{Reader: bytes.NewReader(data), End: int64(len(data))}))
+	}
+	f := newBlockedFixture(t, 0)
+	protocol := &closingProtocol{}
+	c := &interactiveInvocation{protocol: protocol, user: protocol, budget: f.budget}
+	question(c)
+	f.budget.mu.Lock()
+	early := f.budget.blockedDeadline
+	f.budget.mu.Unlock()
+	if !early.IsZero() {
+		t.Fatalf("a question that can still be answered set a limit at %s", early)
+	}
+	c.inputClosed.Store(true)
+	question(c)
+	if armed, limit := awaitSilenceTimer(t, f.clock), f.clock.Now().Add(documentedLimit); !armed.Equal(limit) {
+		t.Fatalf("limit=%s, want %s", armed, limit)
+	}
+}
+
 func TestRunSealsWhyItEndedABlockedProvider(t *testing.T) {
-	// Each line makes Delegate close the provider's input for another reason.
-	for name, closing := range map[string]string{
-		"after it ended its turn":    "done\n",
-		"after the protocol refused": "unknown\nunknown\n",
-		"after the writer failed":    "send\n",
+	// A failed conversation needs no further question to start the limit.
+	for name, closing := range map[string][2]string{
+		"it asked after its turn": {"done\n", "late\n"},
+		"the protocol refused":    {"unknown\n", ""},
+		"the writer failed":       {"send\n", ""},
 	} {
 		t.Run(name, func(t *testing.T) { requireBlockedProviderSeal(t, closing) })
 	}
 }
 
 // requireBlockedProviderSeal runs a provider that asks, goes on after half the
-// limit, asks again once its input has ended and then never exits by itself.
-func requireBlockedProviderSeal(t *testing.T, closing string) {
+// limit, and never exits by itself once Delegate has closed its input. closing is
+// what it prints before and after that end.
+func requireBlockedProviderSeal(t *testing.T, closing [2]string) {
 	t.Helper()
 	td, permit, plan, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) {
 		meta.RequestedConfig.Interactive = true
@@ -255,14 +279,14 @@ func requireBlockedProviderSeal(t *testing.T, closing string) {
 					return err
 				}
 				<-goOn
-				if _, err := io.WriteString(dst, "resumed\n"+closing); err != nil {
+				if _, err := io.WriteString(dst, "resumed\n"+closing[0]); err != nil {
 					return err
 				}
 				// The fixture process ends when its input does.
 				if _, err := io.Copy(dst, src); err != nil {
 					return err
 				}
-				if _, err := io.WriteString(dst, "late\n"); err != nil {
+				if _, err := io.WriteString(dst, closing[1]); err != nil {
 					return err
 				}
 				<-exited
@@ -295,7 +319,7 @@ func requireBlockedProviderSeal(t *testing.T, closing string) {
 	runfixture.Require(t, err)
 	var seal exitrecord.ProviderExitRecord
 	runfixture.Require(t, json.Unmarshal(data, &seal))
-	const want = "provider stayed blocked after a question that nobody could answer"
+	const want = "provider neither went on nor closed in time"
 	if seal.Error != want {
 		t.Fatalf("seal=%+v", seal)
 	}
