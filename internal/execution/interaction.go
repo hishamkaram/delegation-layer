@@ -548,14 +548,7 @@ func (c *interactiveInvocation) queue(frame interactionFrame) error {
 func (c *interactiveInvocation) deliver() error {
 	message, err := c.td.NextInteraction()
 	if refusedOnly(err, taskinteraction.ErrInteractionClosed) {
-		c.finished = true
-		c.stopAwaiting()
-		c.closeInput()
-		// The command that saved a stop can end before it stops the provider. A
-		// deadline closes the inbox too, but there the budget ends the task.
-		stops, stopErr := c.td.ReadStopRecords()
-		c.stopped = len(stops) > 0
-		return errors.Join(c.closeFault, stopErr)
+		return c.endClosedInbox()
 	}
 	if refusedOnly(err, taskinteraction.ErrInteractionUnavailable) {
 		return nil
@@ -577,6 +570,23 @@ func (c *interactiveInvocation) deliver() error {
 		return c.reject(message.ID, err.Error())
 	}
 	return c.queue(interactionFrame{data: frame, messageID: message.ID})
+}
+
+// endClosedInbox ends the conversation after a saved stop or a passed deadline
+// closed the inbox. The command that saved the stop can end before it stops the
+// provider, so a stop also starts the limit. The budget ends a task whose deadline
+// passed. A crash can still remove a stop that is only visible. It ends nothing,
+// and the next poll repeats the proof.
+func (c *interactiveInvocation) endClosedInbox() error {
+	stops, err := c.td.ReadDurableStopRecordsContext(context.Background())
+	if errors.Is(err, prooferr.ErrUncertainDurability) {
+		return nil
+	}
+	c.stopped = len(stops) > 0
+	c.finished = true
+	c.stopAwaiting()
+	c.closeInput()
+	return errors.Join(c.closeFault, err)
 }
 
 // drop ends a frame that the writer will never take. A machine protocol cannot
@@ -702,7 +712,8 @@ func (c *interactiveInvocation) flushWritten() error {
 }
 
 // followClosing looks for a question that a provider asks after its input was
-// closed, or after the writer ended, which closes it a moment later. Nobody can answer it, and it can keep the provider from closing.
+// closed, or after the writer ended, which closes it a moment later. Nobody can
+// answer it, and it can keep the provider from closing.
 // Without one, a provider that finished its work may take its time to close.
 // A question during the turn needs no mark: the lost input limits that turn, and
 // a turn that completes later went on past the question.

@@ -299,9 +299,11 @@ It applies to every native protocol. Five things start this limit:
 - A conversation that failed: its input closes and it publishes no result. This
   includes a start that failed after the provider ran, and output that could not be
   saved or that ended before the turn did.
-- A saved stop that the runner finds during an interactive turn, because the command
-  that saved it can end before it stops the provider. A turn that completes, and a
-  provider that closes, within the limit still publishes the result.
+- A saved stop that the runner finds and proves durable during an interactive turn,
+  because the command that saved it can end before it stops the provider. A stop that
+  is only visible ends nothing, and the runner repeats the proof at its next poll. A
+  turn that completes, and a provider that closes, within the limit still publishes
+  the result.
 - A write that shows that the provider closed its input before its turn ended. A
   turn that still completes drops the limit, and a run that starts after it brings
   the limit back.

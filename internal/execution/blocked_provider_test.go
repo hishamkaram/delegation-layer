@@ -25,6 +25,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
@@ -524,6 +525,39 @@ func TestASavedStopStartsTheLimit(t *testing.T) {
 	runfixture.Require(t, c.pollInbox())
 	c.limitProvider()
 	closingInvocation{c, t}.requireLimit(true)
+}
+
+// stopProofFault fails the proof that a saved stop is durable while it is on.
+type stopProofFault struct {
+	faultfixture.BaseFaultInjector
+	on atomic.Bool
+}
+
+func (f *stopProofFault) OnDirBarrier(path string) error {
+	if f.on.Load() && filepath.Base(path) == "stop" {
+		return errors.New("injected stop directory barrier failure")
+	}
+	return nil
+}
+
+// A crash can still remove a stop that is only visible, so it ends nothing.
+func TestAStopThatIsNotProvenDurableEndsNothing(t *testing.T) {
+	fault := &stopProofFault{}
+	_, c := preparedInteraction(t, fault)
+	c.budget = newBlockedFixture(t, 0).budget
+	runfixture.Require(t, c.consume([]byte("ready\n")))
+	stop, err := c.td.PrepareStop(strings.Repeat("c", 32), "user", time.Time{})
+	runfixture.Require(t, err)
+	runfixture.Require(t, stop.Release())
+	for _, proven := range []bool{false, false, true} {
+		fault.on.Store(!proven)
+		runfixture.Require(t, c.pollInbox())
+		c.limitProvider()
+		if c.finished != proven || c.inputClosed.Load() != proven {
+			t.Fatalf("proven=%t: finished=%t, input closed=%t", proven, c.finished, c.inputClosed.Load())
+		}
+		closingInvocation{c, t}.requireLimit(proven)
+	}
 }
 
 // The wall clock runs on while a machine sleeps, and the budget does not. The
