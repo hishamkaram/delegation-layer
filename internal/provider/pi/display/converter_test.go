@@ -56,7 +56,7 @@ func TestProblemsAreShownAsNotices(t *testing.T) {
 		"extension warning":       {`{"type":"extension_ui_request","id":"1","method":"notify","message":"careful","notifyType":"warning"}`, []string{"warning: careful"}},
 		"extension info":          {`{"type":"extension_ui_request","id":"1","method":"notify","message":"hello","notifyType":"info"}`, nil},
 		"extension status":        {`{"type":"extension_ui_request","id":"1","method":"setStatus","statusKey":"k","statusText":"x"}`, nil},
-		"declined question":       {`{"type":"extension_ui_request","id":"1","method":"confirm","title":"Trust this folder?","message":"It is new."}`, []string{"warning: " + declined + "Trust this folder?"}},
+		"declined question":       {`{"type":"extension_ui_request","id":"1","method":"confirm","title":"Trust this folder?","message":"It is new."}`, []string{"warning: " + unanswered + "Trust this folder?"}},
 		"unknown event":           {`{"type":"brand_new_event"}`, []string{"unknown brand_new_event"}},
 		"extension's own message": {`{"type":"message_end","message":{"role":"custom","customType":"note","content":"hi"}}`, nil},
 	} {
@@ -66,7 +66,7 @@ func TestProblemsAreShownAsNotices(t *testing.T) {
 
 func TestALongQuestionStaysOneNotice(t *testing.T) {
 	got := shown(t, `{"type":"extension_ui_request","id":"1","method":"input","title":"`+strings.Repeat("x", 3*maxTitleBytes)+`"}`)
-	if len(got) != 1 || !strings.HasPrefix(got[0], "warning: "+declined+"xxx") || len(got[0]) > len("warning: ")+len(declined)+maxTitleBytes {
+	if len(got) != 1 || !strings.HasPrefix(got[0], "warning: "+unanswered+"xxx") || len(got[0]) > len("warning: ")+len(unanswered)+maxTitleBytes {
 		t.Fatalf("%d notices, first has %d bytes", len(got), len(got[0]))
 	}
 }

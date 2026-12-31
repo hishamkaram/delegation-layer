@@ -319,7 +319,7 @@ func (c *interactiveInvocation) newInboxTimer() expiry.Timer {
 }
 
 func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error {
-	c.followStartup(update.Startup)
+	c.followProgress(update.Progress)
 	if c.user == nil {
 		return c.applyMachine(update)
 	}
@@ -353,16 +353,16 @@ func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error 
 	return nil
 }
 
-func (c *interactiveInvocation) followStartup(startup transport.Startup) {
+func (c *interactiveInvocation) followProgress(progress transport.Progress) {
 	if c.budget == nil {
 		return
 	}
-	switch startup {
-	case transport.StartupUnchanged:
-	case transport.StartupBlocked:
-		c.budget.startupBlocked()
-	case transport.StartupFinished:
-		c.budget.startupFinished()
+	switch progress {
+	case transport.ProgressUnchanged:
+	case transport.ProgressBlocked:
+		c.budget.providerBlocked()
+	case transport.ProgressResumed:
+		c.budget.providerResumed()
 	}
 }
 

@@ -96,7 +96,7 @@ type session struct {
 	ready    int
 	fates    map[string]taskinteraction.InteractionDelivery
 	recorded []tasksession.SessionIdentity
-	startup  []exectransport.Startup
+	progress []exectransport.Progress
 	done     bool
 	fault    error
 }
@@ -160,8 +160,8 @@ func (s *session) print(lines ...string) {
 		}
 		s.keep(update.Outbound)
 		s.done = s.done || update.Done
-		if update.Startup != exectransport.StartupUnchanged {
-			s.startup = append(s.startup, update.Startup)
+		if update.Progress != exectransport.ProgressUnchanged {
+			s.progress = append(s.progress, update.Progress)
 		}
 		for _, event := range update.Events {
 			switch event.Kind {
@@ -215,11 +215,18 @@ func (s *session) judge() pievidence.Result {
 
 func judge(t *testing.T, expected tasksession.SessionExpectation, lines ...string) pievidence.Result {
 	t.Helper()
+	return judgeExit(t, 0, expected, lines...)
+}
+
+func judgeExit(t *testing.T, exitCode int, expected tasksession.SessionExpectation, lines ...string) pievidence.Result {
+	t.Helper()
 	stdout := []byte(strings.Join(lines, "\n") + "\n")
 	interpreter := NewInterpreter(picontract.ModeReadOnly)
+	seal := pievidence.Seal(interpreter.Reference(), stdout, nil)
+	seal.ExitCode = exitCode
 	var answer bytes.Buffer
 	interpretation, err := interpreter.Evaluate(
-		predicate.Input{Seal: pievidence.Seal(interpreter.Reference(), stdout, nil), ExpectedSession: expected}, pievidence.Evidence{Stdout: stdout}, &answer,
+		predicate.Input{Seal: seal, ExpectedSession: expected}, pievidence.Evidence{Stdout: stdout}, &answer,
 	)
 	if err != nil {
 		t.Fatal(err)

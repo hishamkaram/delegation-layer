@@ -94,7 +94,7 @@ func (l *recordingLifetime) TerminateForCause(_ context.Context, cause string) e
 	return nil
 }
 
-// Ending a blocked startup is not an expired limit, so it must leave no stop
+// Ending a blocked provider is not an expired limit, so it must leave no stop
 // record that a reader would show as a timeout.
 func TestRecoveryStopNamesItsCauseAndSavesNoRequest(t *testing.T) {
 	store, td, _ := lifecyclefixture.NewAppTestTask(t, false)

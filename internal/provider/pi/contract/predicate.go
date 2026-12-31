@@ -159,7 +159,7 @@ func extensionMessageContractV10(prior string) string {
 		"message events may occur between turn_start and turn_end; a message_start and its message_end with role custom are an extension message, which may also occur outside a turn, after agent_end and after agent_settled, and which is never an answer or usage; an incomplete extension message rejects;", 1)
 	return strings.Replace(contract,
 		"stopReason=stop is required for the final turn;",
-		"stopReason=stop is required for the final turn; a turn with stopReason=length and no error does not reject when a later turn of the same cycle completes;", 1)
+		"stopReason=stop is required for the final turn; a turn with stopReason=length and no error does not reject when a later turn of the same cycle completes and no turn of that cycle failed for another reason;", 1)
 }
 
 func readOnlyContractV10Current() string {

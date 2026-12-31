@@ -55,7 +55,12 @@ type eventState struct {
 	nativeOutcomeFailed       bool
 	extensionMessages         bool
 	extensionMessageOpen      bool
-	retryPending              bool
+	// turnFailed is true once a turn of this cycle failed for a reason other
+	// than the output limit. No later turn makes up for it.
+	turnFailed bool
+	// answerCut is true once the output limit cut a text off.
+	answerCut    bool
+	retryPending bool
 	// interactive holds what only an RPC task keeps. It is nil for JSON mode.
 	interactive *interactiveState
 

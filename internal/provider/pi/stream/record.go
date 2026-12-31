@@ -14,6 +14,9 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 )
 
+// stopReasonLength ends a turn at the model's output limit.
+const stopReasonLength = "length"
+
 func parseStdout(reader io.Reader, options ...parserOptions) (eventState, error) {
 	state := eventState{current: true, allowNativeRetry: true, settledTerminal: true, rejectTrailingRetryEnd: true, requireAgentEndErrorMatch: true}
 	if len(options) > 0 {
@@ -187,6 +190,7 @@ func beginPiCurrentCycle(state *eventState) {
 	state.currentTurnMessageEnd = 0
 	state.retryPending = false
 	state.nativeOutcomeFailed = false
+	state.turnFailed = false
 	state.providerFail = state.stickyProviderFail
 }
 
@@ -238,7 +242,7 @@ func applyPiCurrentTurnStart(state *eventState) {
 		return
 	}
 	if state.turnEnded {
-		if state.extensionMessages && state.turnStopReason == "length" && state.turnErrorMessage == "" {
+		if state.extensionMessages && state.turnStopReason == stopReasonLength && !state.turnFailed {
 			state.providerFail = state.stickyProviderFail
 		}
 		state.turnEnded = false
@@ -382,6 +386,8 @@ func applyPiCurrentTurnEnd(state *eventState, fields map[string]providerjson.Val
 	state.turnStopReason = message.stopReason
 	state.turnErrorMessage = message.errorMessage
 	state.turnEnded = true
+	state.turnFailed = state.turnFailed || message.errorMessage != "" || (failedAssistantStopReason(message.stopReason) && message.stopReason != stopReasonLength)
+	state.answerCut = state.answerCut || (message.stopReason == stopReasonLength && message.text.Nonblank())
 	state.interactive.observeTurn(value, message)
 }
 

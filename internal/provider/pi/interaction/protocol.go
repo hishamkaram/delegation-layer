@@ -77,7 +77,10 @@ type protocol struct {
 	// blocked is true while Pi has not started and an extension has asked a
 	// question without a time limit, which can hold it forever.
 	blocked bool
-	replay  bool
+	// askedAtExit is true once an extension asked a question after the run was
+	// over. Pi reads no answer any more.
+	askedAtExit bool
+	replay      bool
 }
 
 // NewProtocol returns the live protocol of one task. record saves the session
@@ -124,7 +127,7 @@ func (p *protocol) Receive(line []byte) (exectransport.InteractionUpdate, error)
 
 func (p *protocol) ReceiveRecord(value providerjson.Value) (exectransport.InteractionUpdate, error) {
 	if p.phase == finished {
-		return exectransport.InteractionUpdate{}, nil
+		return p.lateRecord(value), nil
 	}
 	event, err := pievent.DecodeRecord(value, true)
 	if err != nil {
@@ -140,6 +143,25 @@ func (p *protocol) ReceiveRecord(value providerjson.Value) (exectransport.Intera
 	default:
 		return p.runEvent(event)
 	}
+}
+
+// lateRecord looks only for a question that an extension asks while Pi closes,
+// because it can keep Pi from closing. Nothing else that Pi prints after the
+// run, valid or not, changes the run.
+func (p *protocol) lateRecord(value providerjson.Value) exectransport.InteractionUpdate {
+	event, err := pievent.DecodeRecord(value, true)
+	if err != nil || event.Type != pievent.ExtensionRequest {
+		return exectransport.InteractionUpdate{}
+	}
+	dialog, awaited, err := pievent.DecodeDialog(value)
+	if err != nil || !awaited {
+		return exectransport.InteractionUpdate{}
+	}
+	p.askedAtExit = true
+	if dialog.Timed {
+		return exectransport.InteractionUpdate{}
+	}
+	return exectransport.InteractionUpdate{Progress: exectransport.ProgressBlocked}
 }
 
 // runEvent applies one event of the run that the brief started. Pi starts that
@@ -235,7 +257,7 @@ func (p *protocol) submitBrief(data providerjson.Value) (exectransport.Interacti
 	p.phase, p.blocked = submitting, false
 	frame, err := command(briefID, "prompt", p.brief)
 	p.brief = ""
-	return exectransport.InteractionUpdate{Outbound: [][]byte{frame}, Startup: exectransport.StartupFinished}, err
+	return exectransport.InteractionUpdate{Outbound: [][]byte{frame}, Progress: exectransport.ProgressResumed}, err
 }
 
 func (p *protocol) briefAnswer(success bool, data providerjson.Value) error {
@@ -388,16 +410,16 @@ func (p *protocol) extensionRequest(value providerjson.Value) (exectransport.Int
 		return exectransport.InteractionUpdate{}, nil
 	}
 	p.declined = true
-	startup := exectransport.StartupUnchanged
+	progress := exectransport.ProgressUnchanged
 	if p.phase == identifying && !dialog.Timed {
-		p.blocked, startup = true, exectransport.StartupBlocked
+		p.blocked, progress = true, exectransport.ProgressBlocked
 	}
 	frame, err := json.Marshal(struct {
 		Type      string `json:"type"`
 		ID        string `json:"id"`
 		Cancelled bool   `json:"cancelled"`
 	}{"extension_ui_response", dialog.ID, true})
-	return exectransport.InteractionUpdate{Outbound: [][]byte{frame}, Startup: startup}, err
+	return exectransport.InteractionUpdate{Outbound: [][]byte{frame}, Progress: progress}, err
 }
 
 // Complete reports whether the run ended. A Pi that exits by itself after it

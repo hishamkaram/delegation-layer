@@ -54,6 +54,9 @@ func (i interpreter) Evaluate(input predicate.Input, raw predicate.Evidence, out
 	case run.declined:
 		result.Diagnostics = append(result.Diagnostics, declinedDialog())
 	}
+	if run.askedAtExit {
+		result.Diagnostics = append(result.Diagnostics, questionAtExit())
+	}
 	return result, nil
 }
 

@@ -67,3 +67,12 @@ func blockedStartup() outputdiagnostic.OutputDiagnostic {
 		Message: "A Pi extension asked a question while Pi was starting, and Pi did not continue. Delegate declines such questions. Read the question with delegate attach, then change or disable the extension.",
 	}
 }
+
+// questionAtExit is reported beside any result. Only a Pi that closed by itself
+// publishes its answer, because a stopped one can also have been cancelled.
+func questionAtExit() outputdiagnostic.OutputDiagnostic {
+	return outputdiagnostic.OutputDiagnostic{
+		Code:    "extension_question_at_exit",
+		Message: "A Pi extension asked a question while Pi was closing, when nobody could answer. If that kept Pi from closing, there is no result, but delegate attach still shows what Pi wrote. Change or disable the extension.",
+	}
+}

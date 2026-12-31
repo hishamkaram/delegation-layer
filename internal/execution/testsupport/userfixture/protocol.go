@@ -11,7 +11,8 @@ import (
 
 // Protocol is a line protocol: "ask ID" opens a question, "offer ID" opens one
 // whose options have values, "resolved ID" confirms either and "done" ends the
-// turn. "blocked" and "started" report the provider's startup.
+// turn. "blocked" and "resumed" report whether the
+// provider can go on.
 type Protocol struct {
 	Done bool
 	// EncodeFault refuses every message the provider would be sent.
@@ -33,9 +34,9 @@ func (p *Protocol) Receive(line []byte) (transport.InteractionUpdate, error) {
 	case "ready":
 		return transport.InteractionUpdate{Events: []taskinteraction.InteractionEvent{{Kind: "ready", TurnID: "turn-1", Capabilities: &taskinteraction.InteractionCapabilities{Clarification: true, Steering: true}}}}, nil
 	case "blocked":
-		return transport.InteractionUpdate{Startup: transport.StartupBlocked}, nil
-	case "started":
-		return transport.InteractionUpdate{Startup: transport.StartupFinished}, nil
+		return transport.InteractionUpdate{Progress: transport.ProgressBlocked}, nil
+	case "resumed":
+		return transport.InteractionUpdate{Progress: transport.ProgressResumed}, nil
 	case "done":
 		p.Done = true
 		return transport.InteractionUpdate{Done: true}, nil

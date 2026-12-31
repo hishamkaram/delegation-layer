@@ -20,20 +20,20 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
-// startupLimit is the documented wait. A test must not follow a changed value.
-const startupLimit = 2 * time.Minute
+// documentedLimit is the documented wait. A test must not follow a changed value.
+const documentedLimit = 2 * time.Minute
 
-type startupFixture struct {
+type blockedFixture struct {
 	t       *testing.T
 	clock   *silenceTestClock
 	budget  *budgetOwner
 	stopped chan silenceRunStop
 }
 
-// newStartupFixture arms a budget, or none when it is zero.
-func newStartupFixture(t *testing.T, budget time.Duration) *startupFixture {
+// newBlockedFixture arms a budget, or none when it is zero.
+func newBlockedFixture(t *testing.T, budget time.Duration) *blockedFixture {
 	t.Helper()
-	f := &startupFixture{t: t, clock: newSilenceTestClock(), stopped: make(chan silenceRunStop, 1)}
+	f := &blockedFixture{t: t, clock: newSilenceTestClock(), stopped: make(chan silenceRunStop, 1)}
 	opts := Options{Stopper: silenceTestStopper{prepare: func(deadline time.Time, cause string) (expiry.BudgetRequest, error) {
 		return func(context.Context) error { f.stopped <- silenceRunStop{deadline, cause}; return nil }, nil
 	}}}
@@ -49,7 +49,7 @@ func newStartupFixture(t *testing.T, budget time.Duration) *startupFixture {
 	return f
 }
 
-func (f *startupFixture) requireStop(cause string, deadline time.Time) {
+func (f *blockedFixture) requireStop(cause string, deadline time.Time) {
 	f.t.Helper()
 	select {
 	case stop := <-f.stopped:
@@ -62,111 +62,132 @@ func (f *startupFixture) requireStop(cause string, deadline time.Time) {
 }
 
 // requireNoStop joins the timer owner first, so no stop can come later.
-func (f *startupFixture) requireNoStop() {
+func (f *blockedFixture) requireNoStop() {
 	f.t.Helper()
 	f.budget.complete(Options{})
 	runfixture.Require(f.t, f.budget.await())
 	select {
 	case stop := <-f.stopped:
-		f.t.Fatalf("stopped a provider that started: %+v", stop)
+		f.t.Fatalf("stopped a provider that went on: %+v", stop)
 	default:
 	}
 }
 
-func (f *startupFixture) awaitDropped() {
+func (f *blockedFixture) awaitDropped() {
 	f.t.Helper()
 	select {
 	case <-f.clock.stopped:
 	case <-time.After(hanglimit.Duration):
-		f.t.Fatal("the startup limit stayed armed")
+		f.t.Fatal("the blocked limit stayed armed")
 	}
 }
 
-func TestBlockedStartupEndsAfterAFixedLimitWithoutABudget(t *testing.T) {
-	f := newStartupFixture(t, 0)
-	limit := f.clock.Now().Add(startupLimit)
-	f.budget.startupBlocked()
+func TestABlockedProviderEndsAfterAFixedLimitWithoutABudget(t *testing.T) {
+	f := newBlockedFixture(t, 0)
+	limit := f.clock.Now().Add(documentedLimit)
+	f.budget.providerBlocked()
 	if armed := awaitSilenceTimer(t, f.clock); !armed.Equal(limit) {
 		t.Fatalf("limit=%s, want %s", armed, limit)
 	}
-	f.clock.advance(startupLimit - time.Second)
-	f.budget.startupBlocked()
+	f.clock.advance(documentedLimit - time.Second)
+	f.budget.providerBlocked()
 	f.clock.advance(time.Second)
 	f.requireStop("recovery", limit)
 }
 
-func TestFinishedStartupDropsTheLimitForGood(t *testing.T) {
-	f := newStartupFixture(t, 0)
-	f.budget.startupBlocked()
+func TestAProviderThatGoesOnDropsTheLimit(t *testing.T) {
+	f := newBlockedFixture(t, 0)
+	f.budget.providerBlocked()
 	awaitSilenceTimer(t, f.clock)
-	f.budget.startupFinished()
+	f.budget.providerResumed()
 	f.awaitDropped()
-	f.budget.startupBlocked()
-	f.clock.advance(2 * startupLimit)
+	f.clock.advance(2 * documentedLimit)
 	f.requireNoStop()
 }
 
-func TestAnExitedProviderIsNotStoppedForItsStartup(t *testing.T) {
-	f := newStartupFixture(t, 0)
-	f.budget.startupBlocked()
+func TestAProviderThatBlocksAgainGetsAFullLimit(t *testing.T) {
+	f := newBlockedFixture(t, 0)
+	f.budget.providerBlocked()
+	awaitSilenceTimer(t, f.clock)
+	f.budget.providerResumed()
+	f.awaitDropped()
+	f.clock.advance(2 * documentedLimit)
+	limit := f.clock.Now().Add(documentedLimit)
+	f.budget.providerBlocked()
+	if armed := awaitSilenceTimer(t, f.clock); !armed.Equal(limit) {
+		t.Fatalf("limit=%s, want %s", armed, limit)
+	}
+	f.clock.advance(documentedLimit)
+	f.requireStop("recovery", limit)
+}
+
+func TestAnExitedProviderIsNotStoppedAsBlocked(t *testing.T) {
+	f := newBlockedFixture(t, 0)
+	f.budget.providerBlocked()
 	awaitSilenceTimer(t, f.clock)
 	f.budget.providerWaited()
 	f.awaitDropped()
-	f.clock.advance(2 * startupLimit)
+	// Its last output can still arrive after it exited.
+	f.budget.providerBlocked()
+	f.clock.advance(2 * documentedLimit)
 	f.requireNoStop()
 }
 
-func TestALateStartCannotReviveABlockedStartup(t *testing.T) {
-	f := newStartupFixture(t, 0)
-	limit := f.clock.Now().Add(startupLimit)
-	f.budget.startupBlocked()
+func TestGoingOnLateCannotReviveABlockedProvider(t *testing.T) {
+	f := newBlockedFixture(t, 0)
+	limit := f.clock.Now().Add(documentedLimit)
+	f.budget.providerBlocked()
 	awaitSilenceTimer(t, f.clock)
 	// Move the clock without delivering the timer.
 	f.clock.mu.Lock()
 	f.clock.now = limit
 	f.clock.mu.Unlock()
-	f.budget.startupFinished()
+	f.budget.providerResumed()
 	f.requireStop("recovery", limit)
 }
 
-func TestLimitsOfTheUserWinOverTheStartupLimit(t *testing.T) {
+func TestLimitsOfTheUserWinOverTheBlockedLimit(t *testing.T) {
 	t.Run("budget", func(t *testing.T) {
-		f := newStartupFixture(t, startupLimit)
-		deadline := f.clock.Now().Add(startupLimit)
-		f.budget.startupBlocked()
+		f := newBlockedFixture(t, documentedLimit)
+		deadline := f.clock.Now().Add(documentedLimit)
+		f.budget.providerBlocked()
 		awaitSilenceTimer(t, f.clock)
-		f.clock.advance(startupLimit)
+		f.clock.advance(documentedLimit)
 		f.requireStop("budget", deadline)
 	})
 	t.Run("output silence", func(t *testing.T) {
-		f := newStartupFixture(t, time.Hour)
-		deadline := f.clock.Now().Add(startupLimit)
-		f.budget.configureOutputSilence(startupLimit)
+		f := newBlockedFixture(t, time.Hour)
+		deadline := f.clock.Now().Add(documentedLimit)
+		f.budget.configureOutputSilence(documentedLimit)
 		f.budget.providerStarted()
 		awaitSilenceTimer(t, f.clock)
-		f.budget.startupBlocked()
+		f.budget.providerBlocked()
 		awaitSilenceTimer(t, f.clock)
-		f.clock.advance(startupLimit)
+		f.clock.advance(documentedLimit)
 		f.requireStop(silencepolicy.StopCauseOutputSilence, deadline)
 	})
 }
 
-func TestRunSealsWhyItEndedABlockedStartup(t *testing.T) {
+func TestRunSealsWhyItEndedABlockedProvider(t *testing.T) {
 	td, permit, plan, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) {
 		meta.RequestedConfig.Interactive = true
 		meta.RequestedConfig.Budget = "1h0m0s"
 	})
 	clock := newSilenceTestClock()
-	exited, stopped := make(chan struct{}), make(chan string, 1)
+	exited, goOn, stopped := make(chan struct{}), make(chan struct{}), make(chan string, 1)
 	opts := Options{Clock: clock, Interaction: &userfixture.Protocol{}, Hooks: Hooks{
 		Wait: func(cmd *exec.Cmd) error {
 			<-exited
 			return cmd.Wait()
 		},
-		// The provider asks and then prints nothing more.
+		// The provider goes on after one question, ends its turn and asks again.
 		Capture: func(name string, dst io.Writer, src io.Reader) error {
 			if name == "stdout" {
 				if _, err := io.WriteString(dst, "blocked\n"); err != nil {
+					return err
+				}
+				<-goOn
+				if _, err := io.WriteString(dst, "resumed\ndone\nblocked\n"); err != nil {
 					return err
 				}
 			}
@@ -178,13 +199,17 @@ func TestRunSealsWhyItEndedABlockedStartup(t *testing.T) {
 	}}}
 	done := make(chan outcome.Result, 1)
 	go func() { done <- Run(td, permit, plan, opts) }()
-	advanceToStartupLimit(t, clock)
+	awaitBlockedLimit(t, clock)
+	clock.advance(documentedLimit / 2)
+	close(goOn)
+	awaitBlockedLimit(t, clock)
+	clock.advance(documentedLimit)
 	select {
 	case result := <-done:
 		runfixture.Require(t, result.Error)
 		runfixture.Require(t, result.StopError)
 	case <-time.After(hanglimit.Duration):
-		t.Fatal("a blocked startup did not end")
+		t.Fatal("a blocked provider did not end")
 	}
 	if cause := <-stopped; cause != "recovery" {
 		t.Fatalf("cause=%q", cause)
@@ -193,7 +218,7 @@ func TestRunSealsWhyItEndedABlockedStartup(t *testing.T) {
 	runfixture.Require(t, err)
 	var seal exitrecord.ProviderExitRecord
 	runfixture.Require(t, json.Unmarshal(data, &seal))
-	const want = "provider startup stayed blocked after a question that nobody could answer"
+	const want = "provider stayed blocked after a question that nobody could answer"
 	if seal.Error != want {
 		t.Fatalf("seal=%+v", seal)
 	}
@@ -202,11 +227,10 @@ func TestRunSealsWhyItEndedABlockedStartup(t *testing.T) {
 	}
 }
 
-// advanceToStartupLimit skips the budget and inbox timers.
-func advanceToStartupLimit(t *testing.T, clock *silenceTestClock) {
+// awaitBlockedLimit waits for a full limit from now and skips other timers.
+func awaitBlockedLimit(t *testing.T, clock *silenceTestClock) {
 	t.Helper()
-	limit := clock.Now().Add(startupLimit)
+	limit := clock.Now().Add(documentedLimit)
 	for !awaitSilenceTimer(t, clock).Equal(limit) {
 	}
-	clock.advance(startupLimit)
 }

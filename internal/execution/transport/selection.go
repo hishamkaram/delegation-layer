@@ -76,21 +76,21 @@ func InteractionFault(err error) string {
 type InteractionUpdate struct {
 	Outbound [][]byte
 	Events   []taskinteraction.InteractionEvent
-	Startup  Startup
+	Progress Progress
 	Done     bool
 }
 
-// Startup is what a transition tells about a provider that has not taken the
-// brief yet. The runner owns the limit that follows from it.
-type Startup uint8
+// Progress is what a transition tells about a provider that can be held up by a
+// question nobody can answer. The runner owns the limit that follows from it.
+type Progress uint8
 
 const (
-	// StartupUnchanged tells nothing new.
-	StartupUnchanged Startup = iota
-	// StartupBlocked means that the provider may never finish starting.
-	StartupBlocked
-	// StartupFinished means that the provider reads its input.
-	StartupFinished
+	// ProgressUnchanged tells nothing new.
+	ProgressUnchanged Progress = iota
+	// ProgressBlocked means that the provider may never go on by itself.
+	ProgressBlocked
+	// ProgressResumed means that the provider went on.
+	ProgressResumed
 )
 
 // ValidateProtocolSelection is the canonical transport selection rule. A

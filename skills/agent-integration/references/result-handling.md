@@ -341,7 +341,14 @@ extension asked a person something and Delegate declined. Read the question with
 [`attach`](attach.md) and check whether the declined step matters for the result. A
 rejected result with `startup_blocked_by_extension` means that such a question kept
 Pi from starting. Report it: the user must change or disable that extension before
-the task can run, or run it as an ordinary task.
+the task can run, or run it as an ordinary task. `extension_question_at_exit` means
+that an extension asked after Pi had finished. A committed result is complete. With
+a rejected or timed-out one, read what Pi wrote with `attach` before you repeat the
+work.
+
+`earlier_text_cut_off` on a `pi:json` task means that the model hit its output limit
+and then went on. The result holds the later answer only; read the earlier text with
+`attach` if the answer refers to it.
 
 A progress-only answer is not completion. First inspect all validated answers
 and artifacts; if work remains, use a supported exact-session continuation

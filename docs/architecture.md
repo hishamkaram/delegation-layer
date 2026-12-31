@@ -1495,7 +1495,7 @@ uncertain delivery is not automatically replayed. An adapter may use another nat
 mode for this channel: Pi runs its RPC mode for interactive tasks and its JSON mode
 for ordinary ones. The
 [adapter contract](../agents/_data/adapter-contract.md#native-interaction) owns each
-provider's rules and the [limit on a blocked startup](../agents/_data/adapter-contract.md#blocked-startup).
+provider's rules and the [limit on a blocked provider](../agents/_data/adapter-contract.md#blocked-provider).
 
 The runner's `ready` event records `interaction_version`. Writers add an author or
 option values to a journal only when that version is present, because journals are

@@ -145,6 +145,12 @@ func committed(state eventState) taskinterpretation.Interpretation {
 	if state.current {
 		result.Diagnostics = state.usage.Warning()
 	}
+	if state.extensionMessages && state.answerCut {
+		result.Diagnostics = append(result.Diagnostics, outputdiagnostic.OutputDiagnostic{
+			Code:    "earlier_text_cut_off",
+			Message: "Pi reached its output limit earlier in this task and then went on. The text that was cut off is not part of the result; delegate attach shows it.",
+		})
+	}
 	return result
 }
 

@@ -45,8 +45,9 @@ has no request to `reply` to and raises no alert; it shows as text in
 Without an interactive channel, a provider can skip a native question and finish
 anyway. Put decisions that matter in the brief. `opencode:run` reports a skipped
 question with the [`question_unshown` diagnostic](result-handling.md#observe-and-collect);
-`antigravity:print` skips it without any report. A question from a Pi extension is
-declined and [reported](result-handling.md#observe-and-collect).
+`antigravity:print` skips it without any report. A Pi extension cannot ask in an
+ordinary `pi:json` task, and nothing reports what it skipped. In an interactive one
+its question is declined and [reported](result-handling.md#observe-and-collect).
 
 ## How the mode is chosen
 

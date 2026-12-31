@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,10 +106,48 @@ func TestATurnCutOffByTheOutputLimitCanBeFollowedByAnAnswer(t *testing.T) {
 	for _, mode := range []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite} {
 		pievidence.RequireCommitted(t, evaluatePiOutcome(t, mode, twoTurnStream(cutOff)), "the answer")
 		pievidence.RequireRejected(t, pievidence.Evaluate(t, NewHistoricalV9Interpreter(mode), twoTurnStream(cutOff)), refusalProviderFailed)
+		// A turn that failed for another reason still counts.
+		for _, reason := range []string{"error", "aborted"} {
+			stdout := threeTurnStream(strings.Replace(cutOff, `"length"`, `"`+reason+`"`, 1), cutOff)
+			pievidence.RequireRejected(t, evaluatePiOutcome(t, mode, stdout), refusalProviderFailed)
+		}
 		// An explicit error keeps the result that v9 gives it.
 		prior := pievidence.Evaluate(t, NewHistoricalV9Interpreter(mode), twoTurnStream(failed))
 		pievidence.RequireRejected(t, evaluatePiOutcome(t, mode, twoTurnStream(failed)), prior.Interpretation.Refusal)
 		last := bytes.ReplaceAll(pievidence.Stream(pifixture.UUID, "cut", true), []byte(`"stop"`), []byte(`"length"`))
 		pievidence.RequireRejected(t, evaluatePiOutcome(t, mode, last), refusalProviderFailed)
+	}
+}
+
+// threeTurnStream holds one run with two turns before the one that answered.
+func threeTurnStream(first, second string) []byte {
+	return twoTurnStream(
+		first, `{"type":"turn_start"}`,
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		`{"type":"message_end","message":`+second+`}`,
+		`{"type":"turn_end","message":`+second+`,"toolResults":[]}`,
+	)
+}
+
+func TestTextThatTheOutputLimitCutOffIsReported(t *testing.T) {
+	const cutText = `{"role":"assistant","content":[{"type":"text","text":"half of"}],"stopReason":"length"}`
+	codes := func(result pievidence.Result) (list []string) {
+		for _, diagnostic := range result.Interpretation.Diagnostics {
+			list = append(list, diagnostic.Code)
+		}
+		return list
+	}
+	for _, mode := range []string{picontract.ModeReadOnly, picontract.ModeWorkspaceWrite} {
+		cut := evaluatePiOutcome(t, mode, twoTurnStream(cutText))
+		pievidence.RequireCommitted(t, cut, "the answer")
+		if got := codes(cut); !slices.Contains(got, "earlier_text_cut_off") {
+			t.Fatalf("diagnostics=%v", got)
+		}
+		// Without text nothing was lost.
+		plain := evaluatePiOutcome(t, mode, twoTurnStream(strings.Replace(toolTurn, `"toolUse"`, `"length"`, 1)))
+		pievidence.RequireCommitted(t, plain, "the answer")
+		if got := codes(plain); slices.Contains(got, "earlier_text_cut_off") {
+			t.Fatalf("diagnostics=%v", got)
+		}
 	}
 }

@@ -2,6 +2,7 @@ package interaction
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -282,8 +283,8 @@ func TestExtensionQuestionsAreDeclinedAtOnce(t *testing.T) {
 			result := s.judge()
 			pievidence.RequireCommitted(t, result, "the answer")
 			requireDiagnostics(t, result, "extension_question_declined")
-			if len(s.startup) != 1 || s.startup[0] != exectransport.StartupFinished {
-				t.Fatalf("a question during work touched the startup limit: %v", s.startup)
+			if len(s.progress) != 1 || s.progress[0] != exectransport.ProgressResumed {
+				t.Fatalf("a question during work started a limit: %v", s.progress)
 			}
 		})
 	}
@@ -307,16 +308,16 @@ func TestAStartupQuestionWithoutATimeLimitMayBlockPi(t *testing.T) {
 	const question = `{"type":"extension_ui_request","id":"q1","method":"confirm","title":"Trust this?"}`
 	s := newSession(t, tasksession.SessionExpectation{})
 	s.print(question)
-	if len(s.startup) != 1 || s.startup[0] != exectransport.StartupBlocked || s.last()["cancelled"] != true {
-		t.Fatalf("startup=%v sent=%v", s.startup, s.last())
+	if len(s.progress) != 1 || s.progress[0] != exectransport.ProgressBlocked || s.last()["cancelled"] != true {
+		t.Fatalf("progress=%v sent=%v", s.progress, s.last())
 	}
 	blocked := s.judge()
 	pievidence.RequireRejected(t, blocked, "invalid-output")
 	requireDiagnostics(t, blocked, "startup_blocked_by_extension")
 
 	s.print(bound)
-	if len(s.startup) != 2 || s.startup[1] != exectransport.StartupFinished {
-		t.Fatalf("startup=%v", s.startup)
+	if len(s.progress) != 2 || s.progress[1] != exectransport.ProgressResumed {
+		t.Fatalf("progress=%v", s.progress)
 	}
 	s.print(started)
 	s.print(answered("the answer")...)
@@ -326,11 +327,43 @@ func TestAStartupQuestionWithoutATimeLimitMayBlockPi(t *testing.T) {
 	requireDiagnostics(t, recovered, "extension_question_declined")
 }
 
+// Pi runs an extension's closing step only after Delegate ended its input.
+func TestAQuestionWhilePiClosesIsReported(t *testing.T) {
+	const question = `{"type":"extension_ui_request","id":"q1","method":"confirm","title":"Save?"`
+	for name, test := range map[string]struct {
+		line     string
+		progress []exectransport.Progress
+	}{
+		"without a time limit": {question + `}`, []exectransport.Progress{exectransport.ProgressResumed, exectransport.ProgressBlocked}},
+		"with a time limit":    {question + `,"timeout":5000}`, []exectransport.Progress{exectransport.ProgressResumed}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newRunningSession(t)
+			s.print(answered("the answer")[1:]...)
+			s.print(settled, idle)
+			sent := len(s.sent)
+			s.print(test.line)
+			if s.fault != nil || len(s.sent) != sent || !slices.Equal(s.progress, test.progress) {
+				t.Fatalf("fault=%v sent=%v progress=%v", s.fault, s.sent[sent:], s.progress)
+			}
+			// A Pi that closes by itself keeps its answer.
+			result := s.judge()
+			pievidence.RequireCommitted(t, result, "the answer")
+			requireDiagnostics(t, result, "extension_question_at_exit")
+
+			// A stopped one does not, because a person can have cancelled it.
+			stopped := judgeExit(t, 143, tasksession.SessionExpectation{}, s.printed...)
+			pievidence.RequireRejected(t, stopped, "provider-failed: exit_code=143")
+			requireDiagnostics(t, stopped, "provider_failed", "extension_question_at_exit")
+		})
+	}
+}
+
 func TestATimedStartupQuestionEndsByItself(t *testing.T) {
 	s := newSession(t, tasksession.SessionExpectation{})
 	s.print(`{"type":"extension_ui_request","id":"q1","method":"confirm","title":"Trust this?","timeout":5000}`)
-	if len(s.startup) != 0 {
-		t.Fatalf("startup=%v", s.startup)
+	if len(s.progress) != 0 {
+		t.Fatalf("progress=%v", s.progress)
 	}
 	s.print(bound, started, agentStart)
 	s.requireSteer(first, "use blue")
