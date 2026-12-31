@@ -3,10 +3,12 @@ package execution
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/execution/testsupport/userfixture"
 	"github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
+	taskconnector "github.com/hishamkaram/delegation-layer/internal/task/connector"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	silencepolicy "github.com/hishamkaram/delegation-layer/internal/task/silence"
@@ -170,33 +173,69 @@ func TestLimitsOfTheUserWinOverTheBlockedLimit(t *testing.T) {
 	})
 }
 
-// closingProtocol also reports a question that comes after a fault.
-type closingProtocol struct{ userfixture.Protocol }
+// closingProtocol reports "late", a question that comes once the input is
+// closed. "send" writes a frame that the project check then refuses.
+type closingProtocol struct {
+	userfixture.Protocol
+	refuse atomic.Bool
+}
+
+func (p *closingProtocol) Receive(line []byte) (transport.InteractionUpdate, error) {
+	switch string(line) {
+	case "late":
+		return transport.InteractionUpdate{}, nil
+	case "send":
+		p.refuse.Store(true)
+		return transport.InteractionUpdate{Outbound: [][]byte{[]byte("frame")}}, nil
+	default:
+		return p.Protocol.Receive(line)
+	}
+}
+
+// projectFixture is a project whose check refuses once, so that only the writer
+// sees the failure, and a lifetime that adds nothing.
+type projectFixture struct{ protocol *closingProtocol }
+
+func (p projectFixture) WithProjectDirectory(_ context.Context, start func(*os.File, taskconnector.ProjectLaunchContext) error) error {
+	return start(nil, taskconnector.ProjectLaunchContext{})
+}
+
+func (projectFixture) StartCommand(_ *exec.Cmd, start func() error) error { return start() }
+func (projectFixture) StartProjectCommand(_ *exec.Cmd, _ *os.File, _ taskconnector.ProjectLaunchContext, start func() error) error {
+	return start()
+}
+func (projectFixture) FinishCommand(context.Context, *exec.Cmd) error { return nil }
+func (projectFixture) Terminate(context.Context) error                { return nil }
+func (projectFixture) CloseTask(context.Context) error                { return nil }
+
+func (p projectFixture) ValidateProject(context.Context) error {
+	if p.protocol.refuse.CompareAndSwap(true, false) {
+		return errors.New("the project changed")
+	}
+	return nil
+}
 
 func (p *closingProtocol) ObserveClosing(v providerjson.Value) transport.Progress {
-	line, err := v.Raw(64)
-	if err != nil {
+	if line, err := v.Raw(64); err != nil || string(line) != "late" {
 		return transport.ProgressUnchanged
 	}
-	update, err := p.Receive(line)
-	if err != nil {
-		return transport.ProgressUnchanged
-	}
-	return update.Progress
+	return transport.ProgressBlocked
 }
 
 func TestRunSealsWhyItEndedABlockedProvider(t *testing.T) {
-	for name, printed := range map[string][2]string{
-		"after it ended its turn":    {"blocked\n", "resumed\ndone\nblocked\n"},
-		"after the protocol refused": {"blocked\n", "resumed\nunknown\nunknown\nblocked\n"},
+	// Each line makes Delegate close the provider's input for another reason.
+	for name, closing := range map[string]string{
+		"after it ended its turn":    "done\n",
+		"after the protocol refused": "unknown\nunknown\n",
+		"after the writer failed":    "send\n",
 	} {
-		t.Run(name, func(t *testing.T) { requireBlockedProviderSeal(t, printed) })
+		t.Run(name, func(t *testing.T) { requireBlockedProviderSeal(t, closing) })
 	}
 }
 
 // requireBlockedProviderSeal runs a provider that asks, goes on after half the
-// limit, asks again and then never exits by itself.
-func requireBlockedProviderSeal(t *testing.T, printed [2]string) {
+// limit, asks again once its input has ended and then never exits by itself.
+func requireBlockedProviderSeal(t *testing.T, closing string) {
 	t.Helper()
 	td, permit, plan, _ := runfixture.WithPlan(t, "echo", func(meta *taskmeta.MetaRecord, _ *Plan) {
 		meta.RequestedConfig.Interactive = true
@@ -204,21 +243,30 @@ func requireBlockedProviderSeal(t *testing.T, printed [2]string) {
 	})
 	clock := newSilenceTestClock()
 	exited, goOn, stopped := make(chan struct{}), make(chan struct{}), make(chan string, 1)
-	opts := Options{Clock: clock, Interaction: &closingProtocol{}, Hooks: Hooks{
+	protocol := &closingProtocol{}
+	opts := Options{Clock: clock, Interaction: protocol, project: projectFixture{protocol}, Lifetime: projectFixture{protocol}, Hooks: Hooks{
 		Wait: func(cmd *exec.Cmd) error {
 			<-exited
 			return cmd.Wait()
 		},
 		Capture: func(name string, dst io.Writer, src io.Reader) error {
 			if name == "stdout" {
-				if _, err := io.WriteString(dst, printed[0]); err != nil {
+				if _, err := io.WriteString(dst, "blocked\n"); err != nil {
 					return err
 				}
 				<-goOn
-				if _, err := io.WriteString(dst, printed[1]); err != nil {
+				if _, err := io.WriteString(dst, "resumed\n"+closing); err != nil {
+					return err
+				}
+				// The fixture process ends when its input does.
+				if _, err := io.Copy(dst, src); err != nil {
+					return err
+				}
+				if _, err := io.WriteString(dst, "late\n"); err != nil {
 					return err
 				}
 				<-exited
+				return nil
 			}
 			_, err := io.Copy(dst, src)
 			return err

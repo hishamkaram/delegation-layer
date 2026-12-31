@@ -300,6 +300,39 @@ func TestExtensionQuestionsAreDeclinedAtOnce(t *testing.T) {
 	}
 }
 
+// An extension can ask while Pi already answers whether it is idle, for example
+// when it asked Pi to exit. Ending the task there would close Pi's input before
+// Pi has read the reply.
+func TestTheTaskEndsOnlyAfterPiReadEveryReply(t *testing.T) {
+	question := func(id string) string {
+		return `{"type":"extension_ui_request","id":"` + id + `","method":"confirm","title":"Save?"}`
+	}
+	s := newRunningSession(t)
+	s.print(answered("the answer")[1:]...)
+	s.print(settled)
+	before := len(s.sent)
+	s.print(question("q1"), question("q2"))
+	var kinds []any
+	for _, frame := range s.sent[before:] {
+		kinds = append(kinds, frame["type"])
+	}
+	if !slices.Equal(kinds, []any{"extension_ui_response", "get_state", "extension_ui_response", "get_state"}) {
+		t.Fatalf("sent=%v", kinds)
+	}
+	// Pi answers in the order it reads: the first two came before the last reply.
+	s.print(idle, idle)
+	if s.done {
+		t.Fatal("the task ended before Pi read the last reply")
+	}
+	s.print(idle)
+	if !s.done {
+		t.Fatal("the task did not end")
+	}
+	result := s.judge()
+	pievidence.RequireCommitted(t, result, "the answer")
+	requireDiagnostics(t, result, "extension_question_declined")
+}
+
 func TestExtensionNoticesGetNoAnswer(t *testing.T) {
 	s := newRunningSession(t)
 	before := len(s.sent)

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -62,6 +63,8 @@ type interactiveInvocation struct {
 	writeFault error
 	closeFault error
 	closeOnce  sync.Once
+	// inputClosed is set before the provider can see the end of its input.
+	inputClosed atomic.Bool
 	// The runner lease owns mismatch latching; this callback only borrows it.
 	validateProject func(context.Context) error
 	// outboundOnce closes the frame queue: at machine Done, or when the engine ends.
@@ -560,7 +563,10 @@ func (c *interactiveInvocation) recordSent(id string) error {
 }
 
 func (c *interactiveInvocation) closeInput() {
-	c.closeOnce.Do(func() { c.closeFault = c.input.Close() })
+	c.closeOnce.Do(func() {
+		c.inputClosed.Store(true)
+		c.closeFault = c.input.Close()
+	})
 }
 
 func (c *interactiveInvocation) pollInbox() error {
@@ -593,11 +599,18 @@ func (c *interactiveInvocation) flushWritten() error {
 	}
 }
 
-// observeClosing follows a provider that closes after a fault, because a question
-// nobody can answer can hold it then too. Nothing it prints changes the fault.
+// followClosing looks for a question that a provider asks after its input was
+// closed. Nobody can answer it, and it can keep the provider from closing.
+func (c *interactiveInvocation) followClosing(v providerjson.Value) {
+	if observer, ok := c.protocol.(transport.ClosingObserver); ok && c.inputClosed.Load() {
+		c.followProgress(observer.ObserveClosing(v))
+	}
+}
+
+// observeClosing follows the provider after a fault, until it ends. Nothing it
+// prints changes the fault.
 func (c *interactiveInvocation) observeClosing() {
-	observer, ok := c.protocol.(transport.ClosingObserver)
-	if !ok || c.records == nil {
+	if _, ok := c.protocol.(transport.ClosingObserver); !ok || c.records == nil {
 		return
 	}
 	for {
@@ -608,12 +621,13 @@ func (c *interactiveInvocation) observeClosing() {
 			if !open {
 				return
 			}
-			c.followProgress(observer.ObserveClosing(v))
+			c.followClosing(v)
 		}
 	}
 }
 
 func (c *interactiveInvocation) consumeRecord(v providerjson.Value) error {
+	c.followClosing(v)
 	var update transport.InteractionUpdate
 	var err error
 	if protocol, ok := c.protocol.(transport.CurrentRecordInteractionProtocol); ok && protocol.UseRecordCapture() {

@@ -155,7 +155,7 @@ func (s *session) print(lines ...string) {
 	s.t.Helper()
 	for _, line := range lines {
 		s.printed = append(s.printed, line)
-		if s.fault != nil {
+		if s.fault != nil || s.done {
 			observer, ok := s.protocol.(exectransport.ClosingObserver)
 			if !ok {
 				s.t.Fatal("the protocol does not watch how Pi closes")

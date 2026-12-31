@@ -204,7 +204,8 @@ Other adapters reject the interactive option and retain ordinary continuation.
   Pi became idle and nothing left the queue since Delegate sent it. Otherwise it
   stays `sent`. Message texts are never compared, because extensions can change them.
 - `agent_settled` ends the task only after an idle `get_state` answer, because an
-  extension can start another run.
+  extension can start another run. Delegate asks again after a reply to an extension
+  question, so the end also proves that Pi has read that reply.
 - Extension dialogs are declined and reported, never answered or journaled as
   questions. While Pi closes and reads no answer, they are only reported.
 
@@ -239,9 +240,9 @@ stderr; outcome.json remains terminal authority.
 
 A protocol reports through `InteractionUpdate.Progress` that a question nobody can
 answer may hold the provider, and later that the provider went on. Pi reports it for
-an extension's question at startup and for one while Pi closes, when it reads no
-answer. `transport.ClosingObserver` extends this to a provider that closes after a
-protocol fault. The budget owner in `internal/execution` allows 2 minutes from the first
+an extension's question at startup, when it reads no answer. Once Delegate has closed
+the provider's input, for whatever reason, the runner itself asks an optional
+`transport.ClosingObserver` about every record, because no answer can arrive then. The budget owner in `internal/execution` allows 2 minutes from the first
 report. Until the provider goes on, further reports do not extend it. Going on or
 exiting clears it unless it already elapsed, and a user's budget or silence limit
 wins a tie. A stopped provider publishes no answer, not even a finished one: its

@@ -65,20 +65,15 @@ func (i interpreter) Evaluate(input predicate.Input, raw predicate.Evidence, out
 func replay(raw predicate.Evidence) (run *protocol, fault, err error) {
 	run = newReplay()
 	stdoutErr := raw.Read(predicate.Stdout, func(reader io.Reader) error {
-		var refused error
-		malformed, readErr := providerjson.ReadRecords(reader, func(value providerjson.Value, _ uint64) error {
-			if refused == nil {
-				_, refused = run.ReceiveRecord(value)
+		visitErr, readErr := providerjson.ReadRecords(reader, func(value providerjson.Value, _ uint64) error {
+			if fault == nil && run.phase != finished {
+				_, fault = run.ReceiveRecord(value)
 			} else {
 				run.ObserveClosing(value)
 			}
 			return nil
 		})
-		// Like the runner, the first refusal decides.
-		if fault = refused; fault == nil {
-			fault = malformed
-		}
-		return readErr
+		return errors.Join(visitErr, readErr)
 	})
 	return run, fault, errors.Join(stdoutErr, raw.Read(predicate.Stderr, providerjson.DrainReader))
 }
