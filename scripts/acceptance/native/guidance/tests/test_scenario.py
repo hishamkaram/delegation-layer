@@ -20,19 +20,29 @@ from scripts.acceptance.native.guidance.control import Moment
 from scripts.acceptance.native.selection import _scenario
 
 MESSAGE = "a" * 32
+OTHER = "b" * 32
 MOMENT = Moment("moment", "brief")
 DONE: dict[str, object] = {"method": "turn/completed", "params": {}}
+
+
+def final(*others: tuple[str, str], state: str = "acknowledged") -> dict[str, object]:
+    """Return the interaction state of a closed task with these deliveries."""
+    return {"deliveries": [{"message_id": identity, "state": value} for identity, value in ((MESSAGE, state), *others)]}
 
 
 class GuidanceScenarioTests(unittest.TestCase):
     def test_acknowledgement_is_final_and_follows_the_send(self):
         def states(*names: str) -> list[dict[str, object]]:
             return [{"delivery": {"message_id": MESSAGE, "state": name}} for name in names]
-        scenario.verify_delivery(MOMENT, states("queued", "unknown", "sent", "acknowledged"), MESSAGE)
-        scenario.verify_delivery(MOMENT, states("queued", "unknown", "acknowledged"), MESSAGE)
+        scenario.verify_delivery(MOMENT, final(), states("queued", "unknown", "sent", "acknowledged"), MESSAGE)
+        scenario.verify_delivery(MOMENT, final(), states("queued", "unknown", "acknowledged"), MESSAGE)
         for observed in (states("queued", "sent"), states("acknowledged", "sent"), states("acknowledged"), []):
             with self.subTest(observed=observed), self.assertRaises(AcceptanceFailure):
-                scenario.verify_delivery(MOMENT, observed, MESSAGE)
+                scenario.verify_delivery(MOMENT, final(), observed, MESSAGE)
+        good = states("queued", "unknown", "acknowledged")
+        for name, state in (("another message", final((OTHER, "acknowledged"))), ("sent", final(state="sent")), ("none", {})):
+            with self.subTest(name), self.assertRaises(AcceptanceFailure):
+                scenario.verify_delivery(MOMENT, state, good, MESSAGE)
 
     def test_an_unfinished_live_line_is_not_read(self):
         with tempfile.TemporaryDirectory(prefix="guidance-") as directory:

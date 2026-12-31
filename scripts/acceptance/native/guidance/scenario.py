@@ -6,7 +6,7 @@ shows what it was doing when it accepted the message; how, is in its oracle.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import json
 from pathlib import Path
 import secrets
@@ -78,12 +78,16 @@ def _steer(owner, moment: Moment, task_id: str, text: str) -> str:
     return message_id
 
 
-def verify_delivery(moment: Moment, observed: Sequence[Event], message_id: str) -> None:
-    """Require the journal to record the attempt before one final acknowledgement.
+def verify_delivery(moment: Moment, state: Mapping[str, object], observed: Sequence[Event], message_id: str) -> None:
+    """Require the message to be the only delivery, attempted before one final acknowledgement.
 
     The provider can confirm the message before the writer reports the send, so the
     journal may go from ``unknown`` straight to ``acknowledged``.
     """
+    deliveries = state.get("deliveries")
+    require(isinstance(deliveries, list) and
+            [(item.get("message_id"), item.get("state")) for item in deliveries] == [(message_id, "acknowledged")],
+            f"{moment.name}: the task did not end with this one acknowledged delivery")
     states = [delivery.get("state") for event in observed
               if isinstance(delivery := event.get("delivery"), dict) and delivery.get("message_id") == message_id]
     require(states.count("acknowledged") == 1 and states[-1:] == ["acknowledged"] and "unknown" in states,
@@ -97,7 +101,7 @@ def _run_moment(owner, control: Control, moment: Moment) -> tuple[str, str, dict
     task_id = owner.dispatch(moment.name, brief)
     _wait_until_open(owner, control, moment, task_id)
     message_id = _steer(owner, moment, task_id, control.guidance.format(word=word))
-    _, _, observed = owner.wait_for_interaction(task_id)
+    state, _, observed = owner.wait_for_interaction(task_id)
     owner.wait_done(moment.name, task_id)
     owner.collect(moment.name + "-collect", task_id)
     owner.task_binding(task_id)
@@ -105,7 +109,7 @@ def _run_moment(owner, control: Control, moment: Moment) -> tuple[str, str, dict
     receipt = control.verify(moment, Evidence(
         events=sealed_events(record["directory"], read_json(record["directory"] / "provider.exit")),
         message_id=message_id, payload=read_outcome_payload(record["directory"], record["outcome"]), word=word))
-    verify_delivery(moment, observed, message_id)
+    verify_delivery(moment, state, observed, message_id)
     require(bool(record["outcome"].get("usage")), f"{moment.name}: the result has no usage")
     return task_id, owner.session_ref(task_id), {**receipt, "message_id": message_id}
 
