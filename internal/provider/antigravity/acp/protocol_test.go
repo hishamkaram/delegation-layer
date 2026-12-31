@@ -41,8 +41,8 @@ func TestRecordedConversations(t *testing.T) {
 	joined := func(caller, guidance string) string {
 		return header + section + "0 origin=caller bytes=" + size(caller) + "]\n" + caller + "\n" + section + "1 origin=guidance bytes=" + size(guidance) + "]\n" + guidance + "\n"
 	}
-	inText := recorded(t, "guidance_in_text")
-	twoInText := recorded(t, "two_guidance_in_text")
+	inText := recorded(t, "guidance/while_answering")
+	twoInText := recorded(t, "guidance/twice")
 	for name, test := range map[string]struct {
 		steps  []step
 		launch launch
@@ -51,11 +51,11 @@ func TestRecordedConversations(t *testing.T) {
 	}{
 		"guidance in the final text keeps both answers":   {inText, ordinary(write), joined(strings.TrimSuffix(words(inText), "\n\nMANGO"), "\n\nMANGO"), []string{"acknowledged"}},
 		"two messages before one answer make one section": {twoInText, ordinary(write), joined(strings.TrimSuffix(words(twoInText), "\n\nMANGO\nPAPAYA"), "\n\nMANGO\nPAPAYA"), []string{"acknowledged", "acknowledged"}},
-		"guidance during a command leaves one answer":     {recorded(t, "guidance_in_command"), ordinary(write), "MANGO", []string{"acknowledged"}},
-		"refused guidance never ends the turn":            {recorded(t, "guidance_refused"), ordinary(write), words(recorded(t, "guidance_refused")), []string{"rejected"}},
-		"guidance is refused while a question waits":      {recorded(t, "question_by_value"), ordinary(write), "COLOR Green", []string{"rejected"}},
-		"a question with its own text in read-only mode":  {recorded(t, "question_own_text"), ordinary(readOnly), words(recorded(t, "question_own_text")), nil},
-		"two questions in one form":                       {recorded(t, "two_questions"), ordinary(write), words(recorded(t, "two_questions")), nil},
+		"guidance during a command leaves one answer":     {recorded(t, "guidance/during_command"), ordinary(write), "MANGO", []string{"acknowledged"}},
+		"refused guidance never ends the turn":            {recorded(t, "guidance/refused"), ordinary(write), words(recorded(t, "guidance/refused")), []string{"rejected"}},
+		"guidance is refused while a question waits":      {recorded(t, "question/by_value"), ordinary(write), "COLOR Green", []string{"rejected"}},
+		"a question with its own text in read-only mode":  {recorded(t, "question/own_text"), ordinary(readOnly), words(recorded(t, "question/own_text")), nil},
+		"two questions in one form":                       {recorded(t, "question/several"), ordinary(write), words(recorded(t, "question/several")), nil},
 		"a resumed conversation":                          {recorded(t, "resumed"), resumed(write), words(recorded(t, "resumed")), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -75,8 +75,8 @@ func TestRecordedConversations(t *testing.T) {
 
 func TestRecordedFailures(t *testing.T) {
 	for name, test := range map[string]struct{ file, permission, refusal, code string }{
-		"a failure notice":                     {"failure_notice", write, "provider-failed: failure_notice", "provider_failed"},
-		"a failure notice after some work":     {"failure_after_progress", write, "provider-failed: failure_notice", "provider_failed"},
+		"a failure notice":                     {"failure/notice", write, "provider-failed: failure_notice", "provider_failed"},
+		"a failure notice after some work":     {"failure/after_progress", write, "provider-failed: failure_notice", "provider_failed"},
 		"no sign-in":                           {"signed_out", write, "authentication-unavailable", "authentication_unavailable"},
 		"no answer after a refused permission": {"permission_request", readOnly, "empty-output", "empty_output"},
 	} {
@@ -296,7 +296,7 @@ func TestPermissionIsNeverGranted(t *testing.T) {
 }
 
 func TestQuestionReplies(t *testing.T) {
-	c := ordinary(write).play(t, recorded(t, "question_by_value"))
+	c := ordinary(write).play(t, recorded(t, "question/by_value"))
 	if !c.sentWith(`{"jsonrpc":"2.0","id":"1","result":{"action":"accept","content":{"q1":"2"}}}`) {
 		t.Fatalf("the reply does not carry the value of the option: %v", c.sent)
 	}
@@ -311,7 +311,7 @@ func TestQuestionReplies(t *testing.T) {
 	if shown == nil || !resolved || len(shown.Questions) != 1 || !shown.Questions[0].FreeText || len(shown.Questions[0].Choices) != 2 {
 		t.Fatalf("question = %+v, resolved %t", shown, resolved)
 	}
-	if c = ordinary(readOnly).play(t, recorded(t, "question_own_text")); !c.sentWith(`"result":{"action":"accept","content":{"q1_other":"Purple"}}`) {
+	if c = ordinary(readOnly).play(t, recorded(t, "question/own_text")); !c.sentWith(`"result":{"action":"accept","content":{"q1_other":"Purple"}}`) {
 		t.Fatalf("the reply does not carry the typed text: %v", c.sent)
 	}
 }

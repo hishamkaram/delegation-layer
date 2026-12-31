@@ -34,7 +34,7 @@ func TestContractDigestsArePinned(t *testing.T) {
 
 // A run that stops anywhere before its last answer never has a result.
 func TestEveryTruncatedConversationIsRejected(t *testing.T) {
-	for _, name := range []string{"guidance_in_text", "two_guidance_in_text", "guidance_in_command", "guidance_refused", "question_by_value"} {
+	for _, name := range []string{"guidance/while_answering", "guidance/twice", "guidance/during_command", "guidance/refused", "question/by_value"} {
 		steps := recorded(t, name)
 		for length := range steps {
 			kind := ordinary(write)
