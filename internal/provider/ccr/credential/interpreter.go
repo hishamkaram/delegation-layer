@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	clstream "github.com/hishamkaram/delegation-layer/internal/provider/claude/stream"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -44,6 +45,11 @@ func NewPreAttribution(reference predicateref.PredicateRef) (predicate.Interpret
 	return Wrap(clstream.NewStreamInterpreter(reference))
 }
 
+// NewInteractive binds an interactive CCR reference to Claude's guidance policy.
+func NewInteractive(reference predicateref.PredicateRef) (predicate.Interpreter, error) {
+	return Wrap(clstream.NewGuidanceStreamInterpreter(reference))
+}
+
 func Wrap(stream predicate.Interpreter, err error) (predicate.Interpreter, error) {
 	if err != nil {
 		return nil, err
@@ -71,9 +77,15 @@ func (v credentialInterpreter) Recover(input predicate.Input, raw predicate.Evid
 	return classifyCredentialFailure(input, raw, result)
 }
 
+// credentialExit reports CCR's own refusal to start Claude. An interactive
+// protocol that never completed is its consequence, not another cause.
+func credentialExit(seal exitrecord.ProviderExitRecord) bool {
+	return seal.InvocationState == exitrecord.InvocationStarted && seal.ExitCode == credentialUnavailableExitCode &&
+		(seal.Error == "" || exectransport.IsInteractionFault(seal.Error))
+}
+
 func classifyCredentialFailure(input predicate.Input, raw predicate.Evidence, result taskinterpretation.Interpretation) (taskinterpretation.Interpretation, error) {
-	if input.Seal.InvocationState != exitrecord.InvocationStarted || input.Seal.ExitCode != credentialUnavailableExitCode ||
-		input.Seal.Error != "" || result.Verdict != task.VerdictRejected {
+	if !credentialExit(input.Seal) || result.Verdict != task.VerdictRejected {
 		return result, nil
 	}
 	var empty bool

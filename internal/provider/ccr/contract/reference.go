@@ -139,7 +139,8 @@ func ccrContract(version, claudeContract string, preservesRoute bool) string {
 	if version == CurrentPredicateVersion || version == ModeledPredicateVersion ||
 		version == advisoryPredicateVersion || version == advisoryModeledPredicateVersion ||
 		version == scopedPredicateVersion || version == scopedModeledPredicateVersion ||
-		version == preAttributionPredicateVersion || version == preAttributionModeledPredicateVersion {
+		version == preAttributionPredicateVersion || version == preAttributionModeledPredicateVersion ||
+		version == interactivePredicateVersion || version == interactiveModeledPredicateVersion {
 		contract += "; native credential resolution failure exits 77 and becomes authentication-unavailable without a session"
 	}
 	return contract + "\n" + claudeContract

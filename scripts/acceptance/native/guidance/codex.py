@@ -12,20 +12,19 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import json
 from pathlib import Path
-import secrets
 import time
 
 from scripts.acceptance.evidence.files import read_json
-from scripts.acceptance.evidence.records import parse_json_output
 from scripts.acceptance.evidence.validation import AcceptanceFailure, require
 from scripts.acceptance.native.constants import CANONICAL_TASK_BUDGET, MAX_RAW_BYTES, TASK_BUDGET, WATCH_SECONDS
 from scripts.acceptance.native.errors import BlockedFailure
+from scripts.acceptance.native.guidance.answers import sections
+from scripts.acceptance.native.guidance.steering import send
 from scripts.acceptance.native.permissions import sealed_events
 from scripts.acceptance.native.workspace import workspace_snapshot
 from scripts.acceptance.paths.operations import write_bytes
 from scripts.acceptance.tasks.publication import read_outcome_payload
 
-SCENARIO = "guidance"
 GUIDANCE = "Also mention the word `lighthouse` once in your reply.\n"
 POLL_SECONDS = 0.02
 MARKED_PHASES = ("final_answer", "partial_answer")
@@ -104,19 +103,6 @@ def _wait_until_open(owner, moment: Moment, task_id: str) -> None:
     raise AcceptanceFailure(f"{moment.name} was not observed in time")
 
 
-def _steer(owner, moment: Moment, task_id: str) -> str:
-    message_id = secrets.token_hex(16)
-    path = owner.briefs / f"{moment.name}-guidance.txt"
-    write_bytes(path, GUIDANCE.encode())
-    name = f"{moment.name}-steer"
-    argv: list[object] = [*owner.task_command_prefix(), "steer", task_id, "--brief", path, "--id", message_id, "--json"]
-    response = parse_json_output(owner.direct(name, argv, expected=0, timeout=45), name)
-    delivery = response.get("delivery")
-    require(isinstance(delivery, dict) and delivery.get("message_id") == message_id,
-            f"{name} was not durably queued")
-    return message_id
-
-
 def expected_answers(events: Sequence[Event], message_id: str) -> list[str]:
     """Return the last answer Codex completed before and after it returned the message.
 
@@ -175,13 +161,11 @@ def verify_answers(moment: Moment, payload: bytes, answers: Sequence[str]) -> No
     if len(answers) == 1:
         require(payload == answers[0].encode(), f"{moment.name}: the single answer is not byte-exact")
         return
-    position = 0
+    published = iter(sections(payload))
     for origin, answer in zip(("caller", "guidance"), answers, strict=True):
-        body = answer.encode()
-        section = f"origin={origin} bytes={len(body)}]\n".encode() + body + b"\n"
-        found = payload.find(section, position)
-        require(found >= 0, f"{moment.name}: the {origin} answer is missing or out of order")
-        position = found + len(section)
+        # Membership consumes the iterator, so the next answer must come later.
+        require((origin, answer.encode()) in published,
+                f"{moment.name}: the {origin} answer is missing or out of order")
 
 
 def _run_moment(owner, moment: Moment) -> tuple[str, str, dict[str, object]]:
@@ -189,7 +173,7 @@ def _run_moment(owner, moment: Moment) -> tuple[str, str, dict[str, object]]:
     write_bytes(brief, moment.brief.encode())
     task_id = owner.dispatch(moment.name, brief)
     _wait_until_open(owner, moment, task_id)
-    message_id = _steer(owner, moment, task_id)
+    message_id = send(owner, f"{moment.name}-steer", task_id, GUIDANCE)
     _, _, observed = owner.wait_for_interaction(task_id)
     owner.wait_done(moment.name, task_id)
     owner.collect(moment.name + "-collect", task_id)

@@ -8,7 +8,7 @@ Install and authenticate each provider through its own setup guide.
 | `antigravity:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `native-timeout` | `agy` |
 | `codex:exec` | `read-only`, `workspace-write`, `unrestricted` | `native-sandbox` | `continuation`, `model`, `effort`, `interactive` | `codex exec` |
 | `codex:review` | `read-only` | `native-sandbox` | `review-target`, `model`, `effort` | `codex exec review` |
-| `ccr:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model` (required alias), `effort` | CCR foreground launch |
+| `ccr:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model` (required alias), `effort`, `interactive` | CCR foreground launch |
 | `claude:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `claude` print mode |
 | `pi:json` | `read-only`, `workspace-write` | `tool-allowlist` plus disabled extensions for read-only | `continuation`, `model`, `effort` | `pi --mode json` |
 | `opencode:run` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort` | `opencode acp` |
@@ -324,6 +324,12 @@ Both CCR and Claude Code must be installed with a configured provider route.
 alias. Read [CCR model selection](../skills/agent-integration/references/ccr.md).
 Read-only uses plan mode; workspace-write uses `bypassPermissions`.
 This adapter uses foreground work, not CCR detached jobs.
+
+An interactive task keeps the same launch and adds Claude's stream protocol, so
+questions, guidance, results and `attach` output work as described for
+[Claude](#claude). Whether the model follows guidance depends on the route.
+A route without Claude's question tool offers no questions; guidance still works.
+A continuation can change the mode and keeps the recorded route.
 
 A route-preserving continuation retains its recorded route and refuses an
 override that changes it. Historical modeled sessions resolve their alias

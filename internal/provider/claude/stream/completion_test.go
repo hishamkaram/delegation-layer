@@ -153,7 +153,7 @@ func requireWrongSessionPrecedesNegative(t *testing.T, mode string, lines []stri
 	t.Helper()
 	other := tasksession.SessionExpectation{Required: true, ID: "123e4567-e89b-12d3-a456-426614174001"}
 	request := taskspec.TaskRecord{RootID: clsessionfixture.RootID, TaskID: clsessionfixture.TaskID, Mode: mode}
-	protocol, err := newClaudeInteractionWithCapture(request, other, nil, true, clpolicyversion.Advisory)
+	protocol, err := newClaudeInteractionWithCapture(clcontract.Provider, request, other, nil, true, clpolicyversion.Advisory)
 	if err != nil {
 		t.Fatal(err)
 	}

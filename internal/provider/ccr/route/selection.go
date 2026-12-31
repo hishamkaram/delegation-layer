@@ -10,18 +10,27 @@ import (
 	providerfacts "github.com/hishamkaram/delegation-layer/internal/provider/facts"
 	providerrefusal "github.com/hishamkaram/delegation-layer/internal/provider/refusal"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
-func Select(reference predicateref.PredicateRef, mode string, data json.RawMessage) (ccrcontract.PreparationRevision, predicateref.PredicateRef, error) {
+// Select chooses the launch and the reference of request. A stored reference
+// must belong to the request's own mode of use.
+func Select(reference predicateref.PredicateRef, request taskspec.TaskRecord, data json.RawMessage) (ccrcontract.PreparationRevision, predicateref.PredicateRef, error) {
+	mode, interactive := request.Mode, request.RequestedConfig.Interactive
 	if reference == (predicateref.PredicateRef{}) {
 		capabilities, err := routeCapabilitiesForFacts(data)
 		if err != nil {
 			return 0, predicateref.PredicateRef{}, err
 		}
+		launch := ccrcontract.LegacyPreparation
 		if capabilities.ResumeRoute {
-			return ccrcontract.ResumeRoutePreparation, ccrcontract.Reference(mode), nil
+			launch = ccrcontract.ResumeRoutePreparation
 		}
-		return ccrcontract.LegacyPreparation, ccrcontract.ModeledReference(mode), nil
+		return launch, ccrcontract.CurrentReference(mode, interactive, launch), nil
+	}
+	if ccrcontract.IsInteractionReference(mode, reference) != interactive {
+		return 0, predicateref.PredicateRef{}, taskfault.ErrIdentityMismatch
 	}
 	contract, err := ccrcontract.PreparationForReference(reference, mode)
 	if err != nil {

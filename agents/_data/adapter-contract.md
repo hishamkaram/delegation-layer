@@ -12,7 +12,7 @@ This document defines the normative requirements for provider adapters
 | `codex:exec` | `read-only`, `workspace-write`, `unrestricted` | requested native sandbox/full-access contract | `codex exec ... --sandbox read-only|workspace-write|danger-full-access ...` | ephemeral sessions |
 | `codex:review` | `read-only` | native review operation | `codex exec review --uncommitted|--base <branch>|--commit <sha> ...` | no continuation or workspace-write |
 | `claude:print` | `read-only`, `workspace-write` | native `plan` for read-only; `bypassPermissions` for unattended writes | `claude --print ... --permission-mode <mode> ...` | independent containment |
-| `ccr:print` | `read-only`, `workspace-write` | Claude native `plan` for read-only; `bypassPermissions` for unattended writes | `ccr launch --model <alias> --auth-mode provider-only --print --permission-mode <mode> -- ...` | subscription pools, independent containment |
+| `ccr:print` | `read-only`, `workspace-write` | Claude native `plan` for read-only; `bypassPermissions` for unattended writes | `ccr launch --model <alias> --auth-mode provider-only --print --permission-mode <mode> -- ...`; interactive tasks add Claude's stream-json host protocol after `--` | subscription pools, independent containment |
 | `pi:json` | `read-only`, `workspace-write` | read-only uses read,grep,find,ls with extensions disabled; workspace-write uses Pi's built-in read,bash,edit,write tools and provider-native approval | `pi --mode json ...`; read-only adds `--tools read,grep,find,ls --no-extensions`; workspace-write adds `--tools read,bash,edit,write` | independent containment |
 | `opencode:run` | `read-only`, `workspace-write` | native ACP `plan`/`build` mode; native permission requests answered `reject_once` for read-only and `allow_once` for workspace-write | `opencode acp` started in the workspace directory; mode, model, and effort are acknowledged `session/set_config_option` values | interactive clarification and steering, independent containment |
 
@@ -200,6 +200,10 @@ It takes guidance as a stream-json user message that is marked as not typed by a
 person: `isSynthetic`, `client_composed` and no `origin`. An adapter never marks a
 message as a person's; an author label proves nothing. The message ID is the native
 `uuid`, and only its echo or a result that names it acknowledges the message.
+`ccr:print` runs the same Claude protocol, completion policy and display inside its
+own foreground launch. It owns its references, session identity, route selection
+and exit 77, which stays `authentication-unavailable` when it ends an interactive
+protocol before any output.
 Other adapters reject the interactive option and retain ordinary continuation.
 
 A registration's `DefaultInteractive` is the mode for a new task whose caller

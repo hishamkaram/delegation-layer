@@ -78,6 +78,19 @@ func NewProjectionStreamInterpreter(reference predicateref.PredicateRef) (predic
 	return newAttributedStreamInterpreter(reference, clpolicyversion.Projection, nil)
 }
 
+// NewGuidanceStreamInterpreter binds a caller-owned interactive reference to
+// the guidance policy described by GuidanceInteractionContract. It recovers no
+// earlier evidence.
+func NewGuidanceStreamInterpreter(reference predicateref.PredicateRef) (predicate.Interpreter, error) {
+	if err := predicateref.ValidatePredicateRef(reference); err != nil {
+		return nil, err
+	}
+	if reference.Mode != clcontract.Mode && reference.Mode != clcontract.WorkspaceWriteMode {
+		return nil, fmt.Errorf("unsupported Claude stream permission mode %q", reference.Mode)
+	}
+	return interactionInterpreter{mode: reference.Mode, reference: &reference, completion: clpolicyversion.Guidance}, nil
+}
+
 // NewScopedStreamInterpreter replays a caller-owned stream reference sealed
 // under the frozen scoped policy and strict wire described by
 // ScopedNativeContractForMode. It is replay-only and never a recovery target.

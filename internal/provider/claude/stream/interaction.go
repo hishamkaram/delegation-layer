@@ -40,6 +40,7 @@ type claudePendingQuestion struct {
 }
 
 type claudeInteraction struct {
+	provider      string
 	turnID        string
 	expected      string
 	record        func(tasksession.SessionIdentity) error
@@ -61,22 +62,29 @@ type claudeInteraction struct {
 
 // NewInteraction binds live capture and completion to the same admitted revision.
 func NewInteraction(request taskspec.TaskRecord, expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error, reference predicateref.PredicateRef) (exectransport.InteractionProtocol, error) {
-	return newClaudeInteractionWithCapture(request, expected, record, !reference.Equal(clcontract.HistoricalInteractionReference(request.Mode)), clpolicyversion.Interaction(request.Mode, reference))
+	return newClaudeInteractionWithCapture(clcontract.Provider, request, expected, record, !reference.Equal(clcontract.HistoricalInteractionReference(request.Mode)), clpolicyversion.Interaction(request.Mode, reference))
+}
+
+// NewGuidanceInteraction binds live capture and completion to the guidance
+// policy for the adapter named by reference, whose contract embeds
+// GuidanceInteractionContract. Session ownership stays with that adapter.
+func NewGuidanceInteraction(request taskspec.TaskRecord, expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error, reference predicateref.PredicateRef) (exectransport.InteractionProtocol, error) {
+	return newClaudeInteractionWithCapture(reference.Adapter, request, expected, record, true, clpolicyversion.Guidance)
 }
 
 func newClaudeInteraction(request taskspec.TaskRecord, expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.InteractionProtocol, error) {
-	return newClaudeInteractionWithCapture(request, expected, record, true, clpolicyversion.Single)
+	return newClaudeInteractionWithCapture(clcontract.Provider, request, expected, record, true, clpolicyversion.Single)
 }
 
 // newClaudeInteractionWithCapture binds the live protocol to the completion
-// policy of the admitted interactive predicate revision.
-func newClaudeInteractionWithCapture(request taskspec.TaskRecord, expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error, recordCapture bool, completion clpolicyversion.Completion) (exectransport.InteractionProtocol, error) {
+// policy of the admitted interactive predicate revision and to its adapter.
+func newClaudeInteractionWithCapture(provider string, request taskspec.TaskRecord, expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error, recordCapture bool, completion clpolicyversion.Completion) (exectransport.InteractionProtocol, error) {
 	id, err := clidentity.ExpectedSessionID(request.RootID, request.TaskID, expected)
 	if err != nil {
 		return nil, err
 	}
 	state := eventState{mode: request.Mode, current: recordCapture, attribution: newCompletionAttribution(completion)}
-	return &claudeInteraction{turnID: request.TaskID, expected: id, record: record, state: state, pending: map[string]claudePendingQuestion{}, agents: map[string]bool{}, recordCapture: recordCapture}, nil
+	return &claudeInteraction{provider: provider, turnID: request.TaskID, expected: id, record: record, state: state, pending: map[string]claudePendingQuestion{}, agents: map[string]bool{}, recordCapture: recordCapture}, nil
 }
 
 func (p *claudeInteraction) UseRecordCapture() bool { return p.recordCapture }

@@ -9,6 +9,7 @@ import (
 	ccrcontract "github.com/hishamkaram/delegation-layer/internal/provider/ccr/contract"
 	"github.com/hishamkaram/delegation-layer/internal/provider/ccr/internal/requestfixture"
 	clcontract "github.com/hishamkaram/delegation-layer/internal/provider/claude/contract"
+	"github.com/hishamkaram/delegation-layer/internal/provider/claude/guidance"
 	clidentity "github.com/hishamkaram/delegation-layer/internal/provider/claude/identity"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
@@ -43,5 +44,29 @@ func TestForegroundArgumentsAndExactContinuation(t *testing.T) {
 	request.PriorSession.Provider = clcontract.Provider
 	if _, _, err := ForPreparation(request, ccrcontract.ResumeRoutePreparation); !errors.Is(err, taskfault.ErrIdentityMismatch) {
 		t.Fatalf("cross-adapter continuation: %v", err)
+	}
+}
+
+// TestInteractiveArgumentsAddOnlyTheHostProtocol keeps CCR's own launch flags
+// and changes nothing but Claude's stream options.
+func TestInteractiveArgumentsAddOnlyTheHostProtocol(t *testing.T) {
+	request := requestfixture.Request()
+	request.RequestedConfig.Interactive = true
+	request.PriorSession = &taskspec.PriorSession{Provider: ccrcontract.Provider, ConversationID: "session", PredecessorTaskID: strings.Repeat("c", 32)}
+	for revision, launch := range map[ccrcontract.PreparationRevision][]string{
+		ccrcontract.ResumeRoutePreparation: {"launch", "--resume-route"},
+		ccrcontract.LegacyPreparation:      {"launch", "--model", "local-model", "--auth-mode", "provider-only"},
+	} {
+		args, permission, err := ForPreparation(request, revision)
+		if err != nil || permission != "plan" {
+			t.Fatalf("permission=%q err=%v", permission, err)
+		}
+		expected := slices.Concat(launch, []string{
+			"--print", "--permission-mode", "plan", "--", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+			"--permission-prompts", "host", "--permission-prompt-tool", "stdio", "--replay-user-messages", "--append-system-prompt", guidance.SystemPrompt, "--resume", "session",
+		})
+		if !slices.Equal(args, expected) {
+			t.Errorf("args=%q want %q", args, expected)
+		}
 	}
 }

@@ -3,7 +3,6 @@ package stream
 import (
 	"encoding/json"
 
-	clcontract "github.com/hishamkaram/delegation-layer/internal/provider/claude/contract"
 	cllegacy "github.com/hishamkaram/delegation-layer/internal/provider/claude/internal/legacywire"
 	"github.com/hishamkaram/delegation-layer/internal/provider/claude/streamfield"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
@@ -135,7 +134,7 @@ func (p *claudeInteraction) readyEvent() (taskinteraction.InteractionEvent, erro
 		return taskinteraction.InteractionEvent{}, taskfault.ErrIdentityMismatch
 	}
 	if p.record != nil {
-		if err := p.record(tasksession.SessionIdentity{Provider: clcontract.Provider, ConversationID: p.expected}); err != nil {
+		if err := p.record(tasksession.SessionIdentity{Provider: p.provider, ConversationID: p.expected}); err != nil {
 			return taskinteraction.InteractionEvent{}, err
 		}
 	}

@@ -56,7 +56,7 @@ func evaluateRevisionStdout(t *testing.T, v predicate.Interpreter, stdout []byte
 func liveInteractionWithPolicy(t *testing.T, mode string, policy clpolicyversion.Completion) *claudeInteraction {
 	t.Helper()
 	request := taskspec.TaskRecord{RootID: clsessionfixture.RootID, TaskID: clsessionfixture.TaskID, Mode: mode}
-	protocol, err := newClaudeInteractionWithCapture(request, tasksession.SessionExpectation{Required: true, ID: clsessionfixture.UUID}, nil, true, policy)
+	protocol, err := newClaudeInteractionWithCapture(clcontract.Provider, request, tasksession.SessionExpectation{Required: true, ID: clsessionfixture.UUID}, nil, true, policy)
 	if err != nil {
 		t.Fatal(err)
 	}

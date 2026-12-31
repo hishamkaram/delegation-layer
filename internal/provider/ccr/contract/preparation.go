@@ -10,10 +10,10 @@ func PreparationForReference(reference predicateref.PredicateRef, mode string) (
 		return Preparation{}, err
 	}
 	switch {
-	case reference.Equal(Reference(mode)), IsProjectionReference(mode, reference), reference.Equal(AdvisoryReference(mode, true)), reference.Equal(ScopedReference(mode, true)),
+	case reference.Equal(InteractionReference(mode, true)), reference.Equal(Reference(mode)), IsProjectionReference(mode, reference), reference.Equal(AdvisoryReference(mode, true)), reference.Equal(ScopedReference(mode, true)),
 		reference.Equal(PreAttributionReference(mode, true)), reference.Equal(PreCredentialReference(mode, true)):
 		return Preparation{Launch: ResumeRoutePreparation, Inspection: RouteInspection}, nil
-	case reference.Equal(ModeledReference(mode)), reference.Equal(AdvisoryReference(mode, false)), reference.Equal(ScopedReference(mode, false)), reference.Equal(PreAttributionReference(mode, false)),
+	case reference.Equal(InteractionReference(mode, false)), reference.Equal(ModeledReference(mode)), reference.Equal(AdvisoryReference(mode, false)), reference.Equal(ScopedReference(mode, false)), reference.Equal(PreAttributionReference(mode, false)),
 		reference.Equal(PreCredentialReference(mode, false)):
 		return Preparation{Launch: LegacyPreparation, Inspection: RouteInspection}, nil
 	case reference.Equal(PreviousReference(mode)), reference.Equal(HistoricalReference(mode)):

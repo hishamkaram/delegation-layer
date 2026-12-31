@@ -373,9 +373,9 @@ func TestRefusedContinuationNamesTheModeItAskedFor(t *testing.T) {
 	successorhistory.Block(t, fixture, "recovery alias")
 	predecessor := ccrpredecessor.Compatibility(t, fixture, fixture.Binding("A"))
 
-	result := continueTask(Arguments{Values: commandinput.Values{Root: fixture.Store.Root, TaskID: predecessor.TaskID, Config: taskrequest.TaskConfig{Budget: "1m", Interactive: true}}}, Dependencies{ResourceChecker: resourcecheck.Clear(), InitialSupervisorExecutable: filepath.Join(t.TempDir(), "missing-pueue")})
+	result := continueTask(Arguments{Values: commandinput.Values{Root: fixture.Store.Root, TaskID: predecessor.TaskID, Config: taskrequest.TaskConfig{Budget: "1m", Model: "litellm-glm-5-2-successor", Interactive: true}}}, Dependencies{ResourceChecker: resourcecheck.Clear(), InitialSupervisorExecutable: filepath.Join(t.TempDir(), "missing-pueue")})
 	if result.code != 2 || !errors.Is(result.err, providerpermission.ErrUnsupportedOption) || result.response.TaskRecord != "not_created" {
-		t.Fatalf("interactive continuation of a provider without interaction: %+v", result)
+		t.Fatalf("interactive continuation with an unsupported model override: %+v", result)
 	}
 	if result.response.InteractionMode != interactionmode.Interactive {
 		t.Fatalf("refusal names mode %q", result.response.InteractionMode)

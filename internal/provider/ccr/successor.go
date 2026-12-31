@@ -18,14 +18,12 @@ import (
 // credential-aware v4, v5, or v6 predecessor, or the read-only projection v7
 // predecessor, continues under the current v7 predicate of the same launch
 // shape; every other record keeps its recorded
-// predicate. The predecessor record is never modified.
+// predicate. A turn that is interactive, or follows an interactive one, takes
+// the current predicate of its own mode of use with the recorded launch shape.
+// The predecessor record is never modified.
 func PrepareSuccessorCandidate(request taskspec.TaskRecord, predecessor taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
 	if !predecessor.EnvironmentRecorded {
 		return providercandidate.ProfileCandidate{}, taskfault.ErrIdentityMismatch
 	}
-	reference := predecessor.Predicate
-	if target, ok := ccrcontinuation.CurrentOutputReference(request.Mode, reference); ok {
-		reference = target
-	}
-	return prepare(request, environment, environment, nil, reference)
+	return prepare(request, environment, environment, nil, ccrcontinuation.SuccessorReference(request, predecessor.Predicate))
 }

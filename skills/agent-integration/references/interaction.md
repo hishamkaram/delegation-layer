@@ -9,16 +9,18 @@ Delegate commands; do not open a terminal session with the provider.
 Read the selected provider's `interaction` capability and
 `interaction.supported_modes`. `clarification` and `steering` are independent.
 Clarification answers a provider's native structured question; steering sends
-new guidance to an open turn. `codex:exec` and `claude:print` advertise both. A
-running task can offer less, for example no questions when Claude runs without its
-question tool: read `interaction.capabilities` of the task. Use the returned capabilities
+new guidance to an open turn. `codex:exec`, `claude:print` and `ccr:print` advertise both. A
+running task can offer less, for example no questions when Claude or a CCR route runs
+without Claude's question tool: read `interaction.capabilities` of the task. Use the returned capabilities
 for the selected provider and mode rather than assuming the two are paired.
 Add `--interactive` to dispatch when the chosen provider and permission mode
 support the interaction you need. Keep the user's exact provider, model,
 effort, workspace, permission, and budget.
 
 Without a named provider, `dispatch --auto --interactive` selects among
-providers that support interaction; it does not require steering. When steering
+providers that support interaction; it does not require steering. It skips
+`ccr:print` without `--model`; with one, it can pick `ccr:print`, which reads the
+model as a CCR alias, so name the provider when you name a model. When steering
 is needed, explicitly select a provider advertising `steering: true`. If a
 named provider lacks the needed capability, explain that limit without denying
 any supported clarification. When native continuation is available, offer a
