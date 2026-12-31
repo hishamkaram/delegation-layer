@@ -43,9 +43,8 @@ type CurrentRecordInteractionProtocol interface {
 
 // Protocol only translates a native machine protocol. The runner owns all I/O,
 // persistence, deadlines and process lifetime on one transport. Calls are
-// serialized. Complete must change nothing. It runs when an update reports Done or
-// the provider stops reading, to see how the turn stands, and again after the stream
-// ends, possibly more than once. Only its result after the stream ends is final, and
+// serialized. Complete must change nothing. It can run after any call, to see how
+// the turn stands, and again after the stream ends, possibly more than once. Only its result after the stream ends is final, and
 // it must not change any more.
 type Protocol interface {
 	Start(brief []byte) ([][]byte, error)

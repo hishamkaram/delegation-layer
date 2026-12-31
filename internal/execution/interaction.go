@@ -64,9 +64,10 @@ type interactiveInvocation struct {
 	finished bool
 	// closing means the native turn ended and the journal still has to say so.
 	closing bool
-	// mustClose is true once the conversation failed. Records that the provider
-	// printed before cannot show any more that it goes on.
-	mustClose   bool
+	// failed is true once the conversation can publish no result any more.
+	failed bool
+	// asked is true while a question that nobody can answer may hold the provider.
+	asked       bool
 	fault       error
 	writeFault  error
 	closeFault  error
@@ -162,9 +163,8 @@ func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, s
 			c.stopAwaiting()
 		}
 		// A start can fail after the provider runs. It then has no conversation.
-		if startErr != nil || c.fault != nil || c.protocol.Complete() != nil {
-			c.expectClose()
-		}
+		c.failed = c.failed || startErr != nil || c.fault != nil || c.protocol.Complete() != nil
+		c.limitProvider()
 		close(c.protocolDone)
 		// A clean Done leaves input to the writer, which closes it after the last
 		// queued frame; any other end closes now so a stalled writer cannot hold it.
@@ -179,9 +179,8 @@ func (c *interactiveInvocation) start(budget *budgetOwner, clock expiry.Clock, s
 		}
 		<-c.closerDone
 		// The writer can fail after the output of a finished turn has ended.
-		if c.failure() != nil {
-			c.expectClose()
-		}
+		c.failed = c.failed || c.failure() != nil
+		c.limitProvider()
 	}()
 }
 
@@ -322,6 +321,7 @@ func (c *interactiveInvocation) run() error {
 			err = c.pollInbox()
 			timer = c.newInboxTimer()
 		}
+		c.limitProvider()
 		if err != nil {
 			return err
 		}
@@ -401,11 +401,7 @@ func (c *interactiveInvocation) apply(update transport.InteractionUpdate) error 
 	// after it.
 	c.closeInput()
 	c.closeOutbound()
-	if c.protocol.Complete() != nil {
-		c.expectClose()
-	} else {
-		c.followProgress(transport.ProgressResumed)
-	}
+	c.endTurn()
 	if c.writerGone() {
 		return errors.Join(c.closeFault, c.recordClosed())
 	}
@@ -422,18 +418,38 @@ func (c *interactiveInvocation) recordClosed() error {
 }
 
 func (c *interactiveInvocation) followProgress(progress transport.Progress) {
-	if c.budget == nil {
-		return
-	}
 	switch progress {
 	case transport.ProgressUnchanged:
 	case transport.ProgressBlocked:
-		c.budget.providerBlocked()
+		c.asked = true
 	case transport.ProgressResumed:
-		if !c.mustClose {
-			c.budget.providerResumed()
-		}
+		c.asked = false
 	}
+}
+
+// endTurn judges the native turn at its Done.
+func (c *interactiveInvocation) endTurn() {
+	c.failed = c.failed || c.protocol.Complete() != nil
+}
+
+// limitProvider is the only place that starts or drops the limit on a provider that
+// may never end by itself. It judges the state of the conversation, not the event
+// that led to it, and runs after every event. So no order of events can skip it.
+func (c *interactiveInvocation) limitProvider() {
+	switch {
+	case c.budget == nil:
+	case c.failed || c.asked || c.inputLost():
+		c.budget.providerBlocked()
+	default:
+		c.budget.providerResumed()
+	}
+}
+
+// inputLost reports a provider that stopped reading before its turn ended. It must
+// close by itself, as when Delegate closes the input. The turn can still complete,
+// because its last output can follow, and an extension can start another run.
+func (c *interactiveInvocation) inputLost() bool {
+	return !c.finished && c.writerGone() && c.protocol.Complete() != nil
 }
 
 // recordEvents journals each event before the silence pause and the alert
@@ -503,9 +519,7 @@ func (c *interactiveInvocation) applyMachine(update transport.InteractionUpdate)
 	// The provider must exit naturally; otherwise the original supervisor budget
 	// wins, or the limit on closing after a failed turn.
 	c.closeOutbound()
-	if c.protocol.Complete() != nil {
-		c.expectClose()
-	}
+	c.endTurn()
 	return nil
 }
 
@@ -518,7 +532,6 @@ func (c *interactiveInvocation) queue(frame interactionFrame) error {
 		return taskinteraction.ErrInteractionClosed
 	}
 	if c.writerGone() {
-		c.followLostInput()
 		return c.drop(frame)
 	}
 	select {
@@ -537,7 +550,7 @@ func (c *interactiveInvocation) deliver() error {
 		c.closeInput()
 		// A saved stop ends the conversation, but the command that saved it can
 		// end before it stops the provider.
-		c.expectClose()
+		c.failed = true
 		return c.closeFault
 	}
 	if refusedOnly(err, taskinteraction.ErrInteractionUnavailable) {
@@ -585,7 +598,7 @@ func (c *interactiveInvocation) reject(id, reason string) error {
 // reached the provider.
 func (c *interactiveInvocation) writerEnded() error {
 	if c.writeFault != nil && (c.user == nil || !pipeClosed(c.writeFault)) {
-		c.expectClose()
+		c.failed = true
 	}
 	if c.user == nil {
 		return nil
@@ -593,7 +606,6 @@ func (c *interactiveInvocation) writerEnded() error {
 	if c.finished {
 		return c.recordClosed()
 	}
-	c.followLostInput()
 	c.stopAwaiting()
 	// Others see the end only after every receipt of the writer is saved.
 	err := errors.Join(c.flushWritten(), c.td.CloseInbox())
@@ -685,30 +697,17 @@ func (c *interactiveInvocation) flushWritten() error {
 	}
 }
 
-// expectClose starts the limit for a provider whose conversation failed. Its
-// input closes, so it has nothing left to do, and it publishes no result.
-func (c *interactiveInvocation) expectClose() {
-	c.mustClose = true
-	c.followProgress(transport.ProgressBlocked)
-}
-
-// followLostInput judges a provider that stopped reading before its turn ended. It
-// must close by itself, as when Delegate closes the input. The turn can still end
-// well, because its last output can follow; that drops the limit again.
-func (c *interactiveInvocation) followLostInput() {
-	if c.protocol.Complete() == nil {
-		c.followProgress(transport.ProgressResumed)
-		return
-	}
-	c.followProgress(transport.ProgressBlocked)
-}
-
 // followClosing looks for a question that a provider asks after its input was
-// closed. Nobody can answer it, and it can keep the provider from closing.
+// closed, or after the writer ended, which closes it a moment later. Nobody can answer it, and it can keep the provider from closing.
 // Without one, a provider that finished its work may take its time to close.
+// A question during the turn needs no mark: the lost input limits that turn, and
+// a turn that completes later went on past the question.
 func (c *interactiveInvocation) followClosing(v providerjson.Value) {
-	if observer, ok := c.protocol.(transport.ClosingObserver); ok && c.inputClosed.Load() {
-		c.followProgress(observer.ObserveClosing(v))
+	if observer, ok := c.protocol.(transport.ClosingObserver); ok && (c.inputClosed.Load() || c.writerGone()) {
+		progress := observer.ObserveClosing(v)
+		if c.protocol.Complete() == nil {
+			c.followProgress(progress)
+		}
 	}
 }
 

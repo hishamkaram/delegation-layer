@@ -291,7 +291,7 @@ stderr; outcome.json remains terminal authority.
 ## Blocked provider
 
 The runner allows 2 minutes to a provider that can neither go on nor close by itself.
-It applies to every native protocol. Three things start this limit:
+It applies to every native protocol. Four things start this limit:
 
 - `InteractionUpdate.Progress` says that a question nobody can answer may hold the
   provider, and later that it went on. Pi reports it for an extension's question at
@@ -299,12 +299,16 @@ It applies to every native protocol. Three things start this limit:
 - A conversation that failed: its input closes and it publishes no result. This
   includes a start that failed after the provider ran, output that could not be
   saved or that ended before the turn did, and a saved stop that nobody carried
-  out. A write that shows that the provider closed its input before its turn ended
-  also starts the limit; a turn that still completes drops it.
+  out.
+- A write that shows that the provider closed its input before its turn ended. A
+  turn that still completes drops the limit, and a run that starts after it brings
+  the limit back.
 - `transport.ClosingObserver` sees a question after a completed conversation.
   Without one, a slow but healthy close keeps its answer and has no limit.
 
-The budget owner in `internal/execution` counts from the first report. Until the
+The interaction engine decides this in one place, `limitProvider`, from the state of
+the conversation after every event, never from the event itself. The budget owner in
+`internal/execution` counts from the first report. Until the
 provider goes on, further reports do not extend it. Going on or exiting clears it
 unless it already elapsed; after a failed conversation only exiting does. A user's
 budget or silence limit wins a tie. A stopped provider publishes no answer, not even

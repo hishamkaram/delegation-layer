@@ -414,7 +414,7 @@ func (b *budgetOwner) providerBlocked() {
 func (b *budgetOwner) providerResumed() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.completed || b.expired {
+	if b.blockedDeadline.IsZero() || b.completed || b.expired {
 		return
 	}
 	if b.blockedExpired(b.clock.Now()) && b.recordElapsed(Options{}) {

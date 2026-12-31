@@ -199,9 +199,10 @@ func TestLimitsOfTheUserWinOverTheBlockedLimit(t *testing.T) {
 }
 
 // closingProtocol reports "late", a question that comes once the input is
-// closed. "send" writes a frame that the project check then refuses, "failed" ends
-// the turn without a result, and "settled" completes it without ending it. first
-// is a frame that opens the conversation.
+// closed, and "late refused", which it also answers. "send" writes a frame that the
+// project check then refuses, "failed" ends the turn without a result, "settled"
+// completes it without ending it, and "restarted" takes that back. first is a frame
+// that opens the conversation.
 type closingProtocol struct {
 	userfixture.Protocol
 	first  string
@@ -226,7 +227,12 @@ func (p *closingProtocol) Receive(line []byte) (transport.InteractionUpdate, err
 		return transport.InteractionUpdate{Done: true}, nil
 	case "settled":
 		p.Done = true
-		return transport.InteractionUpdate{Outbound: [][]byte{[]byte("idle?")}}, nil
+		return transport.InteractionUpdate{}, nil
+	case "restarted":
+		p.Done = false
+		return transport.InteractionUpdate{}, nil
+	case "late refused":
+		return transport.InteractionUpdate{Outbound: [][]byte{[]byte("no")}}, nil
 	default:
 		return p.Protocol.Receive(line)
 	}
@@ -256,7 +262,7 @@ func (p projectFixture) ValidateProject(context.Context) error {
 }
 
 func (p *closingProtocol) ObserveClosing(v providerjson.Value) transport.Progress {
-	if line, err := v.Raw(64); err != nil || string(line) != "late" {
+	if line, err := v.Raw(64); err != nil || !strings.HasPrefix(string(line), "late") {
 		return transport.ProgressUnchanged
 	}
 	return transport.ProgressBlocked
@@ -264,6 +270,7 @@ func (p *closingProtocol) ObserveClosing(v providerjson.Value) transport.Progres
 
 func TestAQuestionStartsTheLimitOnlyOnceTheInputIsClosed(t *testing.T) {
 	c := newClosingInvocation(t)
+	c.print("settled")
 	c.print("late")
 	c.requireLimit(false)
 	c.inputClosed.Store(true)
@@ -278,7 +285,7 @@ func TestOnlyAFailedConversationKeepsTheLimit(t *testing.T) {
 	c.print("resumed")
 	c.requireLimit(false)
 	// Output from before the failure can still arrive after it.
-	c.expectClose()
+	c.failed = true
 	c.print("resumed")
 	c.requireLimit(true)
 }
@@ -301,6 +308,7 @@ func TestAWriterThatEndsStartsTheLimitOnlyAfterAFailure(t *testing.T) {
 			c.writeFault = test.fault
 			close(c.writerDone)
 			runfixture.Require(t, c.writerEnded())
+			c.limitProvider()
 			closingInvocation{c, t}.requireLimit(test.want)
 		})
 	}
@@ -326,6 +334,7 @@ func TestAWriterThatEndsAfterTheTurnStartsTheSameLimit(t *testing.T) {
 			c.writeFault = test.fault
 			close(c.writerDone)
 			runfixture.Require(t, c.writerEnded())
+			c.limitProvider()
 			ended.requireLimit(test.want)
 		})
 	}
@@ -397,35 +406,92 @@ func TestAProviderThatClosesItsInputHasTheLimitUntilItsTurnEnds(t *testing.T) {
 		"the turn failed":      {"failed\n", true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			invocation, c := preparedInteraction(t)
-			protocol, f := &closingProtocol{first: "handshake"}, newBlockedFixture(t, 0)
-			c.protocol, c.user = protocol, protocol
-			runfixture.Require(t, invocation.stdin.Close())
-			unread, err := os.Open(os.DevNull)
-			runfixture.Require(t, err)
-			invocation.stdin = unread
-			c.start(f.budget, clockfixture.NewManual(), nil)
-			awaitSilenceTimer(t, f.clock)
+			c, _ := lostInputFixture(t)
 			c.Observe([]byte(test.output))
 			c.endOutput(nil)
 			<-c.done
-			closingInvocation{c, t}.requireLimit(test.want)
+			c.requireLimit(test.want)
 		})
 	}
 }
 
-// Pi ends a run without Done: it settles, and asks a question that is lost.
-func TestARunThatSettlesAfterItsInputClosedDropsTheLimit(t *testing.T) {
+// lostInputFixture runs the engine for a provider that closed its input before it
+// read the first frame. The limit has already started.
+func lostInputFixture(t *testing.T) (closingInvocation, *blockedFixture) {
+	t.Helper()
+	invocation, c := preparedInteraction(t)
+	protocol, f := &closingProtocol{first: "handshake"}, newBlockedFixture(t, 0)
+	c.protocol, c.user = protocol, protocol
+	runfixture.Require(t, invocation.stdin.Close())
+	unread, err := os.Open(os.DevNull)
+	runfixture.Require(t, err)
+	invocation.stdin = unread
+	c.start(f.budget, clockfixture.NewManual(), nil)
+	awaitSilenceTimer(t, f.clock)
+	return closingInvocation{c, t}, f
+}
+
+// Pi ends a run without Done: it settles, and may ask or start another run then.
+func TestTheLimitAfterALostInputFollowsTheStateOfTheRun(t *testing.T) {
+	for name, test := range map[string]struct {
+		output string
+		want   bool
+	}{
+		"the run settled":                   {"settled\n", false},
+		"it asked after it settled":         {"settled\nlate refused\n", true},
+		"it settled, ran again and settled": {"settled\nrestarted\nsettled\n", false},
+		"the run went on past a question":   {"late refused\nsettled\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := lostInputFixture(t)
+			for _, line := range strings.Split(strings.TrimSuffix(test.output, "\n"), "\n") {
+				runfixture.Require(t, c.ObserveRecord(providerjson.Value{Reader: strings.NewReader(line), End: int64(len(line))}))
+			}
+			c.endOutput(nil)
+			<-c.done
+			c.requireLimit(test.want)
+		})
+	}
+	t.Run("another run hangs", func(t *testing.T) {
+		c, f := lostInputFixture(t)
+		c.Observe([]byte("settled\n"))
+		c.Observe([]byte("restarted\n"))
+		awaitSilenceTimer(t, f.clock)
+		c.requireLimit(true)
+		c.endOutput(nil)
+		<-c.done
+	})
+}
+
+func TestOutputThatCannotBeSavedStartsTheLimitAfterAFinishedTurn(t *testing.T) {
 	_, c := preparedInteraction(t)
-	protocol := &closingProtocol{}
-	c.protocol, c.user, c.budget = protocol, protocol, newBlockedFixture(t, 0).budget
-	c.writeFault = syscall.EPIPE
-	close(c.writerDone)
-	runfixture.Require(t, c.writerEnded())
-	ended := closingInvocation{c, t}
-	ended.requireLimit(true)
-	ended.print("settled")
-	ended.requireLimit(false)
+	c.start(newBlockedFixture(t, 0).budget, clockfixture.NewManual(), nil)
+	c.Observe([]byte("done\n"))
+	// The writer ends once the engine has seen the end of the turn.
+	<-c.writerDone
+	c.endOutput(errors.New("disk full"))
+	<-c.done
+	closingInvocation{c, t}.requireLimit(true)
+}
+
+// The output of a finished turn can end while the project check still runs.
+func TestAWriteRefusedAfterTheConversationStartsTheLimit(t *testing.T) {
+	_, c := preparedInteraction(t)
+	protocol, f := &closingProtocol{first: "frame"}, newBlockedFixture(t, 0)
+	c.protocol, c.user = protocol, protocol
+	ended := make(chan struct{})
+	c.validateProject = func(context.Context) error {
+		<-ended
+		return errors.New("the project changed")
+	}
+	c.start(f.budget, clockfixture.NewManual(), nil)
+	c.Observe([]byte("done\n"))
+	c.endOutput(nil)
+	<-c.protocolDone
+	closingInvocation{c, t}.requireLimit(false)
+	close(ended)
+	<-c.done
+	closingInvocation{c, t}.requireLimit(true)
 }
 
 // Every provider must close after a failed conversation, whatever its protocol adds.
@@ -456,6 +522,7 @@ func TestASavedStopStartsTheLimit(t *testing.T) {
 	runfixture.Require(t, err)
 	runfixture.Require(t, stop.Release())
 	runfixture.Require(t, c.pollInbox())
+	c.limitProvider()
 	closingInvocation{c, t}.requireLimit(true)
 }
 
@@ -514,6 +581,7 @@ func newClosingInvocation(t *testing.T) closingInvocation {
 func (c closingInvocation) print(line string) {
 	c.t.Helper()
 	runfixture.Require(c.t, c.consumeRecord(providerjson.Value{Reader: strings.NewReader(line), End: int64(len(line))}))
+	c.limitProvider()
 }
 
 func (c closingInvocation) requireLimit(want bool) {
