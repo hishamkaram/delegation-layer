@@ -86,23 +86,30 @@ func decode(data []byte) (taskinteraction.InteractionMessage, *LineError) {
 	}
 	switch read.Kind {
 	case "reply":
-		if read.RequestID == nil || *read.RequestID == "" || (read.Answers == nil) == (read.Action == nil) || read.Text != nil {
-			return decoded, invalid(errors.New("a reply has request_id and either answers or action, and no text"))
-		}
-		decoded.RequestID, decoded.Answers = *read.RequestID, read.Answers
-		if read.Action != nil {
-			if *read.Action != dismissal.Decline && *read.Action != dismissal.Cancel {
-				return decoded, invalid(errors.New("its action must be decline or cancel"))
-			}
-			decoded.Action = *read.Action
-		}
+		refused := read.reply(&decoded)
+		return decoded, refused
 	case "steer":
 		if read.Text == nil || read.RequestID != nil || read.Answers != nil || read.Action != nil {
 			return decoded, invalid(errors.New("a steer has text, and no request_id, answers or action"))
 		}
 		decoded.Text = *read.Text
+		return decoded, nil
 	default:
 		return decoded, invalid(errors.New("its kind must be reply or steer"))
 	}
-	return decoded, nil
+}
+
+// reply fills in an answer to a question, or the way it ends without one.
+func (m message) reply(decoded *taskinteraction.InteractionMessage) *LineError {
+	if m.RequestID == nil || *m.RequestID == "" || (m.Answers == nil) == (m.Action == nil) || m.Text != nil {
+		return invalid(errors.New("a reply has request_id and either answers or action, and no text"))
+	}
+	if m.Action != nil {
+		if *m.Action != dismissal.Decline && *m.Action != dismissal.Cancel {
+			return invalid(errors.New("its action must be decline or cancel"))
+		}
+		decoded.Action = *m.Action
+	}
+	decoded.RequestID, decoded.Answers = *m.RequestID, m.Answers
+	return nil
 }

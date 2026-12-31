@@ -112,8 +112,9 @@ func Classify(stage string, err error) *Error {
 func explainRefusal(result *Error) {
 	var answered *taskinteraction.ReplyConflictError
 	var unavailable *taskinteraction.UnavailableError
-	var tooLarge *taskinteraction.TooLargeError
 	switch {
+	case result.Code == InteractionRequestInvalid:
+		explainInvalidRequest(result)
 	case result.Code == InteractionConflict && errors.As(result.cause, &answered):
 		result.ReasonCode, result.WinnerMessageID = RequestAlreadyAnswered, answered.WinnerMessageID
 	case result.Code == InteractionUnavailable && errors.As(result.cause, &unavailable):
@@ -121,15 +122,22 @@ func explainRefusal(result *Error) {
 		if unavailable.Reason.Passing() {
 			result.NextAction = "retry_later"
 		}
-	case result.Code == InteractionRequestInvalid && errors.As(result.cause, &tooLarge):
+	}
+}
+
+// explainInvalidRequest names what is wrong with the message itself.
+func explainInvalidRequest(result *Error) {
+	var tooLarge *taskinteraction.TooLargeError
+	switch {
+	case errors.As(result.cause, &tooLarge):
 		result.ReasonCode, result.NextAction = MessageTooLarge, "correct_request"
-	case result.Code == InteractionRequestInvalid && errors.Is(result.cause, choice.ErrValuesNotShown):
+	case errors.Is(result.cause, choice.ErrValuesNotShown):
 		result.ReasonCode = OptionValuesNotShown
-	case result.Code == InteractionRequestInvalid && errors.Is(result.cause, choice.ErrLabel):
+	case errors.Is(result.cause, choice.ErrLabel):
 		result.ReasonCode, result.NextAction = AnswerIsOptionLabel, "correct_request"
-	case result.Code == InteractionRequestInvalid && errors.Is(result.cause, selection.ErrMismatch):
+	case errors.Is(result.cause, selection.ErrMismatch):
 		result.ReasonCode, result.NextAction = AnswersDoNotMatch, "correct_request"
-	case result.Code == InteractionRequestInvalid && errors.Is(result.cause, dismissal.ErrNotDismissible):
+	case errors.Is(result.cause, dismissal.ErrNotDismissible):
 		result.ReasonCode, result.NextAction = QuestionNeedsAnswer, "correct_request"
 	}
 }
