@@ -39,7 +39,7 @@ fields, types and kinds you do not know.
 | `output` | Provider output in the common form, see below. |
 | `native` | With `--native`: `stream`, `offset`, `data_base64` and `line_end`. A line longer than 64 KiB takes several records. |
 | `result` | A piece of the accepted result: `offset` and `data_base64`. The whole result was verified before its first piece. |
-| `end` | The task is over: `activity`, `verdict`, `result_bytes`, `result_sha256`, `diagnostics`, `unanswered` questions, `unconfirmed` messages, `undelivered` messages and `continuation`. An `unconfirmed` message ended as `sent` or `unknown`: it may have arrived, so do not send it again. OpenCode never confirms one, so `sent` is the best state its messages reach. An `undelivered` message was refused or never sent: read its `reason` when it has one. |
+| `end` | The task is over: `activity`, `verdict`, `result_bytes`, `result_sha256`, `diagnostics`, `unanswered` questions, `unconfirmed` messages, `undelivered` messages and `continuation`. An `unconfirmed` message ended as `sent` or `unknown`: it may have arrived, so do not send it again. OpenCode never confirms a message, and Antigravity never confirms an answer to a question, so `sent` is the best state these reach. An `undelivered` message was refused or never sent: read its `reason` when it has one. |
 | `error` | The watch stopped before the end: `code`, `reason_code`, `stage`, `next_action`, `message`. |
 
 All questions, messages and deliveries of a task are sent, whatever output was
