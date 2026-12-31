@@ -7,7 +7,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tui/presentation"
 	"github.com/hishamkaram/delegation-layer/internal/tui/presentation/actionmenu"
 	"github.com/hishamkaram/delegation-layer/internal/tui/presentation/chrome"
-	"github.com/hishamkaram/delegation-layer/internal/tui/presentation/closing"
 	"github.com/hishamkaram/delegation-layer/internal/tui/presentation/details"
 	"github.com/hishamkaram/delegation-layer/internal/tui/presentation/list"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
@@ -96,10 +95,7 @@ func (m *model) paneTitle() string {
 func (m *model) body(layout presentation.Layout) string {
 	switch {
 	case m.quitting:
-		if m.forceConfirm {
-			return closing.Render(m.tracker.Pending(), m.width, m.height) + "\n\nEnter: force exit and print reconciliation references\nEsc: keep waiting"
-		}
-		return closing.Render(m.tracker.Pending(), m.width, m.height)
+		return m.leaving.View(m.tracker.Pending(), m.width, m.height)
 	case m.form != nil:
 		return m.form.View(layout.ContentWidth, layout.BodyHeight)
 	case m.searching:

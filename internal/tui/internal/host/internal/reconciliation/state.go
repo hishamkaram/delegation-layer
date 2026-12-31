@@ -9,24 +9,26 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tui/terminal"
 )
 
-func Write(output io.Writer, tracker *session.Tracker, state session.State, joinErr error, restart bool) (bool, error) {
+// Write tells the person what finished late, what is unresolved and how to look
+// it up, after the terminal is restored.
+func Write(output io.Writer, tracker *session.Tracker, state session.State, joinErr error, restart bool) error {
 	if err := writeLateCompletions(output, state.Completed, tracker, &restart); err != nil {
-		return restart, err
+		return err
 	}
 	if err := writeReconciliation(output, state.Pending); err != nil {
-		return restart, err
+		return err
 	}
 	if joinErr != nil {
 		if _, err := fmt.Fprintln(output, "Observation shutdown did not finish within its grace; process exit will release remaining session handles."); err != nil {
-			return restart, err
+			return err
 		}
 	}
 	if restart {
 		if _, err := fmt.Fprintln(output, "Restart required: this root retained cleanup custody. Do not force-close or replay the failed operation."); err != nil {
-			return restart, err
+			return err
 		}
 	}
-	return restart, nil
+	return nil
 }
 
 func writeReconciliation(output io.Writer, pending []session.Operation) error {

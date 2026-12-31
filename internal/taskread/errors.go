@@ -9,6 +9,7 @@ import (
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/askedquestion"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
@@ -61,6 +62,10 @@ const AnswerIsOptionLabel = "answer_is_option_label"
 // question, named an unknown one or gave an answer its question does not take.
 // The request stays open for a corrected answer under a new message ID.
 const AnswersDoNotMatch = "answers_do_not_match"
+
+// QuestionReplaced is the reason code of a reply that names another question
+// than the open one with the same request ID. The open one still needs an answer.
+const QuestionReplaced = "question_replaced"
 
 // QuestionNeedsAnswer is the reason code of a decline or cancel for a request
 // whose provider only takes an answer. The request stays open.
@@ -137,6 +142,8 @@ func explainInvalidRequest(result *Error) {
 		result.ReasonCode, result.NextAction = AnswerIsOptionLabel, "correct_request"
 	case errors.Is(result.cause, selection.ErrMismatch):
 		result.ReasonCode, result.NextAction = AnswersDoNotMatch, "correct_request"
+	case errors.Is(result.cause, askedquestion.ErrReplaced):
+		result.ReasonCode, result.NextAction = QuestionReplaced, "correct_request"
 	case errors.Is(result.cause, dismissal.ErrNotDismissible):
 		result.ReasonCode, result.NextAction = QuestionNeedsAnswer, "correct_request"
 	}
@@ -178,7 +185,7 @@ func interactionRefusal(err error) (Code, bool) {
 		{taskinteraction.ErrInteractionClosed, InteractionClosed},
 		{taskinteraction.ErrInteractionRequest, InteractionRequestInvalid},
 	}
-	details := []error{author.ErrInvalid, choice.ErrInvalid, choice.ErrLabel, choice.ErrValuesNotShown, selection.ErrInvalid, selection.ErrMismatch, dismissal.ErrInvalid, dismissal.ErrNotDismissible}
+	details := []error{author.ErrInvalid, choice.ErrInvalid, choice.ErrLabel, choice.ErrValuesNotShown, selection.ErrInvalid, selection.ErrMismatch, dismissal.ErrInvalid, dismissal.ErrNotDismissible, askedquestion.ErrReplaced}
 	for _, refusal := range refusals {
 		if errors.Is(err, refusal.cause) {
 			return refusal.code, prooferr.AllErrorCauses(err, func(cause error) bool {

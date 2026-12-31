@@ -1,29 +1,70 @@
 # Watch a task live
 
 `delegate attach` streams what one local task says, does and asks, from its start
-to its end. Use it to show a running task to a person or to build a program that
-does. To wait for a result, keep using `collect` or [`wait`](command-reference.md#wait):
-the text in this stream is what the provider printed, not a validated answer.
+to its end. A person gets a [conversation in the terminal](#in-a-terminal); a program
+gets one JSON record per line. **Agents and scripts always pass `--json`.** To wait for
+a result, keep using `collect` or [`wait`](command-reference.md#wait): the text shown
+here is what the provider printed, not a validated answer.
 
 ```text
+delegate attach TASK_ID [--all-output]
 delegate attach TASK_ID --json [--input] [--all-output] [--native] [--after CURSOR]
 ```
 
-Attach never collects a result or stops a task, and any number of watchers can run
-at once. Without `--input` it only reads. With it, the same connection also carries
-[replies and guidance](#send-messages) to the task. It works for running and
-finished tasks, whichever command created them. `remote:ID` is refused: run attach
-on the machine that runs the task, with that machine's task ID.
+Watching never collects a result or stops a task, and any number of watchers can run
+at once. With `--json` and without `--input`, attach only reads. With `--input`, the
+same connection also carries [replies and guidance](#send-messages) to the task. It
+works for running and finished tasks, whichever command created them. `remote:ID` is
+refused: run attach on the machine that runs the task, with that machine's task ID.
+
+## In a terminal
+
+Without `--json`, attach shows the task as a conversation: what the agent writes, its
+steps, its questions, every reply and guidance with its author and delivery state, and
+at the end the verified result. It starts near the end of the output; `--all-output`
+starts with the first. It needs a terminal for both input and output; without one attach
+exits 2. Below 38 columns or 12 rows it asks for more room.
+
+| Key | Action |
+| --- | --- |
+| Up / Down, `PgUp` / `PgDn`, `Home` / `End` | Scroll. `End` returns to the newest line. |
+| `Enter` while reading | Answer the open question, write guidance, or continue an ended task: whichever the task takes now. |
+| `Tab` | Go to the next open question or to guidance. |
+| `Enter` while writing | Send. `Ctrl-J` adds a line, and a paste never sends. |
+| Number, Up / Down, `Space` | Choose an answer. `Ctrl-B` goes back to the previous part of a question. |
+| `Esc` | Leave the writing line; what you wrote stays there until you leave attach. |
+| `q` or `Esc` while reading, or `Ctrl-C` | Leave. The task goes on; the command to come back is printed. |
+
+- An answer goes only to the question you saw. If the provider asked again meanwhile,
+  the answer is refused and nothing is sent.
+- If it is unclear whether a message was saved, the screen says so. `Enter` then sends
+  exactly the same message again, which the task keeps only once. Until that is settled,
+  the screen sends no other message to this task.
+- When a task has ended and can be continued, attach asks for what to do next and for a
+  time limit, shows one confirmation and starts one new task in the same session. An
+  empty text repeats the original brief. If the start is unclear, it starts nothing else
+  and shows the command that looks for the new task.
+- Only the installation that runs tasks in this state root continues them. Another copy,
+  or one whose update is not finished, shows the task and prints the `continue` command.
+  Opening attach never updates or registers an installation.
+- Messages are saved with the task's records, and the provider keeps its own copy.
+  Unsent text is not saved.
+- The screen keeps the newest 2,000 entries and 2 MiB of text. Open questions always
+  stay. Every record remains available with `--json --all-output`.
+- A task of a provider without a [common form](#common-output) shows its state, messages
+  and result, and names the command for the output itself.
+
+## For a program
 
 | Option | Effect |
 | --- | --- |
-| `--json` | Required. One JSON object per line, each at most 1 MiB. |
+| `--json` | One JSON object per line, each at most 1 MiB. `--input`, `--native` and `--after` need it. |
 | `--input` | Send each line of standard input to the task as one [message](#send-messages). Without it, standard input is never read. |
 | `--all-output` | Start with the first output. By default a watch starts at the line that holds the last 64 KiB of output, so joining a long task is as quick as joining a short one unless that line is very long. |
 | `--native` | Also send stdout and stderr exactly as the provider wrote them. The only way to see stderr, and any output of a provider without a common form. |
 | `--after CURSOR` | Continue an earlier watch. Not with `--all-output`; use the same `--native` choice. |
 
-## Records
+### Records
 
 Every record has `schema_version: 1`, `type`, `task_id` and, once the watch has
 started, `cursor`. The field named after the type holds the content. Ignore
@@ -31,7 +72,7 @@ fields, types and kinds you do not know.
 
 | `type` | Content |
 | --- | --- |
-| `state` | What is true now: `activity` as in [`status`](result-handling.md#task-control-response), what the task `accepts` (`watch`, `reply`, `steer`), the open `questions`, and `output`: `common` or `native_only` with an `output_hint`. Sent first and again whenever it changes. |
+| `state` | What is true now: `activity` as in [`status`](result-handling.md#task-control-response), what the task `accepts` (`watch`, `reply`, `steer`), for a running task under `unavailable` the [reason](interaction.md#when-a-message-is-refused) why it takes no `reply` or no `steer`, the open `questions`, and `output`: `common` or `native_only` with an `output_hint`. Sent first and again whenever it changes. |
 | `question` | A question with its choices. Identify it by `sequence`; a provider can use an `id` again. Answer with [`reply`](interaction.md#respond-to-questions). |
 | `message`, `delivery` | A reply or guidance sent to the task, with its author, and what became of it. |
 | `submission` | With `--input`: the answer to one line you sent, see [below](#send-messages). |
@@ -44,8 +85,13 @@ fields, types and kinds you do not know.
 
 All questions, messages and deliveries of a task are sent, whatever output was
 skipped. Four sequences each keep their own order: questions, messages and
-deliveries; `output`; `native` stdout; and `native` stderr. There is no promised order
-between them, so do not pair an `output` record with the `native` record next to it.
+deliveries; `output`; `native` stdout; and `native` stderr. A question, message or
+delivery can also have `stdout_bytes`: how much stdout was saved when it happened. It
+is sent after the output of the lines that end within so many bytes and before the
+later ones, live and after a return alike. Only an event that takes more than a second to
+save can arrive live after later output. Tasks started by Delegate 0.14.0 or earlier have
+no `stdout_bytes`, and their earlier order is unknown. There is no other promised order,
+so do not pair an `output` record with the `native` record next to it.
 
 ### Common output
 
@@ -85,6 +131,11 @@ With `--input`, write one JSON object per line. The rules are those of
 {"kind":"reply","id":"MESSAGE_ID","request_id":"REQUEST_ID","action":"decline"}
 {"kind":"steer","id":"MESSAGE_ID","text":"Start with the tests.","author":"lead"}
 ```
+
+A reply can also have `question_sequence`: the `sequence` of the `question` record that
+it answers. Pass it whenever you have it. A provider can use a request ID again, and the
+reply is then [refused](interaction.md#when-a-message-is-refused) instead of answering
+the newer question.
 
 A reply has either `answers` or `action`. `action` is `decline` or `cancel`, and only a
 question with `dismissible: true` takes one.
@@ -134,6 +185,8 @@ cursor only returns the original exit code.
 
 ## Exit codes
 
+These are the codes with `--json`:
+
 | Exit | Meaning |
 | --- | --- |
 | `0` | The task ended. The last record is `end`; without a `verdict` there is no result, and `activity.reason` says why. |
@@ -141,6 +194,12 @@ cursor only returns the original exit code.
 | `2` | Invalid request or cursor, or an input that `--input` cannot use. |
 | `3` | `collect_required`: the output is saved but was never published. Run `collect`, then continue after the `cursor`. |
 | `4` | The task ended and its result was rejected. `end` holds the diagnostics. |
+
+In a terminal, `0` also means that you left while the task goes on; `1` also means that a
+message or a new task may or may not be saved, or was refused while you left, and stderr
+says which; `2` also means that there is no terminal;
+`3` and `4` are the same; and `128 + signal` means that a signal closed the screen (`129`
+for a closed window).
 
 | `error.code` | Meaning |
 | --- | --- |

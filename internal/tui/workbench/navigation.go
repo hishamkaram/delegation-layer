@@ -45,16 +45,8 @@ func (m *model) handleKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) quitKey(key string) tea.Cmd {
-	switch key {
-	case "f":
-		m.forceConfirm = true
-	case "esc":
-		m.forceConfirm = false
-	case "enter":
-		if m.forceConfirm {
-			m.exitCode = 3
-			return tea.Quit
-		}
+	if m.leaving.Key(key) {
+		return tea.Quit
 	}
 	return nil
 }

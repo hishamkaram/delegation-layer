@@ -18,8 +18,13 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/installation/interrupt"
 	"github.com/hishamkaram/delegation-layer/internal/installation/login"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
+	tuiattach "github.com/hishamkaram/delegation-layer/internal/tui/attach"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
 )
+
+// errNotInstalled refuses new work by the temporary copy that npm runs before
+// its first installation. That copy is deleted when it exits.
+var errNotInstalled = errors.New("this temporary copy of Delegate cannot run tasks")
 
 func routeInstallation(a app.Arguments, args []string) error {
 	if !entry.Active(a.Values) || containedInvocation() {
@@ -62,6 +67,9 @@ func bootstrapNPM(args []string, stdout, stderr io.Writer) int {
 	original := args[7:]
 	d := app.Dependencies{PublisherVersion: version, Input: os.Stdin}
 	a, err := app.ParseArguments(original)
+	if err == nil && a.OwnsTerminal() && a.Command == "attach" {
+		return tuiattach.Launch(a, d, func(string) error { return errNotInstalled }, os.Stdin, stdout, stderr)
+	}
 	if err != nil || (a.Command != "upgrade" && !entry.Active(a.Values)) {
 		return app.Run(original, stdout, stderr, d)
 	}

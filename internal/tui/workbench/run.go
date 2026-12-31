@@ -4,20 +4,12 @@ import (
 	"context"
 	"io"
 	"os"
-	"os/signal"
-	"syscall"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/term"
+	"github.com/hishamkaram/delegation-layer/internal/tui/internal/host"
 	"github.com/hishamkaram/delegation-layer/internal/tui/internal/report"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
-	"github.com/hishamkaram/delegation-layer/internal/tui/terminal"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
-	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/interrupt"
-	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/reconciliation"
-	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/shutdown"
-	"golang.org/x/sys/unix"
 )
 
 type Options struct {
@@ -31,61 +23,37 @@ type Options struct {
 	Start              func(*session.Tracker, func(tea.Msg)) error
 }
 
-// Run owns the terminal and signals. Every infrastructure/task operation keeps
-// its original owner. Only this process exiting ends an unresolved UI effect.
+// Run shows the workbench in the terminal until the person leaves it.
 func Run(options Options) int {
 	if options.Error == nil {
 		options.Error = io.Discard
 	}
-	descriptor, ok := options.Output.(interface{ Fd() uintptr })
-	if options.Input == nil || !ok || !term.IsTerminal(options.Input.Fd()) || !term.IsTerminal(descriptor.Fd()) {
+	if !host.Interactive(options.Input, options.Output) {
 		return report.Error(options.Error, "tui requires terminal stdin and stdout; use the ordinary commands for scripts", 2)
 	}
 	if len(options.Sections) == 0 {
 		return report.Error(options.Error, "terminal workbench has no views", 1)
 	}
 	tracker := session.New(context.Background())
-	m := newModel(options.Sections, options.Root, options.Cwd, options.Version, tracker, nil)
-	m.onStart = options.Start
-	m.checkContext = options.CheckContext
-	p := tea.NewProgram(m, tea.WithInput(options.Input), tea.WithOutput(options.Output), tea.WithEnvironment(options.Environment), tea.WithoutSignalHandler())
-	m.publish = p.Send
-	signals := make(chan os.Signal, 2)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	done, joined := make(chan struct{}), make(chan os.Signal, 1)
-	go interrupt.Watch(signals, done, joined, p.Send)
-	_, runErr := p.Run()
-	signal.Stop(signals)
-	close(done)
-	evidence := shutdown.Evidence{Signal: <-joined}
-	if evidence.Signal != syscall.SIGHUP && shutdown.InputHangupError(runErr, options.Input) {
-		evidence.InputHangup, evidence.ObservationError = shutdown.PollInputHangup(options.Input, unix.Poll)
-	}
-	tracker.Stop()
-	return finishRun(options, m, tracker, runErr, evidence)
+	return exitCode(host.Run(host.Options{
+		Environment: options.Environment, Input: options.Input, Output: options.Output, Error: options.Error, Close: options.Close,
+	}, tracker, func(publish func(tea.Msg)) host.Screen {
+		m := newModel(options.Sections, options.Root, options.Cwd, options.Version, tracker, publish)
+		m.onStart, m.checkContext = options.Start, options.CheckContext
+		return m
+	}))
 }
 
-func finishRun(options Options, m *model, tracker *session.Tracker, runErr error, evidence shutdown.Evidence) int {
-	// Renderer cancellation has already restored the terminal. Give cooperative
-	// readers a bounded join; application Effects receive no new cancellation.
-	joinContext, cancelJoin := context.WithTimeout(context.Background(), 2*time.Second)
-	joinErr := tracker.JoinReads(joinContext)
-	cancelJoin()
-	state := tracker.Snapshot()
-	code, runErr := evidence.ExitDecision(m.exitCode, runErr, options.Input)
-	if len(state.Pending) == 0 && options.Close != nil {
-		if err := options.Close(); err != nil {
-			code = report.Error(options.Error, terminal.Safe(err.Error()), 1)
-		}
-	}
-	code = shutdown.PendingCode(code, len(state.Pending))
-	var writeErr error
-	m.restartRequired, writeErr = reconciliation.Write(options.Error, tracker, state, joinErr, m.restartRequired)
-	if writeErr != nil {
+// exitCode puts a fault first. A person's choice not to wait comes before the
+// signal that asked for the end, and counts only if something was unfinished.
+func exitCode(ending host.Ending) int {
+	switch {
+	case ending.Fault:
 		return 1
+	case ending.Signal != 0 && !ending.Forced:
+		return ending.Signal
+	case ending.Pending > 0:
+		return 3
 	}
-	if runErr != nil {
-		return report.Error(options.Error, terminal.Safe(runErr.Error()), code)
-	}
-	return code
+	return 0
 }

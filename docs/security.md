@@ -92,6 +92,8 @@ provider's bytes, control characters included. The one-line working detail in
 `status` and the workbench has them removed. With `--input` it also sends what it
 reads on standard input to the task, as `reply` and `steer` do, so let only programs
 you trust write there. Without that flag it reads no input and writes no task record.
+Its terminal screen removes control characters from everything it shows and sends only
+what the person confirms with `Enter`. A paste never sends anything.
 
 Replies answer specific native questions; steering supplies guidance within
 the existing task. Neither changes permission, model, workspace, or deadline.

@@ -16,15 +16,23 @@ import (
 // version is set at build time via -ldflags "-X main.version=...".
 var version = "dev"
 
-func run(args []string, stdout, stderr io.Writer) int {
+// runInstaller handles the entrypoints that only installers and hosts use.
+func runInstaller(args []string, stdout, stderr io.Writer) (code int, handled bool) {
 	if len(args) > 0 && args[0] == "--npm-bootstrap" {
-		return bootstrapNPM(args, stdout, stderr)
+		return bootstrapNPM(args, stdout, stderr), true
 	}
 	if len(args) >= 2 && args[0] == "upgrade" && args[1] == "--integration-documents" {
-		return integrationDocuments(args, stdout)
+		return integrationDocuments(args, stdout), true
 	}
 	if len(args) >= 2 && args[0] == "upgrade" && args[1] == "--session-host" {
-		return boundHost(args, stdout, stderr)
+		return boundHost(args, stdout, stderr), true
+	}
+	return 0, false
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	if code, handled := runInstaller(args, stdout, stderr); handled {
+		return code
 	}
 	if parsed, err := app.ParseArguments(args); err == nil {
 		if routeErr := routeInstallation(parsed, args); routeErr != nil {
@@ -36,6 +44,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		switch parsed.Command {
 		case "tui":
 			return tui.Launch(parsed, app.Dependencies{PublisherVersion: version, Input: os.Stdin}, os.Stdin, stdout, stderr)
+		case "attach":
+			if parsed.OwnsTerminal() {
+				return showTask(parsed, args, stdout, stderr)
+			}
 		case "scheduler", "gateway", "tasks", "upgrade":
 			ctx, stop := interrupt.Notify(context.Background())
 			defer stop()

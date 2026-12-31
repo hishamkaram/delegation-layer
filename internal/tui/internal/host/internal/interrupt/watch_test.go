@@ -5,8 +5,6 @@ import (
 	"os"
 	"syscall"
 	"testing"
-
-	tea "charm.land/bubbletea/v2"
 )
 
 func TestSignalWatcherRetainsDroppedAndBufferedNotifications(t *testing.T) {
@@ -19,7 +17,7 @@ func TestSignalWatcherRetainsDroppedAndBufferedNotifications(t *testing.T) {
 			if buffered {
 				close(done)
 			}
-			Watch(signals, done, joined, func(tea.Msg) {
+			Watch(signals, done, joined, func(bool) {
 				// A terminated program's Send drops this message. No model
 				// update is needed to preserve the actual notification.
 				if !buffered {

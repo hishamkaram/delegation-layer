@@ -7,6 +7,8 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/hishamkaram/delegation-layer/internal/tui/internal/diagnostics"
+	"github.com/hishamkaram/delegation-layer/internal/tui/internal/host"
+	"github.com/hishamkaram/delegation-layer/internal/tui/internal/leaving"
 	"github.com/hishamkaram/delegation-layer/internal/tui/internal/worker"
 	"github.com/hishamkaram/delegation-layer/internal/tui/presentation/details"
 	"github.com/hishamkaram/delegation-layer/internal/tui/presentation/table"
@@ -14,7 +16,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tui/terminal"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
 	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/form"
-	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/interrupt"
 	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/operation"
 	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/pagination"
 	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/refresh"
@@ -36,41 +37,41 @@ type (
 )
 
 type model struct {
-	navigationEpoch        uint64
-	operationResults       []string
-	checkContext           func(context.Context) error
-	onStart                func(*session.Tracker, func(tea.Msg)) error
-	sections               []ui.Section
-	tracker                *session.Tracker
-	publish                func(tea.Msg)
-	root, cwd, version     string
-	width, height          int
-	selected, cursor       int
-	generation             uint64
-	page                   ui.Page
-	pageLoad               pagination.Kind
-	cancelLoad             context.CancelFunc
-	search                 textinput.Model
-	searching              bool
-	appliedSearch          string
-	pageSearch             string
-	tableOffset            int
-	position               pagination.Position
-	detail                 bool
-	detailEntry            *ui.Entry
-	viewport               viewport.Model
-	form                   *form.State
-	actions                []ui.Action
-	actionCursor           int
-	actionMenu             bool
-	message, problem       string
-	operations             operation.Queue
-	restartRequired        bool
-	sourceInvalid          bool
-	quitting, forceConfirm bool
-	exitCode               int
-	showHelp               bool
-	diagnostics            []string
+	navigationEpoch    uint64
+	operationResults   []string
+	checkContext       func(context.Context) error
+	onStart            func(*session.Tracker, func(tea.Msg)) error
+	sections           []ui.Section
+	tracker            *session.Tracker
+	publish            func(tea.Msg)
+	root, cwd, version string
+	width, height      int
+	selected, cursor   int
+	generation         uint64
+	page               ui.Page
+	pageLoad           pagination.Kind
+	cancelLoad         context.CancelFunc
+	search             textinput.Model
+	searching          bool
+	appliedSearch      string
+	pageSearch         string
+	tableOffset        int
+	position           pagination.Position
+	detail             bool
+	detailEntry        *ui.Entry
+	viewport           viewport.Model
+	form               *form.State
+	actions            []ui.Action
+	actionCursor       int
+	actionMenu         bool
+	message, problem   string
+	operations         operation.Queue
+	restartRequired    bool
+	sourceInvalid      bool
+	quitting           bool
+	leaving            leaving.State
+	showHelp           bool
+	diagnostics        []string
 }
 
 func newModel(sections []ui.Section, root, cwd, version string, tracker *session.Tracker, publish func(tea.Msg)) *model {
@@ -80,6 +81,10 @@ func newModel(sections []ui.Section, root, cwd, version string, tracker *session
 	detailViewport := viewport.New()
 	detailViewport.SoftWrap = true
 	return &model{sections: sections, root: root, cwd: cwd, version: version, tracker: tracker, publish: publish, search: search, viewport: detailViewport, operations: operation.New()}
+}
+
+func (m *model) Leaving() host.Leaving {
+	return host.Leaving{Forced: m.leaving.Forced(), RestartRequired: m.restartRequired}
 }
 
 func (m *model) Init() tea.Cmd { return func() tea.Msg { return initMsg{} } }
@@ -114,8 +119,7 @@ func (m *model) workerMessage(message tea.Msg) tea.Cmd {
 		m.workerFinished(msg.Err)
 	case refresh.Tick:
 		m.refreshTick()
-	case interrupt.Message:
-		m.exitCode = msg.Code
+	case host.Interrupted:
 		if msg.Force {
 			return tea.Quit
 		}

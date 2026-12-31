@@ -324,7 +324,8 @@ failure fields; apply normal result handling after waiting.
 
 `delegate attach TASK_ID --json` streams one local task's state, questions, output
 and result as JSON records until it ends. With `--input` it also sends replies and
-guidance, one JSON object per line of standard input. The
+guidance, one JSON object per line of standard input. Without `--json` it is a
+conversation screen for a person and needs a terminal. The
 [live watch reference](attach.md) owns its flags, input, records, cursors and exits. Use `collect` or `wait` to wait for work.
 
 ## Result read

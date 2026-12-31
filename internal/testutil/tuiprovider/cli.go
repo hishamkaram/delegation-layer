@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/testutil/resourcecheck"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/tuiprovider/gate"
 	"github.com/hishamkaram/delegation-layer/internal/tui"
+	"github.com/hishamkaram/delegation-layer/internal/tui/attach"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/envsnapshot"
 )
 
@@ -33,7 +34,10 @@ func Run(args []string, input *os.File, stdout, stderr io.Writer) int {
 		return 1
 	}
 	deps.Input = input
-	if parsed, parseErr := app.ParseArguments(args); parseErr == nil && parsed.Command == "tui" {
+	if parsed, parseErr := app.ParseArguments(args); parseErr == nil && parsed.OwnsTerminal() {
+		if parsed.Command == "attach" {
+			return attach.Launch(parsed, deps, func(string) error { return nil }, input, stdout, stderr)
+		}
 		return tui.Launch(parsed, deps, input, stdout, stderr)
 	}
 	return app.Run(args, stdout, stderr, deps)

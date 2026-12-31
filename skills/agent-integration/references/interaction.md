@@ -125,6 +125,11 @@ row; use `continue` to keep the predecessor's mode.
      --id "$message_id" --json
    ```
 
+   A provider can use a request ID again. For a local task, add
+   `--question-sequence N` with the `sequence` of the question's event, from
+   `events` or [`attach`](attach.md#records): the reply is then refused with
+   `failure.reason_code: question_replaced` if another question is open by now.
+
 6. Keep collecting. A receipt is not task completion. Only the task's
    authoritative `outcome` establishes the final result.
 
@@ -285,6 +290,7 @@ the code alone does not say what to do:
 | `interaction_conflict` | | The message ID is already used for other content or another author. |
 | `interaction_request_invalid` | `answer_is_option_label` | Send the `value` of the choice under a new message ID. |
 | `interaction_request_invalid` | `answers_do_not_match` | A required question has no answer, a question is unknown, or an answer is not one it takes. Correct it under a new message ID. |
+| `interaction_request_invalid` | `question_replaced` | The question you named is over, and the provider asked again under the same request ID. Read the open question and answer that one under a new message ID. |
 | `interaction_request_invalid` | `question_needs_answer` | The provider takes no decline or cancel for this question. Answer it. |
 | `interaction_request_invalid` | `message_too_large` | A saved message is at most 512 KiB. Shorten it, or name a file the task can read. |
 | `interaction_request_invalid` | | The request ID is not an open question, or the text is empty. Compare the message with the open request. |

@@ -12,7 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/attach/input"
 	"github.com/hishamkaram/delegation-layer/internal/attach/record"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
-	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/askedquestion"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskread"
 )
@@ -33,7 +33,7 @@ func (s Submitter) Submit(ctx context.Context, line input.Line) record.Submissio
 		answer.Error = &record.Error{Code: string(taskread.InvalidRequest), ReasonCode: string(line.Err.Reason), Stage: "input", NextAction: "correct_request", Message: line.Err.Error()}
 		return answer
 	}
-	receipt, err := s.save(ctx, line.Message)
+	receipt, err := s.save(ctx, line)
 	if err != nil {
 		failure := taskread.Classify("observe", err)
 		answer.Error = &record.Error{Code: string(failure.Code), ReasonCode: failure.ReasonCode, Stage: failure.Stage, NextAction: failure.NextAction, WinnerMessageID: failure.WinnerMessageID, Message: err.Error()}
@@ -43,7 +43,7 @@ func (s Submitter) Submit(ctx context.Context, line input.Line) record.Submissio
 	return answer
 }
 
-func (s Submitter) save(ctx context.Context, message taskinteraction.InteractionMessage) (receipt taskdir.InteractionReceipt, resultErr error) {
+func (s Submitter) save(ctx context.Context, line input.Line) (receipt taskdir.InteractionReceipt, resultErr error) {
 	store, err := storeaccess.Open(ctx, s.Root, func() predicate.Registry { return s.Registry }, &s.Pin, false)
 	if err != nil {
 		return receipt, err
@@ -56,5 +56,5 @@ func (s Submitter) save(ctx context.Context, message taskinteraction.Interaction
 		return receipt, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, td.Close()) }()
-	return td.SubmitInteractionContext(ctx, message, nil)
+	return td.SubmitInteractionContext(ctx, line.Message, askedquestion.Check(line.QuestionSequence))
 }

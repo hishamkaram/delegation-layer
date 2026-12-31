@@ -261,6 +261,9 @@ func runInspectionCommand(a Arguments, deps Dependencies, stdout, stderr io.Writ
 	case "models":
 		return runModels(a, stdout, deps.normalized()), true
 	case "attach":
+		if a.OwnsTerminal() {
+			return commandoutput.CLIError(stderr, errors.New("attach shows a conversation only from the delegate command itself; add --json"), 2), true
+		}
 		deps = deps.normalized()
 		return attachcommand.Run(context.Background(), a.Values, deps.Catalog, deps.PredicateRegistry(), deps.Input, stdout, stderr), true
 	default:

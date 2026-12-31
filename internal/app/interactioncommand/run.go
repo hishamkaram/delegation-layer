@@ -21,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/tasktarget"
 
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/interaction/askedquestion"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	taskorigin "github.com/hishamkaram/delegation-layer/internal/task/origin"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -70,15 +71,15 @@ func Run(ctx context.Context, a commandinput.Values, origin *taskorigin.GatewayO
 	if a.Command == "events" {
 		return observeInteractionContext(ctx, a, td, response)
 	}
-	surface, check := author.CLI, taskdir.AdmissionCheck(nil)
-	if origin != nil || a.Connector.HasGuards() {
-		surface, check = author.Gateway, gatewayinteraction.CheckReply
+	surface, gateway := author.CLI, origin != nil || a.Connector.HasGuards()
+	if gateway {
+		surface = author.Gateway
 	}
 	message, err := interactioninput.Read(a, surface)
 	if err != nil {
 		return commandfailure.Result(response, err, 2)
 	}
-	receipt, err := td.SubmitInteractionContext(ctx, message, check)
+	receipt, err := td.SubmitInteractionContext(ctx, message, admission(gateway, a.QuestionSequence))
 	interactionview.FillSubmission(&response, receipt, err)
 	if err != nil {
 		return commandfailure.Result(response, err, 2)
@@ -87,6 +88,17 @@ func Run(ctx context.Context, a commandinput.Values, origin *taskorigin.GatewayO
 		return commandfailure.Result(response, err, 1)
 	}
 	return response, 0, nil
+}
+
+// admission combines what refuses a message before it is saved.
+func admission(gateway bool, question uint64) taskdir.AdmissionCheck {
+	asked := askedquestion.Check(question)
+	return func(message taskinteraction.InteractionMessage, state taskinteraction.InteractionState) error {
+		if err := asked(message, state); err != nil || !gateway {
+			return err
+		}
+		return gatewayinteraction.CheckReply(message, state)
+	}
 }
 
 func observeInteractionContext(ctx context.Context, a commandinput.Values, td *taskdir.TaskDir, response controlresponse.Envelope) (controlresponse.Envelope, int, error) {

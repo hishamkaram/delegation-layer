@@ -13,6 +13,12 @@ import (
 // tailBytes is how much earlier output a new watch shows by default.
 const tailBytes = 64 << 10
 
+// The names of the captured files.
+const (
+	stdout = "stdout"
+	stderr = "stderr"
+)
+
 // stream follows one captured file. position is its place in the session's
 // cursor and always names the next unsent record.
 type stream struct {
@@ -22,6 +28,8 @@ type stream struct {
 
 	file   *taskdir.CapturedFile
 	finder *lines.Finder
+	// searched is the largest size that the finder was given.
+	searched int64
 }
 
 // open finds the stream's file, if the runner created it already.
@@ -65,19 +73,30 @@ func (s *stream) skipTo(start int64) {
 	s.finder = lines.NewFinder(s.file, start)
 }
 
-// advance sends every finished line. Once the task can write nothing more,
-// ended also sends a last line that has no newline.
-func (s *stream) advance(ctx context.Context, store *taskdir.ReadOnlyStore, id string, ended bool) (moved bool, err error) {
+// observe returns the size of the captured output now, zero while it does not
+// exist.
+func (s *stream) observe(ctx context.Context, store *taskdir.ReadOnlyStore, id string) (int64, error) {
 	if s.file == nil {
-		if err = s.open(ctx, store, id); err != nil || s.file == nil {
-			return false, err
+		if err := s.open(ctx, store, id); err != nil || s.file == nil {
+			return 0, err
 		}
 	}
 	size, err := s.file.Observe(ctx)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	s.position.Size = size
+	return size, nil
+}
+
+// advance sends every finished line within the first size bytes, which were
+// observed. Once the task can write nothing more, ended also sends a last line
+// that has no newline.
+func (s *stream) advance(ctx context.Context, size int64, ended bool) (moved bool, err error) {
+	if s.file == nil || size < s.searched {
+		return false, nil
+	}
+	s.searched = size
 	for {
 		if err = ctx.Err(); err != nil {
 			return moved, err

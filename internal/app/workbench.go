@@ -5,7 +5,10 @@ import (
 	"io"
 	"os"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/attachcommand/watch"
 	"github.com/hishamkaram/delegation-layer/internal/app/teamselection"
+	"github.com/hishamkaram/delegation-layer/internal/attach"
+	"github.com/hishamkaram/delegation-layer/internal/attach/record"
 
 	remoteinput "github.com/hishamkaram/delegation-layer/internal/app/workbench/remote"
 	scheduleinput "github.com/hishamkaram/delegation-layer/internal/app/workbench/schedule"
@@ -170,6 +173,25 @@ func (w *Workbench) Reply(ctx context.Context, a Arguments) OperationResult {
 
 func (w *Workbench) Steer(ctx context.Context, a Arguments) OperationResult {
 	return w.taskOperation(ctx, a, "steer")
+}
+
+// Attached says how a watch ended. Failure is set if it stopped before the task
+// provably ended.
+type Attached struct {
+	Exit    int
+	Failure *record.Error
+}
+
+// Attach sends the records of one local task until it ends, as the attach
+// command does. opened receives the way to send the task a message.
+func (w *Workbench) Attach(ctx context.Context, a Arguments, opened func(attach.Submit), emit attach.Emit) Attached {
+	task := watch.Task{Root: a.Root, ID: a.TaskID, Catalog: w.deps.Catalog, Registry: w.previewRegistry()}
+	exit, _, err := task.Run(ctx, attach.Options{All: a.AttachAll}, opened, emit)
+	if err == nil {
+		return Attached{Exit: exit}
+	}
+	failure, exit := watch.Describe(err)
+	return Attached{Exit: exit, Failure: failure}
 }
 
 func (w *Workbench) Logs(ctx context.Context, a Arguments) OperationResult {

@@ -78,6 +78,7 @@ func Events(events []taskinteraction.InteractionEvent) []taskinteraction.Interac
 }
 
 func projectEvent(event taskinteraction.InteractionEvent) taskinteraction.InteractionEvent {
+	event.StdoutBytes = nil
 	if event.Capabilities != nil {
 		capabilities := *event.Capabilities
 		capabilities.Version = 0

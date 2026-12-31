@@ -53,16 +53,18 @@ def _wait_path(path: Path, terminal: Terminal, timeout: float = 30) -> None:
 class Keyboard:
     """Own one terminal until the shared process registry observes exact Wait."""
 
-    def __init__(self, proof: TaskProof, root: Path, name: str, *, width: int = 140, height: int = 60):
+    def __init__(self, proof: TaskProof, root: Path, name: str, *, width: int = 140, height: int = 60,
+                 attach: str = ""):
         self.terminal = Terminal()
         self.terminal.resize(width, height)
         self.process: Process | None = None
         try:
-            self.process = proof.book.start(name, [str(proof.binary), "tui", "--root", str(root),
-                                                    "--pueue-config", str(proof.config)],
+            command = (["attach", attach, "--root", str(root)] if attach else
+                       ["tui", "--root", str(root), "--pueue-config", str(proof.config)])
+            self.process = proof.book.start(name, [str(proof.binary), *command],
                                             proof.base, terminal=self.terminal.stdio,
                                             environment=proof.environment)
-            self.terminal.wait_text("Tasks")
+            self.terminal.wait_text("Task " + attach if attach else "Tasks")
         except BaseException:
             self.close()
             raise
@@ -124,8 +126,10 @@ class Keyboard:
 class TaskProof:
     """One isolated queue and the exact source-built fixture task roots."""
 
-    def __init__(self, book: Processes, binary: Path, pueue: Path, pueued: Path, base: Path):
+    def __init__(self, book: Processes, binary: Path, pueue: Path, pueued: Path, base: Path, helper: Path | None = None):
         self.book, self.binary, self.pueue, self.pueued, self.base = book, binary, pueue, pueued, base
+        # The native lifetime owner that delivers signals to one exact view.
+        self.helper = helper
         self.root, self.force_root = base / "tui-tasks", base / "tui-force-admission"
         self.quit_root = base / "tui-normal-quit"
         self.runtime, self.workspace, self.queue = (base / name for name in ("tui-provider-runtime", "tui-workspace", "tui-queue"))
@@ -217,7 +221,7 @@ class TaskProof:
                      "provider_launches": 1, "canonical_result": "committed"},
                     {"case": "ui-real-continuation", "task_id": successor,
                      "predecessor": first, "canonical_result": "committed", "predecessor_unchanged": True},
-                    self.history_layout_case(first, successor)]
+                    self.history_layout_case(first, successor), finished_case(self, successor)]
         finally:
             keyboard.close()
 
@@ -305,6 +309,7 @@ class TaskProof:
             (self.runtime / "hold-provider").touch(mode=0o600, exist_ok=False)
             cancelled = self.dispatch(keyboard, "must not complete before cancellation")
             _wait_path(self.runtime / "provider-entered", keyboard.terminal)
+            running_case(self, cancelled)
             start = keyboard.form(11, "Steer active turn by ID", [cancelled, "", "unsupported fixture steering"])
             keyboard.confirm()
             keyboard.terminal.wait_text("task interaction is unavailable", after=start)
@@ -470,9 +475,99 @@ class TaskProof:
         daemon.wait(timeout=15, expected=0)
 
 
+def running_case(proof: TaskProof, task_id: str) -> None:
+    """Reading a running task along and leaving it changes nothing for the task."""
+    keyboard = Keyboard(proof, proof.root, "attach-running", width=80, height=24, attach=task_id)
+    try:
+        keyboard.terminal.wait_text("working")
+        start = len(keyboard.terminal.data)
+        keyboard.terminal.send(b"\r")
+        keyboard.terminal.wait_text("Nothing can be sent now", after=start)
+        keyboard.terminal.send(b"q")
+        keyboard.wait(0)
+        process = keyboard.process
+        if process is None:
+            raise RuntimeError("attach process identity missing")
+        report = process.stderr_path.read_text().splitlines()
+        require(len(report) == 1 and report[0].startswith("The task goes on without you.") and
+                shlex.split(report[0].split("To come back: ")[1]) == ["delegate", "attach", task_id, "--root", str(proof.root)],
+                "leaving did not say how to come back")
+        for mode in ("term", "hangup"):
+            interrupted_case(proof, task_id, mode)
+        status = proof.control("attach-running-status", proof.root, "status", task_id).json()
+        require(isinstance(status, dict) and status.get("liveness") == "running", "leaving changed the running task")
+    finally:
+        keyboard.close()
+
+
+def interrupted_case(proof: TaskProof, task_id: str, mode: str) -> None:
+    """A signal or a closed window ends only the view of a running task."""
+    if proof.helper is None:
+        raise RuntimeError("attach signal proof requires the native lifetime helper")
+    name = "attach-" + mode
+    trigger, receipt = (proof.base / (name + suffix) for suffix in ("-trigger", "-receipt.json"))
+    terminal = Terminal()
+    try:
+        process = proof.book.start(name, [str(proof.helper), "--test-tui-terminal", mode, str(proof.binary), str(proof.root),
+                                          str(trigger), str(receipt), task_id],
+                                   proof.base, terminal=terminal.stdio, environment=proof.environment)
+        try:
+            terminal.wait_text("working")
+        finally:
+            if mode == "hangup":
+                terminal.hangup()
+            else:
+                trigger.touch(exist_ok=False)
+            deadline = time.monotonic() + 20
+            while process.poll() is None:
+                require(time.monotonic() < deadline, "interrupted attach did not close: " + str(process.directory))
+                terminal.drain(0.025)
+            process.wait(timeout=1, expected=None)
+            (process.directory / "terminal.bin").write_bytes(terminal.data)
+        state = read_json(receipt)
+        require(isinstance(state, dict) and state.get("exact_wait") is True and state.get("scope_empty") is True and
+                state.get("failure_cleanup") is False and state.get("child_exit_code") == (143 if mode == "term" else 129),
+                "interrupted attach did not close its own view: " + str(state))
+        if mode != "hangup":
+            terminal.assert_restored()
+    finally:
+        terminal.close()
+
+
+def finished_case(proof: TaskProof, task_id: str) -> dict[str, object]:
+    """A finished task shows its verified result and is continued exactly once."""
+    before = {entry.name for entry in (proof.root / "tasks").iterdir()}
+    keyboard = Keyboard(proof, proof.root, "attach-finished", width=80, height=24, attach=task_id)
+    terminal = keyboard.terminal
+    try:
+        terminal.wait_text("result verified")
+        terminal.wait_text("TUI remembered continuation")
+        for keys, shown in ((b"\r", "Continue in a new task"), (b'\x1b[200~{"case":"resume"}\x1b[201~\r', "Time limit"),
+                            (b"60s\r", "Start a new task")):
+            start = len(terminal.data)
+            terminal.send(keys)
+            terminal.wait_text(shown, after=start)
+        terminal.send(b"\r\r")
+        deadline = time.monotonic() + 30
+        while not (created := {entry.name for entry in (proof.root / "tasks").iterdir()} - before):
+            require(time.monotonic() < deadline, "attach did not continue the task: " + plain_text(bytes(terminal.data[start:]))[-2000:])
+            terminal.drain(0.025)
+        successor = next(iter(created))
+        terminal.wait_text(successor, timeout=30)
+        proof.collect(successor, b"TUI remembered continuation")
+        terminal.wait_text("result verified", after=start, timeout=30)
+        terminal.send(b"q")
+        keyboard.wait(0)
+        require({entry.name for entry in (proof.root / "tasks").iterdir()} - before == {successor},
+                "double Enter continued the task more than once")
+        return {"case": "attach-continues-once", "task_id": task_id, "successor": successor, "termios_restored": True}
+    finally:
+        keyboard.close()
+
+
 def run_task_cases(book: Processes, fixture_binary: Path, pueue: Path, pueued: Path,
-                   base: Path) -> list[dict[str, object]]:
-    proof = TaskProof(book, fixture_binary, pueue, pueued, base)
+                   base: Path, helper: Path | None = None) -> list[dict[str, object]]:
+    proof = TaskProof(book, fixture_binary, pueue, pueued, base, helper)
     try:
         proof.start()
         cases = proof.task_cases()
