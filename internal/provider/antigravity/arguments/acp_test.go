@@ -9,6 +9,7 @@ import (
 	agyapproval "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/approval"
 	agycontract "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/contract"
 	agyfixture "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/testsupport"
+	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
@@ -40,21 +41,22 @@ func TestInteractiveArgumentsRefuseWhatACPCannotKeep(t *testing.T) {
 	for name, test := range map[string]struct {
 		change func(*taskspec.TaskRecord)
 		native bool
+		refuse error
 		say    string
 	}{
-		"native timeout":     {func(r *taskspec.TaskRecord) { r.RequestedConfig.NativeTimeout = "3s" }, true, "--native-timeout"},
-		"historical profile": {func(*taskspec.TaskRecord) {}, false, "cannot continue as an interactive task"},
+		"native timeout":     {func(r *taskspec.TaskRecord) { r.RequestedConfig.NativeTimeout = "3s" }, true, providerpermission.ErrUnsupportedOption, "--native-timeout"},
+		"historical profile": {func(*taskspec.TaskRecord) {}, false, agycontract.ErrUnsupportedProfile, "no interactive launch"},
 		"invalid conversation": {func(r *taskspec.TaskRecord) {
 			r.PriorSession = &taskspec.PriorSession{Provider: agycontract.Provider, ConversationID: "--last"}
-		}, true, "continuation identity"},
-		"relative workspace":   {func(r *taskspec.TaskRecord) { r.CanonicalCwd = "relative" }, true, "workspace"},
-		"model with a newline": {func(r *taskspec.TaskRecord) { r.RequestedConfig.Model = "a\nb" }, true, "model"},
+		}, true, agycontract.ErrUnsupportedProfile, "continuation identity"},
+		"relative workspace":   {func(r *taskspec.TaskRecord) { r.CanonicalCwd = "relative" }, true, agycontract.ErrUnsupportedProfile, "workspace"},
+		"model with a newline": {func(r *taskspec.TaskRecord) { r.RequestedConfig.Model = "a\nb" }, true, agycontract.ErrUnsupportedProfile, "model"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			request := interactive()
 			test.change(&request)
 			arguments, err := ForCandidate(request, test.native, agyapproval.Unattended)
-			if !errors.Is(err, agycontract.ErrUnsupportedProfile) || arguments != nil || !strings.Contains(err.Error(), test.say) {
+			if !errors.Is(err, test.refuse) || arguments != nil || !strings.Contains(err.Error(), test.say) {
 				t.Fatalf("arguments %q, error %v", arguments, err)
 			}
 		})

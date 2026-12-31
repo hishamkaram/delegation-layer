@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	agyapproval "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/approval"
-	agycontract "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/contract"
+	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
 
@@ -16,7 +16,7 @@ func ACP(request taskspec.TaskRecord, approval string) ([]string, error) {
 		return nil, err
 	}
 	if request.RequestedConfig.NativeTimeout != "" {
-		return nil, fmt.Errorf("%w: --native-timeout works only for ordinary Antigravity tasks; limit an interactive task with --budget", agycontract.ErrUnsupportedProfile)
+		return nil, fmt.Errorf("%w: --native-timeout works only for ordinary Antigravity tasks; limit an interactive task with --budget", providerpermission.ErrUnsupportedOption)
 	}
 	if _, err := conversation(request); err != nil {
 		return nil, err

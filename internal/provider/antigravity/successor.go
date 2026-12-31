@@ -1,10 +1,13 @@
 package antigravity
 
 import (
+	"fmt"
+
 	acpprotocol "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/acp"
 	"github.com/hishamkaram/delegation-layer/internal/provider/antigravity/printstream"
 	providercandidate "github.com/hishamkaram/delegation-layer/internal/provider/candidate"
 	providernative "github.com/hishamkaram/delegation-layer/internal/provider/native"
+	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
@@ -25,15 +28,17 @@ import (
 // recorded predicate and cannot become interactive. The predecessor record is
 // never modified.
 func PrepareSuccessorCandidate(request taskspec.TaskRecord, predecessor taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
-	if !providernative.HasNativeProfile(predecessor) {
+	native := providernative.HasNativeProfile(predecessor)
+	known := native && isKnownOutputReference(request.Mode, predecessor.Predicate)
+	if request.RequestedConfig.Interactive && !known {
+		return providercandidate.ProfileCandidate{}, fmt.Errorf("%w: this Antigravity conversation cannot continue as an interactive task", providerpermission.ErrUnsupportedOption)
+	}
+	if !native {
 		return PrepareExistingCandidate(request, predecessor, environment)
 	}
 	predicate := predecessor.Predicate
-	if isKnownOutputReference(request.Mode, predicate) {
+	if known {
 		predicate = currentReference(request)
-	}
-	if err := validateInteractive(request, predicate); err != nil {
-		return providercandidate.ProfileCandidate{}, err
 	}
 	candidate, err := prepareSuccessorProfile(request, predecessor, environment)
 	if err != nil {

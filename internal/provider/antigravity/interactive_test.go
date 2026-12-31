@@ -10,6 +10,7 @@ import (
 	acpprotocol "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/acp"
 	agycontract "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/contract"
 	"github.com/hishamkaram/delegation-layer/internal/provider/antigravity/printstream"
+	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
 	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 )
@@ -39,16 +40,17 @@ func requireLaunch(t *testing.T, profile providerprofile.PreparedProfile, mode s
 // The mode of each turn alone chooses its launch, whatever the turn before was.
 func TestSuccessorModeChoosesTheLaunch(t *testing.T) {
 	for _, mode := range []string{agycontract.ModeReadOnly, agycontract.ModeWorkspaceWrite} {
+		fixture := newSuccessorFixture(t, mode)
 		for _, before := range []bool{false, true} {
 			for _, after := range []bool{false, true} {
-				fixture := newSuccessorFixture(t, mode)
-				fixture.meta.Predicate = currentOf(mode, before)
+				predecessor := fixture.meta
+				predecessor.Predicate = currentOf(mode, before)
 				fixture.request.RequestedConfig.Interactive = after
-				successor := fixture.admit(t, PrepareSuccessorCandidate, fixture.meta)
+				successor := fixture.admit(t, PrepareSuccessorCandidate, predecessor)
 				requireLaunch(t, successor, mode, after)
 				// The admitted turn is rebuilt from its own record unchanged.
-				fixture.meta.Predicate, fixture.meta.RuntimePreflightSHA256 = successor.Plan.Predicate, successor.RuntimePreflightSHA256
-				requireLaunch(t, fixture.admit(t, PrepareExistingCandidate, fixture.meta), mode, after)
+				predecessor.Predicate, predecessor.RuntimePreflightSHA256 = successor.Plan.Predicate, successor.RuntimePreflightSHA256
+				requireLaunch(t, fixture.admit(t, PrepareExistingCandidate, predecessor), mode, after)
 			}
 		}
 	}
@@ -80,7 +82,7 @@ func TestInteractiveRefusals(t *testing.T) {
 
 	timed := fixture.request
 	timed.RequestedConfig.NativeTimeout = "3s"
-	if _, err := PrepareCandidate(timed, os.Environ()); !errors.Is(err, agycontract.ErrUnsupportedProfile) || !strings.Contains(err.Error(), "--native-timeout") {
+	if _, err := PrepareCandidate(timed, os.Environ()); !errors.Is(err, providerpermission.ErrUnsupportedOption) || !strings.Contains(err.Error(), "--native-timeout") {
 		t.Errorf("interactive task with a native timeout = %v", err)
 	}
 	// A record whose output contract is unproven or unknown keeps it, and that
@@ -88,7 +90,7 @@ func TestInteractiveRefusals(t *testing.T) {
 	for name, reference := range map[string]predicateref.PredicateRef{"base": printstream.NewPrintInterpreter().Reference(), "none": {}} {
 		meta := fixture.meta
 		meta.Predicate = reference
-		if _, err := PrepareSuccessorCandidate(fixture.request, meta, os.Environ()); !errors.Is(err, agycontract.ErrUnsupportedProfile) {
+		if _, err := PrepareSuccessorCandidate(fixture.request, meta, os.Environ()); !errors.Is(err, providerpermission.ErrUnsupportedOption) {
 			t.Errorf("%s predecessor = %v", name, err)
 		}
 	}
@@ -96,7 +98,7 @@ func TestInteractiveRefusals(t *testing.T) {
 	policy := *portable.EffectiveConfig.Policy
 	policy.ProfileRevision = agycontract.ProfileRevision
 	portable.EffectiveConfig.Policy = &policy
-	if _, err := PrepareSuccessorCandidate(fixture.request, portable, os.Environ()); !errors.Is(err, agycontract.ErrUnsupportedProfile) {
+	if _, err := PrepareSuccessorCandidate(fixture.request, portable, os.Environ()); !errors.Is(err, providerpermission.ErrUnsupportedOption) {
 		t.Errorf("historical predecessor = %v", err)
 	}
 	// A record never changes the contract that its own mode needs.

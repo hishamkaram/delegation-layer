@@ -20,7 +20,7 @@ func ForCandidate(request taskspec.TaskRecord, native bool, approval string) ([]
 	}
 	if request.RequestedConfig.Interactive {
 		if !native {
-			return nil, fmt.Errorf("%w: this Antigravity conversation cannot continue as an interactive task", agycontract.ErrUnsupportedProfile)
+			return nil, fmt.Errorf("%w: a historical Antigravity profile has no interactive launch", agycontract.ErrUnsupportedProfile)
 		}
 		return ACP(request, approval)
 	}
