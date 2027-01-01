@@ -23,6 +23,7 @@ func TestEnsureInspectionGroupRetainsUncertainCreate(t *testing.T) {
 	store := inspectionfixture.NewInspectionStore(t)
 	bound, logPath, donePath := runtimefixture.NewUncertainGroupSupervisor(t, store.RootID)
 	release := commandhold.Hold(t, logPath)
+	defer release()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	started := make(chan struct{}, 1)
@@ -41,7 +42,6 @@ func TestEnsureInspectionGroupRetainsUncertainCreate(t *testing.T) {
 	settled := false
 	t.Cleanup(func() {
 		if !settled {
-			release()
 			runtimefixture.DrainInspectionPending(t, pending)
 		}
 	})

@@ -39,17 +39,14 @@ import (
 func TestAwaitInspectionPollRetainsPendingWithoutAnotherObservation(t *testing.T) {
 	store := supervisorfixtureinspection.NewInspectionStore(t)
 	client, logPath := supervisorfixtureinspection.NewBlockingSupervisor(t, store.RootID)
-	release := commandhold.Hold(t, logPath)
+	defer commandhold.Hold(t, logPath)()
 	operation := admissionpollfixture.NewInspectionPollTestOperation(t, store, client)
 	admissionpollfixture.Complete(t, operation)
 	ctx, cancel := context.WithTimeout(t.Context(), inspectioncontract.AdmissionTimeout)
 	defer cancel()
 	facts, awaitErr := Await(ctx, operation, client, inspectionqueue.Submission{}, admissionstagefixture.DiscardStageCleanup)
 	pending := admissionruntimefixture.AssertRetainedInspectionPending(t, awaitErr)
-	t.Cleanup(func() {
-		release()
-		admissionruntimefixture.DrainInspectionPending(t, pending)
-	})
+	t.Cleanup(func() { admissionruntimefixture.DrainInspectionPending(t, pending) })
 	if facts != nil || !errors.Is(awaitErr, queueprotocol.ErrInFlight) {
 		t.Fatalf("pending observation changed admission result: facts=%s err=%v", facts, awaitErr)
 	}

@@ -24,6 +24,7 @@ func TestAwaitInspectionRetainsInFlightSupervisorObservation(t *testing.T) {
 	request.TaskID = strings.Repeat("b", 32)
 	bound, logPath := supervisorfixtureinspection.NewBlockingSupervisor(t, store.RootID)
 	release := commandhold.Hold(t, logPath)
+	defer release()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	client := admissionruntimefixture.NewObservedInspectionTestClient(t, bound, logPath, 10*time.Second, func(event queueprotocol.CommandEvent) {

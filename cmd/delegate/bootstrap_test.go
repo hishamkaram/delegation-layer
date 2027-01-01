@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,7 +69,11 @@ func TestFirstNPMInstallFromTheScreenLetsTasksFinish(t *testing.T) {
 			launcher := filepath.Join(home, "scripts", "installer", "cli", "launch.mjs")
 			archive := filepath.Join(home, "delegation-layer_0.14.2_"+strings.ToUpper(runtime.GOOS[:1])+runtime.GOOS[1:]+"_"+runtime.GOARCH+".tar.gz")
 			handoff := npmHandoff([]string{"--npm-bootstrap", filepath.Join(base, "npm", "bin"), launcher, "/example/node", archive, strings.Repeat("a", 64)})
-			handoff = firstInstall(handoff, app.Arguments{Values: commandinput.Values{Command: command, Root: filepath.Join(home, "state")}})
+			root := filepath.Join(home, "state")
+			handoff = firstInstall(handoff, app.Arguments{Values: commandinput.Values{Command: command, Root: root}})
+			if i := slices.Index(handoff, "--root"); i < 0 || handoff[i+1] != root {
+				t.Fatalf("lost the root: %q", handoff)
+			}
 			var out, diag bytes.Buffer
 			if code := run(append(handoff, "--json"), &out, &diag); code == 0 {
 				t.Fatal("installed a missing archive")

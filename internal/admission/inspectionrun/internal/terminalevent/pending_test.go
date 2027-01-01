@@ -14,14 +14,11 @@ import (
 func TestInspectionTerminalReconciliationRetainsOnePendingProbe(t *testing.T) {
 	store := supervisorfixtureinspection.NewInspectionStore(t)
 	client, logPath := supervisorfixtureinspection.NewBlockingSupervisor(t, store.RootID)
-	release := commandhold.Hold(t, logPath)
+	defer commandhold.Hold(t, logPath)()
 	operation := admissionpollfixture.NewInspectionPollTestOperation(t, store, client)
 	_, current, err := Current(t.Context(), operation, client, 7)
 	pending := admissionruntimefixture.AssertRetainedInspectionPending(t, err)
-	t.Cleanup(func() {
-		release()
-		admissionruntimefixture.DrainInspectionPending(t, pending)
-	})
+	t.Cleanup(func() { admissionruntimefixture.DrainInspectionPending(t, pending) })
 	if current || !errors.Is(err, queueprotocol.ErrInFlight) {
 		t.Fatalf("unfinished terminal probe changed reconciliation: current=%t err=%v", current, err)
 	}
