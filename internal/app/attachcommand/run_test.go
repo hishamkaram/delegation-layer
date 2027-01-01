@@ -107,6 +107,24 @@ func TestFailuresAreRecordsWithACodeAndANextAction(t *testing.T) {
 	}
 }
 
+// A lock file is opened only after the first records were sent.
+func TestATaskThatLostARecordIsNotCalledMissing(t *testing.T) {
+	for _, lock := range []string{".run.lock", ".admission.lock"} {
+		t.Run(lock, func(t *testing.T) {
+			store, td, _ := lifecyclefixture.NewAppTestTask(t, true)
+			publish(t, td)
+			if err := os.Remove(filepath.Join(td.Dir, lock)); err != nil {
+				t.Fatal(err)
+			}
+			code, records := attach(t, store.Root, td.TaskID)
+			last := records[len(records)-1].Error
+			if code != 1 || last == nil || last.Code != "task_evidence_invalid" || last.NextAction == "check_task_id" || !strings.Contains(last.Message, lock) {
+				t.Fatalf("exit %d, %+v", code, last)
+			}
+		})
+	}
+}
+
 type closedPipe struct{ writes int }
 
 func (c *closedPipe) Write([]byte) (int, error) { c.writes++; return 0, os.ErrClosed }

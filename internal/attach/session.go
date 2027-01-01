@@ -101,9 +101,15 @@ type session struct {
 
 // Run sends records until the task ends and returns the exit status. Beside an
 // error it returns the cursor to continue with, if the watch had started.
+// An error that is only an absence means that the store has no such task.
 func Run(ctx context.Context, store *taskdir.ReadOnlyStore, catalog provider.Catalog, id string, options Options, emit Emit) (exit int, after string, resultErr error) {
+	exit, after, err := run(ctx, store, catalog, id, options, emit)
+	return exit, after, damagedNotMissing(ctx, store, id, err)
+}
+
+func run(ctx context.Context, store *taskdir.ReadOnlyStore, catalog provider.Catalog, id string, options Options, emit Emit) (exit int, after string, resultErr error) {
 	saved, err := store.ReadTaskReadRecords(ctx, id)
-	if err = damagedNotMissing(ctx, store, id, err); err != nil {
+	if err != nil {
 		return 1, "", fmt.Errorf("reading the request of task %s: %w", id, err)
 	}
 	s := &session{store: store, catalog: catalog, request: saved.Request, emit: emit, input: options.Input, submit: options.Submit, form: record.NativeOnly, journal: newJournal(store, id)}
@@ -136,7 +142,8 @@ func Run(ctx context.Context, store *taskdir.ReadOnlyStore, catalog provider.Cat
 
 // damagedNotMissing tells a task that lost a record from one that is not there.
 func damagedNotMissing(ctx context.Context, store *taskdir.ReadOnlyStore, id string, err error) error {
-	if !task.RecordAbsent(err) {
+	var stopped *StoppedError
+	if !task.RecordAbsent(err) || errors.As(err, &stopped) {
 		return err
 	}
 	exists, existsErr := store.ConnectorTaskEntryExistsContext(ctx, id)
@@ -144,7 +151,7 @@ func damagedNotMissing(ctx context.Context, store *taskdir.ReadOnlyStore, id str
 		return errors.Join(err, existsErr)
 	}
 	// The cause stays text: wrapped, it would still say that the task is absent.
-	return fmt.Errorf("%w: a record that defines the task is missing: %s", task.ErrEvidenceFault, err.Error())
+	return fmt.Errorf("%w: a record of the task is missing: %s", task.ErrEvidenceFault, err.Error())
 }
 
 // start chooses every starting place before the first record is sent.

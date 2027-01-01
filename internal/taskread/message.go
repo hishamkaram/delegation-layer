@@ -32,6 +32,7 @@ var reasonMessages = map[string]string{
 	OptionValuesNotShown:   "The question's options have values that this read did not show. Answer it with delegate reply.",
 	AnswerIsOptionLabel:    "The answer is an option's label. Send that option's value in a new message.",
 	AnswersDoNotMatch:      "The answers do not fit the questions: one is missing, unknown or not allowed. Send corrected answers in a new message.",
+	QuestionReplaced:       "The task has asked another question since the one that this reply names. Read the task's events for the current question.",
 	QuestionNeedsAnswer:    "This question cannot be declined or cancelled. Send an answer in a new message.",
 }
 
