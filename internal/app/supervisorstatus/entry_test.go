@@ -72,9 +72,40 @@ func unscannedRoot(t *testing.T, retained bool, edit string) string {
 	return root
 }
 
-// Some replies come without a maintenance scan. The next step of a retained
-// upgrade runs that scan, so status names the entry that will stop it, and
-// keeps what it says about the upgrade.
+// statusBesideEntry compares the replies before and after an entry that could
+// be hidden work appears in a root that already holds a stray file.
+func statusBesideEntry(t *testing.T, root string) (clean, named controlresponse.Envelope, code int) {
+	t.Helper()
+	clean, _ = publicStatus(t, root)
+	if blocker := clean.SupervisorControl.FirstBlocker; blocker != nil && blocker.Entry != "" {
+		t.Fatalf("a stray file is a blocker: %+v", blocker)
+	}
+	if err := os.Mkdir(filepath.Join(root, "workspaces", "odd"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before := rootfixture.Snapshot(t, root)
+	named, code = publicStatus(t, root)
+	rootfixture.RequireUnchanged(t, root, before)
+	requireEntryBesideTheFacts(t, clean.SupervisorControl, named.SupervisorControl)
+	return clean, named, code
+}
+
+func requireEntryBesideTheFacts(t *testing.T, was, control *controlresponse.SupervisorControl) {
+	t.Helper()
+	if control.FirstBlocker == nil || control.FirstBlocker.Entry != "workspaces/odd" || control.FirstBlocker.NextAction != "check_root" {
+		t.Fatalf("blocker = %+v", control.FirstBlocker)
+	}
+	if control.MigrationReadiness != "unknown" || control.State != was.State || control.MigrationPhase != was.MigrationPhase {
+		t.Fatalf("control = %+v after %+v", control, was)
+	}
+	if (control.Upgrade == nil) != (was.Upgrade == nil) || was.Upgrade != nil && control.Upgrade.OperationID != was.Upgrade.OperationID {
+		t.Fatalf("upgrade = %+v after %+v", control.Upgrade, was.Upgrade)
+	}
+}
+
+// Some replies come without a maintenance scan. The way forward runs one, so
+// status names the entry that will stop it, and keeps what it says about the
+// upgrade.
 func TestStatusNamesAnEntryWithoutAMaintenanceScan(t *testing.T) {
 	for name, fixture := range map[string]struct {
 		retained bool
@@ -82,43 +113,27 @@ func TestStatusNamesAnEntryWithoutAMaintenanceScan(t *testing.T) {
 	}{
 		"no supervisor":                      {},
 		"waiting for installation":           {true, `"phase":"awaiting_installation"`},
-		"abandoning":                         {true, `"phase":"abandoning"`},
 		"managed by an installation upgrade": {true, `"phase":"draining","coordinated":true`},
 		"unreachable supervisor in a drain":  {true, `"phase":"draining"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := unscannedRoot(t, fixture.retained, fixture.edit)
-			clean, _ := publicStatus(t, root)
-			if blocker := clean.SupervisorControl.FirstBlocker; blocker != nil && blocker.Entry != "" {
-				t.Fatalf("a stray file is a blocker: %+v", blocker)
+			clean, named, code := statusBesideEntry(t, root)
+			if code != 1 || named.SupervisorControl.NextAction != "stop_and_report" {
+				t.Fatalf("exit %d, next action %q", code, named.SupervisorControl.NextAction)
 			}
-			if err := os.Mkdir(filepath.Join(root, "workspaces", "odd"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			before := rootfixture.Snapshot(t, root)
-			named, code := publicStatus(t, root)
-			rootfixture.RequireUnchanged(t, root, before)
-			requireEntryBesideTheReply(t, clean, named, code)
-			if strings.Contains(named.Error, root) {
-				t.Fatalf("error = %q exposes the state root", named.Error)
+			if !strings.Contains(named.Error, "workspaces/odd") || !strings.HasPrefix(named.Error, clean.Error) || strings.Contains(named.Error, root) {
+				t.Fatalf("error = %q after %q", named.Error, clean.Error)
 			}
 		})
 	}
 }
 
-func requireEntryBesideTheReply(t *testing.T, clean, named controlresponse.Envelope, code int) {
-	t.Helper()
-	was, control := clean.SupervisorControl, named.SupervisorControl
-	if code != 1 || control.FirstBlocker == nil || control.FirstBlocker.Entry != "workspaces/odd" || control.FirstBlocker.NextAction != "check_root" {
-		t.Fatalf("exit %d, blocker %+v", code, control.FirstBlocker)
-	}
-	if control.NextAction != "stop_and_report" || control.MigrationReadiness != "unknown" || control.State != was.State || control.MigrationPhase != was.MigrationPhase {
-		t.Fatalf("control = %+v after %+v", control, was)
-	}
-	if !strings.Contains(named.Error, "workspaces/odd") || !strings.HasPrefix(named.Error, clean.Error) {
-		t.Fatalf("error = %q after %q", named.Error, clean.Error)
-	}
-	if (control.Upgrade == nil) != (was.Upgrade == nil) || was.Upgrade != nil && control.Upgrade.OperationID != was.Upgrade.OperationID {
-		t.Fatalf("upgrade = %+v after %+v", control.Upgrade, was.Upgrade)
+// Repeating an unfinished withdrawal runs no scan. Status names the entry, but
+// must not take away the next step that still works.
+func TestStatusKeepsTheRepeatOfAWithdrawalBesideAnEntry(t *testing.T) {
+	_, named, code := statusBesideEntry(t, unscannedRoot(t, true, `"phase":"abandoning"`))
+	if code != 0 || named.Error != "" || named.SupervisorControl.NextAction != "repeat_abandon_upgrade" {
+		t.Fatalf("exit %d, error %q, next action %q", code, named.Error, named.SupervisorControl.NextAction)
 	}
 }

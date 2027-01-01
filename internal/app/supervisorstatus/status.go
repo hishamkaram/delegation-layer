@@ -36,7 +36,9 @@ func Observe(ctx context.Context, store *taskdir.Store, root string, lookup func
 // withListings names an entry that stops supervisor commands, unless the reply
 // already does. It keeps the reply's own facts and failure. A root that another
 // command holds and an observation that ran out of time say nothing about an
-// entry, so they change nothing. Beside a failure, only a named entry is news.
+// entry, so they change nothing. Beside a failure, any other listing fault adds
+// no words, but stays in the error, because it can own a lease that the listing
+// could not release.
 func withListings(ctx context.Context, store *taskdir.Store, response controlresponse.Envelope, code int, cause error) (controlresponse.Envelope, int, error) {
 	control := response.SupervisorControl
 	if control.FirstBlocker != nil && control.FirstBlocker.Entry != "" {
@@ -46,11 +48,16 @@ func withListings(ctx context.Context, store *taskdir.Store, response controlres
 	if err == nil || maintenance.MaintenanceBusy(err) || prooferr.ContextInterruptionOnly(err) {
 		return response, code, cause
 	}
-	if cause != nil && entryrefusal.Of(err) == nil {
-		return response, code, cause
+	named := entryrefusal.Of(err) != nil
+	if cause != nil && !named {
+		return response, code, supervisorfailure.Fixed(cause.Error(), errors.Join(cause, err))
 	}
 	control.MigrationReadiness = "unknown"
 	control.FirstBlocker = maintenance.RuntimeMaintenanceBlocker(err, false)
+	if named && cause == nil && control.NextAction == "repeat_abandon_upgrade" {
+		// Repeating the withdrawal runs no listing, so the entry does not stop it.
+		return response, code, nil
+	}
 	control.NextAction = "stop_and_report"
 	if cause == nil {
 		return supervisorview.Maintenance(response, "supervisor maintenance observation failed", err)

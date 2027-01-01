@@ -56,10 +56,15 @@ refusal.
 
 The `state_entry_*` codes name the entry by its path inside the root, such as
 `tasks/unexpected`: in `control_fact.name`, and for `supervisor` commands also in
-`supervisor_control.first_blocker.entry`. It could hide work, so supervisor checks and
-upgrades stop until it is corrected; an entry among the tasks also stops `tasks prune`. Show
-the entry to the user. Do not move, change or delete it without their approval. Ordinary
-files of other programs, such as `.DS_Store` from macOS, are ignored and need no cleanup.
+`supervisor_control.first_blocker.entry`. In `tasks`, `inspections`, `workspace-operations`
+and `workspaces` it could hide work, so supervisor checks and upgrades stop until it is
+corrected; an entry in `tasks` also stops `tasks prune`. In `task-refusals` and
+`gateway-origins`, which hold records, it stops the commands that read those records.
+Show the entry to the user. Do not move, change or delete it without their approval. Files
+of other programs with a name like `.DS_Store` from macOS are ignored and need no cleanup.
+
+A clean status with `repeat_abandon_upgrade` still permits that repeat when its
+`first_blocker` names an entry: the withdrawal does not read those folders.
 
 `delegate doctor` does not wait for a command that holds the root. It then reports the issue
 `observation_incomplete` with exit 1, and `root.status` stays `present`. Run it again later.

@@ -702,6 +702,8 @@ drain. It cannot cancel a grant at `awaiting_installation`, undo migration or
 override an installation decision. `upgrade_abandoned` with `abandoned: true`
 means that preparation was released. Inspect current readiness separately.
 A pending cleanup may request `repeat_abandon_upgrade` with the same ID.
+An [unexpected entry](troubleshooting.md#other-files-in-the-state-root) does not stop
+that cleanup. Status can name one in `first_blocker` and still request the repeat.
 Do not delete records, reset state or start another migration.
 
 Use the same state root throughout. Stop its scheduler and Gateway connector

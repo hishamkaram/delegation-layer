@@ -8,6 +8,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorfailure"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorguidance"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorview"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 )
 
 func TestSupervisorExplainsWhyReplayIsUnsafe(t *testing.T) {
@@ -28,5 +29,20 @@ func TestSupervisorExplainsWhyReplayIsUnsafe(t *testing.T) {
 	c.ReasonCode = "owner_upgrade_unsupported"
 	if guidance := supervisorguidance.Explain(*c); !strings.Contains(guidance, "does not support") {
 		t.Errorf("unexplained owner refusal: %s", guidance)
+	}
+}
+
+// The error of a refused entry already says what to do. Guidance written for
+// an upgrade that failed by itself would send the reader to support instead.
+func TestSupervisorLeavesARefusedEntryToItsError(t *testing.T) {
+	for _, action := range []string{"migrate", "ensure-owner"} {
+		control := *supervisorview.New(action).SupervisorControl
+		if supervisorguidance.Explain(control) == "" {
+			t.Fatalf("%s: a stopped command has no guidance", action)
+		}
+		control.ReasonCode = entryrefusal.Unexpected
+		if guidance := supervisorguidance.Explain(control); guidance != "" {
+			t.Errorf("%s: guidance beside the entry = %q", action, guidance)
+		}
 	}
 }
