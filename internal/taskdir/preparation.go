@@ -53,6 +53,29 @@ func (td *TaskDir) prepareSetContext(ctx context.Context, brief, reqData, metaDa
 	return err
 }
 
+// CreationUnfinished reports that the task has its directory but not yet all of
+// its prepared records, so nothing was submitted or launched for it. The
+// creation still runs or was interrupted.
+func (s *Store) CreationUnfinished(id string) (bool, error) {
+	exists, err := s.TaskEntryExists(id)
+	if err != nil || !exists {
+		return false, err
+	}
+	dir := filepath.Join(s.Root, "tasks", id)
+	prepared := true
+	for _, name := range []string{"brief.md", "task.json", "meta.json"} {
+		if exists, err = s.exists(filepath.Join(dir, name)); err != nil {
+			return false, err
+		}
+		prepared = prepared && exists
+	}
+	if prepared {
+		return false, nil
+	}
+	guarded, err := (&TaskDir{store: s, Dir: dir}).launchGuarded()
+	return !guarded, err
+}
+
 // launchGuarded reports whether submission or launch began. Both follow a
 // complete creation, so a prepared record missing beside a guard is damage,
 // never an interrupted creation.

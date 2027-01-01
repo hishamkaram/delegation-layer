@@ -44,6 +44,7 @@ refusal.
 | `state_root_invalid` | `check_root` | It, or a folder above it, is not a directory, or its `root.json` or lock is damaged, missing or not a regular file. |
 | `state_root_schema_unsupported` | `check_root` | Another Delegate version wrote it. Use that version or a newer one. |
 | `state_root_access_denied` | `check_root` | The operating system denied access to it, to a folder above it, or to the file in it that the message names. |
+| `task_creation_unfinished` | `retry_later` | The task's records are not all written yet, and no work has started for it. Ask again in a moment. If it stays, the creation was interrupted: report it. |
 | `task_not_found` | `check_task_id` | This root has no such task. |
 | `remote_task_not_found` | `check_task_id` | This root has no remote task with this ID. `delegate remote list` shows the saved ones. |
 | `workspace_not_found` | `check_workspace_id` | This root has no such workspace. `delegate workspace list` shows the saved ones. |

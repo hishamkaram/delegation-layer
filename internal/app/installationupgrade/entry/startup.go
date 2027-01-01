@@ -73,16 +73,42 @@ func (s Selection) Startup(ctx context.Context, state activation.State, root str
 			return "", diagnostic.Register.Wrap(err)
 		}
 	}
-	if state.Change == nil {
+	if state.Change == nil && (fresh || !keepTasks) {
 		if err = s.tryUpdate(ctx, root, fresh, keepTasks); err != nil {
 			return "", err
 		}
 	}
 	actual, err := verifiedexec.LocatePath(exe)
-	if err != nil || actual == s.Self {
+	if err != nil {
 		return "", diagnostic.Launch.Wrap(err)
 	}
-	return actual, nil
+	if actual != s.Self {
+		return actual, nil
+	}
+	if keepTasks && state.Change == nil {
+		return "", s.mentionUpdate(ctx)
+	}
+	return "", nil
+}
+
+// Only the selected release calls it. A launcher that hands over stays silent,
+// so the person reads the line once.
+func (s Selection) mentionUpdate(ctx context.Context) error {
+	args, err := probe.Check(ctx, s.Installation)
+	if err != nil {
+		return continueWithSelected(err)
+	}
+	if len(args) != 0 {
+		_, err = fmt.Fprintln(os.Stderr, updateReady)
+	}
+	return err
+}
+
+func continueWithSelected(cause error) error {
+	if _, err := fmt.Fprintln(os.Stderr, diagnostic.Summary(cause, diagnostic.PackageExit), "Continuing with the selected release. Run delegate upgrade --status to inspect it."); err != nil {
+		return errors.Join(cause, err)
+	}
+	return nil
 }
 
 func (s Selection) tryUpdate(ctx context.Context, root string, fresh, keepTasks bool) error {
@@ -90,10 +116,7 @@ func (s Selection) tryUpdate(ctx context.Context, root string, fresh, keepTasks 
 	if err == nil || fresh || !s.canContinue(root) {
 		return err
 	}
-	if _, writeErr := fmt.Fprintln(os.Stderr, diagnostic.Summary(err, diagnostic.PackageExit), "Continuing with the selected release. Run delegate upgrade --status to inspect it."); writeErr != nil {
-		return errors.Join(err, writeErr)
-	}
-	return nil
+	return continueWithSelected(err)
 }
 
 // A missing package or a rejected update cannot take a healthy managed
@@ -124,10 +147,6 @@ func (s Selection) apply(ctx context.Context, root string, fresh, keepTasks bool
 	} else {
 		args, err := probe.Check(ctx, i)
 		if err != nil || len(args) == 0 {
-			return err
-		}
-		if keepTasks {
-			_, err = fmt.Fprintln(os.Stderr, updateReady)
 			return err
 		}
 		argv = args

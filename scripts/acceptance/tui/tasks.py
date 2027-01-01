@@ -642,6 +642,10 @@ def finished_case(proof: TaskProof, task_id: str) -> dict[str, object]:
             terminal.drain(0.025)
         successor = next(iter(created))
         terminal.wait_text(successor, timeout=30)
+        # The directory appears before the records that make the task complete.
+        while not all((proof.root / "tasks" / successor / name).exists() for name in ("brief.md", "task.json", "meta.json")):
+            require(time.monotonic() < deadline, "the new task was not fully created")
+            terminal.drain(0.025)
         proof.collect(successor, b"TUI remembered continuation")
         terminal.wait_text("result verified", after=start, timeout=30)
         terminal.send(b"q")

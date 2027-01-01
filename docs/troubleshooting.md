@@ -39,6 +39,7 @@ change. Common causes:
 | `state_root_invalid` | Check `--root`, or restore the named file from a backup. Keep the directory; do not write a new `root.json`. |
 | `state_root_access_denied` | Check `--root`, and the owner and mode of the directory or file that the message names. For the directory, also check each folder above it. |
 | `brief_unavailable`, `cwd_unavailable` | Check the path given with `--brief` or `--cwd`, and the permissions of each folder in it. You must be able to enter the directory of `--cwd`; listing it is not needed. `continue` uses the directory of the earlier task. |
+| `task_creation_unfinished` | Nothing has started for this task. Ask again in a moment. If it stays, the creation was interrupted: check that the command that creates it no longer runs, then start the work again as a new task. |
 | `task_not_found`, `remote_task_not_found` | Check the task ID and the root. The task can belong to another root. |
 | `task_guardian_lost` | The Delegate process that watched the task is gone. Check the task's directory and running processes yourself. After the next restart of the computer, run the command again. |
 | `state_placement_rejected` | Choose a state root outside the working directory and every directory that the provider can write. |

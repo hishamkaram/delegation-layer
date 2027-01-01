@@ -6,6 +6,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
@@ -52,7 +53,7 @@ func ReadAgain(ctx context.Context, root, rootID string, registry predicate.Regi
 		return nil, err
 	}
 	if expected == nil && reader.RootID() != rootID {
-		return nil, errors.Join(taskfault.ErrIdentityMismatch, reader.Close())
+		return nil, prooferr.Classify(taskfault.ErrIdentityMismatch, reader.Close())
 	}
 	return reader, nil
 }

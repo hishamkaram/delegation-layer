@@ -148,6 +148,46 @@ func TestOnlyAStartThatAsksForWorkAppliesAReadyUpdate(t *testing.T) {
 	}
 }
 
+// printed returns what call writes to the terminal beside its results.
+func printed(t *testing.T, call func()) string {
+	t.Helper()
+	file, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stderr
+	os.Stderr = file
+	defer func() { os.Stderr = previous }()
+	call()
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestOnlyTheReleaseInUseMentionsAReadyUpdate(t *testing.T) {
+	home := cleanHome(t)
+	i, selected := managedNPM(t, home)
+	for self, want := range map[string]string{filepath.Join(home, "launcher"): "", filepath.Join(selected, "delegate"): updateReady + "\n"} {
+		state, err := activation.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := printed(t, func() {
+			if _, err := (Selection{Self: self, Installation: i}).Startup(t.Context(), state, filepath.Join(home, "root"), true); err != nil {
+				t.Error(err)
+			}
+		})
+		if got != want {
+			t.Errorf("%s printed %q", self, got)
+		}
+	}
+}
+
 func TestAFirstInstallFromTheScreenLetsTasksFinish(t *testing.T) {
 	for command, waits := range map[string]bool{"tui": true, "dispatch": false} {
 		t.Run(command, func(t *testing.T) {
