@@ -31,6 +31,12 @@ func Latest(ctx context.Context, current string) (release.Archive, func() error,
 	return archive, cleanup, diagnostic.Interrupted(err)
 }
 
+// The archive is about 45 MB, so a slow connection needs minutes.
+const (
+	metadataLimit = 2 * time.Minute
+	archiveLimit  = 10 * time.Minute
+)
+
 func noop() error { return nil }
 
 func latest(ctx context.Context, current string, transport http.RoundTripper) (release.Archive, func() error, error) {
@@ -40,7 +46,7 @@ func latest(ctx context.Context, current string, transport http.RoundTripper) (r
 	if !release.Stable(current) {
 		return release.Archive{}, noop, diagnostic.CurrentVersion.Wrap(errors.New("cannot compare an unrecognized current Delegate version"))
 	}
-	client := &http.Client{Transport: transport, Timeout: 2 * time.Minute, CheckRedirect: redirect}
+	client := &http.Client{Transport: transport, Timeout: metadataLimit, CheckRedirect: redirect}
 	next, err := latestVersion(ctx, client)
 	if err != nil {
 		return release.Archive{}, noop, diagnostic.Metadata.Wrap(diagnostic.Interrupted(fmt.Errorf("check latest Delegate release: %w", err)))
@@ -62,7 +68,9 @@ func latest(ctx context.Context, current string, transport http.RoundTripper) (r
 		return failedDownload(diagnostic.Staging.Wrap(err), cleanup())
 	}
 	archive := release.Archive{Path: file.Name(), SHA256: digest}
-	transfer := fetchArchive(ctx, client, base+name, file, digest)
+	download := *client
+	download.Timeout = archiveLimit
+	transfer := fetchArchive(ctx, &download, base+name, file, digest)
 	if err = errors.Join(diagnostic.Transfer.Wrap(diagnostic.Interrupted(transfer)), diagnostic.Staging.Wrap(file.Close()), diagnostic.Interrupted(ctx.Err())); err != nil {
 		return failedDownload(fmt.Errorf("download Delegate release archive: %w", err), cleanup())
 	}
