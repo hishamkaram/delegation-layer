@@ -84,6 +84,9 @@ func Describe(id string, err error) (*record.Error, int) {
 	if broken := (*input.ReadError)(nil); errors.As(err, &broken) {
 		stage = "input"
 	}
+	if refused := (*attach.EmitError)(nil); errors.As(err, &refused) {
+		stage = "output"
+	}
 	switch {
 	case errors.As(err, &unsupported):
 		return &record.Error{Code: string(taskread.InvalidRequest), ReasonCode: "input_unsupported", Stage: "input", NextAction: "correct_request", Message: err.Error()}, exitInvalidRequest

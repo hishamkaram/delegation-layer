@@ -30,19 +30,18 @@ func (e *MetadataError) Error() string { return e.problem + " on " + e.path }
 func (e *MetadataError) Name() string { return filepath.Base(filepath.Clean(e.path)) }
 
 // UnsafeOnly returns the refusal of unsafe metadata when it is the whole error.
-// Validate adds the evidence class once; a second one is another refusal.
+// Every reader above Validate may add the evidence class again. The bare class
+// says nothing of its own; one with a detail is another refusal.
 func UnsafeOnly(err error) (*MetadataError, bool) {
 	var unsafe *MetadataError
 	if !errors.As(err, &unsafe) {
 		return nil, false
 	}
-	classes := 0
-	return unsafe, prooferr.AllErrorCauses(err, func(cause error) bool {
-		if prooferr.ExactCause(cause, task.ErrEvidenceFault) {
-			classes++
-			return classes == 1
-		}
-		return errors.Is(unsafe, cause)
+	detailed := prooferr.AnyErrorNode(err, func(node error) bool {
+		return prooferr.ExactCause(errors.Unwrap(node), task.ErrEvidenceFault)
+	})
+	return unsafe, !detailed && prooferr.AllErrorCauses(err, func(cause error) bool {
+		return prooferr.ExactCause(cause, task.ErrEvidenceFault) || errors.Is(unsafe, cause)
 	})
 }
 

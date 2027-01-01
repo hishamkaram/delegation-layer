@@ -30,7 +30,7 @@ var (
 	}
 	errNewerSchema = &compatibilityRefusalError{
 		classification: CompatibilityNewerSchema,
-		message:        "A newer Delegate version wrote the schedule database. Use that version or a newer one.",
+		message:        "The schedule database has a newer format than this Delegate version knows. Use the Delegate version that wrote it or a newer one. If another program changed the file, restore it from a backup.",
 		cause:          fmt.Errorf("%w: scheduler database schema is newer than this build", taskfault.ErrUnsupportedSchema),
 	}
 	errJournalMode = &compatibilityRefusalError{

@@ -56,7 +56,7 @@ func TestAnUnusableScheduleDatabaseSaysWhatIsWrong(t *testing.T) {
 				// SQLite defines bytes 60 to 63 of its header as the user version.
 				replace(t, database, func(data []byte) []byte { binary.BigEndian.PutUint32(data[60:], 99); return data })
 			},
-			"unsupported_schema", "unsupported_feature", "scheduler_newer_schema", "A newer Delegate version wrote the schedule database.",
+			"unsupported_schema", "unsupported_feature", "scheduler_newer_schema", "The schedule database has a newer format than this Delegate version knows.",
 		},
 		"other journal mode": {
 			func(t *testing.T, _, database string) {

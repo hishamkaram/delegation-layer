@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
 func TestValidatePrivateFileKeepsItsMessages(t *testing.T) {
@@ -73,6 +74,9 @@ func TestUnsafeOnlyNamesTheUnsafeDirectory(t *testing.T) {
 	_, err = Descend(current, "task/lifetime", wanted)
 	if unsafe, whole := UnsafeOnly(err); !whole || unsafe.Name() != "task" || !unsafe.Directory {
 		t.Fatalf("whole %t: %v", whole, err)
+	}
+	if unsafe, whole := UnsafeOnly(prooferr.Classify(task.ErrEvidenceFault, fmt.Errorf("reading: %w", err))); !whole || unsafe.Name() != "task" {
+		t.Errorf("a reader that adds the class again hides %v", unsafe)
 	}
 	for _, fault := range []error{os.ErrClosed, fmt.Errorf("%w: other detail", task.ErrEvidenceFault)} {
 		if unsafe, whole := UnsafeOnly(errors.Join(err, fault)); whole {

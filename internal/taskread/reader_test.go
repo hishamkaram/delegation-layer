@@ -265,13 +265,15 @@ func TestADamagedTaskSaysThatItsOwnRecordsAre(t *testing.T) {
 func TestAnUnsafeTaskFileNamesItsModeAndNotItsContent(t *testing.T) {
 	store, reader, root := nativeReader(t)
 	id := strings.Repeat("a", 32)
-	td, _ := testsupport.NewAppTaskInStore(t, store, id, false, nil)
+	td, _ := testsupport.NewAppTaskInStore(t, store, id, true, nil)
 	meta := filepath.Join(td.Dir, "meta.json")
 	for _, test := range []struct {
 		path, want string
 		mode, kept os.FileMode
 	}{
 		{meta, "Delegate refuses the saved file meta.json: it must belong to you with mode 0600. Check its owner, then run chmod 0600 on it", 0o644, 0o600},
+		// The reader of this record adds the evidence class to an error that has it.
+		{filepath.Join(td.Dir, "provider.started.json"), "Delegate refuses the saved file provider.started.json", 0o644, 0o600},
 		{td.Dir, "Delegate refuses the saved folder " + id + ": it must belong to you with mode 0700. Check its owner, then run chmod 0700 on it", 0o755, 0o700},
 	} {
 		if err := os.Chmod(test.path, test.mode); err != nil {

@@ -23,10 +23,17 @@ func StateRootOverlap(err error) bool {
 }
 
 // MissingExecutable names the provider CLI that no PATH entry holds, when its
-// absence is the whole error.
+// absence is the whole error. Every missing CLI has the same cause, so a second
+// one is told apart by its name.
 func MissingExecutable(err error) (string, bool) {
 	var missing *cli.NotFoundError
 	if !errors.As(err, &missing) || !prooferr.Explains(missing, err) {
+		return "", false
+	}
+	if prooferr.AnyErrorNode(err, func(node error) bool {
+		var other *cli.NotFoundError
+		return errors.As(node, &other) && other.Name != missing.Name
+	}) {
 		return "", false
 	}
 	return missing.Name, true

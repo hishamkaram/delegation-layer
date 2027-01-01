@@ -78,6 +78,12 @@ func (e *StoppedError) Error() string {
 
 func (e *StoppedError) Unwrap() error { return e.Cause }
 
+// EmitError is a refusal of the receiver. It says nothing about the task.
+type EmitError struct{ Cause error }
+
+func (e *EmitError) Error() string { return "sending a record: " + e.Cause.Error() }
+func (e *EmitError) Unwrap() error { return e.Cause }
+
 type session struct {
 	store     *taskdir.ReadOnlyStore
 	catalog   provider.Catalog
@@ -101,10 +107,23 @@ type session struct {
 
 // Run sends records until the task ends and returns the exit status. Beside an
 // error it returns the cursor to continue with, if the watch had started.
-// An error that is only an absence means that the store has no such task.
+// A failed read of the store that is only an absence means that it has no such
+// task.
 func Run(ctx context.Context, store *taskdir.ReadOnlyStore, catalog provider.Catalog, id string, options Options, emit Emit) (exit int, after string, resultErr error) {
 	exit, after, err := run(ctx, store, catalog, id, options, emit)
+	if !readFault(err) {
+		return exit, after, err
+	}
 	return exit, after, damagedNotMissing(ctx, store, id, err)
+}
+
+// readFault reports an error of the task's records alone. An absence that the
+// receiver or the input met is not theirs, and an unproven end names its own.
+func readFault(err error) bool {
+	var refused *EmitError
+	var broken *input.ReadError
+	var stopped *StoppedError
+	return !errors.As(err, &refused) && !errors.As(err, &broken) && !errors.As(err, &stopped)
 }
 
 func run(ctx context.Context, store *taskdir.ReadOnlyStore, catalog provider.Catalog, id string, options Options, emit Emit) (exit int, after string, resultErr error) {
@@ -142,8 +161,7 @@ func run(ctx context.Context, store *taskdir.ReadOnlyStore, catalog provider.Cat
 
 // damagedNotMissing tells a task that lost a record from one that is not there.
 func damagedNotMissing(ctx context.Context, store *taskdir.ReadOnlyStore, id string, err error) error {
-	var stopped *StoppedError
-	if !task.RecordAbsent(err) || errors.As(err, &stopped) {
+	if !task.RecordAbsent(err) {
 		return err
 	}
 	exists, existsErr := store.ConnectorTaskEntryExistsContext(ctx, id)
@@ -323,7 +341,10 @@ func (s *session) send(sent record.Record) error {
 		return err
 	}
 	sent.TaskID, sent.Cursor = s.request.TaskID, encoded
-	return s.emit(sent)
+	if err = s.emit(sent); err != nil {
+		return &EmitError{Cause: err}
+	}
+	return nil
 }
 
 // sendJournal sends the new events and reports whether stdout moved with them.
