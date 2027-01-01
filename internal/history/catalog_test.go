@@ -19,6 +19,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/remote"
+	obscache "github.com/hishamkaram/delegation-layer/internal/remote/observation"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
@@ -480,7 +481,8 @@ func observeRemoteReply(t *testing.T, reference *remote.Reference, identity remo
 	maps.Copy(reply, extra)
 	envelope, err := json.Marshal(reply)
 	require(t, err)
-	require(t, reference.Observe(t.Context(), remoteprotocol.Response{Version: remoteprotocol.ProtocolVersion, Identity: identity, Envelope: envelope}))
+	_, err = reference.Observe(t.Context(), obscache.Answer{Response: remoteprotocol.Response{Version: remoteprotocol.ProtocolVersion, Identity: identity, Envelope: envelope}, ReceivedAt: time.Now()})
+	require(t, err)
 }
 
 // A remote task shows what its own device said. A device that predates the

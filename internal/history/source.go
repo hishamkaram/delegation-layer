@@ -196,7 +196,6 @@ func reportedActivity(reported *activity.State, publication task.Publication) ac
 func parseObservation(value *Observation, admission, liveness, publication string) error {
 	admissions := map[string]task.Admission{"unknown": task.AdmissionUnknown, "not-admitted": task.AdmissionNotAdmitted, "admitted": task.AdmissionAdmitted}
 	livenesses := map[string]task.Liveness{"undetermined": task.LivenessUndetermined, "running": task.LivenessRunning, "ended": task.LivenessEnded}
-	publications := map[string]task.Publication{"unknown": task.PublicationUnknown, "pending": task.PublicationPending, "committed": task.PublicationCommitted, "rejected": task.PublicationRejected}
 	var ok bool
 	if value.Admission, ok = admissions[admission]; !ok {
 		return fmt.Errorf("%w: invalid cached admission", remoteprotocol.ErrProtocol)
@@ -204,7 +203,7 @@ func parseObservation(value *Observation, admission, liveness, publication strin
 	if value.Liveness, ok = livenesses[liveness]; !ok {
 		return fmt.Errorf("%w: invalid cached liveness", remoteprotocol.ErrProtocol)
 	}
-	if value.Publication, ok = publications[publication]; !ok {
+	if value.Publication, ok = task.ParsePublication(publication); !ok {
 		return fmt.Errorf("%w: invalid cached publication", remoteprotocol.ErrProtocol)
 	}
 	if len(value.Status) > 128 || len(value.FailureCode) > 128 {

@@ -252,6 +252,19 @@ last-observation time and file-download reports. An unavailable connection does
 not mean failed execution or completed cancellation. An acknowledged cancellation
 is distinct from confirmed native closure.
 
+The last observation never goes back to an earlier state of the task, and no
+answer without a final result replaces one that has it. When another command
+records an answer while a request is still open, for example during `--watch`,
+the two cannot be ordered. Delegate then asks for the current status and records
+that answer. Each command still shows the answer to its own request, but can take
+up to ten seconds longer, and its `observed_at` is the time after that. If the
+current status cannot be read or recorded, `observation_cache_write_failed`
+appears in the response diagnostics and the last observation can be out of date.
+
+The recorded time is when the answer arrived, not when it was saved. One case
+differs: a final result that replaces an overlapping answer with a later time
+takes that later time, so that recorded times do not go back.
+
 Downloads go beneath the explicit destination in a private task-specific
 subdirectory. Existing unowned or replaced task directories are refused.
 If an owned task directory was removed, choose a new `--out` directory.

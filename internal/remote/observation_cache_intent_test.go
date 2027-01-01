@@ -81,7 +81,7 @@ func TestObservationCachePublishesNothingWithoutAValidIntent(t *testing.T) {
 			intent.save(t, reference)
 			response := remotetest.ResponseFor(protocol.Request{})
 			response.TaskRecord = "created"
-			if err := reference.Observe(t.Context(), response); err == nil {
+			if err := keepObservation(t, reference, response); err == nil {
 				t.Fatalf("cache write over a %s intent succeeded; want a refusal", intent.name)
 			}
 			if names := observationCacheNames(t, reference); len(names) != 0 {

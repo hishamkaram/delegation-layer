@@ -22,49 +22,59 @@ type Record struct {
 
 // Save writes the derived observation cache after a report. It is a write,
 // so it verifies the retained records before its Put and proves them; its
-// failure is only a diagnostic and never fails the report it follows.
-func Save(ctx context.Context, records *taskdir.ControlDir, response protocol.Response) error {
-	if err := response.Validate(); err != nil {
-		return err
+// failure is only a diagnostic and never fails the report it follows. An
+// answer that may describe an older state than the newest kept observation is
+// not kept. That is no failure, and the Placement tells it.
+func Save(ctx context.Context, records *taskdir.ControlDir, answer Answer) (Placement, error) {
+	if err := answer.Response.Validate(); err != nil {
+		return Unordered, err
 	}
-	return records.WithLock(ctx, func(tx *taskdir.ControlTransaction) error {
+	transaction := func(fn func(*taskdir.ControlTransaction) error) error { return records.WithLock(ctx, fn) }
+	return taskdir.ControlValue(transaction, func(tx *taskdir.ControlTransaction) (Placement, error) {
 		names, err := observationNames(tx)
 		if err != nil {
-			return err
+			return Unordered, err
 		}
-		if _, err = verifyRetainedObservations(tx, names); err != nil {
-			return err
+		latest, err := verifyRetainedObservations(tx, names)
+		if err != nil {
+			return Unordered, err
 		}
 		// The cache record derives from the intent the observation was
 		// requested for, so a reference without a valid intent publishes
 		// nothing. The transaction proves this read with the retained
 		// records before its first prune or publication.
 		if _, err = intentrecord.Read(tx); err != nil {
-			return err
+			return Unordered, err
 		}
 		if err = pruneObservations(tx, names, observationindex.Retained); err != nil {
-			return err
+			return Unordered, err
 		}
-		var sequence uint64
-		if len(names) > 0 {
-			sequence, _ = observationindex.Sequence(names[0])
+		observation, placement, err := next(answer, latest)
+		if err != nil || placement != Kept {
+			return placement, err
 		}
-		if sequence == ^uint64(0) {
-			return fmt.Errorf("%w: observation sequence exhausted", protocol.ErrProtocol)
-		}
-		sequence++
-		name, err := observationindex.Name(sequence)
+		name, err := observationindex.Name(observation.Sequence)
 		if err != nil {
-			return err
+			return Unordered, err
 		}
-		observation := Record{Sequence: sequence, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano), Response: response}
 		if _, err = tx.Put(name, observation); err != nil {
-			return err
+			return Unordered, err
 		}
 		// A crash here leaves at most three records. The next writer first retires
 		// the extra old generation before publishing another cache record.
-		return pruneObservations(tx, append([]string{name}, names[:min(len(names), observationindex.Retained)]...), observationindex.Retained)
+		return placement, pruneObservations(tx, append([]string{name}, names[:min(len(names), observationindex.Retained)]...), observationindex.Retained)
 	})
+}
+
+// Newest returns the sequence of the newest kept observation, or zero without
+// one. A caller reads it before it sends a request, for that request's Answer.
+func Newest(tx *taskdir.ControlTransaction) (uint64, error) {
+	names, err := observationNames(tx)
+	if err != nil || len(names) == 0 {
+		return 0, err
+	}
+	sequence, _ := observationindex.Sequence(names[0])
+	return sequence, nil
 }
 
 func observationNames(tx *taskdir.ControlTransaction) ([]string, error) {

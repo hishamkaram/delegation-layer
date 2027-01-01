@@ -82,5 +82,6 @@ func createdResponse() protocol.Response {
 }
 
 func observeCreated(t *testing.T, reference *Reference) error {
-	return reference.Observe(t.Context(), createdResponse())
+	t.Helper()
+	return keepObservation(t, reference, createdResponse())
 }

@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/history"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/remote"
+	obscache "github.com/hishamkaram/delegation-layer/internal/remote/observation"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
@@ -208,7 +210,8 @@ func TestSessionScanIncludesPassiveObservations(t *testing.T) {
 	must(t, reference.SaveIntent(t.Context(), intent, brief))
 	envelope, err := json.Marshal(map[string]string{"task_id": id, "root_id": destination.RootID, "admission": "admitted", "liveness": "undetermined", "publication": "committed"})
 	must(t, err)
-	must(t, reference.Observe(t.Context(), remoteprotocol.Response{Version: remoteprotocol.ProtocolVersion, Identity: destination, Envelope: envelope}))
+	_, err = reference.Observe(t.Context(), obscache.Answer{Response: remoteprotocol.Response{Version: remoteprotocol.ProtocolVersion, Identity: destination, Envelope: envelope}, ReceivedAt: time.Now()})
+	must(t, err)
 	s := New(history.Options{Root: store.Root, Environment: []string{"HOME=" + home, "XDG_CACHE_HOME=" + filepath.Join(home, "cache")}, Registry: predicate.Default()})
 	t.Cleanup(func() { must(t, s.Close()) })
 	must(t, s.open(t.Context()))

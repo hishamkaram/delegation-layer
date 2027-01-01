@@ -17,6 +17,21 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/observationindex"
 )
 
+// keepObservation offers a response whose request was sent just now, so it
+// follows every kept observation.
+func keepObservation(t *testing.T, reference *Reference, response protocol.Response) error {
+	t.Helper()
+	preceding, err := reference.NewestObservation(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	placement, err := reference.Observe(t.Context(), obscache.Answer{Response: response, Preceding: preceding, ReceivedAt: time.Now()})
+	if err == nil && placement != obscache.Kept {
+		t.Fatalf("answer to a request sent just now was not kept: %d", placement)
+	}
+	return err
+}
+
 func observationCacheNames(t *testing.T, reference *Reference) []string {
 	t.Helper()
 	names, err := controlRecordNames(t.Context(), reference.records)
@@ -40,7 +55,7 @@ func TestObservationCacheRetainsOnlyNewestTwo(t *testing.T) {
 	response := remotetest.ResponseFor(protocol.Request{})
 	for index := 1; index <= 32; index++ {
 		response.Envelope = []byte(fmt.Sprintf(`{"observation":%d}`, index))
-		if err := reference.Observe(t.Context(), response); err != nil {
+		if err := keepObservation(t, reference, response); err != nil {
 			t.Fatal(err)
 		}
 		names := observationCacheNames(t, reference)
@@ -66,7 +81,7 @@ func TestObservationCacheInterruptedPrunePreservesNewestAndBoundsGrowth(t *testi
 	reference, store := testReference(t)
 	response := remotetest.ResponseFor(protocol.Request{})
 	for range 2 {
-		if err := reference.Observe(t.Context(), response); err != nil {
+		if err := keepObservation(t, reference, response); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -74,7 +89,7 @@ func TestObservationCacheInterruptedPrunePreservesNewestAndBoundsGrowth(t *testi
 	store.SetFaultInjector(prunefixture.New(failure))
 	response.Envelope = []byte(`{"latest":true}`)
 	for range 3 {
-		if err := reference.Observe(t.Context(), response); !errors.Is(err, failure) {
+		if err := keepObservation(t, reference, response); !errors.Is(err, failure) {
 			t.Fatalf("interrupted prune hidden: %v", err)
 		}
 		if count := len(observationCacheNames(t, reference)); count != 3 {
@@ -86,7 +101,7 @@ func TestObservationCacheInterruptedPrunePreservesNewestAndBoundsGrowth(t *testi
 		t.Fatalf("newest durable cache lost: %+v %v", latest, err)
 	}
 	store.SetFaultInjector(nil)
-	if err = reference.Observe(t.Context(), response); err != nil {
+	if err = keepObservation(t, reference, response); err != nil {
 		t.Fatal(err)
 	}
 	if count := len(observationCacheNames(t, reference)); count != 2 {
@@ -118,7 +133,7 @@ func TestLastObservationDoesNotReadHistoricalPayloads(t *testing.T) {
 	if err != nil || latest.Sequence != 3 {
 		t.Fatalf("historical payload affected latest: %+v %v", latest, err)
 	}
-	if err = reference.Observe(t.Context(), response); err == nil {
+	if err = keepObservation(t, reference, response); err == nil {
 		t.Fatal("writer deleted unknown old cache payload")
 	}
 	names, err := controlRecordNames(t.Context(), reference.records)
@@ -152,7 +167,7 @@ func TestLastObservationReportIssuesNoBarrier(t *testing.T) {
 	writer, store := testReference(t)
 	response := remotetest.ResponseFor(protocol.Request{})
 	response.Envelope = []byte(`{"cached":true}`)
-	if err := writer.Observe(t.Context(), response); err != nil {
+	if err := keepObservation(t, writer, response); err != nil {
 		t.Fatal(err)
 	}
 	// The fault is live before the open: reopening the journal's existing
@@ -174,7 +189,7 @@ func TestLastObservationReportIssuesNoBarrier(t *testing.T) {
 		t.Fatalf("cached report = %+v, %v after %d barriers; want the observation and no barrier", latest, err, fault.Barriers())
 	}
 	// The same store refuses a caller that acts: the fault is live.
-	if err = reference.Observe(t.Context(), response); !errors.Is(err, fault.Failure()) || fault.Barriers() == 0 {
+	if err = keepObservation(t, reference, response); !errors.Is(err, fault.Failure()) || fault.Barriers() == 0 {
 		t.Fatalf("cache write over failing barriers = %v after %d barriers; want the injected failure", err, fault.Barriers())
 	}
 }
