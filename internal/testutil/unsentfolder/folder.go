@@ -26,6 +26,8 @@ type slot struct {
 	written unsent.Written
 	// window is the one that holds the slot, or nil.
 	window *Window
+	// damage is why nobody can read the slot, or nil.
+	damage error
 }
 
 // Busy makes every save wait until release is called. The first one that waits
@@ -75,6 +77,13 @@ func (f *Folder) Leave(task string, written unsent.Written) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.add(task, &slot{folder: f, written: written})
+}
+
+// Damage adds a slot that nobody can read.
+func (f *Folder) Damage(task string, damage error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.add(task, &slot{folder: f, damage: damage})
 }
 
 func (f *Folder) add(task string, one *slot) {
@@ -140,18 +149,27 @@ func (v view) Recover(ctx context.Context) (found unsent.Found, err error) {
 	if err = errors.Join(ctx.Err(), folder.fault()); err != nil {
 		return unsent.Found{}, err
 	}
+	// As in a real folder, what is unclear comes first, and what cannot be read is
+	// named beside what was found.
+	var best *slot
 	for _, one := range folder.tasks[v.task] {
-		if one.window != nil || one.written.Empty() {
+		if one.window != nil {
 			continue
 		}
-		if found.Slot != nil {
-			found.More = true
+		err = errors.Join(err, one.damage)
+		if one.written.Empty() {
 			continue
 		}
-		one.window = v.window
-		found.Slot, found.Written = one, one.written
+		found.More = best != nil
+		if best == nil || one.written.Unclear() && !best.written.Unclear() {
+			best = one
+		}
 	}
-	return found, nil
+	if best != nil {
+		best.window = v.window
+		found.Slot, found.Written = best, best.written
+	}
+	return found, err
 }
 
 func (v view) Claim(context.Context) (unsent.Slot, error) {
@@ -163,7 +181,7 @@ func (v view) Claim(context.Context) (unsent.Slot, error) {
 		return nil, err
 	}
 	for _, one := range folder.tasks[v.task] {
-		if one.window == nil && one.written.Empty() {
+		if one.window == nil && one.damage == nil && one.written.Empty() {
 			one.window = v.window
 			return one, nil
 		}

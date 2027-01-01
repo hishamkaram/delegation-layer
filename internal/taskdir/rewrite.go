@@ -48,24 +48,23 @@ func afterRewriteStage(err error) error {
 }
 
 func (tx *ControlTransaction) publishRewrite(recordName string, data []byte) error {
-	return tx.d.store.replaceFile(tx.ctx, filepath.Join(tx.d.dir, recordName), data)
+	id, err := randomid.NewRandomID()
+	if err != nil {
+		return err
+	}
+	return tx.d.store.replaceFile(tx.ctx, stagename.Name(id), filepath.Join(tx.d.dir, recordName), data)
 }
 
-// replaceFile puts data in the place of one private file, or makes it. A reader
-// sees either the old file or the new one. The caller holds the file's lock and
-// makes the directory durable.
-func (s *Store) replaceFile(ctx context.Context, dest string, data []byte) (result error) {
+// replaceFile puts data in the place of one private file, or makes it, by way of a
+// new file with the name of the stage. A reader sees either the old file or the new
+// one. The caller holds the file's lock and makes the directory durable.
+func (s *Store) replaceFile(ctx context.Context, name, dest string, data []byte) (result error) {
 	dir := filepath.Dir(dest)
 	parent, err := s.openDir(dir)
 	if err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, parent.Close()) }()
-	id, err := randomid.NewRandomID()
-	if err != nil {
-		return err
-	}
-	name := stagename.Name(id)
 	stage := filepath.Join(dir, name)
 	file, err := s.openStageContext(ctx, stage, dest, s.faultInjector)
 	if err != nil {

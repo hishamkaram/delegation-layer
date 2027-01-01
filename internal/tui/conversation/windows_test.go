@@ -42,6 +42,26 @@ func TestEachWindowKeepsItsOwnText(t *testing.T) {
 	}
 }
 
+// What is unclear comes first, and a file that cannot be read is named beside it.
+func TestAWindowTellsWhatElseWasLeft(t *testing.T) {
+	shared := &unsentfolder.Folder{}
+	one, watch := window(t, shared)
+	one.send(watch, working())
+	one.press("enter", "be quick")
+	other, watch := window(t, shared)
+	other.send(watch, working())
+	other.press("enter", "use tabs", "enter")
+	await(t, other.saves)
+	other.answer(fault("observation_failed"))
+	other.leave()
+	one.leave()
+	shared.Damage(first, errors.New("damaged file"))
+
+	next, watch := window(t, shared)
+	next.send(watch, working())
+	next.shows("There is more that you did not send", "cannot be read: damaged file", "Enter send the same again")
+}
+
 // Another window must neither see nor end what runs here.
 func TestAWindowDoesNotTouchTheMessageOfAnother(t *testing.T) {
 	shared := &unsentfolder.Folder{}

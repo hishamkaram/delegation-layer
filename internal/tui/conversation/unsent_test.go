@@ -405,6 +405,25 @@ func TestClosingRepeatsASaveThatJustFailed(t *testing.T) {
 		if kept := shared.Only(first); !kept.Equal(drafted("use tabs")) {
 			t.Fatalf("%+v", kept)
 		}
+		if failed := f.tracker.Snapshot().Completed; len(failed) != 0 {
+			t.Fatalf("the end reports text that was kept: %+v", failed)
+		}
+	})
+}
+
+func TestClosingReportsTextThatCannotBeKept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		shared := &unsentfolder.Folder{}
+		f, watch := window(t, shared)
+		f.send(watch, working())
+		f.press("enter", "use tabs")
+		shared.Fail(errors.New("the disk is full"))
+		f.until(func(message tea.Msg) bool { _, is := message.(due); return is })
+		synctest.Wait()
+		f.leave()
+		if failed := f.tracker.Snapshot().Completed; len(failed) != 1 {
+			t.Fatalf("the end reports %+v", failed)
+		}
 	})
 }
 

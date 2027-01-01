@@ -1,14 +1,11 @@
 package unsent_test
 
 import (
-	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
-	"github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/task/unsent"
 )
 
@@ -30,7 +27,7 @@ func TestWrittenTextComesBackAsItWas(t *testing.T) {
 	if got, err := unsent.Decode(rootID, taskID, data); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v, %v", got, err)
 	}
-	if _, err := unsent.Decode(rootID, rootID, data); !errors.Is(err, recordfault.ErrIdentityMismatch) {
+	if _, err := unsent.Decode(rootID, rootID, data); err == nil || !strings.Contains(err.Error(), "names another task") {
 		t.Fatalf("read for another task: %v", err)
 	}
 }
@@ -38,19 +35,18 @@ func TestWrittenTextComesBackAsItWas(t *testing.T) {
 func TestTextThatCannotBeReadIsNotGuessed(t *testing.T) {
 	head := `{"schema_version":1,"root_id":"` + rootID + `","task_id":"` + taskID + `"`
 	for name, row := range map[string]struct {
-		data string
-		want error
+		data, want string
 	}{
-		"cut":             {head, task.ErrEvidenceFault},
-		"newer":           {strings.Replace(head, ":1,", ":2,", 1) + `}`, recordfault.ErrUnsupportedSchema},
-		"unknown part":    {head + `,"more":1}`, task.ErrEvidenceFault},
-		"two records":     {head + `}{}`, task.ErrEvidenceFault},
-		"unknown use":     {head + `,"drafts":[{"use":"other","text":"a"}]}`, task.ErrEvidenceFault},
-		"one place twice": {head + `,"drafts":[{"use":"brief","text":"a"},{"use":"brief","text":"b"}]}`, task.ErrEvidenceFault},
-		"sent and not":    {head + `,"drafts":[{"use":"budget","text":"1h"}],"start":{"task_id":"` + taskID + `","budget":"30m"}}`, task.ErrEvidenceFault},
-		"no question":     {head + `,"drafts":[{"use":"answer","text":"a"}]}`, task.ErrEvidenceFault},
+		"cut":             {head, "damaged file"},
+		"newer":           {strings.Replace(head, ":1,", ":2,", 1) + `}`, "unsupported schema version 2"},
+		"unknown part":    {head + `,"more":1}`, "damaged file"},
+		"two records":     {head + `}{}`, "damaged file"},
+		"unknown use":     {head + `,"drafts":[{"use":"other","text":"a"}]}`, "its use is unknown"},
+		"one place twice": {head + `,"drafts":[{"use":"brief","text":"a"},{"use":"brief","text":"b"}]}`, "two drafts in one place"},
+		"sent and not":    {head + `,"drafts":[{"use":"budget","text":"1h"}],"start":{"task_id":"` + taskID + `","budget":"30m"}}`, "beside what was made from its place"},
+		"no question":     {head + `,"drafts":[{"use":"answer","text":"a"}]}`, "fits no question"},
 	} {
-		if _, err := unsent.Decode(rootID, taskID, []byte(row.data)); !errors.Is(err, row.want) {
+		if _, err := unsent.Decode(rootID, taskID, []byte(row.data)); err == nil || !strings.Contains(err.Error(), row.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

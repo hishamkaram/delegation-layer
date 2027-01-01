@@ -32,11 +32,12 @@ func open(t *testing.T, folder *unsentfolder.Folder) (*Copy, unsent.Written) {
 
 func reopen(t *testing.T, process *unsentfolder.Window, window *Copy) unsent.Written {
 	t.Helper()
-	if err := window.Open(t.Context(), process.Task(task)); err != nil {
-		t.Fatal(err)
+	window.Open(t.Context(), process.Task(task))
+	left := window.Take()
+	if left.Unread != nil {
+		t.Fatal(left.Unread)
 	}
-	left, _, _ := window.Take()
-	return left
+	return left.Written
 }
 
 func save(t *testing.T, window *Copy, written unsent.Written) {
@@ -78,9 +79,7 @@ func TestWhatWasFoundButNotTakenStays(t *testing.T) {
 	folder.Leave(task, guidance("use tabs"))
 	folder.Leave(task, guidance("be quick"))
 	process, window := folder.Window(), &Copy{}
-	if err := window.Open(t.Context(), process.Task(task)); err != nil {
-		t.Fatal(err)
-	}
+	window.Open(t.Context(), process.Task(task))
 	if window.Want(unsent.Written{}) {
 		t.Fatal("the window would delete a text that it has not seen")
 	}
@@ -112,14 +111,32 @@ func TestAWindowThatHoldsTextLooksForNoOther(t *testing.T) {
 	}
 }
 
+// The answer to the first look can be lost, because the person moved on.
+func TestWhatCannotBeReadIsToldOnce(t *testing.T) {
+	folder, damage := &unsentfolder.Folder{}, errors.New("damaged file")
+	folder.Damage(task, damage)
+	folder.Leave(task, guidance("use tabs"))
+	process, window := folder.Window(), &Copy{}
+	window.Open(t.Context(), process.Task(task))
+	window.Open(t.Context(), process.Task(task))
+	if left := window.Take(); !errors.Is(left.Unread, damage) || !left.Written.Equal(guidance("use tabs")) {
+		t.Fatalf("taken %+v", left)
+	}
+	window.Open(t.Context(), process.Task(task))
+	if left := window.Take(); left.Unread != nil || !left.Written.Empty() {
+		t.Fatalf("taken again: %+v", left)
+	}
+}
+
 func TestAWatchThatIsOverFindsNothing(t *testing.T) {
 	folder := &unsentfolder.Folder{}
 	folder.Leave(task, guidance("use tabs"))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	window := &Copy{}
-	if err := window.Open(ctx, folder.Window().Task(task)); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
+	window.Open(ctx, folder.Window().Task(task))
+	if left := window.Take(); !left.Written.Empty() {
+		t.Fatalf("taken %+v", left)
 	}
 	if _, found := open(t, folder); !found.Equal(guidance("use tabs")) {
 		t.Fatalf("found %+v", found)

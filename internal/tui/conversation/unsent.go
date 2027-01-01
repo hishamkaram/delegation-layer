@@ -3,6 +3,8 @@ package conversation
 import (
 	"context"
 	"fmt"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task/unsent"
@@ -32,6 +34,9 @@ type copied struct {
 	keeping.Copy
 	// waiting means that a save will begin within a second.
 	waiting bool
+	// newest and failed are operations: the newest save, and the last one that
+	// failed. Saves end beside the screen.
+	newest, failed atomic.Uint64
 }
 
 func (p *Pane) copyOf(task string) *copied {
@@ -45,28 +50,35 @@ func (p *Pane) copyOf(task string) *copied {
 // so the person cannot have written anything yet.
 func (p *Pane) opened(msg following.Opening) {
 	p.task.submit = msg.Submit
-	if left, more, taken := p.copyOf(p.task.id).Take(); taken {
-		p.takeOver(left, more)
+	left := p.copyOf(p.task.id).Take()
+	var news []string
+	role := ui.RoleNeutral
+	if !left.Written.Empty() {
+		p.takeOver(left.Written)
+		// The screen shows what is unclear in its own place.
+		if !left.Written.Unclear() {
+			news = append(news, "Text that you did not send before is still here. Tab goes to it.")
+		}
 	}
-	if msg.Unread != nil {
-		p.tell("Something that was not sent before cannot be read: "+msg.Unread.Error(), ui.RoleNegative)
+	if left.More {
+		news = append(news, "There is more that you did not send: it comes when you open the task again after this is sent or deleted, or in a second window.")
+	}
+	if left.Unread != nil {
+		role = ui.RoleNegative
+		news = append(news, "Something that was not sent before cannot be read: "+left.Unread.Error())
+	}
+	if len(news) > 0 {
+		p.tell(strings.Join(news, " "), role)
 	}
 }
 
-func (p *Pane) takeOver(left unsent.Written, more bool) {
+func (p *Pane) takeOver(left unsent.Written) {
 	p.drafts.Replace(p.task.id, left.Drafts)
 	if left.Letter != nil {
 		p.outbox.Restore(outbox.Letter{Task: p.task.id, Letter: *left.Letter})
 	}
 	if left.Start != nil {
 		p.desk.Restore(p.task.id, *left.Start)
-	}
-	text := "Text that you did not send before is still here. Tab goes to it."
-	if more {
-		text += " There is more: it comes when you open the task again after this is sent or deleted, or in a second window."
-	}
-	if !left.Unclear() {
-		p.tell(text, ui.RoleNeutral)
 	}
 }
 
@@ -96,14 +108,29 @@ func (p *Pane) keepUp(task string) {
 	held.waiting = err == nil
 }
 
-// keep saves the unsent text of a task beside the screen.
+// keep saves the unsent text of a task beside the screen. A newer save keeps all
+// that an older one could not, so only the newest reports that it failed.
 func (p *Pane) keep(task string) {
+	held := p.copies[task]
 	reference := session.Reference{Description: "keeping the unsent text of task " + task}
-	_, err := p.options.Tracker.StartEffect(reference, func(ctx context.Context) session.Disposition {
-		return session.Disposition{Err: p.copies[task].Save(ctx), Routine: true}
-	}, func(operation uint64, err error) { p.options.Publish(kept{task: task, operation: operation, err: err}) })
+	newest, err := p.options.Tracker.StartEffect(reference, func(ctx context.Context) session.Disposition {
+		return session.Disposition{Err: held.Save(ctx), Routine: true}
+	}, func(operation uint64, err error) {
+		if err != nil {
+			held.failed.Store(operation)
+			if held.newest.Load() > operation {
+				p.options.Tracker.Acknowledge(operation)
+			}
+		}
+		p.options.Publish(kept{task: task, operation: operation, err: err})
+	})
 	if err != nil {
 		p.kept(kept{task: task, err: err})
+		return
+	}
+	held.newest.Store(newest)
+	if older := held.failed.Load(); older != 0 && older < newest {
+		p.options.Tracker.Acknowledge(older)
 	}
 }
 

@@ -1601,7 +1601,8 @@ its last step, which also works after the screen has closed: the text is then go
 draft again if it was refused, or stays with its ID while the outcome is unclear. So after
 a crash the next window repeats the same message or the same start instead of making a
 second one. A save that failed leaves either the old or the new text, and the next one
-makes up for it before anything else is sent.
+makes up for it before anything else is sent. The new file of a save has a fixed
+name for each slot, so what a crash left of it goes with the next save.
 
 Messages from several windows need no order among the windows. The interaction lock of
 the task saves each ID once, and a second start in the same session is refused as long as

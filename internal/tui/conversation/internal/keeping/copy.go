@@ -39,8 +39,10 @@ type Copy struct {
 	wanted unsent.Written
 	// fates are the messages and starts that ended before the screen heard of it.
 	fates map[string]Fate
-	// found waits for the window. Until then the window holds nothing.
-	found *unsent.Found
+	// found waits for the window. Until then the window holds nothing. unread says
+	// what could not be read beside it, and waits for the window too.
+	found  *unsent.Found
+	unread error
 	// kept is what the slot holds. uncertain means that nobody knows.
 	kept      unsent.Written
 	uncertain bool
@@ -54,22 +56,22 @@ type Copy struct {
 }
 
 // Open looks in the folder for what an earlier window left, unless this one holds
-// something itself. ctx ends with the watch, and one that is over finds nothing.
-func (c *Copy) Open(ctx context.Context, folder unsent.Folder) error {
+// something itself. Take brings the answer. ctx ends with the watch, and one that is
+// over finds nothing.
+func (c *Copy) Open(ctx context.Context, folder unsent.Folder) {
 	c.using.Lock()
 	defer c.using.Unlock()
 	c.folder = folder
 	if c.slot != nil || c.holdsText() {
-		return nil
+		return
 	}
 	found, err := folder.Recover(ctx)
+	c.state.Lock()
+	defer c.state.Unlock()
+	c.unread = err
 	if found.Slot != nil {
-		c.slot = found.Slot
-		c.state.Lock()
-		defer c.state.Unlock()
-		c.found, c.kept = &found, found.Written
+		c.slot, c.found, c.kept = found.Slot, &found, found.Written
 	}
-	return err
 }
 
 // holdsText reports what the window itself holds, also if that has ended already
@@ -80,16 +82,27 @@ func (c *Copy) holdsText() bool {
 	return !c.wanted.Empty()
 }
 
-// Take gives the window what Open found. From then on the window holds it.
-func (c *Copy) Take() (written unsent.Written, more, taken bool) {
+// Left is what earlier windows left, as far as this one is concerned.
+type Left struct {
+	// Written is empty if this window takes nothing over.
+	Written unsent.Written
+	// More means that others left something too.
+	More bool
+	// Unread says what could not be read and stays where it is.
+	Unread error
+}
+
+// Take gives the window what Open found, once. From then on the window holds it.
+func (c *Copy) Take() Left {
 	c.state.Lock()
 	defer c.state.Unlock()
-	if c.found == nil {
-		return unsent.Written{}, false, false
+	left := Left{Unread: c.unread}
+	c.unread = nil
+	if c.found != nil {
+		left.Written, left.More = c.found.Written, c.found.More
+		c.wanted, c.found = c.found.Written, nil
 	}
-	found := *c.found
-	c.wanted, c.found = found.Written, nil
-	return found.Written, found.More, true
+	return left
 }
 
 // Want sets what the next save keeps, and reports whether one is due.

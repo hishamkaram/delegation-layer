@@ -151,7 +151,8 @@ func (p *Pane) Open(id string) {
 	held := p.copyOf(id)
 	stop, err := following.Start(p.options.Tracker, p.options.Publish, p.watch, func(ctx context.Context, opened func(following.Opening), emit attach.Emit) app.Attached {
 		return p.options.Backend.Attach(ctx, a, func(task app.Opening) {
-			opened(following.Opening{Submit: task.Submit, Unread: held.Open(ctx, task.Unsent)})
+			held.Open(ctx, task.Unsent)
+			opened(following.Opening{Submit: task.Submit})
 		}, emit)
 	})
 	if err != nil {

@@ -228,15 +228,48 @@ func TestTextThatCannotBeReadIsReportedAndStays(t *testing.T) {
 	leave(t, td, answered(4, "blue"))
 	path, damaged := filepath.Join(td.Dir, "unsent-1.json"), []byte("{")
 	testassert.Must(t, os.WriteFile(path, damaged, 0o600))
-	if found, err := recoverUnsent(t, store, td.TaskID); found.Slot != nil || !errors.Is(err, task.ErrEvidenceFault) || !strings.Contains(err.Error(), path) {
+	if found, err := recoverUnsent(t, store, td.TaskID); found.Slot != nil || err == nil || !strings.Contains(err.Error(), "damaged file: unexpected EOF; it stays in "+path) {
 		t.Fatalf("found %+v, %v", found, err)
 	}
 	leave(t, td, answered(4, "red"))
-	if found, err := recoverUnsent(t, store, td.TaskID); !found.Written.Equal(answered(4, "red")) || !errors.Is(err, task.ErrEvidenceFault) {
+	if found, err := recoverUnsent(t, store, td.TaskID); !found.Written.Equal(answered(4, "red")) || err == nil || !strings.Contains(err.Error(), path) {
 		t.Fatalf("found %+v, %v", found, err)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != string(damaged) {
 		t.Fatalf("%q, %v", data, err)
+	}
+}
+
+// A process can be killed when the new file is written and not in its place yet.
+func TestWhatACrashLeftOfASaveGoesWithTheText(t *testing.T) {
+	store := storefixture.Open(t, taskdir.InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+	slot, err := td.ClaimUnsent(t.Context())
+	testassert.Must(t, err)
+	defer func() { testassert.Must(t, slot.Release()) }()
+	testassert.Must(t, td.KeepUnsent(t.Context(), slot, answered(4, "blue")))
+	var stage string
+	var left []byte
+	store.SetFaultInjector(&unsentFault{hook: func() error {
+		stages, failure := filepath.Glob(filepath.Join(td.Dir, "stage.*"))
+		if failure != nil || len(stages) != 1 {
+			return fmt.Errorf("stages %v, %w", stages, failure)
+		}
+		stage = stages[0]
+		left, failure = os.ReadFile(stage)
+		return errors.Join(failure, errors.New("killed"))
+	}})
+	err = td.KeepUnsent(t.Context(), slot, answered(4, "red"))
+	store.SetFaultInjector(nil)
+	if err == nil || !strings.Contains(string(left), "red") {
+		t.Fatalf("the save did not stop with a new file: %q, %v", left, err)
+	}
+	for _, next := range []unsent.Written{answered(4, "green"), {}} {
+		testassert.Must(t, os.WriteFile(stage, left, 0o600))
+		testassert.Must(t, td.KeepUnsent(t.Context(), slot, next))
+		if _, err = os.Lstat(stage); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("after %+v the text of the crash is still there: %v", next, err)
+		}
 	}
 }
 

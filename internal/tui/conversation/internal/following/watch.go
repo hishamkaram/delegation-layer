@@ -37,13 +37,8 @@ type (
 	}
 )
 
-// Opening is the way to send the task a message, and what its folder kept that
-// was not sent yet. Unread says why that could not be read.
-type Opening struct {
-	Submit attach.Submit
-	// Unread says why what was not sent before could not be read.
-	Unread error
-}
+// Opening is the way to send the task a message.
+type Opening struct{ Submit attach.Submit }
 
 // Attach follows one task until it ends or the context does.
 type Attach func(ctx context.Context, opened func(Opening), emit attach.Emit) app.Attached

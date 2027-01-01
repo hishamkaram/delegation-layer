@@ -9,6 +9,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/unsent"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/stagename"
 )
 
 // UnsentSlot is the lease of one window on one file for a person's unsent text.
@@ -16,7 +17,10 @@ import (
 // with Release, or with the process.
 type UnsentSlot struct {
 	path string
-	lock *filelease.LockFile
+	// stage is the name of the new file while the slot is saved. It belongs to the
+	// slot, so that the next holder finds and removes what a crash left there.
+	stage string
+	lock  *filelease.LockFile
 }
 
 func (s *UnsentSlot) Release() error { return s.lock.Close() }
@@ -36,7 +40,11 @@ func (td *TaskDir) openUnsent(ctx context.Context, number int, create bool) (*Un
 	if err = lock.LockEXNonblockingContext(ctx); err != nil {
 		return nil, errors.Join(err, lock.Close())
 	}
-	return &UnsentSlot{path: filepath.Join(td.Dir, fmt.Sprintf("unsent-%d.json", number)), lock: lock}, nil
+	return &UnsentSlot{
+		path:  filepath.Join(td.Dir, fmt.Sprintf("unsent-%d.json", number)),
+		stage: stagename.Name(fmt.Sprintf("%032x", number)),
+		lock:  lock,
+	}, nil
 }
 
 func (td *TaskDir) readUnsent(ctx context.Context, slot *UnsentSlot) (unsent.Written, error) {
@@ -142,23 +150,30 @@ func (td *TaskDir) KeepUnsent(ctx context.Context, slot *UnsentSlot, written uns
 	if _, _, err := td.PreparedRecords(); err != nil {
 		return err
 	}
-	if err := td.replaceUnsent(ctx, slot.path, written); err != nil {
+	if err := td.replaceUnsent(ctx, slot, written); err != nil {
 		return err
 	}
 	return td.store.acknowledgeDirectory(td.Dir)
 }
 
-func (td *TaskDir) replaceUnsent(ctx context.Context, path string, written unsent.Written) error {
+func (td *TaskDir) replaceUnsent(ctx context.Context, slot *UnsentSlot, written unsent.Written) error {
+	if err := td.removeUnsent(filepath.Join(td.Dir, slot.stage)); err != nil {
+		return err
+	}
 	if written.Empty() {
-		closeErr, err := td.store.unlink(path)
-		if task.RecordAbsent(err) {
-			err = nil
-		}
-		return errors.Join(err, closeErr)
+		return td.removeUnsent(slot.path)
 	}
 	data, err := unsent.Encode(td.store.RootID, td.TaskID, written)
 	if err != nil {
 		return err
 	}
-	return td.store.replaceFile(ctx, path, data)
+	return td.store.replaceFile(ctx, slot.stage, slot.path, data)
+}
+
+func (td *TaskDir) removeUnsent(path string) error {
+	closeErr, err := td.store.unlink(path)
+	if task.RecordAbsent(err) {
+		err = nil
+	}
+	return errors.Join(err, closeErr)
 }
