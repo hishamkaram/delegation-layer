@@ -7,6 +7,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/lockcontention"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
@@ -38,9 +39,11 @@ func PendingError(err error) bool {
 }
 
 // PendingAtDeadline adds pending identity only when this observer's own
-// deadline interrupted an operation that already reports a deadline.
+// deadline passed and the operation reports a deadline itself, or a supervisor
+// that was still starting when its own wait ended.
 func PendingAtDeadline(ctx context.Context, err error) error {
-	if PendingError(err) || !errors.Is(ctx.Err(), context.DeadlineExceeded) || !errors.Is(err, context.DeadlineExceeded) {
+	outOfTime := errors.Is(err, context.DeadlineExceeded) || startcontention.Only(err)
+	if PendingError(err) || !errors.Is(ctx.Err(), context.DeadlineExceeded) || !outOfTime {
 		return err
 	}
 	pending := errors.Join(workspace.ErrPending, err)

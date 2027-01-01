@@ -378,6 +378,25 @@ func TestContendedStartDoesNotNameOtherPendingStarts(t *testing.T) {
 	}
 }
 
+// An owner that is ready when the wait ends is used, not reported as missing.
+func TestContendedStartUsesAnOwnerThatIsReadyAtTheEnd(t *testing.T) {
+	f := newProducerNativeFixture(t)
+	attempt, err := producerInvocation(t).establishOutside(t.Context(), f.store, f.request, f.host, f.native(t, nil))
+	if attempt != nil {
+		f.attempts = append(f.attempts, attempt)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ready(t, attempt)
+	attempt.occupied, attempt.contendedEnd = true, time.Now().Add(-time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
+	defer cancel()
+	if err = attempt.WaitForContact(ctx); err != nil {
+		t.Fatalf("ready owner was missed: %v", err)
+	}
+}
+
 // The default limit is 85 s and a connector's is 30 s. The earlier of the two
 // limits of a command counts.
 func TestContendedStartKeepsTimeForItsAnswer(t *testing.T) {

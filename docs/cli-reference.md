@@ -963,18 +963,18 @@ given when the start that it waited for ended without a supervisor:
 | Command | Where | `next_action` |
 | --- | --- | --- |
 | `dispatch`, `continue` with `task_record: "not_created"` | `failure`, code `supervisor_setup_failed` | `retry_later` |
-| `dispatch`, `continue` with a task ID that you chose (`task_record: "unknown"`) | `failure`, code `supervisor_setup_failed` | `stop_and_report` |
+| `dispatch` with a task ID that you chose (`task_record: "unknown"`) | `failure`, code `supervisor_setup_failed` | `stop_and_report` |
 | `supervisor ensure-owner`, `supervisor migrate` | `supervisor_control` | `retry_later` |
 
 It started nothing and no other fault was found, so with `retry_later` run the
 same command again. There is no `retry_after_seconds`, because the command has
-already waited. A task ID that you chose may already exist, so check that task
-before you send it again. When another fault occurred as well, the command
-reports that fault and `stop_and_report` instead.
+already waited. A task ID that you chose for `dispatch` may already exist, so
+check that task before you send it again. When another fault occurred as well,
+the command reports that fault and `stop_and_report` instead.
 
-A scheduled task waits in the same way. Its occurrence saves only the code
-`supervisor_setup_failed` and `next_action: "wait_next_occurrence"`, without
-the reason.
+A scheduled task waits in the same way. When its time ends and no task exists,
+the occurrence saves only the code `supervisor_setup_failed` and
+`next_action: "wait_next_occurrence"`, without the reason.
 
 Two cases do not wait. `supervisor restart` replaces one exact owner, so it
 answers at once with exit `3` and `retry_later`. And when a command was killed
