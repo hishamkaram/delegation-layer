@@ -99,10 +99,12 @@ func (p *Pane) keepUp(task string) {
 // keep saves the unsent text of a task beside the screen.
 func (p *Pane) keep(task string) {
 	reference := session.Reference{Description: "keeping the unsent text of task " + task}
-	// If nothing can begin any more, the last save of the screen has begun before.
-	_, _ = p.options.Tracker.StartEffect(reference, func(ctx context.Context) session.Disposition {
+	_, err := p.options.Tracker.StartEffect(reference, func(ctx context.Context) session.Disposition {
 		return session.Disposition{Err: p.copies[task].Save(ctx), Routine: true}
 	}, func(operation uint64, err error) { p.options.Publish(kept{task: task, operation: operation, err: err}) })
+	if err != nil {
+		p.kept(kept{task: task, err: err})
+	}
 }
 
 // keepAll saves at once what would otherwise still wait, and again what the last

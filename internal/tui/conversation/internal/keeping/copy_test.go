@@ -265,8 +265,11 @@ func TestWhatTheScreenHasSettledDoesNotComeBack(t *testing.T) {
 	folder := &unsentfolder.Folder{}
 	window, _ := open(t, folder)
 	window.Want(letter("use tabs"))
-	err := window.Operate(t.Context(), message, func(context.Context, error) Fate {
-		save(t, window, guidance("be quick"))
+	err := window.Operate(t.Context(), message, func(ctx context.Context, _ error) Fate {
+		window.Want(guidance("be quick"))
+		if err := window.Save(ctx); err != nil {
+			t.Error(err)
+		}
 		return Returned
 	})
 	if err != nil {
