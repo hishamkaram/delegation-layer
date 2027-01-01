@@ -6,7 +6,6 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
-	"github.com/hishamkaram/delegation-layer/internal/app/controlinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/interactioninput"
 	"github.com/hishamkaram/delegation-layer/internal/app/interactionview"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
@@ -62,10 +61,20 @@ func Run(ctx context.Context, a commandinput.Values, origin *taskorigin.GatewayO
 		}()
 	}
 	response.RootID, response.TaskID = store.RootID, a.TaskID
-	defer func() {
-		if controlinput.Of(resultErr) != nil {
-			return // An unusable input file says nothing about the task.
+	surface, gateway := author.CLI, origin != nil || a.Connector.HasGuards()
+	if gateway {
+		surface = author.Gateway
+	}
+	var message taskinteraction.InteractionMessage
+	if a.Command != "events" {
+		// An unusable input file says nothing about the task, so its error is
+		// returned before any failure is read as one of the task.
+		if message, err = interactioninput.Read(a, surface); err != nil {
+			response.Failure = nativeview.UnusableInput(err)
+			return commandfailure.Result(response, err, 2)
 		}
+	}
+	defer func() {
 		// A task retired while its interaction was read is reported as pruned.
 		if classified, changed := tasktarget.Failure(ctx, store, a.TaskID, resultErr); changed {
 			resultErr = classified
@@ -74,15 +83,6 @@ func Run(ctx context.Context, a commandinput.Values, origin *taskorigin.GatewayO
 	}()
 	if a.Command == "events" {
 		return observeInteractionContext(ctx, a, td, response)
-	}
-	surface, gateway := author.CLI, origin != nil || a.Connector.HasGuards()
-	if gateway {
-		surface = author.Gateway
-	}
-	message, err := interactioninput.Read(a, surface)
-	if err != nil {
-		response.Failure = nativeview.UnusableInput(err)
-		return commandfailure.Result(response, err, 2)
 	}
 	receipt, err := td.SubmitInteractionContext(ctx, message, admission(gateway, a.QuestionSequence))
 	interactionview.FillSubmission(&response, receipt, err)

@@ -76,6 +76,10 @@ func TestEveryCommandSaysThatATaskIsNotFullyCreatedYet(t *testing.T) {
 	if result := runCommandContext(t.Context(), Arguments{Values: reply}, Dependencies{}); result.code != 2 || controlinput.Of(result.err) == nil || response.FactOf(result.err) != nil {
 		t.Errorf("reply without its answer file: exit %d, %v", result.code, result.err)
 	}
+	steer := commandinput.Values{Command: "steer", Root: store.Root, TaskID: td.TaskID, MessageID: strings.Repeat("e", 32), Brief: reply.Answers}
+	if result := runCommandContext(t.Context(), Arguments{Values: steer}, Dependencies{}); result.code != 2 || response.FactOf(result.err) != nil {
+		t.Errorf("steer without its brief: exit %d, %v", result.code, result.err)
+	}
 	// Beside anything that a later step writes, a missing record is damage.
 	for _, later := range []string{"submit.json", "provider.started.json", "outcome.json"} {
 		path := filepath.Join(td.Dir, later)

@@ -64,19 +64,9 @@ func (s Selection) Startup(ctx context.Context, state activation.State, root str
 		return "", diagnostic.Pending.Wrap(activation.ErrConflict)
 	}
 	exe := filepath.Join(i.Bin, "delegate")
-	_, err := os.Lstat(exe)
-	fresh := s.Formula && errors.Is(err, os.ErrNotExist)
-	if !fresh {
-		if err != nil {
-			return "", diagnostic.Launch.Wrap(err)
-		}
-		if err = s.Register(ctx, state, root); err != nil {
-			return "", diagnostic.Register.Wrap(err)
-		}
-	}
-	if fresh && state.Change != nil {
-		// Nothing is installed yet to run, and the first release waits for a decision.
-		return "", diagnostic.Pending.Wrap(activation.ErrConflict)
+	fresh, err := s.adopt(ctx, state, root, exe)
+	if err != nil {
+		return "", err
 	}
 	if state.Change == nil && (fresh || !keepTasks) {
 		if err = s.tryUpdate(ctx, state, root, fresh, keepTasks); err != nil {
@@ -94,6 +84,23 @@ func (s Selection) Startup(ctx context.Context, state activation.State, root str
 		return "", s.mentionUpdate(ctx)
 	}
 	return "", nil
+}
+
+// adopt binds root to the installed release. Without one it reports a fresh
+// formula, unless the first release already waits for a decision: then there is
+// nothing to run yet.
+func (s Selection) adopt(ctx context.Context, state activation.State, root, exe string) (fresh bool, err error) {
+	_, err = os.Lstat(exe)
+	if s.Formula && errors.Is(err, os.ErrNotExist) {
+		if state.Change != nil {
+			return true, diagnostic.Pending.Wrap(activation.ErrConflict)
+		}
+		return true, nil
+	}
+	if err != nil {
+		return false, diagnostic.Launch.Wrap(err)
+	}
+	return false, diagnostic.Register.Wrap(s.Register(ctx, state, root))
 }
 
 // Only the selected release calls it. A launcher that hands over stays silent,
