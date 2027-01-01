@@ -13,8 +13,8 @@ import (
 
 // classifyScanCandidate keeps a failed retirement lookup beside the original
 // scan fault. Only a proven retirement in tasks/ removes an enumerated name.
-func (s *Store) classifyScanCandidate(ctx context.Context, parent, name string, candidateErr error) error {
-	if candidateErr == nil || parent != filepath.Join(s.Root, "tasks") {
+func (s *Store) classifyScanCandidate(ctx context.Context, folder, name string, candidateErr error) error {
+	if candidateErr == nil || folder != "tasks" {
 		return candidateErr
 	}
 	return s.ClassifyTaskAbsence(ctx, name, candidateErr)

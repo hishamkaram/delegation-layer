@@ -3,9 +3,11 @@ package upgrade_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -13,6 +15,7 @@ import (
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
 	"github.com/hishamkaram/delegation-layer/internal/task/controlfact"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 )
 
 // The report refuses a fact of another kind, so such a fact must not enter it.
@@ -24,6 +27,20 @@ func TestFailureFactLeavesOutWhatTheReportCannotCarry(t *testing.T) {
 	refused := controlfact.ControlFactError{ResourceKind: "root", FactKind: "state_root", Name: "root.json", ReasonCode: "state_root_invalid", NextAction: "check_root"}
 	if got := infraupgrade.FailureFact(&refused); got != (infraupgrade.UpgradeFailureFact{}) {
 		t.Fatalf("fact %+v", got)
+	}
+}
+
+// A refused state root entry reaches the client, with the longest name that it
+// can have, unless another fault stands beside it.
+func TestFailureFactCarriesARefusedEntry(t *testing.T) {
+	entry := entryrefusal.Entry{RootID: "0123456789abcdef0123456789abcdef", Folder: "workspace-operations", Kind: "workspace operation", Name: strings.Repeat("\x01", 255)}
+	refused := entry.Unexpected(nil)
+	got := infraupgrade.FailureFact(fmt.Errorf("upgrade: %w", refused))
+	if got.Validate() != nil || got.ReasonCode != entryrefusal.Unexpected || !strings.HasPrefix(got.Name, `workspace-operations/\x01`) {
+		t.Fatalf("fact %+v", got)
+	}
+	if got = infraupgrade.FailureFact(errors.Join(refused, io.ErrClosedPipe)); got != (infraupgrade.UpgradeFailureFact{}) {
+		t.Fatalf("fact beside another fault %+v", got)
 	}
 }
 

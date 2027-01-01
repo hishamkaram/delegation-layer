@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/app/supervisorfailure"
 	maintenanceguidance "github.com/hishamkaram/delegation-layer/internal/app/supervisormaintenance/guidance"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorstatus/internal/migrationphase"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorview"
@@ -16,12 +17,48 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	supervisorgen "github.com/hishamkaram/delegation-layer/internal/supervisor/generation"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/maintenance"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 )
 
+// Observe reports the supervisor of an open state root. Only some replies come
+// from a maintenance scan, which refuses an entry that might be hidden work. A
+// retained upgrade or a supervisor that is absent or unreachable has none, so
+// every reply gets the same listing check.
 func Observe(ctx context.Context, store *taskdir.Store, root string, lookup func() installation.ExecutableLookup, options pueue.Options, response controlresponse.Envelope) (controlresponse.Envelope, int, error) {
+	result, code, cause := observe(ctx, store, root, lookup, options, response)
+	return withListings(ctx, store, result, code, cause)
+}
+
+// withListings names an entry that stops supervisor commands, unless the reply
+// already does. It keeps the reply's own facts and failure. A root that another
+// command holds and an observation that ran out of time say nothing about an
+// entry, so they change nothing. Beside a failure, only a named entry is news.
+func withListings(ctx context.Context, store *taskdir.Store, response controlresponse.Envelope, code int, cause error) (controlresponse.Envelope, int, error) {
+	control := response.SupervisorControl
+	if control.FirstBlocker != nil && control.FirstBlocker.Entry != "" {
+		return response, code, cause
+	}
+	err := store.CheckListingsContext(ctx)
+	if err == nil || maintenance.MaintenanceBusy(err) || prooferr.ContextInterruptionOnly(err) {
+		return response, code, cause
+	}
+	if cause != nil && entryrefusal.Of(err) == nil {
+		return response, code, cause
+	}
+	control.MigrationReadiness = "unknown"
+	control.FirstBlocker = maintenance.RuntimeMaintenanceBlocker(err, false)
+	control.NextAction = "stop_and_report"
+	if cause == nil {
+		return supervisorview.Maintenance(response, "supervisor maintenance observation failed", err)
+	}
+	return response, code, supervisorfailure.AfterDiagnostic(cause.Error(), cause, err)
+}
+
+func observe(ctx context.Context, store *taskdir.Store, root string, lookup func() installation.ExecutableLookup, options pueue.Options, response controlresponse.Envelope) (controlresponse.Envelope, int, error) {
 	response.RootID = store.RootID
 	if observed, found, observeErr := upgradejournal.Active(ctx, store); observeErr != nil {
 		return supervisorview.Cause(response, "supervisor upgrade journal could not be inspected", observeErr, 1)

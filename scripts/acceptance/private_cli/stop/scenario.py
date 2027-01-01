@@ -28,6 +28,7 @@ from scripts.acceptance.private_cli.fingerprints import installed_executable_obs
 from scripts.acceptance.private_cli.capacity.ownership import lease_candidate_specifications
 from scripts.acceptance.private_cli.admission import observe_created_admission
 from scripts.acceptance.private_cli.commands import run_json
+from scripts.acceptance.private_cli.strayfiles.scenario import prove_stray_files_ignored
 from scripts.acceptance.private_cli.supervisor import shutdown_terminal_private_supervisor
 import time
 import uuid
@@ -196,6 +197,11 @@ def run_default_stop_acceptance(
         acceptance_evidence["cleanup"]["fixture_waiter_entries"] = 0
         release_gate.release()
         release_gate = None
+        user_task, budget_task, silence_task = attempted_task_ids
+        acceptance_evidence["stray_files"] = prove_stray_files_ignored(
+            delegate=delegate, env=env, state=state, receipts=receipts, capture_root=capture_root,
+            task_ids={"user": user_task, "budget": budget_task, "silence": silence_task},
+        )
         shutdown_terminal_private_supervisor(
             delegate, client, config, env, state=state, task_ids=tuple(attempted_task_ids), capture_root=capture_root,
             supervisor_cleanups=supervisor_cleanups, disposal=disposal, closed_roots=closed_roots,

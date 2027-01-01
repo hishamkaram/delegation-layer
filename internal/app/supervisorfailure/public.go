@@ -1,9 +1,11 @@
 package supervisorfailure
 
 import (
+	"errors"
 	"strings"
 
 	supervisordiagnostic "github.com/hishamkaram/delegation-layer/internal/supervisor/diagnostic"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 )
 
@@ -30,14 +32,43 @@ func Root(message string, err error) error {
 	return Public(message, err)
 }
 
-func Public(message string, err error) error {
-	if detail := Detail(supervisordiagnostic.FailureReason(err)); detail != "" {
-		if !strings.HasSuffix(message, ".") {
-			message += "."
-		}
-		message += " " + detail
+// ReasonCode is the public reason of a failed supervisor command. A refused
+// entry has its own reason here only: processes that serve the supervisor
+// exchange a closed set of reasons, which does not include it.
+func ReasonCode(err error) string {
+	if refused := entryrefusal.Of(err); refused != nil {
+		return refused.ReasonCode
 	}
-	return &supervisorPublicError{message: message, cause: err}
+	return supervisordiagnostic.FailureReason(err)
+}
+
+func Public(message string, err error) error {
+	detail := Detail(supervisordiagnostic.FailureReason(err))
+	if refused := entryrefusal.Of(err); refused != nil {
+		detail = refused.Error()
+	}
+	return &supervisorPublicError{message: explained(message, detail), cause: err}
+}
+
+// AfterDiagnostic presents a failure whose later diagnostic failed too. An
+// entry that the diagnostic refuses is named even beside the first failure,
+// because the diagnostic fails until the entry is corrected.
+func AfterDiagnostic(message string, failure, diagnosticErr error) error {
+	err := errors.Join(failure, diagnosticErr)
+	if refused := entryrefusal.Of(diagnosticErr); refused != nil {
+		return &supervisorPublicError{message: explained(message, refused.Error()), cause: err}
+	}
+	return Public(message, err)
+}
+
+func explained(message, detail string) string {
+	if detail == "" {
+		return message
+	}
+	if !strings.HasSuffix(message, ".") {
+		message += "."
+	}
+	return message + " " + detail
 }
 
 func Detail(reason string) string {

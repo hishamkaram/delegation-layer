@@ -25,6 +25,19 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
 )
 
+// requireEmptyRoot inspects and opens a directory that holds no store yet.
+func requireEmptyRoot(t *testing.T, path string) Subject {
+	t.Helper()
+	subject, err := Runtime{}.Inspect(t.Context(), path, "")
+	if err != nil || subject.Path != path || subject.Token != "" {
+		t.Fatalf("fresh root %v: %v", subject, err)
+	}
+	if store, openErr := (Runtime{}).Open(t.Context(), subject); openErr != nil || store != nil {
+		t.Fatalf("empty root after capture: %v", openErr)
+	}
+	return subject
+}
+
 func TestEmptyRootDoesNotHideDamagedState(t *testing.T) {
 	r := Runtime{}
 	path, err := filepath.EvalSymlinks(t.TempDir())
@@ -34,13 +47,12 @@ func TestEmptyRootDoesNotHideDamagedState(t *testing.T) {
 	if err = os.Chmod(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	subject, err := r.Inspect(t.Context(), path, "")
-	if err != nil || subject.Path != path || subject.Token != "" {
-		t.Fatalf("fresh root %v: %v", subject, err)
+	requireEmptyRoot(t, path)
+	// A file that Finder left does not make the directory a damaged state root.
+	if err = os.WriteFile(filepath.Join(path, ".DS_Store"), []byte("stray"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if s, e := r.Open(t.Context(), subject); e != nil || s != nil {
-		t.Fatalf("empty root after capture: %v", e)
-	}
+	subject := requireEmptyRoot(t, path)
 	if err := os.WriteFile(filepath.Join(path, "unknown"), []byte("retained"), 0o600); err != nil {
 		t.Fatal(err)
 	}

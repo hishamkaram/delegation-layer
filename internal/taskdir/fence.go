@@ -20,6 +20,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/lifetimeread"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/namespacerefusal"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/stagename"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/strayfile"
 )
 
 // PartialFenceSelection names the immutable evidence or explicit operator
@@ -193,7 +194,10 @@ func (td *TaskDir) provePreparationOnlyContext(ctx context.Context, frozen *Reco
 			if stagename.Recognized(name) && frozen != nil {
 				return td.validatePreparationStageContext(ctx, name, frozen)
 			}
-			return fmt.Errorf("%w: partial task has unclassified preparation or execution evidence", task.ErrEvidenceFault)
+			if strayfile.Foreign(directory, name) {
+				return nil
+			}
+			return fmt.Errorf("%w: partial task has unclassified preparation or execution evidence %q", task.ErrEvidenceFault, name)
 		}
 	})
 }
@@ -205,8 +209,11 @@ func (td *TaskDir) checkPreparationLifetimeContext(ctx context.Context, acting b
 		return err
 	}
 	err = dirscan.Scan(ctx.Err, life, func(child string) error {
+		if strayfile.Foreign(life, child) {
+			return nil
+		}
 		if child != lifetimepath.OwnerLockName {
-			return task.ErrEvidenceFault
+			return fmt.Errorf("%w: partial task has unclassified lifetime evidence %q", task.ErrEvidenceFault, child)
 		}
 		_, readErr := td.store.readBytesContext(ctx, filepath.Join(path, child), 0)
 		return readErr

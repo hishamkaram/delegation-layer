@@ -2,7 +2,6 @@ package supervisortransition
 
 import (
 	"context"
-	"errors"
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/configuration"
@@ -48,7 +47,7 @@ func Migrate(ctx context.Context, store *taskdir.Store, response controlresponse
 func FinishDiagnostic(control *controlresponse.SupervisorControl, cause error, diagnostic *controlresponse.SupervisorControl, diagnosticErr, original error) error {
 	maintenanceprojection.AttachDiagnostic(control, diagnostic)
 	if diagnosticErr != nil {
-		cause = supervisorfailure.Public("Supervisor migration and its later diagnostic could not be completed.", errors.Join(cause, diagnosticErr))
+		cause = supervisorfailure.AfterDiagnostic("Supervisor migration and its later diagnostic could not be completed.", cause, diagnosticErr)
 		control.NextAction = "stop_and_report"
 	} else if maintenancecore.MaintenanceBusy(original) {
 		maintenanceguidance.ApplyGuidance(control)

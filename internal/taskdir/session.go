@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/persisttime"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/strayfile"
 )
 
 // sessionClaimSuffix follows the claimant's task ID in a claim file name.
@@ -461,15 +461,14 @@ func (td *TaskDir) openSessionLock(dir string) (*filelease.LockFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := f.ReadDir(1)
-	closeErr := f.Close()
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, errors.Join(err, closeErr)
+	names, readErr := f.Readdirnames(-1)
+	names = strayfile.Drop(f, names)
+	if err = errors.Join(readErr, f.Close()); err != nil {
+		return nil, err
 	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	if len(entries) == 0 {
+	// Only a folder without records gets its first lock. Records without a
+	// lock are damage, and a file of another program is no record.
+	if len(names) == 0 {
 		return td.store.openLock(filepath.Join(dir, ".session.lock"), filelease.LockLevelSession)
 	}
 	return td.store.openExistingLock(filepath.Join(dir, ".session.lock"), filelease.LockLevelSession)

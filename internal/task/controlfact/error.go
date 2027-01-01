@@ -1,6 +1,10 @@
 package controlfact
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+)
 
 // ControlFactError names a failed boundary observation without publishing its
 // unrestricted native cause. The original cause remains available to owners.
@@ -29,3 +33,9 @@ func (e *ControlFactError) Error() string {
 }
 
 func (e *ControlFactError) Unwrap() error { return e.Cause }
+
+// HoldsFor reports whether the fact may be named for the whole error that
+// carries it. The classes of its readers do not count as another fault.
+func (e *ControlFactError) HoldsFor(whole error) bool {
+	return !e.OnlyWhole || prooferr.ExplainsBelowClasses(e, whole)
+}

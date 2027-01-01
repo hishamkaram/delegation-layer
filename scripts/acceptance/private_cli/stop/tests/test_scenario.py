@@ -135,6 +135,13 @@ def _run_stop_scenario(self, *, error=None, ended_changes=None, user_closure_cau
         records["shutdown"] = shutdown
         lifecycle = records["lifecycle"]
         assert isinstance(lifecycle, list)
+        stray_files: list[dict[str, str]] = []
+        records["stray_files"] = stray_files
+
+        def prove_stray_files(**observed):
+            self.assertEqual((gate.released, shutdown), (True, []), "the used root was not ended and still supervised")
+            stray_files.append(observed["task_ids"])
+            return {"planted_files": 1}
 
         def run():
             return stop_impl.run_default_stop_acceptance(
@@ -152,6 +159,7 @@ def _run_stop_scenario(self, *, error=None, ended_changes=None, user_closure_cau
                 patch.object(stop_impl.time, "time_ns", return_value=budget["now_ns"]), \
                 patch.object(stop_impl, "default_stop_live_lease", side_effect=live_lease), \
                 patch.object(stop_impl, "await_managed_lifetime_closure", side_effect=closure), \
+                patch.object(stop_impl, "prove_stray_files_ignored", side_effect=prove_stray_files), \
                 patch.object(stop_impl, "shutdown_terminal_private_supervisor", side_effect=shutdown_private), \
                 patch.object(stop_impl, "wait_for_pueue_state", side_effect=AssertionError("raw queue row wait")):
             if error is None:
@@ -316,7 +324,7 @@ def _budget_timed_out_status(identity):
 
 
 def _assert_stop_expectations(*, attempted, calls, closure_timeouts, dispatches, evidence, lease_cleanup_calls,
-                              lifecycle, receipt, self, shutdown):
+                              lifecycle, receipt, self, shutdown, stray_files):
     self.assertEqual([command[2] for command in calls], [
         "dispatch", "cancel", "status", "status", "dispatch", "status", "status", "dispatch", "status", "status",
     ])
@@ -325,6 +333,8 @@ def _assert_stop_expectations(*, attempted, calls, closure_timeouts, dispatches,
         [private_cli_configuration.DEFAULT_STOP_TASK_BUDGET, private_cli_configuration.DEFAULT_STOP_BUDGET, private_cli_configuration.DEFAULT_STOP_TASK_BUDGET],
     )
     self.assertEqual(attempted, [dispatches[0][0], dispatches[1][0], dispatches[2][0]])
+    self.assertEqual(stray_files, [{"user": attempted[0], "budget": attempted[1], "silence": attempted[2]}])
+    self.assertEqual(evidence["stray_files"], {"planted_files": 1})
     self.assertEqual(evidence["scenario"], private_cli_configuration.DEFAULT_STOP_SCENARIO)
     self.assertEqual(set(evidence["tasks"]), {"user_stop", "budget_stop", "output_silence"})
     self.assertEqual(lease_cleanup_calls, [True, True, True])

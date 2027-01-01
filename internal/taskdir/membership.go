@@ -13,6 +13,7 @@ import (
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/dirscan"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/prepared"
@@ -20,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/originadmission"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/origininventory"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/stagename"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/strayfile"
 )
 
 func (s *Store) OriginInventoryContext(ctx context.Context, gateway, generation, cursor string, limit int, rootToken string) (result origininventory.Page, resultErr error) {
@@ -145,7 +147,7 @@ func (r *ReadOnlyStore) OriginInventoryContext(ctx context.Context, gateway, gen
 }
 
 func (s *Store) originMembershipIDsContext(ctx context.Context) ([]origininventory.Member, error) {
-	tasks, err := s.scanPrivateDirectoryIDs(ctx, filepath.Join(s.Root, "tasks"), "task")
+	tasks, err := s.scanPrivateDirectoryIDs(ctx, tasksDirectory)
 	if err != nil {
 		return nil, err
 	}
@@ -170,15 +172,13 @@ func (s *Store) originRefusalIDsContext(ctx context.Context) ([]origininventory.
 	}
 	ids := []origininventory.Member{}
 	err = dirscan.Scan(ctx.Err, directory, func(name string) error {
-		if stagename.Recognized(name) {
+		if stagename.Recognized(name) || strayfile.Foreign(directory, name) {
 			return nil
 		}
-		id := strings.TrimSuffix(name, ".json")
-		if name != id+".json" {
-			return task.ErrEvidenceFault
-		}
-		if validationErr := recordid.ValidateTaskID(id); validationErr != nil {
-			return validationErr
+		id, record := strings.CutSuffix(name, ".json")
+		if validationErr := recordid.ValidateTaskID(id); !record || validationErr != nil {
+			entry := entryrefusal.Entry{RootID: s.RootID, Folder: "task-refusals", Kind: "task refusal", Name: name}
+			return entry.Unexpected(validationErr)
 		}
 		ids = append(ids, origininventory.Member{ID: id, Refusal: true})
 		return nil

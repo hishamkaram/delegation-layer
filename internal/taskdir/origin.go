@@ -14,16 +14,22 @@ import (
 	taskorigin "github.com/hishamkaram/delegation-layer/internal/task/origin"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/diskbarrier"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/dirscan"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/originadmission"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/origininventory"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/stagename"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/strayfile"
 )
 
+const originsDirectory = "gateway-origins"
+
 func (s *Store) originDirectory(gateway string) string {
-	return filepath.Join(s.Root, "gateway-origins", taskdigest.ComputeSHA256([]byte(gateway)))
+	return filepath.Join(s.Root, originsDirectory, originName(gateway))
 }
+
+func originName(gateway string) string { return taskdigest.ComputeSHA256([]byte(gateway)) }
 
 func (s *Store) readOriginAdmissionContext(ctx context.Context, gateway string) (*originadmission.Record, error) {
 	if err := taskorigin.ValidateConnectorID(gateway); err != nil {
@@ -36,17 +42,13 @@ func (s *Store) readOriginAdmissionContext(ctx context.Context, gateway string) 
 	if err != nil {
 		return nil, err
 	}
-	names, readErr := directory.Readdirnames(-1)
-	if err = errors.Join(readErr, directory.Close(), ctx.Err()); err != nil {
+	names, err := originRecordNames(ctx, directory)
+	if err != nil {
 		return nil, err
 	}
-	slices.Sort(names)
 	var previous *originadmission.Record
 	var digest string
 	for _, name := range names {
-		if stagename.Recognized(name) {
-			continue
-		}
 		record, current, readErr := s.readOriginRecordContext(ctx, gateway, name)
 		if readErr != nil {
 			return nil, readErr
@@ -59,10 +61,25 @@ func (s *Store) readOriginAdmissionContext(ctx context.Context, gateway string) 
 	return previous, nil
 }
 
+// originRecordNames lists the admission records of one gateway in order and
+// closes its directory. It leaves out unfinished writes and files of other
+// programs. Any other name stays, so the record's reader refuses it.
+func originRecordNames(ctx context.Context, directory *os.File) ([]string, error) {
+	names, readErr := directory.Readdirnames(-1)
+	names = strayfile.Drop(directory, names)
+	if err := errors.Join(readErr, directory.Close(), ctx.Err()); err != nil {
+		return nil, err
+	}
+	names = slices.DeleteFunc(names, stagename.Recognized)
+	slices.Sort(names)
+	return names, nil
+}
+
 func (s *Store) readOriginRecordContext(ctx context.Context, gateway, name string) (*originadmission.Record, string, error) {
 	sequence, err := originadmission.Sequence(name)
 	if err != nil {
-		return nil, "", err
+		entry := entryrefusal.Entry{RootID: s.RootID, Folder: originsDirectory + "/" + originName(gateway), Kind: "gateway admission", Name: name}
+		return nil, "", entry.Unexpected(err)
 	}
 	data, err := s.readBytesContext(ctx, filepath.Join(s.originDirectory(gateway), name), controlrecord.MaxControlRecordSize)
 	if err != nil {
@@ -157,19 +174,20 @@ func (s *Store) originGenerationUsedContext(ctx context.Context, gateway, genera
 	if err != nil {
 		return false, err
 	}
-	used := false
-	err = dirscan.Scan(func() error { return ctx.Err() }, directory, func(name string) error {
-		if stagename.Recognized(name) {
-			return nil
+	names, err := originRecordNames(ctx, directory)
+	if err != nil {
+		return false, err
+	}
+	for _, name := range names {
+		record, _, readErr := s.readOriginRecordContext(ctx, gateway, name)
+		if readErr != nil {
+			return false, readErr
 		}
-		var record originadmission.Record
-		if readErr := s.readRecordContext(ctx, filepath.Join(s.originDirectory(gateway), name), &record); readErr != nil {
-			return readErr
+		if record.Generation == generation || record.RecoveryID == recovery {
+			return true, nil
 		}
-		used = used || record.Generation == generation || record.RecoveryID == recovery
-		return nil
-	})
-	return used, err
+	}
+	return false, nil
 }
 
 func (s *Store) commitOriginAdmissionContext(ctx context.Context, old *originadmission.Record, next originadmission.Record) (*originadmission.Record, error) {

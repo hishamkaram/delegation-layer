@@ -534,3 +534,27 @@ func TestClaimAfterReleaseSettlesFailedProofUnlock(t *testing.T) {
 	testassert.Must(t, prior.runLock.Unlock())
 	testassert.Must(t, next.ClaimSession(provider, conversation))
 }
+
+// A file of another program does not make a conversation's folder used, so its
+// first claim still creates the lock. Any other content without a lock is
+// damage.
+func TestFirstSessionClaimSkipsOnlyForeignFiles(t *testing.T) {
+	for name, allowed := range map[string]bool{".DS_Store": true, "unexpected": false} {
+		t.Run(name, func(t *testing.T) {
+			s := storefixture.Open(t, InitStore)
+			td := taskfixture.Prepared(t, s.RootID, s.CreateTask)
+			dir := td.sessionDirectory("fixture:test", "conversation")
+			testassert.Must(t, os.MkdirAll(dir, 0o700))
+			testassert.Must(t, os.WriteFile(filepath.Join(dir, name), []byte("stray"), 0o600))
+			if err := td.ClaimSession("fixture:test", "conversation"); allowed != (err == nil) {
+				t.Fatalf("claim = %v, want allowed %t", err, allowed)
+			}
+			if !allowed {
+				testfiles.RequireAbsent(t, filepath.Join(dir, ".session.lock"))
+			}
+			if got := testfiles.Read(t, filepath.Join(dir, name)); string(got) != "stray" {
+				t.Fatalf("file is now %q", got)
+			}
+		})
+	}
+}

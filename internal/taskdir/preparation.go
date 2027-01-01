@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/stagename"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/strayfile"
 )
 
 func (td *TaskDir) prepareSetContext(ctx context.Context, brief, reqData, metaData []byte) error {
@@ -58,7 +59,8 @@ func (td *TaskDir) prepareSetContext(ctx context.Context, brief, reqData, metaDa
 // CreationUnfinished reports that the directory of a task holds only what its
 // creation writes, and not yet every prepared record. Nothing was submitted or
 // launched for it: the creation still runs or was interrupted. Any other entry
-// is evidence of later work, so a record missing beside it is damage.
+// that Delegate could have written is evidence of later work, so a record
+// missing beside it is damage.
 func (s *Store) CreationUnfinished(ctx context.Context, id string) (bool, error) {
 	exists, err := s.TaskEntryExists(id)
 	if err != nil || !exists {
@@ -75,7 +77,7 @@ func (s *Store) CreationUnfinished(ctx context.Context, id string) (bool, error)
 		case "brief.md", "task.json", "meta.json":
 			prepared++
 		default:
-			later = later || !stagename.Recognized(name)
+			later = later || !stagename.Recognized(name) && !strayfile.Foreign(directory, name)
 		}
 		return nil
 	})

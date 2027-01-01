@@ -6,7 +6,6 @@ import (
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
-	supervisordiagnostic "github.com/hishamkaram/delegation-layer/internal/supervisor/diagnostic"
 	infradisposition "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/disposition"
 	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
 	infrapreparation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/preparation"
@@ -21,6 +20,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorview"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorfailure"
+
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 )
 
 func finishSupervisorMigration(response controlresponse.Envelope, state supervisorMigrationState, err error) (controlresponse.Envelope, int, error) {
@@ -45,7 +46,7 @@ func finishSupervisorMigration(response controlresponse.Envelope, state supervis
 
 func Failure(response controlresponse.Envelope, err error) (controlresponse.Envelope, int, error) {
 	control := response.SupervisorControl
-	control.ReasonCode = supervisordiagnostic.FailureReason(err)
+	control.ReasonCode = supervisorfailure.ReasonCode(err)
 	var upgradeFailure *upgradestate.PrivateUpgradeError
 	if errors.As(err, &upgradeFailure) && upgradeFailure != nil && upgradestartreview.StartRequiresReview(upgradeFailure.ReasonCode) {
 		control.ReasonCode = upgradeFailure.ReasonCode
@@ -66,6 +67,9 @@ func Failure(response controlresponse.Envelope, err error) (controlresponse.Enve
 	control.State = "unavailable"
 	control.MigrationReadiness = "unknown"
 	control.FirstBlocker = &supervisormaintenance.MaintenanceBlocker{Kind: "evidence", ReasonCode: "maintenance_evidence_fault", NextAction: "stop_and_report"}
+	if entryrefusal.Of(err) != nil {
+		control.FirstBlocker = supervisormaintenance.RuntimeMaintenanceBlocker(err, false)
+	}
 	if upgradestartreview.StartRequiresReview(control.ReasonCode) {
 		control.FirstBlocker.Kind = "upgrade"
 		control.FirstBlocker.ReasonCode = control.ReasonCode

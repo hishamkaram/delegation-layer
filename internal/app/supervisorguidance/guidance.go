@@ -8,6 +8,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorfailure"
 	"github.com/hishamkaram/delegation-layer/internal/app/upgradecommand/startreview"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 )
 
@@ -40,9 +41,8 @@ func Explain(c response.SupervisorControl) string {
 }
 
 func stopped(c response.SupervisorControl) string {
-	if rootrefusal.IsReason(c.ReasonCode) {
-		// The error already says how to correct the state root, and no
-		// supervisor record or operation exists to keep or to share.
+	if rootrefusal.IsReason(c.ReasonCode) || entryrefusal.IsReason(c.ReasonCode) {
+		// The error already says how to correct the state root.
 		return ""
 	}
 	if startreview.StartRequiresReview(c.ReasonCode) {

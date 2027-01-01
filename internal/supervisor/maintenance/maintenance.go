@@ -14,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/controlfact"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 )
 
 // MaintenanceAssessment is derived evidence, never transition authority. The
@@ -28,12 +29,14 @@ type MaintenanceAssessment struct {
 // MaintenanceBlocker contains only validated control metadata, never error
 // text, executable paths, provider output or a reusable numeric queue address.
 type MaintenanceBlocker struct {
-	Kind        string              `json:"kind"`
-	TaskID      string              `json:"task_id,omitempty"`
-	OperationID string              `json:"operation_id,omitempty"`
-	QueueState  queueprotocol.State `json:"queue_state,omitempty"`
-	ReasonCode  string              `json:"reason_code"`
-	NextAction  string              `json:"next_action"`
+	Kind        string `json:"kind"`
+	TaskID      string `json:"task_id,omitempty"`
+	OperationID string `json:"operation_id,omitempty"`
+	// Entry names a refused entry by its escaped path inside the state root.
+	Entry      string              `json:"entry,omitempty"`
+	QueueState queueprotocol.State `json:"queue_state,omitempty"`
+	ReasonCode string              `json:"reason_code"`
+	NextAction string              `json:"next_action"`
 }
 
 func Combine(assessment MaintenanceAssessment, queueErr, rootErr error) (MaintenanceAssessment, error) {
@@ -50,7 +53,13 @@ func Combine(assessment MaintenanceAssessment, queueErr, rootErr error) (Mainten
 		assessment.Readiness = "blocked"
 		assessment.FirstBlocker = RuntimeMaintenanceBlocker(rootErr, true)
 	}
-	return assessment, &MaintenanceError{Assessment: assessment, Cause: errors.Join(queueErr, rootErr)}
+	cause := errors.Join(queueErr, rootErr)
+	if entryrefusal.Of(rootErr) != nil {
+		// Queued work ends by itself and stays visible as ActiveWork. The
+		// entry does not, so it alone is to blame.
+		cause = rootErr
+	}
+	return assessment, &MaintenanceError{Assessment: assessment, Cause: cause}
 }
 
 func RuntimeMaintenanceBlocker(cause error, busy bool) *MaintenanceBlocker {
@@ -69,14 +78,7 @@ func RuntimeMaintenanceBlocker(cause error, busy bool) *MaintenanceBlocker {
 		copy := *classified.Assessment.FirstBlocker
 		return &copy
 	}
-	var fact *controlfact.ControlFactError
-	if errors.As(cause, &fact) && prooferr.AllErrorCauses(cause, func(err error) bool { return prooferr.DecisionIs(err, task.ErrEvidenceFault) }) {
-		blocker := &MaintenanceBlocker{Kind: fact.ResourceKind, ReasonCode: fact.ReasonCode, NextAction: fact.NextAction}
-		if fact.ResourceKind == "task" {
-			blocker.TaskID = fact.ResourceID
-		} else {
-			blocker.OperationID = fact.ResourceID
-		}
+	if blocker := factBlocker(cause); blocker != nil {
 		return blocker
 	}
 	blocker := &MaintenanceBlocker{Kind: "observation", ReasonCode: "runtime_evidence_unreadable", NextAction: "stop_and_report"}
@@ -99,6 +101,25 @@ func RuntimeMaintenanceBlocker(cause error, busy bool) *MaintenanceBlocker {
 		if blocker.Kind == "task" {
 			blocker.NextAction = "human_review_task"
 		}
+	}
+	return blocker
+}
+
+// factBlocker names the record or entry that the owner's own public fact
+// blames, or returns nil when no such fact covers the whole cause.
+func factBlocker(cause error) *MaintenanceBlocker {
+	if refused := entryrefusal.Of(cause); refused != nil {
+		return &MaintenanceBlocker{Kind: refused.ResourceKind, Entry: refused.Name, ReasonCode: refused.ReasonCode, NextAction: refused.NextAction}
+	}
+	var fact *controlfact.ControlFactError
+	if !errors.As(cause, &fact) || !fact.HoldsFor(cause) || !prooferr.AllErrorCauses(cause, func(err error) bool { return prooferr.DecisionIs(err, task.ErrEvidenceFault) }) {
+		return nil
+	}
+	blocker := &MaintenanceBlocker{Kind: fact.ResourceKind, ReasonCode: fact.ReasonCode, NextAction: fact.NextAction}
+	if fact.ResourceKind == "task" {
+		blocker.TaskID = fact.ResourceID
+	} else {
+		blocker.OperationID = fact.ResourceID
 	}
 	return blocker
 }

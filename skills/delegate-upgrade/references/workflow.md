@@ -212,6 +212,12 @@ ordinary task may require explicit `cancel`; do not cancel unrelated work or
 infer task closure from a missing queue row or executable. Inspect the exact
 ID and request before taking a user-authorized cancellation action.
 
+A `first_blocker` with `next_action: check_root` names one entry of the state
+root in `entry`, such as `tasks/unexpected`. It could hide work, and waiting does
+not clear it. Show the entry and the message to the user. Do not move, change or
+delete it without their approval. After it is corrected, repeat the same request
+with the same root and OP.
+
 Complete historical inspections may qualify from their validated journal
 records. Expired unstarted inspections use their supported recovery owner.
 Wait only for an actual owned operation or unexpired deadline. Distinguish

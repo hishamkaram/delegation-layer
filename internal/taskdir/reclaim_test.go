@@ -93,6 +93,29 @@ func pendingNames(pending []ReclaimPending) []string {
 	return names
 }
 
+// A stray file in the trash is neither pending work nor removed. Anything else
+// without an identity still is pending, because it might be a retired task.
+func TestRetirementReclaimLeavesStrayFiles(t *testing.T) {
+	s := retentionStore(t)
+	id := retiredTrashEntry(t, s)
+	trash := retentionpath.Removed(s.Root)
+	testassert.Must(t, os.WriteFile(filepath.Join(trash, ".DS_Store"), []byte("stray"), 0o644))
+	testassert.Must(t, os.Mkdir(filepath.Join(trash, "not-a-task"), 0o700))
+	count, err := s.PendingRetirementReclamationContext(t.Context())
+	testassert.Must(t, err)
+	if count != 2 {
+		t.Fatalf("pending count = %d, want the retired task and the odd directory", count)
+	}
+	result, err := s.ReclaimRetiredTasksContext(t.Context(), "", reclaimTestLimit, reclaimTestBudget)
+	testassert.Must(t, err)
+	if want := []ReclaimPending{{Name: "not-a-task", Reason: ReclaimPendingUnrecognized}}; !slices.Equal(result.Pending, want) || !slices.Equal(result.Reclaimed, []string{id}) {
+		t.Fatalf("result = %+v, want %s reclaimed and %+v pending", result, id, want)
+	}
+	if data, err := os.ReadFile(filepath.Join(trash, ".DS_Store")); err != nil || string(data) != "stray" {
+		t.Fatalf("stray file = %q, %v; want it unchanged", data, err)
+	}
+}
+
 func TestRetirementReclaimResumesAfterPartialRemoval(t *testing.T) {
 	s := retentionStore(t)
 	td := taskfixture.Prepared(t, s.RootID, s.CreateTask)

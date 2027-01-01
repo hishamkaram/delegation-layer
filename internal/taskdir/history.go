@@ -26,15 +26,14 @@ type rootContextInventory struct {
 func (s *Store) rootContextHistory(ctx context.Context, expectedToken string) (rootContextInventory, error) {
 	inventory := rootContextInventory{entries: []roothistory.Entry{}}
 	for _, family := range []string{"tasks", "inspections"} {
-		parent := filepath.Join(s.Root, family)
-		ids, scanErr := s.scanPrivateDirectoryIDs(ctx, parent, family)
+		ids, scanErr := s.scanPrivateDirectoryIDs(ctx, family)
 		if scanErr != nil {
 			return rootContextInventory{}, scanErr
 		}
 		count := 0
 		for _, id := range ids {
 			entry, readErr := s.rootContextHistoryEntry(ctx, family, id, expectedToken)
-			readErr = s.classifyScanCandidate(ctx, parent, id, readErr)
+			readErr = s.classifyScanCandidate(ctx, family, id, readErr)
 			if prooferr.DecisionIs(readErr, taskretirement.ErrTaskPruned) {
 				// A task retired after enumeration has left the history.
 				continue

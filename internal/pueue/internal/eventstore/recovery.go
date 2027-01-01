@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/strayfile"
 )
 
 func Inbox(base string) (map[int64]struct{}, error) {
@@ -26,6 +27,9 @@ func Inbox(base string) (map[int64]struct{}, error) {
 		return nil, fmt.Errorf("%w: read private terminal event inbox: %w", protocol.ErrConfiguration, err)
 	}
 	for _, entry := range entries {
+		if strayfile.ForeignName(entry.Name()) && entry.Type().IsRegular() {
+			continue
+		}
 		id, entryErr := eventcodec.ID(entry.Name())
 		if entryErr != nil {
 			return nil, entryErr

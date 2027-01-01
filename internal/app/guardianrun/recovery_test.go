@@ -247,6 +247,28 @@ func TestUpdateStatusKeepsUnprovenRegisteredLifetimeRunning(t *testing.T) {
 	}
 }
 
+// A stop record that cannot be read is no proof of an end, so a lifetime that
+// is still open stays running beside the fault.
+func TestUpdateStatusKeepsUnprovenLifetimeRunningBesideADamagedStop(t *testing.T) {
+	store, td, _ := lifecyclefixture.NewAppTestTask(t, false)
+	defer lifecyclefixture.CloseAppTestTask(t, store, td)
+	budgetfixture.PrepareAppBudgetRecords(t, td)
+	tasklifetimefixture.RecordRecoverableLifetime(t, td, admissionlifetimefixture.CurrentBootID(t))
+	stops := filepath.Join(td.Dir, "stop")
+	if err := os.MkdirAll(stops, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stops, "unexpected"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var observed projected.Observation
+	observation := queueobservation.Observation{Matched: true, State: queueprotocol.StateEnded, NumericTaskID: 7}
+	err := stopupdate.UpdateStatusStops(t.Context(), td, &observed, observation)
+	if !errors.Is(err, task.ErrEvidenceFault) || observed.Liveness != task.LivenessRunning {
+		t.Fatalf("liveness = %v, %v; want running and the fault", observed.Liveness, err)
+	}
+}
+
 func TestUpdateStatusKeepsHistoricalEndedCompatibility(t *testing.T) {
 	store, td, _ := lifecyclefixture.NewAppTestTask(t, false)
 	defer lifecyclefixture.CloseAppTestTask(t, store, td)

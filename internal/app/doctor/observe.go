@@ -32,6 +32,7 @@ import (
 	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 )
 
@@ -211,11 +212,14 @@ func (o *doctorObservation) root(requested string, registry func() predicate.Reg
 	}
 }
 
-// openRoot opens the root the way every task command does, so doctor cannot
-// call a root healthy that those commands refuse. It writes nothing.
+// openRoot opens the root the way every task command does, and reads the
+// folders that supervisor commands list, so doctor cannot call a root healthy
+// that those commands refuse. It writes nothing.
 func (o *doctorObservation) openRoot(root string, registry func() predicate.Registry) {
+	var listingErr error
 	reader, err := taskdir.OpenReadOnlyStoreContext(context.Background(), root, registry())
 	if err == nil {
+		listingErr = reader.CheckListingsContext(context.Background())
 		err = reader.Close()
 	}
 	refused := rootrefusal.Of(err)
@@ -228,6 +232,28 @@ func (o *doctorObservation) openRoot(root string, registry func() predicate.Regi
 		o.report.Root.Status = "observation_incomplete"
 		o.issue("root", "observation_incomplete", "Delegate could not finish opening the selected state root. Check its disk and permissions, then run doctor again; if it repeats, report this issue.", true)
 	}
+	o.listings(listingErr)
+}
+
+// listings reports a folder of the root that could not be listed. The root
+// itself opened, so the other observations still apply.
+func (o *doctorObservation) listings(err error) {
+	if err == nil {
+		return
+	}
+	refused := entryrefusal.Of(err)
+	if refused == nil {
+		refused = rootrefusal.Of(err)
+	}
+	if refused != nil {
+		o.issue("root", refused.ReasonCode, refused.Error(), false)
+		return
+	}
+	next := "Delegate could not read the folders of the selected state root. Check its disk and permissions, then run doctor again; if it repeats, report this issue."
+	if errors.Is(err, task.ErrLockBusy) {
+		next = "Another Delegate command holds the selected state root. Run doctor again when it has finished."
+	}
+	o.issue("root", "observation_incomplete", next, true)
 }
 
 func (o *doctorObservation) provider(provider string, preflight func(string) (admissionstatic.PreflightResult, error)) {

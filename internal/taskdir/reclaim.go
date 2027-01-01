@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/retentionpath"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/retirementobservation"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/privatestat"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/strayfile"
 	"golang.org/x/sys/unix"
 )
 
@@ -105,6 +106,8 @@ func (s *Store) ReclaimRetiredTasksContext(ctx context.Context, after string, li
 	return result, nil
 }
 
+// retentionTrashNames lists the sorted trash entries without stray files.
+// Retired tasks are directories named by identities.
 func (s *Store) retentionTrashNames() ([]string, error) {
 	trash, err := s.openDir(retentionpath.Removed(s.Root))
 	if task.RecordAbsent(err) {
@@ -114,6 +117,10 @@ func (s *Store) retentionTrashNames() ([]string, error) {
 		return nil, err
 	}
 	names, err := trash.Readdirnames(-1)
+	names = slices.DeleteFunc(names, func(name string) bool {
+		stray, typeErr := strayfile.BesideIdentities(trash, name)
+		return typeErr == nil && stray
+	})
 	if err = errors.Join(err, trash.Close()); err != nil {
 		return nil, err
 	}
@@ -209,8 +216,8 @@ func (s *Store) removeTrashEntry(trash *os.File, name string) (resultErr error) 
 	return root.RemoveAll(name)
 }
 
-// PendingRetirementReclamationContext counts entries in retention trash. It
-// creates nothing; an absent trash directory counts nothing.
+// PendingRetirementReclamationContext counts the retired entries in retention
+// trash. It creates nothing; an absent trash directory counts nothing.
 func (s *Store) PendingRetirementReclamationContext(ctx context.Context) (int, error) {
 	if ctx == nil {
 		return 0, context.Canceled
