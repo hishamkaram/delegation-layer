@@ -73,7 +73,7 @@ def write_binding(owner, task_id: str, provider_identity: dict[str, str]) -> Non
     args = getattr(acceptance, "args", None)
     budget = (cancellation_budget(getattr(args, "cancel_budget", None))
               if acceptance.scenario in CANCELLATION_SCENARIOS else
-              dialogue.CONTROLS[acceptance.scenario].budget if acceptance.scenario in dialogue.SCENARIOS else
+              dialogue.budget(acceptance.scenario) if acceptance.scenario in dialogue.SCENARIOS else
               case_task_budget(acceptance.provider))
     write_json(binding, {
         "schema_version": 2,

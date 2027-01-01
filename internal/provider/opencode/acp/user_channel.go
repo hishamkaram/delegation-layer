@@ -8,13 +8,17 @@ import (
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/provider/acp/elicitation"
 	"github.com/hishamkaram/delegation-layer/internal/provider/acp/elicitation/pending"
+	"github.com/hishamkaram/delegation-layer/internal/provider/acp/elicitation/typed"
+	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/question/asked"
-	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/question/typed"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/steering"
-	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
+	ocwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 )
+
+// typedAnswers is how OpenCode names the field that takes a typed answer.
+var typedAnswers = typed.Naming{KeySuffix: "_custom", Title: func(main string) string { return main + " (other)" }}
 
 // acpUserChannel is the part of the reducer that only an interactive task has:
 // the questions OpenCode waits on and the guidance sent to it. A replay sees
@@ -59,7 +63,7 @@ func (s *acpSession) steer(message taskinteraction.InteractionMessage) ([]byte, 
 	if !s.user.steerable {
 		return nil, taskinteraction.ErrInteractionUnavailable
 	}
-	frame, err := acpwire.EncodeSteering(message.ID, s.session, message.Text)
+	frame, err := ocwire.EncodeSteering(message.ID, s.session, message.Text)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +93,7 @@ func (s *acpSession) steered(messageID string, response acpwire.Message, err err
 	case acpPhaseNew, acpPhaseInitializing, acpPhaseOpening, acpPhaseConfiguring:
 		return exectransport.InteractionUpdate{}, fmt.Errorf("%w: guidance was answered before the task prompt", acpwire.ErrProtocol)
 	}
-	if !acpwire.SteeringRefused(response) {
+	if !ocwire.SteeringRefused(response) {
 		s.answer.steps().Accepted()
 		return exectransport.InteractionUpdate{}, nil
 	}
@@ -108,7 +112,7 @@ func (s *acpSession) question(id json.RawMessage, params providerjson.Value) (ex
 	switch {
 	case errors.Is(err, elicitation.ErrMode):
 		s.user.asked.Refused(s.record)
-		return s.reply(func() ([]byte, error) { return acpwire.EncodeQuestionMode(id) })
+		return s.reply(func() ([]byte, error) { return ocwire.EncodeQuestionMode(id) })
 	case errors.Is(err, elicitation.ErrUnsupported):
 		s.user.asked.Refused(s.record)
 		return s.reply(func() ([]byte, error) { return acpwire.EncodeQuestionReply(id, elicitation.Declined()) })
@@ -141,24 +145,24 @@ func (s *acpSession) questionForm(params providerjson.Value) (typed.Form, error)
 	if _, named := fields["sessionId"]; !named || s.phase != acpPhasePrompting {
 		return typed.Form{}, elicitation.ErrUnsupported
 	}
-	session, err := acpwire.SessionID(fields, "sessionId")
+	session, err := ocwire.SessionID(fields, "sessionId")
 	if err != nil {
 		return typed.Form{}, err
 	}
-	if err = acpwire.RequireTaskSession(s.session, session); err != nil {
+	if err = ocwire.RequireTaskSession(s.session, session); err != nil {
 		return typed.Form{}, err
 	}
 	form, err := elicitation.Parse(params)
 	if err != nil {
 		return typed.Form{}, err
 	}
-	return typed.Fold(form), nil
+	return typed.Fold(form, typedAnswers), nil
 }
 
 // withdrawn ends a question OpenCode no longer waits for. It gets one response:
 // the reply already reserved for it, or the cancellation.
 func (s *acpSession) withdrawn(params providerjson.Value) (exectransport.InteractionUpdate, error) {
-	native, err := acpwire.CancelledRequest(params)
+	native, err := ocwire.CancelledRequest(params)
 	if err != nil || s.phase != acpPhasePrompting {
 		return exectransport.InteractionUpdate{}, err
 	}
@@ -166,7 +170,7 @@ func (s *acpSession) withdrawn(params providerjson.Value) (exectransport.Interac
 	if !respond {
 		return exectransport.InteractionUpdate{Events: events}, nil
 	}
-	update, err := s.reply(func() ([]byte, error) { return acpwire.EncodeQuestionCancelled(native) })
+	update, err := s.reply(func() ([]byte, error) { return ocwire.EncodeQuestionCancelled(native) })
 	update.Events = events
 	return update, err
 }

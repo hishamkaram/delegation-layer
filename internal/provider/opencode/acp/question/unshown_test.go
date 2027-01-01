@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/stdoutline"
+	"github.com/hishamkaram/delegation-layer/internal/provider/acp/stdoutline"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 )

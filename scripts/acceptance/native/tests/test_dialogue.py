@@ -62,8 +62,8 @@ def several(*parts: tuple[str, str]) -> bytes:
         for index, (origin, value) in enumerate(parts))
 
 
-def verify(control: str, payload: bytes, seen: dialogue.Stream) -> dict[str, object]:
-    check = dialogue.CONTROLS[control].verify
+def verify(control: str, payload: bytes, seen: dialogue.Stream, provider: str = dialogue.OPENCODE) -> dict[str, object]:
+    check = dialogue.CONTROLS[provider][control].verify
     if check is None:
         raise AssertionError(f"{control} has no check of a committed result")
     return check(payload, seen)
@@ -204,6 +204,28 @@ class ControlTests(unittest.TestCase):
                 self.assertNotIsInstance(raised.exception, BlockedFailure)
 
 
+class QuestionTests(unittest.TestCase):
+    def test_a_declined_question_goes_on_only_with_antigravity(self):
+        asked = stream(QUESTION, text("m1", "COLOR none"))
+        verify("declined-question", b"COLOR none", asked, dialogue.ANTIGRAVITY)
+        for name, payload, seen in (("guessed", b"COLOR Blue", asked), ("never asked", b"COLOR none", stream()),
+                                    ("asked again", b"COLOR none", stream(QUESTION, QUESTION))):
+            with self.subTest(name), self.assertRaises(AcceptanceFailure):
+                verify("declined-question", payload, seen, dialogue.ANTIGRAVITY)
+        self.assertIsNone(dialogue.CONTROLS[dialogue.OPENCODE]["declined-question"].verify)
+
+    def test_the_offered_values_are_those_of_the_provider(self):
+        question = {"id": "q1", "text": "Choose a color", "free_text": True, "optional": True,
+                    "choices": [{"value": "1", "label": "Blue"}, {"value": "2", "label": "Green"}]}
+        state = {"pending_requests": [{"id": "r", "dismissible": True, "questions": [question]}]}
+        with ControlTests().owner(QUESTION, wait_for_interaction=lambda *_, **__: (state, 0, []),
+                                  provider=dialogue.ANTIGRAVITY) as owner:
+            self.assertEqual(dialogue.pending_question(owner, "task"), ("r", "q1"))
+            owner.provider = dialogue.OPENCODE
+            with self.assertRaisesRegex(AcceptanceFailure, "changed on its way"):
+                dialogue.pending_question(owner, "task")
+
+
 class InteractionStateTests(unittest.TestCase):
     def test_a_message_ends_as_sent_and_leaves_no_open_question(self):
         state = {"closed": True, "deliveries": [{"message_id": "m", "state": "sent"}]}
@@ -224,13 +246,18 @@ class InteractionStateTests(unittest.TestCase):
 
 
 class SelectionTests(unittest.TestCase):
-    def test_only_writable_opencode_supports_the_controls(self):
+    def test_each_control_names_the_providers_that_run_it(self):
         for scenario in dialogue.SCENARIOS:
-            self.assertEqual(_scenario("opencode:run", "workspace-write", scenario), scenario)
-            for provider, mode in (("opencode:run", "read-only"), ("codex:exec", "workspace-write")):
-                with self.subTest(scenario=scenario, provider=provider), self.assertRaisesRegex(
-                        AcceptanceFailure, "requires opencode:run workspace-write"):
-                    _scenario(provider, mode, scenario)
+            for provider in (dialogue.OPENCODE, dialogue.ANTIGRAVITY, "codex:exec"):
+                for mode in ("workspace-write", "read-only"):
+                    with self.subTest(scenario=scenario, provider=provider, mode=mode):
+                        if mode == "workspace-write" and scenario in dialogue.CONTROLS.get(provider, {}):
+                            self.assertEqual(_scenario(provider, mode, scenario), scenario)
+                            continue
+                        with self.assertRaisesRegex(AcceptanceFailure, "requires opencode:run"):
+                            _scenario(provider, mode, scenario)
+        self.assertEqual(set(dialogue.CONTROLS[dialogue.OPENCODE]) - set(dialogue.CONTROLS[dialogue.ANTIGRAVITY]),
+                         {"guided-tool", "guided-answer"})
 
     def test_every_control_dispatches_an_interactive_task(self):
         for scenario in dialogue.SCENARIOS:

@@ -15,8 +15,8 @@ const (
 )
 
 // Script is the child side of a deterministic line protocol:
-// "<x" reads frame x, ">x" writes record x, and "<eof" requires that no other
-// input arrives before natural EOF.
+// "<x" reads frame x, ">x" writes record x, ">eof" ends the output, and "<eof"
+// requires that no other input arrives before natural EOF.
 func Script(mode string) ([]string, bool) {
 	script, ok := map[string][]string{
 		"protocol-exchange":     {"<start", ">request", "<response", ">done", "<eof", ">late"},
@@ -27,6 +27,7 @@ func Script(mode string) ([]string, bool) {
 		"protocol-done-request": {"<start", ">done", "<eof", ">request"},
 		"protocol-flood":        {"<start", ">malformed", "<eof", ">flood"},
 		"protocol-interactive":  {">ready", ">done", "<eof"},
+		"protocol-output-ends":  {">ready", ">eof", "<eof"},
 	}[mode]
 	return script, ok
 }
@@ -54,6 +55,8 @@ func protocolHelperStep(input *bufio.Reader, step string) error {
 		}
 		_, err = io.WriteString(os.Stderr, "stdin-eof\n")
 		return err
+	case step == ">eof":
+		return os.Stdout.Close()
 	case step == ">flood":
 		_, err := io.WriteString(os.Stdout, strings.Repeat(FloodLine, FloodLines))
 		return err

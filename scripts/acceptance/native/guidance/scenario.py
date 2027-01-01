@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from scripts.acceptance.native.constants import GUIDANCE_AGENT_SCENARIO, GUIDANCE_SCENARIO
-from scripts.acceptance.native.guidance import claude, codex, moments, pi
+from scripts.acceptance.native.guidance import antigravity, claude, codex, moments, pi
 
 # These guide one task at each moment of a turn.
-CONTROLS = {"codex:exec": codex.CONTROL, "pi:json": pi.CONTROL}
+CONTROLS = {"antigravity:print": antigravity.CONTROL, "codex:exec": codex.CONTROL, "pi:json": pi.CONTROL}
 # These guide one task at every moment and prove that a live attach shows it.
 CLAUDE_PERMISSIONS = {"claude:print": "workspace-write", "ccr:print": "workspace-write"}
 # The one permission mode in which each provider runs a scenario.

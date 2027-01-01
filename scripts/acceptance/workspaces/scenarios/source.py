@@ -15,6 +15,7 @@ from scripts.acceptance.directories.policy import require
 from scripts.acceptance.workspaces.scenarios.context import WorkspaceContext
 from scripts.acceptance.workspaces.scenarios.model import AcceptanceBlocked
 from scripts.acceptance.workspaces.scenarios.model import FIXTURE_SESSION
+from scripts.acceptance.workspaces.scenarios.model import MAX_COMPACT_ITEMS
 from scripts.acceptance.workspaces.scenarios.model import MAX_RESPONSE_BYTES
 
 REPOSITORY = Path(__file__).resolve().parents[4]
@@ -128,7 +129,7 @@ def _git_input_paths(context: WorkspaceContext) -> list[str]:
     )
     names = output.decode("utf-8").split("\x00")
     paths = [name for name in names if name]
-    require(len(paths) <= 8192, "source manifest exceeds entry bound")
+    require(len(paths) <= MAX_COMPACT_ITEMS, "source manifest exceeds entry bound")
     return paths
 
 

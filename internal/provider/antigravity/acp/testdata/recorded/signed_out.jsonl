@@ -1,0 +1,2 @@
+{"agy":{"jsonrpc":"2.0","result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{},"close":{},"load":{},"list":{},"additionalDirectories":{},"fork":{}}},"agentInfo":{"name":"Antigravity ACP Server"}},"id":1}}
+{"agy":{"jsonrpc":"2.0","error":{"code":-32000,"message":"Authentication required"},"id":2}}

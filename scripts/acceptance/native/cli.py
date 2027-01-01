@@ -105,7 +105,7 @@ def _budget_fields(args: argparse.Namespace) -> dict[str, object]:
         return {"task_budget": None, "canonical_task_budget": None}
     budget = (MODEL_DISCOVERY_OPERATION_BUDGET if args.discover_models else
               cancellation_budget(args.cancel_budget) if args.scenario in CANCELLATION_SCENARIOS
-              else dialogue.CONTROLS[args.scenario].budget if args.scenario in dialogue.SCENARIOS
+              else dialogue.budget(args.scenario) if args.scenario in dialogue.SCENARIOS
               else case_task_budget(args.provider))
     return {"task_budget": budget.requested, "canonical_task_budget": budget.canonical}
 

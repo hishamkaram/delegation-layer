@@ -3,10 +3,10 @@ package launch
 import (
 	"fmt"
 
+	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/acp/wire"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	providernative "github.com/hishamkaram/delegation-layer/internal/provider/native"
 	acpprotocol "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp"
-	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/nativemode"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/runcontract"
 	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"

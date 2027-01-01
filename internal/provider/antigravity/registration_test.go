@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
+	acpprotocol "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/acp"
 	agycontract "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/contract"
 	"github.com/hishamkaram/delegation-layer/internal/provider/antigravity/printstream"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
@@ -34,10 +35,19 @@ func TestDescriptionExposesRuntimeCapabilities(t *testing.T) {
 			printstream.NewCurrentPrintInterpreterForMode(mode).Reference(),
 			printstream.NewHistoricalRecordPrintInterpreter(mode).Reference(),
 			printstream.NewRecordPrintInterpreter(mode).Reference(),
+			acpprotocol.NewInterpreter(mode).Reference(),
 		} {
 			if _, err := registry.Resolve(ref); err != nil {
 				t.Fatalf("required predicate %+v is not resolvable: %v", ref, err)
 			}
 		}
+	}
+}
+
+// New tasks stay ordinary unless the requester asks for an interactive one.
+func TestDescriptionOffersInteractiveTasks(t *testing.T) {
+	description := Description()
+	if !description.Interaction.Clarification || !description.Interaction.Steering || len(description.Interaction.SupportedModes) != 2 || description.DefaultInteractive {
+		t.Fatalf("unexpected interaction capabilities: %+v", description)
 	}
 }

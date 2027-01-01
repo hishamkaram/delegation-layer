@@ -7,7 +7,8 @@ import (
 	"testing"
 
 	opconfig "github.com/hishamkaram/delegation-layer/internal/config"
-	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
+	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/acp/wire"
+	ocwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	ocfixture "github.com/hishamkaram/delegation-layer/internal/provider/opencode/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
@@ -205,7 +206,7 @@ func TestACPPromptFrameIsBoundedBeforeInitialize(t *testing.T) {
 	if !errors.Is(err, acpwire.ErrFrameTooLarge) || len(frames) != 0 {
 		t.Fatalf("one byte over the limit: frames=%d err=%v", len(frames), err)
 	}
-	if _, err = acpwire.EncodePrompt(make([]byte, task.MaxBriefSize+1)); !errors.Is(err, acpwire.ErrBrief) {
+	if _, err = ocwire.EncodePrompt(make([]byte, task.MaxBriefSize+1)); !errors.Is(err, ocwire.ErrBrief) {
 		t.Fatalf("brief above the brief limit error=%v", err)
 	}
 }
@@ -214,9 +215,9 @@ func TestACPPromptFrameIsBoundedBeforeInitialize(t *testing.T) {
 // brief: the longest session ID and largest request ID the bound assumes.
 func acpPromptOverhead(t *testing.T) int {
 	t.Helper()
-	frame, err := acpwire.EncodeRequest(acpwire.WorstRequestID, acpwire.MethodSessionPrompt, acpwire.PromptParams{
-		SessionID: strings.Repeat("s", acpwire.MaxSessionIDBytes),
-		Prompt:    []byte(fmt.Sprintf(`[{"type":"text","text":%s},{"type":"text","text":""}]`, acpQuote(acpwire.BriefHeader))),
+	frame, err := acpwire.EncodeRequest(ocwire.WorstRequestID, acpwire.MethodSessionPrompt, acpwire.PromptParams{
+		SessionID: strings.Repeat("s", ocwire.MaxSessionIDBytes),
+		Prompt:    []byte(fmt.Sprintf(`[{"type":"text","text":%s},{"type":"text","text":""}]`, acpQuote(ocwire.BriefHeader))),
 	})
 	if err != nil {
 		t.Fatal(err)

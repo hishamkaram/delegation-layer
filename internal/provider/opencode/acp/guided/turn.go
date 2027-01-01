@@ -8,9 +8,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/hishamkaram/delegation-layer/internal/provider/acp/stdoutline"
+	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/messageid"
-	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/stdoutline"
-	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
+	ocwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson/fieldfault"
 )
@@ -108,7 +109,7 @@ func (t *Turn) Update(kind string, update providerjson.Value) {
 	}
 	fields, err := update.Object("_meta", "toolCallId", "status")
 	if err == nil {
-		if child, childErr := acpwire.ChildTagged(fields); child || childErr != nil {
+		if child, childErr := ocwire.ChildTagged(fields); child || childErr != nil {
 			return
 		}
 		err = t.step(kind, fields)

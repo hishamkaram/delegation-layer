@@ -7,7 +7,8 @@ import (
 	"testing"
 
 	opconfig "github.com/hishamkaram/delegation-layer/internal/config"
-	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
+	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/acp/wire"
+	ocwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	ocfixture "github.com/hishamkaram/delegation-layer/internal/provider/opencode/testsupport"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
@@ -115,7 +116,7 @@ func TestACPFreshTaskSendsExactRequestSequence(t *testing.T) {
 		`{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":"` + acpRootSession + `","configId":"mode","value":"plan"}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"session/set_config_option","params":{"sessionId":"` + acpRootSession + `","configId":"model","value":"openrouter/elorian/glimpse"}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":"` + acpRootSession + `","configId":"effort","value":"high"}}`,
-		`{"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{"sessionId":"` + acpRootSession + `","prompt":[{"type":"text","text":"` + acpwire.BriefHeader + `"},{"type":"text","text":"` + acpTestBrief + `"}]}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{"sessionId":"` + acpRootSession + `","prompt":[{"type":"text","text":"` + ocwire.BriefHeader + `"},{"type":"text","text":"` + acpTestBrief + `"}]}}`,
 	}
 	if strings.Join(driver.frames, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("frames:\n%s\nwant:\n%s", strings.Join(driver.frames, "\n"), strings.Join(want, "\n"))
@@ -279,7 +280,7 @@ func TestACPStartValidatesBriefBeforeInitialize(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			driver := newACPDriver(t, acpExchange{mode: opconfig.ModeReadOnly}, nil)
 			frames, err := driver.protocol.Start(brief)
-			if !errors.Is(err, acpwire.ErrBrief) || len(frames) != 0 {
+			if !errors.Is(err, ocwire.ErrBrief) || len(frames) != 0 {
 				t.Fatalf("frames=%d err=%v", len(frames), err)
 			}
 		})
@@ -298,11 +299,11 @@ func TestACPSlashShapedBriefsAreDeliveredAsLiteralTaskText(t *testing.T) {
 		driver.start(brief)
 		lines, _ := exchange.setup()
 		driver.mustFeed(lines...)
-		want := `"prompt":[{"type":"text","text":"` + acpwire.BriefHeader + `"},{"type":"text","text":` + acpQuote(brief) + `}]`
+		want := `"prompt":[{"type":"text","text":"` + ocwire.BriefHeader + `"},{"type":"text","text":` + acpQuote(brief) + `}]`
 		if !strings.Contains(driver.last(), want) || strings.Contains(driver.last(), `\u003c`) {
 			t.Fatalf("brief %q prompt frame does not carry the exact literal text: %s", brief, driver.last())
 		}
-		if !bytes.HasPrefix([]byte(acpwire.BriefHeader), []byte("Delegated")) {
+		if !bytes.HasPrefix([]byte(ocwire.BriefHeader), []byte("Delegated")) {
 			t.Fatal("the header must never start with a slash")
 		}
 	}

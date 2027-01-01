@@ -1,4 +1,4 @@
-// Package typed joins the two fields OpenCode uses for one question that offers
+// Package typed joins the two fields a provider uses for one question that offers
 // choices and also takes a typed answer.
 package typed
 
@@ -12,15 +12,18 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/selection"
 )
 
-const (
-	keySuffix   = "_custom"
-	titleSuffix = " (other)"
-	// separator joins several typed answers the way OpenCode lists answers for
-	// the model.
-	separator = ", "
-)
+// separator joins several typed answers into the one text the field takes.
+const separator = ", "
 
-// Form is an OpenCode question form in which every pair is one question.
+// Naming is how a provider names the field that takes the typed answer.
+type Naming struct {
+	// KeySuffix follows the key of the main field.
+	KeySuffix string
+	// Title is the title that goes with the title of the main field.
+	Title func(main string) string
+}
+
+// Form is a question form in which every pair is one question.
 type Form struct {
 	native elicitation.Form
 	// typed names the field that takes the typed answer of a main field.
@@ -29,20 +32,20 @@ type Form struct {
 
 // Fold finds the pairs of native. Fields that are not clearly a pair stay
 // separate questions.
-func Fold(native elicitation.Form) Form {
+func Fold(native elicitation.Form, naming Naming) Form {
 	form := Form{native: native, typed: map[string]string{}}
 	for index := 1; index < len(native.Fields); index++ {
-		if main, other := native.Fields[index-1], native.Fields[index]; paired(main, other) {
+		if main, other := native.Fields[index-1], native.Fields[index]; naming.paired(main, other) {
 			form.typed[main.Key] = other.Key
 		}
 	}
 	return form
 }
 
-func paired(main, other elicitation.Field) bool {
+func (n Naming) paired(main, other elicitation.Field) bool {
 	return main.Kind != elicitation.Text && !main.Required && main.Limit == (selection.Limit{}) &&
 		other.Kind == elicitation.Text && !other.Required && len(other.Default) == 0 &&
-		other.Key == main.Key+keySuffix && other.Title == main.Title+titleSuffix
+		other.Key == main.Key+n.KeySuffix && other.Title == n.Title(main.Title)
 }
 
 // Questions shows each pair as one question that also takes free text.
