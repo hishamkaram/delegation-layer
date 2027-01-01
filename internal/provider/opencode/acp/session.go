@@ -6,10 +6,11 @@ import (
 	"fmt"
 
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
-	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/accounting"
+	"github.com/hishamkaram/delegation-layer/internal/provider/acp/accounting"
+	"github.com/hishamkaram/delegation-layer/internal/provider/acp/stdoutline"
+	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/question"
-	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/stdoutline"
-	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
+	ocwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/nativemode"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/outputcheck"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
@@ -115,7 +116,7 @@ func acpSettings(mode string, requested taskrequest.TaskConfig) ([]acpSetting, e
 		settings = append(settings, acpSetting{id: acpwire.ConfigModel, value: requested.Model})
 	}
 	if nativemode.ExplicitEffort(requested.Effort) {
-		settings = append(settings, acpSetting{id: acpwire.ConfigEffort, value: requested.Effort})
+		settings = append(settings, acpSetting{id: ocwire.ConfigEffort, value: requested.Effort})
 	}
 	return settings, nil
 }

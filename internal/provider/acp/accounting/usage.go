@@ -1,3 +1,5 @@
+// Package accounting reads the optional usage of an ACP prompt response. ACP does
+// not say what the counters cover, so their scope is always unknown.
 package accounting
 
 import (
@@ -74,13 +76,14 @@ func (u Usage) Records(reliability string) []taskusage.UsageMetadata {
 	return []taskusage.UsageMetadata{metrics}
 }
 
-func (usage Usage) Warning() []outputdiagnostic.OutputDiagnostic {
+// Warning reports usage that the named provider sent in an unusable form.
+func (usage Usage) Warning(provider string) []outputdiagnostic.OutputDiagnostic {
 	if !usage.present || !usage.invalid {
 		return nil
 	}
 	return []outputdiagnostic.OutputDiagnostic{{
 		Code:    "optional_usage_unavailable",
-		Message: "Optional OpenCode usage could not be interpreted; the answer was assessed independently.",
+		Message: "Optional " + provider + " usage could not be interpreted; the answer was assessed independently.",
 		Field:   "usage",
 	}}
 }

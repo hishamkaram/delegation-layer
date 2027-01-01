@@ -15,6 +15,11 @@ import (
 func ContinuationConfig(requested, overrides taskrequest.TaskConfig, interactionOmitted bool) taskrequest.TaskConfig {
 	requested.PermissionIntent = requested.ClonePermissionIntent()
 	requested.Interactive = interactionmode.Settle(overrides.Interactive, interactionOmitted, requested.Interactive)
+	if requested.Interactive {
+		// Only an ordinary turn has a native timeout, and a continuation cannot
+		// clear an inherited one. The new budget limits the turn.
+		requested.NativeTimeout = ""
+	}
 	if overrides.OutputSilenceTimeout != "" {
 		requested.OutputSilenceTimeout = overrides.OutputSilenceTimeout
 	}

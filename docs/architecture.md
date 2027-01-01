@@ -184,6 +184,8 @@ cache or transfer receipt grants another launch or renews the execution budget.
 | `internal/inputpoll` | One bounded wait and read of an input that can stay silent. `attach` and the connector's request reader share it. |
 | `internal/provider/answers` | The one result format for a turn that gave several answers. Each provider decides what counts as an answer. |
 | `internal/provider/acp/elicitation` | Translate ACP form questions to Delegate questions and checked answers back. It knows no provider; its `pending` package owns that each request gets one reply. |
+| `internal/provider/acp/wire` / `internal/provider/acp/stdoutline` / `internal/provider/acp/accounting` / `internal/provider/acp/display` | Read and write ACP's JSON-RPC frames / say where a record lies in the captured output / read the token counts of a prompt answer / convert session updates to the common form. Each ACP adapter keeps its own turn rules. |
+| `internal/provider/antigravity/acp` | One interactive Antigravity turn: setup, prompts, questions, its end and its answer. The live task and the interpreter use the same code. |
 | `internal/inspection/group` | Group journal, generation chain and migration. The operation journal owns individual inspection attempts. |
 | `internal/admission` | Coordinate required inspections. `inspectionbinding` matches saved requests, `inspectioncompletion` decides completion eligibility and `inspectionpoll` owns retries and polling deadlines. |
 | `internal/tasklifecycle` | Create, submit, reconcile, collect and continue ordinary turns. |

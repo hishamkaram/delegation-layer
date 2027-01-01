@@ -114,6 +114,7 @@ func TestInteractionDeliveryAndNaturalInputClosure(t *testing.T) {
 		t.Fatalf("native message changed: %q", line)
 	}
 	c.Observe([]byte("done\n"))
+	c.endOutput(nil)
 	runfixture.Require(t, c.Complete())
 	budget.complete(Options{})
 	runfixture.Require(t, budget.await())
@@ -152,6 +153,7 @@ func TestInteractionProtocolFailureClosesInputAndDrainsFurtherCapture(t *testing
 	requireClosedToOthers(t, c.td)
 	// Observe after failure must not retain data or strand the stdout capturer.
 	c.Observe([]byte(strings.Repeat("x", controlrecord.MaxControlRecordSize)))
+	c.endOutput(nil)
 	if err := c.Complete(); !errors.Is(err, task.ErrEvidenceFault) {
 		t.Fatalf("protocol fault hidden: %v", err)
 	}
@@ -387,6 +389,7 @@ func TestTheInboxClosesAfterTheEndOfTheTurnIsSaved(t *testing.T) {
 	budget, _ := armBudget(expiry.RealClock{}, time.Minute, Options{})
 	c.start(budget, clockfixture.NewManual(), nil)
 	c.Observe([]byte("done\n"))
+	c.endOutput(nil)
 	runfixture.Require(t, c.Complete())
 	if !<-closed {
 		t.Fatal("the inbox closed before the turn's end was saved")
@@ -466,6 +469,7 @@ func TestAProviderThatStopsReadingGetsNoMoreMessages(t *testing.T) {
 	// No further look at the inbox is needed to close it.
 	awaitClosedToOthers(t, c.td)
 	c.Observe([]byte("done\n"))
+	c.endOutput(nil)
 	runfixture.Require(t, c.Complete())
 	budget.complete(Options{})
 	runfixture.Require(t, budget.await())
@@ -478,6 +482,7 @@ func TestInteractionBudgetClosesInputWithoutAnotherLaunch(t *testing.T) {
 	c.start(budget, expiry.RealClock{}, nil)
 	clock.Tick(time.Minute)
 	<-budget.workContext.Done()
+	c.endOutput(nil)
 	if err := c.Complete(); !errors.Is(err, task.ErrEvidenceFault) {
 		t.Fatalf("unfinished turn became successful: %v", err)
 	}
@@ -505,6 +510,7 @@ func TestInteractionCompletionPreservesUncertainConcurrentDelivery(t *testing.T)
 	runfixture.Require(t, c.deliver())
 	runfixture.Require(t, c.consume([]byte("done\n")))
 	c.start(budget, expiry.RealClock{}, nil)
+	c.endOutput(nil)
 	runfixture.Require(t, c.Complete())
 	budget.complete(Options{})
 	runfixture.Require(t, budget.await())
@@ -576,6 +582,7 @@ func TestChosenValueReachesTheProviderUnchanged(t *testing.T) {
 		t.Fatalf("provider received %q", line)
 	}
 	c.Observe([]byte("done\n"))
+	c.endOutput(nil)
 	runfixture.Require(t, c.Complete())
 	budget.complete(Options{})
 	runfixture.Require(t, budget.await())

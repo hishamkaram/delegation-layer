@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
-	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/stdoutline"
+	"github.com/hishamkaram/delegation-layer/internal/provider/acp/stdoutline"
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 )

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	agycontract "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/contract"
+	"github.com/hishamkaram/delegation-layer/internal/provider/antigravity/nativemode"
 	providercli "github.com/hishamkaram/delegation-layer/internal/provider/cli"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	providerfacts "github.com/hishamkaram/delegation-layer/internal/provider/facts"
@@ -29,13 +30,24 @@ func RuntimeRequirements() providercontract.RuntimeCapability {
 	}
 }
 
+// interactiveRequirements returns the flags of the agy acp launch plan.
+func interactiveRequirements() providercontract.RuntimeCapability {
+	return providercontract.RuntimeCapability{
+		HelpArgs:      []string{"acp"},
+		RequiredFlags: []string{"--sandbox", "--add-dir", "--dangerously-skip-permissions"},
+	}
+}
+
 func ForRequest(request taskspec.TaskRecord) providercontract.RuntimeCapability {
+	if request.RequestedConfig.Interactive {
+		return interactiveRequirements()
+	}
 	requirements := RuntimeRequirements()
 	requirements.RequiredFlags = slices.Clone(requirements.RequiredFlags)
 	if request.RequestedConfig.Model != "" {
 		requirements.RequiredFlags = append(requirements.RequiredFlags, "--model")
 	}
-	if effort := request.RequestedConfig.Effort; effort != "" && effort != "default" {
+	if nativemode.ExplicitEffort(request.RequestedConfig.Effort) {
 		requirements.RequiredFlags = append(requirements.RequiredFlags, "--effort")
 	}
 	return requirements

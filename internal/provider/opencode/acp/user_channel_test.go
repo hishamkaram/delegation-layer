@@ -11,8 +11,9 @@ import (
 	opconfig "github.com/hishamkaram/delegation-layer/internal/config"
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/provider/acp/elicitation/pending"
+	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/acp/wire"
 	"github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/steering"
-	acpwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
+	ocwire "github.com/hishamkaram/delegation-layer/internal/provider/opencode/acp/wire"
 	ocfixture "github.com/hishamkaram/delegation-layer/internal/provider/opencode/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
@@ -217,7 +218,7 @@ func TestGuidanceIsSentAsLiteralText(t *testing.T) {
 	driver := newUserDriver(t, acpSteeringMeta)
 	const text = "/init <b> & \"quotes\"\n"
 	want := `{"jsonrpc":"2.0","id":"delegate-steer-` + messageID(1) + `","method":"_session/steering","params":{"sessionId":` + acpQuote(acpRootSession) +
-		`,"prompt":[{"type":"text","text":` + acpQuote(acpwire.GuidanceHeader) + `},{"type":"text","text":` + acpQuote(text) + `}]}}`
+		`,"prompt":[{"type":"text","text":` + acpQuote(ocwire.GuidanceHeader) + `},{"type":"text","text":` + acpQuote(text) + `}]}}`
 	if got := driver.mustSend(taskinteraction.InteractionMessage{ID: messageID(1), Kind: "steer", Text: text}); got != want {
 		t.Fatalf("frame\n got %s\nwant %s", got, want)
 	}

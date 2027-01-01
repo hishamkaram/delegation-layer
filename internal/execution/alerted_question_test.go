@@ -52,6 +52,7 @@ func TestQuestionIsAlertedAfterItIsSaved(t *testing.T) {
 	}
 	tracefixture.Index(t, alerts.events.Snapshot(), "alerts-begin")
 	engine.Observe([]byte("resolved one\ndone\n"))
+	engine.endOutput(nil)
 	runfixture.Require(t, engine.Complete())
 	budget.complete(Options{})
 	runfixture.Require(t, budget.await())

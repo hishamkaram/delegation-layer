@@ -1,7 +1,7 @@
-"""Live controls: a person answers and guides an OpenCode task while it works.
+"""Live controls: a person answers and guides a task that works over ACP.
 
-Each control runs one interactive task. What OpenCode received and wrote comes
-from its own sealed stream, never from what the model claims.
+Each control runs one interactive task. What the provider received and wrote
+comes from its own sealed stream, never from what the model claims.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from scripts.acceptance.supervisor.queue_policy import done_result
 
 UNANSWERED_BUDGET = CaseTaskBudget("1m", "1m0s", 60_000_000_000, 90)
 SLEEP_COMMAND = "sleep 12"
-ASK = ("First call your native `question` tool exactly once, with the single question `Choose a color`, the header "
+ASK = ("First call your native `{tool}` tool exactly once, with the single question `Choose a color`, the header "
        "`Color` and the options `Blue` and `Green`. Wait for the answer. ")
 # OpenCode's own words for a question call that its client cannot show. A call
 # that a rule denies, or that has invalid input, fails with other words.
@@ -35,6 +35,22 @@ UNSHOWN = "The question couldn't be shown to the user in this client."
 # The CLI's own words for a message that comes after the interaction closed.
 ENDED = "task interaction has ended"
 UNTOUCHED = "Do not modify files, use the network or access paths outside the workspace.\n"
+
+
+@dataclass(frozen=True)
+class Asking:
+    """The provider's question tool, and the values of its two options."""
+
+    tool: str
+    values: tuple[str, str]
+
+    def brief(self, then: str) -> str:
+        return ASK.format(tool=self.tool) + then + UNTOUCHED
+
+
+OPENCODE, ANTIGRAVITY = "opencode:run", "antigravity:print"
+# Antigravity numbers its options, so a reply that sent the label would not choose one.
+ASKING = {OPENCODE: Asking("question", ("Blue", "Green")), ANTIGRAVITY: Asking("ask_question", ("1", "2"))}
 
 
 @dataclass
@@ -172,7 +188,7 @@ def _control(owner, name: str, command: str, task_id: str, *flags: object) -> st
         name, [*owner.task_command_prefix(), command, task_id, *flags, "--id", message_id, "--json"],
         expected={0, 2}, timeout=45), name)
     if response.get("error") == ENDED and _stream_so_far(owner, task_id).ended:
-        raise BlockedFailure(f"OpenCode ended the turn before {name} was sent; nothing was proved")
+        raise BlockedFailure(f"the provider ended the turn before {name} was sent; nothing was proved")
     delivery = response.get("delivery")
     require(response.get("task_id") == task_id and isinstance(delivery, dict) and
             delivery.get("message_id") == message_id, f"{name} returned no delivery for its message")
@@ -197,7 +213,7 @@ def wait_for_stream(owner, task_id: str, ready: Callable[[Stream], bool], label:
         if exited:
             raise BlockedFailure(f"the task ended before {label}; nothing was proved")
         time.sleep(0.02)
-    raise BlockedFailure(f"OpenCode never reached {label}; nothing was proved")
+    raise BlockedFailure(f"the provider never reached {label}; nothing was proved")
 
 
 def pending_question(owner, task_id: str) -> tuple[str, str]:
@@ -211,7 +227,7 @@ def pending_question(owner, task_id: str) -> tuple[str, str]:
     require(isinstance(questions, list) and len(questions) == 1, "the question and its own-answer field are not one")
     question = questions[0]
     offered = question.get("options") or [choice.get("value") for choice in question.get("choices", [])]
-    require(offered == ["Blue", "Green"] and question.get("free_text") is True and
+    require(offered == list(ASKING[owner.provider].values) and question.get("free_text") is True and
             question.get("optional") is True and "Choose a color" in str(question.get("text")),
             "the question changed on its way")
     return requests[0]["id"], question["id"]
@@ -230,7 +246,7 @@ def _guide_answer(owner, task_id: str) -> str:
 def _answer(owner, task_id: str) -> str:
     request, question = pending_question(owner, task_id)
     answers = owner.briefs / "answers.json"
-    write_json(answers, {question: ["Green"]})
+    write_json(answers, {question: [ASKING[owner.provider].values[1]]})
     return _control(owner, "reply", "reply", task_id, "--request", request, "--answers", answers)
 
 
@@ -262,7 +278,13 @@ def _verify_answers(payload: bytes, stream: Stream) -> dict[str, object]:
 
 def _verify_color(payload: bytes, stream: Stream) -> dict[str, object]:
     require(len(stream.question_lines) == 1 and payload.decode().strip() == "COLOR Green",
-            "the answer did not reach OpenCode")
+            "the answer did not reach the provider")
+    return {"answers": 1}
+
+
+def _verify_skipped(payload: bytes, stream: Stream) -> dict[str, object]:
+    require(len(stream.question_lines) == 1 and payload.decode().strip() == "COLOR none",
+            "the task did not go on without the declined answer")
     return {"answers": 1}
 
 
@@ -273,32 +295,62 @@ class Control:
     # verify checks a committed result; the other endings have none.
     verify: Callable[[bytes, Stream], dict[str, object]] | None = None
     diagnostic: str | None = None
-    budget: CaseTaskBudget = ORDINARY_TASK_BUDGET
+
+
+def _asking_controls(provider: str) -> dict[str, Control]:
+    asking = ASKING[provider]
+    return {
+        "answered-question": Control(asking.brief(
+            "Then reply with exactly `COLOR <answer>`, where `<answer>` is the chosen option. "), _answer, _verify_color),
+        "unanswered-question": Control(asking.brief("Then reply with the chosen option. "), _leave_open),
+    }
 
 
 CONTROLS = {
-    "guided-tool": Control(
-        f"Run the shell command `{SLEEP_COMMAND}` once, in the foreground. When it has ended, reply with exactly "
-        f"`PAPAYA`. {UNTOUCHED}", _guide_tool, _verify_tool),
-    "guided-answer": Control(
-        f"Use no tools. Write a plain text of about 250 words about rivers. {UNTOUCHED}",
-        _guide_answer, _verify_answers),
-    "answered-question": Control(
-        ASK + f"Then reply with exactly `COLOR <answer>`, where `<answer>` is the chosen option. {UNTOUCHED}",
-        _answer, _verify_color),
-    "declined-question": Control(
-        ASK + f"Then reply with the chosen option. {UNTOUCHED}", _decline, diagnostic="turn_ended_after_question"),
-    "unanswered-question": Control(
-        ASK + f"Then reply with the chosen option. {UNTOUCHED}", _leave_open, budget=UNANSWERED_BUDGET),
+    OPENCODE: {
+        "guided-tool": Control(
+            f"Run the shell command `{SLEEP_COMMAND}` once, in the foreground. When it has ended, reply with exactly "
+            f"`PAPAYA`. {UNTOUCHED}", _guide_tool, _verify_tool),
+        "guided-answer": Control(
+            f"Use no tools. Write a plain text of about 250 words about rivers. {UNTOUCHED}",
+            _guide_answer, _verify_answers),
+        # OpenCode ends the turn at a declined question.
+        "declined-question": Control(ASKING[OPENCODE].brief("Then reply with the chosen option. "), _decline,
+                                     diagnostic="turn_ended_after_question"),
+        **_asking_controls(OPENCODE),
+    },
+    # The guidance scenario guides Antigravity.
+    ANTIGRAVITY: {
+        # Antigravity tells the model that the user skipped the question, and goes on.
+        "declined-question": Control(ASKING[ANTIGRAVITY].brief(
+            "Then reply with exactly `COLOR <answer>`, where `<answer>` is the chosen option, or `none` if the "
+            "question was skipped. Do not ask again. "), _decline, _verify_skipped),
+        **_asking_controls(ANTIGRAVITY),
+    },
 }
-SCENARIOS = frozenset(CONTROLS)
+SCENARIOS = frozenset(scenario for controls in CONTROLS.values() for scenario in controls)
+PERMISSION = "workspace-write"
 TASK = "dialogue"
+
+
+def supports(scenario: str, provider: str, permission: str) -> bool:
+    return permission == PERMISSION and scenario in CONTROLS.get(provider, {})
+
+
+def requirement(scenario: str) -> str:
+    """Name every provider and permission mode that runs the scenario."""
+    providers = " or ".join(provider for provider, controls in CONTROLS.items() if scenario in controls)
+    return f"{scenario} scenario requires {providers} {PERMISSION}"
+
+
+def budget(scenario: str) -> CaseTaskBudget:
+    """Return the scenario's budget. Only a question that nobody answers has to run out of time."""
+    return UNANSWERED_BUDGET if scenario == "unanswered-question" else ORDINARY_TASK_BUDGET
 
 
 def budget_tasks(scenario: str | None, tasks: Mapping[str, str]) -> list[str]:
     """Name the task that must end by its own budget, so that its closure is expected."""
-    control = CONTROLS.get(scenario or "")
-    return [tasks[TASK]] if control is not None and control.budget is UNANSWERED_BUDGET and TASK in tasks else []
+    return [tasks[TASK]] if budget(scenario or "") is UNANSWERED_BUDGET and TASK in tasks else []
 
 
 def _rows(state: Mapping[str, object], name: str) -> list[dict[str, object]]:
@@ -345,8 +397,8 @@ def _finish(owner, task_id: str, control: Control) -> tuple[str, dict[str, objec
         return "committed", observed
     row = owner.wait_done(TASK, task_id, expected_result=TIMEOUT_SOURCE_RUNNER_RESULTS)
     owner.ops.expect_terminal_result(TASK, done_result(row))
-    owner._request_binding(task_id, require_started_evidence=True, budget=control.budget.canonical,
-                           budget_nanos=control.budget.nanos)
+    chosen = budget(owner.scenario)
+    owner._request_binding(task_id, require_started_evidence=True, budget=chosen.canonical, budget_nanos=chosen.nanos)
     if control.diagnostic is None:
         owner.wait_timed_out(task_id)
         return "timed_out", {}
@@ -355,11 +407,11 @@ def _finish(owner, task_id: str, control: Control) -> tuple[str, dict[str, objec
 
 
 def run(owner) -> int:
-    control = CONTROLS[owner.scenario]
+    control, chosen = CONTROLS[owner.provider][owner.scenario], budget(owner.scenario)
     before = workspace_snapshot(owner.workspace)
     brief = owner.briefs / "dialogue.txt"
     write_bytes(brief, control.brief.encode())
-    task_id = owner.dispatch(TASK, brief, budget=control.budget.requested)
+    task_id = owner.dispatch(TASK, brief, budget=chosen.requested)
     message_id = control.converse(owner, task_id)
     state, _, _ = owner.wait_for_interaction(task_id)
     ending, observed = _finish(owner, task_id, control)
@@ -370,7 +422,7 @@ def run(owner) -> int:
     owner.success_receipt = {
         "gate": "acceptance-native", "status": "passed", "provider": owner.provider,
         "mode": owner.mode, "scenario": owner.scenario,
-        "task_budget": control.budget.requested, "canonical_task_budget": control.budget.canonical,
+        "task_budget": chosen.requested, "canonical_task_budget": chosen.canonical,
         "requested_model": getattr(owner.args, "model", None),
         "requested_effort": getattr(owner.args, "effort", None),
         **owner.provider_runtime_receipt(),

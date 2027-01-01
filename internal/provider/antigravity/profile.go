@@ -8,6 +8,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/execution"
 	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
+	acpprotocol "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/acp"
 	agyapproval "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/approval"
 	agyargs "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/arguments"
 	agycontract "github.com/hishamkaram/delegation-layer/internal/provider/antigravity/contract"
@@ -39,13 +40,34 @@ func PrepareCandidate(request taskspec.TaskRecord, environment []string) (provid
 	if err != nil {
 		return candidate, err
 	}
-	return withPredicate(candidate, printstream.NewRecordPrintInterpreter(request.Mode).Reference()), nil
+	return withPredicate(candidate, currentReference(request)), nil
+}
+
+// currentReference is the output contract of a new task: the task's own mode
+// chooses between agy acp and print mode.
+func currentReference(request taskspec.TaskRecord) predicateref.PredicateRef {
+	if request.RequestedConfig.Interactive {
+		return acpprotocol.Reference(request.Mode)
+	}
+	return printstream.NewRecordPrintInterpreter(request.Mode).Reference()
+}
+
+// validateInteractive requires the output contract to fit the launch, because
+// each one can read only what its own launch prints.
+func validateInteractive(request taskspec.TaskRecord, reference predicateref.PredicateRef) error {
+	if request.RequestedConfig.Interactive != reference.Equal(acpprotocol.Reference(request.Mode)) {
+		return fmt.Errorf("%w: Antigravity output contract does not match the interactive request", agycontract.ErrUnsupportedProfile)
+	}
+	return nil
 }
 
 // PrepareExistingCandidate retains the exact predicate selected at admission.
 // The caller's environment resolves the executable, and it is the launch
 // environment only where the record saved none.
 func PrepareExistingCandidate(request taskspec.TaskRecord, meta taskmeta.MetaRecord, environment []string) (providercandidate.ProfileCandidate, error) {
+	if err := validateInteractive(request, meta.Predicate); err != nil {
+		return providercandidate.ProfileCandidate{}, err
+	}
 	candidate, err := prepareExistingCandidate(request, meta, environment)
 	if err != nil {
 		return candidate, err
@@ -196,9 +218,17 @@ func buildPreparedCandidate(request taskspec.TaskRecord, arguments []string, env
 		RuntimePreflightSHA256: preflightSHA256,
 		Effective:              effective,
 		WritableRoots:          slices.Clone(environment.WritableRoots),
-		Identity: func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.IdentityObserver, error) {
+	}
+	// The ACP protocol is the sole stdout observer and records the exact
+	// conversation itself, so its profile has no identity observer.
+	if request.RequestedConfig.Interactive {
+		prepared.Interaction = func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.InteractionProtocol, error) {
+			return acpprotocol.NewProtocol(request, expected, record)
+		}
+	} else {
+		prepared.Identity = func(expected tasksession.SessionExpectation, record func(tasksession.SessionIdentity) error) (exectransport.IdentityObserver, error) {
 			return printidentity.NewIdentityObserver(request.TaskID, expected, record)
-		},
+		}
 	}
 	if err = prepared.ValidateAdmission(request); err != nil {
 		return providerprofile.PreparedProfile{}, err

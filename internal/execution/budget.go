@@ -303,6 +303,10 @@ func (b *budgetOwner) awaitExpiry(ctx context.Context, opts Options) bool {
 		if remaining > 0 {
 			limit = b.clock.NewTimer(remaining)
 			limitC = limit.C()
+			// Time passes before the timer starts, and the limit can pass with it.
+			if b.limitPassed() {
+				b.wakeActivity()
+			}
 		}
 	}
 }
@@ -330,6 +334,13 @@ func (b *budgetOwner) checkLimits(opts Options) (expired bool, remaining time.Du
 		return false, next.Sub(now)
 	}
 	return false, 0
+}
+
+func (b *budgetOwner) limitPassed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.clock.Now()
+	return b.silenceExpired(now) || b.blockedExpired(now)
 }
 
 func (b *budgetOwner) configureOutputSilence(duration time.Duration) {
@@ -414,7 +425,7 @@ func (b *budgetOwner) providerBlocked() {
 func (b *budgetOwner) providerResumed() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.completed || b.expired {
+	if b.blockedDeadline.IsZero() || b.completed || b.expired {
 		return
 	}
 	if b.blockedExpired(b.clock.Now()) && b.recordElapsed(Options{}) {

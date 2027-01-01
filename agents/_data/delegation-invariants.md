@@ -198,7 +198,8 @@ This document establishes the normative operational invariants for the delegatio
   from it; a failed barrier is `prooferr.ErrUncertainDurability`, no effect
   follows, and a retry repeats the proof. That failure keeps its own class:
   it is never reported as corruption, absence or a migration requirement. A guardian that cannot prove a visible user stop keeps supervising
-  the work and repeats the proof at its next poll. Absence is never proven by
+  the work and repeats the proof at its next poll. A runner does the same with a
+  visible stop before it ends an interactive turn. Absence is never proven by
   a barrier and stays guarded by the family's lease. A missing dependency
   does not make its parent absent. A stop request with a numeric target
   requires its supervisor receipt. A sealed outcome requires its referenced

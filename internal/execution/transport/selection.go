@@ -43,18 +43,20 @@ type CurrentRecordInteractionProtocol interface {
 
 // Protocol only translates a native machine protocol. The runner owns all I/O,
 // persistence, deadlines and process lifetime on one transport. Calls are
-// serialized. Complete runs after the stream ends, possibly more than once,
-// and must return the same result each time.
+// serialized. Complete must change nothing. It can run after any call, to see how
+// the turn stands, and again after the stream ends, possibly more than once. Only its result after the stream ends is final, and
+// it must not change any more.
 type Protocol interface {
 	Start(brief []byte) ([][]byte, error)
 	Receive(line []byte) (InteractionUpdate, error)
 	Complete() error
 }
 
-// ClosingObserver opts a protocol into a limit on a provider that must close by
-// itself once its input is closed. After a failed conversation the limit starts at
-// once. After a completed one, it starts when a record shows that the provider
-// waits for an answer, which cannot arrive any more.
+// ClosingObserver is implemented by a protocol whose provider can ask a question
+// while it closes. After a completed conversation, the runner's limit on closing
+// starts when a record shows that the provider waits for an answer, which cannot
+// arrive any more. A conversation that did not complete needs no observer: the
+// runner limits it for every protocol.
 type ClosingObserver interface {
 	ObserveClosing(providerjson.Value) Progress
 }

@@ -89,7 +89,7 @@ fields, types and kinds you do not know.
 | `output` | Provider output in the common form, see below. |
 | `native` | With `--native`: `stream`, `offset`, `data_base64` and `line_end`. A line longer than 64 KiB takes several records. |
 | `result` | A piece of the accepted result: `offset` and `data_base64`. The whole result was verified before its first piece. |
-| `end` | The task is over: `activity`, `verdict`, `result_bytes`, `result_sha256`, `diagnostics`, `unanswered` questions, `unconfirmed` messages, `undelivered` messages and `continuation`. An `unconfirmed` message ended as `sent` or `unknown`: it may have arrived, so do not send it again. OpenCode never confirms one, so `sent` is the best state its messages reach. An `undelivered` message was refused or never sent: read its `reason` when it has one. |
+| `end` | The task is over: `activity`, `verdict`, `result_bytes`, `result_sha256`, `diagnostics`, `unanswered` questions, `unconfirmed` messages, `undelivered` messages and `continuation`. An `unconfirmed` message ended as `sent` or `unknown`: it may have arrived, so do not send it again. OpenCode never confirms a message, and Antigravity never confirms an answer to a question, so `sent` is the best state these reach. An `undelivered` message was refused or never sent: read its `reason` when it has one. |
 | `error` | The watch stopped before the end: `code`, `reason_code`, `stage`, `next_action`, `message`. |
 
 All questions, messages and deliveries of a task are sent, whatever output was
@@ -117,9 +117,10 @@ so do not pair an `output` record with the `native` record next to it.
 A tool's `status` is `running`, `completed`, `failed`, `declined`, `interrupted`,
 or `ended` when it is over and the provider does not say how it went.
 
-`codex:exec`, `codex:review`, `claude:print`, `ccr:print`, `opencode:run` and `pi:json`
-have a common form. Codex's reasoning and hook events, Claude's thinking and session
-events, OpenCode's thoughts and plans, Pi's thinking and Pi text that is still being
+`codex:exec`, `codex:review`, `claude:print`, `ccr:print`, `opencode:run`, `pi:json` and
+`antigravity:print` have a common form. An ordinary Antigravity task writes its whole
+answer at the end, so it shows one text and no tools. Codex's reasoning and hook events, Claude's thinking and session
+events, OpenCode's and Antigravity's thoughts and plans, Pi's thinking and Pi text that is still being
 written appear only with `--native`. Claude and OpenCode name a tool only when it
 starts, so a finished tool can have an empty `name`. The `item` of a nested Claude
 agent's work starts with the tool call that started the agent; that of an OpenCode
