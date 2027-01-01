@@ -145,11 +145,11 @@ Use exactly one workspace mode:
 
 ```sh
 delegate dispatch --device worker --provider claude:print \
-  --brief /absolute/brief.txt --remote-cwd /srv/project --json
+  --brief /absolute/brief.txt --remote-cwd /srv/project --budget 30m --json
 
 delegate dispatch --device worker --provider claude:print \
   --brief /absolute/brief.txt --input-manifest /absolute/inputs.json \
-  --output-manifest /absolute/outputs.json --json
+  --output-manifest /absolute/outputs.json --budget 30m --json
 ```
 
 `inputs.json` explicitly selects regular files:

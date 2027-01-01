@@ -108,6 +108,7 @@ def packaged_default_commands(brief, workspace, task_id, *, cpu_guard: bool = Tr
             "read-only",
             "--budget",
             TASK_BUDGET,
+            "--interactive=false",
             "--json",
         ],
         "status": ["status", task_id, "--json"],

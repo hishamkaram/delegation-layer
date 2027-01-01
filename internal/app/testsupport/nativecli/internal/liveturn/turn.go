@@ -89,7 +89,7 @@ func (l *Turn) Verify(t *testing.T, ctx context.Context) {
 	}
 	// Admission is invoked once. Unknown creation is never retried or cancelled.
 	l.state = runtimeRestartLiveCodexUncertain
-	admission, code, err := l.command(ctx, "admission", "dispatch", "--id", l.taskID, "--provider", "codex:exec", "--permission", "read-only", "--budget", "2m", "--brief", brief, "--cwd", l.workspace)
+	admission, code, err := l.command(ctx, "admission", "dispatch", "--id", l.taskID, "--provider", "codex:exec", "--permission", "read-only", "--budget", "2m", "--interactive=false", "--brief", brief, "--cwd", l.workspace)
 	l.recordAdmission(admission)
 	if l.state != runtimeRestartLiveCodexCreated {
 		t.Fatalf("live Codex task was not created: exit=%d task_record=%s failure=%s", code, admission.TaskRecord, runtimeRestartLiveFailureCode(admission))

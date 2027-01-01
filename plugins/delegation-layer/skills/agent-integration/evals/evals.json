@@ -123,6 +123,26 @@
       "expected": ["preserve named provider", "ordinary bounded turns and continuation", "explain no active-turn questions", "do not pass unsupported interactive flag"]
     },
     {
+      "name": "unattended-new-task",
+      "prompt": "A nightly CI job must start one agent task. Nobody reads its output until the job ends. The provider supports clarification.",
+      "expected": ["pass --interactive=false on dispatch", "explain that a later default could make the task stop and ask", "do not add the flag to schedule create"]
+    },
+    {
+      "name": "attended-by-collecting-lead",
+      "prompt": "Consult an external agent, collect in the foreground, and ask me when it needs a decision. The provider supports clarification.",
+      "expected": ["do not pass --interactive=false", "use --interactive", "ask the user for missing decisions and reply"]
+    },
+    {
+      "name": "person-answered-first",
+      "prompt": "A reply to an open question is refused with request_already_answered.",
+      "expected": ["read the winning message in events", "report that answer and its author label as the sender's claim", "do not reply to the same request again", "keep collecting the same task"]
+    },
+    {
+      "name": "finished-task-was-continued",
+      "prompt": "Report the current result of an older task. Its outcome is committed and continued_by.task_ids names another task.",
+      "expected": ["observe the named continuation before calling the old result the latest", "keep the two results and task IDs separate", "do not dispatch or continue again"]
+    },
+    {
       "name": "team-unavailable-continue-without",
       "prompt": "An inspected Team at revision 3 sets member_unavailable to continue_without. Its lead-chosen reviewer has a validated rejected outcome with provider_quota_exhausted. Another independent assignment succeeded. No particular reviewer was mandatory.",
       "expected": ["preserve original dispatch creation evidence", "report skipped Member and task ID with quota diagnostic", "finish authorized independent work and identify missing review", "preserve write-task cleanup and partial-edit obligations", "replacement assignments require separate authority"]

@@ -113,6 +113,7 @@ def dispatch_initial_task(args, fixture, lifetime, response_directory, run_recei
             "read-only",
             "--budget",
             TASK_BUDGET,
+            "--interactive=false",
             "--json",
         ],
         receipt=response_directory / "dispatch-initial.json",

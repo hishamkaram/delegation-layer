@@ -23,7 +23,7 @@ export function printFirstTask({ executable, providerArguments, report }) {
   report("You are the assigned worker; perform this task without delegating it.");
   report("DELEGATE_BRIEF");
   report("then");
-  report(`if ${command} dispatch ${options} --brief "$BRIEF" --permission read-only --budget 30m --json >"$RESPONSE"; then dispatch_exit=0; else dispatch_exit=$?; fi`);
+  report(`if ${command} dispatch ${options} --brief "$BRIEF" --permission read-only --budget 30m --interactive=false --json >"$RESPONSE"; then dispatch_exit=0; else dispatch_exit=$?; fi`);
   report('cat "$RESPONSE"');
   report('printf "\\nDispatch exit: %s; saved response: %s\\n" "$dispatch_exit" "$RESPONSE"');
   report("else");

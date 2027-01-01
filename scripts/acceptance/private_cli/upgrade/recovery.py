@@ -54,6 +54,7 @@ def _upgrade_task_operations(
                 "read-only",
                 "--budget",
                 "5m",
+                "--interactive=false",
                 "--json",
             ],
             expected=(2,) if expect_blocked else (0,),

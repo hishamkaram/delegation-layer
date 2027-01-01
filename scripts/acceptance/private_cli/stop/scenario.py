@@ -239,6 +239,7 @@ def _default_stop_task_operations(*, capture_root, delegate, env, receipts, run_
                 "read-only",
                 "--budget",
                 budget,
+                "--interactive=false",
                 *silence_arguments,
                 "--json",
             ],

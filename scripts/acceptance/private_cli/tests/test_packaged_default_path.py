@@ -36,7 +36,7 @@ class PackagedDefaultPathTests(unittest.TestCase):
         self.assertEqual(commands["dispatch"], [
             "dispatch", "--provider", "pi:json", "--brief", str(brief),
             "--cwd", str(workspace), "--id", task_id, "--permission", "read-only",
-            "--budget", private_cli_configuration.TASK_BUDGET, "--json",
+            "--budget", private_cli_configuration.TASK_BUDGET, "--interactive=false", "--json",
         ])
         self.assertEqual(commands["status"], ["status", task_id, "--json"])
         self.assertEqual(commands["collect"], [

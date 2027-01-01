@@ -25,6 +25,7 @@ The main skill owns [root selection](../SKILL.md#3-prepare-separate-paths-and-a-
 | `cancel TASK --json` | Record an explicit stop | No launch |
 | `continue --task TASK ... --json` | Create an exact-session successor | At most one successor launch attempt |
 | `recheck TASK --json` | Reassess eligible evidence offline | None |
+| `attach TASK [--json]` | [Watch, answer and guide a task live](attach.md) | Only a continuation you confirm |
 | `reply`, `steer`, `events` | [Active interaction](interaction.md) | No new launch |
 | `alerts show`, `alerts set` | [Question alerts](interaction.md#question-alerts): show or change the user's choice | None |
 | `workspace`, `checkpoint` | [Git resources](workspaces.md) | Helpers, not provider turns |
@@ -322,11 +323,10 @@ failure fields; apply normal result handling after waiting.
 
 ## Attach
 
-`delegate attach TASK_ID --json` streams one local task's state, questions, output
-and result as JSON records until it ends. With `--input` it also sends replies and
-guidance, one JSON object per line of standard input. Without `--json` it is a
-conversation screen for a person and needs a terminal. The
-[live watch reference](attach.md) owns its flags, input, records, cursors and exits. Use `collect` or `wait` to wait for work.
+`delegate attach TASK_ID --json` streams one local task as JSON records until it
+ends; `--input` also sends replies and guidance. Without `--json` it is a
+conversation screen for a person. The [live watch reference](attach.md) owns its
+contract. Use `collect` or `wait` to wait for work.
 
 ## Result read
 
@@ -1003,7 +1003,8 @@ delegate preflight \
 ```
 
 Choose the budget explicitly. Other request options include model, effort,
-native timeout, and review target where advertised.
+native timeout, and review target where advertised, and the
+[interaction mode](interaction.md#how-the-mode-is-chosen).
 Preflight creates no task, starts no supervisor, and launches no provider.
 A ready `verification: "preflight"` result is not live authentication or
 execution proof. Report blocked/unsupported results and follow the returned

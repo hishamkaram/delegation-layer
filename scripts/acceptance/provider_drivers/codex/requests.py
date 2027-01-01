@@ -41,7 +41,8 @@ def dispatch_arguments(*, delegate: Path, state: Path, pueue_config: Path, runne
     args: list[object] = [delegate, "--root", state, "--pueue-config", pueue_config,
                           "--runner", runner, "dispatch", "--provider", provider,
                           "--brief", brief, "--cwd", workspace, "--id", task,
-                          "--permission", mode, "--budget", TASK_BUDGET, "--json"]
+                          "--permission", mode, "--budget", TASK_BUDGET,
+                          "--interactive=false", "--json"]
     if predecessor is not None:
         args.extend(["--resume-task", predecessor])
     no_prompt_argv(args, [brief])

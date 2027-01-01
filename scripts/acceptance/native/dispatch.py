@@ -55,10 +55,10 @@ def dispatch_argv(owner, task_id: str, brief: Path,
         argv.extend(["--model", model])
     if effort:
         argv.extend(["--effort", effort])
-    if getattr(acceptance, "scenario", None) in INTERACTIVE_SCENARIOS:
-        argv.append("--interactive")
-    if getattr(acceptance, "scenario", None) == mode_switch.SCENARIO:
-        argv.extend(mode_switch.flags(mode_switch.TURNS[0].name))
+    scenario = getattr(acceptance, "scenario", None)
+    # Nobody answers an ordinary case, so it never relies on the provider's default mode.
+    # The first turn of the mode-switch chain is ordinary too.
+    argv.append("--interactive" if scenario in INTERACTIVE_SCENARIOS else "--interactive=false")
     if acceptance.provider == "codex:review":
         argv.extend(["--review-target", "uncommitted"])
     if predecessor:

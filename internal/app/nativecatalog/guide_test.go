@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/nativecatalog"
+	"github.com/hishamkaram/delegation-layer/internal/provider/contract"
 )
 
 func TestProviderGuideMatchesNativeCatalog(t *testing.T) {
@@ -21,7 +22,7 @@ func TestProviderGuideMatchesNativeCatalog(t *testing.T) {
 			continue
 		}
 		cells := strings.Split(line, "|")
-		if len(cells) != 7 {
+		if len(cells) != 9 {
 			t.Fatalf("unexpected provider table row: %s", line)
 		}
 		id := strings.Trim(strings.TrimSpace(cells[1]), "`")
@@ -38,11 +39,31 @@ func TestProviderGuideMatchesNativeCatalog(t *testing.T) {
 		}
 		assertProviderGuideSet(t, description.ID, "modes", cells[2], slices.Clone(description.SupportedModes))
 		assertProviderGuideSet(t, description.ID, "options", cells[4], slices.Clone(description.SupportedOptions))
+		assertProviderGuideSet(t, description.ID, "abilities", cells[5], interactionAbilities(description))
+		assertProviderGuideSet(t, description.ID, "default mode", cells[6], []string{defaultMode(description)})
 		delete(rows, description.ID)
 	}
 	if len(rows) != 0 {
 		t.Errorf("provider guide has extra rows: %v", rows)
 	}
+}
+
+func interactionAbilities(description contract.Description) []string {
+	var abilities []string
+	if description.Interaction.Clarification {
+		abilities = append(abilities, "clarification")
+	}
+	if description.Interaction.Steering {
+		abilities = append(abilities, "steering")
+	}
+	return abilities
+}
+
+func defaultMode(description contract.Description) string {
+	if description.DefaultInteractive {
+		return "interactive"
+	}
+	return "ordinary"
 }
 
 func assertProviderGuideSet(t *testing.T, id, field, cell string, want []string) {

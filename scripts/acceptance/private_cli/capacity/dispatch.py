@@ -91,6 +91,7 @@ class CapacityDispatcher:
                     "read-only",
                     "--budget",
                     CAPACITY_TASK_BUDGET,
+                    "--interactive=false",
                     "--json",
                 ],
                 expected=(0, 1),

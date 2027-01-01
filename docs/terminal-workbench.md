@@ -86,12 +86,15 @@ blindly. The UI does not substitute another provider, model or permission.
 
 ## Conversation of a task
 
+[Live tasks](live-tasks.md) walks through answering, guiding and continuing a task.
+
 `Enter` on a task of this computer shows what it says and does, its questions and
 the messages sent to it. It is the same screen as
 [`delegate attach`](../skills/agent-integration/references/attach.md) in a
 terminal, with the same keys and rules for answers, guidance and a new task that
-continues it. Only a task that was started as interactive asks questions and takes
-guidance; any other can be watched, and continued once it has ended.
+continues it. Only an interactive task asks questions and takes guidance; any other can
+only be watched. Once a task has ended, it can be continued if its provider and its end
+allow that.
 
 - From 100 columns and 20 rows the list stays on the left with Task ID and State.
   A smaller terminal shows the conversation alone.
@@ -171,8 +174,8 @@ page cursor. Observation order never supplies a missing creation date.
 The State column shows what each task is doing, with the same
 [states as `delegate status`](../skills/agent-integration/references/result-handling.md#task-control-response).
 It is read with the visible rows and is never stored in the history database, so
-a row that was not refreshed yet says `not observed`. While a Codex, Claude,
-CCR or Pi task works, its details also show **Working on**: the newest running tool
+a row that was not refreshed yet says `not observed`. While a task on this computer
+works, its details can also show **Working on**: the newest running tool
 or line of text. For a starting task the line shows the newest warning, if there is
 one.
 
