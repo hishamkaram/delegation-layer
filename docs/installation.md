@@ -296,6 +296,18 @@ permissions and trust settings stay under their existing owners. Read
 installer for a reviewed refresh. `--force` authorizes replacing files.
 A pending integration does not undo a working runtime.
 
+The guided installer registers a global skill when it creates the skill in a
+default location without `--force`. Its update receipt is stored in
+`~/.local/share/delegation-layer/integrations`. A later successful install from
+a published package, with or without `--force`, updates the receipt of a
+registered skill, so later upgrades can refresh it. It also removes unchanged
+files that the earlier release installed and the new release dropped. Your own
+and changed files stay, and the installer names them: move them out of the
+skill directory to let upgrades continue. Any other skill stays unregistered.
+To register one, move its directory away and install without `--force`. If the
+installer reports another pending cause, review the skill and the receipt that
+it names.
+
 On macOS, run the upgrade in the GUI login session. The runtime keeps that
 session. Providers that need the login Keychain can fail authentication in
 an SSH session. Verify actual task results
