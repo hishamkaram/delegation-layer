@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/connectorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/rebootjournal"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/rebootrunner"
@@ -136,6 +137,22 @@ func TestAPendingCollectSaysWhatTheTaskIsDoing(t *testing.T) {
 	} {
 		if doing := result.response.Activity; result.code != 3 || result.err != nil || doing == nil || doing.Reason != activity.RunnerGone {
 			t.Errorf("%s: exit %d, %v, activity %+v", caller, result.code, result.err, doing)
+		}
+	}
+}
+
+// The activity is a second look at the root. Another root on the same path can
+// have a task with the same ID.
+func TestActivityOfAnotherRootIsNotShown(t *testing.T) {
+	store, td, _ := lifecyclefixture.NewAppTestTask(t, true)
+	for rootID, same := range map[string]bool{store.RootID: true, strings.Repeat("e", 32): false} {
+		var reports []error
+		deps := Dependencies{ResourceChecker: resourcecheck.Clear(), ReportDiagnostic: func(err error) { reports = append(reports, err) }}
+		records := commandResult{response: controlresponse.Envelope{RootID: rootID, TaskID: td.TaskID}}
+		observeRecords(t.Context(), store.Root, deps, &records)
+		collected := observeActivity(t.Context(), store.Root, rootID, td.TaskID, deps)
+		if (records.response.Activity != nil) != same || (collected != nil) != same || (len(reports) == 0) != same {
+			t.Errorf("same root %t: status %+v, collect %+v, reports %v", same, records.response.Activity, collected, reports)
 		}
 	}
 }

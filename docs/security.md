@@ -8,7 +8,8 @@ For remote tasks, those execution owners run on the destination.
 ## Native permissions
 
 `read-only`, `workspace-write` and `unrestricted` select provider-native behavior.
-A local command without `--permission` uses `read-only`. A task started through the
+A new local task without `--permission` uses `read-only`; `continue` keeps the
+permission of the earlier task. A task started through the
 [Gateway](gateway-connect.md) without a permission uses `unrestricted`, which today
 only `codex:exec` supports: it runs without a sandbox, with your account's full access.
 Authorized workspace-write requests unattended commands and edits; native

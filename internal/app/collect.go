@@ -84,7 +84,7 @@ func collectCommand(ctx context.Context, a Arguments, deps Dependencies) command
 	if err != nil {
 		return failed(result.response, err, 1)
 	}
-	result.response.Activity = observeActivity(ctx, root, a.TaskID, deps)
+	result.response.Activity = observeActivity(ctx, root, result.response.RootID, a.TaskID, deps)
 	return result
 }
 

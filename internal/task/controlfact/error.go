@@ -14,7 +14,11 @@ type ControlFactError struct {
 	// Message is the complete public text. When empty, the text is built from
 	// the other fields.
 	Message string
-	Cause   error
+	// OnlyWhole says that the next action asks the caller to correct a value.
+	// That is wrong advice when something else failed too, so readers name such
+	// a fact only when it explains the whole error.
+	OnlyWhole bool
+	Cause     error
 }
 
 func (e *ControlFactError) Error() string {

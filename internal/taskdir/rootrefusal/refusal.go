@@ -149,5 +149,5 @@ func fileDenied(name string, cause error) error {
 }
 
 func refuse(reason, name, message string, cause error) error {
-	return &controlfact.ControlFactError{ResourceKind: "root", FactKind: factKind, Name: name, ReasonCode: reason, NextAction: nextAction, Message: message, Cause: cause}
+	return &controlfact.ControlFactError{ResourceKind: "root", FactKind: factKind, Name: name, ReasonCode: reason, NextAction: nextAction, OnlyWhole: true, Message: message, Cause: cause}
 }

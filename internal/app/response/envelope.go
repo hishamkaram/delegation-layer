@@ -52,6 +52,7 @@ import (
 	taskoutcome "github.com/hishamkaram/delegation-layer/internal/task/outcome"
 	taskpayload "github.com/hishamkaram/delegation-layer/internal/task/payload"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 )
 
@@ -244,17 +245,15 @@ func New(command string) Envelope {
 
 func (r *Envelope) SetError(err error) {
 	if err != nil {
-		r.Error = err.Error()
-		if fact := FactOf(err); fact != nil {
-			r.ControlFact = fact
-		}
+		r.Error, r.ControlFact = err.Error(), FactOf(err)
 	}
 }
 
 // FactOf returns the public form of the control fact that err carries, or nil.
+// The owner of a fact says whether it still holds beside another fault.
 func FactOf(err error) *ControlFact {
 	var fact *controlfact.ControlFactError
-	if !errors.As(err, &fact) {
+	if !errors.As(err, &fact) || fact.OnlyWhole && !prooferr.ExplainsBelowClasses(fact, err) {
 		return nil
 	}
 	return &ControlFact{ResourceKind: fact.ResourceKind, ResourceID: fact.ResourceID, FactKind: fact.FactKind, Name: fact.Name, ReasonCode: fact.ReasonCode, NextAction: fact.NextAction}

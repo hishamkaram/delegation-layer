@@ -45,7 +45,7 @@ func Task(store *taskdir.Store, id string, cause error) error {
 
 // MissingTask builds the fact for a caller that already established it.
 func MissingTask(id string, cause error) error {
-	return &controlfact.ControlFactError{ResourceKind: "task", ResourceID: id, FactKind: "task_record", Name: "tasks/" + id, ReasonCode: TaskNotFound, NextAction: "check_task_id", Message: "This state root has no task with ID " + id + ". Check the task ID and --root.", Cause: cause}
+	return &controlfact.ControlFactError{ResourceKind: "task", ResourceID: id, FactKind: "task_record", Name: "tasks/" + id, ReasonCode: TaskNotFound, NextAction: "check_task_id", OnlyWhole: true, Message: "This state root has no task with ID " + id + ". Check the task ID and --root.", Cause: cause}
 }
 
 // RemoteTask does the same for a task on another device, which this root knows
@@ -64,13 +64,13 @@ func RemoteTask(references interface {
 	if exists {
 		return cause
 	}
-	return &controlfact.ControlFactError{ResourceKind: "remote_task", ResourceID: id, FactKind: "remote_reference", Name: "remote-refs/" + id, ReasonCode: RemoteTaskNotFound, NextAction: "check_task_id", Message: "This state root has no remote task with ID remote:" + id + ". Run delegate remote list to see the saved ones, and check --root.", Cause: cause}
+	return &controlfact.ControlFactError{ResourceKind: "remote_task", ResourceID: id, FactKind: "remote_reference", Name: "remote-refs/" + id, ReasonCode: RemoteTaskNotFound, NextAction: "check_task_id", OnlyWhole: true, Message: "This state root has no remote task with ID remote:" + id + ". Run delegate remote list to see the saved ones, and check --root.", Cause: cause}
 }
 
 // Workspace does the same for a managed workspace.
 func Workspace(ctx context.Context, store *taskdir.Store, id string, cause error) error {
 	return listed(ctx, store.WorkspaceResourceIDs, id, cause, &controlfact.ControlFactError{
-		ResourceKind: "workspace", ResourceID: id, FactKind: "workspace_record", Name: "workspaces/" + id, ReasonCode: WorkspaceNotFound, NextAction: "check_workspace_id",
+		ResourceKind: "workspace", ResourceID: id, FactKind: "workspace_record", Name: "workspaces/" + id, ReasonCode: WorkspaceNotFound, NextAction: "check_workspace_id", OnlyWhole: true,
 		Message: "This state root has no managed workspace with ID " + id + ". Run delegate workspace list to see the saved ones, and check --root.",
 	})
 }
@@ -78,7 +78,7 @@ func Workspace(ctx context.Context, store *taskdir.Store, id string, cause error
 // Checkpoint does the same for a checkpoint.
 func Checkpoint(ctx context.Context, store *taskdir.Store, id string, cause error) error {
 	return listed(ctx, store.WorkspaceOperationIDs, id, cause, &controlfact.ControlFactError{
-		ResourceKind: "checkpoint", ResourceID: id, FactKind: "checkpoint_record", Name: workspacepath.OperationsDirectory + "/" + id, ReasonCode: CheckpointNotFound, NextAction: "check_checkpoint_id",
+		ResourceKind: "checkpoint", ResourceID: id, FactKind: "checkpoint_record", Name: workspacepath.OperationsDirectory + "/" + id, ReasonCode: CheckpointNotFound, NextAction: "check_checkpoint_id", OnlyWhole: true,
 		Message: "This state root has no checkpoint with ID " + id + ". Run delegate checkpoint list to see the saved ones, and check --root.",
 	})
 }
@@ -86,7 +86,7 @@ func Checkpoint(ctx context.Context, store *taskdir.Store, id string, cause erro
 // Operation does the same for a workspace operation that the caller selected.
 func Operation(ctx context.Context, store *taskdir.Store, id string, cause error) error {
 	return listed(ctx, store.WorkspaceOperationIDs, id, cause, &controlfact.ControlFactError{
-		ResourceKind: "workspace_operation", ResourceID: id, FactKind: "operation_record", Name: workspacepath.OperationsDirectory + "/" + id, ReasonCode: OperationNotFound, NextAction: "check_operation_id",
+		ResourceKind: "workspace_operation", ResourceID: id, FactKind: "operation_record", Name: workspacepath.OperationsDirectory + "/" + id, ReasonCode: OperationNotFound, NextAction: "check_operation_id", OnlyWhole: true,
 		Message: "This state root has no workspace operation with ID " + id + ". Check the ID given with --operation and --root.",
 	})
 }

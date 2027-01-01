@@ -98,13 +98,13 @@ func (a remoteLocalAdapter) Observe(ctx context.Context, pin taskdir.RootPin, re
 func remoteTaskReply(ctx context.Context, response remoteprotocol.Response, envelope controlresponse.Envelope, cause error, deps Dependencies) remoteprotocol.Response {
 	exists := envelope.TaskRecord == "" || envelope.TaskRecord == "created"
 	if exists && envelope.TaskID != "" && envelope.Activity == nil {
-		envelope.Activity = observeActivity(ctx, response.Identity.Root, envelope.TaskID, deps)
+		envelope.Activity = observeActivity(ctx, response.Identity.Root, envelope.RootID, envelope.TaskID, deps)
 	}
 	return remoteview.Encode(response, envelope, cause)
 }
 
-func observeActivity(ctx context.Context, root, id string, deps Dependencies) *activity.State {
-	reader, err := (remoteLocalAdapter{deps: deps}).Read(ctx, root, deps.remoteRootPin)
+func observeActivity(ctx context.Context, root, rootID, id string, deps Dependencies) *activity.State {
+	reader, err := storeaccess.ReadAgain(ctx, root, rootID, deps.storeDependencies().registry(), deps.remoteRootPin)
 	if err != nil {
 		observationdiag.Report(deps.ReportDiagnostic, fmt.Errorf("delegate: task activity observation deferred: %w", err))
 		return nil
