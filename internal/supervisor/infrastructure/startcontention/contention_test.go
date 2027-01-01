@@ -10,12 +10,12 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
-// retainedCleanup still owns a resource although its only cause is a busy lock.
-type retainedCleanup struct{ cause error }
+// retainedCleanupError still owns a resource although its only cause is a busy lock.
+type retainedCleanupError struct{ cause error }
 
-func (e *retainedCleanup) Error() string      { return "cleanup unresolved" }
-func (e *retainedCleanup) Unwrap() error      { return e.cause }
-func (e *retainedCleanup) AsCleanup(any) bool { return true }
+func (e *retainedCleanupError) Error() string      { return "cleanup unresolved" }
+func (e *retainedCleanupError) Unwrap() error      { return e.cause }
+func (e *retainedCleanupError) AsCleanup(any) bool { return true }
 
 func TestOnlyRequiresTheWholeErrorToBeAStartInProgress(t *testing.T) {
 	contention := startcontention.InProgress(fmt.Errorf("%w: no startup record", task.ErrLockBusy))
@@ -30,7 +30,7 @@ func TestOnlyRequiresTheWholeErrorToBeAStartInProgress(t *testing.T) {
 		{"another busy lock", task.ErrLockBusy, false},
 		{"beside a fault", errors.Join(contention, errors.New("close failed")), false},
 		{"beside an unproven write", errors.Join(contention, prooferr.ErrUncertainDurability), false},
-		{"beside a retained resource", &retainedCleanup{contention}, false},
+		{"beside a retained resource", &retainedCleanupError{contention}, false},
 		{"marked fault", startcontention.InProgress(task.ErrEvidenceFault), false},
 	} {
 		t.Run(test.name, func(t *testing.T) {

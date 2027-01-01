@@ -36,20 +36,23 @@ type contendedResult struct {
 // contendedCommand is another command of the same root, with its own store.
 type contendedCommand struct {
 	host   *producerTestHost
+	cancel context.CancelFunc
 	result chan contendedResult
 }
 
 // contend runs the second command while another one holds the owner lock.
-func contend(ctx context.Context, t *testing.T, root string, request EstablishmentRequest, host *producerTestHost, native producerNative) contendedCommand {
+func contend(t *testing.T, root string, request EstablishmentRequest, host *producerTestHost, native producerNative) contendedCommand {
 	t.Helper()
 	store, err := taskdir.OpenStoreWithPredicatesContext(t.Context(), root, predicate.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := contendedCommand{host: host, result: make(chan contendedResult, 1)}
+	ctx, cancel := context.WithCancel(t.Context())
+	command := contendedCommand{host: host, cancel: cancel, result: make(chan contendedResult, 1)}
 	source := producerInvocation(t)
 	finished := make(chan struct{})
 	t.Cleanup(func() {
+		cancel()
 		<-finished
 		if closeErr := store.Close(); closeErr != nil {
 			t.Error(closeErr)
@@ -103,7 +106,7 @@ func startOwnerPausedBeforeRecord(t *testing.T, f *producerNativeFixture, native
 			return ctx.Err()
 		}
 	}
-	owner := startingOwner{fixture: f, proceed: proceed, command: contend(t.Context(), t, f.store.Root, f.request, f.host, native)}
+	owner := startingOwner{fixture: f, proceed: proceed, command: contend(t, f.store.Root, f.request, f.host, native)}
 	select {
 	case <-locked:
 	case result := <-owner.command.result:
@@ -142,7 +145,7 @@ func TestContendedStartWaitsForTheOtherCommand(t *testing.T) {
 				request.Context.ControlEnvironment = test.environment
 			}
 			starts := 0
-			second := contend(t.Context(), t, f.store.Root, request, &producerTestHost{artifacts: f.host.artifacts}, countStarts(&starts))
+			second := contend(t, f.store.Root, request, &producerTestHost{artifacts: f.host.artifacts}, countStarts(&starts))
 			second.requireWaiting(t)
 			first.proceed <- nil
 			started := first.command.wait(t)
@@ -231,7 +234,7 @@ func TestContendedStartTakesOverAfterTheOtherCommandFails(t *testing.T) {
 	abandoned := 0
 	first := startOwnerPausedBeforeRecord(t, f, countStarts(&abandoned))
 	host := &producerTestHost{artifacts: f.host.artifacts}
-	second := contend(t.Context(), t, f.store.Root, f.request, host, f.native(t, nil))
+	second := contend(t, f.store.Root, f.request, host, f.native(t, nil))
 	second.requireWaiting(t)
 	refusal := errors.New("first command failed before its record")
 	first.proceed <- refusal
@@ -396,12 +399,10 @@ func TestContendedStartKeepsTimeForItsAnswer(t *testing.T) {
 
 func TestContendedStartCancellationEndsTheWait(t *testing.T) {
 	f := producerFixture(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	starts := 0
-	command := contend(ctx, t, f.journal.pin.Root(), f.request, f.host, countStarts(&starts))
+	command := contend(t, f.journal.pin.Root(), f.request, f.host, countStarts(&starts))
 	command.requireWaiting(t)
-	cancel()
+	command.cancel()
 	began := time.Now()
 	result := command.wait(t)
 	ownProducerAttempt(t, result.attempt)
@@ -512,14 +513,12 @@ func TestContendedUpgradePreflightWaits(t *testing.T) {
 	if _, _, err := f.journal.settleStartup(t.Context(), f.lease, startupfixture.SettlementReference(t, intent)); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	request := f.request
 	request.Initial = infrastartup.InitialOperation{Kind: infrastartup.InitialUpgradePreflight}
 	starts := 0
-	command := contend(ctx, t, f.journal.pin.Root(), request, f.host, countStarts(&starts))
+	command := contend(t, f.journal.pin.Root(), request, f.host, countStarts(&starts))
 	command.requireWaiting(t)
-	cancel()
+	command.cancel()
 	if result := command.wait(t); !errors.Is(result.err, context.Canceled) || result.attempt != nil || starts != 0 {
 		t.Fatalf("waiting preflight: attempt=%t starts=%d err=%v", result.attempt != nil, starts, result.err)
 	}
