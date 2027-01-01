@@ -111,10 +111,12 @@ type RemoteOptions struct {
 }
 
 type MessageOptions struct {
-	MessageID    string
-	RequestID    string
-	Answers      string
-	AnswersBytes []byte
+	MessageID string
+	RequestID string
+	// QuestionSequence is the event that asked, or zero if the caller did not say.
+	QuestionSequence uint64
+	Answers          string
+	AnswersBytes     []byte
 	// Dismissal ends the question without an answer: an action of package
 	// dismissal, or empty.
 	Dismissal string
@@ -225,4 +227,9 @@ func (a Values) ValidatePaths() error {
 		}
 	}
 	return nil
+}
+
+// OwnsTerminal reports that the command shows a screen to a person.
+func (a Values) OwnsTerminal() bool {
+	return a.Command == "tui" || a.Command == "attach" && !a.JSON
 }

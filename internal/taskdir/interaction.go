@@ -134,12 +134,35 @@ func (td *TaskDir) appendInteractionContext(ctx context.Context, state interacti
 		}
 		event.Delivery = &delivery
 	}
+	var err error
+	if event.StdoutBytes, err = td.outputBefore(state, event); err != nil {
+		return err
+	}
 	name, data, err := state.Encode(td.store.RootID, td.TaskID, event)
 	if err != nil {
 		return err
 	}
 	_, cleanup, err := td.store.stageReaderContext(ctx, filepath.Join(td.Dir, "interaction"), name, bytes.NewReader(data), td.store.faultInjector)
 	return errors.Join(err, cleanup)
+}
+
+// outputBefore measures the captured stdout for an event that is about to be
+// saved. The caller holds the interaction lock, so the sizes never fall from one
+// event to the next. The runner writes a line before it acts on it, so an event
+// that a line caused is measured after that line.
+func (td *TaskDir) outputBefore(state interactionjournal.Snapshot, event taskinteraction.InteractionEvent) (*int64, error) {
+	capabilities := state.Capabilities
+	if event.Capabilities != nil {
+		capabilities = *event.Capabilities
+	}
+	if !capabilities.AcceptsVersion4() {
+		return nil, nil
+	}
+	size, err := td.fileSize(filepath.Join("raw", "stdout"))
+	if err != nil && !task.RecordAbsent(err) {
+		return nil, err
+	}
+	return &size, nil
 }
 
 // RecordInteraction publishes only runner-observed protocol transitions.

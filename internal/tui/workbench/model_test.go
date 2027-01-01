@@ -1,11 +1,11 @@
 package workbench
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,13 +16,12 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/goroutinecheck"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
+	"github.com/hishamkaram/delegation-layer/internal/tui/internal/host"
 	"github.com/hishamkaram/delegation-layer/internal/tui/presentation/closing"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
-	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/interrupt"
 	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/operation"
 	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/pagination"
-	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/shutdown"
 )
 
 func TestMain(m *testing.M)                    { os.Exit(goroutinecheck.Run(m)) }
@@ -42,7 +41,7 @@ func fixtureModel(t *testing.T) *model {
 			}
 		}
 	})
-	m := newModel([]ui.Section{{Name: "Tasks"}, {Name: "Teams"}, {Name: "Schedules"}, {Name: "System"}}, "/private/state", "/project", "test", tracker, func(tea.Msg) {})
+	m := newModel(Options{Sections: []ui.Section{{Name: "Tasks"}, {Name: "Teams"}, {Name: "Schedules"}, {Name: "System"}}, Root: "/private/state", Cwd: "/project", Version: "test"}, tracker, func(tea.Msg) {})
 	m.resize(120, 30)
 	return m
 }
@@ -102,7 +101,7 @@ func TestDuplicateSubmitAndQuitLeaveMutationContextAlive(t *testing.T) {
 	if cmd := m.quitKey("f"); cmd != nil {
 		t.Fatal("force did not require confirmation")
 	}
-	if cmd := m.quitKey("enter"); cmd == nil || m.exitCode != 3 {
+	if cmd := m.quitKey("enter"); cmd == nil || !m.Leaving().Forced {
 		t.Fatal("force exit contract missing")
 	}
 }
@@ -122,13 +121,10 @@ func TestSmallTerminalCanRecoverAfterResize(t *testing.T) {
 func TestFirstSignalKeepsGraceWhileAlreadyClosing(t *testing.T) {
 	m := fixtureModel(t)
 	m.beginQuit()
-	if cmd := m.workerMessage(interrupt.Message{Code: 143}); cmd != nil {
+	if cmd := m.workerMessage(host.Interrupted{}); cmd != nil {
 		t.Fatal("first signal forced an already-closing session without its grace")
 	}
-	if m.exitCode != 143 {
-		t.Fatal("signal exit code lost")
-	}
-	if cmd := m.workerMessage(interrupt.Message{Code: 143, Force: true}); cmd == nil {
+	if cmd := m.workerMessage(host.Interrupted{Force: true}); cmd == nil {
 		t.Fatal("second signal or expired grace did not force exit")
 	}
 }
@@ -174,7 +170,7 @@ func TestAcceptedContextChangeDropsOldPageCursorAndGeneration(t *testing.T) {
 	}
 }
 
-func TestFinishedEffectAfterRendererStopRetainsReferenceAndCleanupWarning(t *testing.T) {
+func TestFinishedEffectAfterRendererStopLeavesItsDispositionToTheHost(t *testing.T) {
 	m := fixtureModel(t)
 	m.runPrepared(ui.Action{ID: "dispatch", Label: "Dispatch", Kind: session.Effect, Reconcile: []string{"delegate", "status", "task-id"}, Run: func(context.Context, app.Arguments) ui.Feedback {
 		return ui.Feedback{Err: errors.New("cleanup failed"), RestartRequired: true}
@@ -185,48 +181,9 @@ func TestFinishedEffectAfterRendererStopRetainsReferenceAndCleanupWarning(t *tes
 	case <-time.After(hanglimit.Duration):
 		t.Fatal("effect never settled")
 	}
-	m.exitCode = 3
-	var output bytes.Buffer
-	closed := false
-	code := finishRun(Options{Error: &output, Close: func() error { closed = true; return nil }}, m, m.tracker, nil, shutdown.Evidence{})
-	if code != 0 || !closed {
-		t.Fatalf("settled force-exit race did not cleanly close: code%d closed%t", code, closed)
-	}
-	for _, required := range []string{"Dispatch task=task-id", "'delegate' 'status' 'task-id'", "Operation error: cleanup failed", "Restart required:"} {
-		if !strings.Contains(output.String(), required) {
-			t.Fatalf("post-render disposition lost %q: %s", required, output.String())
-		}
-	}
-	if strings.Contains(output.String(), "Unresolved:") || len(m.tracker.Snapshot().Completed) != 0 {
-		t.Fatal("completed effect remained unresolved or unacknowledged")
-	}
-}
-
-func TestShutdownJoinsCancelledObservationBeforeClosingCache(t *testing.T) {
-	m := fixtureModel(t)
-	readDone := make(chan struct{})
-	_, err := m.tracker.Start(session.Read, session.Reference{Description: "passive task view"}, func(ctx context.Context) error {
-		<-ctx.Done()
-		close(readDone)
-		return ctx.Err()
-	}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.beginQuit()
-	var output bytes.Buffer
-	closed := false
-	code := finishRun(Options{Error: &output, Close: func() error {
-		select {
-		case <-readDone:
-			closed = true
-			return nil
-		default:
-			return errors.New("cache closed before observation joined")
-		}
-	}}, m, m.tracker, nil, shutdown.Evidence{})
-	if code != 0 || !closed || output.Len() != 0 {
-		t.Fatalf("cancelled observation misreported as uncertain effect: code%d closed%t output%q", code, closed, output.String())
+	completed := m.tracker.Snapshot().Completed
+	if len(completed) != 1 || !completed[0].RestartRequired || completed[0].Err == nil || completed[0].Reference.Description != "Dispatch task=task-id" || !slices.Equal(completed[0].Reference.Command, []string{"delegate", "status", "task-id"}) {
+		t.Fatalf("closing lost what the operation left behind: %+v", completed)
 	}
 }
 
@@ -248,12 +205,8 @@ func TestClosingDeliveredEffectKeepsErrorForPostTerminalWriter(t *testing.T) {
 	case <-time.After(hanglimit.Duration):
 		t.Fatal("completion was not delivered")
 	}
-	var output bytes.Buffer
-	if code := finishRun(Options{Error: &output}, m, m.tracker, nil, shutdown.Evidence{}); code != 0 {
-		t.Fatalf("settled operation quit code%d", code)
-	}
-	if strings.Count(output.String(), "Operation returned while closing: Cancel task=task-id") != 1 || !strings.Contains(output.String(), "Operation error: bounded cancellation fault") {
-		t.Fatalf("delivered closing disposition was lost or duplicated: %s", output.String())
+	if completed := m.tracker.Snapshot().Completed; len(completed) != 1 || completed[0].Reference.Description != "Cancel task=task-id" || completed[0].Err == nil {
+		t.Fatalf("delivered closing disposition was acknowledged before the host reported it: %+v", completed)
 	}
 }
 

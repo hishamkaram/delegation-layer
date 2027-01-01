@@ -275,7 +275,7 @@ def run(binary: Path, helper: Path, output: Path, *, task_binary: Path | None = 
         cases.append({"case": "non-tty", "exit_code": 2, "execution_root_absent": True})
         if task_binary is not None and pueue is not None and pueued is not None:
             from scripts.acceptance.tui.tasks import run_task_cases
-            cases.extend(run_task_cases(book, task_binary, pueue, pueued, base))
+            cases.extend(run_task_cases(book, task_binary, pueue, pueued, base, helper))
         require(book.finished_naturally(), "native TUI child closure is unproven")
         owner.rollback()
         receipt = {"platform": sys.platform, "binary": str(binary), "cases": cases,

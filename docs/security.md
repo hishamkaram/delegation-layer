@@ -23,7 +23,8 @@ write was denied; that requires an actual native denial and independent effects.
 
 Keep the state root private and outside provider-writable workspaces and
 provider runtime directories. Task records and evidence contain task content,
-including questions and replies. Delegate uses native provider authentication;
+including questions and replies. Text that a person wrote for a task but did not
+send is kept in its folder, in a private file, until it is sent or deleted. Delegate uses native provider authentication;
 credentials stay in the provider's own environment.
 
 The plugin's trusted startup hook can install Delegate's verified release
@@ -92,6 +93,8 @@ provider's bytes, control characters included. The one-line working detail in
 `status` and the workbench has them removed. With `--input` it also sends what it
 reads on standard input to the task, as `reply` and `steer` do, so let only programs
 you trust write there. Without that flag it reads no input and writes no task record.
+Its terminal screen removes control characters from everything it shows and sends only
+what the person confirms with `Enter`. A paste never sends anything.
 
 Replies answer specific native questions; steering supplies guidance within
 the existing task. Neither changes permission, model, workspace, or deadline.

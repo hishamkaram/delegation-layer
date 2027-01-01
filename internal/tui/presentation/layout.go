@@ -8,12 +8,20 @@ import (
 )
 
 const (
-	minimumDetailWidth = 44
 	minimumSplitHeight = 20
 	panelBorderWidth   = 2
 	panelBorderHeight  = 2
 	panelDividerWidth  = 1
 )
+
+// The narrowest pane beside the list that is still readable.
+const (
+	DetailsWidth      = 44
+	ConversationWidth = 62
+)
+
+// TooSmall reports a terminal that cannot show anything useful.
+func TooSmall(width, height int) bool { return width < 38 || height < 12 }
 
 // Layout is one geometry calculation shared by rendering and viewport sizing.
 type Layout struct {
@@ -23,7 +31,8 @@ type Layout struct {
 }
 
 // Measure reserves actual chrome heights before allocating the content panes.
-func Measure(width, height, headerRows, footerRows int, columns []ui.Column) Layout {
+// side is the narrowest pane that is worth showing beside the whole list.
+func Measure(width, height, headerRows, footerRows int, columns []ui.Column, side int) Layout {
 	result := Layout{
 		FrameHeight:  max(0, height-max(0, headerRows)-max(0, footerRows)),
 		ContentWidth: max(0, width-panelBorderWidth),
@@ -31,7 +40,7 @@ func Measure(width, height, headerRows, footerRows int, columns []ui.Column) Lay
 	result.BodyHeight = max(0, result.FrameHeight-panelBorderHeight)
 	result.ListWidth = result.ContentWidth
 	natural, valid := table.NaturalWidth(columns)
-	if !valid || result.ContentWidth < natural+panelDividerWidth+minimumDetailWidth || height < minimumSplitHeight {
+	if !valid || result.ContentWidth < natural+panelDividerWidth+side || height < minimumSplitHeight {
 		return result
 	}
 	result.Split = true

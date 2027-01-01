@@ -358,3 +358,83 @@ func taskFiles(t *testing.T, dir string) map[string]string {
 	}
 	return files
 }
+
+// A person who cannot write to a task has to learn why.
+func TestTheStateSaysWhyNothingCanBeSent(t *testing.T) {
+	t.Parallel()
+	able := func(clarification, steering bool) func(*testing.T) *liveTask {
+		return func(t *testing.T) *liveTask {
+			live := admit(t, true)
+			live.able = taskinteraction.InteractionCapabilities{Clarification: clarification, Steering: steering}
+			live.start()
+			return live
+		}
+	}
+	queued := func(t *testing.T) *liveTask {
+		live := admit(t, true)
+		live.queue()
+		return live
+	}
+	starting := func(t *testing.T) *liveTask {
+		live := admit(t, true)
+		permit, err := live.td.PrepareStart(0)
+		live.must(err)
+		t.Cleanup(func() { live.must(permit.Release()) })
+		live.must(errors.Join(permit.Consume(), live.td.RecordStarted(0), live.td.BeginInteraction()))
+		return live
+	}
+	ended := func(t *testing.T) *liveTask {
+		live := launch(t, true)
+		live.finish(0)
+		return live
+	}
+	for name, test := range map[string]struct {
+		task         func(*testing.T) *liveTask
+		accepts      string
+		reply, steer taskinteraction.UnavailableReason
+	}{
+		"takes both":      {task: able(true, true), accepts: "watch+reply+steer"},
+		"takes answers":   {task: able(true, false), accepts: "watch+reply", steer: taskinteraction.SteeringUnsupported},
+		"takes guidance":  {task: able(false, true), accepts: "watch+steer", reply: taskinteraction.ClarificationUnsupported},
+		"not interactive": {task: func(t *testing.T) *liveTask { return launch(t, false) }, accepts: "watch", reply: taskinteraction.NotInteractive, steer: taskinteraction.NotInteractive},
+		"queued":          {task: queued, accepts: "watch", reply: taskinteraction.NotStarted, steer: taskinteraction.NotStarted},
+		"starting":        {task: starting, accepts: "watch", reply: taskinteraction.NotReady, steer: taskinteraction.NotReady},
+		"ended":           {task: ended, accepts: "watch"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, leave := context.WithCancel(t.Context())
+			defer leave()
+			state := test.task(t).watch(ctx, commonCatalog(t), attach.Options{}, func(record.Record) error { leave(); return nil }).records[0].State
+			if strings.Join(state.Accepts, "+") != test.accepts || state.Unavailable["reply"] != test.reply || state.Unavailable["steer"] != test.steer {
+				t.Fatalf("%s: accepts %v, unavailable %v", state.Activity.Name, state.Accepts, state.Unavailable)
+			}
+		})
+	}
+}
+
+// A provider may ask the same thing again under the same ID. Only the sequence
+// tells the two apart, and an answer has to name the open one.
+func TestTheStateTellsTheSameQuestionAskedTwiceApart(t *testing.T) {
+	t.Parallel()
+	live := launch(t, true)
+	live.ask("color", "Which?")
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	open := []uint64{}
+	live.watch(ctx, commonCatalog(t), attach.Options{}, func(sent record.Record) error {
+		switch {
+		case sent.State != nil && len(sent.State.Questions) == 1:
+			open = append(open, sent.State.Questions[0].Sequence)
+		case sent.Question != nil && sent.Question.Sequence == 2:
+			live.record(taskinteraction.InteractionEvent{Kind: "resolved", RequestID: "color"})
+			live.ask("color", "Which?")
+		case sent.Question != nil:
+			leave()
+		}
+		return nil
+	})
+	if !slices.Equal(open, []uint64{2, 4}) {
+		t.Fatalf("the open question was named as %v", open)
+	}
+}

@@ -16,10 +16,12 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/provider/display"
 	"github.com/hishamkaram/delegation-layer/internal/provider/testsupport/displayfixture"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson"
+	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/exitrecord"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
+	"github.com/hishamkaram/delegation-layer/internal/task/supervisorreceipt"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
 )
@@ -49,6 +51,7 @@ type liveTask struct {
 	id             string
 	interactive    bool
 	journalVersion int
+	able           taskinteraction.InteractionCapabilities
 	permit         *taskdir.StartPermit
 	stdout, stderr io.WriteCloser
 }
@@ -77,7 +80,25 @@ func admit(t testing.TB, interactive bool) *liveTask {
 			t.Error(closeErr)
 		}
 	})
-	return &liveTask{t: t, store: store, td: td, id: request.TaskID, interactive: interactive, journalVersion: taskinteraction.CurrentVersion}
+	return &liveTask{t: t, store: store, td: td, id: request.TaskID, interactive: interactive, journalVersion: taskinteraction.CurrentVersion, able: taskinteraction.InteractionCapabilities{Clarification: true, Steering: true}}
+}
+
+// queue records that the supervisor took the task and has not started it.
+func (l *liveTask) queue() {
+	l.t.Helper()
+	_, meta, err := l.td.PreparedRecords()
+	l.must(err)
+	permit, err := l.td.PrepareSubmission(meta.SupervisorConfig)
+	l.must(err)
+	submitted, err := permit.Record()
+	l.must(err)
+	l.must(errors.Join(permit.Consume(), permit.Release()))
+	supervisor := submitted.Supervisor
+	l.must(l.td.RecordSupervisorReceipt(supervisorreceipt.SupervisorReceipt{
+		SchemaVersion: task.SchemaVersion, RootID: submitted.RootID, TaskID: submitted.TaskID, SpecSHA256: submitted.SpecSHA256, MetaSHA256: submitted.MetaSHA256,
+		NumericTaskID: 7, Label: submitted.Label, ConfigPath: supervisor.ConfigPath, ConfigDigest: supervisor.ConfigDigest, Endpoint: supervisor.Endpoint,
+		ObservedVersion: supervisor.ObservedVersion, ClientExecutable: supervisor.ClientExecutable, ClientSHA256: supervisor.ClientSHA256, ResolvedConfigSHA256: supervisor.ResolvedConfigSHA256,
+	}))
 }
 
 // launch creates a task whose provider runs and wrote nothing yet.
@@ -105,7 +126,9 @@ func (l *liveTask) start() {
 	l.must(l.td.RecordStarted(0))
 	if l.interactive {
 		l.must(l.td.BeginInteraction())
-		l.record(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn", Capabilities: &taskinteraction.InteractionCapabilities{Version: l.journalVersion, Clarification: true, Steering: true}})
+		able := l.able
+		able.Version = l.journalVersion
+		l.record(taskinteraction.InteractionEvent{Kind: "ready", TurnID: "turn", Capabilities: &able})
 	}
 	l.stdout, err = l.td.OpenRawWriter("stdout")
 	l.must(err)

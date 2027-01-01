@@ -542,7 +542,8 @@ choice. A Gateway dispatch that names no mode is ordinary, whatever the
 provider's default is; a continuation that names none keeps its predecessor's
 mode.
 The same replies omit the interaction fields that the DTO does not accept:
-`interaction_version`, `author`, `unanswered_requests` and `winner_message_id`, and
+`interaction_version`, `author`, `unanswered_requests`, `winner_message_id` and the
+`stdout_bytes` of an event, and
 the marks for optional questions, choice limits and refusals (`optional`,
 `min_choices`, `max_choices`, `dismissible`, `action`). An answer that breaks a
 limit is refused with `failure.reason_code: answers_do_not_match`, and the question

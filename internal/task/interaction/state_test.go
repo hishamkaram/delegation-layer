@@ -169,10 +169,46 @@ func openRequest(version int, request InteractionRequest) (InteractionState, err
 }
 
 func TestJournalVersionsThisReleaseReads(t *testing.T) {
-	for version, accepted := range map[int]bool{0: true, 1: false, 2: true, 3: true, 4: false} {
+	for version, accepted := range map[int]bool{0: true, 1: false, 2: true, 3: true, 4: true, 5: false} {
 		if _, err := openRequest(version, InteractionRequest{Questions: []InteractionQuestion{{ID: "q", Text: "Which?", FreeText: true}}}); accepted != (err == nil) {
 			t.Errorf("version %d: %v", version, err)
 		}
+	}
+}
+
+func TestAnEventSaysHowMuchOutputItFollowedOnlyToARunnerThatReadsIt(t *testing.T) {
+	for name, test := range map[string]struct {
+		version  int
+		bytes    int64
+		accepted bool
+	}{
+		"nothing written yet": {version: 4, accepted: true},
+		"some output":         {version: 4, bytes: 7, accepted: true},
+		"below zero":          {version: 4, bytes: -1},
+		"an earlier runner":   {version: 3, bytes: 7},
+		"the first release":   {version: 0, bytes: 7},
+	} {
+		ready := InteractionEvent{Sequence: 1, Kind: "ready", TurnID: "turn-1", Capabilities: &InteractionCapabilities{Version: test.version}, StdoutBytes: &test.bytes}
+		if err := ApplyInteractionEvent(&InteractionState{}, ready); test.accepted != (err == nil) || !test.accepted && !errors.Is(err, ErrInteractionRequest) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAnOpenQuestionKnowsWhichEventAskedIt(t *testing.T) {
+	request := InteractionRequest{Questions: []InteractionQuestion{{ID: "q", Text: "Which?", FreeText: true}}}
+	state, err := openRequest(CurrentVersion, request)
+	if err != nil || state.PendingRequests[0].Sequence != 2 {
+		t.Fatalf("%+v, %v", state.PendingRequests, err)
+	}
+	request.ID, request.TurnID = "request", "turn-1"
+	for _, event := range []InteractionEvent{{Sequence: 3, Kind: "resolved", RequestID: "request", TurnID: "turn-1"}, {Sequence: 4, Kind: "request", Request: &request}} {
+		if err = ApplyInteractionEvent(&state, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(state.PendingRequests) != 1 || state.PendingRequests[0].Sequence != 4 || request.Sequence != 0 {
+		t.Fatalf("asked again: %+v", state.PendingRequests)
 	}
 }
 

@@ -4,23 +4,17 @@ import (
 	"os"
 	"syscall"
 	"time"
-
-	tea "charm.land/bubbletea/v2"
 )
 
-type Message struct {
-	Code  int
-	Force bool
-}
-
-func Watch(signals <-chan os.Signal, done <-chan struct{}, joined chan<- os.Signal, publish func(tea.Msg)) {
+// Watch asks for an orderly end on the first signal. It forces the end on the
+// next one, or once the grace period is over.
+func Watch(signals <-chan os.Signal, done <-chan struct{}, joined chan<- os.Signal, ask func(force bool)) {
 	// Only this watcher writes signal evidence. Run reads the final snapshot
 	// after Stop has quiesced delivery and this goroutine has joined.
 	var receivedSignal os.Signal
 	defer func() { joined <- receivedSignal; close(joined) }()
 	var grace *time.Timer
 	var expiry <-chan time.Time
-	code := 0
 	defer func() {
 		if grace != nil {
 			grace.Stop()
@@ -36,17 +30,15 @@ func Watch(signals <-chan os.Signal, done <-chan struct{}, joined chan<- os.Sign
 				return
 			}
 			receivedSignal = received
-			next := ExitCode(received)
-			if code != 0 {
-				publish(Message{Code: next, Force: true})
+			if grace != nil {
+				ask(true)
 				continue
 			}
-			code = next
-			publish(Message{Code: code})
+			ask(false)
 			grace = time.NewTimer(30 * time.Second)
 			expiry = grace.C
 		case <-expiry:
-			publish(Message{Code: code, Force: true})
+			ask(true)
 			expiry = nil
 		}
 	}

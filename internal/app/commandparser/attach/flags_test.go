@@ -13,6 +13,9 @@ func TestAttachArguments(t *testing.T) {
 	if err != nil || parsed.TaskID != taskids.First || !parsed.AttachNative || parsed.AttachAll || parsed.AttachAfter != "cursor" || parsed.Root != "/state" {
 		t.Fatalf("%+v, %v", parsed.AttachOptions, err)
 	}
+	if screen, screenErr := app.ParseArguments([]string{"attach", taskids.First, "--all-output"}); screenErr != nil || !screen.OwnsTerminal() || parsed.OwnsTerminal() {
+		t.Fatalf("%+v, %v", screen.AttachOptions, screenErr)
+	}
 	for name, test := range map[string]struct {
 		rest []string
 		says string
@@ -20,7 +23,9 @@ func TestAttachArguments(t *testing.T) {
 		"no task":             {[]string{"--json"}, "TASK_ID"},
 		"two tasks":           {[]string{taskids.First, taskids.Second, "--json"}, "TASK_ID"},
 		"malformed task":      {[]string{"abc", "--json"}, "task ID"},
-		"no output form":      {[]string{taskids.First}, "--json"},
+		"native for a person": {[]string{taskids.First, "--native"}, "only with --json"},
+		"input of a person":   {[]string{taskids.First, "--input"}, "only with --json"},
+		"cursor for a person": {[]string{taskids.First, "--after", "cursor"}, "only with --json"},
 		"two starting points": {[]string{taskids.First, "--json", "--all-output", "--after", "cursor"}, "--all-output"},
 		"empty cursor":        {[]string{taskids.First, "--json", "--after="}, "CURSOR"},
 		"relative root":       {[]string{taskids.First, "--json", "--root", "state"}, "--root"},

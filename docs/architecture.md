@@ -21,7 +21,8 @@ own shared public procedures and response decisions.
 
 ## Terminal frontend and command syntax
 
-`cmd/delegate` routes only explicit `tui` invocations to `internal/tui`; ordinary
+`cmd/delegate` routes `tui` to `internal/tui` and `attach` without `--json` to
+`internal/tui/attach`; ordinary
 commands remain in `internal/app`. The terminal frontend composes typed
 `app.Workbench` operations, not a shell or a subprocess copy of the CLI. Its
 feature packages (`tasks`, `teams`, `schedules`, `system` and the System resource
@@ -37,6 +38,17 @@ write-capable or uncancellable observations are effects. Completion from an old
 view stays in operation results rather than replacing the current view. A
 retained-cleanup result blocks further effects on that root; force exit reports
 reconciliation references rather than replaying work or cancelling tasks.
+`internal/tui/internal/host` runs one screen in the terminal for both commands:
+signals, orderly shutdown, terminal restoration and unresolved work. It reports facts;
+each command maps them to its own exit codes. Both show the same
+`internal/tui/conversation`; in the workbench `internal/tui/workbench/internal/beside`
+decides which task it shows and whether the keys go there, and only the person
+changes that.
+
+A person's `attach` hands over to the selected release when one exists and is not
+older. `internal/app/installationupgrade/viewing` decides that, and whether this
+process may also start a task. Neither decision registers a root, applies an update or
+stops a task.
 
 `internal/history` owns a disposable, metadata-only SQLite search cache outside
 the execution root. It reads through validated taskdir read-only APIs and
@@ -153,6 +165,8 @@ cache or transfer receipt grants another launch or renews the execution budget.
 | `internal/tui` and its feature packages | Terminal rendering, forms and consumer-owned ports over the application owners. |
 | `internal/tui/presentation` | Pure terminal layout, table/column rendering and grouped detail presentation; no observation or mutation authority. |
 | `internal/tui/session` / `internal/tui/browse` | Invocation operation/quit ownership / history handle and refresh scheduling. |
+| `internal/tui/internal/host` / `internal/tui/attach` | Run one screen in the terminal until it has settled / the screen of `attach`. |
+| `internal/tui/conversation` | One task as a conversation: layout, scrolling, writing and what a key does now. It saves nothing itself. |
 | `internal/history` | Disposable metadata search, dated observations and elected cache writer; source stores stay authoritative. |
 | `internal/teams/contract` / `internal/teams` | Pure Team definitions/default merging / the authoritative SQLite catalog, project identity and optional project-default references. |
 | `internal/task` / `internal/taskdir` | Task values and validity rules / durable records and terminal publication. |
@@ -163,6 +177,9 @@ cache or transfer receipt grants another launch or renews the execution budget.
 | `internal/provider/display` | The common form of provider output that people see. Each `internal/provider/X/display` converts one captured line to it, without memory of earlier lines. |
 | `internal/attach` | Watch one task from saved records: starting place, cursor, order and proven end. It writes nothing itself; a function it is given saves the messages of `internal/attach/input`. |
 | `internal/attach/input` | Turn standard input into messages: line limits, strict form and what is left of a line between two looks. |
+| `internal/attach/conversation` | Turn the records of one watch into entries, open questions, delivery states and what the task takes now. Pure, bounded, and rebuilt for every watch. |
+| `internal/attach/conversation/compose` | Turn a person's choices and text into one message that the task's rules accept. Pure. |
+| `internal/app/attachcommand/watch` | Follow one task for a program or a person: same records, same messages, same failures. |
 | `internal/app/attachcommand/submitter` | Save one message of a watch through the same entry point as `reply` and `steer`, in the root that is watched. |
 | `internal/inputpoll` | One bounded wait and read of an input that can stay silent. `attach` and the connector's request reader share it. |
 | `internal/provider/answers` | The one result format for a turn that gave several answers. Each provider decides what counts as an answer. |
@@ -1561,12 +1578,56 @@ and a task does not know that it is watched.
 | Interaction journal and captured output | `internal/taskdir` | The task's runner; a reply or steer adds its message to the journal | `InteractionFollower` and `CapturedFile`, which hand out only new events and notice a replaced or shortened file |
 | Position of one watch, the cursor | `internal/attach/cursor` | That watch | The caller, who passes it back |
 | Whether the task is over | `internal/attach/ending`, from the task state | None; derived | That watch |
+| What a person sees of the task | `internal/attach/conversation` | The records of that watch | `internal/tui/conversation` |
+| What one screen holds unsent: text, and a message or new task whose save is unclear | `internal/tui/conversation/internal/draft`, `outbox` and `succession`, in memory | The person | That screen, which repeats only the same message or the same start |
+| The kept copy of it, `unsent-<n>.json` | The one window that holds `.unsent-<n>.lock` | That window, through `internal/tui/conversation/internal/keeping`. `internal/taskdir` hands out the slots and `internal/task/unsent` defines what is in them | That window, and after its end the next one that opens the task |
+
+Unsent text belongs to the window in which it was written. Several windows can be open
+for one task, and each has its own slot: a number with a lock and a file. Nothing is
+shared between them, so nothing has to be merged. A window takes an empty slot with its
+first text and holds the lock until everything in the slot is sent or deleted, or until
+its process ends. The kernel releases the lock then, also after a crash. Lock files stay,
+so the slots have the numbers from 1 on without a gap.
+
+A window that opens a task and holds nothing for it looks for a slot that is free and not
+empty. It takes the whole text over, an unclear message or start before drafts, and says
+if there is more. This look creates and changes nothing. A file that cannot be read is
+named and stays, and its slot is not used.
+
+The window in memory decides, and the file follows one second after a change and on
+leaving. A message or a start is in the file with its final ID before it is sent or
+started. If it cannot be kept, nothing is sent. The same operation keeps its own end as
+its last step, which also works after the screen has closed: the text is then gone, is a
+draft again if it was refused, or stays with its ID while the outcome is unclear. So after
+a crash the next window repeats the same message or the same start instead of making a
+second one. A save that failed leaves either the old or the new text, and the next one
+makes up for it before anything else is sent. The new file of a save has a fixed
+name for each slot, so what a crash left of it goes with the next save.
+
+Messages from several windows need no order among the windows. The interaction lock of
+the task saves each ID once, and a second start in the same session is refused as long as
+the session is in use. The file is private, never part of the evidence, goes with its last
+text and goes with the task when that is pruned.
 
 With `--input`, one loop does everything. Its pause between two looks at the records
 is a bounded wait for a line; a line is saved, answered with a `submission` record and
 the loop goes on. So the cursor, the input and the output have one owner and need no
 lock. While a message waits for a lock of the task, only this watch waits. The message
 rules stay in `internal/task/interaction` and `internal/taskdir`; attach adds none.
+
+Events and output live in different files. So each event saves, under the interaction
+lock, how much stdout was captured before it (`stdout_bytes`, journal version 4). In
+each look attach measures the output, checks without waiting that nobody is saving an
+event, reads the journal, and only then sends output up to the measured size. An event
+saved later has a position at or after that size, so a live watch and a later one give
+the same order. While an event is being saved the output waits for it, without a limit:
+a dead writer frees the lock, and the runner fails its task if it cannot get the lock
+for five seconds. The number only orders: a missing one, or one beyond the captured output, leaves the place
+unknown. A negative one, or one in a journal of an earlier version, is invalid evidence.
+
+A reply can name the event that asked its question. `internal/task/interaction/askedquestion`
+refuses it under the same lock when that question is no longer the open one. The screen
+always names it; for programs it is optional.
 
 A result can be published while the runner still holds the task. Attach sends the
 end when the result is published, or when the runner has let go, no message is still

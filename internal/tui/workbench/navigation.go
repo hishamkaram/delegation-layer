@@ -41,20 +41,16 @@ func (m *model) handleKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.showHelp = false
 		return m, nil
 	}
+	if m.beside.Focused() {
+		m.conversationKey(key)
+		return m, nil
+	}
 	return m, m.browseKey(key)
 }
 
 func (m *model) quitKey(key string) tea.Cmd {
-	switch key {
-	case "f":
-		m.forceConfirm = true
-	case "esc":
-		m.forceConfirm = false
-	case "enter":
-		if m.forceConfirm {
-			m.exitCode = 3
-			return tea.Quit
-		}
+	if m.leaving.Key(key) {
+		return tea.Quit
 	}
 	return nil
 }
@@ -132,11 +128,11 @@ func (m *model) browseKey(key tea.KeyPressMsg) tea.Cmd {
 	case "d":
 		m.openText("Diagnostics", strings.Join(m.diagnostics, "\n\n"))
 	case "enter":
+		m.openEntry()
+	case "i":
 		m.openDetail()
 	case "esc":
-		m.navigationEpoch++
-		m.closeDetail()
-
+		m.goBack()
 	}
 	return m.navigateBody(key)
 }
@@ -170,19 +166,17 @@ func (m *model) listKey(key string) bool {
 	}
 	switch key {
 	case "left", "right":
-		if len(m.page.Columns) > 0 {
+		if columns := m.listed().Columns; len(columns) > 0 {
 			delta := 1
 			if key == "left" {
 				delta = -1
 			}
-			m.tableOffset = table.ClampOffset(m.page.Columns, m.geometry().ListWidth, m.tableOffset+delta)
+			m.tableOffset = table.ClampOffset(columns, m.geometry().ListWidth, m.tableOffset+delta)
 		}
 	case "up", "k":
-		m.navigationEpoch++
-		m.cursor = max(0, m.cursor-1)
+		m.moveCursor(max(0, m.cursor-1))
 	case "down", "j":
-		m.navigationEpoch++
-		m.cursor = min(max(0, len(m.page.Entries)-1), m.cursor+1)
+		m.moveCursor(min(max(0, len(m.page.Entries)-1), m.cursor+1))
 	case "n", "p":
 		if position, ok := m.position.Destination(key, m.page.Next, m.pageLoad, m.pageSearch == m.appliedSearch); ok {
 			m.navigatePage(position)
@@ -199,7 +193,7 @@ func (m *model) navigatePage(position pagination.Position) {
 }
 
 func (m *model) runPrepared(action ui.Action, request app.Arguments) {
-	owner := operation.Context{Tracker: m.tracker, Publish: m.publish, Check: m.checkContext, Epoch: m.navigationEpoch, Section: m.selected, Invalid: m.sourceInvalid, Restart: m.restartRequired}
+	owner := operation.Context{Tracker: m.tracker, Publish: m.publish, Check: m.checkContext, MayStart: m.mayStart, Epoch: m.navigationEpoch, Section: m.selected, Invalid: m.sourceInvalid, Restart: m.restartRequired}
 	if problem := m.operations.Start(owner, action, request); problem != "" {
 		m.problem = problem
 	}

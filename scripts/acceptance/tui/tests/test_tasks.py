@@ -71,7 +71,7 @@ class NativeTaskProofTests(unittest.TestCase):
                     keyboard = MagicMock(spec=Keyboard)
                     terminal = keyboard.terminal = MagicMock()
                     terminal.data = bytearray(("Task ID Provider Admission Dated ▶ " + task_id[:11]).encode())
-                    state = {"left_sent": False, "help": False, "detail": False}
+                    state = {"left_sent": False, "help": False, "detail": False, "conversation": False}
 
                     def send(data):
                         if data.startswith(b"/"):
@@ -90,10 +90,13 @@ class NativeTaskProofTests(unittest.TestCase):
                         elif data == b"\x1b" and state["help"]:
                             state["help"] = False
                             terminal.data.extend(b"Publication Created" if broken_pan else b"Task ID Provider Admission Liveness")
-                        elif data == b"\r":
+                        elif data == b"i":
                             state["detail"] = True
                             terminal.data.extend(("Task: " + task_id).encode())
-                        elif data == b"\x1b" and state["detail"]:
+                        elif data == b"\r":
+                            state["conversation"] = True
+                            terminal.data.extend(b"result verified")
+                        elif data == b"\x1b" and (state["detail"] or state["conversation"]):
                             terminal.data.extend(b"Task ID")
 
                     def observe(text, *, after=0, **_kwargs):
@@ -112,6 +115,7 @@ class NativeTaskProofTests(unittest.TestCase):
                         else:
                             proof._history_table_case(task_id, 80, 24)
                             self.assertTrue(state["detail"], "full task identity was not read back")
+                            self.assertTrue(state["conversation"], "the narrow conversation was not opened")
                     terminal.send.assert_any_call(b"\x1b[C" * 4)
                     terminal.send.assert_any_call(b"\x1b[D" * 4)
                     keyboard.close.assert_called_once_with()

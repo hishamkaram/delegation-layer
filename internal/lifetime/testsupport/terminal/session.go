@@ -92,7 +92,7 @@ func Run(args []string, send func(context.Context, processidentity.ProcessRef, s
 	if err = f.scope.BindOwnerProcess(); err != nil {
 		return err
 	}
-	if err = f.start(args[0], args[1], args[2]); err != nil {
+	if err = f.start(args[0], args[1], args[2], args[5:]); err != nil {
 		return err
 	}
 	if err = f.requestSignal(ctx, args[0], args[3], send); err != nil {
@@ -136,15 +136,15 @@ func (f *terminalUIFixture) requestSignal(ctx context.Context, mode, trigger str
 }
 
 func validateTerminalUIArgs(args []string) error {
-	if len(args) != 5 {
-		return errors.New("usage: --test-tui-terminal interactive|term|hup|hangup|raw-exit INSTALLED_DELEGATE ABS_ROOT ABS_TRIGGER ABS_RECEIPT")
+	if len(args) != 5 && len(args) != 6 {
+		return errors.New("usage: --test-tui-terminal interactive|term|hup|hangup|raw-exit INSTALLED_DELEGATE ABS_ROOT ABS_TRIGGER ABS_RECEIPT [ATTACH_TASK_ID]")
 	}
 	switch args[0] {
 	case "interactive", "term", "hup", "hangup", "raw-exit":
 	default:
 		return errors.New("unsupported fixed TUI fixture mode")
 	}
-	for _, path := range args[1:] {
+	for _, path := range args[1:5] {
 		if !filepath.IsAbs(path) {
 			return errors.New("TUI fixture requires absolute paths")
 		}
@@ -164,8 +164,12 @@ func validateTerminalUIArgs(args []string) error {
 	return err
 }
 
-func (f *terminalUIFixture) start(mode, binary, root string) error {
-	command := exec.Command(binary, "tui", "--root", root)
+func (f *terminalUIFixture) start(mode, binary, root string, task []string) error {
+	view := []string{"tui"}
+	if len(task) != 0 {
+		view = append([]string{"attach"}, task...)
+	}
+	command := exec.Command(binary, append(view, "--root", root)...)
 	if mode == "raw-exit" {
 		self, err := os.Executable()
 		if err != nil {

@@ -6,11 +6,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/attach/input"
+	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 )
 
 const id = "0123456789abcdef0123456789abcdef"
@@ -69,7 +71,7 @@ func steerOf(size int) string { return steer(strings.Repeat("x", size-len(steer(
 
 func TestMessagesAreReadInTheirPublicForm(t *testing.T) {
 	lines := all(t, file(t, steer("go on")+"\n"+
-		`{"kind":"reply","id":"`+id+`","request_id":"q1","answers":{"color":["Blue","Red"]},"author":"lead"}`+"\r\n"+
+		`{"kind":"reply","id":"`+id+`","request_id":"q1","question_sequence":4,"answers":{"color":["Blue","Red"]},"author":"lead"}`+"\r\n"+
 		steer("last, without a newline")))
 	if len(lines) != 3 {
 		t.Fatalf("%d lines", len(lines))
@@ -79,14 +81,16 @@ func TestMessagesAreReadInTheirPublicForm(t *testing.T) {
 			t.Fatalf("line %d: %+v", index+1, line)
 		}
 	}
-	if first := lines[0].Message; first.Kind != "steer" || first.Text != "go on" || first.Author != "cli" {
-		t.Errorf("steer: %+v", first)
+	steered, reply, last := lines[0], lines[1], lines[2]
+	if steered.Message.Kind != "steer" || steered.Message.Text != "go on" || steered.Message.Author != "cli" || steered.QuestionSequence != 0 {
+		t.Errorf("steer: %+v", steered)
 	}
-	if reply := lines[1].Message; reply.Kind != "reply" || reply.RequestID != "q1" || strings.Join(reply.Answers["color"], "+") != "Blue+Red" || reply.Author != "lead" {
+	want := taskinteraction.InteractionMessage{ID: id, Kind: "reply", RequestID: "q1", Answers: map[string][]string{"color": {"Blue", "Red"}}, Author: "lead"}
+	if !reflect.DeepEqual(reply.Message, want) || reply.QuestionSequence != 4 {
 		t.Errorf("reply: %+v", reply)
 	}
-	if lines[2].Message.Text != "last, without a newline" {
-		t.Errorf("last line: %+v", lines[2].Message)
+	if last.Message.Text != "last, without a newline" {
+		t.Errorf("last line: %+v", last.Message)
 	}
 }
 
@@ -105,32 +109,34 @@ func TestAReplyCanEndAQuestionWithoutAnAnswer(t *testing.T) {
 
 func TestALineThatIsNoMessageIsRefusedAndTheNextIsRead(t *testing.T) {
 	for name, line := range map[string]string{
-		"blank":              "",
-		"not JSON":           "hello",
-		"null":               "null",
-		"array":              "[" + steer("a") + "]",
-		"two objects":        steer("a") + steer("b"),
-		"unknown field":      `{"kind":"steer","id":"` + id + `","text":"a","urgent":true}`,
-		"long unknown field": `{"kind":"steer","id":"` + id + `","text":"a","` + strings.Repeat("f", 500<<10) + `":true}`,
-		"duplicate field":    `{"kind":"steer","id":"` + id + `","text":"a","text":"b"}`,
-		"turn of the task":   `{"kind":"steer","id":"` + id + `","text":"a","turn_id":"turn"}`,
-		"invalid UTF-8":      steer("a\xffb"),
-		"unknown kind":       `{"kind":"stop","id":"` + id + `"}`,
-		"no kind":            `{"id":"` + id + `","text":"a"}`,
-		"no id":              `{"kind":"steer","text":"a"}`,
-		"another id":         `{"kind":"steer","id":"ABC","text":"a"}`,
-		"bad author":         `{"kind":"steer","id":"` + id + `","text":"a","author":" lead"}`,
-		"reply to no one":    `{"kind":"reply","id":"` + id + `","request_id":"","answers":{"q":["a"]}}`,
-		"steer without text": `{"kind":"steer","id":"` + id + `"}`,
-		"steer with answers": `{"kind":"steer","id":"` + id + `","text":"a","answers":{}}`,
-		"steer with action":  `{"kind":"steer","id":"` + id + `","text":"a","action":"decline"}`,
-		"reply with both":    `{"kind":"reply","id":"` + id + `","request_id":"q","answers":{},"action":"decline"}`,
-		"unknown action":     `{"kind":"reply","id":"` + id + `","request_id":"q","action":"ignore"}`,
-		"empty action":       `{"kind":"reply","id":"` + id + `","request_id":"q","action":""}`,
-		"steer with request": `{"kind":"steer","id":"` + id + `","text":"a","request_id":""}`,
-		"reply with text":    `{"kind":"reply","id":"` + id + `","request_id":"q","answers":{"q":["a"]},"text":""}`,
-		"reply to nothing":   `{"kind":"reply","id":"` + id + `","answers":{"q":["a"]}}`,
-		"reply of nothing":   `{"kind":"reply","id":"` + id + `","request_id":"q"}`,
+		"blank":               "",
+		"not JSON":            "hello",
+		"null":                "null",
+		"array":               "[" + steer("a") + "]",
+		"two objects":         steer("a") + steer("b"),
+		"unknown field":       `{"kind":"steer","id":"` + id + `","text":"a","urgent":true}`,
+		"long unknown field":  `{"kind":"steer","id":"` + id + `","text":"a","` + strings.Repeat("f", 500<<10) + `":true}`,
+		"duplicate field":     `{"kind":"steer","id":"` + id + `","text":"a","text":"b"}`,
+		"turn of the task":    `{"kind":"steer","id":"` + id + `","text":"a","turn_id":"turn"}`,
+		"invalid UTF-8":       steer("a\xffb"),
+		"unknown kind":        `{"kind":"stop","id":"` + id + `"}`,
+		"no kind":             `{"id":"` + id + `","text":"a"}`,
+		"no id":               `{"kind":"steer","text":"a"}`,
+		"another id":          `{"kind":"steer","id":"ABC","text":"a"}`,
+		"bad author":          `{"kind":"steer","id":"` + id + `","text":"a","author":" lead"}`,
+		"reply to no one":     `{"kind":"reply","id":"` + id + `","request_id":"","answers":{"q":["a"]}}`,
+		"steer without text":  `{"kind":"steer","id":"` + id + `"}`,
+		"steer with answers":  `{"kind":"steer","id":"` + id + `","text":"a","answers":{}}`,
+		"steer with action":   `{"kind":"steer","id":"` + id + `","text":"a","action":"decline"}`,
+		"reply with both":     `{"kind":"reply","id":"` + id + `","request_id":"q","answers":{},"action":"decline"}`,
+		"unknown action":      `{"kind":"reply","id":"` + id + `","request_id":"q","action":"ignore"}`,
+		"empty action":        `{"kind":"reply","id":"` + id + `","request_id":"q","action":""}`,
+		"steer to question":   `{"kind":"steer","id":"` + id + `","text":"a","question_sequence":4}`,
+		"reply to question 0": `{"kind":"reply","id":"` + id + `","request_id":"q","question_sequence":0,"answers":{"q":["a"]}}`,
+		"steer with request":  `{"kind":"steer","id":"` + id + `","text":"a","request_id":""}`,
+		"reply with text":     `{"kind":"reply","id":"` + id + `","request_id":"q","answers":{"q":["a"]},"text":""}`,
+		"reply to nothing":    `{"kind":"reply","id":"` + id + `","answers":{"q":["a"]}}`,
+		"reply of nothing":    `{"kind":"reply","id":"` + id + `","request_id":"q"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			lines := all(t, file(t, line+"\n"+steer("next")+"\n"))

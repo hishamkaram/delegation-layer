@@ -16,7 +16,22 @@ const (
 // Passing reports a reason that ends once the task has started.
 func (r UnavailableReason) Passing() bool { return r == NotStarted || r == NotReady }
 
-func (r UnavailableReason) describe() string {
+// Refuses says why an open interaction takes no message of this kind. It is
+// empty if the interaction takes them.
+func (s InteractionState) Refuses(kind string) UnavailableReason {
+	switch {
+	case s.TurnID == "":
+		return NotReady
+	case kind == "reply" && !s.Capabilities.Clarification:
+		return ClarificationUnsupported
+	case kind == "steer" && !s.Capabilities.Steering:
+		return SteeringUnsupported
+	}
+	return ""
+}
+
+// Describe says the reason to a person.
+func (r UnavailableReason) Describe() string {
 	switch r {
 	case NotInteractive:
 		return "the task was not started as interactive"
@@ -37,7 +52,7 @@ func (r UnavailableReason) describe() string {
 type UnavailableError struct{ Reason UnavailableReason }
 
 func (e *UnavailableError) Error() string {
-	return ErrInteractionUnavailable.Error() + ": " + e.Reason.describe()
+	return ErrInteractionUnavailable.Error() + ": " + e.Reason.Describe()
 }
 
 func (*UnavailableError) Unwrap() error { return ErrInteractionUnavailable }

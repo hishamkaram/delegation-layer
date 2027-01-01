@@ -62,6 +62,9 @@ type Launch struct {
 	stateRecorded         bool
 }
 
+// RunnerActive is the only reason against an offer that passes by itself.
+const RunnerActive = "runner lease is still active"
+
 // Facts are the observed facts behind one automatic offer.
 // An empty source means no provider session reference is available.
 type Facts struct {
@@ -132,7 +135,7 @@ func continuationEligibility(mode providercontract.ContinuationMode, facts Facts
 			return false, "runner executable is unavailable for this task"
 		}
 		if !facts.RunnerReleased {
-			return false, "runner lease is still active"
+			return false, RunnerActive
 		}
 		return true, ""
 	}

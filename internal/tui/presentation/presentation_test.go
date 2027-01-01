@@ -26,25 +26,35 @@ func TestMeasureUsesOneChromeBudgetAndDerivedSplit(t *testing.T) {
 		{name: "wide", width: 220, height: 40, split: true, list: 108, detail: 109},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Measure(tc.width, tc.height, 5, 3, columns)
+			got := Measure(tc.width, tc.height, 5, 3, columns, DetailsWidth)
 			if got.Split != tc.split || got.ListWidth != tc.list || got.DetailWidth != tc.detail || got.FrameHeight != tc.height-8 || got.BodyHeight != tc.height-10 || got.ContentWidth != tc.width-2 {
 				t.Fatalf("layout = %+v, want split=%v list=%d detail=%d frame=%d inner=%d", got, tc.split, tc.list, tc.detail, tc.height-8, tc.height-10)
 			}
 		})
 	}
-	if got := Measure(38, 12, 10, 10, nil); got.BodyHeight != 0 || got.Split {
+	if got := Measure(38, 12, 10, 10, nil, DetailsWidth); got.BodyHeight != 0 || got.Split {
 		t.Fatalf("chrome overflow allocated content: %+v", got)
 	}
 }
 
+func TestAConversationNeedsLessWidthThanDetails(t *testing.T) {
+	columns := []ui.Column{{Title: "Task ID", Width: 16}, {Title: "State", Width: 15}}
+	for _, tc := range []struct{ width, height, list, side int }{{99, 20, 97, 0}, {100, 20, 35, 62}, {100, 19, 98, 0}, {170, 40, 35, 132}} {
+		got := Measure(tc.width, tc.height, 5, 3, columns, ConversationWidth)
+		if got.Split != (tc.side > 0) || got.ListWidth != tc.list || got.DetailWidth != tc.side {
+			t.Errorf("%dx%d gives %+v", tc.width, tc.height, got)
+		}
+	}
+}
+
 func TestPanelKeepsRoundedBounds(t *testing.T) {
-	for _, layout := range []Layout{Measure(1, 12, 0, 0, nil), Measure(38, 1, 0, 0, nil)} {
+	for _, layout := range []Layout{Measure(1, 12, 0, 0, nil, DetailsWidth), Measure(38, 1, 0, 0, nil, DetailsWidth)} {
 		if got := Panel("Tasks", "content", layout); got != "" {
 			t.Fatalf("pane exceeded an unusable terminal budget: %q", got)
 		}
 	}
 	for _, size := range []struct{ width, height int }{{38, 4}, {80, 18}, {120, 28}} {
-		layout := Measure(size.width, size.height, 0, 0, nil)
+		layout := Measure(size.width, size.height, 0, 0, nil, DetailsWidth)
 		plain := ansi.Strip(Panel("Teams", "selected\nrow", layout))
 		framefixture.AssertFits(t, plain, size.width, size.height)
 		lines := strings.Split(plain, "\n")
@@ -60,7 +70,7 @@ func TestPanelKeepsRoundedBounds(t *testing.T) {
 }
 
 func TestSplitPanelKeepsContinuousDivider(t *testing.T) {
-	layout := Measure(155, 20, 5, 3, framefixture.TaskPage().Columns)
+	layout := Measure(155, 20, 5, 3, framefixture.TaskPage().Columns, DetailsWidth)
 	plain := ansi.Strip(SplitPanel("Tasks", "Task details", "left", "right", layout))
 	lines := strings.Split(plain, "\n")
 	framefixture.AssertFits(t, plain, 155, 12)

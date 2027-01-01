@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -198,6 +199,7 @@ type outgoing struct {
 	Kind      string              `json:"kind"`
 	ID        string              `json:"id"`
 	RequestID string              `json:"request_id,omitempty"`
+	Question  uint64              `json:"question_sequence,omitempty"`
 	Answers   map[string][]string `json:"answers,omitempty"`
 	Action    string              `json:"action,omitempty"`
 	Text      string              `json:"text,omitempty"`
@@ -233,6 +235,9 @@ func (i *interactive) viaCommand(message outgoing) public {
 	args := []string{message.Kind, i.td.TaskID, "--json", "--root", i.store.Root, "--id", message.ID}
 	if message.Author != "" {
 		args = append(args, "--author", message.Author)
+	}
+	if message.Question != 0 {
+		args = append(args, "--question-sequence", strconv.FormatUint(message.Question, 10))
 	}
 	switch {
 	case message.Kind == "steer":
@@ -318,16 +323,39 @@ func TestAttachAndTheCommandsGiveTheSameResult(t *testing.T) {
 		ready(i)
 		i.record(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "q2", TurnID: "turn", Blocking: true, Dismissible: true, Questions: []taskinteraction.InteractionQuestion{{ID: "note", Text: "Anything else?", FreeText: true, Optional: true}}}})
 	}
+	// again asks the same question a second time, as event 4, once it was settled.
+	again := func(i *interactive) {
+		ready(i)
+		i.record(taskinteraction.InteractionEvent{Kind: "resolved", RequestID: "q1", TurnID: "turn"})
+		i.record(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "q1", TurnID: "turn", Blocking: true, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Which?", Choices: []choice.Choice{{Label: "Blue", Value: "b"}, {Label: "Red", Value: "r"}}}}}})
+	}
+	naming := func(question uint64) outgoing {
+		message := reply("b")
+		message.Question = question
+		return message
+	}
 	steered := saved(taskinteraction.InteractionMessage{ID: firstID, Kind: "steer", Text: "faster", Author: "cli"})
 	const stop, correct, later = "stop_and_report", "correct_request", "retry_later"
 	for name, test := range map[string]comparison{
-		"steer":              {prepare: ready, message: steer, state: "queued", saved: 1},
-		"reply":              {prepare: ready, message: reply("b"), state: "queued", saved: 1},
-		"reply in own words": {prepare: ready, message: reply("green"), state: "queued", saved: 1},
-		"decline":            {prepare: optional, message: decline, state: "queued", saved: 1},
-		"cancel":             {prepare: optional, message: outgoing{Kind: "reply", ID: firstID, RequestID: "q2", Action: "cancel"}, state: "queued", saved: 1},
-		"chosen author":      {prepare: ready, message: outgoing{Kind: "steer", ID: firstID, Text: "faster", Author: "lead"}, state: "queued", saved: 1},
-		"repeat":             {prepare: steered, message: steer, state: "queued", saved: 1},
+		"steer":                        {prepare: ready, message: steer, state: "queued", saved: 1},
+		"reply":                        {prepare: ready, message: reply("b"), state: "queued", saved: 1},
+		"reply in own words":           {prepare: ready, message: reply("green"), state: "queued", saved: 1},
+		"reply to the open question":   {prepare: again, message: naming(4), state: "queued", saved: 1},
+		"reply that names no question": {prepare: again, message: reply("b"), state: "queued", saved: 1},
+		"late reply":                   {prepare: again, message: naming(2), code: "interaction_request_invalid", reason: "question_replaced", next: correct},
+		// Its first copy was accepted, so the sender learns what became of it.
+		"repeat after the question was asked again": {prepare: func(i *interactive) {
+			ready(i)
+			i.submit(taskinteraction.InteractionMessage{ID: firstID, Kind: "reply", RequestID: "q1", Answers: map[string][]string{"color": {"b"}}, Author: "cli"})
+			i.record(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: firstID, State: "unknown"}})
+			i.record(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: firstID, State: "acknowledged"}})
+			i.record(taskinteraction.InteractionEvent{Kind: "resolved", RequestID: "q1", TurnID: "turn"})
+			i.record(taskinteraction.InteractionEvent{Kind: "request", Request: &taskinteraction.InteractionRequest{ID: "q1", TurnID: "turn", Blocking: true, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Which?", FreeText: true}}}})
+		}, message: naming(2), state: "acknowledged", saved: 1},
+		"decline":       {prepare: optional, message: decline, state: "queued", saved: 1},
+		"cancel":        {prepare: optional, message: outgoing{Kind: "reply", ID: firstID, RequestID: "q2", Action: "cancel"}, state: "queued", saved: 1},
+		"chosen author": {prepare: ready, message: outgoing{Kind: "steer", ID: firstID, Text: "faster", Author: "lead"}, state: "queued", saved: 1},
+		"repeat":        {prepare: steered, message: steer, state: "queued", saved: 1},
 		"repeat of a message in doubt": {prepare: func(i *interactive) {
 			steered(i)
 			i.record(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: firstID, State: "unknown"}})

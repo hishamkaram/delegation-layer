@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/attach/cursor"
@@ -91,6 +92,8 @@ type session struct {
 	streams []*stream
 	journal *journal
 	state   string
+	// shown is the size of stdout whose finished lines were all sent.
+	shown int64
 	// checked is when the state was read last, unproven since when it proves
 	// nothing.
 	checked, unproven time.Time
@@ -147,12 +150,12 @@ func damagedNotMissing(ctx context.Context, store *taskdir.ReadOnlyStore, id str
 // start chooses every starting place before the first record is sent.
 func (s *session) start(ctx context.Context, options Options) error {
 	if s.form == record.Common {
-		s.streams = append(s.streams, &stream{name: "stdout", position: &s.cursor.Output, send: s.sendOutput})
+		s.streams = append(s.streams, &stream{name: stdout, position: &s.cursor.Output, send: s.sendOutput})
 	}
 	if options.Native {
 		s.streams = append(s.streams,
-			&stream{name: "stdout", position: &s.cursor.NativeStdout, send: s.sendNative},
-			&stream{name: "stderr", position: &s.cursor.NativeStderr, send: s.sendNative})
+			&stream{name: stdout, position: &s.cursor.NativeStdout, send: s.sendNative},
+			&stream{name: stderr, position: &s.cursor.NativeStderr, send: s.sendNative})
 	}
 	for _, followed := range s.streams {
 		if err := followed.open(ctx, s.store, s.request.TaskID); err != nil {
@@ -180,7 +183,7 @@ func (s *session) skipToTails() error {
 		}
 		followed.skipTo(tail)
 	}
-	s.cursor.Omitted = cursor.Omitted{Stdout: tails["stdout"], Stderr: tails["stderr"]}
+	s.cursor.Omitted = cursor.Omitted{Stdout: tails[stdout], Stderr: tails[stderr]}
 	return nil
 }
 
@@ -188,12 +191,13 @@ func (s *session) watch(ctx context.Context) (int, error) {
 	pause, heard := shortestPause, false
 	for {
 		// The state goes first, so it already knows the questions that follow.
+		until := s.look(ctx)
 		arrived := s.journal.read(ctx)
 		decision, stopped, err := s.decide(ctx, arrived)
 		if err != nil {
 			return 0, err
 		}
-		moved, err := s.deliver(ctx, false)
+		moved, err := s.deliver(ctx, until, false)
 		if err = errors.Join(err, stopped); err != nil {
 			return 0, err
 		}
@@ -202,7 +206,9 @@ func (s *session) watch(ctx context.Context) (int, error) {
 				return exit, endErr
 			}
 		}
-		if arrived || moved || heard {
+		// The runner also takes the journal to look for messages. It pauses for
+		// longer than the shortest pause, so a look soon finds the journal free.
+		if arrived || moved || heard || until.held {
 			pause = shortestPause
 		} else {
 			pause = min(pause*3/2, longestPause)
@@ -256,21 +262,51 @@ func (s *session) observe(ctx context.Context) (activity.Observation, error) {
 	return observed, s.sendState(observed.State)
 }
 
-// deliver sends everything new. ended also sends an unfinished last line.
-func (s *session) deliver(ctx context.Context, ended bool) (moved bool, err error) {
-	if err = s.sendJournal(); err != nil {
-		return false, err
+// deliver sends everything new: each event after the stdout that it followed,
+// then stdout within the horizon, then stderr. ended also sends an unfinished
+// last line.
+func (s *session) deliver(ctx context.Context, until horizon, ended bool) (moved bool, err error) {
+	if until.err != nil {
+		return false, until.err
 	}
 	if err = s.sendOmitted(); err != nil {
 		return false, err
 	}
-	for _, followed := range s.streams {
-		streamMoved, streamErr := followed.advance(ctx, s.store, s.request.TaskID, ended)
-		if streamErr != nil {
-			return moved, streamErr
-		}
-		moved = moved || streamMoved
+	if moved, err = s.sendJournal(ctx); err != nil {
+		return moved, err
 	}
+	advanced, err := s.advanceStdout(ctx, until.size, ended)
+	if moved = moved || advanced; err != nil {
+		return moved, err
+	}
+	for _, followed := range s.streams {
+		if followed.name == stdout {
+			continue
+		}
+		size, observeErr := followed.observe(ctx, s.store, s.request.TaskID)
+		if observeErr != nil {
+			return moved, observeErr
+		}
+		advanced, err = followed.advance(ctx, size, ended)
+		if moved = moved || advanced; err != nil {
+			return moved, err
+		}
+	}
+	return moved, nil
+}
+
+// advanceStdout sends both forms of stdout up to the same size.
+func (s *session) advanceStdout(ctx context.Context, size int64, ended bool) (moved bool, err error) {
+	for _, followed := range s.streams {
+		if followed.name != stdout {
+			continue
+		}
+		advanced, advanceErr := followed.advance(ctx, size, ended)
+		if moved = moved || advanced; advanceErr != nil {
+			return moved, advanceErr
+		}
+	}
+	s.shown = max(s.shown, size)
 	return moved, nil
 }
 
@@ -283,33 +319,61 @@ func (s *session) send(sent record.Record) error {
 	return s.emit(sent)
 }
 
-func (s *session) sendJournal() error {
+// sendJournal sends the new events and reports whether stdout moved with them.
+func (s *session) sendJournal(ctx context.Context) (moved bool, err error) {
 	for _, event := range s.journal.take() {
 		if event.Sequence <= s.cursor.Journal {
 			continue
 		}
+		advanced, placeErr := s.place(ctx, &event)
+		if moved = moved || advanced; placeErr != nil {
+			return moved, placeErr
+		}
 		s.cursor.Journal = event.Sequence
-		if err := s.sendEvent(event); err != nil {
-			return err
+		if err = s.sendEvent(event); err != nil {
+			return moved, err
 		}
 	}
 	if s.journal.fault != nil {
-		return s.journal.fault
+		return moved, s.journal.fault
 	}
 	if s.journal.follower.Sequence() < s.cursor.Journal {
-		return fmt.Errorf("%w: interaction records that were already sent are missing", task.ErrEvidenceFault)
+		return moved, fmt.Errorf("%w: interaction records that were already sent are missing", task.ErrEvidenceFault)
 	}
-	return nil
+	return moved, nil
+}
+
+// place sends the stdout that the event followed. A place that stdout never
+// reached says nothing, so the event loses it.
+func (s *session) place(ctx context.Context, event *taskinteraction.InteractionEvent) (moved bool, err error) {
+	if event.StdoutBytes == nil || !s.follows(stdout) {
+		return false, nil
+	}
+	if *event.StdoutBytes > s.shown {
+		size, observeErr := s.observeStdout(ctx)
+		if observeErr != nil {
+			return false, observeErr
+		}
+		if *event.StdoutBytes > size {
+			event.StdoutBytes = nil
+			return false, nil
+		}
+	}
+	return s.advanceStdout(ctx, *event.StdoutBytes, false)
+}
+
+func (s *session) follows(name string) bool {
+	return slices.ContainsFunc(s.streams, func(followed *stream) bool { return followed.name == name })
 }
 
 func (s *session) sendEvent(event taskinteraction.InteractionEvent) error {
 	switch {
 	case event.Request != nil:
-		return s.send(record.Record{Type: record.TypeQuestion, Question: &record.Question{Sequence: event.Sequence, InteractionRequest: *event.Request}})
+		return s.send(record.Record{Type: record.TypeQuestion, Question: &record.Question{Sequence: event.Sequence, StdoutBytes: event.StdoutBytes, InteractionRequest: *event.Request}})
 	case event.Message != nil:
-		return s.send(record.Record{Type: record.TypeMessage, Message: &record.Message{Sequence: event.Sequence, InteractionMessage: *event.Message}})
+		return s.send(record.Record{Type: record.TypeMessage, Message: &record.Message{Sequence: event.Sequence, StdoutBytes: event.StdoutBytes, InteractionMessage: *event.Message}})
 	case event.Delivery != nil:
-		return s.send(record.Record{Type: record.TypeDelivery, Delivery: &record.Delivery{Sequence: event.Sequence, InteractionDelivery: *event.Delivery}})
+		return s.send(record.Record{Type: record.TypeDelivery, Delivery: &record.Delivery{Sequence: event.Sequence, StdoutBytes: event.StdoutBytes, InteractionDelivery: *event.Delivery}})
 	}
 	// The other events only change the state, which has its own record.
 	return nil

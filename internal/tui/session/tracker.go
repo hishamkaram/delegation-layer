@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 )
@@ -38,6 +39,8 @@ type Operation struct {
 type Disposition struct {
 	Err             error
 	RestartRequired bool
+	// Routine means that nobody needs to hear of its success.
+	Routine bool
 }
 
 type Completion struct {
@@ -108,7 +111,7 @@ func (t *Tracker) run(id uint64, ctx context.Context, work func(context.Context)
 		}
 		t.mu.Lock()
 		operation := t.active[id]
-		if operation.Kind == Effect {
+		if operation.Kind == Effect && (result.Err != nil || !result.Routine) {
 			t.finished[id] = Completion{Operation: operation, Disposition: result}
 		}
 		delete(t.active, id)
@@ -174,12 +177,18 @@ func (t *Tracker) Acknowledge(id uint64) {
 // JoinReads waits only for cooperative observations after Stop; it never adds a
 // deadline or cancellation to an Effect owned by the application.
 func (t *Tracker) JoinReads(ctx context.Context) error {
+	return t.join(ctx, func(operation Operation) bool { return operation.Kind == Read })
+}
+
+// Join also waits for effects and reports whether nothing is pending any more.
+// It changes nothing about them either.
+func (t *Tracker) Join(ctx context.Context) (settled bool) {
+	return t.join(ctx, func(Operation) bool { return true }) == nil
+}
+
+func (t *Tracker) join(ctx context.Context, awaited func(Operation) bool) error {
 	for {
-		reading := false
-		for _, operation := range t.Pending() {
-			reading = reading || operation.Kind == Read
-		}
-		if !reading {
+		if !slices.ContainsFunc(t.Pending(), awaited) {
 			return nil
 		}
 		select {

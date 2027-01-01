@@ -10,7 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
-	"github.com/hishamkaram/delegation-layer/internal/tui/workbench/internal/interrupt"
+	"github.com/hishamkaram/delegation-layer/internal/tui/internal/host/internal/interrupt"
 	"golang.org/x/sys/unix"
 )
 
@@ -22,26 +22,27 @@ type Evidence struct {
 	ObservationError error
 }
 
-func (evidence Evidence) ExitDecision(code int, runErr error, input *os.File) (int, error) {
-	// Explicit f+Enter retains the user's force choice. Signal grace expiry
-	// uses its signal code instead; independent faults below still win.
-	if code != 3 {
-		if evidence.Signal != nil {
-			code = interrupt.ExitCode(evidence.Signal)
-		} else if evidence.InputHangup {
-			code = 129
-		}
+// Status is the exit status of what ended the run from outside, or 0.
+func (evidence Evidence) Status() int {
+	switch {
+	case evidence.Signal != nil:
+		return interrupt.ExitCode(evidence.Signal)
+	case evidence.InputHangup:
+		return interrupt.ExitCode(syscall.SIGHUP)
 	}
+	return 0
+}
+
+// Failure returns the error to show. It is a fault unless it only says that the
+// run was interrupted.
+func (evidence Evidence) Failure(runErr error, input *os.File) (fault bool, _ error) {
 	if evidence.ObservationError == nil && (evidence.Signal == syscall.SIGHUP || evidence.InputHangup) && InputHangupError(runErr, input) {
 		// HUP or verified terminal loss accounts for the expected read failure
 		// without depending on a model update after Bubble Tea has stopped.
 		runErr = nil
 	}
 	runErr = errors.Join(runErr, evidence.ObservationError)
-	if runErr != nil && !prooferr.AllErrorCauses(runErr, func(cause error) bool { return errors.Is(cause, tea.ErrInterrupted) }) {
-		code = 1
-	}
-	return code, runErr
+	return runErr != nil && !prooferr.AllErrorCauses(runErr, func(cause error) bool { return errors.Is(cause, tea.ErrInterrupted) }), runErr
 }
 
 // PollInputHangup observes only Run's already-validated, borrowed input. The
@@ -105,15 +106,4 @@ func onlyHangupCauses(err error, read *os.PathError) bool {
 		return onlyHangupCauses(cause, read)
 	}
 	return errors.Is(err, tea.ErrProgramKilled)
-}
-
-// PendingCode reports unfinished effects unless a stronger exit reason already applies.
-func PendingCode(code, pending int) int {
-	if pending > 0 && code == 0 {
-		code = 3
-	}
-	if code == 3 && pending == 0 {
-		code = 0
-	}
-	return code
 }

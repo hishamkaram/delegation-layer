@@ -10,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
+	"github.com/hishamkaram/delegation-layer/internal/tui/presentation/taskstate"
 	"github.com/hishamkaram/delegation-layer/internal/tui/tasks/internal/rowfixture"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
 )
@@ -104,7 +105,7 @@ func TestDetailsSayWhatAWorkingTaskDoes(t *testing.T) {
 func TestColumnsShowEveryStateInFull(t *testing.T) {
 	columns := Columns()
 	for index, values := range map[int][]string{
-		2: {"not observed", stateText(activity.WaitingForYou), "! " + stateText(activity.Unknown)},
+		2: {"not observed", taskstate.Text(activity.WaitingForYou), "! " + taskstate.Text(activity.Unknown)},
 		3: {"! not observed", "! " + task.AdmissionNotAdmitted.String(), "! " + task.AdmissionAdmitted.String()},
 		4: {"! not observed", "! " + task.PublicationCommitted.String(), "! " + task.PublicationRejected.String()},
 	} {

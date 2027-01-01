@@ -150,8 +150,9 @@ func (r *Reader) drop() { r.pending, r.searched = nil, 0 }
 
 func (r *Reader) line(data []byte) *Line {
 	r.number++
-	message, err := decode(data)
-	return &Line{Number: r.number, Message: message, Err: err}
+	line, err := decode(data)
+	line.Number, line.Err = r.number, err
+	return &line
 }
 
 func (r *Reader) refuse() *Line {

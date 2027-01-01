@@ -39,7 +39,9 @@ const (
 
 // Record is one line. A watch that starts again after Cursor continues with
 // the next record. The interaction journal, the common output, native stdout and
-// native stderr each keep their own order; there is none between them.
+// native stderr each keep their own order. A question, message or delivery with
+// StdoutBytes also comes after the stdout lines that end within so many bytes,
+// and before the later ones. There is no other order between them.
 type Record struct {
 	SchemaVersion int    `json:"schema_version"`
 	Type          Type   `json:"type"`
@@ -71,10 +73,12 @@ const (
 // State is what is true now, not history. It is sent first and again whenever
 // it changes.
 type State struct {
-	Activity  activity.State                       `json:"activity"`
-	Accepts   []string                             `json:"accepts"`
-	Questions []taskinteraction.InteractionRequest `json:"questions"`
-	Output    OutputForm                           `json:"output"`
+	Activity activity.State `json:"activity"`
+	Accepts  []string       `json:"accepts"`
+	// Unavailable says why a task that has not ended takes no reply or steer.
+	Unavailable map[string]taskinteraction.UnavailableReason `json:"unavailable,omitempty"`
+	Questions   []taskinteraction.InteractionRequest         `json:"questions"`
+	Output      OutputForm                                   `json:"output"`
 	// OutputHint says how to see output that has no common form.
 	OutputHint string `json:"output_hint,omitempty"`
 }
@@ -82,17 +86,20 @@ type State struct {
 // Question identifies a question by its sequence; a provider can use the same
 // request ID again.
 type Question struct {
-	Sequence uint64 `json:"sequence"`
+	Sequence    uint64 `json:"sequence"`
+	StdoutBytes *int64 `json:"stdout_bytes,omitempty"`
 	taskinteraction.InteractionRequest
 }
 
 type Message struct {
-	Sequence uint64 `json:"sequence"`
+	Sequence    uint64 `json:"sequence"`
+	StdoutBytes *int64 `json:"stdout_bytes,omitempty"`
 	taskinteraction.InteractionMessage
 }
 
 type Delivery struct {
-	Sequence uint64 `json:"sequence"`
+	Sequence    uint64 `json:"sequence"`
+	StdoutBytes *int64 `json:"stdout_bytes,omitempty"`
 	taskinteraction.InteractionDelivery
 }
 
@@ -142,6 +149,10 @@ type End struct {
 	Undelivered  []taskinteraction.InteractionDelivery `json:"undelivered,omitempty"`
 	Continuation *currentview.CurrentContinuation      `json:"continuation,omitempty"`
 }
+
+// CollectRequired is the code of a watch that stopped because `delegate collect`
+// has to save the result.
+const CollectRequired = "collect_required"
 
 // Error says why a watch stopped before the end, or inside a Submission why a
 // line has no delivery. A stopped watch can continue after its cursor once the

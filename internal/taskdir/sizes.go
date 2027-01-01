@@ -2,6 +2,7 @@ package taskdir
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -55,10 +56,18 @@ func (td *TaskDir) sealedSizesMatch(manifest []rawmanifest.RawManifestEntry) boo
 }
 
 func (td *TaskDir) sizeMatches(name string, size int64) bool {
+	found, err := td.fileSize(name)
+	return err == nil && found == size
+}
+
+func (td *TaskDir) fileSize(name string) (int64, error) {
 	file, err := td.store.openFile(filepath.Join(td.Dir, name), os.O_RDONLY)
 	if err != nil {
-		return false
+		return 0, err
 	}
 	info, err := file.Stat()
-	return file.Close() == nil && err == nil && info.Size() == size
+	if err = errors.Join(err, file.Close()); err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
 }

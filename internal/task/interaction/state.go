@@ -30,7 +30,7 @@ var (
 // CurrentVersion is the journal version this release's runner declares in its
 // ready event. A runner rejects any field added after its own version. A journal
 // without a version belongs to a release that had none.
-const CurrentVersion = 3
+const CurrentVersion = 4
 
 // MaxQuestionBytes bounds the questions of one request as the journal writes
 // them. A request within it always fits an interaction with nothing else open.
@@ -62,6 +62,16 @@ func (c InteractionCapabilities) AcceptsVersion2() bool { return c.Version >= 2 
 // choice limits and dismissals.
 func (c InteractionCapabilities) AcceptsVersion3() bool { return c.Version >= 3 }
 
+// AcceptsVersion4 reports whether the task's runner can read how much output an
+// event followed.
+func (c InteractionCapabilities) AcceptsVersion4() bool { return c.Version >= 4 }
+
+// readable reports a journal version that this release reads. No release wrote
+// version 1.
+func (c InteractionCapabilities) readable() bool {
+	return c.Version == 0 || c.Version >= 2 && c.Version <= CurrentVersion
+}
+
 // InteractionQuestion offers Options, which are answered by their own text, or
 // Choices, which are answered by their value. It never offers both.
 type InteractionQuestion struct {
@@ -89,6 +99,9 @@ type InteractionRequest struct {
 	Blocking  bool                  `json:"blocking"`
 	// Dismissible means a reply may decline or cancel instead of answering.
 	Dismissible bool `json:"dismissible,omitempty"`
+	// Sequence is the event that asked. Reading the journal sets it; the saved
+	// request does not hold it. It tells apart two requests with the same ID.
+	Sequence uint64 `json:"-"`
 }
 
 // InteractionMessage is immutable once admitted to a task inbox. An empty
@@ -128,6 +141,10 @@ type InteractionEvent struct {
 	Message      *InteractionMessage      `json:"message,omitempty"`
 	Delivery     *InteractionDelivery     `json:"delivery,omitempty"`
 	Capabilities *InteractionCapabilities `json:"capabilities,omitempty"`
+	// StdoutBytes is how much stdout was captured when the event was saved. It
+	// orders events and output for a reader and proves nothing. A runner that
+	// does not accept version 4 leaves it out.
+	StdoutBytes *int64 `json:"stdout_bytes,omitempty"`
 }
 
 // InteractionState is derived from the journal and never saved.
@@ -174,6 +191,9 @@ func ApplyInteractionEvent(state *InteractionState, event InteractionEvent) erro
 	if err := applyInteractionEvent(state, event); err != nil {
 		return err
 	}
+	if event.StdoutBytes != nil && (*event.StdoutBytes < 0 || !state.Capabilities.AcceptsVersion4()) {
+		return ErrInteractionRequest
+	}
 	state.Cursor = event.Sequence
 	return nil
 }
@@ -183,7 +203,7 @@ func applyInteractionEvent(state *InteractionState, event InteractionEvent) erro
 	case "ready":
 		return applyInteractionReady(state, event)
 	case "request":
-		return applyInteractionRequest(state, event.Request)
+		return applyInteractionRequest(state, event)
 	case "resolved":
 		if !slices.ContainsFunc(state.PendingRequests, func(r InteractionRequest) bool { return r.ID == event.RequestID }) {
 			return ErrInteractionRequest
@@ -205,8 +225,8 @@ func applyInteractionReady(state *InteractionState, event InteractionEvent) erro
 	if event.TurnID == "" || event.Capabilities == nil || state.TurnID != "" {
 		return ErrInteractionConflict
 	}
-	if version := event.Capabilities.Version; version != 0 && version != 2 && version != CurrentVersion {
-		return fmt.Errorf("%w: interaction version %d", recordfault.ErrUnsupportedSchema, version)
+	if !event.Capabilities.readable() {
+		return fmt.Errorf("%w: interaction version %d", recordfault.ErrUnsupportedSchema, event.Capabilities.Version)
 	}
 	if event.Deadline != "" {
 		if err := recordtime.Validate(event.Deadline); err != nil {
@@ -218,7 +238,8 @@ func applyInteractionReady(state *InteractionState, event InteractionEvent) erro
 	return nil
 }
 
-func applyInteractionRequest(state *InteractionState, request *InteractionRequest) error {
+func applyInteractionRequest(state *InteractionState, event InteractionEvent) error {
+	request := event.Request
 	if request == nil || request.ID == "" || request.TurnID == "" || request.TurnID != state.TurnID || !state.Capabilities.Clarification {
 		return ErrInteractionRequest
 	}
@@ -231,7 +252,9 @@ func applyInteractionRequest(state *InteractionState, request *InteractionReques
 	if err := validateInteractionQuestions(request.Questions, state.Capabilities); err != nil {
 		return err
 	}
-	state.PendingRequests = append(state.PendingRequests, *request)
+	asked := *request
+	asked.Sequence = event.Sequence
+	state.PendingRequests = append(state.PendingRequests, asked)
 	return nil
 }
 
@@ -341,8 +364,8 @@ func ValidateInteractionMessage(message InteractionMessage, state InteractionSta
 	case "steer":
 		return validateInteractionSteer(message, state)
 	case "reply":
-		if !state.Capabilities.Clarification {
-			return &UnavailableError{Reason: ClarificationUnsupported}
+		if reason := state.Refuses(message.Kind); reason != "" {
+			return &UnavailableError{Reason: reason}
 		}
 		if message.Text != "" {
 			return ErrInteractionRequest
@@ -375,22 +398,35 @@ func validateInteractionAnswers(answers map[string][]string, questions []Interac
 		if !present && question.Optional {
 			continue
 		}
-		if !present || !question.limit().Allows(question.Multiple, len(values)) {
+		if !present {
 			return mismatchedAnswer(question)
 		}
-		answered++
-		for index, value := range values {
-			if err := validateInteractionAnswer(value, question); err != nil {
-				return err
-			}
-			// Earlier releases saved repeated values, and their journals stay readable.
-			if capabilities.AcceptsVersion3() && slices.Contains(values[:index], value) {
-				return mismatchedAnswer(question)
-			}
+		// Earlier releases saved repeated values, and their journals stay readable.
+		if err := question.accepts(values, capabilities.AcceptsVersion3()); err != nil {
+			return err
 		}
+		answered++
 	}
 	if answered != len(answers) {
 		return fmt.Errorf("%w: %w: unknown question", ErrInteractionRequest, selection.ErrMismatch)
+	}
+	return nil
+}
+
+// Accepts says why these values do not answer the question.
+func (q InteractionQuestion) Accepts(values []string) error { return q.accepts(values, true) }
+
+func (q InteractionQuestion) accepts(values []string, distinct bool) error {
+	if !q.limit().Allows(q.Multiple, len(values)) {
+		return mismatchedAnswer(q)
+	}
+	for index, value := range values {
+		if err := validateInteractionAnswer(value, q); err != nil {
+			return err
+		}
+		if distinct && slices.Contains(values[:index], value) {
+			return mismatchedAnswer(q)
+		}
 	}
 	return nil
 }
@@ -412,8 +448,8 @@ func validateInteractionAnswer(value string, question InteractionQuestion) error
 }
 
 func validateInteractionSteer(message InteractionMessage, state InteractionState) error {
-	if !state.Capabilities.Steering {
-		return &UnavailableError{Reason: SteeringUnsupported}
+	if reason := state.Refuses(message.Kind); reason != "" {
+		return &UnavailableError{Reason: reason}
 	}
 	if strings.TrimSpace(message.Text) == "" || len(message.Text) > task.MaxBriefSize || !utf8.ValidString(message.Text) || message.RequestID != "" || message.Action != "" || len(message.Answers) != 0 {
 		return ErrInteractionRequest

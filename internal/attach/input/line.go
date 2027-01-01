@@ -34,7 +34,9 @@ type Line struct {
 	// Number counts the lines of this input from 1.
 	Number  uint64
 	Message taskinteraction.InteractionMessage
-	Err     *LineError
+	// QuestionSequence names the question that a reply answers, if it says so.
+	QuestionSequence uint64
+	Err              *LineError
 }
 
 func tooLong() *LineError {
@@ -56,6 +58,7 @@ type message struct {
 	Kind      string              `json:"kind"`
 	ID        string              `json:"id"`
 	RequestID *string             `json:"request_id,omitempty"`
+	Question  *uint64             `json:"question_sequence,omitempty"`
 	Answers   map[string][]string `json:"answers,omitempty"`
 	Action    *string             `json:"action,omitempty"`
 	Text      *string             `json:"text,omitempty"`
@@ -64,35 +67,34 @@ type message struct {
 
 // decode checks what the reply and steer commands check in their arguments.
 // Whether the task takes the message is decided where every message is saved.
-func decode(data []byte) (taskinteraction.InteractionMessage, *LineError) {
-	var none taskinteraction.InteractionMessage
+func decode(data []byte) (Line, *LineError) {
 	// The JSON decoder would replace invalid bytes instead of refusing them.
 	if !utf8.Valid(data) {
-		return none, invalid(errors.New("it is not valid UTF-8"))
+		return Line{}, invalid(errors.New("it is not valid UTF-8"))
 	}
 	var read message
 	if err := controlrecord.DecodeStrict(data, &read); err != nil {
-		return none, invalid(err)
+		return Line{}, invalid(err)
 	}
 	if err := recordid.ValidateTaskID(read.ID); err != nil {
-		return none, invalid(errors.New("its id must be 32 lowercase hexadecimal characters"))
+		return Line{}, invalid(errors.New("its id must be 32 lowercase hexadecimal characters"))
 	}
 	if err := author.Validate(read.Author); err != nil {
-		return none, invalid(err)
+		return Line{}, invalid(err)
 	}
-	decoded := taskinteraction.InteractionMessage{ID: read.ID, Kind: read.Kind, Author: read.Author}
-	if decoded.Author == "" {
-		decoded.Author = author.CLI
+	decoded := Line{Message: taskinteraction.InteractionMessage{ID: read.ID, Kind: read.Kind, Author: read.Author}}
+	if decoded.Message.Author == "" {
+		decoded.Message.Author = author.CLI
 	}
 	switch read.Kind {
 	case "reply":
 		refused := read.reply(&decoded)
 		return decoded, refused
 	case "steer":
-		if read.Text == nil || read.RequestID != nil || read.Answers != nil || read.Action != nil {
-			return decoded, invalid(errors.New("a steer has text, and no request_id, answers or action"))
+		if read.Text == nil || read.RequestID != nil || read.Question != nil || read.Answers != nil || read.Action != nil {
+			return decoded, invalid(errors.New("a steer has text, and no request_id, question_sequence, answers or action"))
 		}
-		decoded.Text = *read.Text
+		decoded.Message.Text = *read.Text
 		return decoded, nil
 	default:
 		return decoded, invalid(errors.New("its kind must be reply or steer"))
@@ -100,7 +102,7 @@ func decode(data []byte) (taskinteraction.InteractionMessage, *LineError) {
 }
 
 // reply fills in an answer to a question, or the way it ends without one.
-func (m message) reply(decoded *taskinteraction.InteractionMessage) *LineError {
+func (m message) reply(decoded *Line) *LineError {
 	if m.RequestID == nil || *m.RequestID == "" || (m.Answers == nil) == (m.Action == nil) || m.Text != nil {
 		return invalid(errors.New("a reply has request_id and either answers or action, and no text"))
 	}
@@ -108,8 +110,14 @@ func (m message) reply(decoded *taskinteraction.InteractionMessage) *LineError {
 		if *m.Action != dismissal.Decline && *m.Action != dismissal.Cancel {
 			return invalid(errors.New("its action must be decline or cancel"))
 		}
-		decoded.Action = *m.Action
+		decoded.Message.Action = *m.Action
 	}
-	decoded.RequestID, decoded.Answers = *m.RequestID, m.Answers
+	if m.Question != nil {
+		if *m.Question == 0 {
+			return invalid(errors.New("its question_sequence must be the sequence of a question"))
+		}
+		decoded.QuestionSequence = *m.Question
+	}
+	decoded.Message.RequestID, decoded.Message.Answers = *m.RequestID, m.Answers
 	return nil
 }

@@ -46,7 +46,9 @@ func (s *session) settle(ctx context.Context, decision ending.Decision) (exit in
 		return 0, false, nil
 	}
 	s.journal.read(ctx)
-	if _, err = s.deliver(ctx, true); err != nil {
+	// Nobody saves a message any more, so nothing holds stdout back.
+	size, err := s.observeStdout(ctx)
+	if _, err = s.deliver(ctx, horizon{size: size, err: err}, true); err != nil {
 		return 0, false, err
 	}
 	if err = s.requireWhole(ctx, observed.Evidence.Inspection); err != nil {
