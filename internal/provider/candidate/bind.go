@@ -9,6 +9,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
@@ -44,7 +45,7 @@ func bindCatalogFinalizer(request taskspec.TaskRecord, candidate *ProfileCandida
 	candidate.Finalize = func(facts json.RawMessage, now time.Time) (providerprofile.PreparedProfile, error) {
 		profile, finalizeErr := source.Finalize(facts, now)
 		if finalizeErr != nil {
-			return providerprofile.PreparedProfile{}, fmt.Errorf("%w: %w", providercontract.ErrProfileUnavailable, finalizeErr)
+			return providerprofile.PreparedProfile{}, prooferr.WithClass(providercontract.ErrProfileUnavailable, finalizeErr)
 		}
 		if profile.Plan.Directory != source.Directory || !slices.Equal(profile.WritableRoots, source.WritableRoots) {
 			return providerprofile.PreparedProfile{}, taskfault.ErrIdentityMismatch
@@ -70,7 +71,7 @@ func bindCatalogAdmission(request taskspec.TaskRecord, candidate *ProfileCandida
 	candidate.Admit = func() (providerprofile.PreparedProfile, error) {
 		profile, admitErr := source.AdmissionProfile(request)
 		if admitErr != nil {
-			return providerprofile.PreparedProfile{}, fmt.Errorf("%w: %w", providercontract.ErrProfileUnavailable, admitErr)
+			return providerprofile.PreparedProfile{}, prooferr.WithClass(providercontract.ErrProfileUnavailable, admitErr)
 		}
 		if _, resolveErr := registry.Resolve(profile.Plan.Predicate); resolveErr != nil {
 			return providerprofile.PreparedProfile{}, fmt.Errorf("%w: provider returned an unregistered predicate: %w", providercontract.ErrProfileUnavailable, resolveErr)

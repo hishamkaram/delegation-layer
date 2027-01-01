@@ -4,8 +4,10 @@ import (
 	"errors"
 
 	admissionstatic "github.com/hishamkaram/delegation-layer/internal/admission/static"
+	"github.com/hishamkaram/delegation-layer/internal/config"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	providerrefusal "github.com/hishamkaram/delegation-layer/internal/provider/refusal"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
 const (
@@ -51,7 +53,7 @@ func Preflight(observed admissionstatic.PreflightResult, err error) (Report, str
 // PreflightRejection classifies only observed static facts. It makes no
 // claim about live authentication or whether a provider turn can execute.
 func PreflightRejection(observed admissionstatic.PreflightResult, err error) string {
-	if observed.Stage == admissionstatic.PreflightPlacement || providerrefusal.StateRootOverlap(err) {
+	if observed.Stage == admissionstatic.PreflightPlacement || providerrefusal.StateRootOverlap(err) || prooferr.Explains(config.ErrRootWorkspaceOverlap, err) {
 		return providerrefusal.StatePlacementRejected
 	}
 	if errors.Is(err, providercontract.ErrAuthenticationBlocked) {

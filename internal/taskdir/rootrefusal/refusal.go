@@ -39,6 +39,8 @@ func Directory(err error) error {
 		return refused
 	}
 	switch {
+	case every(err, fs.ErrPermission):
+		return refuse(AccessDenied, rootName, "The operating system denied access to the state root. Check --root, the owner and mode of its directory, which must be 0700, and the permissions of each folder above it.", err)
 	case task.RecordAbsent(err):
 		return refuse(NotInitialized, recordName, "The state root directory does not exist. Check --root; a dispatch creates a new state root.", err)
 	case every(err, unix.ENOTDIR):
@@ -55,6 +57,8 @@ func Record(err error) error {
 		return refused
 	}
 	switch {
+	case every(err, fs.ErrPermission):
+		return fileDenied(recordName, err)
 	case task.RecordAbsent(err):
 		return refuse(NotInitialized, recordName, "The state root is not initialized: it has no root.json. Check --root; a dispatch initializes a new state root.", err)
 	case every(err, unix.ELOOP):
@@ -78,6 +82,9 @@ func Content(err error) error {
 func Lock(err error) error {
 	if refused, known := common(err); known {
 		return refused
+	}
+	if every(err, fs.ErrPermission) {
+		return fileDenied(lockName, err)
 	}
 	if task.RecordAbsent(err) {
 		return refuse(Invalid, lockName, "The state root is incomplete: its .maintenance.lock is missing. Check --root, or restore the state root from a backup.", err)
@@ -111,7 +118,7 @@ func common(err error) (error, bool) {
 	if undecided(err) {
 		return err, true
 	}
-	if metadata, unsafe := unsafeMetadata(err); unsafe {
+	if metadata, unsafe := privatefile.UnsafeOnly(err); unsafe {
 		if metadata.WrongType && !metadata.Directory {
 			return notRegular(metadata.Name(), err), true
 		}
@@ -119,9 +126,6 @@ func common(err error) (error, bool) {
 			return refuse(Unsafe, rootName, "Delegate refuses the state root: its directory must belong to you with mode 0700. Check its owner, then run chmod 700 on it.", err), true
 		}
 		return refuse(Unsafe, metadata.Name(), "Delegate refuses the state root: its "+metadata.Name()+" must be a file that belongs to you with mode 0600. Check its owner, then run chmod 600 on it.", err), true
-	}
-	if every(err, fs.ErrPermission) {
-		return refuse(AccessDenied, rootName, "The operating system denied access to the state root. Check --root, the owner and mode of its directory, which must be 0700, and the permissions of each folder above it.", err), true
 	}
 	return nil, false
 }
@@ -135,18 +139,13 @@ func every(err, target error) bool {
 	return prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, target) })
 }
 
-func unsafeMetadata(err error) (*privatefile.MetadataError, bool) {
-	var metadata *privatefile.MetadataError
-	if !errors.As(err, &metadata) {
-		return nil, false
-	}
-	return metadata, prooferr.AllErrorCauses(err, func(cause error) bool {
-		return prooferr.DecisionIs(cause, task.ErrEvidenceFault) || errors.Is(cause, metadata)
-	})
-}
-
 func notRegular(name string, cause error) error {
 	return refuse(Invalid, name, "The state root's "+name+" is not a regular file. Check --root, or restore the state root from a backup.", cause)
+}
+
+// fileDenied refuses a file in a root directory that was already opened.
+func fileDenied(name string, cause error) error {
+	return refuse(AccessDenied, name, "The operating system denied access to the state root's "+name+". It must be a file that belongs to you with mode 0600; check its owner and mode, and those of the state root, which must be 0700.", cause)
 }
 
 func refuse(reason, name, message string, cause error) error {

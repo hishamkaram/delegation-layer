@@ -2,6 +2,7 @@ package taskreadcommand_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/readresponse"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/taskfiles"
 
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
 )
 
@@ -46,6 +48,10 @@ func TestARefusedConnectorReadSaysWhatToChange(t *testing.T) {
 	store, _, request := lifecyclefixture.NewAppTestTask(t, true)
 	plain, guard := t.TempDir(), strings.Repeat("a", 64)
 	absent := filepath.Join(plain, "none.json")
+	oversized, repeated := filepath.Join(plain, "oversized.json"), filepath.Join(plain, "repeated.json")
+	if err := errors.Join(os.WriteFile(oversized, bytes.Repeat([]byte(" "), controlrecord.MaxControlRecordSize+1), 0o600), os.WriteFile(repeated, []byte(`{"version":1,"version":1}`), 0o600)); err != nil {
+		t.Fatal(err)
+	}
 	for name, test := range map[string]struct {
 		argv               []string
 		code, reason, want string
@@ -54,6 +60,9 @@ func TestARefusedConnectorReadSaysWhatToChange(t *testing.T) {
 		"open root":             {[]string{"task-read", "show", request.TaskID, "--root", looseRoot(t), "--expected-root", guard}, "observation_failed", "state_root_unsafe", "chmod 700"},
 		"missing request":       {[]string{"native-read", "schedules", "--root", store.Root, "--expected-root", guard, "--request", absent}, "invalid_request", "input_file_not_found", "Check its path"},
 		"directory request":     {[]string{"native-read", "schedules", "--root", store.Root, "--expected-root", guard, "--request", plain}, "invalid_request", "input_file_not_regular", "Pass a file"},
+		"oversized request":     {[]string{"native-read", "schedules", "--root", store.Root, "--expected-root", guard, "--request", oversized}, "invalid_request", "input_too_large", "larger than 1 MiB"},
+		"repeated field":        {[]string{"native-read", "schedules", "--root", store.Root, "--expected-root", guard, "--request", repeated}, "invalid_request", "input_json_invalid", "repeated"},
+		"request below a file":  {[]string{"native-read", "schedules", "--root", store.Root, "--expected-root", guard, "--request", repeated + "/none"}, "invalid_request", "input_unreadable", "Check its path"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer

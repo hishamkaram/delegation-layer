@@ -136,7 +136,7 @@ func TestFilesystemRequestFileIsStrictBoundedAndRegular(t *testing.T) {
 	for contents, reason := range map[string]string{
 		"{":                                 "input_json_invalid",
 		`{"unexpected":"private sentinel"}`: "input_json_invalid",
-		strings.Repeat(" ", controlrecord.MaxControlRecordSize+1): "input_json_invalid",
+		strings.Repeat(" ", controlrecord.MaxControlRecordSize+1): "input_too_large",
 	} {
 		path := filepath.Join(t.TempDir(), "request.json")
 		testfile.Write(t, path, []byte(contents))

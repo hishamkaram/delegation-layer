@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -552,9 +553,11 @@ func (f *interactionUnlockFault) OnFlock(path string, operation int) error {
 func TestARecordFaultIsSealedAsDelegatesOwn(t *testing.T) {
 	const own = "interactive protocol did not complete: delegate could not use its interaction record: "
 	for line, test := range map[string]struct {
-		breakLock, own bool
+		breakLock, breakJournal, own bool
 	}{
 		"ask q1\n":                   {breakLock: true, own: true},
+		"ask q2\n":                   {breakJournal: true, own: true},
+		"ask q3\nask q3\n":           {},
 		"malformed\n":                {},
 		"size 300000\n":              {},
 		"size 600000\n":              {},
@@ -565,6 +568,9 @@ func TestARecordFaultIsSealedAsDelegatesOwn(t *testing.T) {
 		_, c := preparedInteraction(t, fault)
 		runfixture.Require(t, c.consume([]byte("ready\n")))
 		fault.armed = test.breakLock
+		if test.breakJournal {
+			repeatSavedEvent(t, c.td)
+		}
 		budget, _ := armBudget(expiry.RealClock{}, time.Minute, Options{})
 		c.start(budget, expiry.RealClock{}, nil)
 		c.Observe([]byte(line))
@@ -579,6 +585,18 @@ func TestARecordFaultIsSealedAsDelegatesOwn(t *testing.T) {
 		budget.complete(Options{})
 		runfixture.Require(t, budget.await())
 	}
+}
+
+// repeatSavedEvent damages the journal with an event that no writer could have
+// saved: reading it conflicts with the event before it.
+func repeatSavedEvent(t *testing.T, td *taskdir.TaskDir) {
+	t.Helper()
+	path := func(sequence int) string {
+		return filepath.Join(td.Dir, "interaction", fmt.Sprintf("%020d.json", sequence))
+	}
+	first, err := os.ReadFile(path(1))
+	runfixture.Require(t, err)
+	runfixture.Require(t, os.WriteFile(path(2), bytes.Replace(first, []byte(`"sequence":1`), []byte(`"sequence":2`), 1), 0o600))
 }
 
 func TestEndedInteractionDoesNotHideALockFault(t *testing.T) {

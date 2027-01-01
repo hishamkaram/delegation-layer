@@ -8,6 +8,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	schedulecommand "github.com/hishamkaram/delegation-layer/internal/scheduler/command"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
 func Read(path string, readBrief func(string) ([]byte, error)) ([]byte, error) {
@@ -27,7 +28,8 @@ func Read(path string, readBrief func(string) ([]byte, error)) ([]byte, error) {
 }
 
 func Classify(err error) error {
-	if invalidInput(err) {
+	var unreachable *config.UnreachableError
+	if invalidInput(err) || errors.As(err, &unreachable) && prooferr.Explains(unreachable, err) {
 		return schedulecommand.InvalidInput(err)
 	}
 	return err

@@ -11,6 +11,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
+	workspaceresult "github.com/hishamkaram/delegation-layer/internal/workspaces/result"
 )
 
 // inputRefusals name the operand a request got wrong. The failure code stays
@@ -24,7 +25,7 @@ var inputRefusals = []struct {
 	{config.ErrBriefNotRegular, "brief_not_regular", "The brief is not a regular file. Pass one text file with --brief, not a directory or a symbolic link."},
 	{config.ErrBriefTooLarge, "brief_too_large", "The brief is larger than 8 MiB. Shorten it, or name the files that the task should read instead."},
 	{config.ErrBriefEmpty, "brief_empty", "The brief is empty. Write the task's instructions in it."},
-	{config.ErrInvalidCwd, cwdUnavailableReason, "Delegate cannot use the working directory: it must be an existing directory that you can open. Check the path given with --cwd."},
+	{config.ErrInvalidCwd, cwdUnavailableReason, "Delegate cannot use the working directory: it must be an existing directory that you can enter. Check the path given with --cwd; continue uses the directory of the earlier task."},
 	{config.ErrRootWorkspaceOverlap, providerrefusal.StatePlacementRejected, "The state root and the working directory overlap, so a task could write Delegate's own records. Choose a --cwd or a --root outside the other."},
 }
 
@@ -35,7 +36,7 @@ const (
 	// noReadyProviderReason marks an automatic selection that refused every provider.
 	noReadyProviderReason = "no_ready_provider"
 
-	writableStateRootMessage = "The state root lies in, or contains, a directory that the selected provider can write, so Delegate refuses it. Choose a --root outside the provider's own directories."
+	writableStateRootMessage = "The state root lies in, or contains, a directory that the selected provider can write, so Delegate refuses it. Choose a --root outside every directory that the provider can write."
 	missingExecutableMessage = "The provider CLI %q is not on the PATH of this command. Install it, or add its directory to PATH, then try again."
 	noReadyProviderMessage   = "No provider is ready for this request. Run delegate preflight --provider ID with the same options to see why one is refused, or select one with --provider."
 )
@@ -49,6 +50,10 @@ var deniedOperands = map[string]string{
 
 // explainOperand names the operand that explains the whole error.
 func explainOperand(err error) (reason, message string) {
+	if workspaceresult.SourceCwdUnavailable(err) {
+		// The helper that copies the directory keeps its cause to itself.
+		err = config.ErrInvalidCwd
+	}
 	var unreachable *config.UnreachableError
 	errors.As(err, &unreachable)
 	for _, refusal := range inputRefusals {

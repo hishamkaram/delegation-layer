@@ -547,10 +547,10 @@ func (c *interactiveInvocation) queue(frame interactionFrame) error {
 
 func (c *interactiveInvocation) deliver() error {
 	message, err := c.td.NextInteraction()
-	if refusedOnly(err, taskinteraction.ErrInteractionClosed) {
+	if taskinteraction.RefusedOnly(err, taskinteraction.ErrInteractionClosed) {
 		return c.endClosedInbox()
 	}
-	if refusedOnly(err, taskinteraction.ErrInteractionUnavailable) {
+	if taskinteraction.RefusedOnly(err, taskinteraction.ErrInteractionUnavailable) {
 		return nil
 	}
 	if err != nil || message == nil {
@@ -608,20 +608,11 @@ func (c *interactiveInvocation) record(event taskinteraction.InteractionEvent) e
 }
 
 // recordFault marks a fault of the interaction record as the cause that ends a
-// conversation. An event that the record refuses, and a fault after the
+// conversation. An event that the record only refuses, and a fault after the
 // conversation already failed, have another cause.
 func (c *interactiveInvocation) recordFault(err error) error {
-	if err == nil || c.failed {
+	if err == nil || c.failed || taskinteraction.EventRefused(err) {
 		return err
-	}
-	var tooLarge *taskinteraction.EventTooLargeError
-	if errors.As(err, &tooLarge) && prooferr.Explains(tooLarge, err) {
-		return err
-	}
-	for _, refusal := range []error{taskinteraction.ErrInteractionRequest, taskinteraction.ErrInteractionConflict, taskinteraction.ErrInteractionClosed} {
-		if prooferr.DecisionIs(err, refusal) {
-			return err
-		}
 	}
 	return &transport.RecordFaultError{Cause: err}
 }
@@ -654,12 +645,6 @@ func (c *interactiveInvocation) writerEnded() error {
 			return err
 		}
 	}
-}
-
-// refusedOnly reports whether err is the refusal alone. A lock or storage fault
-// beside it fails the turn, as that fault does on its own.
-func refusedOnly(err, refusal error) bool {
-	return prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, refusal) })
 }
 
 // syncSilencePause tells the budget owner whether a person's answer is awaited.

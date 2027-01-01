@@ -128,7 +128,7 @@ func TestModelsGenericFailureUsesNeutralMessage(t *testing.T) {
 		want string
 	}{
 		{name: "unmapped stage", err: admissionfailure.WithStage("open-state", fmt.Errorf("%s: %w", modelfixture.Canary, errors.New("state busy"))), code: "dispatch_failed", want: "Delegate could not complete the operation. Report this failure with its stage, which names the step that failed."},
-		{name: "provider preparation", err: admissionfailure.WithStage("prepare-provider", fmt.Errorf("%s: %w", modelfixture.Canary, errors.New("rejected"))), code: "provider_preparation_failed", want: "Delegate could not prepare the selected provider. Run delegate preflight --provider ID with the same options to see why it is refused."},
+		{name: "provider preparation", err: admissionfailure.WithStage("prepare-provider", fmt.Errorf("%s: %w", modelfixture.Canary, errors.New("rejected"))), code: "provider_preparation_failed", want: "Delegate could not prepare the selected provider. Run delegate preflight --provider ID with the same options; if it shows no refusal, report this failure with its stage."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			failure := dispatchfailure.Classify(test.err, "not_created")

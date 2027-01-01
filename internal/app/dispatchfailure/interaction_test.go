@@ -84,3 +84,12 @@ func TestExplicitInteractiveRefusalDoesNotBlameTheDefault(t *testing.T) {
 		t.Fatalf("explicit choice was blamed on the default: %+v", got)
 	}
 }
+
+// A fault beside the refused default is not corrected by --interactive=false.
+func TestDefaultRefusalDoesNotHideAFaultBesideIt(t *testing.T) {
+	err := errors.Join(defaultRefusal(t, "workspace-write", "/private/workspace"), errors.New("close"))
+	got := dispatchfailure.Classify(err, "not_created")
+	if got.Code != "unsupported_option" || got.ReasonCode != "" || strings.Contains(dispatchfailure.PresentationError("dispatch", "not_created", err).Error(), "only --interactive=false") {
+		t.Fatalf("a mixed refusal names only the default: %+v", got)
+	}
+}

@@ -34,8 +34,7 @@ func Run(ctx context.Context, a commandinput.Values, input io.Reader, stdout io.
 			failure.Code, failure.Retryable, code = workspacefiles.Timeout, true, 1
 		}
 		refused := Envelope{SchemaVersion: 1, Command: "filesystem", Failure: failure}
-		var unusable *controlinput.Error
-		if errors.As(err, &unusable) {
+		if unusable := controlinput.Of(err); unusable != nil {
 			failure.ReasonCode, refused.Error = unusable.ReasonCode, unusable.Error()
 		}
 		return write(stdout, refused, code)

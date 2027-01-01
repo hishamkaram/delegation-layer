@@ -2,6 +2,7 @@ package taskread
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"syscall"
 
@@ -22,6 +23,7 @@ const (
 	savedTaskDiffers     = "The saved task does not match the values given with this command. Check the task ID, the --expected values and the origin or descriptor file."
 	neededEntryAbsent    = "A file, folder or record that this command needs does not exist. Check --root and every ID and path that the command names."
 	systemRefused        = "The operating system refused or failed a file operation that this command needs. Check the permissions and disk of the state root and of every path that the command names, then report this failure."
+	unsafeEntryRefused   = "Delegate refuses the saved %s: it must belong to you with mode %s. Check its owner, then run chmod %[2]s on it in the state root."
 	taskRecordsDamaged   = "The task exists, but its saved records are missing, changed or contradict each other. Keep them and report this failure."
 	taskRecordsUnreached = "Delegate could not read the saved records. Check the permissions and disk of the state root, then report this failure."
 )
@@ -39,7 +41,12 @@ func causeMessage(code Code, err error) string {
 	var reused *taskinteraction.MessageReusedError
 	var pastEnd *taskinteraction.CursorPastEndError
 	switch code {
-	case RootMismatch, EvidenceInvalid:
+	case RootMismatch:
+		return identityMessage(err)
+	case EvidenceInvalid:
+		if name, folder, unsafe := taskdir.UnsafeEntry(err); unsafe {
+			return unsafeEntryMessage(name, folder)
+		}
 		return identityMessage(err)
 	case InteractionConflict:
 		if errors.As(err, &reused) {
@@ -58,6 +65,13 @@ func causeMessage(code Code, err error) string {
 	case InvalidRequest, TaskNotFound, TaskPruned, SupervisorUnavailable, ControlBusy, UnsupportedFeature, InteractionUnavailable, InteractionClosed, LogObjectReplaced, LogTruncated, InvalidCursor, ResultUnavailable, Cancelled:
 	}
 	return ""
+}
+
+func unsafeEntryMessage(name string, folder bool) string {
+	if folder {
+		return fmt.Sprintf(unsafeEntryRefused, "folder "+name, "0700")
+	}
+	return fmt.Sprintf(unsafeEntryRefused, "file "+name, "0600")
 }
 
 func identityMessage(err error) string {
@@ -87,14 +101,15 @@ func operationMessage(err error) string {
 	}
 }
 
-// taskEvidenceFailure classifies a failed read of an existing task's own records.
-func taskEvidenceFailure(err error) *Error {
+// taskEvidenceFailure classifies a failed read of a task's own records. Only a
+// read that found the task may say that it exists.
+func taskEvidenceFailure(err error, exists bool) *Error {
 	result := Classify("evidence", err)
 	switch {
 	case result.Code != EvidenceInvalid || result.Message != "":
 	case systemFault(err):
 		result.Message = taskRecordsUnreached
-	default:
+	case exists:
 		result.Message = taskRecordsDamaged
 	}
 	return result

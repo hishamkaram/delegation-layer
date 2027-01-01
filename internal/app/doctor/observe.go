@@ -226,7 +226,7 @@ func (o *doctorObservation) openRoot(root string, registry func() predicate.Regi
 		o.issue("root", refused.ReasonCode, refused.Error(), false)
 	default:
 		o.report.Root.Status = "observation_incomplete"
-		o.issue("root", "observation_incomplete", "Check that root.json in the selected state root can be read.", true)
+		o.issue("root", "observation_incomplete", "Delegate could not finish opening the selected state root. Check its disk and permissions, then run doctor again; if it repeats, report this issue.", true)
 	}
 }
 

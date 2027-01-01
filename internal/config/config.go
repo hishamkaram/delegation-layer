@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/hishamkaram/delegation-layer/internal/config/policy"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -60,6 +61,29 @@ func (e *UnreachableError) Error() string {
 }
 
 func (e *UnreachableError) Unwrap() []error { return []error{e.Refusal, e.Cause} }
+
+// SearchCwd refuses a working directory that this process may not search now. A
+// provider may work in a folder that it cannot list, so read permission is not
+// required.
+func SearchCwd(cwd string) error {
+	if err := unix.Faccessat(unix.AT_FDCWD, cwd, unix.X_OK, unix.AT_EACCESS); err != nil {
+		return unusableCwd(err)
+	}
+	return nil
+}
+
+// CwdDenied names the working directory when the operating system denied an
+// operation on it. Any other error is returned unchanged.
+func CwdDenied(err error) error {
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	return unusableCwd(err)
+}
+
+func unusableCwd(cause error) error {
+	return &UnreachableError{Operand: "working directory", Refusal: ErrInvalidCwd, Cause: cause}
+}
 
 // ParseExecutionBudget validates an explicit finite or unlimited execution budget.
 func ParseExecutionBudget(value string) (policy.ExecutionBudget, error) {
@@ -163,7 +187,8 @@ func canonicalAlias(parent string, entries []os.DirEntry, info os.FileInfo) (str
 	return "", fmt.Errorf("canonical directory entry disappeared in %s", parent)
 }
 
-// ValidateDirectories verifies that root and cwd are canonical, cwd exists, and root and cwd do not overlap.
+// ValidateDirectories verifies that root and cwd are canonical, that this
+// process may search cwd, and that the two do not overlap.
 func ValidateDirectories(root, cwd string) (canonicalRoot, canonicalCwd string, err error) {
 	canonicalRoot, err = CanonicalizePath(root)
 	if err != nil {
@@ -171,15 +196,18 @@ func ValidateDirectories(root, cwd string) (canonicalRoot, canonicalCwd string, 
 	}
 	canonicalCwd, err = CanonicalizePath(cwd)
 	if err != nil {
-		return "", "", &UnreachableError{Operand: "working directory", Refusal: ErrInvalidCwd, Cause: err}
+		return "", "", unusableCwd(err)
 	}
 
 	info, err := os.Stat(canonicalCwd)
 	if err != nil {
-		return "", "", &UnreachableError{Operand: "working directory", Refusal: ErrInvalidCwd, Cause: err}
+		return "", "", unusableCwd(err)
 	}
 	if !info.IsDir() {
 		return "", "", fmt.Errorf("%w: %s is not a directory", ErrInvalidCwd, canonicalCwd)
+	}
+	if err = SearchCwd(canonicalCwd); err != nil {
+		return "", "", err
 	}
 
 	if policy.PathsOverlap(canonicalRoot, canonicalCwd) {

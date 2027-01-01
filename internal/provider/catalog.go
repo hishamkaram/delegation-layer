@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
@@ -318,7 +319,7 @@ func (c Catalog) candidate(request taskspec.TaskRecord, environment []string, pr
 	}
 	candidate, err := prepare(registration, slices.Clone(environment))
 	if err != nil {
-		return providercandidate.ProfileCandidate{}, fmt.Errorf("%w: %w", providercontract.ErrProfileUnavailable, err)
+		return providercandidate.ProfileCandidate{}, prooferr.WithClass(providercontract.ErrProfileUnavailable, err)
 	}
 	return providercandidate.Bind(request, candidate, c.registry)
 }

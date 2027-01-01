@@ -37,10 +37,10 @@ change. Common causes:
 | `state_root_not_initialized` | Check `--root` and `DELEGATE_ROOT`. A dispatch initializes a new root. To read earlier work, pass the root that holds it. |
 | `state_root_unsafe` | Run `chmod 700` on the directory, or `chmod 600` on the file that the message names, after you check its owner. |
 | `state_root_invalid` | Check `--root`, or restore the named file from a backup. Keep the directory; do not write a new `root.json`. |
-| `state_root_access_denied` | Check `--root`, and the permissions of the directory and of each folder above it. |
-| `brief_unavailable`, `cwd_unavailable` | Check the path given with `--brief` or `--cwd`, and the permissions of each folder in it. |
+| `state_root_access_denied` | Check `--root`, and the owner and mode of the directory or file that the message names. For the directory, also check each folder above it. |
+| `brief_unavailable`, `cwd_unavailable` | Check the path given with `--brief` or `--cwd`, and the permissions of each folder in it. You must be able to enter the directory of `--cwd`; listing it is not needed. `continue` uses the directory of the earlier task. |
 | `task_not_found` | Check the task ID and the root. The task can belong to another root. |
-| `state_placement_rejected` | Choose a state root outside the working directory and the provider's own directories. |
+| `state_placement_rejected` | Choose a state root outside the working directory and every directory that the provider can write. |
 | `provider_executable_not_found` | Install the provider's CLI, or add its directory to the `PATH` of the command. |
 | `gateway_not_connected` | Run `delegate gateway connect` for this profile, or check the profile that you named. |
 
@@ -455,7 +455,8 @@ instead.
 
 `interaction_record_failed` means that Delegate could not save or read its own record
 of an interactive task, for example because another process held its lock for too
-long. The provider did not cause it. Read what the provider wrote with
+long, or because the conversation filled the record. It is not a failure of the
+provider. Read what the provider wrote with
 `delegate logs`, then continue the task or start a new one.
 
 A provider may reject a model, deny a command under its native restrictions,

@@ -166,3 +166,16 @@ func Classify(class error, causes ...error) error {
 func DecisionIs(err, class error) bool {
 	return !errors.Is(err, ErrUncertainDurability) && errors.Is(err, class)
 }
+
+// classifiedError is its cause, which also matches a class.
+type classifiedError struct{ class, cause error }
+
+// WithClass returns cause as an error that also matches class. The class is no
+// cause of its own: a reader of every leaf finds only the cause, where Classify
+// and a second %w show a class that could be another fault. A DurabilityVerdict
+// needs Classify instead, which a failed proof beside it can take back.
+func WithClass(class, cause error) error { return &classifiedError{class: class, cause: cause} }
+
+func (e *classifiedError) Error() string        { return e.class.Error() + ": " + e.cause.Error() }
+func (e *classifiedError) Unwrap() error        { return e.cause }
+func (e *classifiedError) Is(target error) bool { return errors.Is(e.class, target) }

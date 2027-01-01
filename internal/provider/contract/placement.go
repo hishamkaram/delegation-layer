@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/hishamkaram/delegation-layer/internal/config/policy"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
 // ErrProfileUnavailable identifies a provider mode or runtime that cannot
@@ -57,7 +58,7 @@ func (r StateRoot) CheckWritable(writable PathObservation) error {
 		return fmt.Errorf("%w: provider writable root is not canonical: %s", ErrProfileUnavailable, writable.Path)
 	}
 	if policy.PathsOverlap(r.path, writable.Path) {
-		return fmt.Errorf("%w: %w %s", ErrProfileUnavailable, ErrStateRootOverlap, writable.Path)
+		return prooferr.WithClass(ErrProfileUnavailable, fmt.Errorf("%w %s", ErrStateRootOverlap, writable.Path))
 	}
 	return nil
 }

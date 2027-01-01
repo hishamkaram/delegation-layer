@@ -64,7 +64,7 @@ var dispatchFailureMessages = map[string]string{
 	"supervisor_owner_incompatible":      "Delegate's running infrastructure owner does not match the required installation; state was preserved.",
 	"supervisor_upgrade_required":        "Delegate found supervisor state that requires safe migration before dispatch.",
 	"supervisor_setup_failed":            "Delegate could not prepare its private task supervisor.",
-	"provider_preparation_failed":        "Delegate could not prepare the selected provider. Run delegate preflight --provider ID with the same options to see why it is refused.",
+	"provider_preparation_failed":        "Delegate could not prepare the selected provider. Run delegate preflight --provider ID with the same options; if it shows no refusal, report this failure with its stage.",
 	"dispatch_failed":                    "Delegate could not complete the operation. Report this failure with its stage, which names the step that failed.",
 	"provider_preflight_failed":          "Delegate could not complete provider preflight.",
 	"delegate_installation_incomplete":   "The Delegation Layer installation is incomplete.",

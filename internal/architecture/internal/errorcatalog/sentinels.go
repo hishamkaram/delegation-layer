@@ -88,7 +88,6 @@ func NonProtected() []Group {
 				"internal/controlrecord.ErrDuplicateKey",
 				symbol.TaskPkg + "ErrIncompatiblePredicate",
 				"internal/task/interaction.ErrInteractionRequest",
-				"internal/task/interaction/askedquestion.ErrReplaced",
 				"internal/task/interaction/author.ErrInvalid",
 				"internal/task/interaction/choice.ErrInvalid",
 				"internal/task/interaction/choice.ErrLabel",

@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/app/nativecatalog"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
 )
 
@@ -19,12 +21,12 @@ func unusableRoots(t *testing.T) map[string]unusableRoot {
 	t.Helper()
 	base := t.TempDir()
 	path := func(name string) string { return filepath.Join(base, name) }
-	for name, mode := range map[string]os.FileMode{"plain": 0o700, "loose": 0o755, "damaged": 0o700, "nested": 0o700, "closed": 0o700} {
+	for name, mode := range map[string]os.FileMode{"plain": 0o700, "loose": 0o755, "damaged": 0o700, "nested": 0o700, "closed": 0o700, "sealed": 0o700} {
 		if err := os.Mkdir(path(name), mode); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for name, data := range map[string]string{"file": "text", "damaged/root.json": "{"} {
+	for name, data := range map[string]string{"file": "text", "damaged/root.json": "{", "sealed/root.json": "{"} {
 		if err := os.WriteFile(path(name), []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -33,6 +35,7 @@ func unusableRoots(t *testing.T) map[string]unusableRoot {
 		t.Fatal(err)
 	}
 	closeFolder(t, path("closed"))
+	closeFolder(t, path("sealed/root.json"))
 	return map[string]unusableRoot{
 		"missing":       {path("missing"), "state_root_not_initialized", "The state root directory does not exist. Check --root"},
 		"uninitialized": {path("plain"), "state_root_not_initialized", "The state root is not initialized: it has no root.json. Check --root"},
@@ -40,12 +43,13 @@ func unusableRoots(t *testing.T) map[string]unusableRoot {
 		"not a folder":  {path("file"), "state_root_invalid", "The state root, or a folder above it, is not a directory. Check --root."},
 		"below a file":  {path("file/sub"), "state_root_invalid", "The state root, or a folder above it, is not a directory. Check --root."},
 		"out of reach":  {path("closed/sub"), "state_root_access_denied", "The operating system denied access to the state root. Check --root"},
+		"closed record": {path("sealed"), "state_root_access_denied", "denied access to the state root's root.json. It must be a file that belongs to you with mode 0600"},
 		"nested record": {path("nested"), "state_root_invalid", "The state root's root.json is not a regular file. Check --root"},
 		"damaged":       {path("damaged"), "state_root_invalid", "The state root's root.json is damaged. Check --root"},
 	}
 }
 
-// closeFolder denies every access to a folder until the test ends.
+// closeFolder denies every access to a folder or file until the test ends.
 func closeFolder(t *testing.T, path string) {
 	t.Helper()
 	if os.Geteuid() == 0 {
@@ -190,6 +194,7 @@ func TestDispatchNamesTheOperandToCorrect(t *testing.T) {
 		"missing cwd":         {store.Root, brief, absent, "invalid_request", "cwd_unavailable", "--cwd"},
 		"cwd below a file":    {store.Root, brief, brief + "/none", "invalid_request", "cwd_unavailable", "--cwd"},
 		"cwd out of reach":    {store.Root, brief, closed + "/none", "invalid_request", "cwd_unavailable", "denied access to the working directory"},
+		"closed cwd":          {store.Root, brief, closed, "invalid_request", "cwd_unavailable", "denied access to the working directory"},
 		"cwd holds the state": {store.Root, brief, filepath.Dir(store.Root), "invalid_request", "state_placement_rejected", "--root"},
 		"root below a file":   {roots["below a file"].path, brief, work, "invalid_request", "state_root_invalid", "Check --root"},
 		"open root":           {roots["open to all"].path, brief, work, "dispatch_failed", "state_root_unsafe", "chmod 700"},
@@ -207,6 +212,97 @@ func TestDispatchNamesTheOperandToCorrect(t *testing.T) {
 			app.Run(argv, &stdout, &stderr, app.Dependencies{})
 			if !strings.Contains(stderr.String(), response.Error) || strings.Contains(strings.Join(argv, " "), "/none") != strings.Contains(stderr.String(), "/none") {
 				t.Fatalf("a person reads %q", stderr.String())
+			}
+		})
+	}
+}
+
+// An operand that cannot be used ends every command that takes it with the same
+// exit status.
+func TestAnUnusableOperandEndsEveryCommandAlike(t *testing.T) {
+	store, _, _ := lifecyclefixture.NewAppTestTask(t, false)
+	work, brief, private := t.TempDir(), writeBrief(t), writeBrief(t)
+	closed := filepath.Join(t.TempDir(), "closed")
+	if err := errors.Join(os.Mkdir(closed, 0o700), os.Chmod(private, 0)); err != nil {
+		t.Fatal(err)
+	}
+	closeFolder(t, closed)
+	for name, operands := range map[string]struct{ brief, cwd string }{
+		"closed brief":       {private, work},
+		"brief out of reach": {closed + "/none", work},
+		"brief below a file": {brief + "/none", work},
+		"cwd out of reach":   {brief, closed + "/none"},
+		"cwd below a file":   {brief, brief + "/none"},
+		"closed cwd":         {brief, closed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			argv := []string{"--provider", "codex:exec", "--brief", operands.brief, "--cwd", operands.cwd, "--budget", "1m", "--root", store.Root, "--json"}
+			dispatched, _ := runRetirementJSON(t, append([]string{"dispatch"}, argv...))
+			scheduled, response := runRetirementJSON(t, append([]string{"schedule", "create", "--cron", "0 9 * * *"}, argv...))
+			if dispatched != 2 || scheduled != 2 {
+				t.Fatalf("dispatch exits %d, schedule create %d with %q", dispatched, scheduled, response.Error)
+			}
+		})
+	}
+}
+
+// A provider that looks into the working directory names a closed one, and a
+// directory that can only be searched is not refused.
+func TestModelsNamesAClosedWorkingDirectory(t *testing.T) {
+	store, _, _ := lifecyclefixture.NewAppTestTask(t, false)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "pi"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	for name, test := range map[string]struct {
+		mode   os.FileMode
+		closed bool
+	}{"closed": {0, true}, "listing only": {0o400, true}, "search only": {0o100, false}} {
+		t.Run(name, func(t *testing.T) {
+			work := filepath.Join(t.TempDir(), "work")
+			if err := os.Mkdir(work, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			closeFolder(t, work)
+			if err := os.Chmod(work, test.mode); err != nil {
+				t.Fatal(err)
+			}
+			code, response := runRetirementJSON(t, []string{"models", "--provider", "pi:json", "--cwd", work, "--root", store.Root, "--json"})
+			failure := response.Failure
+			if code == 0 || failure == nil {
+				t.Fatalf("exit %d, failure %+v, error %q", code, failure, response.Error)
+			}
+			named := failure.Code == "invalid_request" && failure.ReasonCode == "cwd_unavailable" && strings.Contains(response.Error, "denied access to the working directory")
+			if named != test.closed || strings.Contains(response.Error, work) {
+				t.Fatalf("exit %d, failure %+v, error %q", code, failure, response.Error)
+			}
+		})
+	}
+}
+
+// Each registered adapter refuses a missing CLI in its own way, and a dispatch
+// still names the program to install.
+func TestDispatchNamesAMissingCLIOfEveryProvider(t *testing.T) {
+	store, _, _ := lifecyclefixture.NewAppTestTask(t, false)
+	work, brief := t.TempDir(), writeBrief(t)
+	t.Setenv("PATH", t.TempDir())
+	required := map[string]string{providercontract.OptionModel: "some-model", providercontract.OptionReviewTarget: "uncommitted"}
+	providers := nativecatalog.New().Descriptions()
+	if len(providers) == 0 {
+		t.Fatal("the product registers no provider")
+	}
+	for _, provider := range providers {
+		t.Run(provider.ID, func(t *testing.T) {
+			argv := []string{"dispatch", "--provider", provider.ID, "--brief", brief, "--cwd", work, "--budget", "1m", "--root", store.Root, "--json"}
+			for _, option := range provider.RequiredOptions {
+				argv = append(argv, "--"+option, required[option])
+			}
+			code, response := runRetirementJSON(t, argv)
+			failure := response.Failure
+			if code == 0 || failure == nil || failure.Code != "provider_unavailable" || failure.ReasonCode != "provider_executable_not_found" ||
+				!strings.Contains(response.Error, "is not on the PATH of this command. Install it") {
+				t.Fatalf("exit %d, failure %+v, error %q", code, failure, response.Error)
 			}
 		})
 	}

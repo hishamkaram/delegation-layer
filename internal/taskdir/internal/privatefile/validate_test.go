@@ -2,6 +2,7 @@ package privatefile
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,5 +55,28 @@ func TestValidatePrivateFileKeepsItsMessages(t *testing.T) {
 	}
 	if err := os.Chmod(private, 0o700); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The refusal names the directory that is unsafe, not the one the caller
+// wanted, and stays whole only without a second refusal.
+func TestUnsafeOnlyNamesTheUnsafeDirectory(t *testing.T) {
+	root := t.TempDir()
+	wanted := filepath.Join(root, "task", "lifetime")
+	if err := errors.Join(os.MkdirAll(wanted, 0o700), os.Chmod(root, 0o700), os.Chmod(filepath.Dir(wanted), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Descend(current, "task/lifetime", wanted)
+	if unsafe, whole := UnsafeOnly(err); !whole || unsafe.Name() != "task" || !unsafe.Directory {
+		t.Fatalf("whole %t: %v", whole, err)
+	}
+	for _, fault := range []error{os.ErrClosed, fmt.Errorf("%w: other detail", task.ErrEvidenceFault)} {
+		if unsafe, whole := UnsafeOnly(errors.Join(err, fault)); whole {
+			t.Errorf("%v hides %v", unsafe, fault)
+		}
 	}
 }

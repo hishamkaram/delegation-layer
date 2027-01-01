@@ -107,6 +107,9 @@ func resolveManagedSource(ctx context.Context, resource *workspaceresource.Resou
 		if err = requireUnprovisionedWorkspace(ctx, resource, true); err != nil {
 			return source, err
 		}
+		if err = config.SearchCwd(request.SourceCwd); err != nil {
+			return source, err
+		}
 		source, err = git.ResolveSource(ctx, request.SourceCwd, request.BaseRef)
 		if err == nil {
 			source, err = pinCommonDirectory(source)

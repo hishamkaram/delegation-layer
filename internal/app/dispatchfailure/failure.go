@@ -33,7 +33,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
-	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 	workspace "github.com/hishamkaram/delegation-layer/internal/workspace/contract"
 	gitrepocontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/gitrepo"
 )
@@ -99,7 +98,7 @@ const defaultInteractiveReason = "default_interactive_unsupported"
 func explainRefusal(failure failureview.Failure, err error) failureview.Failure {
 	var refused *interactionmode.DefaultRefusedError
 	unsupported := failure.Code == "unsupported_option" || failure.Code == "unsupported_cwd_encoding"
-	if unsupported && errors.As(err, &refused) {
+	if unsupported && errors.As(err, &refused) && prooferr.Explains(refused, err) {
 		failure.ReasonCode, failure.NextAction = defaultInteractiveReason, "correct_request"
 	}
 	if failure.ReasonCode == "" {
@@ -257,6 +256,13 @@ func dispatchSubmissionFailureCode(err error, stage, taskRecord string) string {
 	}
 }
 
+// requestRefused reports that an operand the caller passed explains the error,
+// at whichever stage that showed.
+func requestRefused(err error) bool {
+	operand, _ := explainOperand(err)
+	return operand != "" || runnerRequestReason(err) != ""
+}
+
 // dispatchCauseFailureCode names the refusal its cause establishes. A cause
 // joined to a failed proof establishes none: prooferr.DecisionIs leaves it to the
 // stage code, as the inspection class does.
@@ -264,7 +270,7 @@ func dispatchCauseFailureCode(err error) string {
 	if code := privateRuntimeFailureCode(err); code != "" {
 		return code
 	}
-	if runnerRequestReason(err) != "" {
+	if requestRefused(err) {
 		return "invalid_request"
 	}
 	if code := workspaceFailureCode(err); code != "" {
@@ -423,9 +429,6 @@ func dispatchFailureRecoveryCommand(code, taskRecord string) string {
 // PublicError is the detailed public error for a failure whose code
 // has a typed detail, or nil when the command error is presented unchanged.
 func PublicError(failure failureview.Failure, err error) error {
-	if refused := rootrefusal.Of(err); refused != nil {
-		return refused
-	}
 	if reason, message := explainCause(err); reason != "" && reason == failure.ReasonCode {
 		return failureview.Fixed(message, err)
 	}

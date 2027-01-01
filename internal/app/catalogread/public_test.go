@@ -268,6 +268,43 @@ func TestNativeReadMissingSchedulerRecordIsNotAnUninitializedDatabase(t *testing
 	}
 }
 
+// A Team catalog that cannot be used is described only by what its owner knows:
+// neither its version nor the request explains any of these files.
+func TestAnUnusableTeamCatalogSaysWhatIsKnown(t *testing.T) {
+	f := connectorfixture.Open(t)
+	refused := "does not accept the Team catalog file as a catalog that it can use. Keep the file"
+	for name, test := range map[string]struct{ change, want string }{
+		"another journal mode": {"PRAGMA journal_mode = WAL", refused},
+		"another program":      {"PRAGMA application_id = 7", refused},
+		"changed schema":       {"CREATE TABLE extra (id TEXT)", refused},
+		"rewritten Team":       {"UPDATE teams SET definition = CAST(CAST(definition AS TEXT) || ' ' AS BLOB)", "does not accept a Team that the catalog holds"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := teamcli.Source(t)
+			deps := app.Dependencies{Environment: source.Environment, TeamCatalogPath: source.Path}
+			invoke := func(args []string, input io.Reader, stdout, stderr io.Writer) int {
+				cli := deps
+				cli.Input = input
+				return app.Run(args, stdout, stderr, cli)
+			}
+			exit, registered := teamcli.Run(t, invoke, teamfixture.Definition, "register", "--scope", "user", "--definition", "-")
+			teamcli.RequireMutation(t, exit, registered, "register", 1)
+			database, err := sql.Open("sqlite", source.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = database.ExecContext(t.Context(), test.change)
+			if err = errors.Join(err, database.Close()); err != nil {
+				t.Fatal(err)
+			}
+			response := refusedNativeRead(t, f.Store.Root, f.RootToken, taskread.Team, taskread.CatalogRequest{TeamID: registered.Mutation.Reference.TeamID, Scope: "user"}, deps)
+			if response.Failure.Code != "observation_failed" || !strings.Contains(response.Error, test.want) {
+				t.Fatalf("%+v %q", *response.Failure, response.Error)
+			}
+		})
+	}
+}
+
 // A healthy root that lacks the target says which target is missing. It never
 // suggests damaged records or a fault of the disk.
 func TestARefusedCatalogReadNamesWhatIsMissing(t *testing.T) {

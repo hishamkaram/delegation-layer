@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/hishamkaram/delegation-layer/internal/config"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	workspace "github.com/hishamkaram/delegation-layer/internal/workspace/contract"
 	gitrepocontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/gitrepo"
@@ -142,6 +143,9 @@ func RejectUnmanagedPath(cwd string) error {
 		info, err := os.Lstat(marker)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
+		}
+		if err != nil && path == cwd {
+			return config.CwdDenied(err)
 		}
 		if err != nil {
 			return err

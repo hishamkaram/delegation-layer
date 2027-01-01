@@ -58,6 +58,10 @@ const (
 // CompatibilityOf preserves storage classification through wrapped/joined errors.
 func CompatibilityOf(err error) Compatibility { return sqlitestore.CompatibilityOf(err) }
 
+// Explain returns the storage owner's public text for what it found wrong with
+// the schedule database, or nothing when no single finding is the whole error.
+func Explain(err error) string { return sqlitestore.Explain(err) }
+
 // ObserveCompatibility reads existing metadata only. It neither creates task
 // state nor acquires scheduler ownership, and closes every read handle it opens.
 func ObserveCompatibility(ctx context.Context, root string, registry predicate.Registry) Compatibility {

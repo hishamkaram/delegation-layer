@@ -3,14 +3,12 @@ package taskread
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/commandstatus"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/askedquestion"
-	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/selection"
@@ -139,7 +137,7 @@ func explainRefusal(result *Error) {
 	var answered *taskinteraction.ReplyConflictError
 	var unavailable *taskinteraction.UnavailableError
 	switch {
-	case result.Code == UnsupportedFeature && errors.Is(result.cause, taskdir.ErrConnectorDisabled):
+	case result.Code == UnsupportedFeature && prooferr.Explains(taskdir.ErrConnectorDisabled, result.cause):
 		result.ReasonCode, result.Message = ConnectorNotEnabled, connectorNotEnabledMessage
 	case result.Code == InteractionRequestInvalid:
 		explainInvalidRequest(result)
@@ -156,6 +154,7 @@ func explainRefusal(result *Error) {
 // explainInvalidRequest names what is wrong with the message itself.
 func explainInvalidRequest(result *Error) {
 	var tooLarge *taskinteraction.TooLargeError
+	var replaced *askedquestion.ReplacedError
 	switch {
 	case errors.As(result.cause, &tooLarge):
 		result.ReasonCode, result.NextAction = MessageTooLarge, "correct_request"
@@ -165,7 +164,7 @@ func explainInvalidRequest(result *Error) {
 		result.ReasonCode, result.NextAction = AnswerIsOptionLabel, "correct_request"
 	case errors.Is(result.cause, selection.ErrMismatch):
 		result.ReasonCode, result.NextAction = AnswersDoNotMatch, "correct_request"
-	case errors.Is(result.cause, askedquestion.ErrReplaced):
+	case errors.As(result.cause, &replaced):
 		result.ReasonCode, result.NextAction = QuestionReplaced, "correct_request"
 	case errors.Is(result.cause, dismissal.ErrNotDismissible):
 		result.ReasonCode, result.NextAction = QuestionNeedsAnswer, "correct_request"
@@ -208,12 +207,9 @@ func interactionRefusal(err error) (Code, bool) {
 		{taskinteraction.ErrInteractionClosed, InteractionClosed},
 		{taskinteraction.ErrInteractionRequest, InteractionRequestInvalid},
 	}
-	details := []error{author.ErrInvalid, choice.ErrInvalid, choice.ErrLabel, choice.ErrValuesNotShown, selection.ErrInvalid, selection.ErrMismatch, dismissal.ErrInvalid, dismissal.ErrNotDismissible, askedquestion.ErrReplaced}
 	for _, refusal := range refusals {
 		if errors.Is(err, refusal.cause) {
-			return refusal.code, prooferr.AllErrorCauses(err, func(cause error) bool {
-				return errors.Is(cause, refusal.cause) || slices.ContainsFunc(details, func(detail error) bool { return errors.Is(cause, detail) })
-			})
+			return refusal.code, taskinteraction.RefusedOnly(err, refusal.cause)
 		}
 	}
 	return "", false

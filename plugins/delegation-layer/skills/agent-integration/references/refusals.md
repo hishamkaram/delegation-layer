@@ -11,7 +11,7 @@ action in [task creation](result-handling.md#task-creation).
 | `brief_not_found`, `brief_not_regular` | The path given with `--brief`: nothing is there, or it is not a regular file. |
 | `brief_unavailable` | The path given with `--brief` or its permissions: the file, or a folder above it, cannot be opened. |
 | `brief_empty`, `brief_too_large` | The content of the brief: it needs text, and at most 8 MiB. |
-| `cwd_unavailable` | The path given with `--cwd`, or the permissions of that directory and of each folder above it. |
+| `cwd_unavailable` | The path given with `--cwd`, or the permissions of that directory and of each folder above it: you must be able to enter it. `continue` uses the directory of the earlier task. |
 | `state_placement_rejected` | `--root` or `--cwd`: a task must not be able to write Delegate's own records. |
 | `provider_executable_not_found` | Install the provider's CLI or add its directory to `PATH`. |
 | `no_ready_provider` | `--provider auto` found no provider that can start. Run `delegate preflight --provider ID` to see why one is refused. |
@@ -22,7 +22,7 @@ you passed: the installed provider CLI lost a capability that the task's launch 
 
 A command that reads a JSON file or `-` refuses an unusable one with
 `input_file_not_found`, `input_file_not_regular`, `input_file_access_denied`,
-`input_unreadable` or `input_json_invalid`. `connector_not_enabled` means that the
+`input_unreadable`, `input_too_large` or `input_json_invalid`. `connector_not_enabled` means that the
 state root lacks the connector contract that the command needs; enabling it is a
 one-way change that needs its own authorization.
 
@@ -41,7 +41,7 @@ refusal.
 | `state_root_unsafe` | `check_root` | The directory or a file in it does not belong to you, or others can open it. The message names the mode it needs. |
 | `state_root_invalid` | `check_root` | It, or a folder above it, is not a directory, or its `root.json` or lock is damaged, missing or not a regular file. |
 | `state_root_schema_unsupported` | `check_root` | Another Delegate version wrote it. Use that version or a newer one. |
-| `state_root_access_denied` | `check_root` | The operating system denied access to it or to a folder above it. |
+| `state_root_access_denied` | `check_root` | The operating system denied access to it, to a folder above it, or to the file in it that the message names. |
 | `task_not_found` | `check_task_id` | This root has no such task. |
 | `workspace_not_found` | `check_workspace_id` | This root has no such workspace. `delegate workspace list` shows the saved ones. |
 | `workspace_operation_not_found` | `check_operation_id` | This root has no such workspace operation. |

@@ -27,6 +27,6 @@ func RecordFaultDiagnostic(sealed string) (outputdiagnostic.OutputDiagnostic, bo
 	return outputdiagnostic.OutputDiagnostic{
 		Code: "interaction_record_failed",
 		Message: "Delegate could not read or save its own record of this conversation, so it stopped the task and rejected the result. " +
-			"The provider did not cause this. Read what it wrote with delegate logs, then continue this task or start a new one.",
+			"This is a fault or a limit of that record, not a failure of the provider. Read what the provider wrote with delegate logs, then continue this task or start a new one.",
 	}, true
 }

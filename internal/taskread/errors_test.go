@@ -136,7 +136,7 @@ func TestInteractionRefusalNeverHidesAnotherFault(t *testing.T) {
 		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, choice.ErrLabel), taskread.InteractionRequestInvalid, "answer_is_option_label", "correct_request"},
 		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, selection.ErrMismatch), taskread.InteractionRequestInvalid, "answers_do_not_match", "correct_request"},
 		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, dismissal.ErrNotDismissible), taskread.InteractionRequestInvalid, "question_needs_answer", "correct_request"},
-		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, askedquestion.ErrReplaced), taskread.InteractionRequestInvalid, "question_replaced", "correct_request"},
+		{&askedquestion.ReplacedError{}, taskread.InteractionRequestInvalid, "question_replaced", "correct_request"},
 		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, dismissal.ErrInvalid), taskread.InteractionRequestInvalid, "", "stop_and_report"},
 		{fmt.Errorf("%w: %w", taskinteraction.ErrInteractionRequest, author.ErrInvalid), taskread.InteractionRequestInvalid, "", "stop_and_report"},
 	} {
@@ -178,6 +178,7 @@ func TestTheTextNamesACauseOnlyWhenItsOwnerDid(t *testing.T) {
 		"cancelled":                    {"observe", context.Canceled, taskread.Cancelled, "The command was cancelled"},
 		"newer records":                {"observe", taskfault.ErrUnsupportedSchema, taskread.UnsupportedFeature, "format that this Delegate does not support"},
 		"missing connector feature":    {"observe", taskdir.ErrConnectorDisabled, taskread.UnsupportedFeature, "does not have the connector contract"},
+		"no connector beside a fault":  {"observe", errors.Join(taskdir.ErrConnectorDisabled, errors.New("close")), taskread.UnsupportedFeature, "format that this Delegate does not support"},
 		"answered request":             {"observe", &taskinteraction.ReplyConflictError{RequestID: "q", WinnerMessageID: "w"}, taskread.InteractionConflict, "Another reply already answered"},
 		"reused message ID":            {"observe", &taskinteraction.MessageReusedError{MessageID: "m"}, taskread.InteractionConflict, "This message ID already belongs to"},
 		"other conflict":               {"observe", taskinteraction.ErrInteractionConflict, taskread.InteractionConflict, "conflicts with what the task already recorded"},

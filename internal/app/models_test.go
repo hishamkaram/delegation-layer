@@ -212,7 +212,7 @@ func TestModelsOperationalFailureExposesTypedFailure(t *testing.T) {
 			wantStatus: "unavailable",
 			wantReason: "discovery_unavailable",
 			wantFail:   failureview.Failure{Code: "invalid_request", ReasonCode: "cwd_unavailable", Stage: "validate-request", NextAction: "correct_request"},
-			wantError:  "Delegate cannot use the working directory: it must be an existing directory that you can open. Check the path given with --cwd.",
+			wantError:  "Delegate cannot use the working directory: it must be an existing directory that you can enter. Check the path given with --cwd; continue uses the directory of the earlier task.",
 		},
 		{
 			name:       "provider preparation",
@@ -222,7 +222,7 @@ func TestModelsOperationalFailureExposesTypedFailure(t *testing.T) {
 			wantStatus: "failed",
 			wantReason: "discovery_failed",
 			wantFail:   failureview.Failure{Code: "provider_preparation_failed", Stage: "prepare-provider", NextAction: "stop_and_report"},
-			wantError:  "Delegate could not prepare the selected provider. Run delegate preflight --provider ID with the same options to see why it is refused.",
+			wantError:  "Delegate could not prepare the selected provider. Run delegate preflight --provider ID with the same options; if it shows no refusal, report this failure with its stage.",
 			forbidden:  []string{modelsFailurePrivatePath, "provider executable rejected"},
 		},
 		{

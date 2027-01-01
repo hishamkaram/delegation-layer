@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	workspace "github.com/hishamkaram/delegation-layer/internal/workspace/contract"
 	forgetcontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/forget"
 	gitrepocontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/gitrepo"
 	releasecontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/release"
@@ -23,6 +25,7 @@ import (
 	workspaceresource "github.com/hishamkaram/delegation-layer/internal/workspace/resource"
 	capturefixture "github.com/hishamkaram/delegation-layer/internal/workspaces/testsupport/capture"
 	resourcefixture "github.com/hishamkaram/delegation-layer/internal/workspaces/testsupport/resource"
+	"github.com/hishamkaram/delegation-layer/internal/workspaces/worker/failure"
 )
 
 func TestSeededWorkspaceForgetFailureDoesNotPublishTerminalTombstone(t *testing.T) {
@@ -140,3 +143,64 @@ func TestWorkspaceCommandExitSeparatesOwnershipErrors(t *testing.T) {
 		t.Fatalf("combined ownership error was classified as exit: exit=%v err=%v", exitErr, resultErr)
 	}
 }
+
+// Git needs to search the source directory, not to list it.
+func TestProvisionNeedsOnlyToSearchTheSourceDirectory(t *testing.T) {
+	resource, err := provisionWithSourceMode(t, 0o311)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout := filepath.Join(resource.Request().Container, resource.Request().WorkspaceID, "checkout", "file")
+	if data, readErr := os.ReadFile(checkout); readErr != nil || string(data) != "committed" {
+		t.Fatalf("checkout holds %q, %v", data, readErr)
+	}
+}
+
+// A source that closed after admission checked it is named as the directory.
+func TestProvisionNamesAClosedSourceDirectory(t *testing.T) {
+	_, err := provisionWithSourceMode(t, 0)
+	if got := failure.Reason(workspace.OperationProvision, err); got != "source_cwd_unavailable" {
+		t.Fatalf("reason %q for %v", got, err)
+	}
+	if got := failure.Reason(workspace.OperationProvision, errors.Join(err, syscall.EIO)); got != "workspace_provision_failed" {
+		t.Fatalf("the directory hides another fault: %q", got)
+	}
+}
+
+func provisionWithSourceMode(t *testing.T, mode os.FileMode) (*workspaceresource.Resource, error) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("permissions do not bind the root user")
+	}
+	store, resource := resourcefixture.NewResource(t)
+	source := resource.Request().SourceCwd
+	commitSource(t, source)
+	if err := os.Chmod(source, mode); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(source, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
+	return resource, provisionManagedCheckout(t.Context(), store, resource, workspacegit.Git{Runner: hostRunner{}, Environment: os.Environ()})
+}
+
+func commitSource(t *testing.T, directory string) {
+	t.Helper()
+	if err := errors.Join(os.Mkdir(directory, 0o700), os.WriteFile(filepath.Join(directory, "file"), []byte("committed"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for _, argv := range [][]string{{"init", "-q"}, {"add", "file"}, {"-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "source"}} {
+		command := exec.Command("git", argv...)
+		command.Dir = directory
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", argv, err, output)
+		}
+	}
+}
+
+// hostRunner runs Git without the worker's supervised scope.
+type hostRunner struct{}
+
+func (hostRunner) Run(_ context.Context, command *exec.Cmd) error { return command.Run() }

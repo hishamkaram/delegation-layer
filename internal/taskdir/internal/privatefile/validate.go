@@ -1,6 +1,7 @@
 package privatefile
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -26,7 +27,24 @@ type MetadataError struct {
 func (e *MetadataError) Error() string { return e.problem + " on " + e.path }
 
 // Name is the last element of the refused path.
-func (e *MetadataError) Name() string { return filepath.Base(e.path) }
+func (e *MetadataError) Name() string { return filepath.Base(filepath.Clean(e.path)) }
+
+// UnsafeOnly returns the refusal of unsafe metadata when it is the whole error.
+// Validate adds the evidence class once; a second one is another refusal.
+func UnsafeOnly(err error) (*MetadataError, bool) {
+	var unsafe *MetadataError
+	if !errors.As(err, &unsafe) {
+		return nil, false
+	}
+	classes := 0
+	return unsafe, prooferr.AllErrorCauses(err, func(cause error) bool {
+		if prooferr.ExactCause(cause, task.ErrEvidenceFault) {
+			classes++
+			return classes == 1
+		}
+		return errors.Is(unsafe, cause)
+	})
+}
 
 // Validate refuses a file whose metadata is unsafe for the store,
 // as an evidence fault; a failure to observe the metadata keeps its cause.

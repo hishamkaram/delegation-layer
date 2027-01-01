@@ -1,7 +1,6 @@
 package nativeview
 
 import (
-	"errors"
 	"slices"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
@@ -49,8 +48,7 @@ func Failure(response controlresponse.Envelope, err error) (controlresponse.Enve
 // unreadable JSON input; any other cause is the request's own content.
 func InvalidInput(response controlresponse.Envelope, stage string, err error) (controlresponse.Envelope, int, error) {
 	failure := taskread.Failure(taskread.InvalidRequest, stage, err)
-	var unusable *controlinput.Error
-	if errors.As(err, &unusable) {
+	if unusable := controlinput.Of(err); unusable != nil {
 		failure.ReasonCode, failure.Message = unusable.ReasonCode, unusable.Error()
 	}
 	return Failure(response, failure)

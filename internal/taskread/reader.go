@@ -64,7 +64,7 @@ func (r Reader) Read(ctx context.Context, request Request) (response Response, o
 func (r Reader) readTask(ctx context.Context, request Request, response Response) (_ Response, observation *taskcurrentview.CurrentTaskObservation, resultErr error) {
 	facts, err := r.Store.ReadTaskEvidence(ctx, request.TaskID)
 	if err != nil {
-		return response, nil, taskEvidenceFailure(err)
+		return response, nil, taskEvidenceFailure(err, facts.Exists)
 	}
 	if !facts.Exists {
 		return response, nil, Failure(TaskNotFound, "task", os.ErrNotExist)

@@ -396,8 +396,9 @@ These rules apply to every OpenCode session that uses that configuration, not on
 to Delegate tasks. Otherwise, reword the task so it does not need the action, or
 use `workspace-write` if OpenCode may also change files. Other rejections keep
 their own diagnostic, usually `provider_failed`. For any provider,
-`interaction_record_failed` means that Delegate could not use its own record of an
-interactive task and that the provider did not cause the rejection.
+`interaction_record_failed` means that Delegate could not read or save its own record
+of an interactive task. It is a fault or a limit of that record, not a failure of the
+provider.
 
 ### Questions nobody saw
 

@@ -97,8 +97,10 @@ func Explain(err error) string {
 	case "catalog_identity":
 		return "The Team catalog is not the one that this read expects. Read the Teams again, then select the Team from the new answer."
 	case "catalog_schema":
-		return "This Delegate cannot use the Team catalog: another version wrote it, or it is damaged. Keep it, and run delegate teams list --json for the details."
-	case "invalid_input", "invalid_definition", "revision_conflict":
+		return "This Delegate does not accept the Team catalog file as a catalog that it can use. Keep the file, and run delegate teams list --json for the details."
+	case "invalid_definition":
+		return "This Delegate does not accept a Team that the catalog holds: its saved definition is not valid here. Keep the catalog, and run delegate teams list --json with the same project for the details."
+	case "invalid_input", "revision_conflict":
 		return "The Team read is not valid for the current catalog. Correct it using delegate teams --help, then run it again."
 	default:
 		return "This Team read did not complete. Run delegate teams list --json with the same project for the details."

@@ -3,7 +3,6 @@ package refusal
 import (
 	"errors"
 
-	"github.com/hishamkaram/delegation-layer/internal/config/policy"
 	"github.com/hishamkaram/delegation-layer/internal/provider/cli"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
@@ -17,25 +16,18 @@ const StatePlacementRejected = "state_placement_rejected"
 // installed where the task's environment looks for it.
 const ExecutableNotFound = "provider_executable_not_found"
 
-// StateRootOverlap reports an error that only refuses the state root's location.
+// StateRootOverlap reports an error that only refuses a state root in a tree
+// that the provider can write.
 func StateRootOverlap(err error) bool {
-	return unavailableOnlyFor(providercontract.ErrStateRootOverlap, err) || prooferr.Explains(policy.ErrRootWorkspaceOverlap, err)
+	return prooferr.Explains(providercontract.ErrStateRootOverlap, err)
 }
 
 // MissingExecutable names the provider CLI that no PATH entry holds, when its
 // absence is the whole error.
 func MissingExecutable(err error) (string, bool) {
 	var missing *cli.NotFoundError
-	if !errors.As(err, &missing) || !unavailableOnlyFor(missing, err) {
+	if !errors.As(err, &missing) || !prooferr.Explains(missing, err) {
 		return "", false
 	}
 	return missing.Name, true
-}
-
-// unavailableOnlyFor reports whether reason, with the class that adapters add to
-// it, is the whole error.
-func unavailableOnlyFor(reason, err error) bool {
-	return errors.Is(err, reason) && prooferr.AllErrorCauses(err, func(cause error) bool {
-		return errors.Is(reason, cause) || errors.Is(cause, providercontract.ErrProfileUnavailable)
-	})
 }

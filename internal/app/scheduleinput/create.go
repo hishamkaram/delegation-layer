@@ -3,7 +3,6 @@ package scheduleinput
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"path/filepath"
 	"time"
 
@@ -87,7 +86,7 @@ func ValidateShape(a commandinput.Values) error {
 }
 
 func classifyScheduleDirectoryError(err error) error {
-	if !errors.Is(err, fs.ErrPermission) && (errors.Is(err, config.ErrInvalidCwd) || errors.Is(err, config.ErrRootWorkspaceOverlap)) {
+	if errors.Is(err, config.ErrInvalidCwd) || errors.Is(err, config.ErrRootWorkspaceOverlap) {
 		return schedulecommand.InvalidInput(err)
 	}
 	return err

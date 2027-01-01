@@ -27,6 +27,7 @@ import (
 	effectivepolicy "github.com/hishamkaram/delegation-layer/internal/task/effective"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
@@ -160,7 +161,7 @@ func prepareCandidateWithEnvironment(request taskspec.TaskRecord, scope []string
 	environment.WritableRoots = agyenv.WritableRoots(environment.WritableRoots, recordedRoots)
 	located, err := providercli.LocateCLI("agy", scope)
 	if err != nil {
-		return providercandidate.ProfileCandidate{}, fmt.Errorf("%w: %w", agycontract.ErrUnsupportedProfile, err)
+		return providercandidate.ProfileCandidate{}, prooferr.WithClass(agycontract.ErrUnsupportedProfile, err)
 	}
 	requirements := agyruntime.ForCandidate(request, native, approval)
 	definition, err := providerinspection.NewRuntimeInspectionDefinition(located, request.CanonicalCwd, environment.Values, requirements)
