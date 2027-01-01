@@ -345,7 +345,7 @@ func runLocalCommand(a Arguments, deps Dependencies) commandResult {
 	case "status":
 		return status(a, deps)
 	case "collect":
-		return collect(a, deps.storeDependencies())
+		return collectCommand(context.Background(), a, deps)
 	case "recheck":
 		return recheck(a, deps.storeDependencies())
 	case "cancel":

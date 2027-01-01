@@ -17,6 +17,9 @@ func New(backend *app.Workbench, a app.Arguments, cwd string, source *browse.Ses
 		c, cacheErr := source.Catalog()
 		page, err := tasks.NewSection(backend, a, cwd, c).Load(ctx, request)
 		Notices(&page, cacheErr, source.Description())
+		if c == nil && cacheErr == nil {
+			page.Summary = "Opening the task history. You can already act on a task by its ID."
+		}
 		return page, err
 	}
 	section.Actions = append(section.Actions,

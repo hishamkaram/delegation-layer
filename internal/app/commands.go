@@ -62,7 +62,7 @@ func runCommandContext(ctx context.Context, a Arguments, deps Dependencies) (res
 		}
 		return statusContext(ctx, a, deps)
 	case "collect":
-		return collectContext(ctx, a, deps.storeDependencies())
+		return collectCommand(ctx, a, deps)
 	case "cancel":
 		return cancelContext(ctx, a, deps)
 	case "events", "logs":

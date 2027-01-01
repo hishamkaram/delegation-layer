@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"log"
 	"strings"
 	"testing"
@@ -9,6 +10,11 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 )
+
+// collect runs one collection without the command around it.
+func collect(a Arguments, deps storeDependencies) commandResult {
+	return collectContext(context.Background(), a, deps)
+}
 
 func TestCollectionOptionsReportMaintenanceDeferralOncePerInvocation(t *testing.T) {
 	var diagnostics bytes.Buffer

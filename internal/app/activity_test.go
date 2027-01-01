@@ -120,6 +120,24 @@ func TestStatusAndTaskListShowTheSameState(t *testing.T) {
 	}
 }
 
+// A caller that only collects must see that nobody works on the task.
+func TestAPendingCollectSaysWhatTheTaskIsDoing(t *testing.T) {
+	store, td, permit := newAppInteractiveTask(t)
+	if err := permit.Release(); err != nil {
+		t.Fatal(err)
+	}
+	arguments := Arguments{Values: commandinput.Values{Command: "collect", Root: store.Root, TaskID: td.TaskID}}
+	deps := Dependencies{ResourceChecker: resourcecheck.Clear()}
+	for caller, result := range map[string]commandResult{
+		"command line": runLocalCommand(arguments, deps),
+		"with context": runCommandContext(t.Context(), arguments, deps),
+	} {
+		if doing := result.response.Activity; result.code != 3 || result.err != nil || doing == nil || doing.Reason != activity.RunnerGone {
+			t.Errorf("%s: exit %d, %v, activity %+v", caller, result.code, result.err, doing)
+		}
+	}
+}
+
 // The task list, status and attach also name the same step. Another device gets
 // the answer it got before.
 func TestEveryLocalViewShowsTheSameWorkingDetail(t *testing.T) {

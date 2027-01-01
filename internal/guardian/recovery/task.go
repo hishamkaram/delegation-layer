@@ -53,7 +53,7 @@ func RecoverTaskLifetime(parent context.Context, td *taskdir.TaskDir) (resultErr
 	}
 	ctx, cancel := context.WithTimeout(parent, lifetimeRecoveryTimeout)
 	defer cancel()
-	return ReconcileTaskLifetimeOwned(ctx, td)
+	return nameOwnerLoss(td.TaskID, ReconcileTaskLifetimeOwned(ctx, td))
 }
 
 // ReconcileTaskLifetimeOwned applies the ordinary-task recovery policy while
@@ -83,12 +83,12 @@ func recordTaskLifetimeTerminationContext(ctx context.Context, recorder lifetime
 func recoverLifetimeScope(ctx context.Context, scope guardiancontainment.FinalizationScope, refs []launchidentity.LaunchRef, assurance string) error {
 	if assurance != lifetimerecord.LifetimeAssuranceExact {
 		if len(refs) == 0 {
-			return fmt.Errorf("%w: cooperative scope has no durable launch identity", scopeerr.ErrUnverifiableLaunch)
+			return ownerLost(fmt.Errorf("%w: cooperative scope has no durable launch identity", scopeerr.ErrUnverifiableLaunch))
 		}
-		return errors.Join(
+		return ownerLost(errors.Join(
 			scope.Terminate(ctx, refs),
 			fmt.Errorf("%w: cooperative recovery has no live owner proof", scopeerr.ErrUnverifiableLaunch),
-		)
+		))
 	}
 	return guardiancontainment.Finalize(ctx, scope, refs)
 }
