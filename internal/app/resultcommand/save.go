@@ -15,6 +15,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/exitcode"
 	"github.com/hishamkaram/delegation-layer/internal/app/failureview"
+	"github.com/hishamkaram/delegation-layer/internal/app/nativeview"
 	"github.com/hishamkaram/delegation-layer/internal/app/tasktarget"
 
 	"github.com/hishamkaram/delegation-layer/internal/resultread"
@@ -44,6 +45,7 @@ func Save(ctx context.Context, a commandinput.Values, input io.Reader, registry 
 	response.RootID, response.TaskID = reader.RootID(), a.TaskID
 	outcome, err := ordinaryResultOutcome(ctx, a, input, reader)
 	if err != nil {
+		response.Failure = nativeview.UnusableInput(err)
 		return SaveFailure(response, err)
 	}
 	source, err := reader.OpenTaskPayload(ctx, a.TaskID, outcome.Payload)

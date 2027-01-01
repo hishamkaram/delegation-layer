@@ -47,11 +47,25 @@ func Failure(response controlresponse.Envelope, err error) (controlresponse.Enve
 // InvalidInput reports a request that the caller must correct. It names an
 // unreadable JSON input; any other cause is the request's own content.
 func InvalidInput(response controlresponse.Envelope, stage string, err error) (controlresponse.Envelope, int, error) {
+	return Failure(response, invalidInput(stage, err))
+}
+
+func invalidInput(stage string, err error) *taskread.Error {
 	failure := taskread.Failure(taskread.InvalidRequest, stage, err)
 	if unusable := controlinput.Of(err); unusable != nil {
 		failure.ReasonCode, failure.Message = unusable.ReasonCode, unusable.Error()
+		failure.NextAction = "correct_request"
 	}
-	return Failure(response, failure)
+	return failure
+}
+
+// UnusableInput describes a JSON input that could not be used. It returns nil
+// for any other error, including an unusable input beside another fault.
+func UnusableInput(err error) *failureview.Failure {
+	if controlinput.Of(err) == nil {
+		return nil
+	}
+	return project(invalidInput("input", err))
 }
 
 func AfterClose(result controlresponse.Envelope, code int, cause, err error) (controlresponse.Envelope, int, error) {

@@ -289,6 +289,46 @@ func TestAnUnsafeTaskFileNamesItsModeAndNotItsContent(t *testing.T) {
 	}
 }
 
+// Each reader above the file adds a class of its own, and none of them hides
+// what is wrong with the file.
+func TestEveryUnsafeEntryOfAPublishedTaskIsNamed(t *testing.T) {
+	store, reader, root := nativeReader(t)
+	id := strings.Repeat("a", 32)
+	td, _ := testsupport.NewAppTaskInStore(t, store, id, true, nil)
+	if _, err := taskcollectattempt.CollectAttemptContext(t.Context(), td, predicateref.FixturePredicateRef()); err != nil {
+		t.Fatal(err)
+	}
+	refused := 0
+	for _, entry := range []string{"task.json", "meta.json", "brief.md", "provider.started.json", "provider.exit", "outcome.json", "result.txt", "raw/stdout", "raw/stderr", "raw"} {
+		path := filepath.Join(td.Dir, entry)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Chmod(path, info.Mode().Perm()|0o044); err != nil {
+			t.Fatal(err)
+		}
+		for _, operation := range []taskread.Operation{taskread.Show, taskread.Events, taskread.Logs} {
+			_, _, err = reader.Read(t.Context(), taskread.Request{Operation: operation, ExpectedRoot: root, TaskID: id, Stream: "stdout", Limit: 64})
+			var failure *taskread.Error
+			if !errors.As(err, &failure) || failure.Code != taskread.EvidenceInvalid {
+				// This view does not read the entry.
+				continue
+			}
+			refused++
+			if !strings.Contains(failure.Error(), " "+filepath.Base(entry)+": it must belong to you") {
+				t.Errorf("%s of %s: %v", operation, entry, failure)
+			}
+		}
+		if err = os.Chmod(path, info.Mode().Perm()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if refused < 10 {
+		t.Fatalf("only %d reads were refused", refused)
+	}
+}
+
 // Only a read that found the task may say that it exists.
 func TestDamageBeforeTheTaskWasFoundDoesNotSayThatItExists(t *testing.T) {
 	store, reader, root := nativeReader(t)

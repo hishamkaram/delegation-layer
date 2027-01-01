@@ -34,12 +34,13 @@ change. Common causes:
 
 | Message or reason | What to do |
 | --- | --- |
-| `state_root_not_initialized` | Check `--root` and `DELEGATE_ROOT`. A dispatch initializes a new root. To read earlier work, pass the root that holds it. |
+| `state_root_not_initialized` | Check `--root`. A dispatch initializes a new root. To read earlier work, pass the root that holds it. |
 | `state_root_unsafe` | Run `chmod 700` on the directory, or `chmod 600` on the file that the message names, after you check its owner. |
 | `state_root_invalid` | Check `--root`, or restore the named file from a backup. Keep the directory; do not write a new `root.json`. |
 | `state_root_access_denied` | Check `--root`, and the owner and mode of the directory or file that the message names. For the directory, also check each folder above it. |
 | `brief_unavailable`, `cwd_unavailable` | Check the path given with `--brief` or `--cwd`, and the permissions of each folder in it. You must be able to enter the directory of `--cwd`; listing it is not needed. `continue` uses the directory of the earlier task. |
-| `task_not_found` | Check the task ID and the root. The task can belong to another root. |
+| `task_not_found`, `remote_task_not_found` | Check the task ID and the root. The task can belong to another root. |
+| `task_guardian_lost` | The Delegate process that watched the task is gone. Check the task's directory and running processes yourself. After the next restart of the computer, run the command again. |
 | `state_placement_rejected` | Choose a state root outside the working directory and every directory that the provider can write. |
 | `provider_executable_not_found` | Install the provider's CLI, or add its directory to the `PATH` of the command. |
 | `gateway_not_connected` | Run `delegate gateway connect` for this profile, or check the profile that you named. |

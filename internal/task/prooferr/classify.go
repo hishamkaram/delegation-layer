@@ -149,6 +149,7 @@ func outcomeChildren(err error) []error {
 // Classify attaches a protected class to the causes of a refusal or verdict
 // unless a cause carries ErrUncertainDurability: a failed proof keeps its own
 // class. Independent causes survive even inside a disputed classification.
+// The class stays a cause for AllErrorCauses; ExplainsBelowClasses skips it.
 func Classify(class error, causes ...error) error {
 	cause := JoinOutcome(causes...)
 	if cause == nil {
@@ -157,8 +158,15 @@ func Classify(class error, causes ...error) error {
 	if errors.Is(cause, ErrUncertainDurability) {
 		return cause
 	}
-	return errors.Join(class, cause)
+	return &classJoinError{class: class, cause: cause}
 }
+
+// classJoinError is what Classify returns. It remembers which of its two causes is
+// only the class, which a plain join of both would forget.
+type classJoinError struct{ class, cause error }
+
+func (e *classJoinError) Error() string   { return e.class.Error() + "\n" + e.cause.Error() }
+func (e *classJoinError) Unwrap() []error { return []error{e.class, e.cause} }
 
 // DecisionIs reports whether err may be acted on as class. An error that
 // carries ErrUncertainDurability is never decided as another class: its

@@ -7,7 +7,10 @@ For remote tasks, those execution owners run on the destination.
 
 ## Native permissions
 
-`read-only` and `workspace-write` select provider-native behavior.
+`read-only`, `workspace-write` and `unrestricted` select provider-native behavior.
+A local command without `--permission` uses `read-only`. A task started through the
+[Gateway](gateway-connect.md) without a permission uses `unrestricted`, which today
+only `codex:exec` supports: it runs without a sandbox, with your account's full access.
 Authorized workspace-write requests unattended commands and edits; native
 access can extend beyond the selected workspace. The
 [provider guide](providers.md) describes the mechanisms for each profile.
@@ -71,7 +74,7 @@ cached observations and downloaded files do not prove execution stopped or
 authorize another launch. Input snapshots and output transfers include only
 explicitly selected files; retained bytes have no automatic garbage collection.
 See [file selection](remote-delegation.md#dispatch-and-files) and
-[retention](remote-delegation.md#retention) before selecting sensitive data.
+[retention](remote-delegation.md#storage-and-explicit-retirement) before selecting sensitive data.
 
 ## Workspace and interaction limits
 

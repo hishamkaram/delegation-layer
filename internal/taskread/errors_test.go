@@ -160,6 +160,7 @@ func TestTheTextNamesACauseOnlyWhenItsOwnerDid(t *testing.T) {
 		want  string
 	}{
 		"unknown fault":                {"observe", errors.New("unknown"), taskread.ObservationFailed, "a reason that this result does not name"},
+		"question asked again":         {"observe", &askedquestion.ReplacedError{}, taskread.InteractionRequestInvalid, "not the one that this reply names"},
 		"unsure durability":            {"observe", errors.Join(prooferr.ErrUncertainDurability, path), taskread.ObservationFailed, "a reason that this result does not name"},
 		"absence beside a fault":       {"observe", errors.Join(fs.ErrNotExist, errors.New("close")), taskread.ObservationFailed, "a reason that this result does not name"},
 		"absence":                      {"observe", fmt.Errorf("read: %w", fs.ErrNotExist), taskread.ObservationFailed, "does not exist. Check --root and every ID"},

@@ -82,7 +82,8 @@ blindly. The UI does not substitute another provider, model or permission.
 the messages sent to it. It is the same screen as
 [`delegate attach`](../skills/agent-integration/references/attach.md) in a
 terminal, with the same keys and rules for answers, guidance and a new task that
-continues it.
+continues it. Only a task that was started as interactive asks questions and takes
+guidance; any other can be watched, and continued once it has ended.
 
 - From 100 columns and 20 rows the list stays on the left with Task ID and State.
   A smaller terminal shows the conversation alone.

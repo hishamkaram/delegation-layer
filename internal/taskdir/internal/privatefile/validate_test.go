@@ -78,7 +78,11 @@ func TestUnsafeOnlyNamesTheUnsafeDirectory(t *testing.T) {
 	if unsafe, whole := UnsafeOnly(prooferr.Classify(task.ErrEvidenceFault, fmt.Errorf("reading: %w", err))); !whole || unsafe.Name() != "task" {
 		t.Errorf("a reader that adds the class again hides %v", unsafe)
 	}
-	for _, fault := range []error{os.ErrClosed, fmt.Errorf("%w: other detail", task.ErrEvidenceFault)} {
+	classed := prooferr.Classify(task.ErrInvariantFault, prooferr.Classify(task.ErrEvidenceFault, err))
+	if unsafe, whole := UnsafeOnly(classed); !whole || unsafe.Name() != "task" {
+		t.Errorf("two readers that each add a class hide %v", unsafe)
+	}
+	for _, fault := range []error{os.ErrClosed, task.ErrInvariantFault, fmt.Errorf("%w: other detail", task.ErrEvidenceFault)} {
 		if unsafe, whole := UnsafeOnly(errors.Join(err, fault)); whole {
 			t.Errorf("%v hides %v", unsafe, fault)
 		}

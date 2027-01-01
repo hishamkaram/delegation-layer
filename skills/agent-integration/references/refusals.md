@@ -14,6 +14,7 @@ action in [task creation](result-handling.md#task-creation).
 | `cwd_unavailable` | The path given with `--cwd`, or the permissions of that directory and of each folder above it: you must be able to enter it. `continue` uses the directory of the earlier task. |
 | `state_placement_rejected` | `--root` or `--cwd`: a task must not be able to write Delegate's own records. |
 | `provider_executable_not_found` | Install the provider's CLI or add its directory to `PATH`. |
+| `provider_unknown` | `--provider`: Delegate has no provider with this ID. `delegate providers` lists the valid ones. |
 | `no_ready_provider` | `--auto` found no provider that can start. Run `delegate preflight --provider ID` to see why one is refused. |
 
 A dispatch can also carry a `state_root_*` or `*_not_found` value from the next
@@ -43,9 +44,21 @@ refusal.
 | `state_root_schema_unsupported` | `check_root` | Another Delegate version wrote it. Use that version or a newer one. |
 | `state_root_access_denied` | `check_root` | The operating system denied access to it, to a folder above it, or to the file in it that the message names. |
 | `task_not_found` | `check_task_id` | This root has no such task. |
+| `remote_task_not_found` | `check_task_id` | This root has no remote task with this ID. `delegate remote list` shows the saved ones. |
 | `workspace_not_found` | `check_workspace_id` | This root has no such workspace. `delegate workspace list` shows the saved ones. |
 | `workspace_operation_not_found` | `check_operation_id` | This root has no such workspace operation. |
 | `checkpoint_not_found` | `check_checkpoint_id` | This root has no such checkpoint. `delegate checkpoint list` shows the saved ones. |
 
 These codes need proof of absence. A damaged record of a task that exists keeps its
 own evidence fault.
+
+## A task whose guardian is gone
+
+`control_fact.reason_code: task_guardian_lost` with `stop_and_report` means that the
+Delegate process that watched the task ended without recording how the task ended, for
+example after it was killed. `liveness` stays `running`, because Delegate cannot prove
+that the task's processes ended. `collect` does not see this by itself: it stays at exit
+`3` with `activity.reason: runner_gone`; run `status` then. Waiting, `cancel` and `continue` cannot settle it, and a
+new dispatch could repeat work that is still going on. Report it: a person checks the
+working directory and the running processes. After that computer restarts, run the
+command again; Delegate can then record the end.

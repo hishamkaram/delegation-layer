@@ -62,7 +62,7 @@ func TestARefusedConnectorReadSaysWhatToChange(t *testing.T) {
 		"directory request":     {[]string{"native-read", "schedules", "--root", store.Root, "--expected-root", guard, "--request", plain}, "invalid_request", "input_file_not_regular", "Pass a file"},
 		"oversized request":     {[]string{"native-read", "schedules", "--root", store.Root, "--expected-root", guard, "--request", oversized}, "invalid_request", "input_too_large", "larger than 1 MiB"},
 		"repeated field":        {[]string{"native-read", "schedules", "--root", store.Root, "--expected-root", guard, "--request", repeated}, "invalid_request", "input_json_invalid", "repeated"},
-		"request below a file":  {[]string{"native-read", "schedules", "--root", store.Root, "--expected-root", guard, "--request", repeated + "/none"}, "invalid_request", "input_unreadable", "Check its path"},
+		"request below a file":  {[]string{"native-read", "schedules", "--root", store.Root, "--expected-root", guard, "--request", repeated + "/none"}, "invalid_request", "input_unreadable", "Check that its path"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer

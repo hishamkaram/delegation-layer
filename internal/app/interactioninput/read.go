@@ -2,13 +2,10 @@ package interactioninput
 
 import (
 	"errors"
-	"os"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	"github.com/hishamkaram/delegation-layer/internal/app/controlinput"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/briefinput"
-
-	"github.com/hishamkaram/delegation-layer/internal/boundedio"
-	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 )
@@ -30,19 +27,12 @@ func Read(a commandinput.Values, surface string) (taskinteraction.InteractionMes
 		return message, nil
 	}
 	if a.AnswersBytes != nil {
-		if a.Answers != "" || len(a.AnswersBytes) > controlrecord.MaxControlRecordSize {
-			return message, controlrecord.ErrControlRecordTooBig
+		if a.Answers != "" {
+			return message, errTwoAnswers
 		}
-		return message, controlrecord.DecodeStrict(a.AnswersBytes, &message.Answers)
+		return message, controlinput.Decode(a.AnswersBytes, &message.Answers)
 	}
-	file, err := os.Open(a.Answers)
-	if err != nil {
-		return message, err
-	}
-	data, readErr := boundedio.ReadBounded(file, controlrecord.MaxControlRecordSize)
-	if err = errors.Join(readErr, file.Close()); err != nil {
-		return message, err
-	}
-	err = controlrecord.DecodeStrict(data, &message.Answers)
-	return message, err
+	return message, controlinput.ReadAnswers(a.Answers, &message.Answers)
 }
+
+var errTwoAnswers = errors.New("the answers came both as a file and as text; pass one of them")

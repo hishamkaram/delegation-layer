@@ -80,6 +80,9 @@ func TestEveryCommandNamesAnUnusableStateRoot(t *testing.T) {
 		"logs":                  {argv: []string{"logs", id}},
 		"events":                {argv: []string{"events", id}},
 		"wait":                  {argv: []string{"wait", id, "--watch", "0s"}},
+		"remote status":         {argv: []string{"status", "remote:" + id}},
+		"remote logs":           {argv: []string{"logs", "remote:" + id}},
+		"remote usage":          {argv: []string{"remote", "usage", "remote:" + id}},
 		"supervisor status":     {argv: []string{"supervisor", "status"}, empty: true},
 		"workspace status":      {argv: []string{"workspace", "status", id}},
 		"attach":                {argv: []string{"attach", id}, plain: true},
@@ -132,6 +135,12 @@ func TestAWrongIDIsNotDamagedEvidence(t *testing.T) {
 		"events":                 {[]string{"events", id}, 1, "task", "task_not_found", "check_task_id"},
 		"recheck":                {[]string{"recheck", id}, 2, "task", "task_not_found", "check_task_id"},
 		"wait":                   {[]string{"wait", id, "--watch", "0s"}, 1, "task", "task_not_found", "check_task_id"},
+		"remote status":          {[]string{"status", "remote:" + id}, 1, "remote_task", "remote_task_not_found", "check_task_id"},
+		"remote collect":         {[]string{"collect", "remote:" + id}, 1, "remote_task", "remote_task_not_found", "check_task_id"},
+		"remote cancel":          {[]string{"cancel", "remote:" + id}, 1, "remote_task", "remote_task_not_found", "check_task_id"},
+		"remote logs":            {[]string{"logs", "remote:" + id}, 1, "remote_task", "remote_task_not_found", "check_task_id"},
+		"remote usage":           {[]string{"remote", "usage", "remote:" + id}, 1, "remote_task", "remote_task_not_found", "check_task_id"},
+		"remote retire":          {[]string{"remote", "retire", "remote:" + id, "--apply"}, 1, "remote_task", "remote_task_not_found", "check_task_id"},
 		"workspace status":       {[]string{"workspace", "status", id}, 1, "workspace", "workspace_not_found", "check_workspace_id"},
 		"workspace release":      {[]string{"workspace", "release", id}, 1, "workspace", "workspace_not_found", "check_workspace_id"},
 		"checkpoint status":      {[]string{"checkpoint", "status", id}, 1, "checkpoint", "checkpoint_not_found", "check_checkpoint_id"},
@@ -162,6 +171,59 @@ func TestADamagedTaskKeepsItsOwnFault(t *testing.T) {
 		code, response := runRetirementJSON(t, []string{command, td.TaskID, "--root", store.Root, "--json"})
 		if code == 0 || response.ControlFact != nil && response.ControlFact.ReasonCode == "task_not_found" {
 			t.Fatalf("%s: exit %d, %+v", command, code, response.ControlFact)
+		}
+	}
+}
+
+// A saved remote task that lost a record is not a wrong ID.
+func TestADamagedRemoteTaskKeepsItsOwnFault(t *testing.T) {
+	store, _, _ := lifecyclefixture.NewAppTestTask(t, false)
+	id := strings.Repeat("e", 32)
+	if err := os.MkdirAll(filepath.Join(store.Root, "remote-refs", id), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"status", "collect", "cancel", "logs"} {
+		code, response := runRetirementJSON(t, []string{command, "remote:" + id, "--root", store.Root, "--json"})
+		if code == 0 || response.Error == "" || response.ControlFact != nil && response.ControlFact.ReasonCode == "remote_task_not_found" {
+			t.Fatalf("%s: exit %d, %+v, %q", command, code, response.ControlFact, response.Error)
+		}
+	}
+}
+
+// A provider that Delegate does not know is the caller's to correct, unlike one
+// that cannot start here.
+func TestAnUnknownProviderIsAnOperandToCorrect(t *testing.T) {
+	store, _, _ := lifecyclefixture.NewAppTestTask(t, false)
+	for _, argv := range [][]string{
+		{"dispatch", "--provider", "nope:x", "--brief", writeBrief(t), "--cwd", t.TempDir(), "--budget", "1m"},
+		{"models", "--provider", "nope:x", "--cwd", t.TempDir()},
+	} {
+		code, response := runRetirementJSON(t, append(argv, "--root", store.Root, "--json"))
+		if failure := response.Failure; code != 2 || failure == nil || failure.Code != "invalid_request" || failure.ReasonCode != "provider_unknown" || failure.NextAction != "correct_request" || !strings.Contains(response.Error, "delegate providers") {
+			t.Errorf("%s: exit %d, %+v, %q", argv[0], code, failure, response.Error)
+		}
+	}
+}
+
+// A reply whose answers cannot be read says what is wrong with the file,
+// wherever the task runs.
+func TestAReplyNamesAnswersThatItCannotRead(t *testing.T) {
+	store, td, _ := lifecyclefixture.NewAppTestTask(t, false)
+	absent, broken := filepath.Join(t.TempDir(), "none"), writeBrief(t)
+	large := writeBrief(t)
+	if err := os.WriteFile(large, bytes.Repeat([]byte(" "), 1<<20+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range [][]string{{"result", "read", td.TaskID}, {"result", "save", td.TaskID, "--output", filepath.Join(t.TempDir(), "out")}} {
+		code, response := runRetirementJSON(t, append(command, "--expected-descriptor", absent, "--root", store.Root, "--json"))
+		if failure := response.Failure; code != 1 || failure == nil || failure.ReasonCode != "input_file_not_found" || failure.NextAction != "correct_request" {
+			t.Errorf("result %s: exit %d, %+v, %q", command[1], code, failure, response.Error)
+		}
+	}
+	for path, reason := range map[string]string{absent: "input_file_not_found", broken: "input_json_invalid", large: "input_too_large", t.TempDir(): "input_unreadable"} {
+		code, response := runRetirementJSON(t, []string{"reply", td.TaskID, "--request", "q1", "--id", strings.Repeat("b", 32), "--answers", path, "--root", store.Root, "--json"})
+		if failure := response.Failure; code != 2 || failure == nil || failure.Code != "invalid_request" || failure.ReasonCode != reason || failure.NextAction != "correct_request" || strings.Contains(response.Error, path) {
+			t.Errorf("%s: exit %d, %+v, %q", reason, code, failure, response.Error)
 		}
 	}
 }

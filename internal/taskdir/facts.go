@@ -176,7 +176,7 @@ func optionalTaskEvidenceRecord[T taskEvidenceRecord](ctx context.Context, td *T
 		return zero, err
 	}
 	if err != nil {
-		return zero, errors.Join(task.ErrEvidenceFault, err)
+		return zero, prooferr.Classify(task.ErrEvidenceFault, err)
 	}
 	return record, ctx.Err()
 }

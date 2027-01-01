@@ -163,7 +163,7 @@ func (c Catalog) Lookup(id string) (Registration, error) {
 	}
 	index, ok := c.byID[id]
 	if !ok {
-		return Registration{}, fmt.Errorf("%w: %w: %s", providercontract.ErrProfileUnavailable, config.ErrUnsupportedProvider, id)
+		return Registration{}, prooferr.WithClass(providercontract.ErrProfileUnavailable, fmt.Errorf("%w: %s", config.ErrUnsupportedProvider, id))
 	}
 	return cloneRegistration(c.entries[index]), nil
 }

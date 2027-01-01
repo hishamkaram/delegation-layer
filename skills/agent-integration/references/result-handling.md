@@ -152,7 +152,7 @@ task's records each time and is never saved. It is not publication authority:
 keep using `outcome` for the result. Silence alone never changes it. Gateway
 responses omit the field. A remote machine sends it in every answer about a task,
 so `collect` and `events` of a remote task show it too. One with an earlier
-release does not report it.
+release does not report it. A local `collect` shows it at exit `3`.
 
 `status` checks a finished task's output by its recorded size and identity, not
 by reading it all again, so its cost does not grow with the output. `collect`,
@@ -652,6 +652,7 @@ persistence; preserve any ID and follow the reported storage/error guidance.
 | Scheduler stop confirms completed stop; exit `0` | The exact stopped intent has a validated owner-written closure witness and the exact host is absent. The witness follows joined child shutdown and free execution ownership. Independently admitted tasks keep their existing lifetimes. A later host needs a fresh explicit user-run serve command. |
 | Scheduler stop has `scheduler.stop_accepted: true` but completion is pending; exit `3` | Preserve its acceptance and pending state. The host remains control-responsive while joining its child or waiting for a prior execution owner. Host death before the closure witness does not complete stop. Observe the same generation; do not claim stopped, launch a replacement or repeat schedule creation. An omitted `stop_accepted` is unknown, not false. |
 | Scheduler stop has authenticated `scheduler.stop_accepted: true` and a later readback fault; exit `1` | Preserve the accepted fact and report the concrete fault. Readback failure does not revoke acceptance or establish completed shutdown. |
+| Stop returns exit `3` with `no_host_observed` and `inspect_scheduler` | This root records no host to stop. Repeating the stop changes nothing. Run `scheduler status`; a host that the user started without a record must be ended in its own terminal. |
 | Status reports `scheduler.state: foreground`, or stop returns exit `3` with that state, `stop_accepted: false` and `next_action: stop_foreground_runtime` | The current compatibility `scheduler run` owns this generation; an older managed-host receipt cannot hide it. Public stop does not terminate it. Have the user end that invocation with Ctrl-C in its original pane. Prefer managed `scheduler serve` afterward. |
 | Invalid input/state; exit `2`, or concrete operational/compatibility/cleanup fault; exit `1` | Report the error and retain any saved ID or accepted-control fact. A concrete fault joined to pending work remains a fault; it is not a pending-only result. |
 

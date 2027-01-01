@@ -16,6 +16,7 @@ import (
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/logrange"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
 	taskstatepath "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
 )
 
@@ -60,7 +61,7 @@ func (c Client) remoteLogs(ctx context.Context, root, handle string, input LogIn
 	if err != nil {
 		return report, err
 	}
-	defer func() { resultErr = errors.Join(resultErr, reader.Close()) }()
+	defer func() { resultErr = errors.Join(targetabsence.RemoteTask(reader, id, resultErr), reader.Close()) }()
 	intent, err := readRemoteIntent(ctx, reader, id)
 	if err != nil {
 		return report, err

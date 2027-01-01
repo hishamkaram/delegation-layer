@@ -26,6 +26,7 @@ var inputRefusals = []struct {
 	{config.ErrBriefTooLarge, "brief_too_large", "The brief is larger than 8 MiB. Shorten it, or name the files that the task should read instead."},
 	{config.ErrBriefEmpty, "brief_empty", "The brief is empty. Write the task's instructions in it."},
 	{config.ErrInvalidCwd, cwdUnavailableReason, "Delegate cannot use the working directory: it must be an existing directory that you can enter. Check the path given with --cwd; continue uses the directory of the earlier task."},
+	{config.ErrUnsupportedProvider, "provider_unknown", "Delegate has no provider with this ID. Run delegate providers to list the valid ones, then check --provider."},
 	{config.ErrRootWorkspaceOverlap, providerrefusal.StatePlacementRejected, "The state root and the working directory overlap, so a task could write Delegate's own records. Choose a --cwd or a --root outside the other."},
 }
 

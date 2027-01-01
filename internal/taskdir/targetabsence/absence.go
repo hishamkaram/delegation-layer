@@ -22,6 +22,7 @@ const (
 	WorkspaceNotFound  = "workspace_not_found"
 	OperationNotFound  = "workspace_operation_not_found"
 	CheckpointNotFound = "checkpoint_not_found"
+	RemoteTaskNotFound = "remote_task_not_found"
 )
 
 const listBudget = time.Second
@@ -45,6 +46,25 @@ func Task(store *taskdir.Store, id string, cause error) error {
 // MissingTask builds the fact for a caller that already established it.
 func MissingTask(id string, cause error) error {
 	return &controlfact.ControlFactError{ResourceKind: "task", ResourceID: id, FactKind: "task_record", Name: "tasks/" + id, ReasonCode: TaskNotFound, NextAction: "check_task_id", Message: "This state root has no task with ID " + id + ". Check the task ID and --root.", Cause: cause}
+}
+
+// RemoteTask does the same for a task on another device, which this root knows
+// by its origin reference.
+func RemoteTask(references interface {
+	RemoteReferenceExists(id string) (bool, error)
+}, id string, cause error,
+) error {
+	if undecided(cause) {
+		return cause
+	}
+	exists, err := references.RemoteReferenceExists(id)
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	if exists {
+		return cause
+	}
+	return &controlfact.ControlFactError{ResourceKind: "remote_task", ResourceID: id, FactKind: "remote_reference", Name: "remote-refs/" + id, ReasonCode: RemoteTaskNotFound, NextAction: "check_task_id", Message: "This state root has no remote task with ID remote:" + id + ". Run delegate remote list to see the saved ones, and check --root.", Cause: cause}
 }
 
 // Workspace does the same for a managed workspace.
@@ -102,7 +122,7 @@ func Of(err error) *controlfact.ControlFactError {
 		return nil
 	}
 	switch fact.ReasonCode {
-	case TaskNotFound, WorkspaceNotFound, OperationNotFound, CheckpointNotFound:
+	case TaskNotFound, WorkspaceNotFound, OperationNotFound, CheckpointNotFound, RemoteTaskNotFound:
 		if prooferr.Explains(fact, err) {
 			return fact
 		}

@@ -181,7 +181,7 @@ func runModelsFailureCases(t *testing.T, cases []modelsFailureCase) {
 func TestModelsOperationalFailureExposesTypedFailure(t *testing.T) {
 	runModelsFailureCases(t, []modelsFailureCase{
 		{
-			name: "provider unavailable",
+			name: "unknown provider",
 			args: func(root, cwd string) []string {
 				return []string{"--root", root, "models", "--provider", "missing:provider", "--cwd", cwd}
 			},
@@ -189,8 +189,8 @@ func TestModelsOperationalFailureExposesTypedFailure(t *testing.T) {
 			wantExit:   2,
 			wantStatus: "unavailable",
 			wantReason: "discovery_unavailable",
-			wantFail:   failureview.Failure{Code: "provider_unavailable", Stage: "select-provider", NextAction: "stop_and_report"},
-			wantError:  "The selected provider is not available in this environment.",
+			wantFail:   failureview.Failure{Code: "invalid_request", ReasonCode: "provider_unknown", Stage: "select-provider", NextAction: "correct_request"},
+			wantError:  "Delegate has no provider with this ID. Run delegate providers to list the valid ones, then check --provider.",
 		},
 		{
 			name:       "invalid working directory",

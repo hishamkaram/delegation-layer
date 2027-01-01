@@ -38,6 +38,26 @@ func ReadJSON(ctx context.Context, path string, input io.Reader, destination any
 	return invalid(controlrecord.DecodeStrict(data, destination))
 }
 
+// ReadAnswers reads a JSON file that a person names for one answer. Unlike
+// ReadJSON it follows a link and accepts a pipe, and - is no stdin here.
+func ReadAnswers(path string, destination any) (resultErr error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return unreadable(err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
+	data, err := io.ReadAll(io.LimitReader(file, controlrecord.MaxControlRecordSize+1))
+	if err != nil {
+		return unreadable(err)
+	}
+	return Decode(data, destination)
+}
+
+// Decode reads a JSON document that the caller already holds.
+func Decode(data []byte, destination any) error {
+	return invalid(controlrecord.DecodeStrict(data, destination))
+}
+
 func openRegular(path string) (*os.File, error) {
 	before, err := os.Lstat(path)
 	if err != nil {

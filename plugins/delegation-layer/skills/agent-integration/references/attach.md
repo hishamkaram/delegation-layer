@@ -17,6 +17,9 @@ same connection also carries [replies and guidance](#send-messages) to the task.
 works for running and finished tasks, whichever command created them. `remote:ID` is
 refused: run attach on the machine that runs the task, with that machine's task ID.
 
+Questions, replies and guidance need a task that was started with `--interactive`. Any
+other task can only be watched, and continued once it has ended.
+
 ## In a terminal
 
 Without `--json`, attach shows the task as a conversation: what the agent writes, its

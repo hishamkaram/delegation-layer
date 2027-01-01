@@ -77,6 +77,7 @@ func Run(ctx context.Context, a commandinput.Values, origin *taskorigin.GatewayO
 	}
 	message, err := interactioninput.Read(a, surface)
 	if err != nil {
+		response.Failure = nativeview.UnusableInput(err)
 		return commandfailure.Result(response, err, 2)
 	}
 	receipt, err := td.SubmitInteractionContext(ctx, message, admission(gateway, a.QuestionSequence))

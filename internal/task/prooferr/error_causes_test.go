@@ -98,3 +98,31 @@ func TestContextInterruptionOnly(t *testing.T) {
 		}
 	}
 }
+
+// Readers add a class to a cause on its way up. Only that class is set aside.
+func TestExplainsBelowClassesIgnoresOnlyAClassBesideItsCause(t *testing.T) {
+	part, class, outer := errors.New("part"), errors.New("class"), errors.New("outer class")
+	read := prooferr.Classify(class, part)
+	for name, test := range map[string]struct {
+		whole error
+		below bool
+		plain bool
+	}{
+		"the part alone":            {part, true, true},
+		"one class":                 {read, true, false},
+		"two classes and detail":    {prooferr.Classify(outer, fmt.Errorf("read: %w", read)), true, false},
+		"another fault":             {errors.Join(read, errors.New("close")), false, false},
+		"another classified fault":  {errors.Join(read, prooferr.Classify(class, errors.New("close"))), false, false},
+		"a class that stands alone": {errors.Join(part, class), false, false},
+		"a class with its detail":   {prooferr.Classify(fmt.Errorf("%w: detail", class), part), true, false},
+		"only a class":              {prooferr.Classify(class), false, false},
+		"no error":                  {nil, false, false},
+	} {
+		if got := prooferr.ExplainsBelowClasses(part, test.whole); got != test.below {
+			t.Errorf("%s: below classes %t", name, got)
+		}
+		if got := prooferr.Explains(part, test.whole); got != test.plain {
+			t.Errorf("%s: explains %t", name, got)
+		}
+	}
+}

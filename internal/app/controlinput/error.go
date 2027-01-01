@@ -48,7 +48,7 @@ func unreadable(err error) error {
 	case prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, fs.ErrPermission) }):
 		return &Error{ReasonCode: "input_file_access_denied", message: "The operating system denied access to the JSON input file. Check its owner and mode, and the permissions of each folder above it.", cause: err}
 	}
-	return &Error{ReasonCode: "input_unreadable", message: "Delegate could not read the JSON input. Check its path, or pass a regular file or - for stdin.", cause: err}
+	return &Error{ReasonCode: "input_unreadable", message: "Delegate could not read the JSON input. Check that its path names a readable file, or that stdin is open if you passed -.", cause: err}
 }
 
 // invalid names an input that was read but is not the expected document.
