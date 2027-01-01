@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/policy"
 )
@@ -44,6 +47,15 @@ func TestFirstNPMInvocationRespectsUserIntent(t *testing.T) {
 	}
 	if got := invoke("upgrade", "--tasks=wait", "--ask"); got == 0 {
 		t.Fatal("accepted conflicting options")
+	}
+}
+
+func TestFirstNPMInstallFromTheScreenLetsTasksFinish(t *testing.T) {
+	for command, waits := range map[string]bool{"tui": true, "schedule": false} {
+		got := firstInstall([]string{"upgrade"}, app.Arguments{Values: commandinput.Values{Command: command, Root: "/state"}})
+		if slices.Contains(got, "--tasks=wait") != waits || !slices.Contains(got, "/state") {
+			t.Errorf("%s: %q", command, got)
+		}
 	}
 }
 

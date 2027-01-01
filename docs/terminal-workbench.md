@@ -16,6 +16,13 @@ store, use `delegate --root /absolute/state tui`. The Team catalog keeps its
 own configuration scope; changing the execution root does not select a Team.
 See [root selection](cli-reference.md#advanced-explicit-and-historical-roots).
 
+Opening the workbench never applies an update to an existing installation and
+never cancels a task. It opens the release in use and prints a line if a newer
+one is ready; run `delegate upgrade` when it suits you. The first start after a
+Homebrew or npm installation still installs that release, and lets tasks of an
+earlier installation finish first. A running scheduler or connector keeps
+checking for updates by itself: see [updates](installation.md#updates).
+
 Terminal stdin **and** stdout are required. Redirected input/output fails with
 exit `2`, before entering the terminal interface. Use ordinary commands with
 `--json` for scripts; `tui` has no JSON mode. These docs describe current main;

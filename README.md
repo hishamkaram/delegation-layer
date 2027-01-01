@@ -182,6 +182,7 @@ finish, run `delegate upgrade --set-default wait` before updating. Use
 Use your usual Homebrew or global npm update, or `delegate upgrade` for a
 managed shell installation. Compatible running hosts check for package changes.
 With no host running, activation waits for the next command that starts work.
+Opening `delegate tui` or `delegate attach` does not count as one.
 Delegate pauses admission and restores previously active managed services.
 See [installation and recovery](docs/installation.md#updates) for older builds,
 manual control and the difference between a package update and activation.

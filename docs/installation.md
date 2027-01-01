@@ -261,7 +261,9 @@ A package manager finishing means the package is available. A compatible
 running scheduler or connector checks for a newer package once per minute.
 Without a running host, the next active command, such as `dispatch`, checks
 before starting work. This also works without npm lifecycle scripts.
-`version`, help and status do not trigger activation. With an existing
+`version`, help and status do not trigger activation. `delegate tui` and
+`delegate attach` do not either: they open the release in use, and the
+workbench mentions a newer one when you leave it. With an existing
 global npm runtime, `delegate version` reports the active runtime. After
 `npm update -g` it can still show the previous release until activation.
 To activate a package now, run `delegate upgrade`. It uses the selected
