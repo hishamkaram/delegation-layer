@@ -17,8 +17,14 @@ func opened() *Editor {
 
 func update(t *testing.T, e *Editor, message tea.Msg, room int) error {
 	t.Helper()
-	_, err := e.Update(message, room)
-	return err
+	switch typed := message.(type) {
+	case tea.PasteMsg:
+		return e.Paste(typed.Content, room)
+	case tea.KeyPressMsg:
+		return e.Press(typed, room)
+	}
+	t.Fatalf("%T is not written", message)
+	return nil
 }
 
 func TestAPasteIsTakenWholeOrNotAtAll(t *testing.T) {
@@ -30,11 +36,8 @@ func TestAPasteIsTakenWholeOrNotAtAll(t *testing.T) {
 	if err := update(t, e, tea.PasteMsg{Content: "x"}, len(e.Text())); err == nil || strings.Contains(e.Text(), "x") {
 		t.Fatalf("a full text took more: %v", err)
 	}
+	long := strings.Repeat("a line of text\n", 20_000)
 	e = opened()
-	if err := update(t, e, tea.PasteMsg{Content: strings.Repeat("\n", maxLines)}, 1<<20); err == nil || e.Text() != "" {
-		t.Fatalf("%d lines were taken: %v", strings.Count(e.Text(), "\n"), err)
-	}
-	long := strings.Repeat("a line of text\n", maxLines-1)
 	if err := update(t, e, tea.PasteMsg{Content: long}, 1<<20); err != nil || e.Text() != long {
 		t.Fatalf("%d of %d bytes were taken: %v", len(e.Text()), len(long), err)
 	}
@@ -151,6 +154,55 @@ func TestTheCursorStaysInViewWhenTheWidthOrTheTextChanges(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The cursor is always drawn once, in the row where the next character goes, and
+// never makes a row wider than the editor.
+func TestTheCursorIsDrawnWhereThePersonWrites(t *testing.T) {
+	const on, off = "\x1b[7m", "\x1b[m"
+	for name, test := range map[string]struct {
+		text string
+		left int
+		want string
+	}{
+		"behind the text":              {"one", 0, "> one" + on + " " + off},
+		"on a letter":                  {"one", 2, "> o" + on + "n" + off + "e"},
+		"on a wide character":          {"a你b", 2, "> a" + on + "你" + off + "b"},
+		"on a line break":              {"one\ntwo", 4, "> one" + on + " " + off + "\n> two"},
+		"in an empty last line":        {"one\n", 0, "> one\n> " + on + " " + off},
+		"behind a full row":            {"abcdefghi", 0, "> abcdefghi" + on + " " + off},
+		"behind spaces without a cell": {"abcdefghi    ", 0, "> abcdefghi" + on + " " + off},
+		"on one of those spaces":       {"abcdefghi    ", 1, "> abcdefghi" + on + " " + off},
+	} {
+		e := New()
+		e.Focus()
+		e.SetText(test.text)
+		for range test.left {
+			if err := e.Press(tea.KeyPressMsg{Code: tea.KeyLeft}, 100); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.Resize(12, 5)
+		if got := e.View(); got != test.want {
+			t.Errorf("%s: %q, want %q", name, got, test.want)
+		}
+		if e.Blur(); strings.Contains(e.View(), on) {
+			t.Errorf("%s: a cursor without the focus", name)
+		}
+	}
+}
+
+// Marks that turn the direction of the text stay in it, but the terminal does
+// not get them.
+func TestDirectionMarksCannotScrambleTheScreen(t *testing.T) {
+	e := opened()
+	if err := e.Paste("a\u202eb\u202cc", 100); err != nil || e.Text() != "a\u202eb\u202cc" {
+		t.Fatalf("%q %v", e.Text(), err)
+	}
+	e.Resize(20, 3)
+	if view := ansi.Strip(e.View()); view != "> abc " {
+		t.Fatalf("%q", view)
 	}
 }
 

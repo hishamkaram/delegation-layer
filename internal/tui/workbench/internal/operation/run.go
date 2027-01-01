@@ -23,6 +23,7 @@ type Context struct {
 	Tracker          *session.Tracker
 	Publish          func(tea.Msg)
 	Check            func(context.Context) error
+	MayStart         func(app.Arguments) error
 	Epoch            uint64
 	Section          int
 	Invalid, Restart bool
@@ -60,10 +61,9 @@ func (q *Queue) Start(owner Context, action ui.Action, request app.Arguments) st
 	q.busy[key] = true
 	var feedback ui.Feedback
 	work := func(ctx context.Context) session.Disposition {
-		if kind == session.Effect && owner.Check != nil {
-			if err := owner.Check(ctx); err != nil {
-				feedback = ui.Feedback{Err: err, Body: err.Error(), ContextInvalid: true}
-				return session.Disposition{Err: err}
+		if kind == session.Effect {
+			if feedback = owner.refusal(ctx, request); feedback.Err != nil {
+				return session.Disposition{Err: feedback.Err}
 			}
 		}
 		feedback = action.Run(ctx, request)
@@ -86,6 +86,21 @@ func (q *Queue) Start(owner Context, action ui.Action, request app.Arguments) st
 		return err.Error()
 	}
 	return ""
+}
+
+// refusal says why an effect may not run now, if so.
+func (c Context) refusal(ctx context.Context, request app.Arguments) ui.Feedback {
+	if c.Check != nil {
+		if err := c.Check(ctx); err != nil {
+			return ui.Feedback{Err: err, Body: err.Error(), ContextInvalid: true}
+		}
+	}
+	if c.MayStart != nil {
+		if err := c.MayStart(request); err != nil {
+			return ui.Feedback{Err: err, Body: "Not started: " + err.Error()}
+		}
+	}
+	return ui.Feedback{}
 }
 
 func actionReference(label string, a app.Arguments) string {

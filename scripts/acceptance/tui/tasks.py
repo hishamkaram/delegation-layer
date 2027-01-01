@@ -221,7 +221,8 @@ class TaskProof:
                      "provider_launches": 1, "canonical_result": "committed"},
                     {"case": "ui-real-continuation", "task_id": successor,
                      "predecessor": first, "canonical_result": "committed", "predecessor_unchanged": True},
-                    self.history_layout_case(first, successor), finished_case(self, successor)]
+                    self.history_layout_case(first, successor), unsent_case(self, successor),
+                    finished_case(self, successor)]
         finally:
             keyboard.close()
 
@@ -530,11 +531,11 @@ def beside_list_case(proof: TaskProof, task_id: str) -> None:
         keyboard.close()
 
 
-def interrupted_case(proof: TaskProof, task_id: str, mode: str) -> None:
-    """A signal or a closed window ends only the view of a running task."""
+def interrupted_case(proof: TaskProof, task_id: str, mode: str, *, shows: str = "working", write: str = "") -> None:
+    """A signal or a closed window ends only the view of a task."""
     if proof.helper is None:
         raise RuntimeError("attach signal proof requires the native lifetime helper")
-    name = "attach-" + mode
+    name = "attach-" + mode + ("-writing" if write else "")
     trigger, receipt = (proof.base / (name + suffix) for suffix in ("-trigger", "-receipt.json"))
     terminal = Terminal()
     try:
@@ -542,7 +543,12 @@ def interrupted_case(proof: TaskProof, task_id: str, mode: str) -> None:
                                           str(trigger), str(receipt), task_id],
                                    proof.base, terminal=terminal.stdio, environment=proof.environment)
         try:
-            terminal.wait_text("working")
+            terminal.wait_text(shows)
+            if write:
+                terminal.send(b"\r")
+                terminal.wait_text("Continue in a new task")
+                terminal.send(write.encode())
+                terminal.wait_text(write)
         finally:
             if mode == "hangup":
                 terminal.hangup()
@@ -562,6 +568,58 @@ def interrupted_case(proof: TaskProof, task_id: str, mode: str) -> None:
             terminal.assert_restored()
     finally:
         terminal.close()
+
+
+def _stop_writing(terminal: Terminal) -> None:
+    start = len(terminal.data)
+    terminal.send(b"\x1b")
+    terminal.wait_text("scroll", after=start)
+
+
+def unsent_case(proof: TaskProof, task_id: str) -> dict[str, object]:
+    """Every way out leaves unsent text to the next view, until it is deleted."""
+    kept = proof.root / "tasks" / task_id / "unsent-1.json"
+    require(not kept.exists(), "a task without unsent text has a file for it")
+    written = ""
+    for name, leave in (("quit", b"q"), ("interrupt", b"\x03"), ("term", b""), ("hangup", b"")):
+        if leave:
+            keyboard = Keyboard(proof, proof.root, "attach-unsent-" + name, width=100, height=30, attach=task_id)
+            try:
+                keyboard.terminal.wait_text("result verified")
+                keyboard.terminal.send(b"\r")
+                keyboard.terminal.wait_text("Continue in a new task")
+                keyboard.terminal.send(name.encode())
+                keyboard.terminal.wait_text(name)
+                if name == "quit":
+                    _stop_writing(keyboard.terminal)
+                keyboard.terminal.send(leave)
+                keyboard.wait(0)
+                process = keyboard.process
+                require(process is not None and "keeping the unsent text" not in process.stderr_path.read_text(),
+                        "leaving reported a save that worked")
+            finally:
+                keyboard.close()
+        else:
+            interrupted_case(proof, task_id, name, shows="result verified", write=name)
+        written += name
+        saved = read_json(kept)
+        require(isinstance(saved, dict) and [draft.get("text") for draft in saved.get("drafts", [])] == [written],
+                "leaving by " + name + " lost unsent text: " + str(saved)[:1024])
+        require(kept.stat().st_mode & 0o777 == 0o600, "others may read unsent text")
+    keyboard = Keyboard(proof, proof.root, "attach-unsent-deleted", width=100, height=30, attach=task_id)
+    try:
+        keyboard.terminal.wait_text("Text that you did not send before is still here")
+        keyboard.terminal.wait_text("result verified")
+        keyboard.terminal.send(b"\r")
+        keyboard.terminal.wait_text(written)
+        keyboard.terminal.send(b"\x7f" * len(written))
+        _stop_writing(keyboard.terminal)
+        keyboard.terminal.send(b"q")
+        keyboard.wait(0)
+    finally:
+        keyboard.close()
+    require(not kept.exists(), "deleted text is still kept")
+    return {"case": "attach-keeps-unsent-text", "task_id": task_id, "ways_out": ["quit", "interrupt", "term", "hangup"]}
 
 
 def finished_case(proof: TaskProof, task_id: str) -> dict[str, object]:

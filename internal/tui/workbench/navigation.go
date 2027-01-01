@@ -42,7 +42,8 @@ func (m *model) handleKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.beside.Focused() {
-		return m, m.conversationKey(key)
+		m.conversationKey(key)
+		return m, nil
 	}
 	return m, m.browseKey(key)
 }
@@ -192,7 +193,7 @@ func (m *model) navigatePage(position pagination.Position) {
 }
 
 func (m *model) runPrepared(action ui.Action, request app.Arguments) {
-	owner := operation.Context{Tracker: m.tracker, Publish: m.publish, Check: m.checkContext, Epoch: m.navigationEpoch, Section: m.selected, Invalid: m.sourceInvalid, Restart: m.restartRequired}
+	owner := operation.Context{Tracker: m.tracker, Publish: m.publish, Check: m.checkContext, MayStart: m.mayStart, Epoch: m.navigationEpoch, Section: m.selected, Invalid: m.sourceInvalid, Restart: m.restartRequired}
 	if problem := m.operations.Start(owner, action, request); problem != "" {
 		m.problem = problem
 	}

@@ -6,6 +6,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"github.com/hishamkaram/delegation-layer/internal/app"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	"github.com/hishamkaram/delegation-layer/internal/tui/conversation"
 	"github.com/hishamkaram/delegation-layer/internal/tui/internal/diagnostics"
@@ -44,6 +45,7 @@ type model struct {
 	navigationEpoch    uint64
 	operationResults   []string
 	checkContext       func(context.Context) error
+	mayStart           func(app.Arguments) error
 	onStart            func(*session.Tracker, func(tea.Msg)) error
 	sections           []ui.Section
 	tracker            *session.Tracker
@@ -88,7 +90,7 @@ func newModel(options Options, tracker *session.Tracker, publish func(tea.Msg)) 
 	detailViewport.SoftWrap = true
 	m := &model{
 		sections: options.Sections, root: options.Root, cwd: options.Cwd, version: options.Version, tracker: tracker, publish: publish,
-		onStart: options.Start, checkContext: options.CheckContext, search: search, viewport: detailViewport, operations: operation.New(),
+		onStart: options.Start, checkContext: options.CheckContext, mayStart: options.MayStart, search: search, viewport: detailViewport, operations: operation.New(),
 	}
 	m.pane = conversation.New(conversation.Options{
 		Backend: options.Conversations, Tracker: tracker, Publish: publish, Base: options.Base, Author: author.TUI,
@@ -142,12 +144,10 @@ func (m *model) workerMessage(message tea.Msg) tea.Cmd {
 	case diagnostics.Message:
 		m.addDiagnostic(msg)
 	default:
-		cmd, own := m.pane.Update(message)
-		if !own {
+		if !m.pane.Update(message) {
 			return m.inputMessage(message)
 		}
 		m.restartRequired = m.restartRequired || m.pane.RestartRequired()
-		return cmd
 	}
 	return nil
 }
@@ -195,9 +195,11 @@ func (m *model) beginQuit() {
 	if m.cancelLoad != nil {
 		m.cancelLoad()
 	}
-	m.pane.Shutdown()
+	m.Shutdown()
 	m.tracker.Stop()
 }
+
+func (m *model) Shutdown() { m.pane.Shutdown() }
 
 func (m *model) selectedEntry() (ui.Entry, bool) {
 	if m.cursor < 0 || m.cursor >= len(m.page.Entries) {
@@ -346,12 +348,9 @@ func (m *model) inputMessage(message tea.Msg) tea.Cmd {
 		m.search, cmd = m.search.Update(message)
 		return cmd
 	}
-	if _, pasted := message.(tea.PasteMsg); pasted && presentation.TooSmall(m.width, m.height) {
-		// Nobody writes into what cannot be seen.
-		return nil
-	}
-	if m.beside.Focused() {
-		return m.pane.Input(message)
+	// Nobody writes into what cannot be seen.
+	if pasted, ok := message.(tea.PasteMsg); ok && m.beside.Focused() && !presentation.TooSmall(m.width, m.height) {
+		m.pane.Paste(pasted.Content)
 	}
 	return nil
 }

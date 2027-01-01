@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/attachcommand/pinned"
 	"github.com/hishamkaram/delegation-layer/internal/app/attachcommand/submitter"
+	"github.com/hishamkaram/delegation-layer/internal/app/attachcommand/unsenttext"
 	"github.com/hishamkaram/delegation-layer/internal/app/storeaccess"
 	"github.com/hishamkaram/delegation-layer/internal/app/tasktarget"
 	"github.com/hishamkaram/delegation-layer/internal/attach"
@@ -15,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/attach/record"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/provider"
+	"github.com/hishamkaram/delegation-layer/internal/task/unsent"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
 	"github.com/hishamkaram/delegation-layer/internal/taskread"
 )
@@ -32,11 +35,19 @@ type Task struct {
 	Registry predicate.Registry
 }
 
+// Opening is what a person may do with the watched task. Submit acts on the
+// watched root and stays usable after the watch.
+type Opening struct {
+	Submit attach.Submit
+	// Unsent is where the window keeps what it has not sent. Recover is usable only
+	// while the watch opens.
+	Unsent unsent.Folder
+}
+
 // Run sends the records of the task until it ends and returns the exit status.
 // Beside an error it returns the cursor to continue with. opened may be nil. It
-// receives, before the first record, the way to save a message in the watched
-// root; that stays usable after the watch.
-func (t Task) Run(ctx context.Context, options attach.Options, opened func(attach.Submit), emit attach.Emit) (exit int, after string, resultErr error) {
+// is called before the first record.
+func (t Task) Run(ctx context.Context, options attach.Options, opened func(Opening), emit attach.Emit) (exit int, after string, resultErr error) {
 	root, err := statepath.ResolveRoot(t.Root)
 	if err != nil {
 		return exitFailed, "", taskread.Classify("root", err)
@@ -51,12 +62,13 @@ func (t Task) Run(ctx context.Context, options attach.Options, opened func(attac
 		if pinErr != nil {
 			return exitFailed, "", taskread.Classify("root", pinErr)
 		}
-		submit := submitter.Submitter{Root: root, Registry: t.Registry, Pin: pin, TaskID: t.ID}.Submit
+		target := pinned.Task{Root: root, Registry: t.Registry, Pin: pin, ID: t.ID}
+		submit := submitter.Submitter{Task: target}.Submit
 		if options.Input != nil {
 			options.Submit = submit
 		}
 		if opened != nil {
-			opened(submit)
+			opened(Opening{Submit: submit, Unsent: unsenttext.Folder{Task: target, Store: store}})
 		}
 	}
 	exit, after, err = attach.Run(ctx, store, t.Catalog, t.ID, options, emit)

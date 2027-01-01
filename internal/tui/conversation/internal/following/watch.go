@@ -20,10 +20,10 @@ const (
 
 // The messages name their watch, because an earlier one can still send some.
 type (
-	// Opened brings the way to send the task a message.
+	// Opened comes before every record.
 	Opened struct {
-		Watch  uint64
-		Submit attach.Submit
+		Watch uint64
+		Opening
 	}
 	Batch struct {
 		Watch   uint64
@@ -37,8 +37,16 @@ type (
 	}
 )
 
+// Opening is the way to send the task a message, and what its folder kept that
+// was not sent yet. Unread says why that could not be read.
+type Opening struct {
+	Submit attach.Submit
+	// Unread says why what was not sent before could not be read.
+	Unread error
+}
+
 // Attach follows one task until it ends or the context does.
-type Attach func(ctx context.Context, opened func(attach.Submit), emit attach.Emit) app.Attached
+type Attach func(ctx context.Context, opened func(Opening), emit attach.Emit) app.Attached
 
 // Start begins a watch as a read of the session. The returned function ends it.
 func Start(tracker *session.Tracker, publish func(tea.Msg), watch uint64, run Attach) (stop context.CancelFunc, err error) {
@@ -77,7 +85,7 @@ func follow(ctx context.Context, publish func(tea.Msg), watch uint64, run Attach
 		<-published
 		cancel()
 	}()
-	return run(ctx, func(submit attach.Submit) { publish(Opened{Watch: watch, Submit: submit}) }, func(sent record.Record) error {
+	return run(ctx, func(opening Opening) { publish(Opened{Watch: watch, Opening: opening}) }, func(sent record.Record) error {
 		select {
 		case records <- sent:
 			return nil

@@ -4,16 +4,14 @@ package outbox
 
 import (
 	"github.com/hishamkaram/delegation-layer/internal/attach/record"
-	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/unsent"
 	"github.com/hishamkaram/delegation-layer/internal/taskread"
 )
 
-// Letter is one message. Nothing in it changes after it was posted.
+// Letter is one message to a task. Nothing in it changes after it was posted.
 type Letter struct {
-	Task    string
-	Message taskinteraction.InteractionMessage
-	// Question is the sequence of the question that a reply answers.
-	Question uint64
+	Task string
+	unsent.Letter
 }
 
 type State uint8
@@ -45,8 +43,19 @@ func (b *Box) Post(letter Letter) bool {
 	return true
 }
 
-// Withdraw takes back a message whose save never began.
-func (b *Box) Withdraw(task string) { delete(b.letters, task) }
+// Restore takes a message that an earlier screen did not settle.
+func (b *Box) Restore(letter Letter) {
+	b.letters[letter.Task] = &outstanding{letter: letter, state: Unclear, problem: "the screen that sent it did not see the answer"}
+}
+
+// Unsettled returns the message of a task that is not settled, or nil.
+func (b *Box) Unsettled(task string) *unsent.Letter {
+	if held := b.letters[task]; held != nil {
+		letter := held.letter.Letter
+		return &letter
+	}
+	return nil
+}
 
 // Repeat returns the message whose save was unclear, to be saved again exactly
 // as it was.
@@ -73,35 +82,50 @@ func (b *Box) Held(task string) (letter Letter, state State, problem string, fou
 type Result uint8
 
 const (
-	// Ignored belongs to a message that was settled before.
-	Ignored Result = iota
+	// Open means that nobody knows.
+	Open Result = iota
 	// Saved means that the task's records hold the message.
 	Saved
 	// Refused means that they do not and never will under this ID.
 	Refused
-	// Open means that nobody knows.
-	Open
 )
 
-// Answer settles a message by the answer to its save, if that answer can.
-func (b *Box) Answer(task string, answer record.Submission) Result {
-	held := b.letters[task]
-	if held == nil || held.letter.Message.ID != answer.MessageID {
-		return Ignored
-	}
+// Judge says what the answer to a save proves, and what went wrong if anything
+// did.
+func Judge(answer record.Submission) (result Result, problem string) {
 	switch {
 	case answer.Delivery != nil:
-		delete(b.letters, task)
-		return Saved
-	case answer.Error != nil && definite(taskread.Code(answer.Error.Code)):
-		delete(b.letters, task)
-		return Refused
+		return Saved, ""
+	case answer.Error == nil:
+		return Open, "the save gave no answer"
+	case definite(taskread.Code(answer.Error.Code)):
+		return Refused, answer.Error.Message
 	}
-	held.state, held.problem = Unclear, "the save gave no answer"
-	if answer.Error != nil {
-		held.problem = answer.Error.Message
+	return Open, answer.Error.Message
+}
+
+// Unsaved judges a save that never began. An earlier save of the same message
+// may still have worked.
+func Unsaved(repeated bool) Result {
+	if repeated {
+		return Open
 	}
-	return Open
+	return Refused
+}
+
+// Settle takes what became of a save. It reports false if the message was
+// settled before.
+func (b *Box) Settle(task, messageID string, result Result, problem string) bool {
+	held := b.letters[task]
+	if held == nil || held.letter.Message.ID != messageID {
+		return false
+	}
+	if result == Open {
+		held.state, held.problem = Unclear, problem
+	} else {
+		delete(b.letters, task)
+	}
+	return true
 }
 
 // Seen settles a message that the task's own records show.

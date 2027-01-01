@@ -92,8 +92,8 @@ continues it.
   the details of a task on another device. The workbench follows one task at a time.
 - The list goes on refreshing. A refresh never switches the conversation, also when
   its row moves or leaves the page.
-- Text that you have not sent stays with its task and question until you quit the
-  workbench. Quitting discards it.
+- Text that you have not sent stays with its task and question, also after you quit
+  the workbench. See [how attach keeps it](../skills/agent-integration/references/attach.md#in-a-terminal).
 - Leaving never stops the task or a message that is being saved. If that message is
   then refused, the workbench says so and keeps it under `o`.
 

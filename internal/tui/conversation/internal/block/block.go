@@ -44,6 +44,8 @@ func (b *Block) build() {
 		b.head, b.text = heading("Agent", "", ui.RoleNeutral, b.width), wrapping.New(b.width)
 	case conversation.Result:
 		b.head, b.text = heading("Final result", "verified", ui.RolePositive, b.width), wrapping.New(b.width)
+	case conversation.Rejected:
+		b.head = rejection(b.entry.Reasons, b.width)
 	case conversation.Step:
 		b.head = step(b.entry.Tool, b.width)
 	case conversation.Notice, conversation.Undescribed, conversation.Skipped, conversation.OrderUnknown:

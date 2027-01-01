@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"github.com/hishamkaram/delegation-layer/internal/provider/display"
+	taskdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 )
 
@@ -13,6 +14,8 @@ const (
 	Speech Kind = iota
 	// Result is the verified final result.
 	Result
+	// Rejected says why the task's result was not accepted.
+	Rejected
 	Step
 	Notice
 	// Undescribed names provider output that this release cannot show.
@@ -36,8 +39,10 @@ type Entry struct {
 	Tool         Tool
 	Note         Note
 	SkippedBytes int64
-	Asked        Asked
-	Sent         Sent
+	// Reasons belong to a Rejected and can be empty.
+	Reasons []taskdiagnostic.OutputDiagnostic
+	Asked   Asked
+	Sent    Sent
 
 	text []byte
 	cost int

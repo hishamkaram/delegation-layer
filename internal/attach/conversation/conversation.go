@@ -10,6 +10,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/attach/conversation/retention"
 	"github.com/hishamkaram/delegation-layer/internal/attach/record"
 	"github.com/hishamkaram/delegation-layer/internal/provider/display"
+	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 )
 
@@ -64,6 +66,18 @@ func (c *Conversation) Waiting() []taskinteraction.InteractionRequest {
 	}
 	return waiting
 }
+
+// Asked returns a question that was asked, unless it is too old to be held here.
+func (c *Conversation) Asked(sequence uint64) (request taskinteraction.InteractionRequest, found bool) {
+	if asked := c.question(sequence); asked != nil {
+		return asked.Asked.Request, true
+	}
+	return taskinteraction.InteractionRequest{}, false
+}
+
+// Has reports that the records hold a message, unless it is too old to be held
+// here.
+func (c *Conversation) Has(messageID string) bool { return c.messages[messageID] != nil }
 
 // Refuses says why the task takes no message of this kind now. It is empty when
 // the task takes one, and also once nothing can be sent any more; see Closed.
@@ -135,6 +149,17 @@ func (c *Conversation) applyEnd(end *record.End) {
 		}
 	}
 	c.hideRepeatedResult()
+	if end.Verdict == task.VerdictRejected {
+		c.addRejection(end.Diagnostics)
+	}
+}
+
+func (c *Conversation) addRejection(reasons []taskdiagnostic.OutputDiagnostic) {
+	var texts []string
+	for _, reason := range reasons {
+		texts = append(texts, reason.Code, reason.Message, reason.Field)
+	}
+	c.add(&Entry{Kind: Rejected, Reasons: reasons}, texts...)
 }
 
 func (c *Conversation) applyQuestion(asked record.Question) {

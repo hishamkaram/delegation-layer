@@ -32,7 +32,7 @@ exits 2. Below 38 columns or 12 rows it asks for more room.
 | `Tab` | Go to the next open question or to guidance. |
 | `Enter` while writing | Send. `Ctrl-J` adds a line, and a paste never sends. |
 | Number, Up / Down, `Space` | Choose an answer. `Ctrl-B` goes back to the previous part of a question. |
-| `Esc` | Leave the writing line; what you wrote stays there until you leave attach. |
+| `Esc` | Leave the writing line; what you wrote stays there, also after you leave attach. |
 | `q` or `Esc` while reading, or `Ctrl-C` | Leave. The task goes on; the command to come back is printed. |
 
 - An answer goes only to the question you saw. If the provider asked again meanwhile,
@@ -42,13 +42,22 @@ exits 2. Below 38 columns or 12 rows it asks for more room.
   the screen sends no other message to this task.
 - When a task has ended and can be continued, attach asks for what to do next and for a
   time limit, shows one confirmation and starts one new task in the same session. An
-  empty text repeats the original brief. If the start is unclear, it starts nothing else
-  and shows the command that looks for the new task.
+  empty text repeats the original brief. Guidance that the task did not live to
+  receive is offered as that text. If the start is unclear, the screen shows the
+  command that looks for the new task. `Enter` then starts exactly the same one again,
+  which makes no second task. `Ctrl-X` gives it up, so that you can start another.
 - Only the installation that runs tasks in this state root continues them. Another copy,
   or one whose update is not finished, shows the task and prints the `continue` command.
   Opening attach never updates or registers an installation.
 - Messages are saved with the task's records, and the provider keeps its own copy.
-  Unsent text is not saved.
+- Text that you did not send is kept in the task's folder, for only your user account,
+  within a second and when you leave. The next screen of this task has it, also after a
+  crash. If the folder cannot be written, the screen says so and sends nothing. If a
+  kept text cannot be read, the screen names its file and leaves it alone; remove that
+  file to end the message.
+- Each open screen has its own unsent text and does not show that of another one. Once
+  a screen is closed, the next one takes over what it left. If several screens left
+  something, they come back one at a time, a message or a start that is unclear first.
 - The screen keeps the newest 2,000 entries and 2 MiB of text. Open questions always
   stay. Every record remains available with `--json --all-output`.
 - A task of a provider without a [common form](#common-output) shows its state, messages
@@ -88,8 +97,8 @@ skipped. Four sequences each keep their own order: questions, messages and
 deliveries; `output`; `native` stdout; and `native` stderr. A question, message or
 delivery can also have `stdout_bytes`: how much stdout was saved when it happened. It
 is sent after the output of the lines that end within so many bytes and before the
-later ones, live and after a return alike. Only an event that takes more than a second to
-save can arrive live after later output. Tasks started by Delegate 0.14.0 or earlier have
+later ones, live and after a return alike; while an event is being saved, later output
+waits for it. Tasks started by Delegate 0.14.0 or earlier have
 no `stdout_bytes`, and their earlier order is unknown. There is no other promised order,
 so do not pair an `output` record with the `native` record next to it.
 
@@ -196,8 +205,8 @@ These are the codes with `--json`:
 | `4` | The task ended and its result was rejected. `end` holds the diagnostics. |
 
 In a terminal, `0` also means that you left while the task goes on; `1` also means that a
-message or a new task may or may not be saved, or was refused while you left, and stderr
-says which; `2` also means that there is no terminal;
+message or a new task may or may not be saved or was refused while you left, or that text
+you did not send could not be kept, and stderr says which; `2` also means that there is no terminal;
 `3` and `4` are the same; and `128 + signal` means that a signal closed the screen (`129`
 for a closed window).
 

@@ -49,7 +49,7 @@ func TestAnUnclearSaveIsRepeatedAsItWas(t *testing.T) {
 	f.answer(fault("observation_failed"))
 	f.shows("may or may not be saved (why observation_failed)")
 	f.press("more")
-	f.pane.Input(tea.PasteMsg{Content: "pasted"})
+	f.pane.Paste("pasted")
 	if text := f.pane.editor.Text(); text != "use\ntabs" {
 		t.Fatalf("the text on its way became %q", text)
 	}
@@ -292,10 +292,41 @@ func TestAnUnclearStartStartsNothingElse(t *testing.T) {
 	}
 	f.pane.Resize(150, 24)
 	f.shows("may or may not exist (lost)", "delegate --root /state status "+a.SuccessorTaskID+" --json")
-	f.press("enter", "esc", "enter", "enter", "enter", "enter")
+	f.press("esc", "tab", "tab", "tab", "tab")
 	if len(f.starts) != 0 || len(f.pane.open) != 1 || f.pane.TaskID() != first {
 		t.Fatal("another task was started")
 	}
+	f.press("enter", "enter")
+	again := f.start(func(app.Arguments) app.OperationResult {
+		return app.OperationResult{Response: controlresponse.Envelope{TaskRecord: "not_created"}, Err: errors.New("busy")}
+	})
+	if again.SuccessorTaskID != a.SuccessorTaskID || again.Config.Budget != "unlimited" || len(f.starts) != 0 {
+		t.Fatalf("another start: %+v", again.Values)
+	}
+	f.shows("may or may not exist (busy)")
+	f.press("enter")
+	f.start(func(a app.Arguments) app.OperationResult { return created(a.SuccessorTaskID) })
+	if f.pane.TaskID() != a.SuccessorTaskID || len(f.pane.open) != 0 {
+		t.Fatalf("shows %s", f.pane.TaskID())
+	}
+	f.watching()
+}
+
+func TestAnUnclearStartCanBeGivenUp(t *testing.T) {
+	f, watch := opened(t)
+	f.send(watch, finishes(true))
+	f.press("enter", "and the tests", "enter", "30m", "enter", "enter")
+	a := f.start(func(app.Arguments) app.OperationResult {
+		return app.OperationResult{Response: controlresponse.Envelope{TaskRecord: "unknown"}, Err: errors.New("lost")}
+	})
+	f.press("ctrl+x")
+	f.shows("Given up: task " + a.SuccessorTaskID)
+	f.press("enter")
+	next := f.start(func(a app.Arguments) app.OperationResult { return created(a.SuccessorTaskID) })
+	if next.SuccessorTaskID == a.SuccessorTaskID || string(next.BriefBytes) != "and the tests" || next.Config.Budget != "30m" {
+		t.Fatalf("%+v", next.Values)
+	}
+	f.watching()
 }
 
 func TestAProcessThatMustNotContinueSaysHow(t *testing.T) {
@@ -486,11 +517,11 @@ func TestLeavingKeepsTheSaveAndReportsIt(t *testing.T) {
 func TestOneKeyLeavesAndTheTaskIsNotTouched(t *testing.T) {
 	f, watch := opened(t)
 	f.send(watch, working(), finishes(false))
-	if _, leave := f.pane.Key(tea.KeyPressMsg{Code: tea.KeyEnter}); leave {
+	if f.pane.Key(tea.KeyPressMsg{Code: tea.KeyEnter}) {
 		t.Fatal("Enter left the pane")
 	}
 	f.shows("cannot be continued: no session")
-	if _, leave := f.pane.Key(tea.KeyPressMsg{Code: tea.KeyEscape}); !leave {
+	if !f.pane.Key(tea.KeyPressMsg{Code: tea.KeyEscape}) {
 		t.Fatal("Esc did not leave the pane")
 	}
 }
@@ -532,7 +563,7 @@ func TestEveryStateFitsASmallScreen(t *testing.T) {
 		f.press("down")
 	}
 	f.press("tab")
-	f.pane.Input(tea.PasteMsg{Content: strings.Repeat("a line\n", 50)})
+	f.pane.Paste(strings.Repeat("a line\n", 50))
 	fits("a long draft")
 	f.press("enter")
 	await(t, f.saves)
@@ -576,7 +607,7 @@ func TestALowScreenKeepsTheNoteInOneRow(t *testing.T) {
 	}
 	f.shows("What the task should know. Kept by the task and the provider.")
 	f.pane.Resize(78, 20)
-	f.pane.Input(tea.PasteMsg{Content: "typed"})
+	f.pane.Paste("typed")
 	if screen := f.screen(); strings.Contains(screen, "Kept by") || !strings.Contains(screen, "typed") {
 		t.Fatalf("the note stays beside a text:\n%s", screen)
 	}
@@ -585,10 +616,10 @@ func TestALowScreenKeepsTheNoteInOneRow(t *testing.T) {
 func TestAPasteNeverSends(t *testing.T) {
 	f, watch := opened(t)
 	f.send(watch, working())
-	f.pane.Input(tea.PasteMsg{Content: "lost\n"})
+	f.pane.Paste("lost\n")
 	f.shows("Press Enter first")
 	f.press("enter")
-	f.pane.Input(tea.PasteMsg{Content: "one\ntwo\n"})
+	f.pane.Paste("one\ntwo\n")
 	if f.pane.editor.Text() != "one\ntwo\n" || len(f.saves) != 0 || len(f.tracker.Snapshot().Completed) != 0 {
 		t.Fatalf("%q", f.pane.editor.Text())
 	}

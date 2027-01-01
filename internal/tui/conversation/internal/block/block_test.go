@@ -9,6 +9,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/attach/conversation"
 	"github.com/hishamkaram/delegation-layer/internal/attach/record"
 	"github.com/hishamkaram/delegation-layer/internal/provider/display"
+	taskdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
@@ -88,6 +89,24 @@ func TestAStepShowsHowItEndedAndTheEndOfItsOutput(t *testing.T) {
 	}
 }
 
+func TestARejectedResultSaysWhy(t *testing.T) {
+	for name, test := range map[string]struct {
+		reasons []taskdiagnostic.OutputDiagnostic
+		want    []string
+	}{
+		"place known": {
+			[]taskdiagnostic.OutputDiagnostic{{Code: "invalid_json", Message: "The output is not JSON.", Field: "result", Event: 3, Offset: 120}, {Code: "no_result", Message: "No result came."}},
+			[]string{"- The output is not JSON. (invalid_json, field result, event 3, byte 120)", "- No result came. (no_result)"},
+		},
+		"no reason": {nil, []string{"No reason was recorded."}},
+	} {
+		lines := shown(New(entry(record.Record{End: &record.End{Verdict: "rejected", Diagnostics: test.reasons}}), 100))
+		if !slices.Equal(lines, append([]string{"", "Result rejected"}, test.want...)) {
+			t.Errorf("%s: %q", name, lines)
+		}
+	}
+}
+
 func TestEveryKindFitsTheWidth(t *testing.T) {
 	long := strings.Repeat("wide 你好 word ", 30) + "\x1b[31mred\x1b[0m"
 	step := display.Tool{Item: "1", Name: "command", Status: display.Completed, Summary: long, SummaryTruncated: true, Output: &display.ToolOutput{Bytes: 9, Tail: long}}
@@ -102,6 +121,7 @@ func TestEveryKindFitsTheWidth(t *testing.T) {
 		"undescribed": {Output: &display.Output{Unknown: &display.Unknown{Name: long}}},
 		"skipped":     {Omitted: &record.Omitted{StdoutBytes: 3 << 20}},
 		"question":    asks(asked),
+		"rejected":    {End: &record.End{Verdict: "rejected", Diagnostics: []taskdiagnostic.OutputDiagnostic{{Code: "code", Message: long}}}},
 		"message":     {Message: &record.Message{InteractionMessage: guidance}},
 	} {
 		b := New(entry(sent), 80)

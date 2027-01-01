@@ -43,7 +43,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		switch parsed.Command {
 		case "tui":
-			return tui.Launch(parsed, app.Dependencies{PublisherVersion: version, Input: os.Stdin}, os.Stdin, stdout, stderr)
+			return tui.Launch(parsed, app.Dependencies{PublisherVersion: version, Input: os.Stdin}, thisRelease().mayStart, os.Stdin, stdout, stderr)
 		case "attach":
 			if parsed.OwnsTerminal() {
 				return showTask(parsed, args, stdout, stderr)

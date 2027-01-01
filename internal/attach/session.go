@@ -92,10 +92,8 @@ type session struct {
 	streams []*stream
 	journal *journal
 	state   string
-	// shown is the size of stdout whose finished lines were all sent. held is
-	// since when a message that is being saved holds back more.
+	// shown is the size of stdout whose finished lines were all sent.
 	shown int64
-	held  time.Time
 	// checked is when the state was read last, unproven since when it proves
 	// nothing.
 	checked, unproven time.Time
@@ -195,7 +193,6 @@ func (s *session) watch(ctx context.Context) (int, error) {
 		// The state goes first, so it already knows the questions that follow.
 		until := s.look(ctx)
 		arrived := s.journal.read(ctx)
-		until = s.renew(until)
 		decision, stopped, err := s.decide(ctx, arrived)
 		if err != nil {
 			return 0, err
@@ -209,7 +206,9 @@ func (s *session) watch(ctx context.Context) (int, error) {
 				return exit, endErr
 			}
 		}
-		if arrived || moved || heard {
+		// The runner also takes the journal to look for messages. It pauses for
+		// longer than the shortest pause, so a look soon finds the journal free.
+		if arrived || moved || heard || until.held {
 			pause = shortestPause
 		} else {
 			pause = min(pause*3/2, longestPause)

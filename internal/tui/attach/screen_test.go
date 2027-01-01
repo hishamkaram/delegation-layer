@@ -16,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/currentview"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/unsentfolder"
 	"github.com/hishamkaram/delegation-layer/internal/tui/conversation"
 	"github.com/hishamkaram/delegation-layer/internal/tui/internal/diagnostics"
 	"github.com/hishamkaram/delegation-layer/internal/tui/internal/host"
@@ -35,16 +36,17 @@ type backend struct {
 	starts chan string
 	// stopped holds a watch that was told to stop until it is closed.
 	stopped chan struct{}
+	folder  *unsentfolder.Folder
 }
 
-func (b backend) Attach(ctx context.Context, _ app.Arguments, opened func(attach.Submit), emit attach.Emit) app.Attached {
+func (b backend) Attach(ctx context.Context, a app.Arguments, opened func(app.Opening), emit attach.Emit) app.Attached {
 	if b.failure != nil {
 		return app.Attached{Exit: 1, Failure: b.failure}
 	}
-	opened(func(context.Context, input.Line) record.Submission {
+	opened(app.Opening{Unsent: b.folder.Window().Task(a.TaskID), Submit: func(context.Context, input.Line) record.Submission {
 		b.saves <- struct{}{}
 		return <-b.release
-	})
+	}})
 	if err := emit(record.Record{State: &record.State{Activity: activity.State{Name: activity.Working}, Accepts: []string{"watch", "reply", "steer"}}}); err != nil {
 		return app.Attached{Exit: 1}
 	}
@@ -83,6 +85,7 @@ func shown(t *testing.T, failure *record.Error) *sitting {
 func sits(t *testing.T, tasks backend) *sitting {
 	t.Helper()
 	tasks.saves, tasks.release, tasks.starts = make(chan struct{}, 1), make(chan record.Submission), make(chan string, 1)
+	tasks.folder = &unsentfolder.Folder{}
 	s := &sitting{t: t, tracker: session.New(context.Background()), messages: make(chan tea.Msg, 64), backend: tasks}
 	s.screen = newScreen(task, options(s.backend, app.Arguments{Values: commandinput.Values{Root: "/state"}}, s.tracker, func(message tea.Msg) { s.messages <- message }, func() error { return nil }, func(string) error { return s.refused }), diagnostics.New())
 	t.Cleanup(func() {
@@ -156,6 +159,35 @@ func TestEveryWayOutLeavesTheTaskRunning(t *testing.T) {
 			want := conversation.Outcome{TaskID: task, Shown: true}
 			if outcome := s.screen.pane.Outcome(); outcome != want || s.screen.Leaving() != (host.Leaving{}) {
 				t.Fatalf("%+v", outcome)
+			}
+		})
+	}
+}
+
+// Every orderly way out, and a terminal that broke, leave what was written.
+func TestEveryWayOutKeepsWhatWasWritten(t *testing.T) {
+	for name, leave := range map[string]func(*sitting){
+		"ctrl+c": func(s *sitting) { s.give(press('c', tea.ModCtrl)); s.until(ends) },
+		"signal": func(s *sitting) { s.give(host.Interrupted{}); s.until(ends) },
+		"q":      func(s *sitting) { s.give(press(tea.KeyEscape, 0)); s.give(press('q', 0)); s.until(ends) },
+		"broken": func(s *sitting) { s.screen.Shutdown(); s.tracker.Stop() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := shown(t, nil)
+			s.working()
+			s.give(press(tea.KeyEnter, 0))
+			s.give(tea.KeyPressMsg{Code: 'x', Text: "x"})
+			leave(s)
+			ctx, cancel := context.WithTimeout(t.Context(), hanglimit.Duration)
+			defer cancel()
+			if !s.tracker.Join(ctx) {
+				t.Fatal("the last save never ended")
+			}
+			if completed := s.tracker.Snapshot().Completed; len(completed) != 0 {
+				t.Fatalf("leaving would report a save that worked: %+v", completed)
+			}
+			if kept := s.backend.folder.Only(task); len(kept.Drafts) != 1 || kept.Drafts[0].Text != "x" {
+				t.Fatalf("%+v", kept)
 			}
 		})
 	}

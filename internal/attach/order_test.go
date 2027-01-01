@@ -1,6 +1,7 @@
 package attach_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,6 +19,7 @@ import (
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/filelease"
 )
 
 // told lists what a person reads, in the order it was sent.
@@ -181,43 +184,39 @@ func inOwnTime(t *testing.T, test func(*testing.T)) {
 }
 
 // Output must not overtake a message that was sent before it, however slowly
-// the message is saved, also after an earlier message was saved slowly.
+// the message is saved.
 func TestOutputWaitsForAMessageThatIsBeingSaved(t *testing.T) {
-	inOwnTime(t, func(t *testing.T) {
-		const slowly = 900 * time.Millisecond
-		live := launch(t, true)
-		live.write(say("one"))
-		live.steer(3, "first")
-		time.AfterFunc(slowly, live.steerSlowly(1, "faster"))
-		got := live.watch(t.Context(), commonCatalog(t), attach.Options{}, func(sent record.Record) error {
-			switch {
-			case sent.Message != nil && sent.Message.Text == "faster":
-				time.AfterFunc(3*slowly, func() {
-					save := live.steerSlowly(2, "slower")
-					live.write(say("two"))
-					time.AfterFunc(slowly, save)
+	for name, slowly := range map[string]time.Duration{"slowly": 3 * time.Second, "very slowly": 10 * time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			inOwnTime(t, func(t *testing.T) {
+				live := launch(t, true)
+				live.write(say("one"))
+				time.AfterFunc(slowly, live.steerSlowly(1, "faster"))
+				live.write(say("two"))
+				got := live.watch(t.Context(), commonCatalog(t), attach.Options{}, func(sent record.Record) error {
+					if sent.Output != nil && sent.Output.Text.Text == "two" {
+						live.finish(0)
+					}
+					return nil
 				})
-			case sent.Output != nil && sent.Output.Text.Text == "two":
-				live.finish(0)
-			}
-			return nil
+				if want := []string{"one", "sent faster", "two"}; got.err != nil || !slices.Equal(got.told(), want) {
+					t.Fatalf("told %q, want %q: %v", got.told(), want, got.err)
+				}
+			})
 		})
-		if want := []string{"one", "sent first", "sent faster", "sent slower", "two"}; got.err != nil || !slices.Equal(got.told(), want) {
-			t.Fatalf("told %q, want %q: %v", got.told(), want, got.err)
-		}
-	})
+	}
 }
 
 // Messages may be saved one directly after the other, so that nobody ever sees
 // the lock free. Each of them is waited for, unless they do not say where they
-// belong. Those must not hold the output back.
+// belong. Those do not hold the output back at all.
 func TestOutputWaitsForEveryMessageInARow(t *testing.T) {
 	for name, test := range map[string]struct {
 		journalVersion int
 		want           []string
 	}{
 		"with places":    {4, []string{"one", "sent first", "sent second", "two", "sent third", "three"}},
-		"without places": {3, []string{"sent first", "sent second", "one", "two", "three", "sent third"}},
+		"without places": {3, []string{"sent first", "one", "two", "sent second", "three", "sent third"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inOwnTime(t, func(t *testing.T) {
@@ -249,21 +248,58 @@ func TestOutputWaitsForEveryMessageInARow(t *testing.T) {
 	}
 }
 
-// A writer that hangs costs the order of its own message, not the output.
-func TestOutputDoesNotWaitForAWriterThatHangs(t *testing.T) {
+func holdAgainAndAgain(ctx context.Context, lock *filelease.LockFile, held, free time.Duration, done <-chan struct{}) error {
+	for {
+		if err := lock.LockEX(ctx); err != nil {
+			return err
+		}
+		time.Sleep(held)
+		if err := lock.Unlock(); err != nil {
+			return err
+		}
+		select {
+		case <-done:
+			return nil
+		case <-time.After(free):
+		}
+	}
+}
+
+// A runner with a long journal needs a while to look for messages in it, again
+// and again. The output must find a moment between two looks.
+func TestTheRunnersOwnLooksDoNotHoldTheOutputBack(t *testing.T) {
 	inOwnTime(t, func(t *testing.T) {
+		const look, pause = 250 * time.Millisecond, 250 * time.Millisecond
 		live := launch(t, true)
-		resume := live.steerSlowly(1, "faster")
-		live.write(say("one"))
-		got := live.watch(t.Context(), commonCatalog(t), attach.Options{}, func(sent record.Record) error {
+		lock, err := filelease.OpenLockFile(filepath.Join(live.td.Dir, ".interaction.lock"), filelease.LockLevelRun)
+		live.must(err)
+		done, stopped := make(chan struct{}), make(chan error, 1)
+		stop := sync.OnceFunc(func() {
+			close(done)
+			live.must(<-stopped)
+		})
+		go func() {
+			// An idle watch looks every half a second. From here on that is always
+			// while the runner looks.
+			time.Sleep(200 * time.Millisecond)
+			stopped <- holdAgainAndAgain(t.Context(), lock, look, pause, done)
+		}()
+		const quiet = 5 * time.Second
+		started := time.Now()
+		time.AfterFunc(quiet, func() { live.write(say("one")) })
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		got := live.watch(ctx, commonCatalog(t), attach.Options{}, func(sent record.Record) error {
 			if sent.Output != nil {
-				resume()
+				stop()
 				live.finish(0)
 			}
 			return nil
 		})
-		if want := []string{"one", "sent faster"}; got.err != nil || !slices.Equal(got.told(), want) {
-			t.Fatalf("told %q, want %q: %v", got.told(), want, got.err)
+		stop()
+		live.must(lock.Close())
+		if waited := time.Since(started) - quiet; got.err != nil || !slices.Equal(got.told(), []string{"one"}) || waited > 2*time.Second {
+			t.Fatalf("told %q after %s: %v", got.told(), waited, got.err)
 		}
 	})
 }

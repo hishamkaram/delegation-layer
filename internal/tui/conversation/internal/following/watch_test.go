@@ -52,8 +52,8 @@ func (s *screen) publish(message tea.Msg) { s.messages <- message }
 func TestRecordsArriveInOrderInBatchesBeforeTheEnd(t *testing.T) {
 	shown, tracker := opened(t)
 	const count = 1000
-	if _, err := Start(tracker, shown.publish, 7, func(_ context.Context, opened func(attach.Submit), emit attach.Emit) app.Attached {
-		opened(nil)
+	if _, err := Start(tracker, shown.publish, 7, func(_ context.Context, opened func(Opening), emit attach.Emit) app.Attached {
+		opened(Opening{})
 		for index := range count {
 			if err := emit(record.Record{Omitted: &record.Omitted{StdoutBytes: int64(index)}}); err != nil {
 				t.Error(err)
@@ -102,7 +102,7 @@ func (s *screen) records() (seen []record.Record, batches int, end Ended) {
 func TestStoppingEndsAWatchThatIsAheadOfTheScreen(t *testing.T) {
 	shown, tracker := opened(t)
 	refused := make(chan error, 1)
-	stop, err := Start(tracker, shown.publish, 1, func(ctx context.Context, _ func(attach.Submit), emit attach.Emit) app.Attached {
+	stop, err := Start(tracker, shown.publish, 1, func(ctx context.Context, _ func(Opening), emit attach.Emit) app.Attached {
 		for {
 			if emitErr := emit(record.Record{Omitted: &record.Omitted{}}); emitErr != nil {
 				refused <- emitErr
@@ -127,7 +127,7 @@ func TestStoppingEndsAWatchThatIsAheadOfTheScreen(t *testing.T) {
 
 func TestABrokenWatchStillEnds(t *testing.T) {
 	shown, tracker := opened(t)
-	if _, err := Start(tracker, shown.publish, 1, func(_ context.Context, _ func(attach.Submit), emit attach.Emit) app.Attached {
+	if _, err := Start(tracker, shown.publish, 1, func(_ context.Context, _ func(Opening), emit attach.Emit) app.Attached {
 		if err := emit(record.Record{Omitted: &record.Omitted{}}); err != nil {
 			t.Error(err)
 		}

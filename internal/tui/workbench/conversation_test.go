@@ -20,8 +20,10 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/currentview"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/unsentfolder"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
+	uidefaults "github.com/hishamkaram/delegation-layer/internal/tui/ui/defaults"
 )
 
 var (
@@ -49,13 +51,14 @@ type desk struct {
 	over    bool
 	started atomic.Int32
 	result  app.OperationResult
+	folder  unsentfolder.Folder
 }
 
-func (d *desk) Attach(ctx context.Context, a app.Arguments, opened func(attach.Submit), emit attach.Emit) app.Attached {
-	opened(func(_ context.Context, line input.Line) record.Submission {
+func (d *desk) Attach(ctx context.Context, a app.Arguments, opened func(app.Opening), emit attach.Emit) app.Attached {
+	opened(app.Opening{Unsent: d.folder.Window().Task(a.TaskID), Submit: func(_ context.Context, line input.Line) record.Submission {
 		d.sent <- sent{a.TaskID, line}
 		return <-d.answers
-	})
+	}})
 	question := taskinteraction.InteractionRequest{ID: "r", Sequence: 4, Questions: []taskinteraction.InteractionQuestion{{ID: "color", Text: "Color for " + a.TaskID[:4] + "?", FreeText: true}}}
 	state := record.State{Activity: activity.State{Name: activity.WaitingForYou}, Accepts: []string{"watch", "reply", "steer"}, Questions: []taskinteraction.InteractionRequest{question}}
 	err := errors.Join(emit(record.Record{State: &state}), emit(record.Record{Question: &record.Question{Sequence: 4, InteractionRequest: question}}))
@@ -320,6 +323,37 @@ func TestANewTaskStartsOnlyWhereTheWorkbenchMayStartOne(t *testing.T) {
 	// The failed cleanup now blocks every other change from this workbench.
 	if d.started.Load() != 1 || !d.model.restartRequired {
 		t.Fatalf("%d starts, restart required: %t", d.started.Load(), d.model.restartRequired)
+	}
+}
+
+// An update can take the right to start work from a workbench that stays open.
+// Answering and stopping a task go on.
+func TestAWorkbenchOfAnEarlierReleaseStartsNothing(t *testing.T) {
+	d := openDesk(t)
+	d.over = true
+	refused := errors.New("another release runs tasks here")
+	d.model.mayStart = func(request app.Arguments) error {
+		if request.Command == "continue" {
+			return refused
+		}
+		return nil
+	}
+	d.press("enter")
+	d.follows(taskA)
+	d.until("result verified")
+	d.press("enter", "enter", "30m", "enter", "enter")
+	d.until("Not started: another release")
+	d.press("esc", "esc")
+	ran := make(chan string, 2)
+	for _, command := range []string{"continue", "cancel"} {
+		d.model.runPrepared(ui.Action{ID: command, Kind: session.Effect, Run: func(context.Context, app.Arguments) ui.Feedback {
+			ran <- command
+			return ui.Feedback{Body: "done"}
+		}}, uidefaults.Command(command))
+	}
+	d.until("2 results")
+	if only := awaited(t, ran); only != "cancel" || len(ran) != 0 || d.started.Load() != 0 {
+		t.Fatalf("%s ran, %d others, %d starts", only, len(ran), d.started.Load())
 	}
 }
 

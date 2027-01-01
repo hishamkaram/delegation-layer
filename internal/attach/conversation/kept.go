@@ -71,7 +71,7 @@ func (c *Conversation) forget(entry *Entry) {
 		delete(c.messages, entry.Sent.Message.ID)
 	case Question:
 		c.forgetClosedQuestions()
-	case Result, Notice, Undescribed, Skipped, OrderUnknown:
+	case Result, Rejected, Notice, Undescribed, Skipped, OrderUnknown:
 	}
 }
 

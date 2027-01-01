@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/attachcommand/pinned"
 	"github.com/hishamkaram/delegation-layer/internal/app/attachcommand/submitter"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/taskfiles"
 	"github.com/hishamkaram/delegation-layer/internal/attach/input"
@@ -26,7 +27,7 @@ func TestAReplacedRootTakesNoMessage(t *testing.T) {
 	}
 	before := taskfiles.Snapshot(t, store.Root)
 	line := input.Line{Number: 7, Message: taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", Text: "faster"}}
-	answer := submitter.Submitter{Root: store.Root, Registry: predicate.Default(), Pin: pin, TaskID: td.TaskID}.Submit(t.Context(), line)
+	answer := submitter.Submitter{Task: pinned.Task{Root: store.Root, Registry: predicate.Default(), Pin: pin, ID: td.TaskID}}.Submit(t.Context(), line)
 	if answer.Line != 7 || answer.MessageID != line.Message.ID || answer.Delivery != nil || answer.Error == nil || answer.Error.Code != "task_evidence_invalid" || answer.Error.NextAction != "stop_and_report" {
 		t.Fatalf("%+v, %+v", answer, answer.Error)
 	}
@@ -46,7 +47,7 @@ func TestAPrunedTaskIsToldAsPruned(t *testing.T) {
 	retirementtest.EnableRetention(t, kept)
 	retirementtest.RetireClosed(t, kept, pruned.TaskID)
 	line := input.Line{Number: 1, Message: taskinteraction.InteractionMessage{ID: strings.Repeat("a", 32), Kind: "steer", Text: "faster"}}
-	answer := submitter.Submitter{Root: kept.Root, Registry: predicate.Default(), Pin: pin, TaskID: pruned.TaskID}.Submit(t.Context(), line)
+	answer := submitter.Submitter{Task: pinned.Task{Root: kept.Root, Registry: predicate.Default(), Pin: pin, ID: pruned.TaskID}}.Submit(t.Context(), line)
 	if answer.Error == nil || answer.Error.Code != "task_pruned" || answer.Error.NextAction != "none" {
 		t.Fatalf("%+v, %+v", answer, answer.Error)
 	}

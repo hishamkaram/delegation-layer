@@ -94,12 +94,27 @@ func completeLength(text string) int {
 	return len(text)
 }
 
+// Next returns where the second row of a text begins, or that there is none. It
+// looks at no more than one row may hold, however long the text is.
+func Next(text string, width int) (start int, more bool) {
+	line := text[:min(len(text), 2*maxRowBytes)]
+	end := strings.IndexByte(line, '\n')
+	if end < 0 {
+		_, rest, full := split(line, width)
+		return len(line) - len(rest), full
+	}
+	if _, rest, full := split(line[:end], width); full {
+		return end - len(rest), true
+	}
+	return end + 1, true
+}
+
 // split takes the first row off a line that is too long for one. It breaks
 // between words if it can. Spaces never start a new row alone.
 func split(line string, width int) (row, rest string, full bool) {
 	cells, content, wordEnd, nextWord := 0, false, 0, 0
 	for at := 0; at < len(line); {
-		size, wide := character(line[at:])
+		size, wide := Character(line[at:])
 		space := size == 1 && line[at] == ' '
 		if at > 0 && (!space && cells+wide > width || at+size > maxRowBytes) {
 			if wordEnd > 0 {
@@ -122,8 +137,8 @@ func split(line string, width int) (row, rest string, full bool) {
 	return "", "", false
 }
 
-// character measures what the terminal draws as one character.
-func character(text string) (size, cells int) {
+// Character measures what the terminal draws as one character.
+func Character(text string) (size, cells int) {
 	if text[0] < utf8.RuneSelf && (len(text) == 1 || text[1] < utf8.RuneSelf) {
 		return 1, 1
 	}

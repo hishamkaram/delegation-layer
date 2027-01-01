@@ -44,7 +44,6 @@ func (s *screen) Leaving() host.Leaving {
 func (s *screen) Init() tea.Cmd { return func() tea.Msg { return opening{} } }
 
 func (s *screen) Update(message tea.Msg) (tea.Model, tea.Cmd) {
-	var cmd tea.Cmd
 	switch msg := message.(type) {
 	case opening:
 		s.open()
@@ -52,7 +51,11 @@ func (s *screen) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		s.width, s.height = msg.Width, msg.Height
 		s.pane.Resize(msg.Width, msg.Height-1)
 	case tea.KeyPressMsg:
-		cmd = s.key(msg)
+		if s.key(msg) {
+			return s, tea.Quit
+		}
+	case tea.PasteMsg:
+		s.paste(msg.Content)
 	case host.Interrupted:
 		s.leave()
 		if msg.Force {
@@ -63,10 +66,7 @@ func (s *screen) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		s.diagnostics = s.diagnostics[max(0, len(s.diagnostics)-keptDiagnostics):]
 	case worker.Finished:
 	default:
-		var own bool
-		if cmd, own = s.pane.Update(message); !own {
-			cmd = s.input(message)
-		}
+		s.pane.Update(message)
 		// A task that cannot be read at all leaves nothing to look at.
 		if outcome := s.pane.Outcome(); !s.closing && !outcome.Shown && outcome.Failure != "" {
 			s.leave()
@@ -75,15 +75,7 @@ func (s *screen) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	if s.closing && len(s.tracker.Pending()) == 0 {
 		return s, tea.Quit
 	}
-	return s, cmd
-}
-
-// input takes what is not a key. Nobody pastes into what cannot be seen.
-func (s *screen) input(message tea.Msg) tea.Cmd {
-	if _, pasted := message.(tea.PasteMsg); pasted && presentation.TooSmall(s.width, s.height) {
-		return nil
-	}
-	return s.pane.Input(message)
+	return s, nil
 }
 
 func (s *screen) open() {
@@ -99,36 +91,39 @@ func (s *screen) open() {
 	s.pane.Open(s.taskID)
 }
 
-func (s *screen) key(key tea.KeyPressMsg) tea.Cmd {
+// key reports that the person leaves without waiting for what is pending.
+func (s *screen) key(key tea.KeyPressMsg) (quit bool) {
 	switch {
 	case s.closing:
-		if s.leaving.Key(key.String()) {
-			return tea.Quit
-		}
-		return nil
+		return s.leaving.Key(key.String())
 	case key.String() == "ctrl+c":
 		s.leave()
-		return nil
 	case presentation.TooSmall(s.width, s.height):
 		// Nobody writes into what cannot be seen.
 		if key.String() == "esc" {
 			s.leave()
 		}
-		return nil
-	}
-	cmd, leave := s.pane.Key(key)
-	if leave {
+	case s.pane.Key(key):
 		s.leave()
 	}
-	return cmd
+	return false
+}
+
+func (s *screen) paste(text string) {
+	// Nobody writes into what cannot be seen.
+	if !presentation.TooSmall(s.width, s.height) {
+		s.pane.Paste(text)
+	}
 }
 
 // leave ends the watch. A save that runs is finished first.
 func (s *screen) leave() {
 	s.closing = true
-	s.pane.Shutdown()
+	s.Shutdown()
 	s.tracker.Stop()
 }
+
+func (s *screen) Shutdown() { s.pane.Shutdown() }
 
 func (s *screen) View() tea.View {
 	view := tea.NewView(presentation.FitLines(s.render(), s.width, s.height))

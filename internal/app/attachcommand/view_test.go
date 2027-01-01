@@ -2,6 +2,7 @@ package attachcommand_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
@@ -10,6 +11,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/attach/input"
 	"github.com/hishamkaram/delegation-layer/internal/attach/record"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/unsent"
 )
 
 // A person's view gets the same records as a program and answers through the
@@ -23,7 +25,7 @@ func TestAViewAnswersTheQuestionItShows(t *testing.T) {
 	defer leave()
 	var submit attachview.Submit
 	var answer input.Line
-	left := view.Attach(ctx, arguments, func(save attachview.Submit) { submit = save }, func(sent record.Record) error {
+	left := view.Attach(ctx, arguments, func(opening app.Opening) { submit = opening.Submit }, func(sent record.Record) error {
 		if sent.Question == nil {
 			return nil
 		}
@@ -52,4 +54,54 @@ func TestAViewAnswersTheQuestionItShows(t *testing.T) {
 	if missing := view.Attach(t.Context(), arguments, nil, func(record.Record) error { return nil }); missing.Exit != 1 || missing.Failure == nil || missing.Failure.Code != "task_not_found" {
 		t.Fatalf("an unknown task: %+v", missing)
 	}
+}
+
+// What a person wrote but did not send stays with the task for the next window,
+// also if it is kept after the watch ended.
+func TestUnsentTextStaysWithTheTask(t *testing.T) {
+	task := admit(t, true)
+	task.ready(taskinteraction.InteractionCapabilities{Clarification: true, Steering: true, Version: taskinteraction.CurrentVersion})
+	view := app.NewWorkbench(app.Dependencies{})
+	arguments := app.Arguments{Values: commandinput.Values{Root: task.store.Root, TaskID: task.td.TaskID}}
+	look := func() (folder unsent.Folder, found unsent.Found) {
+		t.Helper()
+		ctx, leave := context.WithCancel(t.Context())
+		defer leave()
+		view.Attach(ctx, arguments, func(task app.Opening) {
+			var err error
+			if found, err = task.Unsent.Recover(ctx); err != nil {
+				t.Error(err)
+			}
+			folder = task.Unsent
+		}, func(record.Record) error { leave(); return nil })
+		return folder, found
+	}
+	folder, found := look()
+	if found.Slot != nil {
+		t.Fatalf("a new task has text: %+v", found)
+	}
+	slot, err := folder.Claim(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	written := unsent.Written{Drafts: []unsent.Draft{{Place: unsent.Place{Use: unsent.Guidance}, Text: "use tabs"}}}
+	if err = slot.Keep(t.Context(), written); err != nil {
+		t.Fatal(err)
+	}
+	if _, found = look(); found.Slot != nil {
+		t.Fatalf("taken from an open window: %+v", found)
+	}
+	if err = slot.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, found = look(); found.Slot == nil || !found.Written.Equal(written) {
+		t.Fatalf("the next window found %+v", found)
+	}
+	if err = errors.Join(found.Slot.Keep(t.Context(), unsent.Written{}), found.Slot.Release()); err != nil {
+		t.Fatal(err)
+	}
+	if sent := task.messages(); len(sent) != 0 {
+		t.Fatalf("the task got %+v", sent)
+	}
+	task.finish()
 }

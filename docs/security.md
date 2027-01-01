@@ -23,7 +23,8 @@ write was denied; that requires an actual native denial and independent effects.
 
 Keep the state root private and outside provider-writable workspaces and
 provider runtime directories. Task records and evidence contain task content,
-including questions and replies. Delegate uses native provider authentication;
+including questions and replies. Text that a person wrote for a task but did not
+send is kept in its folder, in a private file, until it is sent or deleted. Delegate uses native provider authentication;
 credentials stay in the provider's own environment.
 
 The plugin's trusted startup hook can install Delegate's verified release

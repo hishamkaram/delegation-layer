@@ -1577,8 +1577,34 @@ and a task does not know that it is watched.
 | Position of one watch, the cursor | `internal/attach/cursor` | That watch | The caller, who passes it back |
 | Whether the task is over | `internal/attach/ending`, from the task state | None; derived | That watch |
 | What a person sees of the task | `internal/attach/conversation` | The records of that watch | `internal/tui/conversation` |
-| Text that was not sent | `internal/tui/conversation/internal/draft`, in memory | The person | The same screen |
-| A message or new task whose save is unclear | `internal/tui/conversation/internal/outbox` and `succession`, in memory | The screen that started it | The same screen, which repeats only the same message and never a start |
+| What one screen holds unsent: text, and a message or new task whose save is unclear | `internal/tui/conversation/internal/draft`, `outbox` and `succession`, in memory | The person | That screen, which repeats only the same message or the same start |
+| The kept copy of it, `unsent-<n>.json` | The one window that holds `.unsent-<n>.lock` | That window, through `internal/tui/conversation/internal/keeping`. `internal/taskdir` hands out the slots and `internal/task/unsent` defines what is in them | That window, and after its end the next one that opens the task |
+
+Unsent text belongs to the window in which it was written. Several windows can be open
+for one task, and each has its own slot: a number with a lock and a file. Nothing is
+shared between them, so nothing has to be merged. A window takes an empty slot with its
+first text and holds the lock until everything in the slot is sent or deleted, or until
+its process ends. The kernel releases the lock then, also after a crash. Lock files stay,
+so the slots have the numbers from 1 on without a gap.
+
+A window that opens a task and holds nothing for it looks for a slot that is free and not
+empty. It takes the whole text over, an unclear message or start before drafts, and says
+if there is more. This look creates and changes nothing. A file that cannot be read is
+named and stays, and its slot is not used.
+
+The window in memory decides, and the file follows one second after a change and on
+leaving. A message or a start is in the file with its final ID before it is sent or
+started. If it cannot be kept, nothing is sent. The same operation keeps its own end as
+its last step, which also works after the screen has closed: the text is then gone, is a
+draft again if it was refused, or stays with its ID while the outcome is unclear. So after
+a crash the next window repeats the same message or the same start instead of making a
+second one. A save that failed leaves either the old or the new text, and the next one
+makes up for it before anything else is sent.
+
+Messages from several windows need no order among the windows. The interaction lock of
+the task saves each ID once, and a second start in the same session is refused as long as
+the session is in use. The file is private, never part of the evidence, goes with its last
+text and goes with the task when that is pruned.
 
 With `--input`, one loop does everything. Its pause between two looks at the records
 is a bounded wait for a line; a line is saved, answered with a `submission` record and
@@ -1591,8 +1617,9 @@ lock, how much stdout was captured before it (`stdout_bytes`, journal version 4)
 each look attach measures the output, checks without waiting that nobody is saving an
 event, reads the journal, and only then sends output up to the measured size. An event
 saved later has a position at or after that size, so a live watch and a later one give
-the same order. If one event takes more than a second to save, the output goes on. The
-number only orders: a missing one, or one beyond the captured output, leaves the place
+the same order. While an event is being saved the output waits for it, without a limit:
+a dead writer frees the lock, and the runner fails its task if it cannot get the lock
+for five seconds. The number only orders: a missing one, or one beyond the captured output, leaves the place
 unknown. A negative one, or one in a journal of an earlier version, is invalid evidence.
 
 A reply can name the event that asked its question. `internal/task/interaction/askedquestion`

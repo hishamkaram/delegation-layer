@@ -37,6 +37,9 @@ type Leaving struct {
 type Screen interface {
 	tea.Model
 	Leaving() Leaving
+	// Shutdown starts what the screen still has to save. It also runs after a
+	// screen that ended by itself, and then does nothing more.
+	Shutdown()
 }
 
 type Options struct {
@@ -82,6 +85,7 @@ func Run(options Options, tracker *session.Tracker, open func(publish func(tea.M
 	if evidence.Signal != syscall.SIGHUP && shutdown.InputHangupError(runErr, options.Input) {
 		evidence.InputHangup, evidence.ObservationError = shutdown.PollInputHangup(options.Input, unix.Poll)
 	}
+	screen.Shutdown()
 	tracker.Stop()
 	return finish(options, tracker, screen.Leaving(), runErr, evidence)
 }
@@ -91,6 +95,11 @@ func finish(options Options, tracker *session.Tracker, leaving Leaving, runErr e
 	// join; application effects receive no new cancellation.
 	joinContext, cancelJoin := context.WithTimeout(context.Background(), 2*time.Second)
 	joinErr := tracker.JoinReads(joinContext)
+	if joinErr == nil && !leaving.Forced {
+		// A terminal that is gone did not let the screen wait for its last saves.
+		// What is still pending after this is reported below.
+		tracker.Join(joinContext)
+	}
 	cancelJoin()
 	state := tracker.Snapshot()
 	ending := Ending{Signal: evidence.Status(), Forced: leaving.Forced, Pending: len(state.Pending)}

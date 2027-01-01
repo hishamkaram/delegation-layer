@@ -220,3 +220,40 @@ func TestRepeatedSignalsRetainLatestForceExitCode(t *testing.T) {
 		})
 	}
 }
+
+// A terminal that breaks ends the screen before it could wait for its last save.
+func TestTheEndWaitsForTheLastSaveUnlessThePersonForcesIt(t *testing.T) {
+	for _, forced := range []bool{false, true} {
+		tracker := session.New(t.Context())
+		release, settled := make(chan struct{}), make(chan struct{})
+		if _, err := tracker.StartEffect(session.Reference{Description: "keeping text"}, func(context.Context) session.Disposition {
+			<-release
+			return session.Disposition{Routine: true}
+		}, func(uint64, error) { close(settled) }); err != nil {
+			t.Fatal(err)
+		}
+		tracker.Stop()
+		ended := make(chan Ending, 1)
+		var output bytes.Buffer
+		go func() {
+			ended <- finish(Options{Error: &output}, tracker, Leaving{Forced: forced}, nil, shutdown.Evidence{})
+		}()
+		var ending Ending
+		if forced {
+			ending = <-ended
+			close(release)
+		} else {
+			select {
+			case ending = <-ended:
+				t.Fatalf("it did not wait: %+v", ending)
+			case <-time.After(20 * time.Millisecond):
+			}
+			close(release)
+			ending = <-ended
+		}
+		<-settled
+		if want := map[bool]Ending{false: {}, true: {Forced: true, Pending: 1}}[forced]; ending != want {
+			t.Fatalf("forced %t: %+v, want %+v; %s", forced, ending, want, output.String())
+		}
+	}
+}

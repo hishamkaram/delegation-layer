@@ -27,8 +27,11 @@ const (
 	storedNote        = "Kept by the task and the provider."
 )
 
-// arrange shares the height between reading and writing.
+// arrange makes the screen fit what was changed. Everything that changes the
+// pane ends with it.
 func (p *Pane) arrange() {
+	p.reconsider()
+	p.fill()
 	if p.task.transcript != nil {
 		p.task.transcript.Resize(p.width, p.height-1-len(p.footer()))
 	}
@@ -124,11 +127,11 @@ func (p *Pane) noticeRows() []string {
 
 // standing is what stays true until something settles it.
 func (p *Pane) standing() (string, ui.DisplayRole) {
-	if successor, state, problem, found := p.desk.Held(p.task.id); found {
-		if state == succession.Starting {
-			return "Starting task " + successor + "…", ui.RoleNeutral
+	if held := p.desk.Held(p.task.id); held != nil {
+		if held.State == succession.Starting {
+			return "Starting task " + held.TaskID + "…", ui.RoleNeutral
 		}
-		return fmt.Sprintf("The new task may or may not exist (%s). Nothing else is started. Look first: %s", problem, strings.Join(p.inspect("status", successor), " ")), ui.RoleWarning
+		return fmt.Sprintf("The new task may or may not exist (%s). Look first: %s. Enter starts exactly the same one again. Ctrl+X gives it up, so that you can start another.", held.Problem, strings.Join(p.inspect("status", held.TaskID), " ")), ui.RoleWarning
 	}
 	if _, state, problem, found := p.outbox.Held(p.task.id); found {
 		if state == outbox.Saving {
@@ -176,19 +179,16 @@ func (p *Pane) hint() string {
 	if p.unfocused {
 		return "Enter goes to this conversation"
 	}
-	if p.repeatable() {
-		if p.mode == reading {
-			return "Enter send the same again · Tab write · ↑↓ scroll · Esc leave"
-		}
-		return "Enter send the same again · Esc back"
+	if again := p.againHint(); again != "" {
+		return again
 	}
 	switch p.mode {
 	case guiding:
 		switch {
 		case p.resumable():
 			return "Tab continue in a new task · Esc back"
-		case p.task.entries.End() != nil:
-			return "Esc back"
+		case !p.guidable():
+			return "Tab next · Esc back"
 		}
 		return "Enter send · Ctrl+J new line · Tab next · Esc back"
 	case replying:
@@ -202,10 +202,28 @@ func (p *Pane) hint() string {
 	case reading:
 	}
 	does := ""
-	if targets := p.targets(); len(targets) > 0 {
+	if targets := p.targets(); len(targets) > 0 && targets[0].over {
+		does = "Enter unsent answer · "
+	} else if len(targets) > 0 {
 		does = map[mode]string{replying: "Enter answer · ", guiding: "Enter write · ", briefing: "Enter continue · "}[targets[0].mode]
 	}
 	return does + "↑↓ scroll · Esc leave"
+}
+
+// againHint says what settles an unclear start or message, if there is one that
+// the keys reach from here.
+func (p *Pane) againHint() string {
+	switch {
+	case p.startable() && p.mode == reading:
+		return "Enter start the same again · Ctrl+X give it up · ↑↓ scroll · Esc leave"
+	case p.startable() && p.continuing():
+		return "Enter start the same again · Ctrl+X give it up · Esc back"
+	case p.repeatable() && p.mode == reading:
+		return "Enter send the same again · Tab write · ↑↓ scroll · Esc leave"
+	case p.repeatable():
+		return "Enter send the same again · Esc back"
+	}
+	return ""
 }
 
 func (p *Pane) replyHint() string {

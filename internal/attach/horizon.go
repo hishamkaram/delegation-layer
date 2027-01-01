@@ -1,62 +1,41 @@
 package attach
 
-import (
-	"context"
-	"slices"
-	"time"
-
-	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
-)
-
-// heldLimit is how long stdout waits for one message that is being saved.
-const heldLimit = time.Second
+import "context"
 
 // horizon is how much stdout may be sent before the journal is read again. A
 // message is saved with the size that stdout had then, so a message that is not
 // in the journal yet belongs after everything within the horizon.
 type horizon struct {
 	size int64
+	// held means that there is more stdout, but a message is being saved.
+	held bool
 	// err is why stdout could not be looked at. It is reported after the state.
 	err error
 }
 
 // look measures stdout. Whoever measured it earlier for a message must have
 // saved that message before the journal is read, so while one is being saved
-// the horizon stays where it was. A writer that takes too long holds back only
-// the order, not the output.
+// the horizon stays where it was. That has no time limit: the kernel frees the
+// journal of a writer that died, and a task cannot go on for long without it.
 func (s *session) look(ctx context.Context) horizon {
 	size, err := s.observeStdout(ctx)
-	// While something is held, the look goes on until nobody saves any more. A
-	// later message then does not get what is left of this one's time.
-	if err != nil || !s.request.RequestedConfig.Interactive || size <= s.shown && s.held.IsZero() {
+	if err != nil || size <= s.shown || !s.placed() {
 		return horizon{size: size, err: err}
 	}
 	complete, err := s.journal.follower.Complete(ctx)
-	switch {
-	case err != nil:
+	if err != nil {
 		return horizon{err: err}
-	case complete:
-		s.held = time.Time{}
-	case s.held.IsZero():
-		s.held = time.Now()
-		return horizon{size: s.shown}
-	case time.Since(s.held) < heldLimit:
-		return horizon{size: s.shown}
+	}
+	if !complete {
+		return horizon{size: s.shown, held: true}
 	}
 	return horizon{size: size}
 }
 
-// renew is asked after the journal was read. If a message that was waited for
-// has arrived, whoever saves now saves another one, and that one is waited for
-// as long. The message brings all the output before it, so none waits for ever.
-// A message without a place brings none and changes nothing.
-func (s *session) renew(until horizon) horizon {
-	placed := func(event taskinteraction.InteractionEvent) bool { return event.StdoutBytes != nil }
-	if until.err != nil || s.held.IsZero() || !slices.ContainsFunc(s.journal.unsent, placed) {
-		return until
-	}
-	s.held = time.Now()
-	return horizon{size: s.shown}
+// placed reports that messages can say where they belong in stdout. Those of an
+// earlier release do not, and must not hold it back for nothing.
+func (s *session) placed() bool {
+	return s.request.RequestedConfig.Interactive && (s.journal.observed == nil || s.journal.observed.Capabilities.AcceptsVersion4())
 }
 
 // observeStdout returns a size that both forms of stdout can be read to. The

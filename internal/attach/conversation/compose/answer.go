@@ -69,7 +69,10 @@ func (a Answer) values(question taskinteraction.InteractionQuestion) []string {
 	offered := Choices(question)
 	values := []string{}
 	for _, position := range a.Picked {
-		values = append(values, offered[position].Value)
+		// A kept answer comes from a file, which may not fit the question.
+		if position < len(offered) {
+			values = append(values, offered[position].Value)
+		}
 	}
 	if typed := strings.TrimSpace(a.Text); typed != "" {
 		if value := named(offered, typed); !slices.Contains(values, value) {

@@ -10,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/attach/conversation/retention"
 	"github.com/hishamkaram/delegation-layer/internal/attach/record"
 	"github.com/hishamkaram/delegation-layer/internal/provider/display"
+	taskdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 )
@@ -67,6 +68,10 @@ func told(read *conversation.Conversation) (lines []string) {
 		switch entry.Kind {
 		case conversation.Speech, conversation.Result:
 			lines = append(lines, entry.TextFrom(0))
+		case conversation.Rejected:
+			for _, reason := range entry.Reasons {
+				lines = append(lines, "rejected: "+reason.Message)
+			}
 		case conversation.Step:
 			lines = append(lines, entry.Tool.Name+" "+entry.Tool.Status)
 		case conversation.Question:
@@ -162,6 +167,15 @@ func TestTheEndSettlesWhatWasOpen(t *testing.T) {
 	}
 	if got = read(open(), adds("y", "other"), result, end); len(got.Entries()) != 2 {
 		t.Fatalf("told %q", told(got))
+	}
+}
+
+func TestOnlyARejectedResultIsExplained(t *testing.T) {
+	reasons := []taskdiagnostic.OutputDiagnostic{{Code: "no_result", Message: "No result came."}}
+	for verdict, want := range map[string][]string{"rejected": {"work", "rejected: No result came."}, "committed": {"work"}, "": {"work"}} {
+		if lines := told(read(open(), adds("x", "work"), record.Record{End: &record.End{Verdict: verdict, Diagnostics: reasons}})); !slices.Equal(lines, want) {
+			t.Errorf("%q told %q", verdict, lines)
+		}
 	}
 }
 

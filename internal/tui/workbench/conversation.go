@@ -9,6 +9,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tui/presentation/details"
 	"github.com/hishamkaram/delegation-layer/internal/tui/presentation/table"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
+	uidefaults "github.com/hishamkaram/delegation-layer/internal/tui/ui/defaults"
 )
 
 // openEntry opens the conversation of a row, or the details of one that has
@@ -45,16 +46,16 @@ func (m *model) moveCursor(to int) {
 	}
 }
 
-func (m *model) conversationKey(key tea.KeyPressMsg) tea.Cmd {
+func (m *model) conversationKey(key tea.KeyPressMsg) {
 	name := key.String()
 	if presentation.TooSmall(m.width, m.height) {
 		// Nobody writes into what cannot be seen.
 		if name == "q" {
 			m.beginQuit()
 		}
-		return nil
+		return
 	}
-	cmd, leave := m.pane.Key(key)
+	leave := m.pane.Key(key)
 	switch {
 	case leave && name == "q":
 		m.beginQuit()
@@ -62,7 +63,6 @@ func (m *model) conversationKey(key tea.KeyPressMsg) tea.Cmd {
 		m.navigationEpoch++
 		m.beside.Back(m.geometry().Split)
 	}
-	return cmd
 }
 
 // mayWrite guards what the conversation sends, as operation.Queue guards an
@@ -77,11 +77,17 @@ func (m *model) mayWrite() error {
 	return nil
 }
 
+// mayContinue guards the one action of the conversation that starts a task.
 func (m *model) mayContinue(ctx context.Context, _ string) error {
-	if m.checkContext == nil {
+	if m.checkContext != nil {
+		if err := m.checkContext(ctx); err != nil {
+			return err
+		}
+	}
+	if m.mayStart == nil {
 		return nil
 	}
-	return m.checkContext(ctx)
+	return m.mayStart(uidefaults.Command("continue"))
 }
 
 func (m *model) failedElsewhere(text string) {

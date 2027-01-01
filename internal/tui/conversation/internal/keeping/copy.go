@@ -1,0 +1,179 @@
+// Package keeping brings what one window holds unsent for a task into the
+// window's own slot in the task's folder, and back.
+package keeping
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"sync"
+
+	"github.com/hishamkaram/delegation-layer/internal/task/unsent"
+)
+
+var errNotOpen = errors.New("the task is still being opened; try again in a moment")
+
+// Fate says what became of a message or a start.
+type Fate uint8
+
+const (
+	// Unclear leaves it as it is.
+	Unclear Fate = iota
+	// Done takes it out together with what it was made from.
+	Done
+	// Returned makes what it was made from a draft again.
+	Returned
+)
+
+// Run does one message or one start. refused says why it must not. It returns
+// what became of it.
+type Run func(ctx context.Context, refused error) Fate
+
+// Copy is the kept copy of what one window holds for one task. The window is the
+// only owner: the slot follows it and never the other way round, except for what
+// Open finds before the window holds anything. The screen sets what it wants to be
+// kept and never waits. Opening and saving run beside it, one at a time.
+type Copy struct {
+	// state covers the fields below and is held only for a moment.
+	state  sync.Mutex
+	wanted unsent.Written
+	// fates are the messages and starts that ended before the screen heard of it.
+	fates map[string]Fate
+	// found waits for the window. Until then the window holds nothing.
+	found *unsent.Found
+	// kept is what the slot holds. uncertain means that nobody knows.
+	kept      unsent.Written
+	uncertain bool
+
+	// using covers the fields below and is held while the folder is used. The slot
+	// is held from the first text until everything in it is settled. The end of the
+	// process releases it too.
+	using  sync.Mutex
+	folder unsent.Folder
+	slot   unsent.Slot
+}
+
+// Open looks in the folder for what an earlier window left, unless this one holds
+// something itself. ctx ends with the watch, and one that is over finds nothing.
+func (c *Copy) Open(ctx context.Context, folder unsent.Folder) error {
+	c.using.Lock()
+	defer c.using.Unlock()
+	c.folder = folder
+	if c.slot != nil || c.holdsText() {
+		return nil
+	}
+	found, err := folder.Recover(ctx)
+	if found.Slot != nil {
+		c.slot = found.Slot
+		c.state.Lock()
+		defer c.state.Unlock()
+		c.found, c.kept = &found, found.Written
+	}
+	return err
+}
+
+// holdsText reports what the window itself holds, also if that has ended already
+// and the window has not heard of it.
+func (c *Copy) holdsText() bool {
+	c.state.Lock()
+	defer c.state.Unlock()
+	return !c.wanted.Empty()
+}
+
+// Take gives the window what Open found. From then on the window holds it.
+func (c *Copy) Take() (written unsent.Written, more, taken bool) {
+	c.state.Lock()
+	defer c.state.Unlock()
+	if c.found == nil {
+		return unsent.Written{}, false, false
+	}
+	found := *c.found
+	c.wanted, c.found = found.Written, nil
+	return found.Written, found.More, true
+}
+
+// Want sets what the next save keeps, and reports whether one is due.
+func (c *Copy) Want(written unsent.Written) (due bool) {
+	c.state.Lock()
+	c.wanted = written
+	maps.DeleteFunc(c.fates, func(id string, _ Fate) bool { return !written.Holds(id) })
+	c.state.Unlock()
+	_, due = c.pending()
+	return due
+}
+
+// pending is what the slot should hold, and whether it has to be saved.
+func (c *Copy) pending() (mine unsent.Written, due bool) {
+	c.state.Lock()
+	defer c.state.Unlock()
+	if c.found != nil {
+		return c.found.Written, false
+	}
+	mine = c.wanted
+	for id, fate := range c.fates {
+		mine = mine.Without(id, fate == Returned)
+	}
+	return mine, c.uncertain || !mine.Equal(c.kept)
+}
+
+// Save keeps what is wanted by the time it runs, so a later save never brings an
+// older text back.
+func (c *Copy) Save(ctx context.Context) error {
+	c.using.Lock()
+	defer c.using.Unlock()
+	mine, due := c.pending()
+	if !due {
+		return nil
+	}
+	if c.slot == nil {
+		if c.folder == nil {
+			return errNotOpen
+		}
+		slot, err := c.folder.Claim(ctx)
+		if err != nil {
+			return err
+		}
+		c.slot = slot
+	}
+	c.holds(mine, true)
+	if err := c.slot.Keep(ctx, mine); err != nil {
+		return err
+	}
+	c.holds(mine, false)
+	if !mine.Empty() {
+		return nil
+	}
+	slot := c.slot
+	c.slot = nil
+	return slot.Release()
+}
+
+func (c *Copy) holds(written unsent.Written, uncertain bool) {
+	c.state.Lock()
+	defer c.state.Unlock()
+	c.kept, c.uncertain = written, uncertain
+}
+
+// Operate runs the message or the start with this ID once the slot holds it. A
+// crash can then be followed by exactly the same again instead of by another one.
+// It keeps what became of it without waiting for the screen, which may be closing.
+// The error says that this last step failed.
+func (c *Copy) Operate(ctx context.Context, id string, run Run) error {
+	fate := run(ctx, c.Save(ctx))
+	if fate == Unclear {
+		return nil
+	}
+	c.end(id, fate)
+	return c.Save(ctx)
+}
+
+// end remembers the fate until the window does not hold the message or the start any
+// more. If the records of the task have told it before, nothing is left to do.
+func (c *Copy) end(id string, fate Fate) {
+	c.state.Lock()
+	defer c.state.Unlock()
+	if c.fates == nil {
+		c.fates = map[string]Fate{}
+	}
+	c.fates[id] = fate
+}

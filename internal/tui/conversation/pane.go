@@ -1,7 +1,8 @@
 // Package conversation shows one task at a time as a conversation and lets a
 // person answer and guide it. The terminal workbench and the attach command
 // show the same pane. Every message and every new task goes through its
-// existing owner; the pane only keeps what a person has not sent yet.
+// existing owner. What a person has not sent yet is held here and kept in the
+// task's folder.
 package conversation
 
 import (
@@ -15,6 +16,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/attach/conversation/compose"
 	"github.com/hishamkaram/delegation-layer/internal/attach/record"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/unsent"
 	"github.com/hishamkaram/delegation-layer/internal/tui/conversation/internal/answering"
 	"github.com/hishamkaram/delegation-layer/internal/tui/conversation/internal/draft"
 	"github.com/hishamkaram/delegation-layer/internal/tui/conversation/internal/editor"
@@ -29,7 +31,7 @@ import (
 
 // Backend is the part of the application that a conversation uses.
 type Backend interface {
-	Attach(context.Context, app.Arguments, func(attach.Submit), attach.Emit) app.Attached
+	Attach(context.Context, app.Arguments, func(app.Opening), attach.Emit) app.Attached
 	Continue(context.Context, app.Arguments) app.OperationResult
 }
 
@@ -95,10 +97,15 @@ type Pane struct {
 	task          shown
 	mode          mode
 	editor        *editor.Editor
-	drafts        *draft.Store
-	outbox        *outbox.Box
-	desk          *succession.Desk
-	notices       map[string]notice
+	// filled is the text that the editor holds.
+	filled string
+	// accepted is the brief that the person went on from.
+	accepted string
+	drafts   *draft.Store
+	outbox   *outbox.Box
+	desk     *succession.Desk
+	copies   map[string]*copied
+	notices  map[string]notice
 	// open lists the finished operations whose outcome is still unclear, by the
 	// message or the new task they are about.
 	open            map[string][]uint64
@@ -127,7 +134,7 @@ type Outcome struct {
 func New(options Options) *Pane {
 	return &Pane{
 		options: options, editor: editor.New(), drafts: draft.New(), outbox: outbox.New(), desk: succession.New(),
-		notices: map[string]notice{}, open: map[string][]uint64{},
+		copies: map[string]*copied{}, notices: map[string]notice{}, open: map[string][]uint64{},
 	}
 }
 
@@ -141,8 +148,11 @@ func (p *Pane) Open(id string) {
 	p.task = shown{id: id, entries: conversation.New(), transcript: transcript.New(), answered: map[uint64]bool{}}
 	a := uidefaults.Command("attach")
 	a.Root, a.TaskID, a.AttachAll = p.options.Base.Root, id, p.options.Base.AttachAll
-	stop, err := following.Start(p.options.Tracker, p.options.Publish, p.watch, func(ctx context.Context, opened func(attach.Submit), emit attach.Emit) app.Attached {
-		return p.options.Backend.Attach(ctx, a, opened, emit)
+	held := p.copyOf(id)
+	stop, err := following.Start(p.options.Tracker, p.options.Publish, p.watch, func(ctx context.Context, opened func(following.Opening), emit attach.Emit) app.Attached {
+		return p.options.Backend.Attach(ctx, a, func(task app.Opening) {
+			opened(following.Opening{Submit: task.Submit, Unread: held.Open(ctx, task.Unsent)})
+		}, emit)
 	})
 	if err != nil {
 		p.task.over, p.task.failure = true, err.Error()
@@ -151,24 +161,25 @@ func (p *Pane) Open(id string) {
 	p.arrange()
 }
 
-// Close stops following. It touches neither the task nor a save that runs.
-// Unsent text is kept for the next time.
+// Close stops following. It touches neither the task nor a save that runs, and
+// what is not sent stays for the next time.
 func (p *Pane) Close() {
 	if p.task.stop != nil {
 		p.task.stop()
 	}
 	p.watch++
 	p.task, p.mode = shown{}, reading
-	p.editor.Blur()
 }
 
-// Shutdown ends the pane with its screen. What finishes later is reported by the
+// Shutdown ends the pane with its screen and starts to keep what is not sent, so
+// it comes before the session stops. What finishes later is reported by the
 // screen's own end.
 func (p *Pane) Shutdown() {
 	if p.closing {
 		return
 	}
-	p.last, p.closing = p.seen(), true
+	p.last, p.closing = p.look(), true
+	p.keepAll()
 	p.Close()
 }
 
@@ -180,16 +191,16 @@ func (p *Pane) TaskID() string { return p.task.id }
 func (p *Pane) Outcome() Outcome {
 	outcome := p.last
 	if !p.closing {
-		outcome = p.seen()
+		outcome = p.look()
 	}
-	if _, _, _, continued := p.desk.Held(outcome.TaskID); continued {
+	if p.desk.Held(outcome.TaskID) != nil {
 		outcome.Resumable = false
 	}
 	return outcome
 }
 
-// seen is what the records say about the task on the screen.
-func (p *Pane) seen() Outcome {
+// look is what the records say about the task on the screen.
+func (p *Pane) look() Outcome {
 	if p.task.entries == nil {
 		return Outcome{}
 	}
@@ -207,7 +218,6 @@ func (p *Pane) Focus(focused bool) {
 	p.unfocused = !focused
 	if !focused {
 		p.mode = reading
-		p.editor.Blur()
 	}
 	p.arrange()
 }
@@ -219,11 +229,12 @@ func (p *Pane) Resize(width, height int) {
 
 // Update takes the pane's own messages, also those of an earlier watch. It
 // reports false for any other.
-func (p *Pane) Update(message tea.Msg) (cmd tea.Cmd, own bool) {
+func (p *Pane) Update(message tea.Msg) (own bool) {
+	about := p.task.id
 	switch msg := message.(type) {
 	case following.Opened:
 		if msg.Watch == p.watch {
-			p.task.submit = msg.Submit
+			p.opened(msg.Opening)
 		}
 	case following.Batch:
 		if msg.Watch == p.watch {
@@ -234,27 +245,46 @@ func (p *Pane) Update(message tea.Msg) (cmd tea.Cmd, own bool) {
 			p.ended(msg)
 		}
 	case saved:
+		about = msg.letter.Task
 		p.saved(msg)
 	case started:
+		about = msg.task
 		p.started(msg)
+	case due:
+		p.copies[msg.task].waiting = false
+		if !p.closing {
+			p.keep(msg.task)
+		}
+	case kept:
+		// A failed save waits for the next key, so that it does not repeat by itself.
+		about = ""
+		p.kept(msg)
 	default:
-		return nil, false
+		return false
 	}
+	p.keepUp(about)
 	p.arrange()
-	return nil, true
+	return true
 }
 
 func (p *Pane) read(records []record.Record) {
 	for _, sent := range records {
 		p.task.entries.Apply(sent)
 		if sent.Message != nil {
-			if letter, settled := p.outbox.Seen(p.task.id, sent.Message.ID); settled {
-				p.sent(letter)
-			}
+			p.seen(sent.Message.ID)
 		}
 	}
 	p.task.transcript.Show(p.task.entries.Entries(), p.task.entries.Trimmed())
 	p.followQuestions()
+}
+
+// seen settles the person's own message once the task's records show it.
+func (p *Pane) seen(messageID string) {
+	rest := p.written(p.task.id).Without(messageID, false)
+	if letter, settled := p.outbox.Seen(p.task.id, messageID); settled {
+		p.drafts.Replace(p.task.id, rest.Drafts)
+		p.sent(letter)
+	}
 }
 
 // followQuestions closes the panel of a question that takes no answer any more.
@@ -286,27 +316,33 @@ func (p *Pane) waiting() []taskinteraction.InteractionRequest {
 
 // place names the draft that the editor holds now.
 func (p *Pane) place() draft.Place {
-	place := draft.Place{Task: p.task.id}
+	place := draft.At(p.task.id, unsent.Guidance)
 	switch p.mode {
 	case replying:
 		_, part := p.task.panel.Question()
-		place.Use, place.Question, place.Part = draft.Answer, p.task.panel.Request().Sequence, part
+		place.Use, place.Question, place.Part = unsent.Answer, p.task.panel.Request().Sequence, part
 	case briefing:
-		place.Use = draft.Brief
+		place.Place = p.written(p.task.id).NextBrief()
 	case budgeting:
-		place.Use = draft.Budget
+		place.Use = unsent.Budget
 	case reading, guiding, confirming:
 	}
 	return place
 }
 
-// answers lists the drafts of every part of the open question.
+// shownAt is what the person sees in a place.
+func (p *Pane) shownAt(place draft.Place) compose.Answer {
+	shown := p.written(place.Task).Shown(place.Place)
+	return compose.Answer{Picked: shown.Picked, Text: shown.Text}
+}
+
+// answers lists what the person sees in every part of the open question.
 func (p *Pane) answers() []compose.Answer {
 	place := p.place()
 	answers := make([]compose.Answer, len(p.task.panel.Request().Questions))
 	for part := range answers {
 		place.Part = part
-		answers[part] = p.drafts.At(place)
+		answers[part] = p.shownAt(place)
 	}
 	return answers
 }

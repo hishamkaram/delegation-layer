@@ -182,9 +182,12 @@ type Attached struct {
 	Failure *record.Error
 }
 
+// Opening is what a person may do with the task that a watch shows.
+type Opening = watch.Opening
+
 // Attach sends the records of one local task until it ends, as the attach
-// command does. opened receives the way to send the task a message.
-func (w *Workbench) Attach(ctx context.Context, a Arguments, opened func(attach.Submit), emit attach.Emit) Attached {
+// command does. opened is called before the first record.
+func (w *Workbench) Attach(ctx context.Context, a Arguments, opened func(Opening), emit attach.Emit) Attached {
 	task := watch.Task{Root: a.Root, ID: a.TaskID, Catalog: w.deps.Catalog, Registry: w.previewRegistry()}
 	exit, _, err := task.Run(ctx, attach.Options{All: a.AttachAll}, opened, emit)
 	if err == nil {

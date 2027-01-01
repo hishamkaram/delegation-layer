@@ -15,7 +15,10 @@ import (
 )
 
 type Options struct {
-	CheckContext       func(context.Context) error
+	CheckContext func(context.Context) error
+	// MayStart says why this process must not run a request that starts new work.
+	// It may read files, so it runs beside the screen. It may be nil.
+	MayStart           func(app.Arguments) error
 	Close              func() error
 	Root, Cwd, Version string
 	Environment        []string

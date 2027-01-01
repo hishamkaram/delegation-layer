@@ -1,6 +1,7 @@
 package taskdir
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 
@@ -46,9 +47,16 @@ func afterRewriteStage(err error) error {
 	return err
 }
 
-func (tx *ControlTransaction) publishRewrite(recordName string, data []byte) (result error) {
-	dir, store := tx.d.dir, tx.d.store
-	parent, err := store.openDir(dir)
+func (tx *ControlTransaction) publishRewrite(recordName string, data []byte) error {
+	return tx.d.store.replaceFile(tx.ctx, filepath.Join(tx.d.dir, recordName), data)
+}
+
+// replaceFile puts data in the place of one private file, or makes it. A reader
+// sees either the old file or the new one. The caller holds the file's lock and
+// makes the directory durable.
+func (s *Store) replaceFile(ctx context.Context, dest string, data []byte) (result error) {
+	dir := filepath.Dir(dest)
+	parent, err := s.openDir(dir)
 	if err != nil {
 		return err
 	}
@@ -58,19 +66,19 @@ func (tx *ControlTransaction) publishRewrite(recordName string, data []byte) (re
 		return err
 	}
 	name := stagename.Name(id)
-	stage, dest := filepath.Join(dir, name), filepath.Join(dir, recordName)
-	file, err := store.openStageContext(tx.ctx, stage, dest, store.faultInjector)
+	stage := filepath.Join(dir, name)
+	file, err := s.openStageContext(ctx, stage, dest, s.faultInjector)
 	if err != nil {
 		return err
 	}
 	defer func() { result = afterRewriteStage(result) }()
-	if err = stagefile.Write(file, data, dest, store.faultInjector); err != nil {
+	if err = stagefile.Write(file, data, dest, s.faultInjector); err != nil {
 		err = errors.Join(err, file.Close())
-	} else if err = stagefile.BarrierAndClose(file, dest, store.faultInjector); err == nil {
-		err = unix.Renameat(int(parent.Fd()), name, int(parent.Fd()), recordName)
+	} else if err = stagefile.BarrierAndClose(file, dest, s.faultInjector); err == nil {
+		err = unix.Renameat(int(parent.Fd()), name, int(parent.Fd()), filepath.Base(dest))
 	}
 	if err != nil {
-		return prooferr.JoinOutcome(err, store.cleanupStage(stage, dest, store.faultInjector))
+		return prooferr.JoinOutcome(err, s.cleanupStage(stage, dest, s.faultInjector))
 	}
 	return nil
 }

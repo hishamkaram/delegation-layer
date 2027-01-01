@@ -38,7 +38,7 @@ func Run(args []string, input *os.File, stdout, stderr io.Writer) int {
 		if parsed.Command == "attach" {
 			return attach.Launch(parsed, deps, func(string) error { return nil }, input, stdout, stderr)
 		}
-		return tui.Launch(parsed, deps, input, stdout, stderr)
+		return tui.Launch(parsed, deps, func(string) error { return nil }, input, stdout, stderr)
 	}
 	return app.Run(args, stdout, stderr, deps)
 }

@@ -75,7 +75,7 @@ func remark(entry *conversation.Entry, width int) []Row {
 		text = fmt.Sprintf("%s of earlier output is not shown. delegate attach TASK_ID --all-output shows it.", size(entry.SkippedBytes))
 	case conversation.OrderUnknown:
 		text = "This task's records do not say when its questions and messages came among the output. They may stand in the wrong place."
-	case conversation.Speech, conversation.Result, conversation.Step, conversation.Question, conversation.Message:
+	case conversation.Speech, conversation.Result, conversation.Rejected, conversation.Step, conversation.Question, conversation.Message:
 	}
 	if entry.Note.Failure {
 		role = ui.RoleNegative

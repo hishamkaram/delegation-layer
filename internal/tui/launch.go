@@ -4,11 +4,13 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/app/installationupgrade/entry"
 	"github.com/hishamkaram/delegation-layer/internal/app/nativecatalog"
 	"github.com/hishamkaram/delegation-layer/internal/history"
 	taskstatepath "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
@@ -27,7 +29,9 @@ import (
 )
 
 // Launch composes a terminal frontend, never a new task or scheduler owner.
-func Launch(a app.Arguments, deps app.Dependencies, input *os.File, output, stderr io.Writer) int {
+// mayStart says why this process must not start new work in the root. An update
+// while the screen is open can take that away.
+func Launch(a app.Arguments, deps app.Dependencies, mayStart func(root string) error, input *os.File, output, stderr io.Writer) int {
 	root, err := taskstatepath.ResolveRoot(a.Root)
 	if err != nil {
 		return report.Error(stderr, err.Error(), 2)
@@ -63,10 +67,25 @@ func Launch(a app.Arguments, deps app.Dependencies, input *os.File, output, stde
 		return err
 	}
 	options.CheckContext = historySession.AssertBinding
+	options.MayStart = startRule(root, mayStart)
 	options.Close = historySession.Close
 	code := workbench.Run(options)
 	sink.Close()
 	return code
+}
+
+// startRule asks for the requests that start new local work, as the command
+// line does before it runs them. Answering or stopping a task needs no leave.
+func startRule(root string, mayStart func(root string) error) func(app.Arguments) error {
+	return func(request app.Arguments) error {
+		if !entry.Active(request.Values) {
+			return nil
+		}
+		if refused := mayStart(root); refused != nil {
+			return fmt.Errorf("%w; quit and run delegate tui again", refused)
+		}
+		return nil
+	}
 }
 
 var _ tasks.Backend = (*app.Workbench)(nil)

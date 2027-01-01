@@ -9,9 +9,9 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/attach/conversation/compose"
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/unsent"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/resumption"
 	"github.com/hishamkaram/delegation-layer/internal/tui/conversation/internal/answering"
-	"github.com/hishamkaram/delegation-layer/internal/tui/conversation/internal/draft"
 	"github.com/hishamkaram/delegation-layer/internal/tui/conversation/internal/outbox"
 	"github.com/hishamkaram/delegation-layer/internal/tui/conversation/internal/transcript"
 	"github.com/hishamkaram/delegation-layer/internal/tui/ui"
@@ -21,6 +21,8 @@ import (
 type target struct {
 	mode    mode
 	request taskinteraction.InteractionRequest
+	// over means that the question takes no answer any more.
+	over bool
 }
 
 func (p *Pane) targets() []target {
@@ -28,14 +30,57 @@ func (p *Pane) targets() []target {
 	for _, open := range p.waiting() {
 		targets = append(targets, target{mode: replying, request: open})
 	}
-	entries := p.task.entries
-	if entries.State() != nil && !entries.Closed() && entries.Refuses("steer") == "" {
+	if p.guidable() || p.leftGuidance() {
 		targets = append(targets, target{mode: guiding})
 	}
 	if p.resumable() {
 		targets = append(targets, target{mode: briefing})
 	}
-	return targets
+	return append(targets, p.leftAnswers()...)
+}
+
+// leftGuidance reports guidance that the task did not live to receive and that
+// is not the brief of the next one. The person can still look at it and drop it.
+func (p *Pane) leftGuidance() bool {
+	place := unsent.Place{Use: unsent.Guidance}
+	written := p.written(p.task.id)
+	return written.At(place) != nil && (!p.resumable() || written.NextBrief() != place)
+}
+
+func (p *Pane) guidable() bool {
+	entries := p.task.entries
+	return entries.State() != nil && !entries.Closed() && entries.Refuses("steer") == ""
+}
+
+// leftAnswers lists the questions that have an unsent answer but take none any
+// more. The person can still look at it and drop it.
+func (p *Pane) leftAnswers() []target {
+	entries := p.task.entries
+	if entries.State() == nil && entries.End() == nil {
+		return nil
+	}
+	waiting := p.waiting()
+	var over []target
+	for _, sequence := range p.drafts.Questions(p.task.id) {
+		if slices.ContainsFunc(waiting, func(open taskinteraction.InteractionRequest) bool { return open.Sequence == sequence }) {
+			continue
+		}
+		request, found := entries.Asked(sequence)
+		if !found {
+			request = forgotten(sequence, p.drafts.Parts(p.task.id, sequence))
+		}
+		over = append(over, target{mode: replying, request: request, over: true})
+	}
+	return over
+}
+
+// forgotten stands in for a question that is too old to be held here.
+func forgotten(sequence uint64, parts int) taskinteraction.InteractionRequest {
+	request := taskinteraction.InteractionRequest{Sequence: sequence, Questions: make([]taskinteraction.InteractionQuestion, parts)}
+	for part := range request.Questions {
+		request.Questions[part] = taskinteraction.InteractionQuestion{Text: "This question is too old to be shown here.", FreeText: true}
+	}
+	return request
 }
 
 // resumable also counts a task whose runner has not let go yet. Nobody tells the
@@ -49,34 +94,36 @@ func (p *Pane) resumable() bool {
 }
 
 // Key handles one key. It reports leave when the person is done with the pane.
-func (p *Pane) Key(key tea.KeyPressMsg) (cmd tea.Cmd, leave bool) {
+func (p *Pane) Key(key tea.KeyPressMsg) (leave bool) {
 	if p.task.entries == nil {
-		return nil, true
+		return true
 	}
-	defer p.arrange()
+	defer func() {
+		p.keepUp(p.task.id)
+		p.arrange()
+	}()
 	name := key.String()
 	if move, scrolls := pageMoves[name]; scrolls {
 		p.task.transcript.Scroll(move)
-		return nil, false
+		return false
 	}
 	if p.mode == reading {
 		return p.readingKey(name)
 	}
-	switch name {
-	case "esc":
+	switch {
+	case name == "esc":
 		p.back()
-		return nil, false
-	case "tab":
-		return p.next(), false
-	case "enter":
-		return p.accept(), false
+	case name == "tab":
+		p.next()
+	case name == "enter":
+		p.accept()
+	case name == "ctrl+x" && p.continuing() && p.startable():
+		p.giveUp()
+	case p.mode == replying && p.panelKey(name):
+	case p.typing() && !p.locked():
+		p.write(func(room int) error { return p.editor.Press(key, room) })
 	}
-	if p.mode == replying {
-		if cmd, done := p.panelKey(name); done {
-			return cmd, false
-		}
-	}
-	return p.Input(key), false
+	return false
 }
 
 var (
@@ -87,29 +134,29 @@ var (
 	}
 )
 
-func (p *Pane) readingKey(name string) (cmd tea.Cmd, leave bool) {
+func (p *Pane) readingKey(name string) (leave bool) {
 	if move, scrolls := lineMoves[name]; scrolls {
 		p.task.transcript.Scroll(move)
-		return nil, false
+		return false
 	}
-	switch name {
-	case "q", "esc":
-		return nil, true
-	case "enter":
-		if p.repeatable() {
-			p.repeat()
-			return nil, false
-		}
-		return p.next(), false
-	case "tab":
-		return p.next(), false
+	switch {
+	case name == "q" || name == "esc":
+		return true
+	case p.startable() && name == "enter":
+		p.beginAgain()
+	case p.startable() && name == "ctrl+x":
+		p.giveUp()
+	case name == "enter" && p.repeatable():
+		p.repeat()
+	case name == "enter" || name == "tab":
+		p.next()
 	}
-	return nil, false
+	return false
 }
 
 // next goes to the first thing to write, then to the one after it, and after
 // the last back to reading.
-func (p *Pane) next() tea.Cmd {
+func (p *Pane) next() {
 	targets, at := p.targets(), 0
 	if p.mode != reading {
 		at = 1 + slices.IndexFunc(targets, func(one target) bool {
@@ -124,14 +171,13 @@ func (p *Pane) next() tea.Cmd {
 		})
 	}
 	if at < len(targets) {
-		return p.enter(targets[at])
+		p.enter(targets[at])
+		return
 	}
 	if p.mode == reading {
 		p.tell(p.whyNothing(), ui.RoleNeutral)
 	}
 	p.mode = reading
-	p.editor.Blur()
-	return nil
 }
 
 func (p *Pane) whyNothing() string {
@@ -152,7 +198,7 @@ func (p *Pane) whyNothing() string {
 	return "Nothing can be sent now: " + reason.Describe() + "."
 }
 
-func (p *Pane) enter(to target) tea.Cmd {
+func (p *Pane) enter(to target) {
 	delete(p.notices, p.task.id)
 	p.mode = to.mode
 	switch to.mode {
@@ -160,31 +206,25 @@ func (p *Pane) enter(to target) tea.Cmd {
 		if p.task.panel == nil || p.task.panel.Request().Sequence != to.request.Sequence {
 			p.task.panel = answering.New(to.request)
 		}
-	case briefing:
-		// Guidance that the task did not live to receive starts the new brief.
-		guidance, brief := draft.Place{Task: p.task.id}, draft.Place{Task: p.task.id, Use: draft.Brief}
-		if _, _, _, held := p.outbox.Held(p.task.id); !held && p.drafts.At(brief).Empty() {
-			unsent := p.drafts.At(guidance)
-			p.drafts.Put(guidance, compose.Answer{})
-			p.drafts.Put(brief, unsent)
+		if to.over {
+			p.task.panel.Close()
 		}
-	case reading, guiding, budgeting, confirming:
+	case reading, guiding, briefing, budgeting, confirming:
 	}
-	return p.load()
 }
 
-// load shows the draft of the current place in the editor.
-func (p *Pane) load() tea.Cmd {
-	p.editor.SetText(p.drafts.At(p.place()).Text)
-	return p.focus()
-}
-
-func (p *Pane) focus() tea.Cmd {
-	if p.typing() {
-		return p.editor.Focus()
+// fill brings the editor in line with the place where the person is. It comes
+// after everything that can change either, so nobody writes over a text unseen.
+func (p *Pane) fill() {
+	if !p.typing() {
+		p.editor.Blur()
+		return
 	}
-	p.editor.Blur()
-	return nil
+	if text := p.shownAt(p.place()).Text; text != p.filled {
+		p.editor.SetText(text)
+		p.filled = text
+	}
+	p.editor.Focus()
 }
 
 // typing reports that keys go into the editor.
@@ -211,46 +251,42 @@ func (p *Pane) back() {
 		}
 		if p.task.panel.Closed() {
 			if !p.locked() {
-				p.drafts.ClearAnswer(p.task.id, p.task.panel.Request().Sequence)
+				p.drafts.Drop(p.task.id, unsent.Letter{Question: p.task.panel.Request().Sequence}.From)
 			}
 			p.leavePanel()
 			return
 		}
 	}
 	p.mode = reading
-	p.editor.Blur()
 }
 
 func (p *Pane) leavePanel() {
 	p.task.panel = nil
 	if p.mode == replying {
 		p.mode = reading
-		p.editor.Blur()
 	}
 }
 
 // panelKey handles the keys that move between the rows and parts of a question.
-func (p *Pane) panelKey(name string) (cmd tea.Cmd, done bool) {
+func (p *Pane) panelKey(name string) (done bool) {
 	if p.locked() {
-		return nil, false
+		return false
 	}
 	panel, by := p.task.panel, p.rowStep(name)
 	switch {
 	case name == "ctrl+b":
 		panel.Back()
-		return p.load(), true
 	case by != 0:
 		panel.Step(by)
 		delete(p.notices, p.task.id)
 	case p.typing():
-		return nil, false
+		return false
 	case name == "space":
 		p.drafts.Put(p.place(), panel.Toggle(p.drafts.At(p.place())))
-		return p.load(), true
 	default:
 		selectChoice(panel, name)
 	}
-	return p.focus(), true
+	return true
 }
 
 // rowStep keeps up and down inside a text until its first or last row.
@@ -273,34 +309,39 @@ func selectChoice(panel *answering.Panel, name string) {
 }
 
 // accept is what Enter does while something is written.
-func (p *Pane) accept() tea.Cmd {
+func (p *Pane) accept() {
 	if p.locked() {
-		if p.repeatable() {
+		switch {
+		case p.continuing() && p.startable():
+			p.beginAgain()
+		case p.repeatable():
 			p.repeat()
 		}
-		return nil
+		return
 	}
 	delete(p.notices, p.task.id)
 	switch p.mode {
 	case guiding:
 		p.guide()
 	case replying:
-		return p.reply()
+		p.reply()
 	case briefing:
-		p.mode = budgeting
-		return p.load()
+		p.accepted, p.mode = p.brief(), budgeting
 	case budgeting:
 		if _, err := config.ParseExecutionBudget(p.budget()); err != nil {
 			p.tell("The new task needs a time limit such as 30m or 2h, or the word unlimited.", ui.RoleNegative)
-			return nil
+			return
 		}
 		p.mode = confirming
-		return p.focus()
 	case confirming:
 		p.begin()
 	case reading:
 	}
-	return nil
+}
+
+// continuing reports that the person writes for a new task.
+func (p *Pane) continuing() bool {
+	return p.mode == briefing || p.mode == budgeting || p.mode == confirming
 }
 
 // repeatable reports that Enter saves an unclear message again. While reading
@@ -317,14 +358,14 @@ func (p *Pane) repeat() {
 		return
 	}
 	if letter, again := p.outbox.Repeat(p.task.id); again {
-		p.save(letter)
+		p.save(letter, true)
 	}
 }
 
 func (p *Pane) guide() {
 	text := p.editor.Text()
 	written := strings.TrimSpace(text) != ""
-	switch taken := slices.ContainsFunc(p.targets(), func(one target) bool { return one.mode == guiding }); {
+	switch taken := p.guidable(); {
 	case !taken && written:
 		p.tell("Not sent. "+p.whyNothing(), ui.RoleNegative)
 		return
@@ -338,7 +379,7 @@ func (p *Pane) guide() {
 	p.send(compose.Guide(text), 0)
 }
 
-func (p *Pane) reply() tea.Cmd {
+func (p *Pane) reply() {
 	answers := p.answers()
 	place := p.place()
 	message, err := p.task.panel.Accept(answers)
@@ -352,37 +393,34 @@ func (p *Pane) reply() tea.Cmd {
 	if message != nil {
 		p.send(*message, p.task.panel.Request().Sequence)
 	}
-	return p.load()
 }
 
-// Input gives the editor what is typed, pasted or due to blink.
-func (p *Pane) Input(message tea.Msg) tea.Cmd {
-	if p.task.entries == nil {
-		return nil
+// Paste adds text where the person writes. It never sends any.
+func (p *Pane) Paste(text string) {
+	switch {
+	case p.task.entries == nil:
+	case !p.typing():
+		p.tell("Nothing takes text here. Press Enter first.", ui.RoleNeutral)
+		p.arrange()
+	case !p.locked():
+		p.write(func(room int) error { return p.editor.Paste(text, room) })
+		p.keepUp(p.task.id)
+		p.arrange()
 	}
-	_, pasted := message.(tea.PasteMsg)
-	_, pressed := message.(tea.KeyPressMsg)
-	if !p.typing() {
-		if pasted {
-			p.tell("Nothing takes text here. Press Enter first.", ui.RoleNeutral)
-			p.arrange()
-		}
-		return nil
-	}
-	if p.locked() && (pasted || pressed) {
-		return nil
-	}
-	defer p.arrange()
+}
+
+// write edits the text and keeps it as the draft of this place.
+func (p *Pane) write(edit func(room int) error) {
 	place, before := p.place(), p.editor.Text()
-	cmd, err := p.editor.Update(message, p.drafts.Room(place))
-	if err != nil {
+	if err := edit(p.drafts.Room(place)); err != nil {
 		p.tell(err.Error(), ui.RoleNegative)
-		return nil
+		return
 	}
 	text := p.editor.Text()
 	if text == before {
-		return cmd
+		return
 	}
+	p.filled = text
 	delete(p.notices, p.task.id)
 	written := compose.Answer{Text: text}
 	if p.mode == replying {
@@ -390,5 +428,4 @@ func (p *Pane) Input(message tea.Msg) tea.Cmd {
 		written = p.drafts.At(place).Type(question, text)
 	}
 	p.drafts.Put(place, written)
-	return cmd
 }

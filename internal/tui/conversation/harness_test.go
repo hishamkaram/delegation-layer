@@ -17,6 +17,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/activity"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/currentview"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/unsentfolder"
 	"github.com/hishamkaram/delegation-layer/internal/tui/conversation/internal/following"
 	"github.com/hishamkaram/delegation-layer/internal/tui/session"
 )
@@ -38,6 +39,8 @@ type fixture struct {
 	answers  chan record.Submission
 	starts   chan app.Arguments
 	results  chan app.OperationResult
+	folder   *unsentfolder.Folder
+	process  *unsentfolder.Window
 }
 
 type watched struct {
@@ -47,13 +50,13 @@ type watched struct {
 	stopped chan struct{}
 }
 
-func (f *fixture) Attach(ctx context.Context, a app.Arguments, opened func(attach.Submit), emit attach.Emit) app.Attached {
+func (f *fixture) Attach(ctx context.Context, a app.Arguments, opened func(app.Opening), emit attach.Emit) app.Attached {
 	watch := &watched{id: a.TaskID, records: make(chan record.Record), end: make(chan app.Attached), stopped: make(chan struct{})}
 	defer close(watch.stopped)
-	opened(func(_ context.Context, line input.Line) record.Submission {
+	opened(app.Opening{Unsent: f.process.Task(a.TaskID), Submit: func(_ context.Context, line input.Line) record.Submission {
 		f.saves <- line
 		return <-f.answers
-	})
+	}})
 	f.watches <- watch
 	for {
 		select {
@@ -76,8 +79,21 @@ func (f *fixture) Continue(_ context.Context, a app.Arguments) app.OperationResu
 
 func opened(t *testing.T) (*fixture, *watched) {
 	t.Helper()
+	return window(t, &unsentfolder.Folder{})
+}
+
+// window opens the first task over a folder that other windows may use too.
+func window(t *testing.T, shared *unsentfolder.Folder) (*fixture, *watched) {
+	t.Helper()
+	f := entering(t, shared)
+	return f, f.watching()
+}
+
+// entering begins to open the first task. The pane has not heard from it yet.
+func entering(t *testing.T, shared *unsentfolder.Folder) *fixture {
+	t.Helper()
 	f := &fixture{
-		t: t, tracker: session.New(context.Background()), messages: make(chan tea.Msg, 256), watches: make(chan *watched, 8),
+		t: t, folder: shared, process: shared.Window(), tracker: session.New(context.Background()), messages: make(chan tea.Msg, 256), watches: make(chan *watched, 8),
 		saves: make(chan input.Line, 8), answers: make(chan record.Submission), starts: make(chan app.Arguments, 8), results: make(chan app.OperationResult),
 	}
 	f.pane = New(Options{Backend: f, Tracker: f.tracker, Publish: func(message tea.Msg) { f.messages <- message }, Base: app.Arguments{Values: commandinput.Values{Root: "/state"}}, Author: "tui"})
@@ -91,7 +107,7 @@ func opened(t *testing.T) (*fixture, *watched) {
 	})
 	f.pane.Resize(80, 24)
 	f.pane.Open(first)
-	return f, f.watching()
+	return f
 }
 
 // await takes one value that other goroutines bring.
@@ -121,7 +137,7 @@ func (f *fixture) until(awaited func(tea.Msg) bool) {
 	f.t.Helper()
 	for {
 		message := await(f.t, f.messages)
-		if _, own := f.pane.Update(message); !own {
+		if !f.pane.Update(message) {
 			f.t.Fatalf("the pane does not know its own %T", message)
 		}
 		if awaited(message) {
@@ -158,6 +174,7 @@ func (f *fixture) press(names ...string) {
 	keys := map[string]tea.KeyPressMsg{
 		"enter": {Code: tea.KeyEnter}, "esc": {Code: tea.KeyEscape}, "tab": {Code: tea.KeyTab}, "up": {Code: tea.KeyUp}, "down": {Code: tea.KeyDown},
 		"space": {Code: tea.KeySpace, Text: " "}, "ctrl+b": {Code: 'b', Mod: tea.ModCtrl}, "ctrl+j": {Code: 'j', Mod: tea.ModCtrl},
+		"ctrl+x": {Code: 'x', Mod: tea.ModCtrl},
 	}
 	for _, name := range names {
 		key, named := keys[name]
