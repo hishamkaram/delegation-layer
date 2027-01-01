@@ -14,7 +14,7 @@ action in [task creation](result-handling.md#task-creation).
 | `cwd_unavailable` | The path given with `--cwd`, or the permissions of that directory and of each folder above it: you must be able to enter it. `continue` uses the directory of the earlier task. |
 | `state_placement_rejected` | `--root` or `--cwd`: a task must not be able to write Delegate's own records. |
 | `provider_executable_not_found` | Install the provider's CLI or add its directory to `PATH`. |
-| `no_ready_provider` | `--provider auto` found no provider that can start. Run `delegate preflight --provider ID` to see why one is refused. |
+| `no_ready_provider` | `--auto` found no provider that can start. Run `delegate preflight --provider ID` to see why one is refused. |
 
 A dispatch can also carry a `state_root_*` or `*_not_found` value from the next
 table. `provider_capability_changed` on `provider_unavailable` is not about a value
