@@ -1,6 +1,6 @@
-// Package startcontention names one refusal: another command holds the owner
-// lock of a state root, and no owner that this command could use is recorded
-// yet. It is the normal state while another command starts the supervisor.
+// Package startcontention names one refusal: another command held the owner
+// lock of a state root, and no owner that this command could use was ready in
+// time. It is the normal state while another command starts the supervisor.
 package startcontention
 
 import (

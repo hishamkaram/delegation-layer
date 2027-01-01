@@ -643,7 +643,9 @@ earlier-boot records are never revived, and a runtime restart tries once because
 only its own successor can complete it.
 `internal/supervisor/infrastructure/startcontention` owns the one condition that
 waits: the lease is occupied, no usable owner is recorded and no other fault or
-failed cleanup is present. The macOS GUI helper (preparation reason
+failed cleanup is present. A command that joined the recorded start behind an
+occupied lease reports the same condition when its wait ends, or the record
+expires, before that start has an owner. The macOS GUI helper (preparation reason
 `supervisor_start_in_progress`) and the resident of another root (owner reply
 `starting`) return that condition to their caller, which projects it as
 [retry advice](cli-reference.md#commands-that-need-the-supervisor-at-the-same-time).

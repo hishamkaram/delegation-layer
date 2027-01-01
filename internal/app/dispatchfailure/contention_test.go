@@ -2,6 +2,7 @@ package dispatchfailure_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	admissionfailure "github.com/hishamkaram/delegation-layer/internal/admission/failure"
@@ -27,6 +28,22 @@ func TestStartInProgressAdvisesRetryOnlyForATaskThatWasNotCreated(t *testing.T) 
 				}
 			})
 		}
+	}
+}
+
+// Only an answer that allows a retry may tell the reader to run the command again.
+func TestStartInProgressMessageMatchesItsNextAction(t *testing.T) {
+	const fact, again, check = "Another command is still starting the supervisor for this state root.", "Run the same command again.", "Check the original task ID before resubmitting."
+	cause := admissionfailure.WithStage("start-supervisor", startcontention.InProgress(task.ErrLockBusy))
+	for record, advice := range map[string]struct{ want, reject string }{
+		"not_created": {again, check}, "unknown": {check, again}, "created": {check, again},
+	} {
+		t.Run(record, func(t *testing.T) {
+			shown := dispatchfailure.PublicError(dispatchfailure.Classify(cause, record), cause)
+			if shown == nil || !strings.Contains(shown.Error(), fact+" "+advice.want) || strings.Contains(shown.Error(), advice.reject) {
+				t.Fatalf("message = %v", shown)
+			}
+		})
 	}
 }
 

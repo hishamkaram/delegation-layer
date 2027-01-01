@@ -37,16 +37,20 @@ type EstablishmentRequest struct {
 // with an error, transfers cleanup ownership. Close never stops the resident;
 // its sole native Wait remains registered while this parent process survives.
 type StartupAttempt struct {
-	mu       sync.Mutex
-	target   *taskdir.Store
-	pin      taskdir.RootPin
-	reader   *taskdir.ReadOnlyStore
-	journal  *intentJournal
-	lease    *Lease
-	intent   infrastartup.StartupIntent
-	child    *producerChild
-	closed   bool
-	closeErr error
+	mu      sync.Mutex
+	target  *taskdir.Store
+	pin     taskdir.RootPin
+	reader  *taskdir.ReadOnlyStore
+	journal *intentJournal
+	lease   *Lease
+	intent  infrastartup.StartupIntent
+	child   *producerChild
+	// occupied says that this command joined the start behind an occupied lock.
+	// contendedEnd is when it stops waiting for that start, or zero.
+	occupied     bool
+	contendedEnd time.Time
+	closed       bool
+	closeErr     error
 }
 
 // Both trusted entry paths use the same acceptance, election and native child

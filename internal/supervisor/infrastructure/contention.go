@@ -30,14 +30,18 @@ func establishContended(ctx context.Context, target *taskdir.Store, request Esta
 	if request.Initial.Kind == infrastartup.InitialUpgradePreflight {
 		acquire = tryAcquireExistingLease
 	}
+	// A restart replaces one exact owner. Another command's owner is not its
+	// successor, so its caller decides again instead of waiting here.
+	waits := request.Initial.Kind != infrastartup.InitialRuntimeRestart
 	for {
 		attempt, err := establishOnce(ctx, target, request, source, native, acquire)
+		if attempt != nil && attempt.occupied && waits {
+			attempt.contendedEnd = end
+		}
 		if attempt != nil || !startcontention.Only(err) {
 			return attempt, err
 		}
-		// A restart replaces one exact owner. Another command's owner is not its
-		// successor, so its caller decides again instead of waiting here.
-		if request.Initial.Kind == infrastartup.InitialRuntimeRestart || !time.Now().Add(contendedStartInterval).Before(end) {
+		if !waits || !time.Now().Add(contendedStartInterval).Before(end) {
 			return nil, err
 		}
 		if pauseErr := pauseContendedStart(ctx); pauseErr != nil {
@@ -49,7 +53,8 @@ func establishContended(ctx context.Context, target *taskdir.Store, request Esta
 	}
 }
 
-// contendedStartEnd returns the time after which no further try begins.
+// contendedStartEnd returns the time after which no further try begins and a
+// joined start is no longer waited for.
 func contendedStartEnd(ctx context.Context, deadline, now time.Time) time.Time {
 	if limit, finite := ctx.Deadline(); finite && limit.Before(deadline) {
 		deadline = limit

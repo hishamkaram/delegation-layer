@@ -60,7 +60,7 @@ func (a *StartupAttempt) joinRecorded(ctx context.Context, request Establishment
 	if err = a.matchPendingRootOwner(ctx, request, latest); err != nil {
 		return err
 	}
-	a.intent = latest
+	a.intent, a.occupied = latest, true
 	return nil
 }
 

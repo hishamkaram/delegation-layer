@@ -91,6 +91,13 @@ func ownProducerAttempt(t *testing.T, attempt *StartupAttempt) {
 
 func seedProducerIntent(t *testing.T, f producerDataFixture, sequence uint64, expired bool) infrastartup.StartupIntent {
 	t.Helper()
+	intent := producerIntent(t, f, sequence, expired)
+	requireJournalPut(t, f.journal, f.lease, intent)
+	return intent
+}
+
+func producerIntent(t *testing.T, f producerDataFixture, sequence uint64, expired bool) infrastartup.StartupIntent {
+	t.Helper()
 	intent := journalIntent(t, f.journal, sequence)
 	intent.Inputs.Artifacts = f.host.artifacts
 	reference, _, err := f.journal.stageContext(t.Context(), f.request.Context)
@@ -105,7 +112,6 @@ func seedProducerIntent(t *testing.T, f producerDataFixture, sequence uint64, ex
 		intent.Deadline = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
 	}
 	startupfixture.RefreshIntentDigest(t, &intent)
-	requireJournalPut(t, f.journal, f.lease, intent)
 	return intent
 }
 

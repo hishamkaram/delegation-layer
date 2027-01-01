@@ -447,6 +447,9 @@ func PublicError(failure failureview.Failure, err error) error {
 		return supervisorfailure.Public(failureview.Message(failure.Code), err)
 	case failure.Code == "resource_pressure":
 		return publicResourceError(failureview.Message(failure.Code), err)
+	case startcontention.Only(err) && failure.NextAction != "retry_later":
+		// An explicit task ID can exist already, so this answer allows no retry.
+		return supervisorfailure.Fixed(failureview.Message(failure.Code)+" "+supervisorfailure.StartInProgress+" Check the original task ID before resubmitting.", err)
 	case supervisorFailureCode(failure.Code) && failure.ReasonCode != "":
 		return supervisorfailure.Public(failureview.Message(failure.Code), err)
 	case failure.Code == "supervisor_setup_failed" && failure.Stage == "start-supervisor" && failure.NextAction == "stop_and_report":

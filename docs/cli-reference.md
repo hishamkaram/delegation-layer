@@ -957,25 +957,30 @@ recorded a start, a waiting command starts the supervisor itself. Waiting
 creates no task.
 
 A command whose time limit ends first reports
-`reason_code: "supervisor_start_in_progress"` and exits `1`:
+`reason_code: "supervisor_start_in_progress"` and exits `1`. The same answer is
+given when the start that it waited for ended without a supervisor:
 
 | Command | Where | `next_action` |
 | --- | --- | --- |
 | `dispatch`, `continue` with `task_record: "not_created"` | `failure`, code `supervisor_setup_failed` | `retry_later` |
+| `dispatch`, `continue` with a task ID that you chose (`task_record: "unknown"`) | `failure`, code `supervisor_setup_failed` | `stop_and_report` |
 | `supervisor ensure-owner`, `supervisor migrate` | `supervisor_control` | `retry_later` |
-| A scheduled task | the occurrence's failure | `wait_next_occurrence` |
 
-It started nothing and no other fault was found, so run the same command again.
-There is no `retry_after_seconds`, because the command has already waited. When
-another fault occurred as well, the command reports that fault and
-`stop_and_report` instead.
+It started nothing and no other fault was found, so with `retry_later` run the
+same command again. There is no `retry_after_seconds`, because the command has
+already waited. A task ID that you chose may already exist, so check that task
+before you send it again. When another fault occurred as well, the command
+reports that fault and `stop_and_report` instead.
+
+A scheduled task waits in the same way. Its occurrence saves only the code
+`supervisor_setup_failed` and `next_action: "wait_next_occurrence"`, without
+the reason.
 
 Two cases do not wait. `supervisor restart` replaces one exact owner, so it
 answers at once with exit `3` and `retry_later`. And when a command was killed
 after it recorded its start but before its supervisor took over, no other
 command can start one until the time limit of that record ends; until then
 commands can still fail with `supervisor_setup_failed` and `stop_and_report`.
-Connector commands keep exit `3` for a supervisor that is still starting.
 
 ### macOS login session
 

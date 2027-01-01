@@ -248,23 +248,130 @@ func TestContendedStartTakesOverAfterTheOtherCommandFails(t *testing.T) {
 	f.ready(t, started.attempt)
 }
 
+// Right after a reboot the newest record is the old one, until the command that
+// holds the lock settles it.
 func TestContendedStartEndsBeforeTheTimeLimit(t *testing.T) {
-	f := producerFixture(t)
-	request := f.request
-	request.Deadline = time.Now().Add(contendedStartReserve + contentionObservation)
-	before := producerBudgetTree(t, f.journal.pin.Root())
+	for name, seed := range map[string]func(*testing.T, producerDataFixture){
+		"no record yet": func(*testing.T, producerDataFixture) {},
+		"record of an earlier boot": func(t *testing.T, f producerDataFixture) {
+			intent := settlementIntent(t, f.journal, true)
+			intent.Inputs.BootID = startupfixture.OtherStableBoot(t, f.journal.bootID)
+			putUncheckedIntent(t, f.journal, intent)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := producerFixture(t)
+			seed(t, f)
+			request := f.request
+			request.Deadline = time.Now().Add(contendedStartReserve + contentionObservation)
+			before := producerBudgetTree(t, f.journal.pin.Root())
+			starts := 0
+			began := time.Now()
+			attempt, err := producerInvocation(t).establishOutside(t.Context(), f.journal.store, request, f.host, countStarts(&starts))
+			ownProducerAttempt(t, attempt)
+			if attempt != nil || !startcontention.Only(err) || errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("time limit did not name the start in progress: attempt=%t err=%v", attempt != nil, err)
+			}
+			if elapsed := time.Since(began); elapsed < contendedStartInterval || !time.Now().Before(request.Deadline) {
+				t.Fatalf("wait ended outside its time: %s", elapsed)
+			}
+			if starts != 0 || f.host.calls != 0 || !maps.Equal(before, producerBudgetTree(t, f.journal.pin.Root())) {
+				t.Fatalf("waiting changed the root or prepared a start: starts=%d prepared=%d", starts, f.host.calls)
+			}
+		})
+	}
+}
+
+// joinPendingStart joins the recorded start of another command and waits for its
+// owner, like every caller of an establishment.
+func joinPendingStart(t *testing.T, f producerDataFixture, request EstablishmentRequest) (time.Duration, error) {
+	t.Helper()
 	starts := 0
 	began := time.Now()
 	attempt, err := producerInvocation(t).establishOutside(t.Context(), f.journal.store, request, f.host, countStarts(&starts))
 	ownProducerAttempt(t, attempt)
-	if attempt != nil || !startcontention.Only(err) || errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("time limit did not name the start in progress: attempt=%t err=%v", attempt != nil, err)
+	if err != nil || attempt == nil {
+		t.Fatalf("recorded start was not joined: %v", err)
 	}
-	if elapsed := time.Since(began); elapsed < contendedStartInterval || !time.Now().Before(request.Deadline) {
-		t.Fatalf("wait ended outside its time: %s", elapsed)
+	ctx, cancel := context.WithDeadline(t.Context(), request.Deadline)
+	defer cancel()
+	err = attempt.WaitForContact(ctx)
+	if starts != 0 || f.host.calls != 0 {
+		t.Fatalf("joined command prepared its own start: starts=%d prepared=%d", starts, f.host.calls)
 	}
-	if starts != 0 || f.host.calls != 0 || !maps.Equal(before, producerBudgetTree(t, f.journal.pin.Root())) {
-		t.Fatalf("waiting changed the root or prepared a start: starts=%d prepared=%d", starts, f.host.calls)
+	return time.Since(began), err
+}
+
+// A joined start that gets no owner in time is still the start of another
+// command, whichever of the two time limits ends first.
+func TestContendedStartNamesAJoinedStartWithoutAnOwner(t *testing.T) {
+	const short, long = contendedStartReserve + contentionObservation, 30 * time.Second
+	for _, test := range []struct {
+		name            string
+		command, record time.Duration
+		assumed         bool
+	}{
+		{name: "command limit", command: short, record: long},
+		{name: "command limit with an owner that is not ready", command: short, record: long, assumed: true},
+		{name: "record limit", command: long, record: time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := producerFixture(t)
+			intent := producerIntent(t, f, 1, false)
+			intent.Deadline = time.Now().Add(test.record).UTC().Format(time.RFC3339Nano)
+			requireJournalPut(t, f.journal, f.lease, intent)
+			if test.assumed {
+				assumption, _ := evidenceForIntent(t, intent)
+				if _, err := f.journal.putAssumption(t.Context(), f.lease, assumption); err != nil {
+					t.Fatal(err)
+				}
+			}
+			request := f.request
+			request.Deadline = time.Now().Add(test.command)
+			before := producerBudgetTree(t, f.journal.pin.Root())
+			elapsed, err := joinPendingStart(t, f, request)
+			if !startcontention.Only(err) || errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("time limit did not name the start in progress: %v", err)
+			}
+			if limit := min(test.command, test.record+contendedStartReserve); elapsed >= limit {
+				t.Fatalf("wait ended after %s, too late for its answer", elapsed)
+			}
+			if !maps.Equal(before, producerBudgetTree(t, f.journal.pin.Root())) {
+				t.Fatal("waiting changed the root")
+			}
+		})
+	}
+}
+
+// Nobody holds the lock of a dead starter, so nothing is in progress. A restart
+// reports its own attempt instead of another command's.
+func TestContendedStartDoesNotNameOtherPendingStarts(t *testing.T) {
+	for name, seed := range map[string]func(*testing.T, producerDataFixture, *EstablishmentRequest){
+		"dead starter": func(t *testing.T, f producerDataFixture, _ *EstablishmentRequest) {
+			seedProducerIntent(t, f, 1, false)
+			releaseProducerFixtureLease(t, f)
+		},
+		"same restart": func(t *testing.T, f producerDataFixture, request *EstablishmentRequest) {
+			reference := startupfixture.SettlementReference(t, seedProducerIntent(t, f, 1, true))
+			if _, _, err := f.journal.settleStartup(t.Context(), f.lease, reference); err != nil {
+				t.Fatal(err)
+			}
+			request.Initial = infrastartup.InitialOperation{Kind: infrastartup.InitialRuntimeRestart, RestartFrom: reference}
+			intent := producerIntent(t, f, 2, false)
+			intent.Inputs.Initial, intent.Inputs.RuntimeProducer = request.Initial, infrastartup.ProducerOutside
+			startupfixture.RefreshIntentDigest(t, &intent)
+			requireJournalPut(t, f.journal, f.lease, intent)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := producerFixture(t)
+			request := f.request
+			seed(t, f, &request)
+			request.Deadline = time.Now().Add(contentionObservation)
+			if _, err := joinPendingStart(t, f, request); !errors.Is(err, context.DeadlineExceeded) || startcontention.Only(err) {
+				t.Fatalf("pending start was reported as another command's: %v", err)
+			}
+		})
 	}
 }
 
