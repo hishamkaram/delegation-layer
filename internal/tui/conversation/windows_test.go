@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
@@ -55,11 +56,15 @@ func TestAWindowTellsWhatElseWasLeft(t *testing.T) {
 	other.answer(fault("observation_failed"))
 	other.leave()
 	one.leave()
-	shared.Damage(first, errors.New("damaged file"))
+	shared.Damage(first, errors.New("damaged file: it stays in /home/person/"+strings.Repeat("f/", 9)+"unsent-3.json"))
 
 	next, watch := window(t, shared)
 	next.send(watch, working())
-	next.shows("There is more that you did not send", "cannot be read: damaged file", "Enter send the same again")
+	const unclear = "The last message may or may not be saved"
+	next.shows(unclear, "There is more that you did not send", "unsent-3.json", "Enter send the same again")
+	// Where there is no room for all of it, a part of each is there.
+	next.pane.Resize(38, 8)
+	next.shows("The last message may or may not", "There is more", "Enter send the same again")
 }
 
 // Another window must neither see nor end what runs here.

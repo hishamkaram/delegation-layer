@@ -55,7 +55,7 @@ func (p *Pane) opened(msg following.Opening) {
 	role := ui.RoleNeutral
 	if !left.Written.Empty() {
 		p.takeOver(left.Written)
-		// The screen shows what is unclear in its own place.
+		// What is unclear stands on the screen by itself.
 		if !left.Written.Unclear() {
 			news = append(news, "Text that you did not send before is still here. Tab goes to it.")
 		}

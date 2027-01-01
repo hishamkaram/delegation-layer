@@ -23,7 +23,7 @@ import (
 const (
 	// minimumTranscript is what the writing area always leaves to read.
 	minimumTranscript = 2
-	maxNoticeRows     = 3
+	leastNoticeRows   = 3
 	storedNote        = "Kept by the task and the provider."
 )
 
@@ -109,19 +109,32 @@ func (p *Pane) footer() []string {
 	return append(append(lines, notices...), hint)
 }
 
+// noticeRows is what stays true and, below it, the news. Neither hides the other: if
+// there is no room for both, each is cut.
 func (p *Pane) noticeRows() []string {
 	text, role := p.standing()
-	if last, found := p.notices[p.task.id]; found {
-		text, role = last.text, last.role
+	standing := wrapping.Rows(text, p.width)
+	last := p.notices[p.task.id]
+	news := wrapping.Rows(last.text, p.width)
+	room := max(leastNoticeRows, p.height/2-2)
+	standing = cut(standing, max(room-len(news), (room+1)/2), p.width)
+	news = cut(news, room-len(standing), p.width)
+	rows := make([]string, 0, len(standing)+len(news))
+	for _, row := range standing {
+		rows = append(rows, style.Semantic(row, role))
 	}
-	rows := wrapping.Rows(text, p.width)
-	if len(rows) > maxNoticeRows {
-		rows = rows[:maxNoticeRows]
-		rows[maxNoticeRows-1] = ansi.Truncate(rows[maxNoticeRows-1], max(0, p.width-1), "") + "…"
+	for _, row := range news {
+		rows = append(rows, style.Semantic(row, last.role))
 	}
-	for index, row := range rows {
-		rows[index] = style.Semantic(row, role)
+	return rows
+}
+
+func cut(rows []string, limit, width int) []string {
+	if len(rows) <= limit {
+		return rows
 	}
+	rows = rows[:limit]
+	rows[limit-1] = ansi.Truncate(rows[limit-1], max(0, width-1), "") + "…"
 	return rows
 }
 
