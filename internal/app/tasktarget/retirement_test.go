@@ -12,6 +12,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/pressure"
 
 	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
 
@@ -37,7 +38,9 @@ func retireAppTask(t *testing.T) (*taskdir.Store, string) {
 func runRetirementJSON(t *testing.T, args []string) (int, controlresponse.Envelope) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := app.Run(args, &stdout, &stderr, app.Dependencies{})
+	// The load of the host that runs the test must not refuse a dispatch first.
+	idle := pressure.New(t, pressure.Script{})
+	code := app.Run(args, &stdout, &stderr, app.Dependencies{ResourceChecker: idle})
 	var response controlresponse.Envelope
 	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
 		t.Fatalf("%s did not emit JSON: exit=%d stdout=%q stderr=%q: %v", args[0], code, &stdout, &stderr, err)
@@ -99,8 +102,8 @@ func TestCommandsKeepTaskNotFoundWithoutRetirementRecord(t *testing.T) {
 		t.Fatalf("wait of never-created task: exit=%d response=%+v", code, response)
 	}
 	code, response = runRetirementJSON(t, []string{"collect", never, "--root", store.Root, "--json"})
-	if code != 1 || (response.ControlFact != nil && response.ControlFact.ReasonCode == "task_pruned") {
-		t.Fatalf("collect of never-created task became pruned: exit=%d response=%+v", code, response)
+	if code != 1 || response.ControlFact == nil || response.ControlFact.ReasonCode != "task_not_found" {
+		t.Fatalf("collect of never-created task: exit=%d response=%+v", code, response)
 	}
 }
 

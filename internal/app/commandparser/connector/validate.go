@@ -3,6 +3,7 @@ package connector
 import (
 	"errors"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/connector/contextargs"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/connector/guards"
@@ -11,7 +12,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/connector/result"
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 
-	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
@@ -44,7 +44,7 @@ func Validate(a *commandinput.Values, positional []string) error {
 	}
 	if a.Connector.FenceUnattributedPartial {
 		if a.Connector.ExpectedSpecSHA256 != "" {
-			return taskdigest.ValidateSHA256(a.Connector.ExpectedSpecSHA256)
+			return command.SHA256("--expected-spec-sha256", a.Connector.ExpectedSpecSHA256)
 		}
 		return nil
 	}

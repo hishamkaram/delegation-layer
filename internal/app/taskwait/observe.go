@@ -2,13 +2,13 @@ package taskwait
 
 import (
 	"context"
-	"fmt"
 	"os"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/failureview"
 	"github.com/hishamkaram/delegation-layer/internal/app/settlementview"
 	"github.com/hishamkaram/delegation-layer/internal/app/tasktarget"
 	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
 	taskreadiness "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/readiness"
 )
 
@@ -74,7 +74,7 @@ func observeWaitRound(ctx context.Context, reader taskreadiness.PassiveTaskReade
 			return 0, &ReadFault{TaskID: prior.TaskID, Code: "task_observation_failed", Err: err}
 		}
 		if !facts.Exists {
-			return 0, &ReadFault{TaskID: prior.TaskID, Code: "task_not_found", Err: fmt.Errorf("task %s: %w", prior.TaskID, os.ErrNotExist)}
+			return 0, &ReadFault{TaskID: prior.TaskID, Code: "task_not_found", Err: targetabsence.MissingTask(prior.TaskID, os.ErrNotExist)}
 		}
 		item := Item{TaskID: prior.TaskID, Admission: observed.Admission.String(), Liveness: observed.Liveness.String(), Publication: observed.Publication.String(), Ready: observed.Ready, Readiness: observed.Readiness, Status: observed.Status}
 		if observed.FailureCode != "" {

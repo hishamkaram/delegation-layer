@@ -5,6 +5,7 @@ import (
 	"flag"
 	"path/filepath"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/connector"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/content"
@@ -83,5 +84,5 @@ func validateDispatchProvider(a *commandinput.Values) error {
 	if a.Provider == "" && teamtarget.Requested(*a) != nil {
 		return nil
 	}
-	return config.ValidateProvider(a.Provider)
+	return command.Provider(a.Provider)
 }

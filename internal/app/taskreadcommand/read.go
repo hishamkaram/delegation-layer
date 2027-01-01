@@ -36,7 +36,7 @@ func (r Runtime) Read(ctx context.Context, a commandinput.Values) (result contro
 	if request.Operation == taskread.Result {
 		var descriptor taskpayload.PayloadDescriptor
 		if err := controlinput.ReadJSON(ctx, a.TaskRead.DescriptorFile, r.Input, &descriptor); err != nil {
-			return nativeview.Failure(response, taskread.Failure(taskread.InvalidRequest, "descriptor", err))
+			return nativeview.InvalidInput(response, "descriptor", err)
 		}
 		request.Descriptor = &descriptor
 	}

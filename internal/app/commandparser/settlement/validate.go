@@ -4,8 +4,8 @@ import (
 	"errors"
 	"flag"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
-	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
@@ -21,7 +21,7 @@ func Validate(a *commandinput.Values, positional []string) error {
 		return err
 	}
 	if a.SettlementConfirm != "" {
-		return taskdigest.ValidateSHA256(a.SettlementConfirm)
+		return command.SHA256("--confirm", a.SettlementConfirm)
 	}
 	return nil
 }

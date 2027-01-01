@@ -77,7 +77,7 @@ func supervisorStatus(root string, deps Dependencies, response controlresponse.E
 		return commandOutcome(supervisorview.NotInitialized(response))
 	}
 	if err != nil {
-		return commandOutcome(supervisorview.Failure(response, "supervisor state root is unavailable", 1))
+		return commandOutcome(supervisorview.RootCause(response, "supervisor state root is unavailable", err))
 	}
 	defer func() { mergeCommandClose(&result, store.Close) }()
 	return commandOutcome(supervisorstatus.Observe(controlContext, store, root, deps.supervisorLookup, options, response))
@@ -104,7 +104,7 @@ func supervisorMigrate(root string, deps Dependencies, response controlresponse.
 		return commandOutcome(supervisorview.NotInitialized(response))
 	}
 	if err != nil {
-		return commandOutcome(supervisorview.Failure(response, "supervisor state root could not be opened", 1))
+		return commandOutcome(supervisorview.RootCause(response, "supervisor state root could not be opened", err))
 	}
 	defer func() { closeObservationStore(&result, store) }()
 	return commandOutcome(supervisortransition.Migrate(controlContext, store, response, deps.supervisorLookup, options, deps.infrastructureRouting))

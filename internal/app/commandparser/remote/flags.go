@@ -50,7 +50,7 @@ func validateRemoteSubcommand(a commandinput.Values, positional []string) (comma
 		}
 	case "reconcile", "usage", "retire":
 		if len(positional) != 1 || !strings.HasPrefix(positional[0], "remote:") {
-			return a, errors.New("reconcile requires remote:ID")
+			return a, fmt.Errorf("remote %s requires exactly one task ID in the form remote:ID", a.RemoteAction)
 		}
 		a.TaskID = positional[0]
 		return a, route.ValidateTaskID(a.TaskID)

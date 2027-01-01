@@ -288,6 +288,13 @@ separate facts. A protocol whose provider never confirms an answer can resolve t
 question once the answer is written. The core seals the closed interaction journal with stdout and
 stderr; outcome.json remains terminal authority.
 
+A fault of that journal is Delegate's own. The runner seals it under the prefix that
+`transport.RecordFaultError` owns, and a predicate publishes the
+`transport.RecordFaultDiagnostic` instead of blaming the provider. The verdict and the
+refusal stay as they are for any other failed conversation. Seals without the prefix,
+which earlier releases wrote, and the frozen predicates that publish no diagnostic keep
+their interpretation.
+
 ## Blocked provider
 
 The runner allows 2 minutes to a provider that can neither go on nor close by itself.

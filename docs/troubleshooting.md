@@ -27,6 +27,24 @@ destination replacement still need authorization covering that action.
 | Rejected answer | Follow [result handling](../skills/agent-integration/references/result-handling.md#observe-and-collect); use [offline recheck](../skills/agent-integration/references/result-handling.md#offline-recovery) only when offered. |
 | Valid outcome accompanied by an operational error | Keep the outcome and report the ancillary error; follow [result handling](../skills/agent-integration/references/result-handling.md#observe-and-collect). |
 
+## Wrong state root, ID or path
+
+A command that cannot use a path or ID that you passed names it and says what to
+change. Common causes:
+
+| Message or reason | What to do |
+| --- | --- |
+| `state_root_not_initialized` | Check `--root` and `DELEGATE_ROOT`. A dispatch initializes a new root. To read earlier work, pass the root that holds it. |
+| `state_root_unsafe` | Run `chmod 700` on the directory, or `chmod 600` on the file that the message names, after you check its owner. |
+| `state_root_invalid` | Check `--root`, or restore the named file from a backup. Keep the directory; do not write a new `root.json`. |
+| `task_not_found` | Check the task ID and the root. The task can belong to another root. |
+| `state_placement_rejected` | Choose a state root outside the working directory and the provider's own directories. |
+| `provider_executable_not_found` | Install the provider's CLI, or add its directory to the `PATH` of the command. |
+| `gateway_not_connected` | Run `delegate gateway connect` for this profile, or check the profile that you named. |
+
+`delegate doctor` reports the same reasons for a root without changing it. The full
+list is in [Wrong state root or ID](../skills/agent-integration/references/refusals.md#wrong-state-root-or-id).
+
 ## Interrupted installation update
 
 Start with `delegate upgrade --status --json` for a managed update. Keep
@@ -432,6 +450,11 @@ sign-in reports `provider_authentication_failed` instead, in ordinary and
 interactive tasks: run `codex login` in the context the task uses, then start a
 new task. For a custom Codex provider with its own token, renew that token
 instead.
+
+`interaction_record_failed` means that Delegate could not save or read its own record
+of an interactive task, for example because another process held its lock for too
+long. The provider did not cause it. Read what the provider wrote with
+`delegate logs`, then continue the task or start a new one.
 
 A provider may reject a model, deny a command under its native restrictions,
 or change its output contract. Compare the reported evidence with the

@@ -8,6 +8,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/controlfact"
 	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
 )
 
 // Classify returns the store's classification of a failure to reach
@@ -52,9 +53,12 @@ func prunedFact(id string, classified error) (*controlfact.ControlFactError, boo
 	if !taskretirement.PrunedOnly(classified) {
 		return nil, false
 	}
-	return &controlfact.ControlFactError{ResourceKind: "task", ResourceID: id, FactKind: "task_record", Name: "tasks/" + id, ReasonCode: "task_pruned", NextAction: "none", Cause: classified}, true
+	return &controlfact.ControlFactError{ResourceKind: "task", ResourceID: id, FactKind: "task_record", Name: "tasks/" + id, ReasonCode: "task_pruned", NextAction: "none", Message: "Retention removed the history of task " + id + ", so its records can no longer be read.", Cause: classified}, true
 }
 
+// LocalError names the target of a command whose task could not be opened: a
+// retired task, an inspection, or no task at all. Any other fault is returned
+// unchanged.
 func LocalError(ctx context.Context, store *taskdir.Store, id, command string, cause error) error {
 	if classified, changed := Failure(ctx, store, id, cause); changed {
 		return classified
@@ -68,11 +72,11 @@ func LocalError(ctx context.Context, store *taskdir.Store, id, command string, c
 	}
 	for _, candidate := range ids {
 		if candidate == id {
-			if command == "status" {
-				return &controlfact.ControlFactError{ResourceKind: "inspection", ResourceID: id, FactKind: "target_kind", Name: "inspection", ReasonCode: "inspection_not_task", NextAction: "inspect_inspection", Cause: cause}
+			if command != "settle" {
+				return &controlfact.ControlFactError{ResourceKind: "inspection", ResourceID: id, FactKind: "target_kind", Name: "inspection", ReasonCode: "inspection_not_task", NextAction: "inspect_inspection", Message: "ID " + id + " names a provider inspection, not a task. Check the task ID.", Cause: cause}
 			}
-			return &controlfact.ControlFactError{ResourceKind: "inspection", ResourceID: id, FactKind: "target_kind", Name: "inspection", ReasonCode: "inspection_requires_kind", NextAction: "settle_with_kind_inspection", Cause: cause}
+			return &controlfact.ControlFactError{ResourceKind: "inspection", ResourceID: id, FactKind: "target_kind", Name: "inspection", ReasonCode: "inspection_requires_kind", NextAction: "settle_with_kind_inspection", Message: "ID " + id + " names a provider inspection, not a task. Run delegate settle again with --kind inspection.", Cause: cause}
 		}
 	}
-	return &controlfact.ControlFactError{ResourceKind: "task", ResourceID: id, FactKind: "task_record", Name: "tasks/" + id, ReasonCode: "task_not_found", NextAction: "check_task_id", Cause: cause}
+	return targetabsence.Task(store, id, cause)
 }

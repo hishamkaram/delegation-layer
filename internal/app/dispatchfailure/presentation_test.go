@@ -10,8 +10,11 @@ import (
 	"time"
 
 	staging "github.com/hishamkaram/delegation-layer/internal/admission/failure"
+	"github.com/hishamkaram/delegation-layer/internal/admission/selection"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/responsejson"
+	"github.com/hishamkaram/delegation-layer/internal/provider/cli"
+	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/commandstatus"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/restartstate"
@@ -187,6 +190,47 @@ func TestContinueResponseUsesDispatchFailureEnvelope(t *testing.T) {
 		decoded.Failure.Code != "task_submission_uncertain" ||
 		decoded.Failure.Stage != "submit-task" || decoded.Failure.NextAction != "check_status" {
 		t.Fatalf("continuation failure omitted safe successor recovery: %+v", decoded)
+	}
+}
+
+// Each cause that its owner established reaches a program as a reason code, and
+// both readers as one sentence on what to change.
+func TestDispatchAndContinueNameWhyAProviderCannotStart(t *testing.T) {
+	_, absent := cli.LocateCLI("codex", []string{"PATH=" + t.TempDir()})
+	placement := fmt.Errorf("%w: %w /home/user/.local", providercontract.ErrProfileUnavailable, providercontract.ErrStateRootOverlap)
+	for name, test := range map[string]struct {
+		cause        error
+		reason, want string
+	}{
+		"state root in the provider's tree": {placement, "state_placement_rejected", "Choose a --root outside the provider's own directories."},
+		"provider CLI is not installed":     {fmt.Errorf("%w: %w", providercontract.ErrProfileUnavailable, absent), "provider_executable_not_found", `The provider CLI "codex" is not on the PATH of this command.`},
+		"no provider is ready":              {fmt.Errorf("%w: codex:exec: refused", selection.ErrNoReadyProvider), "no_ready_provider", "Run delegate preflight --provider ID"},
+	} {
+		for _, command := range []string{"dispatch", "continue"} {
+			t.Run(name+"/"+command, func(t *testing.T) {
+				requireNamedCause(t, command, staging.WithStage("select-provider", test.cause), test.reason, test.want)
+			})
+		}
+	}
+}
+
+func requireNamedCause(t *testing.T, command string, err error, reason, want string) {
+	t.Helper()
+	response := controlresponse.New(command)
+	response.TaskRecord = "not_created"
+	var output bytes.Buffer
+	if writeErr := responsejson.WriteResponse(&output, command, &response, err); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	var decoded controlresponse.Envelope
+	if jsonErr := json.Unmarshal(output.Bytes(), &decoded); jsonErr != nil {
+		t.Fatal(jsonErr)
+	}
+	if decoded.Failure == nil || decoded.Failure.ReasonCode != reason || !strings.Contains(decoded.Error, want) || strings.Contains(output.String(), "/home/user") {
+		t.Fatalf("answer %s", output.String())
+	}
+	if human := dispatchfailure.PresentationError(command, "not_created", err); !strings.Contains(human.Error(), want) || !errors.Is(human, err) {
+		t.Fatalf("human answer %v", human)
 	}
 }
 

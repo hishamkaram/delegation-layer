@@ -3,6 +3,7 @@ package stream
 import (
 	"strings"
 
+	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	clcontract "github.com/hishamkaram/delegation-layer/internal/provider/claude/contract"
 	clwire "github.com/hishamkaram/delegation-layer/internal/provider/claude/internal/wire"
@@ -92,7 +93,11 @@ func claudeQuotaExhausted(input predicate.Input, state eventState, refusal, prov
 // claudeRejectionDiagnostic is the sanitized diagnostic of a rejected current
 // stream: the constant quota diagnostic when the follow-up policy correlated
 // the reported failure with an exhausted quota, and the refusal's otherwise.
+// A fault of Delegate's own interaction record never blames Claude.
 func claudeRejectionDiagnostic(input predicate.Input, state eventState, refusal, providerID string) outputdiagnostic.OutputDiagnostic {
+	if diagnostic, ours := exectransport.RecordFaultDiagnostic(input.Seal.Error); ours {
+		return diagnostic
+	}
 	if claudeQuotaExhausted(input, state, refusal, providerID) {
 		return clquota.Diagnostic()
 	}

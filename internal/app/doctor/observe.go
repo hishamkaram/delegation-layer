@@ -23,6 +23,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	inspectioncontract "github.com/hishamkaram/delegation-layer/internal/inspection/contract"
+	providerrefusal "github.com/hishamkaram/delegation-layer/internal/provider/refusal"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/bindingrecord"
 	schedulestorage "github.com/hishamkaram/delegation-layer/internal/scheduler/storage"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
@@ -30,6 +31,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 )
 
 // Report owns only ephemeral observations. Installation, persisted binding,
@@ -116,7 +119,7 @@ func Observe(root, provider, self string, selfErr error, registry func() predica
 	}
 	observation := doctorObservation{report: report}
 	observation.installation(self, selfErr)
-	observation.root(root)
+	observation.root(root, registry)
 	observation.scheduler(registry)
 	if provider != "" {
 		observation.provider(provider, preflight)
@@ -169,7 +172,7 @@ func (o *doctorObservation) installation(self string, selfErr error) {
 	}
 }
 
-func (o *doctorObservation) root(requested string) {
+func (o *doctorObservation) root(requested string, registry func() predicate.Registry) {
 	report := &o.report
 	var recorded *supervisorref.SupervisorRef
 	var recordErr error
@@ -193,6 +196,7 @@ func (o *doctorObservation) root(requested string) {
 		o.issue("root", "observation_incomplete", "Check that the selected state root is an accessible directory.", true)
 	} else {
 		report.Root.Status = "present"
+		o.openRoot(root, registry)
 		binding, found, bindingErr := bindingrecord.Read(root)
 		recordErr = bindingErr
 		switch {
@@ -204,6 +208,25 @@ func (o *doctorObservation) root(requested string) {
 		default:
 			report.Supervisor.Binding = "binding_absent"
 		}
+	}
+}
+
+// openRoot opens the root the way every task command does, so doctor cannot
+// call a root healthy that those commands refuse. It writes nothing.
+func (o *doctorObservation) openRoot(root string, registry func() predicate.Registry) {
+	reader, err := taskdir.OpenReadOnlyStoreContext(context.Background(), root, registry())
+	if err == nil {
+		err = reader.Close()
+	}
+	refused := rootrefusal.Of(err)
+	switch {
+	case err == nil, refused != nil && refused.ReasonCode == rootrefusal.NotInitialized:
+		// A dispatch initializes an existing directory; nothing needs repair.
+	case refused != nil:
+		o.issue("root", refused.ReasonCode, refused.Error(), false)
+	default:
+		o.report.Root.Status = "observation_incomplete"
+		o.issue("root", "observation_incomplete", "Check that root.json in the selected state root can be read.", true)
 	}
 }
 
@@ -288,7 +311,7 @@ func doctorProviderNextStep(reason string) string {
 	switch reason {
 	case "authentication_unavailable":
 		return "Sign in using the selected provider CLI native login flow, then rerun doctor; live authentication remains unknown."
-	case "state_placement_rejected":
+	case providerrefusal.StatePlacementRejected:
 		return "Use a workspace outside the state root that does not contain it, or run doctor directly with --root selecting a state root outside the provider workspace and all provider writable directories."
 	default:
 		return "Check the selected provider installation, workspace and required provider options; live authentication remains unknown."

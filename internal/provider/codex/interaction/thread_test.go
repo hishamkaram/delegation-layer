@@ -204,6 +204,13 @@ func TestSetupRefusalTellsTheUserWhatToFix(t *testing.T) {
 	}
 }
 
+func TestRecordFaultDoesNotBlameCodex(t *testing.T) {
+	const sealed = "interactive protocol did not complete: delegate could not use its interaction record: lock acquisition busy"
+	for _, revision := range cxinteraction.Revisions() {
+		requireSetupDiagnostic(t, revision, sealed, "interaction_record_failed", "The provider did not cause this.")
+	}
+}
+
 func requireSetupDiagnostic(t *testing.T, revision cxinteraction.Revision, sealed, code, advice string) {
 	t.Helper()
 	result, _ := traceRun{revision: revision, lines: handledSetupTrace()[:4], seal: func(seal *exitrecord.ProviderExitRecord) { seal.Error = sealed }}.evaluate(t)

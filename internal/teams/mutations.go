@@ -51,7 +51,7 @@ DO UPDATE SET revision = excluded.revision, definition = excluded.definition`,
 		return err
 	})
 	if errors.Is(err, errMissingCatalog) {
-		err = ErrNotFound
+		err = missingTeam(ref)
 	}
 	if err != nil {
 		return contract.Record{}, "", err
@@ -70,7 +70,7 @@ WHERE scope = ? AND project_kind = ? AND project_path = ? AND team_id = ?`,
 		key.scope, key.kind, key.path, key.id).Scan(&revision, &active)
 	if errors.Is(err, sql.ErrNoRows) {
 		if expected != 0 {
-			return 0, ErrNotFound
+			return 0, missingTeam(ref)
 		}
 		return 1, nil
 	}
@@ -78,7 +78,7 @@ WHERE scope = ? AND project_kind = ? AND project_path = ? AND team_id = ?`,
 		return 0, unavailable(ctx, "reading Team revision", err)
 	}
 	if expected != 0 && !active {
-		return 0, ErrNotFound
+		return 0, missingTeam(ref)
 	}
 	if (expected == 0 && active) || (expected != 0 && expected != revision) || revision == math.MaxInt64 {
 		return 0, ErrConflict
@@ -110,7 +110,7 @@ WHERE scope = ? AND project_kind = ? AND project_path = ? AND team_id = ?`,
 		return unavailable(ctx, "deleting Team", err)
 	})
 	if errors.Is(err, errMissingCatalog) {
-		err = ErrNotFound
+		err = missingTeam(ref)
 	}
 	if err != nil {
 		return 0, err

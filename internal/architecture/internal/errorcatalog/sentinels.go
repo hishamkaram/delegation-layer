@@ -152,6 +152,7 @@ func NonProtected() []Group {
 				"internal/supervisor/control.ErrInfrastructureAuthorityUnavailable",
 				"internal/supervisor/maintenance.ErrRuntimeQuiescenceBusy",
 				"internal/admission/failure.ErrInspectionWorkerUnavailable",
+				"internal/admission/selection.ErrNoReadyProvider",
 				"internal/remote/capability.ErrCapabilityUnsupported",
 				"internal/remote/capability.ErrResourceGuardUnsupported",
 				"internal/tasklifecycle/observe/currentqueue.ErrCurrentSupervisorUnavailable",

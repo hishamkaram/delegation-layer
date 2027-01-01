@@ -118,38 +118,37 @@ func TestModelsSuccessCarriesNoFailureFields(t *testing.T) {
 	}
 }
 
-// The expected text is spelled out so a change to the shared default message
-// is a visible contract change, not a silent follow-the-helper update.
-const neutralFailureMessage = "Delegate could not complete the operation."
-
+// The expected text is spelled out so a change to a shared message is a visible
+// contract change, not a silent follow-the-helper update.
 func TestModelsGenericFailureUsesNeutralMessage(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		err  error
 		code string
+		want string
 	}{
-		{name: "unmapped stage", err: admissionfailure.WithStage("open-state", fmt.Errorf("%s: %w", modelfixture.Canary, errors.New("state busy"))), code: "dispatch_failed"},
-		{name: "provider preparation", err: admissionfailure.WithStage("prepare-provider", fmt.Errorf("%s: %w", modelfixture.Canary, errors.New("rejected"))), code: "provider_preparation_failed"},
+		{name: "unmapped stage", err: admissionfailure.WithStage("open-state", fmt.Errorf("%s: %w", modelfixture.Canary, errors.New("state busy"))), code: "dispatch_failed", want: "Delegate could not complete the operation. Report this failure with its stage, which names the step that failed."},
+		{name: "provider preparation", err: admissionfailure.WithStage("prepare-provider", fmt.Errorf("%s: %w", modelfixture.Canary, errors.New("rejected"))), code: "provider_preparation_failed", want: "Delegate could not prepare the selected provider. Run delegate preflight --provider ID with the same options to see why it is refused."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			failure := dispatchfailure.Classify(test.err, "not_created")
 			catalog, exit := modelDiscoveryFailureCatalog(test.err, failure)
 			response := Response{SchemaVersion: commandoutput.SchemaVersion, Command: "models", Provider: "fixture:test", ModelCatalog: catalog, Failure: &failure, Error: modelDiscoveryPublicError(test.err, failure)}
-			if failure.Code != test.code || response.Error != neutralFailureMessage {
-				t.Fatalf("failure = %+v error = %q, want code %s and %q", failure, response.Error, test.code, neutralFailureMessage)
+			if failure.Code != test.code || response.Error != test.want {
+				t.Fatalf("failure = %+v error = %q, want code %s and %q", failure, response.Error, test.code, test.want)
 			}
 			if exit != 1 || catalog.Status != "failed" || catalog.ReasonCode != "discovery_failed" || catalog.Source != "none" {
 				t.Fatalf("generic failure changed the catalog contract: exit=%d %+v", exit, catalog)
 			}
-			assertNeutralModelsOutput(t, response)
+			assertNeutralModelsOutput(t, response, test.want)
 		})
 	}
 }
 
-func assertNeutralModelsOutput(t *testing.T, response Response) {
+func assertNeutralModelsOutput(t *testing.T, response Response, want string) {
 	t.Helper()
 	data, human := encodeModelsResponses(t, response)
-	if !strings.Contains(data, `"error":"`+neutralFailureMessage+`"`) || !strings.Contains(human, "error: "+neutralFailureMessage+"\n") {
+	if !strings.Contains(data, `"error":"`+want+`"`) || !strings.Contains(human, "error: "+want+"\n") {
 		t.Fatalf("neutral message missing:\n%s\n%s", data, human)
 	}
 	for _, output := range []string{data, human} {

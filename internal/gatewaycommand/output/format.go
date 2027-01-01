@@ -63,6 +63,9 @@ func FailureSummary(response gatewayreply.Response) string {
 			return code.Message()
 		}
 	}
+	if response.Failure == failure.NotConnected {
+		return "This profile has no saved Gateway connection. Run delegate gateway connect to enroll this device, or select a connected profile with --profile."
+	}
 	if response.NextAction != "inspect_same_profile" {
 		return ""
 	}

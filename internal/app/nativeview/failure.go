@@ -1,9 +1,11 @@
 package nativeview
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
+	"github.com/hishamkaram/delegation-layer/internal/app/controlinput"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/failureview"
@@ -41,6 +43,17 @@ func Failure(response controlresponse.Envelope, err error) (controlresponse.Enve
 	failure := taskread.Classify("observe", err)
 	response.Failure = project(failure)
 	return commandfailure.Result(response, failure, 1)
+}
+
+// InvalidInput reports a request that the caller must correct. It names an
+// unreadable JSON input; any other cause is the request's own content.
+func InvalidInput(response controlresponse.Envelope, stage string, err error) (controlresponse.Envelope, int, error) {
+	failure := taskread.Failure(taskread.InvalidRequest, stage, err)
+	var unusable *controlinput.Error
+	if errors.As(err, &unusable) {
+		failure.ReasonCode, failure.Message = unusable.ReasonCode, unusable.Error()
+	}
+	return Failure(response, failure)
 }
 
 func AfterClose(result controlresponse.Envelope, code int, cause, err error) (controlresponse.Envelope, int, error) {

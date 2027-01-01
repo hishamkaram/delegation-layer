@@ -22,6 +22,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
 	workspace "github.com/hishamkaram/delegation-layer/internal/workspace/contract"
 )
 
@@ -44,7 +45,7 @@ func Execute(parent context.Context, a commandinput.Values, store *taskdir.Store
 	options := optionsForCommand()
 	resource, err := resources.Load(ctx, a.WorkspaceID)
 	if err != nil {
-		return commandfailure.Result(response, err, 1)
+		return commandfailure.Result(response, targetabsence.Workspace(ctx, store, a.WorkspaceID, err), 1)
 	}
 	if a.WorkspaceBudget == "" {
 		budget = time.Duration(resource.Request().BudgetNanos)

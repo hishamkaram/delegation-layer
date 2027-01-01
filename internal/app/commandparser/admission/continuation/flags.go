@@ -11,7 +11,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/connector"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/content"
 	"github.com/hishamkaram/delegation-layer/internal/config"
-	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
 func Register(fs *flag.FlagSet, a *commandinput.Values) {
@@ -33,7 +32,7 @@ func Validate(a *commandinput.Values, positional []string) error {
 	if strings.HasPrefix(a.TaskID, "remote:") {
 		return errors.New("continue is unsupported for remote references")
 	}
-	if err := recordid.ValidateTaskID(a.TaskID); err != nil {
+	if err := command.ID("--task", a.TaskID); err != nil {
 		return err
 	}
 	if err := content.ValidateSources(a.Brief, a.BriefBytes, false); err != nil {
@@ -51,7 +50,7 @@ func Validate(a *commandinput.Values, positional []string) error {
 
 func validateContinuationIdentity(a *commandinput.Values) error {
 	if a.SuccessorTaskID != "" {
-		if err := recordid.ValidateTaskID(a.SuccessorTaskID); err != nil {
+		if err := command.ID("--id", a.SuccessorTaskID); err != nil {
 			return err
 		}
 		if a.SuccessorTaskID == a.TaskID {

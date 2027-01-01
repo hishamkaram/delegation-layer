@@ -86,6 +86,9 @@ func Validate(a *commandinput.Values, fs *flag.FlagSet) error {
 
 func validateTaskReadDescriptor(a commandinput.Values) error {
 	r := a.TaskRead.Request
+	if err := command.SHA256("--expected-root", r.ExpectedRoot); err != nil {
+		return err
+	}
 	if r.Operation == taskread.Result {
 		path := a.TaskRead.DescriptorFile
 		if path == "" || (path != "-" && !filepath.IsAbs(path)) {

@@ -216,8 +216,9 @@ for a closed window).
 | `task_state_unknown` | For 5 seconds the records did not prove what happened; `reason_code` says why, for example `records_unreadable`. |
 | `log_object_replaced`, `log_truncated` | The output file was replaced or shortened, so the stream cannot continue. |
 | `task_evidence_invalid` | The task exists, but something it saved is missing, changed or contradicts the rest. |
-| `observation_failed` | A record could not be read or decoded, for example because it is damaged or because of a permission or disk error. |
-| `task_not_found`, `task_pruned` | There is no such task, or its history was removed. |
+| `observation_failed` | A record could not be read or decoded, for example because it is damaged or because of a permission or disk error. A `reason_code` that starts with `state_root_` means that the state root cannot be used; `message` says why. |
+| `task_not_found` | The state root has no task with this ID. Check the ID and `--root`. |
+| `task_pruned` | The history of the task was removed. |
 
 An `observation_failed` with `stage: input` means that standard input could not be read.
 

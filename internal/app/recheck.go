@@ -31,9 +31,7 @@ func recheck(a Arguments, deps storeDependencies) (result commandResult) {
 	defer func() { mergeCommandClose(&result, store.Close) }()
 	td, err := store.OpenTask(a.TaskID)
 	if err != nil {
-		if classified, changed := tasktarget.Failure(context.Background(), store, a.TaskID, err); changed {
-			return failed(response, classified, 1)
-		}
+		err = tasktarget.LocalError(context.Background(), store, a.TaskID, "recheck", err)
 		code := 1
 		if task.RecordAbsent(err) {
 			code = 2

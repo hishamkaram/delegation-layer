@@ -44,7 +44,7 @@ func collectContext(ctx context.Context, a Arguments, deps storeDependencies) (r
 	defer func() { closeObservationStore(&result, store) }()
 	td, err := store.OpenTask(a.TaskID)
 	if err != nil {
-		return failed(response, tasktarget.Classify(ctx, store, a.TaskID, err), 1)
+		return failed(response, tasktarget.LocalError(ctx, store, a.TaskID, "collect", err), 1)
 	}
 	defer func() { mergeCommandClose(&result, td.Close) }()
 	contextGuard, guardErr := connectorrequest.Borrow(ctx, a.Values, a.connectorOrigin, store, td)

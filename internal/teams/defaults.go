@@ -74,7 +74,7 @@ DO UPDATE SET team_scope = excluded.team_scope, team_id = excluded.team_id`,
 		return unavailable(ctx, "setting project default", err)
 	})
 	if errors.Is(err, errMissingCatalog) {
-		return ErrNotFound
+		return missingTeam(ref)
 	}
 	return err
 }

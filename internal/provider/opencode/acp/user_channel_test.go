@@ -402,6 +402,17 @@ func TestTooManyWaitingQuestionsAreAFault(t *testing.T) {
 	}
 }
 
+func TestRecordFaultDoesNotBlameOpenCode(t *testing.T) {
+	exchange := acpExchange{mode: opconfig.ModeReadOnly}
+	lines := exchange.stream("end_turn", acpText(`"A"`, "done"))
+	result := evaluateSealed(t, exchange, acpSelectGuided, lines, func(seal *exitrecord.ProviderExitRecord) {
+		seal.Error = exectransport.InteractionFault(&exectransport.RecordFaultError{Cause: errors.New("lock acquisition busy")})
+	})
+	if result.Verdict != task.VerdictRejected || len(result.Diagnostics) == 0 || result.Diagnostics[0].Code != "interaction_record_failed" {
+		t.Fatalf("replay: %+v", result)
+	}
+}
+
 func TestAnsweredQuestionIDCanBeAskedAgain(t *testing.T) {
 	driver := newUserDriver(t, acpSteeringMeta)
 	driver.mustFeed(acpAsk(0, acpColor))

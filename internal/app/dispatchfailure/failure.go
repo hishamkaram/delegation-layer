@@ -33,6 +33,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 	workspace "github.com/hishamkaram/delegation-layer/internal/workspace/contract"
 	gitrepocontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/gitrepo"
 )
@@ -78,7 +79,7 @@ func Classify(err error, taskRecord string) failureview.Failure {
 	if code == "provider_unavailable" && providerrefusal.NativeCapabilityUnavailable(err) {
 		failure.ReasonCode = providerCapabilityChangedReason
 	}
-	failure = explainDefaultRefusal(failure, err)
+	failure = explainRefusal(failure, err)
 	if failure.NextAction == "retry_later" {
 		failure.RetryAfterSeconds = resourceRetryAfterSeconds
 	}
@@ -93,11 +94,16 @@ func Classify(err error, taskRecord string) failureview.Failure {
 // it needs neither another provider nor another permission.
 const defaultInteractiveReason = "default_interactive_unsupported"
 
-func explainDefaultRefusal(failure failureview.Failure, err error) failureview.Failure {
+// explainRefusal adds the reason that the cause itself states, unless the code
+// already has one.
+func explainRefusal(failure failureview.Failure, err error) failureview.Failure {
 	var refused *interactionmode.DefaultRefusedError
 	unsupported := failure.Code == "unsupported_option" || failure.Code == "unsupported_cwd_encoding"
 	if unsupported && errors.As(err, &refused) {
 		failure.ReasonCode, failure.NextAction = defaultInteractiveReason, "correct_request"
+	}
+	if failure.ReasonCode == "" {
+		failure.ReasonCode, _ = explainCause(err)
 	}
 	return failure
 }
@@ -417,6 +423,12 @@ func dispatchFailureRecoveryCommand(code, taskRecord string) string {
 // PublicError is the detailed public error for a failure whose code
 // has a typed detail, or nil when the command error is presented unchanged.
 func PublicError(failure failureview.Failure, err error) error {
+	if refused := rootrefusal.Of(err); refused != nil {
+		return refused
+	}
+	if reason, message := explainCause(err); reason != "" && reason == failure.ReasonCode {
+		return failureview.Fixed(message, err)
+	}
 	switch {
 	// Mixed causes remain operational faults, but their private supervisor
 	// diagnostics require the same public presentation as a pure pending refusal.

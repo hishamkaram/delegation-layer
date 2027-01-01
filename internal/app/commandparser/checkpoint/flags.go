@@ -9,7 +9,6 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
-	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	workspacedispatch "github.com/hishamkaram/delegation-layer/internal/workspaces/admission/dispatch"
 )
 
@@ -51,7 +50,7 @@ func Validate(a *commandinput.Values, positional []string, watch string) error {
 		return err
 	}
 	if a.CheckpointOperationID != "" {
-		if err = recordid.ValidateTaskID(a.CheckpointOperationID); err != nil {
+		if err = command.ID("--operation", a.CheckpointOperationID); err != nil {
 			return err
 		}
 	}
@@ -76,7 +75,7 @@ func validateCheckpointCreation(a commandinput.Values, positional []string) erro
 		return errors.New("checkpoint create requires exactly one of --cwd ABS or --workspace ID")
 	}
 	if a.WorkspaceID != "" {
-		return recordid.ValidateTaskID(a.WorkspaceID)
+		return command.ID("--workspace", a.WorkspaceID)
 	}
 	if !filepath.IsAbs(a.Cwd) {
 		return errors.New("checkpoint create --cwd must be absolute")
@@ -89,7 +88,7 @@ func validateCheckpointID(a *commandinput.Values, positional []string) error {
 		return fmt.Errorf("checkpoint %s requires exactly one checkpoint ID", a.CheckpointAction)
 	}
 	a.CheckpointID = positional[0]
-	return recordid.ValidateTaskID(a.CheckpointID)
+	return command.ID("checkpoint", a.CheckpointID)
 }
 
 func validateCheckpointList(a commandinput.Values, positional []string) error {
@@ -97,7 +96,7 @@ func validateCheckpointList(a commandinput.Values, positional []string) error {
 		return err
 	}
 	if a.CheckpointAfter != "" {
-		if err := recordid.ValidateTaskID(a.CheckpointAfter); err != nil {
+		if err := command.ID("--after", a.CheckpointAfter); err != nil {
 			return err
 		}
 	}

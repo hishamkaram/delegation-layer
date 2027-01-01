@@ -90,7 +90,7 @@ func supervisorOwnerStop(a Arguments, deps Dependencies) (result commandResult) 
 		return commandResult{response: response}
 	}
 	if err != nil {
-		return failed(response, supervisorfailure.Public("infrastructure owner state root is unavailable", err), 1)
+		return failed(response, supervisorfailure.Root("infrastructure owner state root is unavailable", err), 1)
 	}
 	defer func() { mergeCommandClose(&result, reader.Close) }()
 	response.RootID = reader.RootID()

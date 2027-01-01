@@ -12,7 +12,20 @@ import (
 	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
+	"github.com/hishamkaram/delegation-layer/internal/task/controlfact"
 )
+
+// The report refuses a fact of another kind, so such a fact must not enter it.
+func TestFailureFactLeavesOutWhatTheReportCannotCarry(t *testing.T) {
+	fact := controlfact.ControlFactError{ResourceKind: "root", ResourceID: "0123456789abcdef0123456789abcdef", FactKind: "evidence_record", Name: ".admission.lock", ReasonCode: "evidence_missing", NextAction: "inspect_evidence"}
+	if got := infraupgrade.FailureFact(&fact); got.ReasonCode != "evidence_missing" || got.Validate() != nil {
+		t.Fatalf("fact %+v", got)
+	}
+	refused := controlfact.ControlFactError{ResourceKind: "root", FactKind: "state_root", Name: "root.json", ReasonCode: "state_root_invalid", NextAction: "check_root"}
+	if got := infraupgrade.FailureFact(&refused); got != (infraupgrade.UpgradeFailureFact{}) {
+		t.Fatalf("fact %+v", got)
+	}
+}
 
 func TestUpgradeClientFailureErrorClassifiesTypedCauses(t *testing.T) {
 	for _, tc := range []struct {

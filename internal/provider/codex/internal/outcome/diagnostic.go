@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 
+	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/providerjson/fieldfault"
 	outputdiagnostic "github.com/hishamkaram/delegation-layer/internal/task/diagnostic"
 )
@@ -11,6 +12,11 @@ import (
 func Diagnostic(parseErr error, refusal string) outputdiagnostic.OutputDiagnostic {
 	if setup, ok := setupDiagnostic(refusal); ok {
 		return setup
+	}
+	if sealed, found := strings.CutPrefix(refusal, sealErrorPrefix); found {
+		if diagnostic, ours := exectransport.RecordFaultDiagnostic(sealed); ours {
+			return diagnostic
+		}
 	}
 	diagnostic := outputdiagnostic.OutputDiagnostic{
 		Code:    "provider_output_rejected",

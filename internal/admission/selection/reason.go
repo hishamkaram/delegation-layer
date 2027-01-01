@@ -40,11 +40,11 @@ func (r *refusals) err(permission string) error {
 		return r.defaulted
 	case len(r.reasons) == 0:
 		slices.Sort(r.supportedModes)
-		return errors.Join(errNoReadyProvider, &providerpermission.UnsupportedPermissionError{Provider: "auto", Requested: permission, Supported: slices.Compact(r.supportedModes)})
+		return errors.Join(ErrNoReadyProvider, &providerpermission.UnsupportedPermissionError{Provider: "auto", Requested: permission, Supported: slices.Compact(r.supportedModes)})
 	case !r.beyondAuthentication:
-		return fmt.Errorf("%w: %w: %s", providercontract.ErrAuthenticationBlocked, errNoReadyProvider, strings.Join(r.reasons, "; "))
+		return fmt.Errorf("%w: %w: %s", providercontract.ErrAuthenticationBlocked, ErrNoReadyProvider, strings.Join(r.reasons, "; "))
 	default:
-		return fmt.Errorf("%w: %s", errNoReadyProvider, strings.Join(r.reasons, "; "))
+		return fmt.Errorf("%w: %s", ErrNoReadyProvider, strings.Join(r.reasons, "; "))
 	}
 }
 

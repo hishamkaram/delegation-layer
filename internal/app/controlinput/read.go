@@ -23,19 +23,19 @@ func ReadJSON(ctx context.Context, path string, input io.Reader, destination any
 	if path != "-" {
 		file, err := openRegular(path)
 		if err != nil {
-			return err
+			return unreadable(err)
 		}
 		defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
 		input = file
 	}
 	if input == nil {
-		return errors.New("connector JSON stdin unavailable")
+		return unreadable(errStdinUnavailable)
 	}
 	data, err := io.ReadAll(io.LimitReader(reader{ctx: ctx, input: input}, controlrecord.MaxControlRecordSize+1))
 	if err != nil {
-		return err
+		return unreadable(err)
 	}
-	return controlrecord.DecodeStrict(data, destination)
+	return invalid(controlrecord.DecodeStrict(data, destination))
 }
 
 func openRegular(path string) (*os.File, error) {
@@ -44,7 +44,7 @@ func openRegular(path string) (*os.File, error) {
 		return nil, err
 	}
 	if !before.Mode().IsRegular() {
-		return nil, errors.New("connector JSON path must be a regular file")
+		return nil, errNotRegular
 	}
 	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {

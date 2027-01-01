@@ -128,6 +128,28 @@ func TestCurrentNativeNegativeKeepsTransportAndSealPrecedence(t *testing.T) {
 	}
 }
 
+// A result that Claude completed stays rejected when Delegate lost its own
+// record of the conversation, but the diagnostic does not blame Claude. The text
+// that earlier releases sealed for the same fault keeps its diagnostic.
+func TestRecordFaultDoesNotBlameClaude(t *testing.T) {
+	const cause = "lock acquisition busy: context deadline exceeded"
+	for _, mode := range []string{clcontract.Mode, clcontract.WorkspaceWriteMode} {
+		lines := wrapInteractiveSession([]string{interactiveInitLine(mode), clstreamfixture.AttributedResultLine("answer", `,"result_index":0`, 1, "0.1")})
+		for sealed, code := range map[string]string{
+			"interactive protocol did not complete: delegate could not use its interaction record: " + cause: "interaction_record_failed",
+			"interactive protocol did not complete: " + cause:                                                "provider_failed",
+		} {
+			got, answer := evaluateWithSeal(t, newInteractionInterpreter(mode), traceBytes(lines), func(seal *exitrecord.ProviderExitRecord) { seal.Error = sealed })
+			if got.Verdict != task.VerdictRejected || answer != "" || got.Refusal != refusalProviderFailed+": seal_error: "+sealed || len(got.Diagnostics) == 0 || got.Diagnostics[0].Code != code {
+				t.Fatalf("%q: %+v", sealed, got)
+			}
+			if named := strings.Contains(got.Diagnostics[0].Message, "Claude"); named != (code == "provider_failed") {
+				t.Fatalf("diagnostic %q", got.Diagnostics[0].Message)
+			}
+		}
+	}
+}
+
 // requireUnsettledNegativeStaysOpen requires an unsettled caller turn to keep
 // the live input open and fault at completion, and its replay to be incomplete.
 func requireUnsettledNegativeStaysOpen(t *testing.T, mode string, lines []string) {

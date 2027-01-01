@@ -3,16 +3,19 @@ package dispatchid
 import (
 	"errors"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
-	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
 func Validate(a commandinput.Values) error {
-	for _, id := range []string{a.TaskID, a.ResumeTask} {
-		if id != "" {
-			if err := recordid.ValidateTaskID(id); err != nil {
-				return err
-			}
+	if a.TaskID != "" {
+		if err := command.ID("--id", a.TaskID); err != nil {
+			return err
+		}
+	}
+	if a.ResumeTask != "" {
+		if err := command.ID("--resume-task", a.ResumeTask); err != nil {
+			return err
 		}
 	}
 	if a.TaskID != "" && a.TaskID == a.ResumeTask {

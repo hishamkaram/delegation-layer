@@ -8,6 +8,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorfailure"
 	"github.com/hishamkaram/delegation-layer/internal/app/upgradecommand/startreview"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 )
 
 // ClientFact formats one path-free observation for both upgrade commands.
@@ -39,6 +40,11 @@ func Explain(c response.SupervisorControl) string {
 }
 
 func stopped(c response.SupervisorControl) string {
+	if rootrefusal.IsReason(c.ReasonCode) {
+		// The error already says how to correct the state root, and no
+		// supervisor record or operation exists to keep or to share.
+		return ""
+	}
 	if startreview.StartRequiresReview(c.ReasonCode) {
 		return "Delegate cannot confirm the last supervisor start. Keep its records. Do not start another daemon. Share the operation ID and reason with support."
 	}

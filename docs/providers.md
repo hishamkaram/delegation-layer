@@ -395,7 +395,9 @@ outside the project is reported as reading a file, but the rule to change is the
 These rules apply to every OpenCode session that uses that configuration, not only
 to Delegate tasks. Otherwise, reword the task so it does not need the action, or
 use `workspace-write` if OpenCode may also change files. Other rejections keep
-their own diagnostic, usually `provider_failed`.
+their own diagnostic, usually `provider_failed`. For any provider,
+`interaction_record_failed` means that Delegate could not use its own record of an
+interactive task and that the provider did not cause the rejection.
 
 ### Questions nobody saw
 

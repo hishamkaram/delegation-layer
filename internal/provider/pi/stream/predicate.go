@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	answertext "github.com/hishamkaram/delegation-layer/internal/provider/pi/answer"
 	picontract "github.com/hishamkaram/delegation-layer/internal/provider/pi/contract"
@@ -27,6 +28,7 @@ const (
 	refusalIncomplete     = "incomplete-output"
 	refusalEmpty          = "empty-output"
 	refusalProviderFailed = "provider-failed"
+	sealErrorPrefix       = refusalProviderFailed + ": seal_error: "
 )
 
 type interpreter struct {
@@ -289,6 +291,11 @@ func historicalCycleAnswerEmpty(state eventState) bool {
 }
 
 func piCurrentDiagnostic(refusal string) outputdiagnostic.OutputDiagnostic {
+	if sealed, found := strings.CutPrefix(refusal, sealErrorPrefix); found {
+		if diagnostic, ours := exectransport.RecordFaultDiagnostic(sealed); ours {
+			return diagnostic
+		}
+	}
 	diagnostic := outputdiagnostic.OutputDiagnostic{
 		Code:    "provider_output_rejected",
 		Message: "Pi output did not satisfy the recorded completion contract.",
@@ -318,7 +325,7 @@ func sealRefusal(seal exitrecord.ProviderExitRecord) string {
 		return refusalProviderFailed + ": start_failed: " + seal.Error
 	}
 	if seal.Error != "" {
-		return refusalProviderFailed + ": seal_error: " + seal.Error
+		return sealErrorPrefix + seal.Error
 	}
 	if seal.ExitCode != 0 {
 		return fmt.Sprintf("%s: exit_code=%d", refusalProviderFailed, seal.ExitCode)

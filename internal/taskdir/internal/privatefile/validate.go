@@ -2,6 +2,7 @@ package privatefile
 
 import (
 	"os"
+	"path/filepath"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
@@ -13,11 +14,16 @@ import (
 // It carries no class: an opener refuses the path as an evidence fault,
 // while a durability barrier reports it only as the cause of its failure.
 type MetadataError struct {
-	problem string
-	path    string
+	// Directory reports that the refused path was opened as a directory.
+	Directory bool
+	problem   string
+	path      string
 }
 
 func (e *MetadataError) Error() string { return e.problem + " on " + e.path }
+
+// Name is the last element of the refused path.
+func (e *MetadataError) Name() string { return filepath.Base(e.path) }
 
 // Validate refuses a file whose metadata is unsafe for the store,
 // as an evidence fault; a failure to observe the metadata keeps its cause.
@@ -30,10 +36,10 @@ func Validate(f *os.File, directory bool) error {
 	case privatestat.Accepted:
 		return nil
 	case privatestat.UnexpectedType:
-		return prooferr.Classify(task.ErrEvidenceFault, &MetadataError{problem: "unexpected file type", path: f.Name()})
+		return prooferr.Classify(task.ErrEvidenceFault, &MetadataError{Directory: directory, problem: "unexpected file type", path: f.Name()})
 	case privatestat.UnsafeOwnerOrMode:
-		return prooferr.Classify(task.ErrEvidenceFault, &MetadataError{problem: "unsafe owner or mode", path: f.Name()})
+		return prooferr.Classify(task.ErrEvidenceFault, &MetadataError{Directory: directory, problem: "unsafe owner or mode", path: f.Name()})
 	default:
-		return prooferr.Classify(task.ErrEvidenceFault, &MetadataError{problem: "unsafe owner or mode", path: f.Name()})
+		return prooferr.Classify(task.ErrEvidenceFault, &MetadataError{Directory: directory, problem: "unsafe owner or mode", path: f.Name()})
 	}
 }

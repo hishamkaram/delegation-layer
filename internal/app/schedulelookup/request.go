@@ -2,7 +2,6 @@ package schedulelookup
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
 	"time"
 
@@ -59,7 +58,7 @@ func MissingResult(a commandinput.Values, response controlresponse.Envelope) (co
 		return response, 0, nil
 	}
 	response.Schedule = &scheduleview.Response{ID: a.ScheduleID}
-	return commandfailure.Result(response, fmt.Errorf("schedule %s: %w", a.ScheduleID, fs.ErrNotExist), 1)
+	return commandfailure.Result(response, &contract.NotFoundError{Kind: contract.ScheduleRecord, ID: a.ScheduleID}, 1)
 }
 
 func IsQuery(a commandinput.Values) bool {

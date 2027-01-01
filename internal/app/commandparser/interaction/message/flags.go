@@ -6,11 +6,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/content"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
-	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
 var errOneReply = errors.New("reply takes exactly one of --answers FILE, --decline or --cancel")
@@ -19,7 +19,7 @@ func Validate(a commandinput.Values) error {
 	if a.Command != "reply" && a.Command != "steer" {
 		return nil
 	}
-	if err := recordid.ValidateTaskID(a.MessageID); err != nil {
+	if err := command.ID("--id", a.MessageID); err != nil {
 		return err
 	}
 	if err := author.Validate(a.Author); err != nil {

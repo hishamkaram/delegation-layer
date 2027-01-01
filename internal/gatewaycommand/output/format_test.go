@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -69,6 +70,18 @@ func TestGatewayFailureProjectionKeepsSDKKindAndRedactsCause(t *testing.T) {
 	code := Present(gatewayreply.Response{Command: "gateway", Action: "connect"}, err, true, &output, &diagnostic)
 	if code != 1 || !strings.Contains(output.String(), "gateway_connection_denied") || strings.Contains(output.String(), "PRIVATE-FAILURE-CAUSE") {
 		t.Fatalf("failure projection: code%d output%s", code, output.String())
+	}
+}
+
+func TestAProfileThatWasNeverConnectedIsToldToConnect(t *testing.T) {
+	for _, asJSON := range []bool{false, true} {
+		var output, diagnostic bytes.Buffer
+		_, err := deviceclient.GetAccessPolicy(t.Context(), filepath.Join(t.TempDir(), "missing-profile"))
+		code := Present(gatewayreply.Response{Command: "gateway", Action: "status"}, err, asJSON, &output, &diagnostic)
+		answer := output.String() + diagnostic.String()
+		if code != 1 || !strings.Contains(answer, "gateway_not_connected") || !strings.Contains(answer, "connect_gateway") || !asJSON && !strings.Contains(answer, "Run delegate gateway connect to enroll this device") {
+			t.Fatalf("exit %d: %s", code, answer)
+		}
 	}
 }
 

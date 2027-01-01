@@ -133,23 +133,28 @@ func TestFilesystemPureScopesDoesNotResolveOrCreateDefaultRoot(t *testing.T) {
 func TestFilesystemRequestFileIsStrictBoundedAndRegular(t *testing.T) {
 	f := newFilesystemCLIFixture(t)
 	before := taskfiles.Snapshot(t, f.root)
-	for _, contents := range []string{"{", `{"unexpected":"private sentinel"}`, strings.Repeat(" ", controlrecord.MaxControlRecordSize+1)} {
+	for contents, reason := range map[string]string{
+		"{":                                 "input_json_invalid",
+		`{"unexpected":"private sentinel"}`: "input_json_invalid",
+		strings.Repeat(" ", controlrecord.MaxControlRecordSize+1): "input_json_invalid",
+	} {
 		path := filepath.Join(t.TempDir(), "request.json")
 		testfile.Write(t, path, []byte(contents))
-		assertFilesystemRequestRejected(t, f.root, path)
+		assertFilesystemRequestRejected(t, f.root, path, reason)
 	}
 	pipe := filepath.Join(t.TempDir(), "request.fifo")
 	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	assertFilesystemRequestRejected(t, f.root, pipe)
-	assertFilesystemRequestRejected(t, f.root, t.TempDir())
+	assertFilesystemRequestRejected(t, f.root, pipe, "input_file_not_regular")
+	assertFilesystemRequestRejected(t, f.root, t.TempDir(), "input_file_not_regular")
+	assertFilesystemRequestRejected(t, f.root, filepath.Join(t.TempDir(), "none.json"), "input_file_not_found")
 	if !reflect.DeepEqual(before, taskfiles.Snapshot(t, f.root)) {
 		t.Fatal("invalid filesystem request changed Native state")
 	}
 }
 
-func assertFilesystemRequestRejected(t *testing.T, root, path string) {
+func assertFilesystemRequestRejected(t *testing.T, root, path, reason string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	code := app.Run([]string{"filesystem", "list", "--root", root, "--request", path, "--json"}, &stdout, &stderr, app.Dependencies{})
@@ -157,7 +162,7 @@ func assertFilesystemRequestRejected(t *testing.T, root, path string) {
 	if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
 		t.Fatal(err)
 	}
-	if code != 2 || envelope.Filesystem != nil || envelope.Failure == nil || envelope.Failure.Code != workspacefiles.InvalidRequest {
+	if code != 2 || envelope.Filesystem != nil || envelope.Failure == nil || envelope.Failure.Code != workspacefiles.InvalidRequest || envelope.Failure.ReasonCode != reason || envelope.Error == "" {
 		t.Fatalf("invalid request exit=%d %+v", code, envelope)
 	}
 	if strings.Contains(stdout.String()+stderr.String(), path) || strings.Contains(stdout.String()+stderr.String(), "private sentinel") {

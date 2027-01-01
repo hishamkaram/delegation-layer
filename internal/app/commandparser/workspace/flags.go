@@ -9,7 +9,6 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
-	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	workspacedispatch "github.com/hishamkaram/delegation-layer/internal/workspaces/admission/dispatch"
 )
 
@@ -18,7 +17,7 @@ func ValidateDispatch(a commandinput.Values) error {
 		return errors.New("--isolation must be git-worktree")
 	}
 	if a.WorkspaceID != "" {
-		if err := recordid.ValidateTaskID(a.WorkspaceID); err != nil {
+		if err := command.ID("--workspace", a.WorkspaceID); err != nil {
 			return err
 		}
 		if a.Isolation != "" || a.Base != "" || a.Cwd != "" {
@@ -70,14 +69,14 @@ func Validate(a *commandinput.Values, positional []string, watch string) error {
 			return errors.New("workspace command requires exactly one workspace ID")
 		}
 		a.WorkspaceID = positional[0]
-		if err := recordid.ValidateTaskID(a.WorkspaceID); err != nil {
+		if err := command.ID("workspace", a.WorkspaceID); err != nil {
 			return err
 		}
 	default:
 		return fmt.Errorf("unknown workspace action %q", a.WorkspaceAction)
 	}
 	if a.WorkspaceOperationID != "" {
-		if err := recordid.ValidateTaskID(a.WorkspaceOperationID); err != nil {
+		if err := command.ID("--operation", a.WorkspaceOperationID); err != nil {
 			return err
 		}
 	}
@@ -102,7 +101,7 @@ func validateWorkspaceListArguments(a commandinput.Values, positional []string) 
 		return err
 	}
 	if a.WorkspaceAfter != "" {
-		if err := recordid.ValidateTaskID(a.WorkspaceAfter); err != nil {
+		if err := command.ID("--after", a.WorkspaceAfter); err != nil {
 			return err
 		}
 	}

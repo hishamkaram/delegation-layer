@@ -545,6 +545,31 @@ func (f *interactionUnlockFault) OnFlock(path string, operation int) error {
 	return nil
 }
 
+// A fault of Delegate's own record that ends a conversation is sealed as such,
+// so nobody blames the provider for it. What the provider broke stays its own.
+func TestARecordFaultIsSealedAsDelegatesOwn(t *testing.T) {
+	const own = "interactive protocol did not complete: delegate could not use its interaction record: "
+	for line, want := range map[string]bool{"ask q1\n": true, "malformed\n": false} {
+		fault := &interactionUnlockFault{}
+		_, c := preparedInteraction(t, fault)
+		runfixture.Require(t, c.consume([]byte("ready\n")))
+		fault.armed = true
+		budget, _ := armBudget(expiry.RealClock{}, time.Minute, Options{})
+		c.start(budget, expiry.RealClock{}, nil)
+		c.Observe([]byte(line))
+		c.endOutput(nil)
+		if err := c.Complete(); err == nil || want && !errors.Is(err, unix.EIO) {
+			t.Fatalf("%q: %v", line, err)
+		}
+		sealed := c.completionDiagnostic()
+		if _, diagnosed := transport.RecordFaultDiagnostic(sealed); diagnosed != want || strings.HasPrefix(sealed, own) != want {
+			t.Fatalf("%q sealed %q", line, sealed)
+		}
+		budget.complete(Options{})
+		runfixture.Require(t, budget.await())
+	}
+}
+
 func TestEndedInteractionDoesNotHideALockFault(t *testing.T) {
 	for _, faulty := range []bool{false, true} {
 		fault := &interactionUnlockFault{}

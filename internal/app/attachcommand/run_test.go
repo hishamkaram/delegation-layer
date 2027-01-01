@@ -86,18 +86,22 @@ func TestFailuresAreRecordsWithACodeAndANextAction(t *testing.T) {
 		more     []string
 		exit     int
 		code     string
+		next     string
 	}{
-		"unknown task":   {store.Root, strings.Repeat("0", 32), nil, 1, "task_not_found"},
-		"damaged cursor": {store.Root, td.TaskID, []string{"--after", "abc"}, 2, "invalid_cursor"},
-		"changed result": {damaged.Root, broken.TaskID, nil, 1, "task_evidence_invalid"},
-		"missing brief":  {partial.Root, briefless.TaskID, nil, 1, "task_evidence_invalid"},
-		"pruned task":    {kept.Root, pruned.TaskID, nil, 1, "task_pruned"},
+		"unknown task":   {store.Root, strings.Repeat("0", 32), nil, 1, "task_not_found", "check_task_id"},
+		"damaged cursor": {store.Root, td.TaskID, []string{"--after", "abc"}, 2, "invalid_cursor", ""},
+		"changed result": {damaged.Root, broken.TaskID, nil, 1, "task_evidence_invalid", ""},
+		"missing brief":  {partial.Root, briefless.TaskID, nil, 1, "task_evidence_invalid", ""},
+		"pruned task":    {kept.Root, pruned.TaskID, nil, 1, "task_pruned", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, records := attach(t, test.root, test.id, test.more...)
 			last := records[len(records)-1]
 			if code != test.exit || last.Error == nil || last.Error.Code != test.code || last.Error.NextAction == "" || last.Error.Stage == "" || last.Error.Message == "" {
 				t.Fatalf("exit %d, %+v", code, last.Error)
+			}
+			if test.next != "" && (last.Error.NextAction != test.next || last.Error.Message != "This state root has no task with ID "+test.id+". Check the task ID and --root.") {
+				t.Fatalf("%+v", last.Error)
 			}
 		})
 	}

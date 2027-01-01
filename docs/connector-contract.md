@@ -254,7 +254,9 @@ root, not the union of approved scopes.
 Git observations are rooted structural evidence: marker, linked-worktree file,
 bare layout and HEAD shape. `candidate` and `partial` do not mean validated;
 external metadata remains partial. This operation runs no Git command and makes
-no definitive repository-validity claim. See [observation results](../skills/agent-integration/references/result-handling.md#filesystem-and-model-observations).
+no definitive repository-validity claim. A request that cannot be used exits 2 with
+`failure.reason_code`, such as `input_file_not_found`, and an `error` that says what
+to change. See [observation results](../skills/agent-integration/references/result-handling.md#filesystem-and-model-observations).
 
 ## Device paths and Native permission defaults
 

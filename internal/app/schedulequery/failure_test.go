@@ -75,6 +75,9 @@ func TestScheduleQueryMissingRowsAreNotEmptySuccess(t *testing.T) {
 		if code != 1 || response.ScheduleQueryError == nil || response.ScheduleQueryError.Code != "not_found" {
 			t.Fatalf("missing %s row: code=%d response=%+v", action, code, response)
 		}
+		if !strings.Contains(response.Error, id) || !strings.Contains(response.Error, "delegate schedule list") {
+			t.Fatalf("%s error %q does not name the schedule and how to find one", action, response.Error)
+		}
 		if response.ScheduleHistory != nil && response.ScheduleHistory.Entries != nil {
 			t.Fatal("missing schedule was reported as an empty page")
 		}

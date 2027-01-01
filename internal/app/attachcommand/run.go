@@ -40,7 +40,7 @@ func Run(ctx context.Context, a commandinput.Values, catalog provider.Catalog, r
 	if out.failed != nil {
 		return commandoutput.CLIError(stderr, err, 1)
 	}
-	failure, exit := watch.Describe(err)
+	failure, exit := watch.Describe(a.TaskID, err)
 	if err = out.emit(record.Record{Type: record.TypeError, TaskID: a.TaskID, Cursor: after, Error: failure}); err != nil {
 		return commandoutput.CLIError(stderr, err, 1)
 	}

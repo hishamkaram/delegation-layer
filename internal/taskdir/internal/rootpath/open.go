@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/ancestorcreation"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/persisttime"
+	"golang.org/x/sys/unix"
 )
 
 func clean(ctx context.Context, rootPath string) (string, error) {
@@ -70,6 +72,10 @@ func Open(ctx context.Context, cleanRoot string) (*os.Root, error) {
 	}
 	rootHandle, err := os.OpenRoot(cleanRoot)
 	if err != nil {
+		// os.OpenRoot reports a file as an untyped error; keep that cause matchable.
+		if info, statErr := os.Stat(cleanRoot); statErr == nil && !info.IsDir() {
+			err = &fs.PathError{Op: "open", Path: cleanRoot, Err: unix.ENOTDIR}
+		}
 		return nil, fmt.Errorf("opening root handle for %s: %w", cleanRoot, err)
 	}
 	if err = ctx.Err(); err != nil {

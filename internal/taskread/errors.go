@@ -20,6 +20,7 @@ import (
 	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/logrange"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 	taskcurrentqueue "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/currentqueue"
 )
 
@@ -83,10 +84,20 @@ type Error struct {
 	NextAction string `json:"next_action"`
 	// WinnerMessageID names the reply that already answered the request.
 	WinnerMessageID string `json:"winner_message_id,omitempty"`
-	cause           error
+	// Message is the public text of a cause that says more than its code.
+	Message string `json:"-"`
+	cause   error
 }
 
-func (e *Error) Error() string { return string(e.Code) + ": " + e.Stage }
+func (e *Error) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	if message := reasonMessages[e.ReasonCode]; message != "" {
+		return message
+	}
+	return publicMessages[e.Code]
+}
 func (e *Error) Unwrap() error { return e.cause }
 
 func Failure(code Code, stage string, cause error) *Error {
@@ -103,6 +114,15 @@ func Classify(stage string, err error) *Error {
 		result.NextAction = "none"
 		return result
 	}
+	if refused := rootrefusal.Of(err); refused != nil {
+		// Nothing below the root was read, so no evidence class applies.
+		result := Failure(ObservationFailed, stage, err)
+		if refused.ReasonCode == rootrefusal.SchemaUnsupported {
+			result.Code = UnsupportedFeature
+		}
+		result.ReasonCode, result.Message = refused.ReasonCode, refused.Error()
+		return result
+	}
 	code := classifyControlFault(stage, err)
 	result := Failure(code, stage, err)
 	if code == ControlBusy || code == ObservationTimeout || (code == ObservationFailed && prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, commandstatus.ErrStatusTransient) })) {
@@ -112,12 +132,14 @@ func Classify(stage string, err error) *Error {
 	return result
 }
 
-// explainRefusal adds what a refused message's sender can act on. Its code was
+// explainRefusal adds what the refused caller can act on. Its code was
 // chosen only because no other fault is present.
 func explainRefusal(result *Error) {
 	var answered *taskinteraction.ReplyConflictError
 	var unavailable *taskinteraction.UnavailableError
 	switch {
+	case result.Code == UnsupportedFeature && errors.Is(result.cause, taskdir.ErrConnectorDisabled):
+		result.ReasonCode, result.Message = ConnectorNotEnabled, connectorNotEnabledMessage
 	case result.Code == InteractionRequestInvalid:
 		explainInvalidRequest(result)
 	case result.Code == InteractionConflict && errors.As(result.cause, &answered):

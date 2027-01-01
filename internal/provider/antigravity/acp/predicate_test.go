@@ -92,8 +92,11 @@ func TestSealDecidesAfterTheConversation(t *testing.T) {
 		edit          func(*predicate.Input)
 		refusal, code string
 	}{
-		"exit code":            {func(input *predicate.Input) { input.Seal.ExitCode = 3 }, "provider-failed: exit_code=3", "provider_failed"},
-		"seal error":           {func(input *predicate.Input) { input.Seal.Error = "timed out" }, "provider-failed: seal_error", "provider_failed"},
+		"exit code":  {func(input *predicate.Input) { input.Seal.ExitCode = 3 }, "provider-failed: exit_code=3", "provider_failed"},
+		"seal error": {func(input *predicate.Input) { input.Seal.Error = "timed out" }, "provider-failed: seal_error", "provider_failed"},
+		"record fault": {func(input *predicate.Input) {
+			input.Seal.Error = "interactive protocol did not complete: delegate could not use its interaction record: lock acquisition busy"
+		}, "provider-failed: seal_error", "interaction_record_failed"},
 		"another conversation": {func(input *predicate.Input) { input.RecordedSession = &other }, "identity-mismatch", "identity_mismatch"},
 	} {
 		t.Run(name, func(t *testing.T) {

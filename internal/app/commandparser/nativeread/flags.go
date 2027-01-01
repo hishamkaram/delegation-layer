@@ -7,7 +7,6 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
-	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 )
 
 func Spec[P any](register func(*flag.FlagSet, *P) error) command.Spec[P] {
@@ -30,7 +29,7 @@ func Register(fs *flag.FlagSet, a *commandinput.Values) {
 }
 
 func Validate(a commandinput.Values, positional []string) error {
-	if err := taskdigest.ValidateSHA256(a.NativeRead.ExpectedRoot); err != nil {
+	if err := command.SHA256("--expected-root", a.NativeRead.ExpectedRoot); err != nil {
 		return err
 	}
 	if err := command.NoPositional("native-read", positional); err != nil {

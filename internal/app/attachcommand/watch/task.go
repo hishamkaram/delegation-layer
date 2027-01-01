@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/provider"
 	"github.com/hishamkaram/delegation-layer/internal/task/unsent"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
 	"github.com/hishamkaram/delegation-layer/internal/taskread"
 )
@@ -75,8 +76,8 @@ func (t Task) Run(ctx context.Context, options attach.Options, opened func(Openi
 	return exit, after, tasktarget.ReadError(t.ID, err)
 }
 
-// Describe turns a stopped watch into its public failure and exit status.
-func Describe(err error) (*record.Error, int) {
+// Describe turns a stopped watch of task id into its public failure and exit status.
+func Describe(id string, err error) (*record.Error, int) {
 	var stopped *attach.StoppedError
 	var unsupported *input.UnsupportedError
 	stage := "task"
@@ -94,5 +95,9 @@ func Describe(err error) (*record.Error, int) {
 		return &record.Error{Code: "task_state_unknown", ReasonCode: string(stopped.State.Reason), Stage: "task", NextAction: "inspect_task", Message: err.Error()}, exitFailed
 	}
 	known := taskread.Classify(stage, err)
-	return &record.Error{Code: string(known.Code), ReasonCode: known.ReasonCode, Stage: known.Stage, NextAction: known.NextAction, Message: err.Error()}, exitFailed
+	failure := &record.Error{Code: string(known.Code), ReasonCode: known.ReasonCode, Stage: known.Stage, NextAction: known.NextAction, Message: err.Error()}
+	if known.Code == taskread.TaskNotFound {
+		failure.NextAction, failure.Message = "check_task_id", targetabsence.MissingTask(id, err).Error()
+	}
+	return failure, exitFailed
 }

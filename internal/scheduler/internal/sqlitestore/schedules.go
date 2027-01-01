@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
@@ -65,7 +64,7 @@ func (s *Store) GetSchedule(ctx context.Context, scheduleID string) (contract.Sc
 		scanErr := row.Scan(tx.QueryRowContext(ctx, `SELECT `+schedulerow.Columns+`, brief FROM schedules WHERE schedule_id = ?`,
 			scheduleID))
 		if errors.Is(scanErr, sql.ErrNoRows) {
-			return fmt.Errorf("schedule %s: %w", scheduleID, fs.ErrNotExist)
+			return &contract.NotFoundError{Kind: contract.ScheduleRecord, ID: scheduleID}
 		}
 		if scanErr != nil {
 			return classify(scanErr)
@@ -148,7 +147,7 @@ func scheduleState(ctx context.Context, tx *sql.Tx, scheduleID string) (contract
 	err := tx.QueryRowContext(ctx, `SELECT state, cursor_unix_nanos FROM schedules WHERE schedule_id = ?`,
 		scheduleID).Scan(&state, &cursor)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", 0, fmt.Errorf("schedule %s: %w", scheduleID, fs.ErrNotExist)
+		return "", 0, &contract.NotFoundError{Kind: contract.ScheduleRecord, ID: scheduleID}
 	}
 	if err != nil {
 		return "", 0, classify(err)

@@ -1,0 +1,181 @@
+package tasktarget_test
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hishamkaram/delegation-layer/internal/app"
+	lifecyclefixture "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
+)
+
+type unusableRoot struct{ path, reason, message string }
+
+// unusableRoots returns one state root for each way in which it can be refused.
+func unusableRoots(t *testing.T) map[string]unusableRoot {
+	t.Helper()
+	base := t.TempDir()
+	path := func(name string) string { return filepath.Join(base, name) }
+	for name, mode := range map[string]os.FileMode{"plain": 0o700, "loose": 0o755, "damaged": 0o700} {
+		if err := os.Mkdir(path(name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, data := range map[string]string{"file": "text", "damaged/root.json": "{"} {
+		if err := os.WriteFile(path(name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return map[string]unusableRoot{
+		"missing":       {path("missing"), "state_root_not_initialized", "The state root directory does not exist. Check --root"},
+		"uninitialized": {path("plain"), "state_root_not_initialized", "The state root is not initialized: it has no root.json. Check --root"},
+		"open to all":   {path("loose"), "state_root_unsafe", "its directory must belong to you with mode 0700. Check its owner, then run chmod 700 on it."},
+		"not a folder":  {path("file"), "state_root_invalid", "The state root is not a directory. Check --root."},
+		"damaged":       {path("damaged"), "state_root_invalid", "The state root's root.json is damaged. Check --root"},
+	}
+}
+
+func TestEveryCommandNamesAnUnusableStateRoot(t *testing.T) {
+	id := strings.Repeat("e", 32)
+	commands := map[string]struct {
+		argv []string
+		// plain commands write their own document, without a control fact.
+		plain bool
+		// empty commands accept a root that holds no state yet.
+		empty bool
+	}{
+		"status":                {argv: []string{"status", id}},
+		"collect":               {argv: []string{"collect", id}},
+		"cancel":                {argv: []string{"cancel", id}},
+		"logs":                  {argv: []string{"logs", id}},
+		"events":                {argv: []string{"events", id}},
+		"wait":                  {argv: []string{"wait", id, "--watch", "0s"}},
+		"supervisor status":     {argv: []string{"supervisor", "status"}, empty: true},
+		"workspace status":      {argv: []string{"workspace", "status", id}},
+		"attach":                {argv: []string{"attach", id}, plain: true},
+		"task-read":             {argv: []string{"task-read", "status", id, "--expected-root", strings.Repeat("a", 64)}, plain: true},
+		"schedule history":      {argv: []string{"schedule", "history", id}, plain: true},
+		"supervisor restart":    {argv: []string{"supervisor", "restart", "--from-startup", "v1:" + id + ":1:" + id + ":" + strings.Repeat("c", 64)}, plain: true},
+		"supervisor stop-owner": {argv: []string{"supervisor", "stop-owner"}, plain: true, empty: true},
+	}
+	for state, root := range unusableRoots(t) {
+		for name, command := range commands {
+			if command.empty && root.reason == "state_root_not_initialized" {
+				continue
+			}
+			t.Run(name+"/"+state, func(t *testing.T) {
+				requireRootRefusal(t, append(command.argv, "--root", root.path, "--json"), root, command.plain)
+			})
+		}
+	}
+}
+
+func requireRootRefusal(t *testing.T, argv []string, root unusableRoot, plain bool) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := app.Run(argv, &stdout, &stderr, app.Dependencies{})
+	answer := stdout.String() + stderr.String()
+	if code == 0 || !strings.Contains(answer, root.message) || strings.Contains(answer, root.path) {
+		t.Fatalf("exit %d: %s", code, answer)
+	}
+	if plain {
+		return
+	}
+	_, response := runRetirementJSON(t, argv)
+	if fact := response.ControlFact; fact == nil || fact.ResourceKind != "root" || fact.ReasonCode != root.reason || fact.NextAction != "check_root" {
+		t.Fatalf("control fact %+v", fact)
+	}
+}
+
+func TestAWrongIDIsNotDamagedEvidence(t *testing.T) {
+	store, _, _ := lifecyclefixture.NewAppTestTask(t, false)
+	id := strings.Repeat("e", 32)
+	for name, test := range map[string]struct {
+		argv               []string
+		exit               int
+		kind, reason, next string
+	}{
+		"status":                 {[]string{"status", id}, 1, "task", "task_not_found", "check_task_id"},
+		"collect":                {[]string{"collect", id}, 1, "task", "task_not_found", "check_task_id"},
+		"cancel":                 {[]string{"cancel", id}, 1, "task", "task_not_found", "check_task_id"},
+		"logs":                   {[]string{"logs", id}, 1, "task", "task_not_found", "check_task_id"},
+		"events":                 {[]string{"events", id}, 1, "task", "task_not_found", "check_task_id"},
+		"recheck":                {[]string{"recheck", id}, 2, "task", "task_not_found", "check_task_id"},
+		"wait":                   {[]string{"wait", id, "--watch", "0s"}, 1, "task", "task_not_found", "check_task_id"},
+		"workspace status":       {[]string{"workspace", "status", id}, 1, "workspace", "workspace_not_found", "check_workspace_id"},
+		"workspace release":      {[]string{"workspace", "release", id}, 1, "workspace", "workspace_not_found", "check_workspace_id"},
+		"checkpoint status":      {[]string{"checkpoint", "status", id}, 1, "checkpoint", "checkpoint_not_found", "check_checkpoint_id"},
+		"checkpoint remove":      {[]string{"checkpoint", "remove", id}, 1, "checkpoint", "checkpoint_not_found", "check_checkpoint_id"},
+		"dispatch to it":         {[]string{"dispatch", "--provider", "codex:exec", "--brief", writeBrief(t), "--budget", "1m", "--workspace", id}, 2, "workspace", "workspace_not_found", "check_workspace_id"},
+		"continue from the task": {[]string{"continue", "--task", id, "--brief", writeBrief(t), "--budget", "1m"}, 1, "task", "task_not_found", "check_task_id"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, response := runRetirementJSON(t, append(test.argv, "--root", store.Root, "--json"))
+			fact := response.ControlFact
+			if code != test.exit || fact == nil || fact.ResourceKind != test.kind || fact.ResourceID != id || fact.ReasonCode != test.reason || fact.NextAction != test.next {
+				t.Fatalf("exit %d, fact %+v, error %q", code, fact, response.Error)
+			}
+			if !strings.Contains(response.Error, id) || !strings.Contains(response.Error, "--root") {
+				t.Fatalf("error %q does not name the ID and what to check", response.Error)
+			}
+		})
+	}
+}
+
+// Damage inside an existing task is not a wrong ID.
+func TestADamagedTaskKeepsItsOwnFault(t *testing.T) {
+	store, td, _ := lifecyclefixture.NewAppTestTask(t, true)
+	if err := os.Remove(filepath.Join(td.Dir, "task.json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"collect", "logs", "events", "cancel"} {
+		code, response := runRetirementJSON(t, []string{command, td.TaskID, "--root", store.Root, "--json"})
+		if code == 0 || response.ControlFact != nil && response.ControlFact.ReasonCode == "task_not_found" {
+			t.Fatalf("%s: exit %d, %+v", command, code, response.ControlFact)
+		}
+	}
+}
+
+// An operand that a dispatch cannot use is named, and a program gets a reason.
+func TestDispatchNamesTheOperandToCorrect(t *testing.T) {
+	store, _, _ := lifecyclefixture.NewAppTestTask(t, false)
+	work, brief, absent := t.TempDir(), writeBrief(t), filepath.Join(t.TempDir(), "none")
+	roots := unusableRoots(t)
+	for name, test := range map[string]struct {
+		root, brief, cwd string
+		code, reason     string
+		want             string
+	}{
+		"missing brief":       {store.Root, absent, work, "invalid_request", "brief_not_found", "--brief"},
+		"directory as brief":  {store.Root, work, work, "invalid_request", "brief_not_regular", "--brief"},
+		"missing cwd":         {store.Root, brief, absent, "invalid_request", "cwd_unavailable", "--cwd"},
+		"cwd holds the state": {store.Root, brief, filepath.Dir(store.Root), "invalid_request", "state_placement_rejected", "--root"},
+		"open root":           {roots["open to all"].path, brief, work, "dispatch_failed", "state_root_unsafe", "chmod 700"},
+		"damaged root":        {roots["damaged"].path, brief, work, "dispatch_failed", "state_root_invalid", "Check --root"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			argv := []string{"dispatch", "--provider", "codex:exec", "--brief", test.brief, "--cwd", test.cwd, "--budget", "1m", "--root", test.root}
+			code, response := runRetirementJSON(t, append(argv, "--json"))
+			failure := response.Failure
+			if code == 0 || failure == nil || failure.Code != test.code || failure.ReasonCode != test.reason || !strings.Contains(response.Error, test.want) || strings.Contains(response.Error, absent) {
+				t.Fatalf("exit %d, failure %+v, error %q", code, failure, response.Error)
+			}
+			var stdout, stderr bytes.Buffer
+			app.Run(argv, &stdout, &stderr, app.Dependencies{})
+			if !strings.Contains(stderr.String(), response.Error) || strings.Contains(strings.Join(argv, " "), absent) != strings.Contains(stderr.String(), absent) {
+				t.Fatalf("a person reads %q", stderr.String())
+			}
+		})
+	}
+}
+
+func writeBrief(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "brief.md")
+	if err := os.WriteFile(path, []byte("brief"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}

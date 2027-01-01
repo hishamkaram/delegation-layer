@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	supervisordiagnostic "github.com/hishamkaram/delegation-layer/internal/supervisor/diagnostic"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 )
 
 type supervisorPublicError struct {
@@ -18,6 +19,15 @@ func (e *supervisorPublicError) Unwrap() error { return e.cause }
 // Fixed preserves a sanitized message when this path must not add recovery guidance.
 func Fixed(message string, cause error) error {
 	return &supervisorPublicError{message: message, cause: cause}
+}
+
+// Root presents a state root that could not be opened. A refused root is
+// reported with its own cause; any other fault keeps the command's message.
+func Root(message string, err error) error {
+	if refused := rootrefusal.Of(err); refused != nil {
+		return refused
+	}
+	return Public(message, err)
 }
 
 func Public(message string, err error) error {

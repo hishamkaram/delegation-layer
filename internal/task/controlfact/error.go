@@ -11,10 +11,16 @@ type ControlFactError struct {
 	Name         string
 	ReasonCode   string
 	NextAction   string
-	Cause        error
+	// Message is the complete public text. When empty, the text is built from
+	// the other fields.
+	Message string
+	Cause   error
 }
 
 func (e *ControlFactError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
 	return fmt.Sprintf("%s %s: %s %q unavailable (%s); next action: %s", e.ResourceKind, e.ResourceID, e.FactKind, e.Name, e.ReasonCode, e.NextAction)
 }
 

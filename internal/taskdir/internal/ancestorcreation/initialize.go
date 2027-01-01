@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/diskbarrier"
+
+	"golang.org/x/sys/unix"
 )
 
 // Hooks injects a failure at the new directory or its parent entry.
@@ -86,10 +88,10 @@ func Create(ctx context.Context, targetDir string, injector Hooks) error {
 
 func validateExistingDirectory(path string, info os.FileInfo, injector Hooks) error {
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%s is a symlink", path)
+		return fmt.Errorf("%s is a symlink: %w", path, unix.ELOOP)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("%s is not a directory", path)
+		return fmt.Errorf("%s: %w", path, unix.ENOTDIR)
 	}
 	return SyncEntry(path, injector)
 }

@@ -13,6 +13,10 @@ import (
 // be prepared for this request.
 var ErrProfileUnavailable = errors.New("provider permission profile is not available")
 
+// ErrStateRootOverlap identifies a state root that a provider could write. It
+// accompanies ErrProfileUnavailable.
+var ErrStateRootOverlap = errors.New("state root overlaps provider-writable tree")
+
 // PathObservation is a supplied filesystem fact about one absolute path: the
 // canonical spelling an observer resolved for it, or why resolution failed. It
 // is a value, not a cache; the observer that produced it owns freshness.
@@ -53,7 +57,7 @@ func (r StateRoot) CheckWritable(writable PathObservation) error {
 		return fmt.Errorf("%w: provider writable root is not canonical: %s", ErrProfileUnavailable, writable.Path)
 	}
 	if policy.PathsOverlap(r.path, writable.Path) {
-		return fmt.Errorf("%w: state root overlaps provider-writable tree %s", ErrProfileUnavailable, writable.Path)
+		return fmt.Errorf("%w: %w %s", ErrProfileUnavailable, ErrStateRootOverlap, writable.Path)
 	}
 	return nil
 }

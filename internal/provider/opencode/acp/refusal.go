@@ -83,6 +83,9 @@ func (r *acpRefusedPermissions) diagnostic() outputdiagnostic.OutputDiagnostic {
 // carries no error beyond that same cancellation. When both happened, the later
 // one is named.
 func acpTurnDiagnostic(refusal string, seal exitrecord.ProviderExitRecord, session *acpSession) outputdiagnostic.OutputDiagnostic {
+	if diagnostic, ours := exectransport.RecordFaultDiagnostic(seal.Error); ours {
+		return diagnostic
+	}
 	completion := session.completion()
 	fault := exectransport.ProtocolFault
 	var asked stdoutline.Location

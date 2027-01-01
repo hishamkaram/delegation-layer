@@ -179,7 +179,7 @@ func ValidateBriefFile(path string) (int64, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return 0, ErrBriefNotFound
+			return 0, fmt.Errorf("%w: %s", ErrBriefNotFound, path)
 		}
 		return 0, fmt.Errorf("checking brief file: %w", err)
 	}
