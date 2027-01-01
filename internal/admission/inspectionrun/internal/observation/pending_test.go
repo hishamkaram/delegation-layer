@@ -15,6 +15,7 @@ import (
 	inspectionop "github.com/hishamkaram/delegation-layer/internal/inspection/operation"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/commandhold"
 )
 
 func TestAwaitInspectionRetainsInFlightSupervisorObservation(t *testing.T) {
@@ -22,6 +23,7 @@ func TestAwaitInspectionRetainsInFlightSupervisorObservation(t *testing.T) {
 	request := supervisorfixtureinspection.NewInspectionRequest(t, store)
 	request.TaskID = strings.Repeat("b", 32)
 	bound, logPath := supervisorfixtureinspection.NewBlockingSupervisor(t, store.RootID)
+	release := commandhold.Hold(t, logPath)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	client := admissionruntimefixture.NewObservedInspectionTestClient(t, bound, logPath, 10*time.Second, func(event queueprotocol.CommandEvent) {
@@ -49,6 +51,7 @@ func TestAwaitInspectionRetainsInFlightSupervisorObservation(t *testing.T) {
 	if facts != nil || !errors.Is(err, queueprotocol.ErrInFlight) {
 		t.Fatalf("in-flight observation result facts=%s err=%v", facts, err)
 	}
+	release()
 	admissionruntimefixture.DrainInspectionPending(t, pending)
 	invocations, err := os.ReadFile(logPath)
 	if err != nil {

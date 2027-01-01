@@ -16,6 +16,7 @@ import (
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/clientfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/commandhold"
 )
 
 func NewInspectionRequest(t *testing.T, store *taskdir.Store) taskspec.TaskRecord {
@@ -71,7 +72,7 @@ set -eu
 } >> "$FAKE_LOG"
 case "${3-}" in
   --version) printf '%s\n' 'pueue 4.0.4' ;;
-  status) sleep 1; cat "$FAKE_STATUS" ;;
+  status) sleep 1; ` + commandhold.Shell + `; cat "$FAKE_STATUS" ;;
   *) exit 64 ;;
 esac
 `
