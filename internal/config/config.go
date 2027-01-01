@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/hishamkaram/delegation-layer/internal/config/policy"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -37,10 +39,51 @@ var (
 	ErrTokenBudgetRejected  = policy.ErrTokenBudgetRejected
 	ErrRawArgvRejected      = policy.ErrRawArgvRejected
 	ErrBriefNotFound        = policy.ErrBriefNotFound
+	ErrBriefUnavailable     = policy.ErrBriefUnavailable
 	ErrBriefNotRegular      = policy.ErrBriefNotRegular
 	ErrBriefTooLarge        = policy.ErrBriefTooLarge
 	ErrBriefEmpty           = policy.ErrBriefEmpty
 )
+
+// UnreachableError is a path operand that the operating system did not let
+// Delegate use. Refusal is the operand's own sentinel, such as ErrInvalidCwd.
+type UnreachableError struct {
+	Operand        string
+	Refusal, Cause error
+}
+
+// Error does not suggest that a path which the user may not open is missing.
+func (e *UnreachableError) Error() string {
+	if errors.Is(e.Cause, fs.ErrPermission) {
+		return "access denied to the " + e.Operand + ": " + e.Cause.Error()
+	}
+	return e.Refusal.Error() + ": " + e.Cause.Error()
+}
+
+func (e *UnreachableError) Unwrap() []error { return []error{e.Refusal, e.Cause} }
+
+// SearchCwd refuses a working directory that this process may not search now. A
+// provider may work in a folder that it cannot list, so read permission is not
+// required.
+func SearchCwd(cwd string) error {
+	if err := unix.Faccessat(unix.AT_FDCWD, cwd, unix.X_OK, unix.AT_EACCESS); err != nil {
+		return unusableCwd(err)
+	}
+	return nil
+}
+
+// CwdDenied names the working directory when the operating system denied an
+// operation on it. Any other error is returned unchanged.
+func CwdDenied(err error) error {
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	return unusableCwd(err)
+}
+
+func unusableCwd(cause error) error {
+	return &UnreachableError{Operand: "working directory", Refusal: ErrInvalidCwd, Cause: cause}
+}
 
 // ParseExecutionBudget validates an explicit finite or unlimited execution budget.
 func ParseExecutionBudget(value string) (policy.ExecutionBudget, error) {
@@ -144,7 +187,8 @@ func canonicalAlias(parent string, entries []os.DirEntry, info os.FileInfo) (str
 	return "", fmt.Errorf("canonical directory entry disappeared in %s", parent)
 }
 
-// ValidateDirectories verifies that root and cwd are canonical, cwd exists, and root and cwd do not overlap.
+// ValidateDirectories verifies that root and cwd are canonical, that this
+// process may search cwd, and that the two do not overlap.
 func ValidateDirectories(root, cwd string) (canonicalRoot, canonicalCwd string, err error) {
 	canonicalRoot, err = CanonicalizePath(root)
 	if err != nil {
@@ -152,15 +196,18 @@ func ValidateDirectories(root, cwd string) (canonicalRoot, canonicalCwd string, 
 	}
 	canonicalCwd, err = CanonicalizePath(cwd)
 	if err != nil {
-		return "", "", fmt.Errorf("canonicalizing workspace cwd: %w", err)
+		return "", "", unusableCwd(err)
 	}
 
 	info, err := os.Stat(canonicalCwd)
 	if err != nil {
-		return "", "", fmt.Errorf("%w: %w", ErrInvalidCwd, err)
+		return "", "", unusableCwd(err)
 	}
 	if !info.IsDir() {
 		return "", "", fmt.Errorf("%w: %s is not a directory", ErrInvalidCwd, canonicalCwd)
+	}
+	if err = SearchCwd(canonicalCwd); err != nil {
+		return "", "", err
 	}
 
 	if policy.PathsOverlap(canonicalRoot, canonicalCwd) {
@@ -179,9 +226,9 @@ func ValidateBriefFile(path string) (int64, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return 0, ErrBriefNotFound
+			return 0, fmt.Errorf("%w: %s", ErrBriefNotFound, path)
 		}
-		return 0, fmt.Errorf("checking brief file: %w", err)
+		return 0, &UnreachableError{Operand: "brief file", Refusal: ErrBriefUnavailable, Cause: err}
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		return 0, fmt.Errorf("%w: brief cannot be a symlink", ErrBriefNotRegular)

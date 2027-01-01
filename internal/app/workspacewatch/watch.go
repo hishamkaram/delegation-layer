@@ -7,6 +7,7 @@ import (
 
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
 	workspace "github.com/hishamkaram/delegation-layer/internal/workspace/contract"
 	workspaceoperation "github.com/hishamkaram/delegation-layer/internal/workspace/operation"
 	workspaceresource "github.com/hishamkaram/delegation-layer/internal/workspace/resource"
@@ -53,7 +54,7 @@ func Observe(ctx context.Context, store *taskdir.Store, resource *workspaceresou
 	}
 	operation, err := workspaceoperation.LoadOperation(ctx, store, operationID)
 	if err != nil {
-		return errors.Join(useErr, err)
+		return errors.Join(useErr, targetabsence.Operation(ctx, store, operationID, err))
 	}
 	defer func() { resultErr = errors.Join(resultErr, operation.Close()) }()
 	if operation.Request().WorkspaceID != resource.Request().WorkspaceID {

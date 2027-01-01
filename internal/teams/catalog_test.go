@@ -139,6 +139,13 @@ func TestResolveMemberPinsCatalogIdentity(t *testing.T) {
 	if _, resolveErr := first.ResolveMember(t.Context(), target); !errors.Is(resolveErr, ErrNotFound) {
 		t.Fatalf("unknown Member: %v", resolveErr)
 	}
+	if _, resolveErr := first.ResolveMember(t.Context(), target); resolveErr.Error() != `Team "review" in the user scope has no member "missing". Run delegate teams show for that Team to see its members.` {
+		t.Fatalf("unknown Member: %v", resolveErr)
+	}
+	target.Team = userRef("absent")
+	if _, resolveErr := first.ResolveMember(t.Context(), target); !errors.Is(resolveErr, ErrNotFound) || resolveErr.Error() != `there is no Team "absent" in the user scope. Run delegate teams list to see the saved Teams.` {
+		t.Fatalf("unknown Team: %v", resolveErr)
+	}
 	resolved.Record.Definition.Members[0].ExecutionDefaults.Model = "changed"
 	got, _, err := first.Lookup(t.Context(), ref)
 	if err != nil || got.Definition.Members[0].ExecutionDefaults.Model != "explicit-model" {

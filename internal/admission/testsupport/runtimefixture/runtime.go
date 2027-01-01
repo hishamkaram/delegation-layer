@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/clientfixture"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/commandhold"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
@@ -168,6 +169,7 @@ case "${3-}" in
   group)
     [ "${4-}" = add ] && [ "${5-}" = --parallel ] && [ "${6-}" = 1 ]
     sleep 1
+    ` + commandhold.Shell + `
     cp "$FAKE_AFTER" "$FAKE_STATUS"
     : > "$FAKE_DONE"
     ;;

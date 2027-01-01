@@ -10,6 +10,7 @@ import (
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/taskwait"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 )
 
 func Project(response controlresponse.Envelope, code string, err error) (controlresponse.Envelope, int, error) {
@@ -18,7 +19,10 @@ func Project(response controlresponse.Envelope, code string, err error) (control
 		// Retention consumed the ID and removed its records; nothing retries.
 		response.Failure.NextAction = "none"
 	}
-	if code == "task_observation_failed" {
+	if refused := rootrefusal.Of(err); refused != nil {
+		// No task was read: the refused state root is the whole cause.
+		response.Failure.ReasonCode = refused.ReasonCode
+	} else if code == "task_observation_failed" {
 		err = waitEvidenceError{cause: err}
 	}
 	return commandfailure.Result(response, err, 1)

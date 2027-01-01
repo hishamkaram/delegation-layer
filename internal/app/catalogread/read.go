@@ -37,12 +37,12 @@ func (r Runtime) Read(ctx context.Context, a commandinput.Values) (result contro
 	defer cancel()
 	var input taskread.CatalogRequest
 	if err := controlinput.ReadJSON(ctx, a.NativeRead.RequestFile, r.Input, &input); err != nil {
-		return nativeview.Failure(response, taskread.Failure(taskread.InvalidRequest, "request", err))
+		return nativeview.InvalidInput(response, "request", err)
 	}
 	operation := taskread.CatalogOperation(a.NativeRead.Operation)
 	input, err := taskread.NormalizeCatalogRequest(operation, input)
 	if err != nil {
-		return nativeview.Failure(response, taskread.Failure(taskread.InvalidRequest, "request", err))
+		return nativeview.InvalidInput(response, "request", err)
 	}
 	root, err := statepath.ResolveRoot(a.Root)
 	if err != nil {

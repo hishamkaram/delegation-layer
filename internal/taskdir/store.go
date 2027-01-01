@@ -22,6 +22,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/rootpath"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/stageoutcome"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 )
 
 // maintenanceLockName is the store root's maintenance lock entry.
@@ -128,7 +129,7 @@ func InitStoreWithPredicates(rootPath string, registry predicate.Registry) (*Sto
 func InitStoreWithPredicatesContext(ctx context.Context, rootPath string, registry predicate.Registry) (*Store, error) {
 	cleanRoot, err := rootpath.Ensure(ctx, rootPath)
 	if err != nil {
-		return nil, err
+		return nil, rootrefusal.Directory(err)
 	}
 	s, rootExists, err := openStoreForInitializationContext(ctx, cleanRoot, registry)
 	if err != nil {
@@ -152,19 +153,19 @@ func InitStoreWithPredicatesContext(ctx context.Context, rootPath string, regist
 func openStoreForInitializationContext(ctx context.Context, cleanRoot string, registry predicate.Registry) (*openingStore, bool, error) {
 	rootHandle, err := rootpath.Open(ctx, cleanRoot)
 	if err != nil {
-		return nil, false, err
+		return nil, false, rootrefusal.Directory(err)
 	}
 	s := &Store{Root: cleanRoot, rootHandle: rootHandle}
 	rootExists, err := s.entryExists(filepath.Join(cleanRoot, "root.json"))
 	if err != nil {
-		return nil, false, errors.Join(err, rootHandle.Close())
+		return nil, false, errors.Join(rootrefusal.Record(err), rootHandle.Close())
 	}
 	if err = ctx.Err(); err != nil {
 		return nil, false, errors.Join(err, rootHandle.Close())
 	}
 	opening, err := s.openRootedLock(filepath.Join(cleanRoot, maintenanceLockName), filelease.LockLevelMaintenance, !rootExists, s.lockHooks)
 	if err != nil {
-		return nil, false, errors.Join(fmt.Errorf("initializing maintenance lock: %w", err), rootHandle.Close())
+		return nil, false, errors.Join(rootrefusal.Lock(fmt.Errorf("initializing maintenance lock: %w", err)), rootHandle.Close())
 	}
 	if err = ctx.Err(); err != nil {
 		return nil, false, errors.Join(err, opening.Discard(), rootHandle.Close())
@@ -244,11 +245,11 @@ func openStoreMetadataContext(ctx context.Context, rootPath string, registry pre
 func readExistingStoreMetadataContext(ctx context.Context, rootPath string, registry predicate.Registry) (*Store, error) {
 	cleanRoot, err := rootpath.Existing(ctx, rootPath)
 	if err != nil {
-		return nil, err
+		return nil, rootrefusal.Directory(err)
 	}
 	rootHandle, err := rootpath.Open(ctx, cleanRoot)
 	if err != nil {
-		return nil, err
+		return nil, rootrefusal.Directory(err)
 	}
 	tempStore := &Store{Root: cleanRoot, rootHandle: rootHandle}
 	rootRec, err := readStoreRootRecord(ctx, tempStore)
@@ -267,7 +268,7 @@ func readExistingStoreMetadataContext(ctx context.Context, rootPath string, regi
 func readStoreRootRecord(ctx context.Context, store *Store) (*rootrecord.RootRecord, error) {
 	f, err := store.openFile(filepath.Join(store.Root, "root.json"), os.O_RDONLY)
 	if err != nil {
-		return nil, fmt.Errorf("opening root.json: %w", err)
+		return nil, rootrefusal.Record(fmt.Errorf("opening root.json: %w", err))
 	}
 	content, readErr := boundedio.ReadControlRecord(f)
 	if readErr = errors.Join(readErr, f.Close()); readErr != nil {
@@ -278,10 +279,10 @@ func readStoreRootRecord(ctx context.Context, store *Store) (*rootrecord.RootRec
 	}
 	var rootRec rootrecord.RootRecord
 	if err = controlrecord.DecodeStrict(content, &rootRec); err != nil {
-		return nil, fmt.Errorf("decoding root.json: %w", err)
+		return nil, rootrefusal.Content(fmt.Errorf("decoding root.json: %w", err))
 	}
 	if err = rootrecord.ValidateRootRecord(&rootRec); err != nil {
-		return nil, fmt.Errorf("validating root record: %w", err)
+		return nil, rootrefusal.Content(fmt.Errorf("validating root record: %w", err))
 	}
 	if err = ctx.Err(); err != nil {
 		return nil, err
@@ -292,7 +293,7 @@ func readStoreRootRecord(ctx context.Context, store *Store) (*rootrecord.RootRec
 func openExistingStoreMaintenanceLock(ctx context.Context, store *Store, hooks func() filelease.LockFaultInjector) (*filelease.Opening, error) {
 	mLock, err := store.openRootedLock(filepath.Join(store.Root, maintenanceLockName), filelease.LockLevelMaintenance, false, hooks)
 	if err != nil {
-		return nil, fmt.Errorf("opening maintenance lock: %w", err)
+		return nil, rootrefusal.Lock(fmt.Errorf("opening maintenance lock: %w", err))
 	}
 	if err = ctx.Err(); err != nil {
 		return nil, errors.Join(err, mLock.Discard())

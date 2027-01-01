@@ -111,6 +111,16 @@ func (p Publication) String() string {
 	}
 }
 
+// ParsePublication reads the name String gives. It reports false for another.
+func ParsePublication(name string) (Publication, bool) {
+	for _, publication := range []Publication{PublicationUnknown, PublicationPending, PublicationCommitted, PublicationRejected} {
+		if publication.String() == name {
+			return publication, true
+		}
+	}
+	return PublicationUnknown, false
+}
+
 // Verdict constants.
 const (
 	VerdictCommitted = "committed"

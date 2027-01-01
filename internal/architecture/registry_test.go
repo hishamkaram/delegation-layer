@@ -278,10 +278,6 @@ func exceptions() []exception {
 			why: "returns a proven winner: controlLifetimeWinnerConflict proves before ErrLifetimeRecordConflict, and the failed-proof latch blocks it after a failure",
 		},
 		{
-			rule: "classify/compose", fn: symbol.TaskdirPkg + "optionalTaskEvidenceRecord",
-			why: "report reader: its operand readers (ReadSubmission, ReadSupervisorReceipt, readStartedEvidence) never prove, so no U reaches the fault",
-		},
-		{
 			rule: "proof/callback-output", fn: "internal/remote/payload/collect.CollectFiles",
 			why: rootWhy,
 		},

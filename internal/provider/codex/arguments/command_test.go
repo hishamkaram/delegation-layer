@@ -38,7 +38,7 @@ func TestReviewArgumentsUseExplicitTargetAndReadOnlyMode(t *testing.T) {
 	request.Provider = cxcontract.ReviewProvider
 	request.RequestedConfig.ReviewTarget = &reviewtarget.ReviewTarget{Kind: reviewtarget.ReviewTargetUncommitted}
 	want := []string{
-		"exec", "--json", "--ephemeral", "-c", `approval_policy="never"`,
+		"exec", "--json", "--ephemeral", "-c", `approval_policy="never"`, "-c", `sandbox_mode="read-only"`,
 		"review", "--uncommitted",
 	}
 	args, output, err := ReviewArguments(request)

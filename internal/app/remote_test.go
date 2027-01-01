@@ -622,6 +622,17 @@ func TestRepeatedRemoteDispatchCommandKeepsAnOmittedMode(t *testing.T) {
 	}
 }
 
+// A reply to a saved remote task names the answers file that it cannot read.
+func TestARemoteReplyNamesAnswersThatItCannotRead(t *testing.T) {
+	f := newUnprovenDispatch(t, taskrequest.TaskConfig{Permission: "read-only", Budget: "1m", Interactive: true}, func(own string) string { return own })
+	reply := commandinput.Values{Command: "reply", Root: f.values.Root, TaskID: remoteprotocol.Handle(f.values.TaskID), Answers: filepath.Join(t.TempDir(), "missing.json")}
+	var output bytes.Buffer
+	code := remotecli.Run(reply, f.client, nil, &output, io.Discard)
+	if code == 0 || !strings.Contains(output.String(), `"reason_code":"input_file_not_found"`) || !strings.Contains(output.String(), `"next_action":"correct_request"`) {
+		t.Fatalf("exit %d: %s", code, &output)
+	}
+}
+
 // unprovenDispatch repeats a recorded dispatch whose send marker cannot be
 // proven, so the command stops before it connects.
 type unprovenDispatch struct {

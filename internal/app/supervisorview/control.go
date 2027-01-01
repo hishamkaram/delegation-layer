@@ -6,6 +6,7 @@ import (
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	supervisordiagnostic "github.com/hishamkaram/delegation-layer/internal/supervisor/diagnostic"
 	supervisormaintenance "github.com/hishamkaram/delegation-layer/internal/supervisor/maintenance"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorfailure"
 )
@@ -38,6 +39,18 @@ func Cause(response controlresponse.Envelope, message string, cause error, code 
 		response.SupervisorControl.ReasonCode = supervisordiagnostic.FailureReason(cause)
 	}
 	return response, code, err
+}
+
+// RootCause reports a state root that could not be opened.
+func RootCause(response controlresponse.Envelope, message string, cause error) (controlresponse.Envelope, int, error) {
+	if refused := rootrefusal.Of(cause); refused != nil {
+		markFailure(&response, refused.Error())
+		if response.SupervisorControl != nil {
+			response.SupervisorControl.ReasonCode = refused.ReasonCode
+		}
+		return response, 1, refused
+	}
+	return Cause(response, message, cause, 1)
 }
 
 // Maintenance reports a failed ordinary maintenance

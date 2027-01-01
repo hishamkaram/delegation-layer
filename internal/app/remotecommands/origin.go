@@ -7,12 +7,14 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/failureview"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/internal/cacheview"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/internal/originintent"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/internal/peer"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/internal/upload"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/probe"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/watch"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/remote"
 	"github.com/hishamkaram/delegation-layer/internal/remote/cancelintent"
 	connretry "github.com/hishamkaram/delegation-layer/internal/remote/connection"
@@ -26,6 +28,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/randomid"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
 	taskstatepath "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
 )
 
@@ -46,6 +49,8 @@ type Report struct {
 	Cached        *obscache.Record                             `json:"last_observation,omitempty"`
 	Devices       []string                                     `json:"devices,omitempty"`
 	Diagnostics   []string                                     `json:"diagnostics,omitempty"`
+	ControlFact   *controlresponse.ControlFact                 `json:"control_fact,omitempty"`
+	Failure       *failureview.Failure                         `json:"failure,omitempty"`
 	Error         string                                       `json:"error,omitempty"`
 }
 
@@ -108,7 +113,7 @@ func remoteTaskCLI(ctx context.Context, a originRequest, c Client, root string) 
 	report.TaskID = remoteprotocol.Handle(id)
 	reference, err := remote.OpenReference(ctx, store, id, create)
 	if err != nil {
-		return report, err
+		return report, targetabsence.RemoteTask(store, id, err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, reference.Close()) }()
 	intent, err := originintent.Resolve(ctx, originintent.Request{Input: a.Input, Command: a.Command, OutputDirectory: a.OutputDirectory}, store, id, reference, c.environment)

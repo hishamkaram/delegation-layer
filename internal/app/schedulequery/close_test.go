@@ -2,8 +2,10 @@ package schedulequery
 
 import (
 	"errors"
+	"io/fs"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/scheduleview"
 
+	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
@@ -55,5 +58,15 @@ func TestScheduleQuerySuccessfulCloseKeepsBusyClassification(t *testing.T) {
 	}
 	if !reflect.DeepEqual(result, before) || result.ScheduleQueryError.Code != "database_busy" {
 		t.Fatalf("successful close changed the actual busy refusal: %+v", result)
+	}
+}
+
+func TestScheduleQueryNamesAMissingScheduleOnlyForTheWholeError(t *testing.T) {
+	missing := &contract.NotFoundError{Kind: contract.ScheduleRecord, ID: schedulefixture.ID}
+	if text := Explain(missing, nil); text != missing.Error() {
+		t.Fatalf("the missing schedule is not named: %q", text)
+	}
+	if text := Explain(errors.Join(missing, &fs.PathError{Op: "open", Path: "private", Err: syscall.ENOENT}), nil); strings.Contains(text, schedulefixture.ID) || strings.Contains(text, "private") {
+		t.Fatalf("the schedule hides another missing file: %q", text)
 	}
 }

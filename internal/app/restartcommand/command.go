@@ -37,14 +37,14 @@ func (runtime Runtime) Restart(a commandinput.Values) (result controlresponse.En
 	}
 	root, err := taskstatepath.ResolveRoot(a.Root)
 	if err != nil {
-		return supervisorview.Cause(response, "restart state root is unavailable", err, 1)
+		return supervisorview.RootCause(response, "restart state root is unavailable", err)
 	}
 	options := runtime.Options()
 	ctx, cancel := supervisortime.ControlContext(options)
 	defer cancel()
 	store, err := runtime.Open(ctx, root, false)
 	if err != nil {
-		return supervisorview.Cause(response, "restart requires an existing state root", err, 1)
+		return supervisorview.RootCause(response, "restart requires an existing state root", err)
 	}
 	defer func() {
 		if !storecustody.Retained(resultErr, store) {
@@ -62,13 +62,13 @@ func Preflight(a commandinput.Values, control func() pueue.Options, registry fun
 	response := supervisorview.New("status")
 	root, err := taskstatepath.ResolveRoot(a.Root)
 	if err != nil {
-		return supervisorview.Cause(response, "restart state root is unavailable", err, 1)
+		return supervisorview.RootCause(response, "restart state root is unavailable", err)
 	}
 	ctx, cancel := supervisortime.ControlContext(control())
 	defer cancel()
 	reader, err := taskdir.OpenReadOnlyStoreContext(ctx, root, registry())
 	if err != nil {
-		return supervisorview.Cause(response, "restart preflight requires an existing state root", err, 1)
+		return supervisorview.RootCause(response, "restart preflight requires an existing state root", err)
 	}
 	defer func() {
 		result, exitCode, resultErr = commandfailure.AfterClose(result, exitCode, resultErr, reader.Close())

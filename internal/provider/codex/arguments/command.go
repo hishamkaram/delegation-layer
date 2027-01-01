@@ -81,13 +81,14 @@ func ReviewArguments(request taskspec.TaskRecord) ([]string, int, error) {
 	if err := validateReviewRequest(request); err != nil {
 		return nil, 0, err
 	}
-	// Codex review is a provider-owned read-only subcommand. Its CLI surface
-	// does not accept the ordinary exec sandbox, cwd, color, or output-file
-	// flags; Delegate supplies cwd through exec.Cmd.Dir and consumes JSONL
+	// The review subcommand does not accept the ordinary exec sandbox, cwd,
+	// color, or output-file flags, and by itself it runs commands under the
+	// user's configured sandbox. Delegate sets the read-only sandbox through
+	// configuration, supplies cwd through exec.Cmd.Dir and consumes JSONL
 	// stdout directly. The explicit target selects Codex's built-in review
 	// request, so no prompt argument is appended: Codex rejects a prompt when
 	// --uncommitted, --base, or --commit is present.
-	arguments := []string{"exec", "--json", "--ephemeral", "-c", `approval_policy="never"`}
+	arguments := []string{"exec", "--json", "--ephemeral", "-c", `approval_policy="never"`, "-c", fmt.Sprintf("sandbox_mode=%q", cxcontract.Mode)}
 	arguments = appendModelArguments(arguments, request)
 	arguments = append(arguments, "review")
 	switch request.RequestedConfig.ReviewTarget.Kind {

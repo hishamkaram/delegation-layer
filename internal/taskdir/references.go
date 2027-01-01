@@ -132,6 +132,11 @@ func (r *ReadOnlyStore) ReadRemoteIntentBytes(ctx context.Context, id string) ([
 	return r.store.readBytes(filepath.Join(r.store.Root, "remote-refs", id, "intent.json"), controlrecord.MaxControlRecordSize)
 }
 
+// RemoteReferenceExists is the Store's answer for a passive reader.
+func (r *ReadOnlyStore) RemoteReferenceExists(id string) (bool, error) {
+	return r.store.RemoteReferenceExists(id)
+}
+
 // RemoteReferenceIDs passively lists a bounded page of origin references.
 func (r *ReadOnlyStore) RemoteReferenceIDs(ctx context.Context, after string) (ids []string, next string, resultErr error) {
 	r.store.mu.Lock()

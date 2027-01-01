@@ -18,8 +18,8 @@ export async function installSkillBundle(plans, selected, report) {
     try {
       const fresh = await installSkill({ ...plan, force, report });
       completed.push(plan.target);
-      if (fresh && !force && selected.scope === "global") {
-        await registerGlobalSkill(plan, selected.home, report);
+      if (selected.scope === "global") {
+        await registerGlobalSkill(plan, { home: selected.home, fresh, force }, report);
       }
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : "unknown filesystem failure";

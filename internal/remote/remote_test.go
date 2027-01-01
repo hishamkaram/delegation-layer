@@ -279,7 +279,7 @@ func TestLastObservationFollowsJournalOrderAfterClockRollback(t *testing.T) {
 	}
 	second := first
 	second.Envelope = []byte(`{"publication":"committed"}`)
-	if err := reference.Observe(t.Context(), second); err != nil {
+	if err := keepObservation(t, reference, second); err != nil {
 		t.Fatal(err)
 	}
 	latest, err := reference.LastObservation(t.Context())

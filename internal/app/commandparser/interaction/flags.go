@@ -6,12 +6,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/connector"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/interaction/message"
 	remotelogs "github.com/hishamkaram/delegation-layer/internal/app/commandparser/remote/logs"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/route"
-	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 )
 
 func Register(fs *flag.FlagSet, a *commandinput.Values, watch *string) bool {
@@ -53,7 +53,7 @@ func Validate(a *commandinput.Values, positional []string, watch string, remoteC
 func validateInteractionConnectorGuards(a *commandinput.Values, remoteCancelID string) error {
 	if a.Command == "cancel" || a.Command == "status" || a.Command == "collect" || a.Connector.HasGuards() {
 		if remoteCancelID != "" {
-			if err := recordid.ValidateTaskID(remoteCancelID); err != nil {
+			if err := command.ID("--id", remoteCancelID); err != nil {
 				return err
 			}
 		}

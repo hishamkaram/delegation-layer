@@ -2,6 +2,8 @@ package failure_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/gatewaycommand/nativeupgrade"
@@ -13,6 +15,19 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
+
+// Only the Gateway's own profile owner knows that a profile is absent. Another
+// missing file, such as a state root, never tells a person to connect.
+func TestAnotherMissingFileIsNotAMissingProfile(t *testing.T) {
+	_, absent := deviceclient.GetAccessPolicy(t.Context(), filepath.Join(t.TempDir(), "none"))
+	if got, _, _ := failure.Project(absent); got != failure.NotConnected {
+		t.Fatalf("absent profile = %s", got)
+	}
+	_, missing := os.Stat(filepath.Join(t.TempDir(), "none"))
+	if got, next, _ := failure.Project(missing); got != "gateway_operation_failed" || next != "inspect_same_profile" {
+		t.Fatalf("another missing file = %s, %s", got, next)
+	}
+}
 
 func TestPublicErrorNamesNoVerdictOverAFailedProof(t *testing.T) {
 	proofFailure := errors.Join(prooferr.ErrUncertainDurability, errors.New("injected barrier failure"))

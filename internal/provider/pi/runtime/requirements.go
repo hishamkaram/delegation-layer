@@ -1,11 +1,10 @@
 package runtime
 
 import (
-	"fmt"
-
 	providercli "github.com/hishamkaram/delegation-layer/internal/provider/cli"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	picontract "github.com/hishamkaram/delegation-layer/internal/provider/pi/contract"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
 
 // RuntimeRequirements describes the command-level capabilities used by one Pi
@@ -60,7 +59,7 @@ func LegacyRuntimeRequirements() providercontract.RuntimeCapability {
 func ResolveExecutable(environment []string) (providercli.CLIInfo, error) {
 	info, err := providercli.LocateCLI("pi", environment)
 	if err != nil {
-		return providercli.CLIInfo{}, fmt.Errorf("%w: %w", picontract.ErrUnsupportedProfile, err)
+		return providercli.CLIInfo{}, prooferr.WithClass(picontract.ErrUnsupportedProfile, err)
 	}
 	return info, nil
 }

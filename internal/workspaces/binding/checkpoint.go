@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
@@ -145,7 +146,7 @@ func OrdinaryCheckpointSelection(canonicalCwd string) (workspace.CheckpointSelec
 	}
 	identity, err := wscheckout.DirectoryIdentity(canonicalCwd)
 	if err != nil {
-		return workspace.CheckpointSelection{}, err
+		return workspace.CheckpointSelection{}, config.CwdDenied(err)
 	}
 	return workspace.CheckpointSelection{Kind: workspace.CheckpointOrdinary, Cwd: canonicalCwd, CwdIdentity: &identity}, nil
 }

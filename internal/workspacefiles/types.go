@@ -178,10 +178,12 @@ const (
 // Error deliberately excludes file names, contents and raw OS/Git diagnostics.
 // The wrapped cause is retained for local errors.Is inspection.
 type Error struct {
-	Code      ErrorCode `json:"code"`
-	Stage     string    `json:"stage"`
-	Retryable bool      `json:"retryable"`
-	cause     error
+	Code ErrorCode `json:"code"`
+	// ReasonCode names what made a request unreadable.
+	ReasonCode string `json:"reason_code,omitempty"`
+	Stage      string `json:"stage"`
+	Retryable  bool   `json:"retryable"`
+	cause      error
 }
 
 func (e *Error) Error() string { return "filesystem " + e.Stage + ": " + string(e.Code) }

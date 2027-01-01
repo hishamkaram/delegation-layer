@@ -75,7 +75,7 @@ func openBriefForRead(path string) (*os.File, error) {
 		if errors.Is(err, unix.ELOOP) {
 			return nil, config.ErrBriefNotRegular
 		}
-		return nil, err
+		return nil, &config.UnreachableError{Operand: "brief file", Refusal: config.ErrBriefUnavailable, Cause: err}
 	}
 	f := os.NewFile(uintptr(fd), path)
 	if f == nil {

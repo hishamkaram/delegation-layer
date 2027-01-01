@@ -30,6 +30,16 @@ func (s *Store) openDir(path string) (*os.File, error) {
 	return privatefile.Descend(current, rel, path)
 }
 
+// UnsafeEntry names the saved file or folder whose owner or mode is the whole
+// refusal. Repairing the owner and mode makes such an entry usable again.
+func UnsafeEntry(err error) (name string, folder, ok bool) {
+	unsafe, whole := privatefile.UnsafeOnly(err)
+	if !whole || unsafe.WrongType {
+		return "", false, false
+	}
+	return unsafe.Name(), unsafe.Directory, true
+}
+
 func (s *Store) openFile(path string, flags int) (*os.File, error) {
 	f, _, err := s.openPrivateFile(path, flags)
 	return f, err

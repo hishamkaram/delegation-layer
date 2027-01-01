@@ -53,7 +53,7 @@ func (o *operation) prepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	tasks, err := policy.Choose(state.Preference(request.Installation.Bin), request.Once)
+	tasks, err := policy.Choose(state.Preference(request.Installation.Bin), request.Once, request.KeepTasks)
 	if err != nil {
 		return diagnostic.Policy.Wrap(err)
 	}
@@ -157,9 +157,13 @@ func (o *operation) reopenOffer(ctx context.Context) error {
 	if o.request.Login != "" {
 		return diagnostic.LoginTarget.Wrap(activation.ErrConflict)
 	}
-	if o.request.Once != "" {
-		o.plan.Policy = o.request.Once
-		o.plan.Confirm = o.request.Once == policy.Ask
+	if o.request.Once != "" || o.request.KeepTasks {
+		tasks, err := policy.Choose(o.plan.Policy, o.request.Once, o.request.KeepTasks)
+		if err != nil {
+			return diagnostic.Policy.Wrap(err)
+		}
+		o.plan.Policy = tasks
+		o.plan.Confirm = tasks == policy.Ask
 	}
 	if o.request.Continue && o.plan.Policy != policy.Manual {
 		return diagnostic.Manual.Wrap(activation.ErrConflict)

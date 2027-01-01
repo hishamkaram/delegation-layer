@@ -24,7 +24,7 @@ func (c *Catalog) Lookup(ctx context.Context, ref taskteam.TeamReference) (contr
 		return err
 	})
 	if errors.Is(err, errMissingCatalog) {
-		err = ErrNotFound
+		err = missingTeam(ref)
 	}
 	if err != nil {
 		return contract.Record{}, "", err
@@ -40,7 +40,7 @@ func lookup(ctx context.Context, tx *sql.Tx, ref taskteam.TeamReference) (contra
 WHERE scope = ? AND project_kind = ? AND project_path = ? AND team_id = ?`,
 		key.scope, key.kind, key.path, key.id).Scan(&revision, &data)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && data == nil) {
-		return contract.Record{}, ErrNotFound
+		return contract.Record{}, missingTeam(ref)
 	}
 	if err != nil {
 		return contract.Record{}, unavailable(ctx, "reading Team", err)
@@ -89,10 +89,10 @@ func (c *Catalog) ResolveMember(ctx context.Context, target taskteam.TeamTarget)
 				return nil
 			}
 		}
-		return ErrNotFound
+		return missingMember(target)
 	})
 	if errors.Is(err, errMissingCatalog) {
-		err = ErrNotFound
+		err = missingTeam(target.Team)
 	}
 	if err != nil {
 		return contract.ResolvedMember{}, err

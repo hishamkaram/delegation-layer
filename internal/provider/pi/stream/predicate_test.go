@@ -195,6 +195,20 @@ func TestCurrentPiInterpreterReportsNonzeroProviderExit(t *testing.T) {
 	}
 }
 
+func TestRecordFaultDoesNotBlamePi(t *testing.T) {
+	stdout := pievidence.Stream(pifixture.UUID, "answer", true)
+	seal := pievidence.Seal(picontract.ReferenceForMode(picontract.ModeReadOnly), stdout, nil)
+	seal.Error = "interactive protocol did not complete: delegate could not use its interaction record: lock acquisition busy"
+	var answer bytes.Buffer
+	result, err := NewInterpreter(picontract.ModeReadOnly).Evaluate(predicate.Input{Seal: seal}, pievidence.Evidence{Stdout: stdout}, &answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Verdict != task.VerdictRejected || result.Refusal != "provider-failed: seal_error: "+seal.Error || answer.Len() != 0 || len(result.Diagnostics) == 0 || result.Diagnostics[0].Code != "interaction_record_failed" {
+		t.Fatalf("result=%+v answer=%q", result, answer.String())
+	}
+}
+
 func TestCurrentInterpreterSkipsLargeOpaqueToolArguments(t *testing.T) {
 	opaque := strings.Repeat("x", controlrecord.MaxControlRecordSize+4096)
 	toolMessage := fmt.Sprintf(`{"role":"assistant","content":[{"type":"toolCall","id":"call-large","name":"read","text":1,"text":2,"arguments":{"opaque":%q,"metadata":{"same":1,"same":2}}}],"stopReason":"toolUse"}`, opaque)

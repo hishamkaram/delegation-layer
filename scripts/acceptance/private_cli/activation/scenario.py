@@ -51,6 +51,10 @@ def _wait_for_tasks(fixture, lifetime, receipts, upgrade, gate, active, queued):
     require(ask.get("state") == manual.get("state") == "waiting" and ask.get("tasks") == "ask"
             and manual.get("tasks") == "manual" and before == delegate.resolve(strict=True),
             "unanswered consent or manual policy did not preserve service")
+    kept = upgrade("kept-manual", ("--keep-tasks",), (3,))
+    require(kept.get("state") == "waiting" and kept.get("tasks") == "manual"
+            and kept.get("operation_id") == ask["operation_id"] and before == delegate.resolve(strict=True),
+            "keeping tasks replaced the manual choice of the pending offer")
     operation = ask["operation_id"]
     busy = run_json(delegate, lifetime.env, ["--root", str(fixture.state), "upgrade", "--continue", "--json"],
                     expected=(3,), receipt=receipts / "manual-busy.json", capture_root=lifetime.capture_token)

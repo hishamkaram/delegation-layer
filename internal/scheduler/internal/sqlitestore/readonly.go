@@ -57,8 +57,11 @@ func checkReadOnlyHeader(path string) (resultErr error) {
 	if n == 0 && errors.Is(err, io.EOF) {
 		return errNotInitialized
 	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return &explainedError{message: foreignDatabaseMessage, cause: errors.Join(errForeignDatabase, err)}
+	}
 	if err != nil {
-		return errors.Join(errForeignDatabase, err)
+		return err
 	}
 	if !bytes.Equal(header[:16], []byte("SQLite format 3\x00")) {
 		return errForeignDatabase

@@ -238,6 +238,7 @@ predecessor for an exact-session follow-up. The
 - [Optional Teams and Members](references/command-reference.md#teams)
 - [Remote devices and tasks](references/command-reference.md#remote-tasks)
 - [Task/result decisions](references/result-handling.md), including conditional offline recheck
+- [Refusals that name a wrong path, root or ID](references/refusals.md)
 - [Continuation](references/continuation.md)
 - [Interaction](references/interaction.md)
 - [Watch a task live](references/attach.md)

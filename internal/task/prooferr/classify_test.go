@@ -146,3 +146,31 @@ func TestJoinOutcomeKeepsProofFailureWhenOnlyWrappedCauseIsDisputed(t *testing.T
 		t.Fatalf("uncertainty was decided or lost: %v", got)
 	}
 }
+
+// A class that only stands on a cause is no second cause, so a reader of every
+// leaf sees the cause alone and still finds what stands beside it.
+func TestWithClassAddsNoCause(t *testing.T) {
+	outer := errors.New("outer class")
+	err := prooferr.WithClass(outer, fmt.Errorf("context: %w", prooferr.WithClass(errClassifyClass, errClassifyCause)))
+	if !errors.Is(err, outer) || !errors.Is(err, errClassifyClass) || !errors.Is(err, errClassifyCause) || !prooferr.DecisionIs(err, errClassifyClass) {
+		t.Fatalf("lost a class or the cause: %v", err)
+	}
+	if want := "outer class: context: protected class: independent cause"; err.Error() != want {
+		t.Fatalf("text %q, want %q", err, want)
+	}
+	if !prooferr.Explains(errClassifyCause, err) {
+		t.Fatal("the cause does not explain its own classification")
+	}
+	for name, mixed := range map[string]error{
+		"another fault":    errors.Join(err, syscall.EIO),
+		"detail of class":  errors.Join(err, fmt.Errorf("%w: other detail", outer)),
+		"fault underneath": prooferr.WithClass(outer, errors.Join(errClassifyCause, syscall.EIO)),
+	} {
+		if prooferr.Explains(errClassifyCause, mixed) {
+			t.Errorf("%s: the cause hides what stands beside it", name)
+		}
+	}
+	if disputed := prooferr.WithClass(outer, prooferr.ErrUncertainDurability); prooferr.DecisionIs(disputed, outer) {
+		t.Error("a failed proof was decided as the class")
+	}
+}

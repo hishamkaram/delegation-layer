@@ -6,6 +6,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	remoteprotocol "github.com/hishamkaram/delegation-layer/internal/remote/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
@@ -39,6 +40,20 @@ func ReadRemote(ctx context.Context, root string, registry predicate.Registry, e
 
 	if pinErr := verify(ctx, reader, expected, remoteprotocol.ErrIdentity); pinErr != nil {
 		return nil, errors.Join(pinErr, reader.Close())
+	}
+	return reader, nil
+}
+
+// ReadAgain opens the root for a second look at a task that the caller already
+// read there. It refuses another root that has taken the same path since, so
+// one answer never mixes two roots. A pin already names the root.
+func ReadAgain(ctx context.Context, root, rootID string, registry predicate.Registry, expected *taskdir.RootPin) (*taskdir.ReadOnlyStore, error) {
+	reader, err := ReadRemote(ctx, root, registry, expected)
+	if err != nil {
+		return nil, err
+	}
+	if expected == nil && reader.RootID() != rootID {
+		return nil, prooferr.Classify(taskfault.ErrIdentityMismatch, reader.Close())
 	}
 	return reader, nil
 }

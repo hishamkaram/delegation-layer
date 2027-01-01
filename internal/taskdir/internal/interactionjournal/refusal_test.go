@@ -1,18 +1,22 @@
 package interactionjournal_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/executionfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/interactionfixture"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/interactionjournal"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/taskfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
@@ -98,5 +102,23 @@ func TestOnlyAMessageThatIsTooLargeItselfIsToldSo(t *testing.T) {
 	}
 	if !errors.Is(err, controlrecord.ErrControlRecordTooBig) || errors.Is(err, taskinteraction.ErrInteractionRequest) {
 		t.Fatalf("a full state answered %v", err)
+	}
+}
+
+// A saved event that no writer could have saved is damage of the journal. It is
+// never the refusal of the message or the read that finds it.
+func TestASavedEventThatDoesNotFollowIsDamage(t *testing.T) {
+	_, td := interactionfixture.Start(t, interactionfixture.DefaultBudget)
+	directory := filepath.Join(td.Dir, "interaction")
+	first, err := os.ReadFile(filepath.Join(directory, interactionjournal.Name(1)))
+	testassert.Must(t, err)
+	again := bytes.Replace(first, []byte(`"sequence":1`), []byte(`"sequence":2`), 1)
+	testassert.Must(t, os.WriteFile(filepath.Join(directory, interactionjournal.Name(2)), again, 0o600))
+	_, submitErr := td.SubmitInteractionContext(t.Context(), steer("b", "guidance"), nil)
+	_, _, readErr := td.InteractionEvents(0)
+	for _, err := range []error{submitErr, readErr} {
+		if !errors.Is(err, task.ErrEvidenceFault) || !errors.Is(err, taskinteraction.ErrInteractionConflict) {
+			t.Fatalf("a repeated event answered %v", err)
+		}
 	}
 }

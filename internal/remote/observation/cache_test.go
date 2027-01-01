@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/remote"
@@ -40,7 +41,7 @@ func TestPassiveLastObservationUsesCanonicalOwnerValidation(t *testing.T) {
 	}
 	response := remotetest.ResponseFor(protocol.Request{})
 	response.Identity = intent.Destination
-	if err = reference.Observe(t.Context(), response); err != nil {
+	if _, err = reference.Observe(t.Context(), obscache.Answer{Response: response, ReceivedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	reader, err := taskdir.OpenReadOnlyStoreContext(t.Context(), store.Root, predicate.Default())

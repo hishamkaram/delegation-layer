@@ -1,6 +1,7 @@
 package userfixture
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/hishamkaram/delegation-layer/internal/execution/transport"
@@ -11,7 +12,7 @@ import (
 
 // Protocol is a line protocol: "ask ID" opens a question, "offer ID" opens one
 // whose options have values, "resolved ID" confirms either and "done" ends the
-// turn. "blocked" and "resumed" report whether the provider can go on.
+// turn. "size N" opens a question whose text has N bytes. "blocked" and "resumed" report whether the provider can go on.
 type Protocol struct {
 	Done bool
 	// EncodeFault refuses every message the provider would be sent.
@@ -27,6 +28,13 @@ func (p *Protocol) Receive(line []byte) (transport.InteractionUpdate, error) {
 		return transport.InteractionUpdate{Events: []taskinteraction.InteractionEvent{{Kind: "request", Request: &request}}}, nil
 	case "offer":
 		request := taskinteraction.InteractionRequest{ID: id, TurnID: "turn-1", Questions: []taskinteraction.InteractionQuestion{{ID: "mode", Text: "Which mode?", Choices: []choice.Choice{{Label: "Fast mode", Value: "opt-7"}, {Label: "Safe mode", Value: "opt-9"}}}}}
+		return transport.InteractionUpdate{Events: []taskinteraction.InteractionEvent{{Kind: "request", Request: &request}}}, nil
+	case "size":
+		size, err := strconv.Atoi(id)
+		if err != nil {
+			return transport.InteractionUpdate{}, err
+		}
+		request := taskinteraction.InteractionRequest{ID: "size-" + id, TurnID: "turn-1", Questions: []taskinteraction.InteractionQuestion{{ID: "choice", Text: strings.Repeat("q", size), FreeText: true}}}
 		return transport.InteractionUpdate{Events: []taskinteraction.InteractionEvent{{Kind: "request", Request: &request}}}, nil
 	case "resolved":
 		return transport.InteractionUpdate{Events: []taskinteraction.InteractionEvent{{Kind: "resolved", RequestID: id}}}, nil

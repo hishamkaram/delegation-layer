@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -226,6 +227,130 @@ func TestTaskHistoryCursorExcludesRemoteRowsAndDoesNotRepeat(t *testing.T) {
 	}
 	if len(seen) != 2 {
 		t.Fatalf("local history omitted a known local task: %v", seen)
+	}
+}
+
+func TestARefusedHistoryQueryBlamesTheCursorOnlyForItsOwnFault(t *testing.T) {
+	_, reader, root := nativeReader(t)
+	for want, request := range map[string]taskread.Request{
+		"The cursor does not belong to this read.": {Cursor: "unknown"},
+		"Check its filters and its cursor":         {Admission: "unknown filter"},
+	} {
+		request.Operation, request.ExpectedRoot, request.Limit = taskread.List, root, 1
+		_, _, err := reader.Read(t.Context(), request)
+		var failure *taskread.Error
+		if !errors.As(err, &failure) || failure.Code != taskread.InvalidCursor || !strings.Contains(failure.Error(), want) {
+			t.Errorf("%v, want %q", err, want)
+		}
+	}
+}
+
+// Damage of one task's records is the only fault that says the task exists.
+func TestADamagedTaskSaysThatItsOwnRecordsAre(t *testing.T) {
+	store, reader, root := nativeReader(t)
+	id := strings.Repeat("a", 32)
+	td, _ := testsupport.NewAppTaskInStore(t, store, id, false, nil)
+	if err := os.WriteFile(filepath.Join(td.Dir, "meta.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := reader.Read(t.Context(), taskread.Request{Operation: taskread.Show, ExpectedRoot: root, TaskID: id})
+	var failure *taskread.Error
+	if !errors.As(err, &failure) || failure.Code != taskread.EvidenceInvalid || !strings.HasPrefix(failure.Error(), "The task exists, but its saved records") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// A file that others can read is refused for its mode, which the reader can
+// repair; its content is not called damaged.
+func TestAnUnsafeTaskFileNamesItsModeAndNotItsContent(t *testing.T) {
+	store, reader, root := nativeReader(t)
+	id := strings.Repeat("a", 32)
+	td, _ := testsupport.NewAppTaskInStore(t, store, id, true, nil)
+	meta := filepath.Join(td.Dir, "meta.json")
+	for _, test := range []struct {
+		path, want string
+		mode, kept os.FileMode
+	}{
+		{meta, "Delegate refuses the saved file meta.json: it must belong to you with mode 0600. Check its owner, then run chmod 0600 on it", 0o644, 0o600},
+		// The reader of this record adds the evidence class to an error that has it.
+		{filepath.Join(td.Dir, "provider.started.json"), "Delegate refuses the saved file provider.started.json", 0o644, 0o600},
+		{td.Dir, "Delegate refuses the saved folder " + id + ": it must belong to you with mode 0700. Check its owner, then run chmod 0700 on it", 0o755, 0o700},
+	} {
+		if err := os.Chmod(test.path, test.mode); err != nil {
+			t.Fatal(err)
+		}
+		requireInvalidEvidence(t, reader, root, id, test.want)
+		if err := os.Chmod(test.path, test.kept); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := reader.Read(t.Context(), taskread.Request{Operation: taskread.Show, ExpectedRoot: root, TaskID: id}); err != nil {
+		t.Fatalf("the named repair does not work: %v", err)
+	}
+}
+
+// Each reader above the file adds a class of its own, and none of them hides
+// what is wrong with the file.
+func TestEveryUnsafeEntryOfAPublishedTaskIsNamed(t *testing.T) {
+	store, reader, root := nativeReader(t)
+	id := strings.Repeat("a", 32)
+	td, _ := testsupport.NewAppTaskInStore(t, store, id, true, nil)
+	if _, err := taskcollectattempt.CollectAttemptContext(t.Context(), td, predicateref.FixturePredicateRef()); err != nil {
+		t.Fatal(err)
+	}
+	refused := 0
+	for _, entry := range []string{"task.json", "meta.json", "brief.md", "provider.started.json", "provider.exit", "outcome.json", "result.txt", "raw/stdout", "raw/stderr", "raw"} {
+		path := filepath.Join(td.Dir, entry)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Chmod(path, info.Mode().Perm()|0o044); err != nil {
+			t.Fatal(err)
+		}
+		for _, operation := range []taskread.Operation{taskread.Show, taskread.Events, taskread.Logs} {
+			_, _, err = reader.Read(t.Context(), taskread.Request{Operation: operation, ExpectedRoot: root, TaskID: id, Stream: "stdout", Limit: 64})
+			var failure *taskread.Error
+			if !errors.As(err, &failure) || failure.Code != taskread.EvidenceInvalid {
+				// This view does not read the entry.
+				continue
+			}
+			refused++
+			if !strings.Contains(failure.Error(), " "+filepath.Base(entry)+": it must belong to you") {
+				t.Errorf("%s of %s: %v", operation, entry, failure)
+			}
+		}
+		if err = os.Chmod(path, info.Mode().Perm()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if refused < 10 {
+		t.Fatalf("only %d reads were refused", refused)
+	}
+}
+
+// Only a read that found the task may say that it exists.
+func TestDamageBeforeTheTaskWasFoundDoesNotSayThatItExists(t *testing.T) {
+	store, reader, root := nativeReader(t)
+	id := strings.Repeat("a", 32)
+	retired := filepath.Join(store.Root, ".retention", "ids", id+".json")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(retired), 0o700), os.WriteFile(retired, []byte("{}"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	requireInvalidEvidence(t, reader, root, id, "Saved records that this command needs")
+	tasks := filepath.Join(store.Root, "tasks")
+	if err := errors.Join(os.Remove(retired), os.Mkdir(tasks, 0o700), os.Chmod(tasks, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	requireInvalidEvidence(t, reader, root, id, "Delegate refuses the saved folder tasks")
+}
+
+func requireInvalidEvidence(t *testing.T, reader taskread.Reader, root, id, want string) {
+	t.Helper()
+	_, _, err := reader.Read(t.Context(), taskread.Request{Operation: taskread.Show, ExpectedRoot: root, TaskID: id})
+	var failure *taskread.Error
+	if !errors.As(err, &failure) || failure.Code != taskread.EvidenceInvalid || !strings.HasPrefix(failure.Error(), want) {
+		t.Fatalf("%v, want %q", err, want)
 	}
 }
 

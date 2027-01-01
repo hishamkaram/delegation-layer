@@ -8,9 +8,11 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskmeta "github.com/hishamkaram/delegation-layer/internal/task/metarecord"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/dirscan"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/prepared"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/stagename"
 )
 
 func (td *TaskDir) prepareSetContext(ctx context.Context, brief, reqData, metaData []byte) error {
@@ -51,6 +53,33 @@ func (td *TaskDir) prepareSetContext(ctx context.Context, brief, reqData, metaDa
 	}
 	_, _, _, _, err = td.loadAndValidatePreparedSetContext(ctx)
 	return err
+}
+
+// CreationUnfinished reports that the directory of a task holds only what its
+// creation writes, and not yet every prepared record. Nothing was submitted or
+// launched for it: the creation still runs or was interrupted. Any other entry
+// is evidence of later work, so a record missing beside it is damage.
+func (s *Store) CreationUnfinished(ctx context.Context, id string) (bool, error) {
+	exists, err := s.TaskEntryExists(id)
+	if err != nil || !exists {
+		return false, err
+	}
+	directory, err := s.openDir(filepath.Join(s.Root, "tasks", id))
+	if err != nil {
+		return false, err
+	}
+	prepared, later := 0, false
+	err = dirscan.Scan(ctx.Err, directory, func(name string) error {
+		switch name {
+		case ".admission.lock", ".run.lock":
+		case "brief.md", "task.json", "meta.json":
+			prepared++
+		default:
+			later = later || !stagename.Recognized(name)
+		}
+		return nil
+	})
+	return err == nil && !later && prepared < 3, err
 }
 
 // launchGuarded reports whether submission or launch began. Both follow a

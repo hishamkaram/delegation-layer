@@ -23,10 +23,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/tasktarget"
 )
 
-func collect(a Arguments, deps storeDependencies) commandResult {
-	return collectContext(context.Background(), a, deps)
-}
-
 func collectContext(ctx context.Context, a Arguments, deps storeDependencies) (result commandResult) {
 	defer func() { result.connectorOutput = a.connectorOutput }()
 	response := controlresponse.New("collect")
@@ -44,7 +40,7 @@ func collectContext(ctx context.Context, a Arguments, deps storeDependencies) (r
 	defer func() { closeObservationStore(&result, store) }()
 	td, err := store.OpenTask(a.TaskID)
 	if err != nil {
-		return failed(response, tasktarget.Classify(ctx, store, a.TaskID, err), 1)
+		return failed(response, tasktarget.LocalError(ctx, store, a.TaskID, "collect", err), 1)
 	}
 	defer func() { mergeCommandClose(&result, td.Close) }()
 	contextGuard, guardErr := connectorrequest.Borrow(ctx, a.Values, a.connectorOrigin, store, td)
@@ -74,6 +70,22 @@ func collectContext(ctx context.Context, a Arguments, deps storeDependencies) (r
 		return commandOutcome(collectionview.Completed(response, observed.Completion, root, err, providersession.Status(ctx, td, observed.Completion.Outcome)))
 	}
 	return commandOutcome(collectionview.Pending(response, observed, err))
+}
+
+// collectCommand also says what the task is doing when the collection ends
+// before the result: a caller that waits must see when nobody works on the task.
+// The Gateway gets the same answer as before.
+func collectCommand(ctx context.Context, a Arguments, deps Dependencies) commandResult {
+	result := collectContext(ctx, a, deps.storeDependencies())
+	if result.code != 3 || result.err != nil || a.Connector.ExpectedRoot != "" {
+		return result
+	}
+	root, err := statepath.ResolveRoot(a.Root)
+	if err != nil {
+		return failed(result.response, err, 1)
+	}
+	result.response.Activity = observeActivity(ctx, root, result.response.RootID, a.TaskID, deps)
+	return result
 }
 
 func (deps storeDependencies) collectionOptions(watch time.Duration) collection.CollectionOptions {

@@ -147,8 +147,16 @@ func (r *Reference) LastObservation(ctx context.Context) (obscache.Record, error
 	return taskdir.ControlValue(r.observation(ctx), obscache.Latest)
 }
 
-func (r *Reference) Observe(ctx context.Context, response protocol.Response) error {
-	return obscache.Save(ctx, r.records, response)
+// NewestObservation names the newest kept observation before a request is
+// sent, so that its answer can be ordered among those kept meanwhile.
+func (r *Reference) NewestObservation(ctx context.Context) (uint64, error) {
+	return taskdir.ControlValue(r.observation(ctx), obscache.Newest)
+}
+
+// Observe offers one answer to the observation cache, which keeps it unless it
+// may describe an older state than an answer already kept.
+func (r *Reference) Observe(ctx context.Context, answer obscache.Answer) (obscache.Placement, error) {
+	return obscache.Save(ctx, r.records, answer)
 }
 
 // sendVisible classifies a failed exchange and selects nothing: a visible

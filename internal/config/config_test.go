@@ -355,3 +355,29 @@ func TestCanonicalDirectoryReadRejectsNonDirectories(t *testing.T) {
 		})
 	}
 }
+
+// A working directory must be searchable; a provider may use one it cannot list.
+func TestAWorkingDirectoryMustBeSearchable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permissions do not bind the root user")
+	}
+	for mode, usable := range map[os.FileMode]bool{0: false, 0o444: false, 0o311: true, 0o500: true} {
+		t.Run(mode.String(), func(t *testing.T) {
+			base := t.TempDir()
+			work := filepath.Join(base, "work")
+			if err := errors.Join(os.Mkdir(work, 0o700), os.Chmod(work, mode)); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Chmod(work, 0o700); err != nil {
+					t.Error(err)
+				}
+			})
+			_, _, err := ValidateDirectories(filepath.Join(base, "state"), work)
+			var refused *UnreachableError
+			if usable && err != nil || !usable && (!errors.As(err, &refused) || !errors.Is(err, ErrInvalidCwd) || !errors.Is(err, os.ErrPermission)) {
+				t.Fatalf("usable %t: %v", usable, err)
+			}
+		})
+	}
+}

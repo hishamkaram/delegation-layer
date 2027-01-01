@@ -17,6 +17,9 @@ same connection also carries [replies and guidance](#send-messages) to the task.
 works for running and finished tasks, whichever command created them. `remote:ID` is
 refused: run attach on the machine that runs the task, with that machine's task ID.
 
+Questions, replies and guidance need a task that was started with `--interactive`. Any
+other task can only be watched, and continued once it has ended.
+
 ## In a terminal
 
 Without `--json`, attach shows the task as a conversation: what the agent writes, its
@@ -215,9 +218,10 @@ for a closed window).
 | --- | --- |
 | `task_state_unknown` | For 5 seconds the records did not prove what happened; `reason_code` says why, for example `records_unreadable`. |
 | `log_object_replaced`, `log_truncated` | The output file was replaced or shortened, so the stream cannot continue. |
-| `task_evidence_invalid` | The task exists, but something it saved is missing, changed or contradicts the rest. |
-| `observation_failed` | A record could not be read or decoded, for example because it is damaged or because of a permission or disk error. |
-| `task_not_found`, `task_pruned` | There is no such task, or its history was removed. |
+| `task_evidence_invalid` | A saved record is missing, changed, contradicts the rest, or has an unsafe owner or mode; `message` says what is known. |
+| `observation_failed` | A record could not be read or decoded, for example because it is damaged or because of a permission or disk error. A `reason_code` that starts with `state_root_` means that the state root cannot be used; `message` says why. |
+| `task_not_found` | The state root has no task with this ID. Check the ID and `--root`. |
+| `task_pruned` | The history of the task was removed. |
 
 An `observation_failed` with `stage: input` means that standard input could not be read.
 

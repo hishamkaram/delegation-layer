@@ -78,6 +78,12 @@ func (e *StoppedError) Error() string {
 
 func (e *StoppedError) Unwrap() error { return e.Cause }
 
+// EmitError is a refusal of the receiver. It says nothing about the task.
+type EmitError struct{ Cause error }
+
+func (e *EmitError) Error() string { return "sending a record: " + e.Cause.Error() }
+func (e *EmitError) Unwrap() error { return e.Cause }
+
 type session struct {
 	store     *taskdir.ReadOnlyStore
 	catalog   provider.Catalog
@@ -101,9 +107,28 @@ type session struct {
 
 // Run sends records until the task ends and returns the exit status. Beside an
 // error it returns the cursor to continue with, if the watch had started.
+// A failed read of the store that is only an absence means that it has no such
+// task.
 func Run(ctx context.Context, store *taskdir.ReadOnlyStore, catalog provider.Catalog, id string, options Options, emit Emit) (exit int, after string, resultErr error) {
+	exit, after, err := run(ctx, store, catalog, id, options, emit)
+	if !readFault(err) {
+		return exit, after, err
+	}
+	return exit, after, damagedNotMissing(ctx, store, id, err)
+}
+
+// readFault reports an error of the task's records alone. An absence that the
+// receiver or the input met is not theirs, and an unproven end names its own.
+func readFault(err error) bool {
+	var refused *EmitError
+	var broken *input.ReadError
+	var stopped *StoppedError
+	return !errors.As(err, &refused) && !errors.As(err, &broken) && !errors.As(err, &stopped)
+}
+
+func run(ctx context.Context, store *taskdir.ReadOnlyStore, catalog provider.Catalog, id string, options Options, emit Emit) (exit int, after string, resultErr error) {
 	saved, err := store.ReadTaskReadRecords(ctx, id)
-	if err = damagedNotMissing(ctx, store, id, err); err != nil {
+	if err != nil {
 		return 1, "", fmt.Errorf("reading the request of task %s: %w", id, err)
 	}
 	s := &session{store: store, catalog: catalog, request: saved.Request, emit: emit, input: options.Input, submit: options.Submit, form: record.NativeOnly, journal: newJournal(store, id)}
@@ -144,7 +169,7 @@ func damagedNotMissing(ctx context.Context, store *taskdir.ReadOnlyStore, id str
 		return errors.Join(err, existsErr)
 	}
 	// The cause stays text: wrapped, it would still say that the task is absent.
-	return fmt.Errorf("%w: a record that defines the task is missing: %s", task.ErrEvidenceFault, err.Error())
+	return fmt.Errorf("%w: a record of the task is missing: %s", task.ErrEvidenceFault, err.Error())
 }
 
 // start chooses every starting place before the first record is sent.
@@ -316,7 +341,10 @@ func (s *session) send(sent record.Record) error {
 		return err
 	}
 	sent.TaskID, sent.Cursor = s.request.TaskID, encoded
-	return s.emit(sent)
+	if err = s.emit(sent); err != nil {
+		return &EmitError{Cause: err}
+	}
+	return nil
 }
 
 // sendJournal sends the new events and reports whether stdout moved with them.

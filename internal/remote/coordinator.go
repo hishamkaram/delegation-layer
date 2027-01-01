@@ -9,6 +9,7 @@ import (
 	peercheck "github.com/hishamkaram/delegation-layer/internal/remote/capability"
 	connretry "github.com/hishamkaram/delegation-layer/internal/remote/connection"
 	"github.com/hishamkaram/delegation-layer/internal/remote/intentrecord"
+	obscache "github.com/hishamkaram/delegation-layer/internal/remote/observation"
 	"github.com/hishamkaram/delegation-layer/internal/remote/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/resourceadmission"
 	"github.com/hishamkaram/delegation-layer/internal/task"
@@ -19,6 +20,11 @@ import (
 const (
 	DefaultTransferTimeout     = 15 * time.Minute
 	DefaultTransferIdleTimeout = 30 * time.Second
+
+	// The caller already has its answer and waits no longer than this for the
+	// current state to be recorded.
+	currentStateTimeout  = 10 * time.Second
+	currentStateAttempts = 3
 )
 
 var ErrAdmissionRejected = prooferr.NewVerdict("remote admission was rejected before task creation")
@@ -66,7 +72,8 @@ func (c Coordinator) Dispatch(ctx context.Context, reference *Reference) (protoc
 			return nil
 		}
 	}
-	response, err := c.Call(ctx, request)
+	answer, err := c.ask(ctx, reference, request)
+	response := answer.Response
 	if response.TaskRecord == "not_created" {
 		return response, prooferr.Classify(ErrAdmissionRejected, reference.recordRejection(ctx, digest, response))
 	}
@@ -77,11 +84,11 @@ func (c Coordinator) Dispatch(ctx context.Context, reference *Reference) (protoc
 		if operation == protocol.Admit && !response.Existing {
 			// Later attempts only look for the task, so keep this answer: a
 			// refusal it carries is not reported again.
-			response = cacheRemoteObservation(ctx, reference, response)
+			response = c.cacheRemoteObservation(ctx, reference, request, answer)
 		}
 		return response, acceptanceReceiptFailure(ctx, reference, digest, err)
 	}
-	return cacheRemoteObservation(ctx, reference, response), nil
+	return c.cacheRemoteObservation(ctx, reference, request, answer), nil
 }
 
 func (c Coordinator) Reconcile(ctx context.Context, reference *Reference) (protocol.Response, error) {
@@ -93,7 +100,9 @@ func (c Coordinator) Reconcile(ctx context.Context, reference *Reference) (proto
 		return read.rejected(), ErrAdmissionRejected
 	}
 	intent, digest, brief := read.intent, read.digest, read.brief
-	response, err := c.Call(ctx, protocol.Request{Version: protocol.ProtocolVersion, Operation: protocol.Reconcile, IntentSHA256: digest, Expected: &intent.Destination, Root: intent.Destination.Root, TaskID: intent.TaskID, Intent: &intent, Data: brief})
+	request := protocol.Request{Version: protocol.ProtocolVersion, Operation: protocol.Reconcile, IntentSHA256: digest, Expected: &intent.Destination, Root: intent.Destination.Root, TaskID: intent.TaskID, Intent: &intent, Data: brief}
+	answer, err := c.ask(ctx, reference, request)
+	response := answer.Response
 	if response.TaskRecord == "not_created" {
 		return response, prooferr.Classify(ErrAdmissionRejected, reference.recordRejection(ctx, digest, response))
 	}
@@ -103,7 +112,7 @@ func (c Coordinator) Reconcile(ctx context.Context, reference *Reference) (proto
 	if err = reference.recordAcceptance(ctx, intent, digest, response); err != nil {
 		return response, acceptanceReceiptFailure(ctx, reference, digest, err)
 	}
-	return cacheRemoteObservation(ctx, reference, response), nil
+	return c.cacheRemoteObservation(ctx, reference, request, answer), nil
 }
 
 func (c Coordinator) Observe(ctx context.Context, reference *Reference, operation protocol.Operation, after uint64, watchNanos int64) (protocol.Response, error) {
@@ -119,11 +128,11 @@ func (c Coordinator) Observe(ctx context.Context, reference *Reference, operatio
 		return protocol.Response{}, err
 	}
 	request := protocol.Request{IntentSHA256: digest, Version: protocol.ProtocolVersion, Operation: operation, Expected: &intent.Destination, Root: intent.Destination.Root, TaskID: intent.TaskID, After: after, WatchNanos: watchNanos}
-	response, err := c.Call(ctx, request)
+	answer, err := c.ask(ctx, reference, request)
 	if err != nil {
-		return response, err
+		return answer.Response, err
 	}
-	return cacheRemoteObservation(ctx, reference, response), nil
+	return c.cacheRemoteObservation(ctx, reference, request, answer), nil
 }
 
 func (c Coordinator) Control(ctx context.Context, reference *Reference, operation protocol.Operation, control protocol.Control) (protocol.Response, error) {
@@ -146,11 +155,12 @@ func (c Coordinator) Control(ctx context.Context, reference *Reference, operatio
 	if err != nil {
 		return protocol.Response{}, err
 	}
-	response, err := c.Call(ctx, protocol.Request{IntentSHA256: digest, Version: protocol.ProtocolVersion, Operation: operation, Expected: &intent.Destination, Root: intent.Destination.Root, TaskID: intent.TaskID, Control: &sent})
+	request := protocol.Request{IntentSHA256: digest, Version: protocol.ProtocolVersion, Operation: operation, Expected: &intent.Destination, Root: intent.Destination.Root, TaskID: intent.TaskID, Control: &sent}
+	answer, err := c.ask(ctx, reference, request)
 	if err != nil {
-		return response, err
+		return answer.Response, err
 	}
-	response = cacheRemoteObservation(ctx, reference, response)
+	response := c.cacheRemoteObservation(ctx, reference, request, answer)
 	if control.HasAuthor() && !sent.HasAuthor() {
 		response.Diagnostics = append(response.Diagnostics, author.NotRecorded)
 	}
@@ -208,13 +218,53 @@ func admissionUncertainty(ctx context.Context, reference *Reference, digest stri
 	return cause
 }
 
+// ask sends one request about the reference's task and notes the facts the
+// observation cache orders its answer by. A cache fault never stops the request:
+// the answer then follows no kept observation, and the cache decides what that
+// allows.
+func (c Coordinator) ask(ctx context.Context, reference *Reference, request protocol.Request) (obscache.Answer, error) {
+	preceding, err := reference.NewestObservation(ctx)
+	if err != nil {
+		preceding = 0
+	}
+	response, err := c.Call(ctx, request)
+	return obscache.Answer{Response: response, Preceding: preceding, ReceivedAt: time.Now()}, err
+}
+
 // Observation records are a bounded cache, never admission or control authority.
-// A cache fault must not erase a verified destination result after it settles.
-func cacheRemoteObservation(ctx context.Context, reference *Reference, response protocol.Response) protocol.Response {
-	if err := reference.Observe(ctx, response); err != nil {
+// A cache fault must not erase a verified destination result after it settles,
+// so the caller always gets the answer to its own request.
+func (c Coordinator) cacheRemoteObservation(ctx context.Context, reference *Reference, request protocol.Request, answer obscache.Answer) protocol.Response {
+	response := answer.Response
+	placement, err := reference.Observe(ctx, answer)
+	if err == nil && placement == obscache.Unordered {
+		err = c.observeCurrent(ctx, reference, request)
+	}
+	if err != nil {
 		response.Diagnostics = append(response.Diagnostics, "observation_cache_write_failed")
 	}
 	return response
+}
+
+// observeCurrent asks for the task's state after answers that cannot be ordered,
+// such as a long poll that another command's answer overtook. Dropping one could
+// leave a state that a later answer never corrects, like running after a time
+// out. A plain status is short, so another answer rarely overlaps it as well.
+func (c Coordinator) observeCurrent(ctx context.Context, reference *Reference, request protocol.Request) error {
+	ctx, cancel := context.WithTimeout(ctx, currentStateTimeout)
+	defer cancel()
+	status := protocol.Request{IntentSHA256: request.IntentSHA256, Version: request.Version, Operation: protocol.Status, Expected: request.Expected, Root: request.Root, TaskID: request.TaskID}
+	for range currentStateAttempts {
+		answer, err := c.ask(ctx, reference, status)
+		if err != nil {
+			return err
+		}
+		placement, err := reference.Observe(ctx, answer)
+		if err != nil || placement != obscache.Unordered {
+			return err
+		}
+	}
+	return errors.New("every answer about the current state overlapped another one")
 }
 
 // Call executes a typed preparation or transfer operation with bounded transport retries.

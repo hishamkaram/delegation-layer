@@ -3,14 +3,12 @@ package taskread
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"github.com/hishamkaram/delegation-layer/internal/pueue/commandstatus"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/askedquestion"
-	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/selection"
@@ -20,6 +18,7 @@ import (
 	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/logrange"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 	taskcurrentqueue "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/currentqueue"
 )
 
@@ -83,10 +82,20 @@ type Error struct {
 	NextAction string `json:"next_action"`
 	// WinnerMessageID names the reply that already answered the request.
 	WinnerMessageID string `json:"winner_message_id,omitempty"`
-	cause           error
+	// Message is the public text of a cause that says more than its code.
+	Message string `json:"-"`
+	cause   error
 }
 
-func (e *Error) Error() string { return string(e.Code) + ": " + e.Stage }
+func (e *Error) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	if message := reasonMessages[e.ReasonCode]; message != "" {
+		return message
+	}
+	return publicMessages[e.Code]
+}
 func (e *Error) Unwrap() error { return e.cause }
 
 func Failure(code Code, stage string, cause error) *Error {
@@ -103,21 +112,33 @@ func Classify(stage string, err error) *Error {
 		result.NextAction = "none"
 		return result
 	}
+	if refused := rootrefusal.Of(err); refused != nil {
+		// Nothing below the root was read, so no evidence class applies.
+		result := Failure(ObservationFailed, stage, err)
+		if refused.ReasonCode == rootrefusal.SchemaUnsupported {
+			result.Code = UnsupportedFeature
+		}
+		result.ReasonCode, result.Message = refused.ReasonCode, refused.Error()
+		return result
+	}
 	code := classifyControlFault(stage, err)
 	result := Failure(code, stage, err)
 	if code == ControlBusy || code == ObservationTimeout || (code == ObservationFailed && prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, commandstatus.ErrStatusTransient) })) {
 		result.NextAction = "retry_later"
 	}
 	explainRefusal(result)
+	explainCause(result)
 	return result
 }
 
-// explainRefusal adds what a refused message's sender can act on. Its code was
+// explainRefusal adds what the refused caller can act on. Its code was
 // chosen only because no other fault is present.
 func explainRefusal(result *Error) {
 	var answered *taskinteraction.ReplyConflictError
 	var unavailable *taskinteraction.UnavailableError
 	switch {
+	case result.Code == UnsupportedFeature && prooferr.Explains(taskdir.ErrConnectorDisabled, result.cause):
+		result.ReasonCode, result.Message = ConnectorNotEnabled, connectorNotEnabledMessage
 	case result.Code == InteractionRequestInvalid:
 		explainInvalidRequest(result)
 	case result.Code == InteractionConflict && errors.As(result.cause, &answered):
@@ -133,6 +154,7 @@ func explainRefusal(result *Error) {
 // explainInvalidRequest names what is wrong with the message itself.
 func explainInvalidRequest(result *Error) {
 	var tooLarge *taskinteraction.TooLargeError
+	var replaced *askedquestion.ReplacedError
 	switch {
 	case errors.As(result.cause, &tooLarge):
 		result.ReasonCode, result.NextAction = MessageTooLarge, "correct_request"
@@ -142,7 +164,7 @@ func explainInvalidRequest(result *Error) {
 		result.ReasonCode, result.NextAction = AnswerIsOptionLabel, "correct_request"
 	case errors.Is(result.cause, selection.ErrMismatch):
 		result.ReasonCode, result.NextAction = AnswersDoNotMatch, "correct_request"
-	case errors.Is(result.cause, askedquestion.ErrReplaced):
+	case errors.As(result.cause, &replaced):
 		result.ReasonCode, result.NextAction = QuestionReplaced, "correct_request"
 	case errors.Is(result.cause, dismissal.ErrNotDismissible):
 		result.ReasonCode, result.NextAction = QuestionNeedsAnswer, "correct_request"
@@ -185,12 +207,9 @@ func interactionRefusal(err error) (Code, bool) {
 		{taskinteraction.ErrInteractionClosed, InteractionClosed},
 		{taskinteraction.ErrInteractionRequest, InteractionRequestInvalid},
 	}
-	details := []error{author.ErrInvalid, choice.ErrInvalid, choice.ErrLabel, choice.ErrValuesNotShown, selection.ErrInvalid, selection.ErrMismatch, dismissal.ErrInvalid, dismissal.ErrNotDismissible, askedquestion.ErrReplaced}
 	for _, refusal := range refusals {
 		if errors.Is(err, refusal.cause) {
-			return refusal.code, prooferr.AllErrorCauses(err, func(cause error) bool {
-				return errors.Is(cause, refusal.cause) || slices.ContainsFunc(details, func(detail error) bool { return errors.Is(cause, detail) })
-			})
+			return refusal.code, taskinteraction.RefusedOnly(err, refusal.cause)
 		}
 	}
 	return "", false

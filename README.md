@@ -109,7 +109,7 @@ dated history and safe shutdown.
 | Exact-session continuation | Follow up in the recorded provider conversation. | Available | [Continuation](skills/agent-integration/references/continuation.md) |
 | Native clarification | Answer questions and steer supported active turns. | Available | [Interaction](skills/agent-integration/references/interaction.md) |
 | Task state and question alerts | See in one word what a task is doing, and get a desktop alert when it asks you something. | Available | [Task state](skills/agent-integration/references/result-handling.md#task-control-response) · [Alerts](skills/agent-integration/references/interaction.md#question-alerts) |
-| Live conversation | Follow what a task says, does and asks, answer and guide it, leave and come back, and continue it once it has ended: in the terminal with `delegate attach` or beside the task list of `delegate tui`, or from any app over one JSON connection. | Available; output of every provider in a common form | [Attach](skills/agent-integration/references/attach.md) |
+| Live conversation | Follow what a task says, does and asks, answer and guide it, leave and come back, and continue it once it has ended: in the terminal with `delegate attach` or beside the task list of `delegate tui`, or from any app over one JSON connection. Questions and guidance need a task started with `--interactive`. | Available; output of every provider in a common form | [Attach](skills/agent-integration/references/attach.md) |
 | Managed Git workspaces | Separate parallel writes and review captured changes before landing them. | Available | [Workspaces](skills/agent-integration/references/workspaces.md) |
 | Remote tasks over SSH | Reconnect to the same task, inspect bounded logs, transfer selected files, and explicitly retire retained bytes. | Available | [Remote workflow](docs/remote-delegation.md) |
 | Recurring background tasks | Run immutable schedules with health, optional failure hooks and bounded opt-in quota holds. | Available | [Schedule reliability](skills/agent-integration/references/command-reference.md#schedule-reliability) |
@@ -182,6 +182,7 @@ finish, run `delegate upgrade --set-default wait` before updating. Use
 Use your usual Homebrew or global npm update, or `delegate upgrade` for a
 managed shell installation. Compatible running hosts check for package changes.
 With no host running, activation waits for the next command that starts work.
+Opening `delegate tui` or `delegate attach` does not count as one.
 Delegate pauses admission and restores previously active managed services.
 See [installation and recovery](docs/installation.md#updates) for older builds,
 manual control and the difference between a package update and activation.

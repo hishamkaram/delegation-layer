@@ -52,6 +52,7 @@ import (
 	taskoutcome "github.com/hishamkaram/delegation-layer/internal/task/outcome"
 	taskpayload "github.com/hishamkaram/delegation-layer/internal/task/payload"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 )
 
@@ -101,8 +102,8 @@ type Envelope struct {
 	Team            *taskteam.TeamContext `json:"team,omitempty"`
 	ParentTaskID    string                `json:"parent_task_id,omitempty"`
 	Status          string                `json:"status,omitempty"`
-	// Activity is what the task is doing now. Locally only status reports it; a
-	// remote device says it in every answer about a task.
+	// Activity is what the task is doing now. Locally status reports it, and
+	// collect while it waits; a remote device says it in every answer about a task.
 	Activity *activity.State `json:"activity,omitempty"`
 	// Alerts is what became of the task's question alerts. Only status reports it.
 	Alerts *alertsummary.View `json:"alerts,omitempty"`
@@ -244,10 +245,16 @@ func New(command string) Envelope {
 
 func (r *Envelope) SetError(err error) {
 	if err != nil {
-		r.Error = err.Error()
-		var fact *controlfact.ControlFactError
-		if errors.As(err, &fact) {
-			r.ControlFact = &ControlFact{ResourceKind: fact.ResourceKind, ResourceID: fact.ResourceID, FactKind: fact.FactKind, Name: fact.Name, ReasonCode: fact.ReasonCode, NextAction: fact.NextAction}
-		}
+		r.Error, r.ControlFact = err.Error(), FactOf(err)
 	}
+}
+
+// FactOf returns the public form of the control fact that err carries, or nil.
+// The owner of a fact says whether it still holds beside another fault.
+func FactOf(err error) *ControlFact {
+	var fact *controlfact.ControlFactError
+	if !errors.As(err, &fact) || fact.OnlyWhole && !prooferr.ExplainsBelowClasses(fact, err) {
+		return nil
+	}
+	return &ControlFact{ResourceKind: fact.ResourceKind, ResourceID: fact.ResourceID, FactKind: fact.FactKind, Name: fact.Name, ReasonCode: fact.ReasonCode, NextAction: fact.NextAction}
 }

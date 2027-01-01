@@ -90,7 +90,7 @@ func (s *Store) retainWorkspaceConnectorContext(ctx context.Context, root, proje
 		return nil, err
 	}
 	if actualRoot != root {
-		return nil, taskfault.ErrIdentityMismatch
+		return nil, &RootTokenMismatchError{}
 	}
 	selection, err := projectdir.OpenWorkspace(ctx, constraint)
 	if err != nil {
@@ -117,7 +117,7 @@ func (s *Store) retainPathConnectorContext(ctx context.Context, root string, pro
 		return nil, err
 	}
 	if actualRoot != root {
-		return nil, taskfault.ErrIdentityMismatch
+		return nil, &RootTokenMismatchError{}
 	}
 	binding := taskconnector.ConnectorContext{RootToken: root, Project: project, WorkspaceConstraint: workspace.Clone()}
 	selection, err := projectdir.OpenPath(ctx, binding)

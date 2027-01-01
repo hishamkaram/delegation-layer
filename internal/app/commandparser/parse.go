@@ -121,7 +121,7 @@ func (a *Arguments) validateCommand(positional []string, watch string) error {
 	case "models":
 		return model.Validate(a.Values, positional)
 	case "capabilities":
-		return capabilities.Validate(positional, a.Provider)
+		return capabilities.Validate("capabilities", positional, a.Provider)
 	case "preflight", "continue", "dispatch":
 		return admission.Validate(&a.Values, positional)
 	case "status", "collect", "cancel", "logs", "reply", "steer", "events":

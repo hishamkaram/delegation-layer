@@ -241,6 +241,10 @@ func TestUpdateStatusKeepsUnprovenRegisteredLifetimeRunning(t *testing.T) {
 	if response.Liveness != task.LivenessRunning.String() {
 		t.Fatalf("liveness = %q, want running without lifetime termination proof", response.Liveness)
 	}
+	response.SetError(err)
+	if fact := response.ControlFact; fact == nil || fact.ResourceID != td.TaskID || fact.ReasonCode != guardianrecovery.OwnerLost || fact.NextAction != "stop_and_report" {
+		t.Fatalf("the lost guardian is not named: %+v, %s", fact, response.Error)
+	}
 }
 
 func TestUpdateStatusKeepsHistoricalEndedCompatibility(t *testing.T) {

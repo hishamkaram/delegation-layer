@@ -171,8 +171,11 @@ func (c *Change) Restarting() bool {
 }
 
 func (c *Change) Paused() bool {
-	return c != nil && c.Phase != Offered && !c.Restarting()
+	return c.Started() && !c.Restarting()
 }
+
+// Started separates a change that is being made from one that is only offered.
+func (c *Change) Started() bool { return c != nil && c.Phase != Offered }
 
 // Authorize is checked inside the bootstrap lease. A late begin cannot create
 // a second drain after the installation owner has decided to return or switch.

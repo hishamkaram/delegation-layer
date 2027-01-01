@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	exectransport "github.com/hishamkaram/delegation-layer/internal/execution/transport"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/provider/antigravity/acp/answer"
 	"github.com/hishamkaram/delegation-layer/internal/provider/antigravity/acp/setting"
@@ -26,6 +27,7 @@ const (
 	refusalInvalid        = "invalid-output"
 	refusalEmpty          = "empty-output"
 	refusalFailed         = "provider-failed"
+	refusalSealError      = refusalFailed + ": seal_error"
 )
 
 // judge returns why the run has no result, or nothing. What Antigravity itself
@@ -39,7 +41,7 @@ func judge(input predicate.Input, run *protocol, fault error) string {
 	}
 	switch {
 	case input.Seal.Error != "":
-		return refusalFailed + ": seal_error"
+		return refusalSealError
 	case input.Seal.ExitCode != 0:
 		return fmt.Sprintf("%s: exit_code=%d", refusalFailed, input.Seal.ExitCode)
 	case errors.Is(fault, errIncomplete):
@@ -75,12 +77,16 @@ func recordedAs(input predicate.Input, session string) bool {
 	return input.RecordedSession == nil || (input.RecordedSession.Provider == agycontract.Provider && input.RecordedSession.ConversationID == session)
 }
 
-func rejected(refusal string, fault error, run *protocol) taskinterpretation.Interpretation {
+func rejected(seal exitrecord.ProviderExitRecord, refusal string, fault error, run *protocol) taskinterpretation.Interpretation {
+	diagnostic, ours := exectransport.RecordFaultDiagnostic(seal.Error)
+	if !ours || refusal != refusalSealError {
+		diagnostic = explain(refusal, fault)
+	}
 	return taskinterpretation.Interpretation{
 		Verdict:     task.VerdictRejected,
 		Refusal:     refusal,
 		Usage:       run.usage.Records(taskusage.UsageReliabilityUnreliable),
-		Diagnostics: append([]outputdiagnostic.OutputDiagnostic{explain(refusal, fault)}, run.warnings()...),
+		Diagnostics: append([]outputdiagnostic.OutputDiagnostic{diagnostic}, run.warnings()...),
 	}
 }
 

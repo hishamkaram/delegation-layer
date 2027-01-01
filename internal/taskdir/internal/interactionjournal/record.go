@@ -3,6 +3,7 @@ package interactionjournal
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/interactionpage"
 )
@@ -58,7 +60,12 @@ func (state *Snapshot) Apply(root, id string, sequence uint64, data []byte) (tas
 		return taskinteraction.InteractionEvent{}, taskfault.ErrIdentityMismatch
 	}
 	if err = taskinteraction.ApplyInteractionEvent(&state.InteractionState, record.Event); err != nil {
-		return taskinteraction.InteractionEvent{}, err
+		if errors.Is(err, taskfault.ErrUnsupportedSchema) {
+			return taskinteraction.InteractionEvent{}, err
+		}
+		// Encode accepted every saved event, so a refusal here is damage and
+		// not the refusal of a new message.
+		return taskinteraction.InteractionEvent{}, prooferr.Classify(task.ErrEvidenceFault, err)
 	}
 	return record.Event, nil
 }
@@ -83,6 +90,15 @@ func (state Snapshot) Encode(root, id string, event taskinteraction.InteractionE
 		return "", nil, controlrecord.ErrControlRecordTooBig
 	}
 	return Name(event.Sequence), data, nil
+}
+
+// TooLargeAlone reports an event that this turn could not take even as its
+// first one. Any other event that does not fit found an interaction too full.
+func (state Snapshot) TooLargeAlone(root, id string, event taskinteraction.InteractionEvent) bool {
+	empty := New()
+	empty.TurnID, empty.Capabilities, empty.Deadline = state.TurnID, state.Capabilities, state.Deadline
+	_, _, err := empty.Encode(root, id, event)
+	return errors.Is(err, controlrecord.ErrControlRecordTooBig)
 }
 
 func Transcript(events []taskinteraction.InteractionEvent) ([]byte, error) {

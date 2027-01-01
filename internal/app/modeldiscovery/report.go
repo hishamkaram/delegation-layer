@@ -18,7 +18,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/dispatchfailure"
 	"github.com/hishamkaram/delegation-layer/internal/app/exitcode"
 	"github.com/hishamkaram/delegation-layer/internal/app/failureview"
-	"github.com/hishamkaram/delegation-layer/internal/app/supervisorfailure"
 
 	inspectioncontract "github.com/hishamkaram/delegation-layer/internal/inspection/contract"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
@@ -104,14 +103,13 @@ func modelDiscoveryFailureCatalog(err error, failure failureview.Failure) (provi
 	return catalog, errorCode
 }
 
-// modelDiscoveryPublicError mirrors dispatch's public error text: a fixed
-// message per failure code, extended only by a fixed supervisor reason detail.
+// modelDiscoveryPublicError is dispatch's public error text for the same
+// failure: the established cause, or a fixed message per failure code.
 func modelDiscoveryPublicError(err error, failure failureview.Failure) string {
-	message := failureview.Message(failure.Code)
-	if failure.ReasonCode != "" {
-		message = supervisorfailure.Public(message, err).Error()
+	if public := dispatchfailure.PublicError(failure, err); public != nil {
+		return public.Error()
 	}
-	return message
+	return failureview.Message(failure.Code)
 }
 
 func writeModelsHuman(out io.Writer, response Response) error {

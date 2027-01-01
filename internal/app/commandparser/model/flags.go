@@ -48,5 +48,5 @@ func Validate(a commandinput.Values, positional []string) error {
 	if err := validateSelection(a); err != nil {
 		return err
 	}
-	return capabilities.Validate(positional, a.Provider)
+	return capabilities.Validate("models", positional, a.Provider)
 }

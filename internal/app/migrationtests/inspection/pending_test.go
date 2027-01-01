@@ -14,6 +14,7 @@ import (
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	supervisorgroup "github.com/hishamkaram/delegation-layer/internal/supervisor/group"
 	inspectionfixture "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/commandhold"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
@@ -21,6 +22,8 @@ import (
 func TestEnsureInspectionGroupRetainsUncertainCreate(t *testing.T) {
 	store := inspectionfixture.NewInspectionStore(t)
 	bound, logPath, donePath := runtimefixture.NewUncertainGroupSupervisor(t, store.RootID)
+	release := commandhold.Hold(t, logPath)
+	defer release()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	started := make(chan struct{}, 1)
@@ -47,6 +50,7 @@ func TestEnsureInspectionGroupRetainsUncertainCreate(t *testing.T) {
 	default:
 		t.Fatal("group command did not start before the caller stopped observing")
 	}
+	release()
 	runtimefixture.DrainInspectionPending(t, pending)
 	settled = true
 	logData, readErr := os.ReadFile(logPath)

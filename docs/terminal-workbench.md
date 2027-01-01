@@ -16,6 +16,14 @@ store, use `delegate --root /absolute/state tui`. The Team catalog keeps its
 own configuration scope; changing the execution root does not select a Team.
 See [root selection](cli-reference.md#advanced-explicit-and-historical-roots).
 
+Opening the workbench never applies an update to an existing installation and
+never cancels a task. It opens the release in use and prints a line if a newer
+one is ready; run `delegate upgrade` when it suits you. The first start after a
+Homebrew or npm installation still installs that release. It lets tasks of an
+earlier installation finish first, or follows the `ask` or `manual`
+[task policy](cli-reference.md#installation-upgrades) if you chose one. A running scheduler or connector keeps
+checking for updates by itself: see [updates](installation.md#updates).
+
 Terminal stdin **and** stdout are required. Redirected input/output fails with
 exit `2`, before entering the terminal interface. Use ordinary commands with
 `--json` for scripts; `tui` has no JSON mode. These docs describe current main;
@@ -82,7 +90,8 @@ blindly. The UI does not substitute another provider, model or permission.
 the messages sent to it. It is the same screen as
 [`delegate attach`](../skills/agent-integration/references/attach.md) in a
 terminal, with the same keys and rules for answers, guidance and a new task that
-continues it.
+continues it. Only a task that was started as interactive asks questions and takes
+guidance; any other can be watched, and continued once it has ended.
 
 - From 100 columns and 20 rows the list stays on the left with Task ID and State.
   A smaller terminal shows the conversation alone.

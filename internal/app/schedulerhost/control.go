@@ -48,8 +48,12 @@ func Control(ctx context.Context, a commandinput.Values, registry func() predica
 		if stopped.Accepted || observed.State == "no_host_observed" || observed.State == "foreground" {
 			observed.StopAccepted = &stopped.Accepted
 		}
-		if observed.State == "foreground" {
+		switch observed.State {
+		case "foreground":
 			observed.NextAction = "stop_foreground_runtime"
+		case "no_host_observed":
+			// Repeating the stop cannot find a host that is not recorded.
+			observed.NextAction = "inspect_scheduler"
 		}
 		response.Scheduler = &observed
 		code := ResultCode(stopErr)

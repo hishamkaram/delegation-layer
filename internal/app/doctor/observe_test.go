@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
@@ -61,7 +62,7 @@ func TestDoctorIncompleteObservationTakesPrecedenceAndRetainsBlocker(t *testing.
 	if err := os.Remove(filepath.Join(filepath.Dir(self), "pueued")); err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
+	root := privateRoot(t)
 	if err := os.Mkdir(filepath.Join(root, ".supervisor"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -71,6 +72,45 @@ func TestDoctorIncompleteObservationTakesPrecedenceAndRetainsBlocker(t *testing.
 	report, code := doctor.Observe(root, "", self, nil, nativecatalog.Predicates, nil)
 	if code != 1 || report.Installation.Roles["pueued"].Status != "missing" || len(report.Issues) != 2 {
 		t.Fatalf("lost precedence/facts: %+v code=%d", report, code)
+	}
+}
+
+// privateRoot is a directory that Delegate accepts as a state root.
+func privateRoot(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestDoctorReportsARootThatDelegateRefuses(t *testing.T) {
+	for name, test := range map[string]struct {
+		mode         os.FileMode
+		record, code string
+	}{
+		"open to all": {0o755, "", "state_root_unsafe"},
+		"damaged":     {0o700, "{", "state_root_invalid"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := privateRoot(t)
+			if test.record != "" {
+				if err := os.WriteFile(filepath.Join(root, "root.json"), []byte(test.record), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chmod(root, test.mode); err != nil {
+				t.Fatal(err)
+			}
+			report, code := doctor.Observe(root, "", doctorfixture.Bundle(t), nil, nativecatalog.Predicates, nil)
+			found := slices.ContainsFunc(report.Issues, func(issue doctor.Issue) bool {
+				return issue.Area == "root" && issue.Code == test.code && issue.NextStep != ""
+			})
+			if code != 2 || report.Root.Status != "present" || !found {
+				t.Fatalf("exit %d, root %+v, issues %+v", code, report.Root, report.Issues)
+			}
+		})
 	}
 }
 
@@ -100,7 +140,7 @@ type failingDoctorWriter struct{}
 func (failingDoctorWriter) Write([]byte) (int, error) { return 0, errors.New("output unavailable") }
 
 func TestDoctorSchedulerAdvisoryIsSeparateFromExitAndIssues(t *testing.T) {
-	root := t.TempDir()
+	root := privateRoot(t)
 	directory := filepath.Join(root, ".scheduler")
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		t.Fatal(err)

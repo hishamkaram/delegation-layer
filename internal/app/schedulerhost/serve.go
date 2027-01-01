@@ -148,8 +148,7 @@ func maintenancePending(root string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	change := state.ForRoot(root)
-	return change != nil && change.Phase != activation.Offered, nil
+	return state.ForRoot(root).Started(), nil
 }
 
 // A failed transfer may only bring back the existing installation. Recheck

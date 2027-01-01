@@ -19,6 +19,8 @@ type Envelope struct {
 	Command       string                 `json:"command"`
 	Filesystem    *workspacefiles.Result `json:"filesystem,omitempty"`
 	Failure       *workspacefiles.Error  `json:"failure,omitempty"`
+	// Error explains a request that could not be read.
+	Error string `json:"error,omitempty"`
 }
 
 func Run(ctx context.Context, a commandinput.Values, input io.Reader, stdout io.Writer) int {
@@ -31,7 +33,11 @@ func Run(ctx context.Context, a commandinput.Values, input io.Reader, stdout io.
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			failure.Code, failure.Retryable, code = workspacefiles.Timeout, true, 1
 		}
-		return write(stdout, Envelope{SchemaVersion: 1, Command: "filesystem", Failure: failure}, code)
+		refused := Envelope{SchemaVersion: 1, Command: "filesystem", Failure: failure}
+		if unusable := controlinput.Of(err); unusable != nil {
+			failure.ReasonCode, refused.Error = unusable.ReasonCode, unusable.Error()
+		}
+		return write(stdout, refused, code)
 	}
 	root := a.Root
 	if root == "" && !pureFilesystemScopeDiscovery(a, request) {

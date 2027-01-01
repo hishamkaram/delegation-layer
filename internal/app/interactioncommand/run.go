@@ -43,7 +43,7 @@ func Run(ctx context.Context, a commandinput.Values, origin *taskorigin.GatewayO
 	}()
 	td, err := store.OpenTask(a.TaskID)
 	if err != nil {
-		return commandfailure.Result(response, tasktarget.Classify(ctx, store, a.TaskID, err), 1)
+		return commandfailure.Result(response, tasktarget.LocalError(ctx, store, a.TaskID, a.Command, err), 1)
 	}
 	defer func() {
 		result, exitCode, resultErr = commandfailure.AfterClose(result, exitCode, resultErr, td.Close())
@@ -61,6 +61,19 @@ func Run(ctx context.Context, a commandinput.Values, origin *taskorigin.GatewayO
 		}()
 	}
 	response.RootID, response.TaskID = store.RootID, a.TaskID
+	surface, gateway := author.CLI, origin != nil || a.Connector.HasGuards()
+	if gateway {
+		surface = author.Gateway
+	}
+	var message taskinteraction.InteractionMessage
+	if a.Command != "events" {
+		// An unusable input file says nothing about the task, so its error is
+		// returned before any failure is read as one of the task.
+		if message, err = interactioninput.Read(a, surface); err != nil {
+			response.Failure = nativeview.UnusableInput(err)
+			return commandfailure.Result(response, err, 2)
+		}
+	}
 	defer func() {
 		// A task retired while its interaction was read is reported as pruned.
 		if classified, changed := tasktarget.Failure(ctx, store, a.TaskID, resultErr); changed {
@@ -70,14 +83,6 @@ func Run(ctx context.Context, a commandinput.Values, origin *taskorigin.GatewayO
 	}()
 	if a.Command == "events" {
 		return observeInteractionContext(ctx, a, td, response)
-	}
-	surface, gateway := author.CLI, origin != nil || a.Connector.HasGuards()
-	if gateway {
-		surface = author.Gateway
-	}
-	message, err := interactioninput.Read(a, surface)
-	if err != nil {
-		return commandfailure.Result(response, err, 2)
 	}
 	receipt, err := td.SubmitInteractionContext(ctx, message, admission(gateway, a.QuestionSequence))
 	interactionview.FillSubmission(&response, receipt, err)

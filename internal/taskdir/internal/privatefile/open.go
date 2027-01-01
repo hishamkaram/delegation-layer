@@ -22,8 +22,11 @@ func Descend(current *os.File, rel, path string) (*os.File, error) {
 	if rel == "." {
 		return current, nil
 	}
+	// Each step keeps its own path, so a refusal names the directory it is about.
+	step := strings.TrimSuffix(path, rel)
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
-		next, err := openDirectoryAt(current, part, path, true)
+		step = filepath.Join(step, part)
+		next, err := openDirectoryAt(current, part, step, true)
 		if err != nil {
 			return nil, err
 		}

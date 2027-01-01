@@ -101,7 +101,7 @@ func statusContext(ctx context.Context, a Arguments, deps Dependencies) (result 
 // reader that the task list uses. A failed read is reported and never changes
 // the command's result.
 func observeRecords(ctx context.Context, root string, deps Dependencies, result *commandResult) {
-	reader, err := storeaccess.ReadRemote(ctx, root, deps.storeDependencies().registry(), deps.remoteRootPin)
+	reader, err := storeaccess.ReadAgain(ctx, root, result.response.RootID, deps.storeDependencies().registry(), deps.remoteRootPin)
 	if err != nil {
 		observationdiag.Report(deps.ReportDiagnostic, fmt.Errorf("delegate: task record observation deferred: %w", err))
 		return

@@ -7,10 +7,12 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/interactioninput"
+	"github.com/hishamkaram/delegation-layer/internal/app/nativeview"
 	commandoutput "github.com/hishamkaram/delegation-layer/internal/app/output"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands"
 	"github.com/hishamkaram/delegation-layer/internal/app/remotecommands/dispatch"
 	"github.com/hishamkaram/delegation-layer/internal/app/remoteexit"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/remote"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/author"
@@ -25,6 +27,7 @@ func Run(a commandinput.Values, client remotecommands.Client, input io.Reader, s
 	report, err := Origin(ctx, a, client)
 	if err != nil {
 		report.Error = err.Error()
+		report.ControlFact, report.Failure = controlresponse.FactOf(err), nativeview.UnusableInput(err)
 	}
 	report.SchemaVersion, report.Command = commandoutput.SchemaVersion, a.Command
 	if encodeErr := json.NewEncoder(stdout).Encode(report); encodeErr != nil {

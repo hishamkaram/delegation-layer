@@ -18,9 +18,11 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 
 	"github.com/hishamkaram/delegation-layer/internal/scheduler/contract"
+	schedulestorage "github.com/hishamkaram/delegation-layer/internal/scheduler/storage"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 )
 
 var errScheduleQueryClose = errors.New("schedule query resource close failed")
@@ -28,14 +30,53 @@ var errScheduleQueryClose = errors.New("schedule query resource close failed")
 func Failure(response controlresponse.Envelope, err error) (controlresponse.Envelope, int, error) {
 	code := scheduleQueryErrorCode(err)
 	response.ScheduleQueryError = &scheduleview.QueryErrorResponse{Code: code}
-	message := fmt.Sprintf("schedule query failed (%s)", code)
-	if code == "migration_required" {
-		message += "; stop the scheduler and run delegate scheduler migrate for the same state root"
-	}
-	if code == "database_busy" {
-		message += "; retry this read after database contention settles"
-	}
+	message := fmt.Sprintf("schedule query failed (%s): %s", code, explain(code, err))
 	return commandfailure.Result(response, failureview.Fixed(message, err), 1)
+}
+
+// Explain states why a schedule read failed, and one next step. closeErr is the
+// fault of closing what the read opened.
+func Explain(queryErr, closeErr error) string {
+	if closeErr != nil {
+		queryErr = errors.Join(queryErr, errScheduleQueryClose, closeErr)
+	}
+	return explain(scheduleQueryErrorCode(queryErr), queryErr)
+}
+
+// explain states the cause and one next step. Several owners share a query error
+// code, so a code alone says only what it proves. An owner that knows the cause
+// has its own text: the state root, the storage and a missing record.
+func explain(code string, err error) string {
+	if refused := rootrefusal.Of(err); refused != nil {
+		return refused.Error()
+	}
+	if message := schedulestorage.Explain(err); message != "" {
+		return message
+	}
+	switch code {
+	case "migration_required":
+		return "Stop the scheduler and run delegate scheduler migrate for the same state root."
+	case "database_busy":
+		return "Another process holds a lock that this read needs. Run the same read again later."
+	case "not_found":
+		var missing *contract.NotFoundError
+		if errors.As(err, &missing) && prooferr.Explains(missing, err) {
+			return missing.Error()
+		}
+		return "A file or record that this read needs does not exist. Check --root and the given ID."
+	case "response_too_large":
+		return "The answer does not fit in one JSON response. For a list or a history, ask for fewer entries with --limit."
+	case "identity_mismatch", "invalid_evidence":
+		return "A saved schedule or task record did not pass Delegate's checks: its content, owner or mode is not as Delegate wrote it. Keep it and report this failure."
+	case "unsupported_schema":
+		return "A saved schedule or task record uses a format that this Delegate does not support. Use the Delegate version that wrote it, or a newer one."
+	case "query_timeout":
+		return "The read reached its time limit before it finished. Run the same read again later."
+	case "permission_denied":
+		return "The operating system denied access to a file that this read needs. Check the owner and mode of the state root and of the files in it."
+	default:
+		return "Delegate could not complete this schedule read. Run delegate doctor --json with the same root, then report this failure."
+	}
 }
 
 func AfterClose(result controlresponse.Envelope, code int, prior, closeErr error) (controlresponse.Envelope, int, error) {

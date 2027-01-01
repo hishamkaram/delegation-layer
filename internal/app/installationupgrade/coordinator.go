@@ -10,6 +10,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/integrations"
+	"github.com/hishamkaram/delegation-layer/internal/installation/policy"
 	"github.com/hishamkaram/delegation-layer/internal/installation/selector"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
 )
@@ -59,8 +60,8 @@ func (o *operation) loadOrPrepare(ctx context.Context) error {
 	if c.Phase == activation.Offered {
 		return o.reopenOffer(ctx)
 	}
-	if o.request.Once != "" && o.plan.Policy != o.request.Once {
-		return diagnostic.Policy.Wrap(activation.ErrConflict)
+	if tasks, err := policy.Choose(o.plan.Policy, o.request.Once, o.request.KeepTasks); err != nil || tasks != o.plan.Policy {
+		return diagnostic.Policy.Wrap(errors.Join(activation.ErrConflict, err))
 	}
 	return o.checkParticipants(ctx, state)
 }

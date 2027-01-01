@@ -19,7 +19,7 @@ import (
 func TestTaskUnavailableHistoryKeepsExactIDActionsWithoutDuplicates(t *testing.T) {
 	section := NewSection(nil, app.Arguments{Values: commandinput.Values{Root: t.TempDir()}}, t.TempDir(), nil)
 	page, err := section.Load(t.Context(), ui.PageRequest{})
-	if err != nil || !strings.Contains(page.Summary, "Exact-ID actions remain available") || len(page.Entries) != 0 || len(page.Actions) != 0 || len(page.Columns) != 0 {
+	if err != nil || !strings.Contains(page.Summary, "You can still act on a task by its ID") || len(page.Entries) != 0 || len(page.Actions) != 0 || len(page.Columns) != 0 {
 		t.Fatalf("degraded history misrepresented global results: %+v, %v", page, err)
 	}
 	found := map[string]bool{}

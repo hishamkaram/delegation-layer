@@ -60,7 +60,7 @@ func (i interpreter) Evaluate(input predicate.Input, raw predicate.Evidence, out
 		return taskinterpretation.Interpretation{}, err
 	}
 	if refusal := judge(input, run, fault); refusal != "" {
-		return rejected(refusal, fault, run), nil
+		return rejected(input.Seal, refusal, fault, run), nil
 	}
 	if err = publish(input, raw, run, out); err != nil {
 		return taskinterpretation.Interpretation{}, err

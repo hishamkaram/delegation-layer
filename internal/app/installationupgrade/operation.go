@@ -33,6 +33,7 @@ type Request struct {
 	Installation activation.Installation
 	Archive      release.Archive
 	Once         policy.Tasks
+	KeepTasks    bool // No task may be canceled, whatever the policy is.
 	Continue     bool
 	Login        string
 	LoginTarget  string

@@ -193,7 +193,7 @@ func (w *Workbench) Attach(ctx context.Context, a Arguments, opened func(Opening
 	if err == nil {
 		return Attached{Exit: exit}
 	}
-	failure, exit := watch.Describe(err)
+	failure, exit := watch.Describe(a.TaskID, err)
 	return Attached{Exit: exit, Failure: failure}
 }
 

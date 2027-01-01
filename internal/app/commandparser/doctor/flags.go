@@ -48,7 +48,7 @@ func ValidateValues(a *commandinput.Values, dependent bool) error {
 		return errors.New("doctor model, effort and review-target require --provider and --cwd")
 	}
 	if a.Provider != "" {
-		if err := config.ValidateProvider(a.Provider); err != nil {
+		if err := command.Provider(a.Provider); err != nil {
 			return err
 		}
 		if !filepath.IsAbs(a.Cwd) {

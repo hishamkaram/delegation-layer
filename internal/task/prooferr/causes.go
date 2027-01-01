@@ -9,8 +9,17 @@ import (
 // AllErrorCauses reports whether every leaf of a nonempty error tree matches
 // the caller's predicate. Nil errors and joins without causes never match.
 func AllErrorCauses(err error, leaf func(error) bool) bool {
+	return allCauses(err, false, leaf)
+}
+
+// allCauses walks the tree. Below classes, it leaves out a class that Classify
+// put beside a cause.
+func allCauses(err error, belowClasses bool, leaf func(error) bool) bool {
 	if err == nil {
 		return false
+	}
+	if classed, ok := err.(*classJoinError); ok && belowClasses { //nolint:errorlint // exact node identity; this traversal unwraps by itself
+		return allCauses(classed.cause, belowClasses, leaf)
 	}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		causes := joined.Unwrap()
@@ -18,16 +27,30 @@ func AllErrorCauses(err error, leaf func(error) bool) bool {
 			return false
 		}
 		for _, cause := range causes {
-			if !AllErrorCauses(cause, leaf) {
+			if !allCauses(cause, belowClasses, leaf) {
 				return false
 			}
 		}
 		return true
 	}
 	if cause := errors.Unwrap(err); cause != nil {
-		return AllErrorCauses(cause, leaf)
+		return allCauses(cause, belowClasses, leaf)
 	}
 	return leaf(err)
+}
+
+// Explains reports whether part accounts for the whole error. A fault joined
+// beside part, such as a failed close, makes it false.
+func Explains(part, whole error) bool {
+	return AllErrorCauses(whole, func(cause error) bool { return errors.Is(part, cause) })
+}
+
+// ExplainsBelowClasses is Explains for a cause that several readers classify on
+// its way up. The classes say how the readers took it, not that more is wrong.
+// Only a class that Classify put beside its cause is skipped; one that stands
+// alone still counts.
+func ExplainsBelowClasses(part, whole error) bool {
+	return allCauses(whole, true, func(cause error) bool { return errors.Is(part, cause) })
 }
 
 // ContextInterruptionOnly reports whether every leaf cause of err is a context

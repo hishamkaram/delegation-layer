@@ -70,6 +70,7 @@ cmp "${REPO_ROOT}/skills/agent-integration/SKILL.md" "${TARGET}/SKILL.md"
 "${NODE_BINARY}" "${INSTALLER}" --target "${TARGET}"
 "${NODE_BINARY}" "${INSTALLER}" install-cli --help >/dev/null
 "${NODE_BINARY}" "${REPO_ROOT}/scripts/installer_tests/skill/run.mjs" "${INSTALLER}"
+"${NODE_BINARY}" "${REPO_ROOT}/scripts/installer_tests/registration/run.mjs" "${INSTALLER}"
 "${NODE_BINARY}" "${REPO_ROOT}/scripts/installer_tests/routing/run.mjs" "${INSTALLER}"
 "${NODE_BINARY}" "${REPO_ROOT}/scripts/installer_tests/setup/run.mjs" "${INSTALLER}"
 "${NODE_BINARY}" "${REPO_ROOT}/scripts/installer_tests/publication/run.mjs" "${INSTALLER}"

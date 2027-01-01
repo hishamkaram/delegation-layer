@@ -5,6 +5,7 @@ import (
 	"flag"
 	"path/filepath"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/content"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandparser/dispatchid"
@@ -39,7 +40,7 @@ func Validate(a *commandinput.Values, positional []string) error {
 	if a.RemoteRoot != "" && !filepath.IsAbs(a.RemoteRoot) {
 		return errors.New("remote root must be absolute on destination")
 	}
-	if err := config.ValidateProvider(a.Provider); err != nil {
+	if err := command.Provider(a.Provider); err != nil {
 		return err
 	}
 	if err := config.ValidateMode(a.Config.Permission); err != nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
 	taskstatepath "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/statepath"
 )
 
@@ -50,7 +51,7 @@ func (c Client) Storage(ctx context.Context, root string, input StorageInput) (r
 	if err != nil {
 		return report, err
 	}
-	defer func() { resultErr = errors.Join(resultErr, reader.Close()) }()
+	defer func() { resultErr = errors.Join(targetabsence.RemoteTask(reader, id, resultErr), reader.Close()) }()
 	if input.Action == "usage" {
 		report.Usage = make(map[string]remoteusage.UsageReport)
 	} else {

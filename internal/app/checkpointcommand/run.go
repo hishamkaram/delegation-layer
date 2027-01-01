@@ -22,6 +22,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/config"
 
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
 	workspace "github.com/hishamkaram/delegation-layer/internal/workspace/contract"
 )
 
@@ -113,7 +114,7 @@ func createManagedCheckpoint(parent context.Context, workspaceID string, store *
 	defer cancel()
 	resource, err := resources.Load(ctx, workspaceID)
 	if err != nil {
-		return checkpointFault(response, nil, err)
+		return checkpointFault(response, nil, targetabsence.Workspace(ctx, store, workspaceID, err))
 	}
 	busy, err := resources.TryAcquire(ctx)
 	if busy {
@@ -144,6 +145,7 @@ func removeCheckpoint(parent context.Context, checkpointID string, store *taskdi
 	ctx, cancel := context.WithTimeout(parent, budget)
 	defer cancel()
 	ack, err := checkpointremoval.BeginCheckpointRemoval(ctx, store, options, checkpointID, budget)
+	err = targetabsence.Checkpoint(ctx, store, checkpointID, err)
 	checkpoint, result, done := checkpointAcknowledgement(response, checkpointRemoveAction, checkpointID, ack, err)
 	if done {
 		return result
@@ -173,9 +175,12 @@ func watchCheckpoint(parent context.Context, a commandinput.Values, store *taskd
 func observeCheckpointOnce(ctx context.Context, a commandinput.Values, store *taskdir.Store, options workspacesubmission.OperationOptions, response controlresponse.Envelope) Result {
 	if a.CheckpointOperationID == "" {
 		description, err := workspacecheckpoint.ObserveCheckpoint(ctx, store, options, a.CheckpointID)
+		err = targetabsence.Checkpoint(ctx, store, a.CheckpointID, err)
 		return checkpointDescriptionResult(response, &checkpointview.Response{}, description, err, false)
 	}
 	current, selected, err := checkpointremoval.ObserveCheckpointRemoval(ctx, store, options, a.CheckpointID, a.CheckpointOperationID)
+	err = targetabsence.Checkpoint(ctx, store, a.CheckpointID, err)
+	err = targetabsence.Operation(ctx, store, a.CheckpointOperationID, err)
 	return checkpointRemovalResult(response, &checkpointview.Response{}, a.CheckpointID, current, selected, err)
 }
 

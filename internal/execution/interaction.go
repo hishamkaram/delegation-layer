@@ -417,7 +417,7 @@ func (c *interactiveInvocation) recordClosed() error {
 		return err
 	}
 	c.closing = false
-	return c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "closed"})
+	return c.record(taskinteraction.InteractionEvent{Kind: "closed"})
 }
 
 func (c *interactiveInvocation) followProgress(progress transport.Progress) {
@@ -462,7 +462,7 @@ func (c *interactiveInvocation) recordEvents(events []taskinteraction.Interactio
 		if event.Kind == "ready" {
 			event = c.stampReady(event)
 		}
-		if err := c.td.RecordInteraction(event); err != nil {
+		if err := c.record(event); err != nil {
 			return err
 		}
 		switch event.Kind {
@@ -547,14 +547,14 @@ func (c *interactiveInvocation) queue(frame interactionFrame) error {
 
 func (c *interactiveInvocation) deliver() error {
 	message, err := c.td.NextInteraction()
-	if refusedOnly(err, taskinteraction.ErrInteractionClosed) {
+	if taskinteraction.RefusedOnly(err, taskinteraction.ErrInteractionClosed) {
 		return c.endClosedInbox()
 	}
-	if refusedOnly(err, taskinteraction.ErrInteractionUnavailable) {
+	if taskinteraction.RefusedOnly(err, taskinteraction.ErrInteractionUnavailable) {
 		return nil
 	}
 	if err != nil || message == nil {
-		return err
+		return c.recordFault(err)
 	}
 	if err = c.budget.authorize(Options{}, "interaction-delivery-authorized"); err != nil {
 		return err
@@ -603,8 +603,22 @@ func (c *interactiveInvocation) drop(frame interactionFrame) error {
 	}
 }
 
+func (c *interactiveInvocation) record(event taskinteraction.InteractionEvent) error {
+	return c.recordFault(c.td.RecordInteraction(event))
+}
+
+// recordFault marks a fault of the interaction record as the cause that ends a
+// conversation. An event that the record only refuses, and a fault after the
+// conversation already failed, have another cause.
+func (c *interactiveInvocation) recordFault(err error) error {
+	if err == nil || c.failed || taskinteraction.EventRefused(err) {
+		return err
+	}
+	return &transport.RecordFaultError{Cause: err}
+}
+
 func (c *interactiveInvocation) reject(id, reason string) error {
-	return c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: id, State: "rejected", Reason: reason}})
+	return c.record(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: id, State: "rejected", Reason: reason}})
 }
 
 // writerEnded ends message delivery while the provider's output still counts.
@@ -633,12 +647,6 @@ func (c *interactiveInvocation) writerEnded() error {
 	}
 }
 
-// refusedOnly reports whether err is the refusal alone. A lock or storage fault
-// beside it fails the turn, as that fault does on its own.
-func refusedOnly(err, refusal error) bool {
-	return prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(cause, refusal) })
-}
-
 // syncSilencePause tells the budget owner whether a person's answer is awaited.
 func (c *interactiveInvocation) syncSilencePause() {
 	if c.budget != nil {
@@ -656,14 +664,14 @@ func (c *interactiveInvocation) stopAwaiting() {
 func (c *interactiveInvocation) recordSent(id string) error {
 	state, err := c.td.JournaledInteraction()
 	if err != nil {
-		return err
+		return c.recordFault(err)
 	}
 	if state.Closed {
 		return nil
 	}
 	for _, delivery := range state.Deliveries {
 		if delivery.MessageID == id && delivery.State == "unknown" {
-			if err = c.td.RecordInteraction(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: id, State: "sent"}}); err != nil {
+			if err = c.record(taskinteraction.InteractionEvent{Kind: "delivery", Delivery: &taskinteraction.InteractionDelivery{MessageID: id, State: "sent"}}); err != nil {
 				return err
 			}
 		}

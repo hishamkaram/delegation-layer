@@ -127,7 +127,7 @@ type MessageOptions struct {
 type UpgradeOptions struct {
 	Archive, SHA256, InstallDir, Channel, Source, Node string
 	SetDefault, Tasks                                  string
-	Ask, Continue, Status                              bool
+	Ask, Continue, Status, KeepTasks                   bool
 	Login, DiscardOffer                                string
 }
 

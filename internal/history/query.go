@@ -178,24 +178,27 @@ func encodeCursor(query Query, row Row) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(data), err
 }
 
+// ErrCursor refuses a page cursor that this query did not issue.
+var ErrCursor = errors.New("invalid history page cursor")
+
 func decodeCursor(query Query) (pageCursor, error) {
 	var cursor pageCursor
 	data, err := base64.RawURLEncoding.DecodeString(query.After)
 	if err != nil {
-		return cursor, errors.New("invalid history page cursor")
+		return cursor, ErrCursor
 	}
 	if err = controlrecord.DecodeStrict(data, &cursor); err != nil {
-		return cursor, errors.New("invalid history page cursor")
+		return cursor, ErrCursor
 	}
 	if cursor.Order != query.Order || cursor.Filter != filterKey(query) {
-		return cursor, errors.New("history cursor belongs to a different query")
+		return cursor, fmt.Errorf("%w: it belongs to a different query", ErrCursor)
 	}
 	if err = (Identity{Kind: indexrecord.IndexKind(cursor.Kind), TaskID: cursor.ID}).Validate(); err != nil {
-		return cursor, errors.New("invalid history page cursor")
+		return cursor, ErrCursor
 	}
 	if cursor.Key != "" {
 		if _, err = time.Parse(timestampLayout, cursor.Key); err != nil {
-			return cursor, errors.New("invalid history page cursor")
+			return cursor, ErrCursor
 		}
 	}
 	return cursor, nil

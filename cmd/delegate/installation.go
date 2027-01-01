@@ -45,7 +45,7 @@ func routeInstallation(a app.Arguments, args []string) error {
 	if state.ForRoot(root).Paused() && (a.Command == "scheduler" || a.Command == "gateway") {
 		return nil
 	}
-	target, err := current.Startup(context.Background(), state, root)
+	target, err := current.Startup(context.Background(), state, root, entry.KeepsTasks(a.Values))
 	if err != nil || target == "" {
 		return err
 	}
@@ -73,15 +73,13 @@ func bootstrapNPM(args []string, stdout, stderr io.Writer) int {
 	if err != nil || (a.Command != "upgrade" && !entry.Active(a.Values)) {
 		return app.Run(original, stdout, stderr, d)
 	}
-	handoff := []string{"upgrade", "--install-dir", args[1], "--source", args[2], "--node", args[3], "--archive", args[4], "--archive-sha256", args[5], "--channel", "npm"}
+	handoff := npmHandoff(args)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	if a.Command == "upgrade" {
 		return app.NPMUpgrade(ctx, a, handoff, d, stdout, stderr)
 	}
-	if a.Root != "" {
-		handoff = append(handoff, "--root", a.Root)
-	}
+	handoff = firstInstall(handoff, a)
 	d.Input = nil
 	if code := app.RunContext(ctx, handoff, stderr, stderr, d); code != 0 {
 		return code
@@ -95,6 +93,18 @@ func bootstrapNPM(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func npmHandoff(args []string) []string {
+	return []string{"upgrade", "--install-dir", args[1], "--source", args[2], "--node", args[3], "--archive", args[4], "--archive-sha256", args[5], "--channel", "npm"}
+}
+
+// firstInstall completes the handoff for the command that caused it.
+func firstInstall(handoff []string, a app.Arguments) []string {
+	if a.Root != "" {
+		handoff = append(handoff, "--root", a.Root)
+	}
+	return append(handoff, entry.FirstInstallOptions(entry.KeepsTasks(a.Values))...)
 }
 
 func boundHost(args []string, stdout, stderr io.Writer) int {

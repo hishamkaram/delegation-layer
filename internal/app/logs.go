@@ -27,7 +27,7 @@ func logsContext(ctx context.Context, a Arguments, deps storeDependencies) (resu
 	defer func() { mergeCommandClose(&result, store.Close) }()
 	td, err := store.OpenTask(a.TaskID)
 	if err != nil {
-		return failed(response, tasktarget.Classify(ctx, store, a.TaskID, err), 1)
+		return failed(response, tasktarget.LocalError(ctx, store, a.TaskID, "logs", err), 1)
 	}
 	defer func() { mergeCommandClose(&result, td.Close) }()
 	response.RootID, response.TaskID = store.RootID, a.TaskID

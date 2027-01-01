@@ -3,9 +3,8 @@ package guards
 import (
 	"errors"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/command"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
-
-	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 )
 
 func Validate(a commandinput.Values) error {
@@ -17,7 +16,7 @@ func Validate(a commandinput.Values) error {
 		return errors.New("choose raw project or project digest guard")
 	}
 	if a.Connector.ExpectedProjectSHA256 != "" {
-		if err := taskdigest.ValidateSHA256(a.Connector.ExpectedProjectSHA256); err != nil {
+		if err := command.SHA256("--expected-project-sha256", a.Connector.ExpectedProjectSHA256); err != nil {
 			return err
 		}
 	}
@@ -25,7 +24,7 @@ func Validate(a commandinput.Values) error {
 		return errors.New("guarded task controls require expected root, project and immutable origin together")
 	}
 	if a.Connector.ExpectedSpecSHA256 != "" {
-		return taskdigest.ValidateSHA256(a.Connector.ExpectedSpecSHA256)
+		return command.SHA256("--expected-spec-sha256", a.Connector.ExpectedSpecSHA256)
 	}
 	return nil
 }

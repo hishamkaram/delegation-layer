@@ -31,6 +31,7 @@ import (
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	lifetimerecord "github.com/hishamkaram/delegation-layer/internal/task/lifetime"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/commandhold"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/deadlinefixture"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
@@ -38,6 +39,7 @@ import (
 func TestAwaitInspectionPollRetainsPendingWithoutAnotherObservation(t *testing.T) {
 	store := supervisorfixtureinspection.NewInspectionStore(t)
 	client, logPath := supervisorfixtureinspection.NewBlockingSupervisor(t, store.RootID)
+	defer commandhold.Hold(t, logPath)()
 	operation := admissionpollfixture.NewInspectionPollTestOperation(t, store, client)
 	admissionpollfixture.Complete(t, operation)
 	ctx, cancel := context.WithTimeout(t.Context(), inspectioncontract.AdmissionTimeout)

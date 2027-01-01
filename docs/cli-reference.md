@@ -629,6 +629,8 @@ Use one of `--tasks=POLICY` for this update, `--ask` for interactive choice
 or `--set-default POLICY` for future updates. The installation includes all
 its registered roots. Explicit `--root ABS` adds that root without limiting
 the operation to it. Close independent producers targeting the same endpoint.
+An installer handoff can carry `--keep-tasks`: it turns `cancel` into `wait`
+and leaves every other choice. The first start through `delegate tui` uses it.
 Run outside Delegate-owned tasks. Use the GUI login session on macOS.
 
 `--json` reports `state`, an optional `operation_id`, `phase`, selected task

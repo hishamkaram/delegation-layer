@@ -66,6 +66,15 @@ func (s *Store) RootTokenContext(ctx context.Context) (string, error) {
 	return taskrootbinding.ConnectorRootToken(pin.RootID(), coordinates)
 }
 
+// RootTokenMismatchError refuses a caller whose expected root token names
+// another state root than the opened one.
+type RootTokenMismatchError struct{}
+
+func (*RootTokenMismatchError) Error() string {
+	return "the state root is not the one that the expected root token names"
+}
+func (*RootTokenMismatchError) Unwrap() error { return taskfault.ErrIdentityMismatch }
+
 // ConnectorControlGuard borrows the Store's physical root custody. It owns no
 // project handle: saved task evidence and cancellation outlive the workspace.
 // The caller must validate before acknowledgment, then close its owning Store.
@@ -83,7 +92,7 @@ func (g *ConnectorControlGuard) Validate(ctx context.Context) error {
 		return err
 	}
 	if root != g.rootToken {
-		return taskfault.ErrIdentityMismatch
+		return &RootTokenMismatchError{}
 	}
 	return ctx.Err()
 }
@@ -146,7 +155,7 @@ func (s *Store) requireConnectorContext(ctx context.Context, expectedRoot, expec
 		}
 	}
 	if root != expectedRoot {
-		return nil, taskfault.ErrIdentityMismatch
+		return nil, &RootTokenMismatchError{}
 	}
 	return &taskconnector.ConnectorContext{RootToken: root, Project: project, WorkspaceConstraint: workspace.Clone()}, nil
 }
@@ -312,7 +321,7 @@ func (l *ConnectorContextLease) validatePhysical(ctx context.Context) error {
 		return err
 	}
 	if root != l.binding.RootToken {
-		return taskfault.ErrIdentityMismatch
+		return &RootTokenMismatchError{}
 	}
 	return l.selection.ValidatePhysical(ctx, l.binding.Project)
 }
@@ -330,7 +339,10 @@ func (l *ConnectorContextLease) validatePath(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if root != l.binding.RootToken || l.selection == nil {
+	if root != l.binding.RootToken {
+		return &RootTokenMismatchError{}
+	}
+	if l.selection == nil {
 		return taskfault.ErrIdentityMismatch
 	}
 	return l.selection.Validate(ctx)

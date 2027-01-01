@@ -3,8 +3,10 @@ package interaction
 import (
 	"errors"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/choice"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/dismissal"
 	"github.com/hishamkaram/delegation-layer/internal/task/interaction/selection"
@@ -340,5 +342,37 @@ func TestAMessageLearnsWhichAbilityTheTaskLacks(t *testing.T) {
 	reply.Text = "also this"
 	if err := ValidateInteractionMessage(reply, able); !errors.Is(err, ErrInteractionRequest) {
 		t.Errorf("an answer with extra text: %v", err)
+	}
+}
+
+// An event is refused for what it holds only when nothing else went wrong.
+func TestEventRefusedIsTheWholeError(t *testing.T) {
+	question := func(q InteractionQuestion) error {
+		state := InteractionState{}
+		if err := ApplyInteractionEvent(&state, InteractionEvent{Sequence: 1, Kind: "ready", TurnID: "turn-1", Capabilities: &InteractionCapabilities{Clarification: true, Steering: true, Version: 3}}); err != nil {
+			t.Fatal(err)
+		}
+		return ApplyInteractionEvent(&state, InteractionEvent{Sequence: 2, Kind: "request", Request: &InteractionRequest{ID: "r", TurnID: "turn-1", Blocking: true, Questions: []InteractionQuestion{q}}})
+	}
+	for name, refused := range map[string]error{
+		"malformed choices":   question(InteractionQuestion{ID: "q", Text: "Choose", Choices: []choice.Choice{{Value: "", Label: ""}}}),
+		"malformed selection": question(InteractionQuestion{ID: "q", Text: "Choose", Options: []string{"a", "b"}, Multiple: true, MinChoices: 2, MaxChoices: 1}),
+		"too large":           &EventTooLargeError{Kind: "request"},
+		"conflict":            ErrInteractionConflict,
+		"ended":               ErrInteractionClosed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if refused == nil || !EventRefused(refused) {
+				t.Fatalf("not taken as a refusal of the event: %v", refused)
+			}
+			for _, fault := range []error{syscall.EIO, task.ErrEvidenceFault, errors.New("close the journal")} {
+				if EventRefused(errors.Join(refused, fault)) {
+					t.Errorf("%v is hidden by the refusal", fault)
+				}
+			}
+		})
+	}
+	if EventRefused(nil) || EventRefused(syscall.EIO) {
+		t.Error("an error without a refusal reads as one")
 	}
 }

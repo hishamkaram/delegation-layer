@@ -23,19 +23,39 @@ func ReadJSON(ctx context.Context, path string, input io.Reader, destination any
 	if path != "-" {
 		file, err := openRegular(path)
 		if err != nil {
-			return err
+			return unreadable(err)
 		}
 		defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
 		input = file
 	}
 	if input == nil {
-		return errors.New("connector JSON stdin unavailable")
+		return unreadable(errStdinUnavailable)
 	}
 	data, err := io.ReadAll(io.LimitReader(reader{ctx: ctx, input: input}, controlrecord.MaxControlRecordSize+1))
 	if err != nil {
-		return err
+		return unreadable(err)
 	}
-	return controlrecord.DecodeStrict(data, destination)
+	return invalid(controlrecord.DecodeStrict(data, destination))
+}
+
+// ReadAnswers reads a JSON file that a person names for one answer. Unlike
+// ReadJSON it follows a link and accepts a pipe, and - is no stdin here.
+func ReadAnswers(path string, destination any) (resultErr error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return unreadable(err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
+	data, err := io.ReadAll(io.LimitReader(file, controlrecord.MaxControlRecordSize+1))
+	if err != nil {
+		return unreadable(err)
+	}
+	return Decode(data, destination)
+}
+
+// Decode reads a JSON document that the caller already holds.
+func Decode(data []byte, destination any) error {
+	return invalid(controlrecord.DecodeStrict(data, destination))
 }
 
 func openRegular(path string) (*os.File, error) {
@@ -44,7 +64,7 @@ func openRegular(path string) (*os.File, error) {
 		return nil, err
 	}
 	if !before.Mode().IsRegular() {
-		return nil, errors.New("connector JSON path must be a regular file")
+		return nil, errNotRegular
 	}
 	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {

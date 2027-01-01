@@ -122,9 +122,8 @@ func (env Environment) run(ctx context.Context, rootPath string, age time.Durati
 		if prunefacts.Interrupted(ctx, err) {
 			return run.finish(ctx, response, err)
 		}
-		cause := pruneRootError(err)
-		commandfailure.Set(&response, cause)
-		return response, 1, cause
+		commandfailure.Set(&response, err)
+		return response, 1, err
 	}
 	mergeClose := func(resource string, closeErr error) {
 		if closeErr != nil {
@@ -238,13 +237,6 @@ func (r *pruneRun) prepareWinner(ctx context.Context) error {
 		return err
 	}
 	return ctx.Err()
-}
-
-func pruneRootError(err error) error {
-	if task.RecordAbsent(err) {
-		return &controlfact.ControlFactError{ResourceKind: "root", FactKind: "state_root", Name: "root.json", ReasonCode: "state_root_not_initialized", NextAction: "check_root", Cause: err}
-	}
-	return err
 }
 
 // noteQueue records the observation of a snapshot that examined tasks. The

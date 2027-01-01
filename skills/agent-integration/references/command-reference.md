@@ -81,7 +81,7 @@ JSON has `schema_version: 1`, `command: "doctor"`, `root`, `installation`,
 
 | Observation | Meaning |
 | --- | --- |
-| `root.status` | `not_initialized`, `present`, or `observation_incomplete`; an absent root is allowed. |
+| `root.status` | `not_initialized`, `present`, or `observation_incomplete`; an absent root is allowed. A refused root stays `present`; an issue carries its [reason](refusals.md#wrong-state-root-or-id) and the exit is 2. |
 | `installation` | `scope: installation_bundle`, `verification: filesystem_metadata`, `compatibility: not_checked`; reports paths/statuses for `delegate`, `delegate_run`, `pueue`, `pueued`. |
 | Installation/role statuses | Installation: `observed`, `blocked`, `observation_incomplete`; roles: `available`, `missing`, `unusable`, `observation_incomplete`. |
 | `supervisor.binding` | `not_initialized`, `present`, `binding_absent`, or `observation_incomplete`; persisted binding observation only. Absence does not prove an existing root is unused. |

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io/fs"
 
 	schedulerelease "github.com/hishamkaram/delegation-layer/internal/scheduler/contract/release"
 
@@ -196,7 +195,7 @@ func readOccurrence(ctx context.Context, tx *sql.Tx, taskID string) (scheduleocc
 	var row occurrencerow.Row
 	err := row.Scan(tx.QueryRowContext(ctx, `SELECT `+occurrencerow.Columns+` FROM occurrences WHERE task_id = ?`, taskID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return scheduleoccurrence.Occurrence{}, fmt.Errorf("occurrence %s: %w", taskID, fs.ErrNotExist)
+		return scheduleoccurrence.Occurrence{}, &contract.NotFoundError{Kind: contract.ExecutionRecord, ID: taskID}
 	}
 	if err != nil {
 		return scheduleoccurrence.Occurrence{}, classify(err)

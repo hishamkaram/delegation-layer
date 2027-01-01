@@ -181,7 +181,7 @@ func runModelsFailureCases(t *testing.T, cases []modelsFailureCase) {
 func TestModelsOperationalFailureExposesTypedFailure(t *testing.T) {
 	runModelsFailureCases(t, []modelsFailureCase{
 		{
-			name: "provider unavailable",
+			name: "unknown provider",
 			args: func(root, cwd string) []string {
 				return []string{"--root", root, "models", "--provider", "missing:provider", "--cwd", cwd}
 			},
@@ -189,8 +189,8 @@ func TestModelsOperationalFailureExposesTypedFailure(t *testing.T) {
 			wantExit:   2,
 			wantStatus: "unavailable",
 			wantReason: "discovery_unavailable",
-			wantFail:   failureview.Failure{Code: "provider_unavailable", Stage: "select-provider", NextAction: "stop_and_report"},
-			wantError:  "The selected provider is not available in this environment.",
+			wantFail:   failureview.Failure{Code: "invalid_request", ReasonCode: "provider_unknown", Stage: "select-provider", NextAction: "correct_request"},
+			wantError:  "Delegate has no provider with this ID. Run delegate providers to list the valid ones, then check --provider.",
 		},
 		{
 			name:       "invalid working directory",
@@ -199,8 +199,20 @@ func TestModelsOperationalFailureExposesTypedFailure(t *testing.T) {
 			wantExit:   2,
 			wantStatus: "failed",
 			wantReason: "discovery_failed",
-			wantFail:   failureview.Failure{Code: "invalid_request", Stage: "validate-request", NextAction: "correct_request"},
-			wantError:  "Delegate could not accept the dispatch request.",
+			wantFail:   failureview.Failure{Code: "invalid_request", ReasonCode: "state_placement_rejected", Stage: "validate-request", NextAction: "correct_request"},
+			wantError:  "The state root and the working directory overlap, so a task could write Delegate's own records. Choose a --cwd or a --root outside the other.",
+		},
+		{
+			name: "missing working directory",
+			args: func(root, cwd string) []string {
+				return modelfixture.Arguments(root, filepath.Join(cwd, "none"))
+			},
+			deps:       modelsFixtureDeps(nil),
+			wantExit:   2,
+			wantStatus: "unavailable",
+			wantReason: "discovery_unavailable",
+			wantFail:   failureview.Failure{Code: "invalid_request", ReasonCode: "cwd_unavailable", Stage: "validate-request", NextAction: "correct_request"},
+			wantError:  "Delegate cannot use the working directory: it must be an existing directory that you can enter. Check the path given with --cwd; continue uses the directory of the earlier task.",
 		},
 		{
 			name:       "provider preparation",
@@ -210,7 +222,7 @@ func TestModelsOperationalFailureExposesTypedFailure(t *testing.T) {
 			wantStatus: "failed",
 			wantReason: "discovery_failed",
 			wantFail:   failureview.Failure{Code: "provider_preparation_failed", Stage: "prepare-provider", NextAction: "stop_and_report"},
-			wantError:  "Delegate could not complete the operation.",
+			wantError:  "Delegate could not prepare the selected provider. Run delegate preflight --provider ID with the same options; if it shows no refusal, report this failure with its stage.",
 			forbidden:  []string{modelsFailurePrivatePath, "provider executable rejected"},
 		},
 		{
@@ -291,8 +303,8 @@ func TestModelsStateRootFailureNamesItsStage(t *testing.T) {
 		wantExit:   1,
 		wantStatus: "failed",
 		wantReason: "discovery_failed",
-		wantFail:   failureview.Failure{Code: "state_root_unavailable", Stage: "resolve-state-root", NextAction: "stop_and_report"},
-		wantError:  "Delegate could not access the saved task state. Stop and report this failure.",
+		wantFail:   failureview.Failure{Code: "state_root_unavailable", ReasonCode: "state_root_invalid", Stage: "resolve-state-root", NextAction: "stop_and_report"},
+		wantError:  "The state root, or a folder above it, is not a directory. Check --root.",
 		forbidden:  []string{blocker},
 	}, modelfixture.Arguments(filepath.Join(blocker, "state"), cwd), Dependencies{Catalog: modelfixture.Catalog(t, cwd, nil)})
 }

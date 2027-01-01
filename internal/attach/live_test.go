@@ -260,6 +260,17 @@ func TestAMissingTaskIsAnError(t *testing.T) {
 	}
 }
 
+// What the receiver met says nothing about the task's records.
+func TestAFileThatTheReceiverMissesIsNotARecordOfTheTask(t *testing.T) {
+	t.Parallel()
+	live := launch(t, false)
+	got := live.watch(t.Context(), commonCatalog(t), attach.Options{}, func(record.Record) error { return os.ErrNotExist })
+	var refused *attach.EmitError
+	if !errors.As(got.err, &refused) || !errors.Is(got.err, os.ErrNotExist) || errors.Is(got.err, task.ErrEvidenceFault) {
+		t.Fatalf("%v", got.err)
+	}
+}
+
 func TestATaskThatIsPrunedWhileItIsWatchedIsReported(t *testing.T) {
 	t.Parallel()
 	for _, moment := range []record.Type{record.TypeState, record.TypeOutput} {

@@ -389,7 +389,7 @@ func TestAnUnclearMessageIsNotRepeatedWhereNothingMayBeWritten(t *testing.T) {
 func TestTheEndOfTheWatchGivesTheExitStatus(t *testing.T) {
 	f, watch := opened(t)
 	f.send(watch, working())
-	failure, exit := watching.Describe(&attach.StoppedError{CollectRequired: true})
+	failure, exit := watching.Describe(first, &attach.StoppedError{CollectRequired: true})
 	watch.end <- app.Attached{Exit: exit, Failure: failure}
 	f.until(func(message tea.Msg) bool { _, is := message.(following.Ended); return is })
 	f.shows("no longer followed", "Following stopped: the task's output is saved but its result was never published. Collect the task to save its result.")

@@ -9,6 +9,7 @@ import (
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	taskworkspace "github.com/hishamkaram/delegation-layer/internal/task/workspacebinding"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
 	workspace "github.com/hishamkaram/delegation-layer/internal/workspace/contract"
 	registrationcontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/registration"
 	usecontract "github.com/hishamkaram/delegation-layer/internal/workspace/contract/use"
@@ -145,7 +146,8 @@ func reserveDispatch(ctx context.Context, a wsdispatch.DispatchRequest, deps wss
 
 func openDispatchResource(ctx context.Context, store *taskdir.Store, a wsdispatch.DispatchRequest, id, cwd, requestDigest string, budget time.Duration) (*workspaceresource.Resource, error) {
 	if a.WorkspaceID != "" {
-		return workspaceresource.LoadResource(ctx, store, a.WorkspaceID)
+		resource, err := workspaceresource.LoadResource(ctx, store, a.WorkspaceID)
+		return resource, targetabsence.Workspace(ctx, store, a.WorkspaceID, err)
 	}
 	workspaceID, err := randomid.NewTaskID()
 	if err != nil {

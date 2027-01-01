@@ -105,7 +105,8 @@ TEMP_PARENT="${TMPDIR:-/tmp}"
 case "$TEMP_PARENT" in /*) ;; *) fail "temporary directory must be absolute" ;; esac
 TEMP_DIR="$(mktemp -d "${TEMP_PARENT%/}/delegation-layer.XXXXXXXX")"
 
-curl -fsSL --connect-timeout 5 --max-time 20 --retry 2 --retry-delay 1 --retry-max-time 30 -o "$TEMP_DIR/$ARCHIVE" "$RELEASE_URL/$ARCHIVE" || \
+# The archive is about 45 MB, so a slow connection needs minutes.
+curl -fsSL --connect-timeout 5 --max-time 600 --retry 2 --retry-delay 1 --retry-max-time 30 -o "$TEMP_DIR/$ARCHIVE" "$RELEASE_URL/$ARCHIVE" || \
   fail "could not download $ARCHIVE"
 archive_checksum() {
   awk -v archive="$ARCHIVE" '

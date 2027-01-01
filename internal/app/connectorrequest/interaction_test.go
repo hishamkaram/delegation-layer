@@ -216,3 +216,38 @@ func TestGuardedInteractionOriginReadFaultReturnsSafeTypedFailure(t *testing.T) 
 		t.Fatalf("origin read fault leaked input or lost typed category: %+v", response)
 	}
 }
+
+// A guarded command names the value to correct. It never blames a healthy
+// task's records, or another reply, for it.
+func TestAGuardedRefusalNamesItsOwnCause(t *testing.T) {
+	f := interactiveConnectorFixture(t)
+	first, other := filepath.Join(t.TempDir(), "first.txt"), filepath.Join(t.TempDir(), "other.txt")
+	testfile.Write(t, first, []byte("first"))
+	testfile.Write(t, other, []byte("other"))
+	id := strings.Repeat("b", 32)
+	steered, code := f.Public(t, invoke, "steer", f.Request.TaskID, "--brief", first, "--id", id)
+	assertGuardedDelivery(t, steered, code, id)
+	foreign := *f
+	foreign.RootToken = strings.Repeat("a", 64)
+	const anotherRoot = "not the one that --expected-root names"
+	for name, test := range map[string]struct {
+		state *connectorfixture.State
+		argv  []string
+		code  string
+		want  string
+	}{
+		"events of another root": {&foreign, []string{"events", f.Request.TaskID}, "task_evidence_invalid", anotherRoot},
+		"logs of another root":   {&foreign, []string{"logs", f.Request.TaskID}, "task_evidence_invalid", anotherRoot},
+		"steer in another root":  {&foreign, []string{"steer", f.Request.TaskID, "--brief", first, "--id", id}, "task_evidence_invalid", anotherRoot},
+		"reused message ID":      {f, []string{"steer", f.Request.TaskID, "--brief", other, "--id", id}, "interaction_conflict", "This message ID already belongs to"},
+		"cursor past the end":    {f, []string{"events", f.Request.TaskID, "--after", "99"}, "interaction_request_invalid", "past the last saved event"},
+		"absent task":            {f, []string{"events", strings.Repeat("9", 32)}, "task_not_found", "no task with the given ID"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			refused, exit := test.state.Public(t, invoke, test.argv...)
+			if exit == 0 || refused.Failure == nil || refused.Failure.Code != test.code || !strings.Contains(refused.Error, test.want) {
+				t.Fatalf("exit=%d failure=%+v error=%q", exit, refused.Failure, refused.Error)
+			}
+		})
+	}
+}

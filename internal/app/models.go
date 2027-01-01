@@ -54,7 +54,10 @@ func discoverModels(a Arguments, deps Dependencies) (catalog providermodels.Mode
 		return catalog, failure.WithStage("validate-request", err)
 	}
 	registration, err := deps.Catalog.Lookup(a.Provider)
-	if err != nil || registration.Models == nil || len(registration.Description.SupportedModes) == 0 {
+	if err != nil {
+		return catalog, failure.WithStage("select-provider", err)
+	}
+	if registration.Models == nil || len(registration.Description.SupportedModes) == 0 {
 		return catalog, failure.WithStage("select-provider", providercontract.ErrProfileUnavailable)
 	}
 	store, custody, err := openModelsStore(context.Background(), a, root, deps)

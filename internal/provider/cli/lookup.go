@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"os/exec"
 
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec/pathsearch"
@@ -16,11 +18,26 @@ type CLIInfo struct {
 	SHA256 string
 }
 
+// NotFoundError names a provider program that no PATH entry holds.
+type NotFoundError struct {
+	Name  string
+	cause error
+}
+
+func (e *NotFoundError) Error() string {
+	return fmt.Sprintf("provider executable %q is unavailable: %v", e.Name, e.cause)
+}
+
+func (e *NotFoundError) Unwrap() error { return e.cause }
+
 // LocateCLI resolves a provider executable in the selected lookup environment
 // without starting or reading it. Help output is observed later by the
 // supervised inspection worker immediately before the provider launch.
 func LocateCLI(name string, environment []string) (CLIInfo, error) {
 	path, err := pathsearch.LookPath(name, environment)
+	if errors.Is(err, exec.ErrNotFound) {
+		return CLIInfo{}, &NotFoundError{Name: name, cause: err}
+	}
 	if err != nil {
 		return CLIInfo{}, fmt.Errorf("provider executable %q is unavailable: %w", name, err)
 	}

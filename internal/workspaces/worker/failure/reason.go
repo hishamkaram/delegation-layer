@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os/exec"
 
+	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	workspace "github.com/hishamkaram/delegation-layer/internal/workspace/contract"
@@ -32,6 +33,10 @@ func Reason(kind string, err error) string {
 	}
 	switch kind {
 	case workspace.OperationProvision:
+		var refused *config.UnreachableError
+		if errors.As(err, &refused) && prooferr.Explains(refused, err) {
+			return wsresult.SourceCwdUnavailableReason
+		}
 		return "workspace_provision_failed"
 	case workspace.OperationCapture:
 		return "workspace_capture_failed"

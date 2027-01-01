@@ -50,9 +50,9 @@ func TestSchedulerHookRunsThroughNativeOwner(t *testing.T) {
 	hooks := Runner{RunnerExecutable: self, Environment: []string{"PATH=/bin:/usr/bin"}}
 	for _, tc := range []struct{ name, path, want string }{{"success", requiredHookTestExecutable(t, "true"), "succeeded"}, {"failure", requiredHookTestExecutable(t, "false"), "failed"}, {"missing", filepath.Join(t.TempDir(), "missing"), "unavailable"}} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), hanglimit.Duration)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*hanglimit.Duration)
 			defer cancel()
-			got, runErr := hooks.RunHook(ctx, schedulehookcontract.FailureHook{Executable: tc.path, Threshold: 1, Timeout: 3 * time.Second}, hookNotice())
+			got, runErr := hooks.RunHook(ctx, schedulehookcontract.FailureHook{Executable: tc.path, Threshold: 1, Timeout: hanglimit.Duration}, hookNotice())
 			if runErr != nil || got != tc.want {
 				t.Fatalf("hook result %q, error %v; want %q", got, runErr, tc.want)
 			}

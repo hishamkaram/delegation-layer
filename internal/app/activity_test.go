@@ -6,8 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/connectorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/rebootjournal"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/rebootrunner"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
@@ -117,6 +120,49 @@ func TestStatusAndTaskListShowTheSameState(t *testing.T) {
 				t.Fatalf("state = %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+// A caller that only collects must see that nobody works on the task.
+func TestAPendingCollectSaysWhatTheTaskIsDoing(t *testing.T) {
+	store, td, permit := newAppInteractiveTask(t)
+	if err := permit.Release(); err != nil {
+		t.Fatal(err)
+	}
+	arguments := Arguments{Values: commandinput.Values{Command: "collect", Root: store.Root, TaskID: td.TaskID}}
+	deps := Dependencies{ResourceChecker: resourcecheck.Clear()}
+	for caller, result := range map[string]commandResult{
+		"command line": runLocalCommand(arguments, deps),
+		"with context": runCommandContext(t.Context(), arguments, deps),
+	} {
+		if doing := result.response.Activity; result.code != 3 || result.err != nil || doing == nil || doing.Reason != activity.RunnerGone {
+			t.Errorf("%s: exit %d, %v, activity %+v", caller, result.code, result.err, doing)
+		}
+	}
+}
+
+// The activity is a second look at the root. Another root on the same path can
+// have a task with the same ID.
+func TestActivityOfAnotherRootIsNotShown(t *testing.T) {
+	store, td, _ := lifecyclefixture.NewAppTestTask(t, true)
+	for rootID, same := range map[string]bool{store.RootID: true, strings.Repeat("e", 32): false} {
+		var reports []error
+		deps := Dependencies{ResourceChecker: resourcecheck.Clear(), ReportDiagnostic: func(err error) { reports = append(reports, err) }}
+		records := commandResult{response: controlresponse.Envelope{RootID: rootID, TaskID: td.TaskID}}
+		observeRecords(t.Context(), store.Root, deps, &records)
+		collected := observeActivity(t.Context(), store.Root, rootID, td.TaskID, deps)
+		if (records.response.Activity != nil) != same || (collected != nil) != same || (len(reports) == 0) != same {
+			t.Errorf("same root %t: status %+v, collect %+v, reports %v", same, records.response.Activity, collected, reports)
+		}
+	}
+}
+
+// The Gateway gets the answer that it got before.
+func TestAPendingGatewayCollectGetsNoActivity(t *testing.T) {
+	f := bindConnectorFixture(connectorfixture.Open(t))
+	arguments := Arguments{Values: commandinput.Values{Command: "collect", Root: f.Store.Root, TaskID: f.Request.TaskID, Connector: commandinput.ConnectorArguments{ExpectedRoot: f.RootToken, ExpectedProject: f.ProjectToken, ControlTimeout: time.Minute}}, connectorOrigin: &f.Origin}
+	if result := runCommandContext(t.Context(), arguments, f.deps); result.code != 3 || result.err != nil || result.response.Activity != nil {
+		t.Fatalf("exit %d, %v, activity %+v", result.code, result.err, result.response.Activity)
 	}
 }
 

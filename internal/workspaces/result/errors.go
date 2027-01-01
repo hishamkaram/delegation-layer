@@ -28,6 +28,16 @@ func (e *OperationError) Error() string {
 
 var ErrOperationResultUnavailable = errors.New("workspace operation ended without a result")
 
+// SourceCwdUnavailableReason is the persisted reason of a provision that could
+// not search the working directory it was asked to copy.
+const SourceCwdUnavailableReason = "source_cwd_unavailable"
+
+// SourceCwdUnavailable reports whether that verdict is the whole error.
+func SourceCwdUnavailable(err error) bool {
+	var failure *OperationError
+	return errors.As(err, &failure) && failure.reason == SourceCwdUnavailableReason && prooferr.Explains(failure, err)
+}
+
 // Forget failure reasons whose recovery differs from the generic
 // ForgetFailedReason. The forget worker persists them; descriptions derive
 // each one's next action.

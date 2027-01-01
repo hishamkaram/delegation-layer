@@ -13,7 +13,7 @@ import (
 func Load(ctx context.Context, request ui.PageRequest, catalog *history.Catalog, entry func(history.Row) ui.Entry) (ui.Page, error) {
 	page := ui.Page{}
 	if catalog == nil {
-		page.Summary = "Global history is unavailable. Exact-ID actions remain available; no page-only search is substituted."
+		page.Summary = "The task history is not open. You can still act on a task by its ID."
 		return page, nil
 	}
 	query, err := search.Parse(request.Search)

@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/continuationfailure"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/handoff/priorhandoff"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/observe/sessionref"
@@ -101,7 +102,7 @@ func ResolveCandidate(ctx context.Context, store *taskdir.Store, options Predece
 func OpenContext(ctx context.Context, store *taskdir.Store, id string) (*taskdir.TaskDir, error) {
 	td, err := store.OpenTask(id)
 	if err != nil {
-		return nil, store.ClassifyTaskAbsence(ctx, id, err)
+		return nil, targetabsence.Task(store, id, store.ClassifyTaskAbsence(ctx, id, err))
 	}
 	return td, nil
 }

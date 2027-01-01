@@ -181,7 +181,11 @@ func (td *TaskDir) RecordInteraction(event taskinteraction.InteractionEvent) err
 		if err != nil {
 			return err
 		}
-		return td.appendInteraction(state, event)
+		err = td.appendInteraction(state, event)
+		if errors.Is(err, controlrecord.ErrControlRecordTooBig) && state.TooLargeAlone(td.store.RootID, td.TaskID, event) {
+			return &taskinteraction.EventTooLargeError{Kind: event.Kind}
+		}
+		return err
 	})
 }
 

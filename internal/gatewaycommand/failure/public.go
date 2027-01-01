@@ -18,6 +18,10 @@ import (
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 )
 
+// NotConnected is the failure of a command that needs a saved Gateway
+// connection on a device where nobody made one.
+const NotConnected = "gateway_not_connected"
+
 func Project(err error) (failure, next string, exitCode int) {
 	if contextFailure, contextNext, contextCode, matched := reconcilefailure.Public(err); matched {
 		return contextFailure, contextNext, contextCode
@@ -36,6 +40,8 @@ func Project(err error) (failure, next string, exitCode int) {
 		return "root_cutover_required", "run_explicit_offline_cutover", 1
 	case errors.Is(err, rootcontext.ErrRootExists):
 		return "root_exists", "inspect_existing_root", 1
+	case profileAbsent(err):
+		return NotConnected, "connect_gateway", 1
 	case deviceclient.IsBusy(err):
 		return "gateway_profile_in_use", "inspect_same_profile", 3
 	case errors.Is(err, deviceclient.ErrTrustChanged):
@@ -54,6 +60,12 @@ func Project(err error) (failure, next string, exitCode int) {
 		failure, next = publicSDKError(err)
 		return failure, next, 1
 	}
+}
+
+// profileAbsent reports a missing profile. IsProfileAbsent alone also accepts
+// any other missing file, such as a state root.
+func profileAbsent(err error) bool {
+	return deviceclient.IsProfileAbsent(err) && errors.Is(err, deviceclient.ErrProfile)
 }
 
 func publicSDKError(err error) (code, next string) {

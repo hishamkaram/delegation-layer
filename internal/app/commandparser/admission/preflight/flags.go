@@ -26,7 +26,7 @@ func Validate(a *commandinput.Values, positional []string) error {
 	if err := command.NoPositional("preflight", positional); err != nil {
 		return err
 	}
-	if err := config.ValidateProvider(a.Provider); err != nil {
+	if err := command.Provider(a.Provider); err != nil {
 		return err
 	}
 	if !filepath.IsAbs(a.Cwd) {

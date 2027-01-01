@@ -16,6 +16,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
 )
 
+const updateReady = "A newer Delegate release is ready. Run delegate upgrade to use it. Unless you chose otherwise, that cancels running tasks; add --tasks=wait to let them finish."
+
 // Active is limited to entrypoints that can start new local work. Reading
 // evidence, answering a running provider and stopping work remain passive.
 func Active(a commandinput.Values) bool {
@@ -33,10 +35,25 @@ func Active(a commandinput.Values) bool {
 	}
 }
 
+// KeepsTasks names the start that opens a screen on existing work. The person
+// did not ask for an update there, so it must not stop a task for one.
+func KeepsTasks(a commandinput.Values) bool { return a.Command == "tui" }
+
+// FirstInstallOptions tells the installer of the first managed release that
+// this start may not cancel tasks of another installation. The installer knows
+// every choice that was made, so it decides what happens instead.
+func FirstInstallOptions(keepTasks bool) []string {
+	if !keepTasks {
+		return nil
+	}
+	return []string{"--keep-tasks"}
+}
+
 // Startup routes a formula launcher or a managed installation. Skipped
 // package hooks are recovered on ordinary use. The launcher's own process
-// remains the sole owner of the command being handed off.
-func (s Selection) Startup(ctx context.Context, state activation.State, root string) (string, error) {
+// remains the sole owner of the command being handed off. With keepTasks, the
+// selected release runs and a newer package is only mentioned.
+func (s Selection) Startup(ctx context.Context, state activation.State, root string, keepTasks bool) (string, error) {
 	i := s.Installation
 	if i.Bin == "" {
 		return "", nil
@@ -46,44 +63,78 @@ func (s Selection) Startup(ctx context.Context, state activation.State, root str
 		return "", diagnostic.Pending.Wrap(activation.ErrConflict)
 	}
 	exe := filepath.Join(i.Bin, "delegate")
-	_, err := os.Lstat(exe)
-	fresh := s.Formula && errors.Is(err, os.ErrNotExist)
-	if !fresh {
-		if err != nil {
-			return "", diagnostic.Launch.Wrap(err)
-		}
-		if err = s.Register(ctx, state, root); err != nil {
-			return "", diagnostic.Register.Wrap(err)
-		}
+	fresh, err := s.adopt(ctx, state, root, exe)
+	if err != nil {
+		return "", err
 	}
-	if state.Change == nil {
-		if err = s.tryUpdate(ctx, root, fresh); err != nil {
+	if state.Change == nil && (fresh || !keepTasks) {
+		if err = s.tryUpdate(ctx, root, fresh, keepTasks); err != nil {
 			return "", err
 		}
 	}
 	actual, err := verifiedexec.LocatePath(exe)
-	if err != nil || actual == s.Self {
+	if err != nil {
 		return "", diagnostic.Launch.Wrap(err)
 	}
-	return actual, nil
+	if actual != s.Self {
+		return actual, nil
+	}
+	if keepTasks && !state.Change.Started() {
+		return "", s.mentionUpdate(ctx)
+	}
+	return "", nil
 }
 
-func (s Selection) tryUpdate(ctx context.Context, root string, fresh bool) error {
-	err := s.apply(ctx, root, fresh)
+// adopt binds root to the installed release. Without one it reports a fresh
+// formula, unless the first release already waits for a decision: then there is
+// nothing to run yet.
+func (s Selection) adopt(ctx context.Context, state activation.State, root, exe string) (fresh bool, err error) {
+	_, err = os.Lstat(exe)
+	if s.Formula && errors.Is(err, os.ErrNotExist) {
+		if state.Change != nil {
+			return true, diagnostic.Pending.Wrap(activation.ErrConflict)
+		}
+		return true, nil
+	}
+	if err != nil {
+		return false, diagnostic.Launch.Wrap(err)
+	}
+	return false, diagnostic.Register.Wrap(s.Register(ctx, state, root))
+}
+
+// Only the selected release calls it. A launcher that hands over stays silent,
+// so the person reads the line once.
+func (s Selection) mentionUpdate(ctx context.Context) error {
+	args, err := probe.Check(ctx, s.Installation)
+	if err != nil {
+		return continueWithSelected(err)
+	}
+	if len(args) != 0 {
+		_, err = fmt.Fprintln(os.Stderr, updateReady)
+	}
+	return err
+}
+
+func continueWithSelected(cause error) error {
+	if _, err := fmt.Fprintln(os.Stderr, diagnostic.Summary(cause, diagnostic.PackageExit), "Continuing with the selected release. Run delegate upgrade --status to inspect it."); err != nil {
+		return errors.Join(cause, err)
+	}
+	return nil
+}
+
+func (s Selection) tryUpdate(ctx context.Context, root string, fresh, keepTasks bool) error {
+	err := s.apply(ctx, root, fresh, keepTasks)
 	if err == nil || fresh || !s.canContinue(root) {
 		return err
 	}
-	if _, writeErr := fmt.Fprintln(os.Stderr, diagnostic.Summary(err, diagnostic.PackageExit), "Continuing with the selected release. Run delegate upgrade --status to inspect it."); writeErr != nil {
-		return errors.Join(err, writeErr)
-	}
-	return nil
+	return continueWithSelected(err)
 }
 
 // A missing package or a rejected update cannot take a healthy managed
 // installation offline. A durable pause or incomplete selection still wins.
 func (s Selection) canContinue(root string) bool {
 	state, err := activation.Read()
-	if err != nil || (state.Change != nil && state.Change.Phase != activation.Offered) {
+	if err != nil || state.Change.Started() {
 		return false
 	}
 	b, ok := state.Binding(root)
@@ -94,7 +145,7 @@ func (s Selection) canContinue(root string) bool {
 	return err == nil && selected.Previous != "" && len(selected.Loose) == 0
 }
 
-func (s Selection) apply(ctx context.Context, root string, fresh bool) error {
+func (s Selection) apply(ctx context.Context, root string, fresh, keepTasks bool) error {
 	i := s.Installation
 	var argv []string
 	if fresh {
@@ -103,6 +154,7 @@ func (s Selection) apply(ctx context.Context, root string, fresh bool) error {
 			return err
 		}
 		argv = []string{s.Self, "upgrade", "--channel", "homebrew", "--archive", archive.Path, "--archive-sha256", archive.SHA256, "--source", i.Source, "--install-dir", i.Bin}
+		argv = append(argv, FirstInstallOptions(keepTasks)...)
 	} else {
 		args, err := probe.Check(ctx, i)
 		if err != nil || len(args) == 0 {

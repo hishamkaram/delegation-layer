@@ -1,12 +1,12 @@
 package runtime
 
 import (
-	"fmt"
 	"slices"
 
 	providercli "github.com/hishamkaram/delegation-layer/internal/provider/cli"
 	cxcontract "github.com/hishamkaram/delegation-layer/internal/provider/codex/contract"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/task/reviewtarget"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 )
@@ -78,7 +78,7 @@ func ResolveExecutable(environment []string) (providercli.CLIInfo, error) {
 	// checks help output and required flags after admission.
 	info, err := providercli.LocateCLI("codex", environment)
 	if err != nil {
-		return providercli.CLIInfo{}, fmt.Errorf("%w: %w", cxcontract.ErrUnsupportedProfile, err)
+		return providercli.CLIInfo{}, prooferr.WithClass(cxcontract.ErrUnsupportedProfile, err)
 	}
 	return info, nil
 }

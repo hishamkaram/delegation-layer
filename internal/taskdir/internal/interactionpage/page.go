@@ -27,7 +27,7 @@ func (*RecordTooLargeError) Unwrap() error { return controlrecord.ErrControlReco
 
 func Events(events []taskinteraction.InteractionEvent, state taskinteraction.InteractionState, after uint64) ([]taskinteraction.InteractionEvent, uint64, error) {
 	if after > state.Cursor {
-		return nil, after, taskinteraction.ErrInteractionRequest
+		return nil, after, &taskinteraction.CursorPastEndError{Last: state.Cursor}
 	}
 	end := after
 	bytes := 0

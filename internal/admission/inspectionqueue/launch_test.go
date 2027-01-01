@@ -16,6 +16,7 @@ import (
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	supervisorfixtureinspection "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/inspection"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
+	"github.com/hishamkaram/delegation-layer/internal/testutil/commandhold"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
@@ -24,6 +25,8 @@ func TestSubmitInspectionOnceRetainsInFlightSupervisorCommand(t *testing.T) {
 	request := supervisorfixtureinspection.NewInspectionRequest(t, store)
 	request.TaskID = strings.Repeat("c", 32)
 	bound, logPath := supervisorfixtureinspection.NewBlockingSupervisor(t, store.RootID)
+	release := commandhold.Hold(t, logPath)
+	defer release()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	client := admissionruntimefixture.NewObservedInspectionTestClient(t, bound, logPath, 10*time.Second, func(event queueprotocol.CommandEvent) {
@@ -56,6 +59,7 @@ func TestSubmitInspectionOnceRetainsInFlightSupervisorCommand(t *testing.T) {
 	if !errors.Is(err, queueprotocol.ErrInFlight) {
 		t.Fatalf("in-flight submission returned %v", err)
 	}
+	release()
 	admissionruntimefixture.DrainInspectionPending(t, pending)
 	invocations, err := os.ReadFile(logPath)
 	if err != nil {
