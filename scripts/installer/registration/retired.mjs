@@ -1,7 +1,7 @@
 // Files that an earlier release installed and the current release dropped.
 import { createHash } from "node:crypto";
-import { lstat, readFile, readdir, rmdir, unlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { lstat, readFile, readdir, rename, rmdir, unlink } from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
 import { isRetired, isRetiredDirectory } from "./decision.mjs";
 
 // Every source directory holds a file, so an empty directory is an extra entry.
@@ -29,17 +29,31 @@ async function identity(path) {
   return `${dev}:${ino}`;
 }
 
+// Where case does not count, a file and its directories keep the spelling of an
+// earlier release when a new one is written to them.
+async function respell(target, files) {
+  for (const { name } of await extraEntries(target, files)) {
+    const file = files.find((file) => file.toLowerCase() === name.toLowerCase());
+    if (!file || await identity(join(target, file)) !== await identity(join(target, name))) continue;
+    const old = name.split(sep);
+    let parent = target;
+    for (const [index, part] of file.split(sep).entries()) {
+      if (part !== old[index]) await rename(join(parent, old[index]), join(parent, part));
+      parent = join(parent, part);
+    }
+  }
+}
+
 // Returns the entries that stay because the previous receipt does not claim them.
 export async function removeRetiredFiles(target, files, previous) {
+  await respell(target, files);
   const kept = [];
-  // Where case does not count, a file can carry the spelling of an earlier release.
-  const installed = new Set(await Promise.all(files.map((name) => identity(join(target, name)))));
   for (const { name, file, empty } of await extraEntries(target, files)) {
     const path = join(target, name);
     const sha256 = file ? createHash("sha256").update(await readFile(path)).digest("hex") : undefined;
     if (empty && isRetiredDirectory(previous, name)) {
       await rmdir(path);
-    } else if (isRetired(previous, name, sha256) && !installed.has(await identity(path))) {
+    } else if (isRetired(previous, name, sha256)) {
       await unlink(path);
     } else {
       kept.push(name);

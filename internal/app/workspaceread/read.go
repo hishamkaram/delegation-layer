@@ -19,6 +19,7 @@ import (
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
 	"github.com/hishamkaram/delegation-layer/internal/taskread"
 )
 
@@ -63,7 +64,10 @@ func Read(ctx context.Context, operation taskread.CatalogOperation, input taskre
 	case taskread.Checkpoint:
 		description, err := checkpointdescription.DescribeCheckpoint(ctx, store, input.ID)
 		view.Checkpoint = &description
-		return err
+		if err != nil {
+			return targetabsence.Checkpoint(ctx, store, input.ID, err)
+		}
+		return nil
 	case taskread.Context, taskread.Teams, taskread.Team, taskread.TeamDefault, taskread.Schedules, taskread.Schedule, taskread.ScheduleHealth, taskread.SchedulePolicy, taskread.ScheduleHistory, taskread.ScheduleExecution:
 		return taskread.Failure(taskread.InvalidRequest, "workspace", errors.New("unsupported workspace read"))
 	default:
@@ -76,7 +80,7 @@ func One(ctx context.Context, store *taskdir.Store, input taskread.CatalogReques
 	// qualifying an operation belongs to the acting workspace commands.
 	resource, err := workspaceresource.LoadResourceReport(ctx, store, input.ID)
 	if err != nil {
-		return err
+		return targetabsence.Workspace(ctx, store, input.ID, err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, resource.Close()) }()
 	description, err := workspacedescription.Describe(ctx, resource)
@@ -85,7 +89,7 @@ func One(ctx context.Context, store *taskdir.Store, input taskread.CatalogReques
 	}
 	if input.OperationID != "" {
 		if err = workspacedescription.DescribeOperationReport(ctx, store, resource, input.OperationID, &description); err != nil {
-			return err
+			return targetabsence.Operation(ctx, store, input.OperationID, err)
 		}
 	}
 	description = catalogDescription(description)

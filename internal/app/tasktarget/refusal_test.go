@@ -2,6 +2,7 @@ package tasktarget_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,7 @@ func unusableRoots(t *testing.T) map[string]unusableRoot {
 	t.Helper()
 	base := t.TempDir()
 	path := func(name string) string { return filepath.Join(base, name) }
-	for name, mode := range map[string]os.FileMode{"plain": 0o700, "loose": 0o755, "damaged": 0o700} {
+	for name, mode := range map[string]os.FileMode{"plain": 0o700, "loose": 0o755, "damaged": 0o700, "nested": 0o700, "closed": 0o700} {
 		if err := os.Mkdir(path(name), mode); err != nil {
 			t.Fatal(err)
 		}
@@ -28,13 +29,36 @@ func unusableRoots(t *testing.T) map[string]unusableRoot {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Mkdir(path("nested/root.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	closeFolder(t, path("closed"))
 	return map[string]unusableRoot{
 		"missing":       {path("missing"), "state_root_not_initialized", "The state root directory does not exist. Check --root"},
 		"uninitialized": {path("plain"), "state_root_not_initialized", "The state root is not initialized: it has no root.json. Check --root"},
 		"open to all":   {path("loose"), "state_root_unsafe", "its directory must belong to you with mode 0700. Check its owner, then run chmod 700 on it."},
-		"not a folder":  {path("file"), "state_root_invalid", "The state root is not a directory. Check --root."},
+		"not a folder":  {path("file"), "state_root_invalid", "The state root, or a folder above it, is not a directory. Check --root."},
+		"below a file":  {path("file/sub"), "state_root_invalid", "The state root, or a folder above it, is not a directory. Check --root."},
+		"out of reach":  {path("closed/sub"), "state_root_access_denied", "The operating system denied access to the state root. Check --root"},
+		"nested record": {path("nested"), "state_root_invalid", "The state root's root.json is not a regular file. Check --root"},
 		"damaged":       {path("damaged"), "state_root_invalid", "The state root's root.json is damaged. Check --root"},
 	}
+}
+
+// closeFolder denies every access to a folder until the test ends.
+func closeFolder(t *testing.T, path string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("permissions do not bind the root user")
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(path, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 func TestEveryCommandNamesAnUnusableStateRoot(t *testing.T) {
@@ -142,6 +166,16 @@ func TestADamagedTaskKeepsItsOwnFault(t *testing.T) {
 func TestDispatchNamesTheOperandToCorrect(t *testing.T) {
 	store, _, _ := lifecyclefixture.NewAppTestTask(t, false)
 	work, brief, absent := t.TempDir(), writeBrief(t), filepath.Join(t.TempDir(), "none")
+	locked, _, _ := lifecyclefixture.NewAppTestTask(t, false)
+	lockDirectory := locked.Root
+	if err := errors.Join(os.Remove(filepath.Join(lockDirectory, ".maintenance.lock")), os.Mkdir(filepath.Join(lockDirectory, ".maintenance.lock"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	closed, private := filepath.Join(t.TempDir(), "closed"), writeBrief(t)
+	if err := errors.Join(os.Mkdir(closed, 0o700), os.Chmod(private, 0)); err != nil {
+		t.Fatal(err)
+	}
+	closeFolder(t, closed)
 	roots := unusableRoots(t)
 	for name, test := range map[string]struct {
 		root, brief, cwd string
@@ -149,22 +183,29 @@ func TestDispatchNamesTheOperandToCorrect(t *testing.T) {
 		want             string
 	}{
 		"missing brief":       {store.Root, absent, work, "invalid_request", "brief_not_found", "--brief"},
+		"brief below a file":  {store.Root, brief + "/none", work, "invalid_request", "brief_unavailable", "--brief"},
+		"closed brief":        {store.Root, private, work, "invalid_request", "brief_unavailable", "denied access to the brief file"},
+		"brief out of reach":  {store.Root, closed + "/none", work, "invalid_request", "brief_unavailable", "denied access to the brief file"},
 		"directory as brief":  {store.Root, work, work, "invalid_request", "brief_not_regular", "--brief"},
 		"missing cwd":         {store.Root, brief, absent, "invalid_request", "cwd_unavailable", "--cwd"},
+		"cwd below a file":    {store.Root, brief, brief + "/none", "invalid_request", "cwd_unavailable", "--cwd"},
+		"cwd out of reach":    {store.Root, brief, closed + "/none", "invalid_request", "cwd_unavailable", "denied access to the working directory"},
 		"cwd holds the state": {store.Root, brief, filepath.Dir(store.Root), "invalid_request", "state_placement_rejected", "--root"},
+		"root below a file":   {roots["below a file"].path, brief, work, "invalid_request", "state_root_invalid", "Check --root"},
 		"open root":           {roots["open to all"].path, brief, work, "dispatch_failed", "state_root_unsafe", "chmod 700"},
+		"directory as lock":   {lockDirectory, brief, work, "dispatch_failed", "state_root_invalid", ".maintenance.lock is not a regular file"},
 		"damaged root":        {roots["damaged"].path, brief, work, "dispatch_failed", "state_root_invalid", "Check --root"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			argv := []string{"dispatch", "--provider", "codex:exec", "--brief", test.brief, "--cwd", test.cwd, "--budget", "1m", "--root", test.root}
 			code, response := runRetirementJSON(t, append(argv, "--json"))
 			failure := response.Failure
-			if code == 0 || failure == nil || failure.Code != test.code || failure.ReasonCode != test.reason || !strings.Contains(response.Error, test.want) || strings.Contains(response.Error, absent) {
+			if code == 0 || failure == nil || failure.Code != test.code || failure.ReasonCode != test.reason || !strings.Contains(response.Error, test.want) || strings.Contains(response.Error, "/none") {
 				t.Fatalf("exit %d, failure %+v, error %q", code, failure, response.Error)
 			}
 			var stdout, stderr bytes.Buffer
 			app.Run(argv, &stdout, &stderr, app.Dependencies{})
-			if !strings.Contains(stderr.String(), response.Error) || strings.Contains(strings.Join(argv, " "), absent) != strings.Contains(stderr.String(), absent) {
+			if !strings.Contains(stderr.String(), response.Error) || strings.Contains(strings.Join(argv, " "), "/none") != strings.Contains(stderr.String(), "/none") {
 				t.Fatalf("a person reads %q", stderr.String())
 			}
 		})

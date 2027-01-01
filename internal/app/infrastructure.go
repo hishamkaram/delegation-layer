@@ -80,7 +80,7 @@ func supervisorOwnerStop(a Arguments, deps Dependencies) (result commandResult) 
 	response.SupervisorOwner = &ownerstop.Response{Action: "stop-owner", OwnerStopResult: ownerstatus.OwnerStopResult{State: ownerstatus.OwnerStopUnknown, ProcessClosure: ownerstatus.OwnerProcessUnknown}}
 	root, err := taskstatepath.ResolveRoot(a.Root)
 	if err != nil {
-		return failed(response, supervisorfailure.Public("infrastructure owner state root is unavailable", err), 1)
+		return failed(response, supervisorfailure.Root("infrastructure owner state root is unavailable", err), 1)
 	}
 	ctx, cancel := supervisortimeout.ControlContext(supervisorControlOptions(deps))
 	defer cancel()

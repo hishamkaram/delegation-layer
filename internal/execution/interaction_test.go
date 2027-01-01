@@ -546,19 +546,30 @@ func (f *interactionUnlockFault) OnFlock(path string, operation int) error {
 }
 
 // A fault of Delegate's own record that ends a conversation is sealed as such,
-// so nobody blames the provider for it. What the provider broke stays its own.
+// so nobody blames the provider for it. What the provider broke stays its own,
+// such as a question that no interaction can hold. A question that only finds
+// this interaction too full is Delegate's limit.
 func TestARecordFaultIsSealedAsDelegatesOwn(t *testing.T) {
 	const own = "interactive protocol did not complete: delegate could not use its interaction record: "
-	for line, want := range map[string]bool{"ask q1\n": true, "malformed\n": false} {
+	for line, test := range map[string]struct {
+		breakLock, own bool
+	}{
+		"ask q1\n":                   {breakLock: true, own: true},
+		"malformed\n":                {},
+		"size 300000\n":              {},
+		"size 600000\n":              {},
+		"size 150000\nsize 150001\n": {own: true},
+	} {
+		want := test.own
 		fault := &interactionUnlockFault{}
 		_, c := preparedInteraction(t, fault)
 		runfixture.Require(t, c.consume([]byte("ready\n")))
-		fault.armed = true
+		fault.armed = test.breakLock
 		budget, _ := armBudget(expiry.RealClock{}, time.Minute, Options{})
 		c.start(budget, expiry.RealClock{}, nil)
 		c.Observe([]byte(line))
 		c.endOutput(nil)
-		if err := c.Complete(); err == nil || want && !errors.Is(err, unix.EIO) {
+		if err := c.Complete(); err == nil || errors.Is(err, unix.EIO) != test.breakLock {
 			t.Fatalf("%q: %v", line, err)
 		}
 		sealed := c.completionDiagnostic()

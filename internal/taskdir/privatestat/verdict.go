@@ -19,6 +19,15 @@ const (
 	UnexpectedType
 )
 
+// HasType reports whether stat is a directory, or else a regular file.
+func HasType(stat *unix.Stat_t, directory bool) bool {
+	kind := uint32(unix.S_IFREG)
+	if directory {
+		kind = unix.S_IFDIR
+	}
+	return uint32(stat.Mode)&unix.S_IFMT == kind
+}
+
 // Check decides whether stat describes private state of the
 // expected kind owned by effective user euid. Owner and mode are judged before
 // type. Callers keep their own observation (Fstat or Lstat) and their own
@@ -26,14 +35,14 @@ const (
 func Check(stat *unix.Stat_t, euid int, directory bool) Verdict {
 	// Stat_t.Mode is uint16 on Darwin and uint32 on Linux; widening is exact.
 	mode := uint32(stat.Mode)
-	kind, perm := uint32(unix.S_IFREG), uint32(0o600)
+	perm := uint32(0o600)
 	if directory {
-		kind, perm = unix.S_IFDIR, 0o700
+		perm = 0o700
 	}
 	if int64(stat.Uid) != int64(euid) || mode&0o7777 != perm {
 		return UnsafeOwnerOrMode
 	}
-	if mode&unix.S_IFMT != kind {
+	if !HasType(stat, directory) {
 		return UnexpectedType
 	}
 	return Accepted

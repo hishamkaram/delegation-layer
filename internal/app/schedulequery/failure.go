@@ -33,6 +33,15 @@ func Failure(response controlresponse.Envelope, err error) (controlresponse.Enve
 	return commandfailure.Result(response, failureview.Fixed(message, err), 1)
 }
 
+// Explain states why a schedule read failed, and one next step. closeErr is the
+// fault of closing what the read opened.
+func Explain(queryErr, closeErr error) string {
+	if closeErr != nil {
+		queryErr = errors.Join(queryErr, errScheduleQueryClose, closeErr)
+	}
+	return explain(scheduleQueryErrorCode(queryErr), queryErr)
+}
+
 // explain states the cause and one next step for a query error code.
 func explain(code string, err error) string {
 	if refused := rootrefusal.Of(err); refused != nil {

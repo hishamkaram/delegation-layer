@@ -34,6 +34,7 @@ var (
 	ErrTokenBudgetRejected  = errors.New("token and dollar budget ceilings are not supported; wall-clock budget is the sole enforced limit")
 	ErrRawArgvRejected      = errors.New("raw argv passthrough is forbidden")
 	ErrBriefNotFound        = errors.New("brief file not found")
+	ErrBriefUnavailable     = errors.New("brief file cannot be read")
 	ErrBriefNotRegular      = errors.New("brief must be a regular file")
 	ErrBriefTooLarge        = errors.New("brief file exceeds 8 MiB limit")
 	ErrBriefEmpty           = errors.New("brief must be nonempty")

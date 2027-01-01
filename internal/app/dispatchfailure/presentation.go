@@ -15,7 +15,7 @@ func PresentationError(command, record string, cause error) error {
 		return cause
 	}
 	switch failure.ReasonCode {
-	case briefNotFoundReason, cwdUnavailableReason, noReadyProviderReason, providerrefusal.StatePlacementRejected:
+	case briefNotFoundReason, briefUnavailableReason, cwdUnavailableReason, noReadyProviderReason, providerrefusal.StatePlacementRejected:
 		// The local cause also names the path or each refused provider, which
 		// the path-free public text cannot.
 		return failureview.Fixed(public.Error()+"\n"+cause.Error(), cause)

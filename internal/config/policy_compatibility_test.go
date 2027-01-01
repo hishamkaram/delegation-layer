@@ -46,6 +46,7 @@ func TestPolicyCompatibilityAliasesPreserveConstantsAndErrorIdentity(t *testing.
 		{name: "token budget rejection", legacy: ErrTokenBudgetRejected, pure: policy.ErrTokenBudgetRejected},
 		{name: "raw argv rejection", legacy: ErrRawArgvRejected, pure: policy.ErrRawArgvRejected},
 		{name: "brief not found", legacy: ErrBriefNotFound, pure: policy.ErrBriefNotFound},
+		{name: "brief unavailable", legacy: ErrBriefUnavailable, pure: policy.ErrBriefUnavailable},
 		{name: "brief not regular", legacy: ErrBriefNotRegular, pure: policy.ErrBriefNotRegular},
 		{name: "brief too large", legacy: ErrBriefTooLarge, pure: policy.ErrBriefTooLarge},
 		{name: "brief empty", legacy: ErrBriefEmpty, pure: policy.ErrBriefEmpty},

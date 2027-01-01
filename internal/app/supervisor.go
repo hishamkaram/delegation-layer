@@ -56,7 +56,7 @@ func supervisorCommand(a Arguments, deps Dependencies) (result commandResult) {
 	response := supervisorview.New(a.SupervisorAction)
 	root, err := taskstatepath.ResolveRoot(a.Root)
 	if err != nil {
-		return commandOutcome(supervisorview.Failure(response, "supervisor state root is unavailable", 1))
+		return commandOutcome(supervisorview.RootCause(response, "supervisor state root is unavailable", err))
 	}
 	if a.SupervisorAction == "status" {
 		return supervisorStatus(root, deps, response)
@@ -178,7 +178,7 @@ func supervisorEnsureOwnerContext(parent context.Context, a Arguments, deps Depe
 	}
 	root, err := taskstatepath.ResolveRoot(a.Root)
 	if err != nil {
-		return commandOutcome(supervisorview.Cause(response, "supervisor root is unavailable", err, 1))
+		return commandOutcome(supervisorview.RootCause(response, "supervisor root is unavailable", err))
 	}
 	// The observation describes the root this command acted on, never a
 	// second resolution of its argument.
@@ -188,7 +188,7 @@ func supervisorEnsureOwnerContext(parent context.Context, a Arguments, deps Depe
 	plain := expectedRoot == "" && !a.SupervisorPrepareUpgrade && a.SupervisorCompleteUpgrade == "" && a.SupervisorAbandonUpgrade == "" && !a.SupervisorRefreshOwner
 	store, bootstrap, err := upgradejournal.OpenStore(ctx, root, deps.storeDependencies().registry(), plain)
 	if err != nil {
-		return commandOutcome(supervisorview.Cause(response, "upgrade requires a valid existing root", err, 1))
+		return commandOutcome(supervisorview.RootCause(response, "upgrade requires a valid existing root", err))
 	}
 	if bootstrap {
 		precontact = false

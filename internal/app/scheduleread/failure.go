@@ -2,7 +2,9 @@ package scheduleread
 
 import (
 	"errors"
+	"slices"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/schedulequery"
 	"github.com/hishamkaram/delegation-layer/internal/pathstate"
 	schedulestorage "github.com/hishamkaram/delegation-layer/internal/scheduler/storage"
 	"github.com/hishamkaram/delegation-layer/internal/taskread"
@@ -30,7 +32,16 @@ func openFailure(err error) error {
 			failure.ReasonCode = "scheduler_busy"
 		}
 	}
+	explain(failure, err, nil)
 	return failure
+}
+
+// explain gives the schedule owner's text to a failure whose code names no
+// cause. A code that does, such as a busy lock, keeps its own.
+func explain(failure *taskread.Error, queryErr, closeErr error) {
+	if slices.Contains([]taskread.Code{taskread.ObservationFailed, taskread.EvidenceInvalid, taskread.UnsupportedFeature}, failure.Code) {
+		failure.Message = schedulequery.Explain(queryErr, closeErr)
+	}
 }
 
 // Once the store opened, absence names a record, not scheduler initialization.
@@ -49,5 +60,6 @@ func queryFailure(queryErr, closeErr error) error {
 			failure.ReasonCode = "scheduler_busy"
 		}
 	}
+	explain(failure, queryErr, closeErr)
 	return failure
 }

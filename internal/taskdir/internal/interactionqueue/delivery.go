@@ -21,7 +21,7 @@ func Replay(message taskinteraction.InteractionMessage, events []taskinteraction
 			return taskinteraction.InteractionDelivery{}, true, err
 		}
 		if !bytes.Equal(a, b) {
-			return taskinteraction.InteractionDelivery{}, true, taskinteraction.ErrInteractionConflict
+			return taskinteraction.InteractionDelivery{}, true, &taskinteraction.MessageReusedError{MessageID: message.ID}
 		}
 		for _, delivery := range state.Deliveries {
 			if delivery.MessageID == message.ID {

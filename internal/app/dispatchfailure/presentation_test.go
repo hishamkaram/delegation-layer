@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -13,11 +14,13 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/admission/selection"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/responsejson"
+	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/provider/cli"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/commandstatus"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/restartstate"
+	"github.com/hishamkaram/delegation-layer/internal/task"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/dispatchfailure"
 	"github.com/hishamkaram/delegation-layer/internal/app/failureview"
@@ -211,6 +214,30 @@ func TestDispatchAndContinueNameWhyAProviderCannotStart(t *testing.T) {
 				requireNamedCause(t, command, staging.WithStage("select-provider", test.cause), test.reason, test.want)
 			})
 		}
+	}
+}
+
+// A named cause never hides a fault beside it.
+func TestACauseBesideAnotherFaultIsNotNamed(t *testing.T) {
+	_, absent := cli.LocateCLI("codex", []string{"PATH=" + t.TempDir()})
+	for name, cause := range map[string]error{
+		"missing brief":     config.ErrBriefNotFound,
+		"unreachable brief": &config.UnreachableError{Operand: "brief file", Refusal: config.ErrBriefUnavailable, Cause: syscall.EACCES},
+		"unreachable cwd":   &config.UnreachableError{Operand: "working directory", Refusal: config.ErrInvalidCwd, Cause: syscall.ENOTDIR},
+		"state placement":   fmt.Errorf("%w: %w", providercontract.ErrProfileUnavailable, providercontract.ErrStateRootOverlap),
+		"missing CLI":       fmt.Errorf("%w: %w", providercontract.ErrProfileUnavailable, absent),
+		"no provider ready": fmt.Errorf("%w: codex:exec: %w", selection.ErrNoReadyProvider, providercontract.ErrAuthenticationBlocked),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if failure := dispatchfailure.Classify(staging.WithStage("select-provider", cause), "not_created"); failure.ReasonCode == "" {
+				t.Fatalf("the cause alone is not named: %+v", failure)
+			}
+			for _, fault := range []error{syscall.EIO, task.ErrEvidenceFault} {
+				if failure := dispatchfailure.Classify(staging.WithStage("select-provider", errors.Join(cause, fault)), "not_created"); failure.ReasonCode != "" {
+					t.Errorf("%v hidden: %+v", fault, failure)
+				}
+			}
+		})
 	}
 }
 

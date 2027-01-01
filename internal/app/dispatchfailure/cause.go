@@ -1,7 +1,9 @@
 package dispatchfailure
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 
 	admissionselection "github.com/hishamkaram/delegation-layer/internal/admission/selection"
 	"github.com/hishamkaram/delegation-layer/internal/config"
@@ -18,6 +20,7 @@ var inputRefusals = []struct {
 	reason, message string
 }{
 	{config.ErrBriefNotFound, briefNotFoundReason, "The brief file does not exist. Check the path given with --brief."},
+	{config.ErrBriefUnavailable, briefUnavailableReason, "The brief file cannot be reached or read. Check the path given with --brief and each folder in it."},
 	{config.ErrBriefNotRegular, "brief_not_regular", "The brief is not a regular file. Pass one text file with --brief, not a directory or a symbolic link."},
 	{config.ErrBriefTooLarge, "brief_too_large", "The brief is larger than 8 MiB. Shorten it, or name the files that the task should read instead."},
 	{config.ErrBriefEmpty, "brief_empty", "The brief is empty. Write the task's instructions in it."},
@@ -26,8 +29,9 @@ var inputRefusals = []struct {
 }
 
 const (
-	briefNotFoundReason  = "brief_not_found"
-	cwdUnavailableReason = "cwd_unavailable"
+	briefNotFoundReason    = "brief_not_found"
+	briefUnavailableReason = "brief_unavailable"
+	cwdUnavailableReason   = "cwd_unavailable"
 	// noReadyProviderReason marks an automatic selection that refused every provider.
 	noReadyProviderReason = "no_ready_provider"
 
@@ -35,6 +39,31 @@ const (
 	missingExecutableMessage = "The provider CLI %q is not on the PATH of this command. Install it, or add its directory to PATH, then try again."
 	noReadyProviderMessage   = "No provider is ready for this request. Run delegate preflight --provider ID with the same options to see why one is refused, or select one with --provider."
 )
+
+// deniedOperands replace the text of an operand that the operating system keeps
+// from this user. The path can exist, so the text never says that it does not.
+var deniedOperands = map[string]string{
+	briefUnavailableReason: "The operating system denied access to the brief file. Check its permissions, and those of each folder above it.",
+	cwdUnavailableReason:   "The operating system denied access to the working directory. Check its permissions, and those of each folder above it.",
+}
+
+// explainOperand names the operand that explains the whole error.
+func explainOperand(err error) (reason, message string) {
+	var unreachable *config.UnreachableError
+	errors.As(err, &unreachable)
+	for _, refusal := range inputRefusals {
+		switch {
+		case unreachable != nil && errors.Is(unreachable, refusal.cause) && prooferr.Explains(unreachable, err):
+			if denied := deniedOperands[refusal.reason]; denied != "" && errors.Is(unreachable, fs.ErrPermission) {
+				return refusal.reason, denied
+			}
+			return refusal.reason, refusal.message
+		case prooferr.Explains(refusal.cause, err):
+			return refusal.reason, refusal.message
+		}
+	}
+	return "", ""
+}
 
 // explainCause names a cause that its owner established, as a reason code and
 // the public text with one next step. It returns nothing for any other error.
@@ -45,12 +74,10 @@ func explainCause(err error) (reason, message string) {
 	if missing := targetabsence.Of(err); missing != nil {
 		return missing.ReasonCode, missing.Error()
 	}
-	for _, refusal := range inputRefusals {
-		if prooferr.DecisionIs(err, refusal.cause) {
-			return refusal.reason, refusal.message
-		}
+	if reason, message = explainOperand(err); reason != "" {
+		return reason, message
 	}
-	if prooferr.DecisionIs(err, admissionselection.ErrNoReadyProvider) {
+	if admissionselection.NoReadyProvider(err) {
 		return noReadyProviderReason, noReadyProviderMessage
 	}
 	if providerrefusal.StateRootOverlap(err) {

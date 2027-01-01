@@ -16,6 +16,9 @@ import (
 type MetadataError struct {
 	// Directory reports that the refused path was opened as a directory.
 	Directory bool
+	// WrongType reports that the path is not the expected kind of file at all,
+	// so no owner or mode makes it usable.
+	WrongType bool
 	problem   string
 	path      string
 }
@@ -32,14 +35,15 @@ func Validate(f *os.File, directory bool) error {
 	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
 		return err
 	}
+	wrongType := !privatestat.HasType(&st, directory)
 	switch privatestat.Check(&st, os.Geteuid(), directory) {
 	case privatestat.Accepted:
 		return nil
 	case privatestat.UnexpectedType:
-		return prooferr.Classify(task.ErrEvidenceFault, &MetadataError{Directory: directory, problem: "unexpected file type", path: f.Name()})
+		return prooferr.Classify(task.ErrEvidenceFault, &MetadataError{Directory: directory, WrongType: wrongType, problem: "unexpected file type", path: f.Name()})
 	case privatestat.UnsafeOwnerOrMode:
-		return prooferr.Classify(task.ErrEvidenceFault, &MetadataError{Directory: directory, problem: "unsafe owner or mode", path: f.Name()})
+		return prooferr.Classify(task.ErrEvidenceFault, &MetadataError{Directory: directory, WrongType: wrongType, problem: "unsafe owner or mode", path: f.Name()})
 	default:
-		return prooferr.Classify(task.ErrEvidenceFault, &MetadataError{Directory: directory, problem: "unsafe owner or mode", path: f.Name()})
+		return prooferr.Classify(task.ErrEvidenceFault, &MetadataError{Directory: directory, WrongType: wrongType, problem: "unsafe owner or mode", path: f.Name()})
 	}
 }

@@ -614,6 +614,10 @@ func (c *interactiveInvocation) recordFault(err error) error {
 	if err == nil || c.failed {
 		return err
 	}
+	var tooLarge *taskinteraction.EventTooLargeError
+	if errors.As(err, &tooLarge) && prooferr.Explains(tooLarge, err) {
+		return err
+	}
 	for _, refusal := range []error{taskinteraction.ErrInteractionRequest, taskinteraction.ErrInteractionConflict, taskinteraction.ErrInteractionClosed} {
 		if prooferr.DecisionIs(err, refusal) {
 			return err

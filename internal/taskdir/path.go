@@ -57,7 +57,7 @@ func (p *PathProjectCustody) ValidateProject(ctx context.Context) error {
 	}
 	root, err := p.store.RootTokenContext(ctx)
 	if err == nil && root != p.binding.RootToken {
-		err = taskfault.ErrIdentityMismatch
+		err = &RootTokenMismatchError{}
 	}
 	return p.rememberFault(err)
 }

@@ -228,22 +228,27 @@ func setFutureSchedulerVersion(t *testing.T, root string) {
 
 func runNativeSchedulerFailure(t *testing.T, root, guard string, operation taskread.CatalogOperation, request taskread.CatalogRequest) *failureview.Failure {
 	t.Helper()
+	return refusedNativeRead(t, root, guard, operation, request, app.Dependencies{}).Failure
+}
+
+func refusedNativeRead(t *testing.T, root, guard string, operation taskread.CatalogOperation, request taskread.CatalogRequest, deps app.Dependencies) controlresponse.Envelope {
+	t.Helper()
 	var stdout, stderr bytes.Buffer
 	request.Version = 1
 	data, err := controlrecord.MarshalCanonical(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	deps := app.Dependencies{Input: bytes.NewReader(data)}
+	deps.Input = bytes.NewReader(data)
 	code := app.RunContext(t.Context(), []string{"native-read", string(operation), "--root", root, "--expected-root", guard, "--request", "-", "--json"}, &stdout, &stderr, deps)
 	var response controlresponse.Envelope
 	if err := readresponse.Decode(stdout.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
 	if code != 1 || response.NativeRead != nil || response.Failure == nil {
-		t.Fatalf("scheduler failure fabricated metadata: exit=%d %+v", code, response)
+		t.Fatalf("refused native-read %s fabricated metadata: exit=%d %+v", operation, code, response)
 	}
-	return response.Failure
+	return response
 }
 
 func TestNativeReadMissingSchedulerRecordIsNotAnUninitializedDatabase(t *testing.T) {
@@ -258,6 +263,48 @@ func TestNativeReadMissingSchedulerRecordIsNotAnUninitializedDatabase(t *testing
 			}
 			if after := taskfiles.Snapshot(t, root); !reflect.DeepEqual(before, after) {
 				t.Fatal("missing scheduler record read changed initialized metadata")
+			}
+		})
+	}
+}
+
+// A healthy root that lacks the target says which target is missing. It never
+// suggests damaged records or a fault of the disk.
+func TestARefusedCatalogReadNamesWhatIsMissing(t *testing.T) {
+	f := connectorfixture.Open(t)
+	source, cwd, project := teamcli.Project(t)
+	deps := app.Dependencies{Environment: source.Environment, TeamCatalogPath: source.Path}
+	invoke := func(args []string, input io.Reader, stdout, stderr io.Writer) int {
+		cli := deps
+		cli.Input = input
+		return app.Run(args, stdout, stderr, cli)
+	}
+	exit, registered := teamcli.Run(t, invoke, teamfixture.Definition, "register", "--scope", "user", "--definition", "-")
+	teamcli.RequireMutation(t, exit, registered, "register", 1)
+	workspace := resourcefixture.NewResourceInStore(t, f.Store).Request().WorkspaceID
+	id := strings.Repeat("f", 32)
+	for name, test := range map[string]struct {
+		operation taskread.CatalogOperation
+		request   taskread.CatalogRequest
+		code      string
+		want      string
+	}{
+		"schedules":      {taskread.Schedules, taskread.CatalogRequest{}, "observation_failed", "This state root has no saved schedules"},
+		"workspace":      {taskread.Workspace, taskread.CatalogRequest{ID: id}, "observation_failed", "no managed workspace with ID " + id},
+		"operation":      {taskread.Workspace, taskread.CatalogRequest{ID: workspace, OperationID: id}, "observation_failed", "no workspace operation with ID " + id},
+		"checkpoint":     {taskread.Checkpoint, taskread.CatalogRequest{ID: id}, "observation_failed", "no checkpoint with ID " + id},
+		"team":           {taskread.Team, taskread.CatalogRequest{TeamID: "absent", Scope: "user"}, "observation_failed", "has no such Team"},
+		"another root":   {taskread.Workspaces, taskread.CatalogRequest{}, "root_mismatch", "not the one that --expected-root names"},
+		"unknown folder": {taskread.Team, taskread.CatalogRequest{Cwd: cwd + "/none", ProjectRoot: project, TeamID: "review", Scope: "project"}, "observation_failed", "This Team read did not complete. Run delegate teams list --json"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			guard := f.RootToken
+			if test.code == "root_mismatch" {
+				guard = strings.Repeat("a", 64)
+			}
+			response := refusedNativeRead(t, f.Store.Root, guard, test.operation, test.request, deps)
+			if response.Failure.Code != test.code || !strings.Contains(response.Error, test.want) || strings.Contains(response.Error, cwd) {
+				t.Fatalf("%+v %q", *response.Failure, response.Error)
 			}
 		})
 	}

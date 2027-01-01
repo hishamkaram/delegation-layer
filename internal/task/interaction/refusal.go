@@ -1,6 +1,10 @@
 package interaction
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+)
 
 // UnavailableReason says why a task takes no such message. Its values are public.
 type UnavailableReason string
@@ -56,6 +60,37 @@ func (e *UnavailableError) Error() string {
 }
 
 func (*UnavailableError) Unwrap() error { return ErrInteractionUnavailable }
+
+// MessageReusedError refuses a message whose ID already belongs to a recorded
+// message with other content.
+type MessageReusedError struct{ MessageID string }
+
+func (e *MessageReusedError) Error() string {
+	return ErrInteractionConflict.Error() + ": message ID " + e.MessageID + " already belongs to other content"
+}
+
+func (*MessageReusedError) Unwrap() error { return ErrInteractionConflict }
+
+// CursorPastEndError refuses a read from after the last recorded event.
+type CursorPastEndError struct{ Last uint64 }
+
+func (e *CursorPastEndError) Error() string {
+	return fmt.Sprintf("%s: the last recorded event is %d", ErrInteractionRequest, e.Last)
+}
+
+func (*CursorPastEndError) Unwrap() error { return ErrInteractionRequest }
+
+// EventTooLargeError refuses what a provider sent when it would not fit even an
+// interaction that holds nothing else.
+type EventTooLargeError struct{ Kind string }
+
+func (e *EventTooLargeError) Error() string {
+	return ErrInteractionRequest.Error() + ": the provider's " + e.Kind + " is too large to be saved"
+}
+
+func (*EventTooLargeError) Unwrap() []error {
+	return []error{ErrInteractionRequest, controlrecord.ErrControlRecordTooBig}
+}
 
 // TooLargeError refuses a message whose saved record would pass Limit bytes.
 type TooLargeError struct{ Limit int }

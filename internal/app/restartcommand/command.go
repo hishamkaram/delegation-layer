@@ -37,7 +37,7 @@ func (runtime Runtime) Restart(a commandinput.Values) (result controlresponse.En
 	}
 	root, err := taskstatepath.ResolveRoot(a.Root)
 	if err != nil {
-		return supervisorview.Cause(response, "restart state root is unavailable", err, 1)
+		return supervisorview.RootCause(response, "restart state root is unavailable", err)
 	}
 	options := runtime.Options()
 	ctx, cancel := supervisortime.ControlContext(options)
@@ -62,7 +62,7 @@ func Preflight(a commandinput.Values, control func() pueue.Options, registry fun
 	response := supervisorview.New("status")
 	root, err := taskstatepath.ResolveRoot(a.Root)
 	if err != nil {
-		return supervisorview.Cause(response, "restart state root is unavailable", err, 1)
+		return supervisorview.RootCause(response, "restart state root is unavailable", err)
 	}
 	ctx, cancel := supervisortime.ControlContext(control())
 	defer cancel()

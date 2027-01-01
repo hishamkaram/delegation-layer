@@ -103,7 +103,7 @@ func Of(err error) *controlfact.ControlFactError {
 	}
 	switch fact.ReasonCode {
 	case TaskNotFound, WorkspaceNotFound, OperationNotFound, CheckpointNotFound:
-		if prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(fact, cause) }) {
+		if prooferr.Explains(fact, err) {
 			return fact
 		}
 	}

@@ -17,16 +17,25 @@ const StatePlacementRejected = "state_placement_rejected"
 // installed where the task's environment looks for it.
 const ExecutableNotFound = "provider_executable_not_found"
 
-// StateRootOverlap reports a refusal of the state root's location.
+// StateRootOverlap reports an error that only refuses the state root's location.
 func StateRootOverlap(err error) bool {
-	return prooferr.DecisionIs(err, providercontract.ErrStateRootOverlap) || prooferr.DecisionIs(err, policy.ErrRootWorkspaceOverlap)
+	return unavailableOnlyFor(providercontract.ErrStateRootOverlap, err) || prooferr.Explains(policy.ErrRootWorkspaceOverlap, err)
 }
 
-// MissingExecutable names the provider CLI that no PATH entry holds.
+// MissingExecutable names the provider CLI that no PATH entry holds, when its
+// absence is the whole error.
 func MissingExecutable(err error) (string, bool) {
 	var missing *cli.NotFoundError
-	if !errors.As(err, &missing) || errors.Is(err, prooferr.ErrUncertainDurability) {
+	if !errors.As(err, &missing) || !unavailableOnlyFor(missing, err) {
 		return "", false
 	}
 	return missing.Name, true
+}
+
+// unavailableOnlyFor reports whether reason, with the class that adapters add to
+// it, is the whole error.
+func unavailableOnlyFor(reason, err error) bool {
+	return errors.Is(err, reason) && prooferr.AllErrorCauses(err, func(cause error) bool {
+		return errors.Is(reason, cause) || errors.Is(cause, providercontract.ErrProfileUnavailable)
+	})
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	"github.com/hishamkaram/delegation-layer/internal/task/pathwire"
+	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/logrange"
@@ -63,7 +64,7 @@ func (r Reader) Read(ctx context.Context, request Request) (response Response, o
 func (r Reader) readTask(ctx context.Context, request Request, response Response) (_ Response, observation *taskcurrentview.CurrentTaskObservation, resultErr error) {
 	facts, err := r.Store.ReadTaskEvidence(ctx, request.TaskID)
 	if err != nil {
-		return response, nil, Classify("evidence", err)
+		return response, nil, taskEvidenceFailure(err)
 	}
 	if !facts.Exists {
 		return response, nil, Failure(TaskNotFound, "task", os.ErrNotExist)
@@ -171,6 +172,16 @@ func (r Reader) result(ctx context.Context, request Request, facts taskfacts.Tas
 	return err
 }
 
+// queryFailure keeps the code of every refused history query. Only a cursor
+// that the query did not issue has the code's text.
+func queryFailure(err error) *Error {
+	failure := Failure(InvalidCursor, "history-query", err)
+	if !prooferr.Explains(history.ErrCursor, err) {
+		failure.Message = "Delegate could not run this history query. Check its filters and its cursor, or run it again without them. If it still fails, report this failure."
+	}
+	return failure
+}
+
 func (r Reader) list(ctx context.Context, request Request) (_ *HistoryPage, resultErr error) {
 	pin, err := r.Store.PinRootContext(ctx)
 	if err != nil {
@@ -188,7 +199,7 @@ func (r Reader) list(ctx context.Context, request Request) (_ *HistoryPage, resu
 	}
 	page, err := catalog.Query(ctx, history.Query{Kind: indexrecord.IndexLocal, Search: request.Search, Admission: request.Admission, Liveness: request.Liveness, Publication: request.Publication, Status: request.Status, After: request.Cursor, Limit: request.Limit})
 	if err != nil {
-		return nil, Failure(InvalidCursor, "history-query", err)
+		return nil, queryFailure(err)
 	}
 	result := &HistoryPage{
 		Entries: []HistoryEntry{}, NextCursor: page.Next, EOF: page.Next == "", Complete: page.Next == "" && !page.Progress.Incomplete,

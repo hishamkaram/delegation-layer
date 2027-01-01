@@ -10,6 +10,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/nativeread"
 	"github.com/hishamkaram/delegation-layer/internal/app/teamcommand"
+	"github.com/hishamkaram/delegation-layer/internal/app/teamfailure"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 
@@ -32,7 +33,7 @@ func Read(ctx context.Context, operation taskread.CatalogOperation, input taskre
 	}
 	value, err := teamcommand.Execute(ctx, a, source(ctx), stdin)
 	if err != nil {
-		return err
+		return readFailure(err)
 	}
 	switch operation {
 	case taskread.Teams:
@@ -45,4 +46,14 @@ func Read(ctx context.Context, operation taskread.CatalogOperation, input taskre
 		return task.ErrInvariantFault
 	}
 	return nil
+}
+
+// readFailure gives the Team owner's text to a failure whose code names no
+// cause. A code that does, such as a reached time limit, keeps its own.
+func readFailure(err error) *taskread.Error {
+	failure := taskread.Classify("teams", err)
+	if failure.Code == taskread.ObservationFailed {
+		failure.Message = teamfailure.Explain(err)
+	}
+	return failure
 }

@@ -303,8 +303,8 @@ func TestModelsStateRootFailureNamesItsStage(t *testing.T) {
 		wantExit:   1,
 		wantStatus: "failed",
 		wantReason: "discovery_failed",
-		wantFail:   failureview.Failure{Code: "state_root_unavailable", Stage: "resolve-state-root", NextAction: "stop_and_report"},
-		wantError:  "Delegate could not access the saved task state. Stop and report this failure.",
+		wantFail:   failureview.Failure{Code: "state_root_unavailable", ReasonCode: "state_root_invalid", Stage: "resolve-state-root", NextAction: "stop_and_report"},
+		wantError:  "The state root, or a folder above it, is not a directory. Check --root.",
 		forbidden:  []string{blocker},
 	}, modelfixture.Arguments(filepath.Join(blocker, "state"), cwd), Dependencies{Catalog: modelfixture.Catalog(t, cwd, nil)})
 }

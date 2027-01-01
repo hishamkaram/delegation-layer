@@ -42,7 +42,7 @@ func Directory(err error) error {
 	case task.RecordAbsent(err):
 		return refuse(NotInitialized, recordName, "The state root directory does not exist. Check --root; a dispatch creates a new state root.", err)
 	case every(err, unix.ENOTDIR):
-		return refuse(Invalid, rootName, "The state root is not a directory. Check --root.", err)
+		return refuse(Invalid, rootName, "The state root, or a folder above it, is not a directory. Check --root.", err)
 	case every(err, unix.ELOOP):
 		return refuse(Invalid, rootName, "The state root is a symbolic link. Pass the directory it points to as --root.", err)
 	}
@@ -82,6 +82,9 @@ func Lock(err error) error {
 	if task.RecordAbsent(err) {
 		return refuse(Invalid, lockName, "The state root is incomplete: its .maintenance.lock is missing. Check --root, or restore the state root from a backup.", err)
 	}
+	if every(err, unix.EISDIR) || every(err, unix.ELOOP) {
+		return notRegular(lockName, err)
+	}
 	return err
 }
 
@@ -98,7 +101,7 @@ func IsReason(code string) bool {
 // fault joined beside it keeps the caller's own classification.
 func Of(err error) *controlfact.ControlFactError {
 	var fact *controlfact.ControlFactError
-	if !errors.As(err, &fact) || fact.FactKind != factKind || !prooferr.AllErrorCauses(err, func(cause error) bool { return errors.Is(fact, cause) }) {
+	if !errors.As(err, &fact) || fact.FactKind != factKind || !prooferr.Explains(fact, err) {
 		return nil
 	}
 	return fact
@@ -109,13 +112,16 @@ func common(err error) (error, bool) {
 		return err, true
 	}
 	if metadata, unsafe := unsafeMetadata(err); unsafe {
+		if metadata.WrongType && !metadata.Directory {
+			return notRegular(metadata.Name(), err), true
+		}
 		if metadata.Directory {
 			return refuse(Unsafe, rootName, "Delegate refuses the state root: its directory must belong to you with mode 0700. Check its owner, then run chmod 700 on it.", err), true
 		}
 		return refuse(Unsafe, metadata.Name(), "Delegate refuses the state root: its "+metadata.Name()+" must be a file that belongs to you with mode 0600. Check its owner, then run chmod 600 on it.", err), true
 	}
 	if every(err, fs.ErrPermission) {
-		return refuse(AccessDenied, rootName, "The operating system denied access to the state root. Check --root and the owner and mode of its directory, which must be 0700.", err), true
+		return refuse(AccessDenied, rootName, "The operating system denied access to the state root. Check --root, the owner and mode of its directory, which must be 0700, and the permissions of each folder above it.", err), true
 	}
 	return nil, false
 }
@@ -137,6 +143,10 @@ func unsafeMetadata(err error) (*privatefile.MetadataError, bool) {
 	return metadata, prooferr.AllErrorCauses(err, func(cause error) bool {
 		return prooferr.DecisionIs(cause, task.ErrEvidenceFault) || errors.Is(cause, metadata)
 	})
+}
+
+func notRegular(name string, cause error) error {
+	return refuse(Invalid, name, "The state root's "+name+" is not a regular file. Check --root, or restore the state root from a backup.", cause)
 }
 
 func refuse(reason, name, message string, cause error) error {

@@ -109,13 +109,16 @@ async function testRetiredFiles(older, newer) {
 }
 
 // Case does not count on every disk, and the new file is then the old one.
-async function testRespelledFileStays(older) {
+async function testRespelledFilesGetTheNewSpelling(older) {
   const release = await makeRelease(root, "0.22.0");
-  const content = await readFile(join(older, "skills/delegate-upgrade/references/retired.md"), "utf8");
-  await writeFile(join(release, "skills/delegate-upgrade/references/Retired.md"), content);
+  const source = (release) => join(release, "skills/delegate-upgrade");
+  await writeFile(join(source(release), "references/Retired.md"), await readFile(join(source(older), "references/retired.md")));
+  await mkdir(join(source(release), "Retired/Deep"), { recursive: true });
+  await writeFile(join(source(release), "Retired/Deep/notes.md"), "new notes");
   const home = await enrolledHome("respelled", older);
-  installed(release, home, ["--force"]);
-  assert.equal(await readFile(join(skill(home), "references/Retired.md"), "utf8"), content);
+  assert.doesNotMatch(installed(release, home, ["--force"]), /pending/);
+  await assertDescribesDisk(home, "0.22.0");
+  assert.doesNotMatch(installed(release, home), /pending/);
 }
 
 async function testInterruptedRemovalGoesOn(older, newer) {
@@ -238,7 +241,7 @@ try {
   await testEmptiedDirectoryRenewsReceipt(older, newer);
   await testUnregisteredSkillStaysUnregistered(older, newer);
   await testRetiredFiles(older, newer);
-  await testRespelledFileStays(older);
+  await testRespelledFilesGetTheNewSpelling(older);
   await testInterruptedRemovalGoesOn(older, newer);
   await testCheckoutKeepsReceipt(older, checkout);
   await testSuccessor(older, newer);

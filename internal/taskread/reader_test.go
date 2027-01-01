@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -226,6 +227,36 @@ func TestTaskHistoryCursorExcludesRemoteRowsAndDoesNotRepeat(t *testing.T) {
 	}
 	if len(seen) != 2 {
 		t.Fatalf("local history omitted a known local task: %v", seen)
+	}
+}
+
+func TestARefusedHistoryQueryBlamesTheCursorOnlyForItsOwnFault(t *testing.T) {
+	_, reader, root := nativeReader(t)
+	for want, request := range map[string]taskread.Request{
+		"The cursor does not belong to this read.": {Cursor: "unknown"},
+		"Check its filters and its cursor":         {Admission: "unknown filter"},
+	} {
+		request.Operation, request.ExpectedRoot, request.Limit = taskread.List, root, 1
+		_, _, err := reader.Read(t.Context(), request)
+		var failure *taskread.Error
+		if !errors.As(err, &failure) || failure.Code != taskread.InvalidCursor || !strings.Contains(failure.Error(), want) {
+			t.Errorf("%v, want %q", err, want)
+		}
+	}
+}
+
+// Damage of one task's records is the only fault that says the task exists.
+func TestADamagedTaskSaysThatItsOwnRecordsAre(t *testing.T) {
+	store, reader, root := nativeReader(t)
+	id := strings.Repeat("a", 32)
+	td, _ := testsupport.NewAppTaskInStore(t, store, id, false, nil)
+	if err := os.WriteFile(filepath.Join(td.Dir, "meta.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := reader.Read(t.Context(), taskread.Request{Operation: taskread.Show, ExpectedRoot: root, TaskID: id})
+	var failure *taskread.Error
+	if !errors.As(err, &failure) || failure.Code != taskread.EvidenceInvalid || !strings.HasPrefix(failure.Error(), "The task exists, but its saved records") {
+		t.Fatalf("%v", err)
 	}
 }
 

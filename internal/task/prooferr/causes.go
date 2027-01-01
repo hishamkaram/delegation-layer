@@ -30,6 +30,12 @@ func AllErrorCauses(err error, leaf func(error) bool) bool {
 	return leaf(err)
 }
 
+// Explains reports whether part accounts for the whole error. A fault joined
+// beside part, such as a failed close, makes it false.
+func Explains(part, whole error) bool {
+	return AllErrorCauses(whole, func(cause error) bool { return errors.Is(part, cause) })
+}
+
 // ContextInterruptionOnly reports whether every leaf cause of err is a context
 // cancellation or deadline. Such an operation ended before it completed, so the
 // error is not evidence about the observed subject. Any concrete cause makes it

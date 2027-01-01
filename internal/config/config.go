@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,10 +38,28 @@ var (
 	ErrTokenBudgetRejected  = policy.ErrTokenBudgetRejected
 	ErrRawArgvRejected      = policy.ErrRawArgvRejected
 	ErrBriefNotFound        = policy.ErrBriefNotFound
+	ErrBriefUnavailable     = policy.ErrBriefUnavailable
 	ErrBriefNotRegular      = policy.ErrBriefNotRegular
 	ErrBriefTooLarge        = policy.ErrBriefTooLarge
 	ErrBriefEmpty           = policy.ErrBriefEmpty
 )
+
+// UnreachableError is a path operand that the operating system did not let
+// Delegate use. Refusal is the operand's own sentinel, such as ErrInvalidCwd.
+type UnreachableError struct {
+	Operand        string
+	Refusal, Cause error
+}
+
+// Error does not suggest that a path which the user may not open is missing.
+func (e *UnreachableError) Error() string {
+	if errors.Is(e.Cause, fs.ErrPermission) {
+		return "access denied to the " + e.Operand + ": " + e.Cause.Error()
+	}
+	return e.Refusal.Error() + ": " + e.Cause.Error()
+}
+
+func (e *UnreachableError) Unwrap() []error { return []error{e.Refusal, e.Cause} }
 
 // ParseExecutionBudget validates an explicit finite or unlimited execution budget.
 func ParseExecutionBudget(value string) (policy.ExecutionBudget, error) {
@@ -152,12 +171,12 @@ func ValidateDirectories(root, cwd string) (canonicalRoot, canonicalCwd string, 
 	}
 	canonicalCwd, err = CanonicalizePath(cwd)
 	if err != nil {
-		return "", "", fmt.Errorf("canonicalizing workspace cwd: %w", err)
+		return "", "", &UnreachableError{Operand: "working directory", Refusal: ErrInvalidCwd, Cause: err}
 	}
 
 	info, err := os.Stat(canonicalCwd)
 	if err != nil {
-		return "", "", fmt.Errorf("%w: %w", ErrInvalidCwd, err)
+		return "", "", &UnreachableError{Operand: "working directory", Refusal: ErrInvalidCwd, Cause: err}
 	}
 	if !info.IsDir() {
 		return "", "", fmt.Errorf("%w: %s is not a directory", ErrInvalidCwd, canonicalCwd)
@@ -181,7 +200,7 @@ func ValidateBriefFile(path string) (int64, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return 0, fmt.Errorf("%w: %s", ErrBriefNotFound, path)
 		}
-		return 0, fmt.Errorf("checking brief file: %w", err)
+		return 0, &UnreachableError{Operand: "brief file", Refusal: ErrBriefUnavailable, Cause: err}
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		return 0, fmt.Errorf("%w: brief cannot be a symlink", ErrBriefNotRegular)

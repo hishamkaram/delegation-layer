@@ -85,3 +85,22 @@ func Describe(err error) *Failure {
 	}
 	return failure
 }
+
+// Explain states why a Team read failed, and one next step. The text has no
+// path and no Team name, so an answer that hides its cause can carry it.
+func Explain(err error) string {
+	switch Describe(err).Code {
+	case "not_found":
+		return "This Team catalog has no such Team, Member or default in the selected scope. Run delegate teams list --json with the same project to see the saved ones."
+	case "project_context", "project_mismatch":
+		return "The project folder given with this Team read is not usable, or it is not the Team's project. Check the cwd and the project root."
+	case "catalog_identity":
+		return "The Team catalog is not the one that this read expects. Read the Teams again, then select the Team from the new answer."
+	case "catalog_schema":
+		return "This Delegate cannot use the Team catalog: another version wrote it, or it is damaged. Keep it, and run delegate teams list --json for the details."
+	case "invalid_input", "invalid_definition", "revision_conflict":
+		return "The Team read is not valid for the current catalog. Correct it using delegate teams --help, then run it again."
+	default:
+		return "This Team read did not complete. Run delegate teams list --json with the same project for the details."
+	}
+}
