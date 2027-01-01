@@ -6,6 +6,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandfailure"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	"github.com/hishamkaram/delegation-layer/internal/app/controlinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/interactioninput"
 	"github.com/hishamkaram/delegation-layer/internal/app/interactionview"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
@@ -62,6 +63,9 @@ func Run(ctx context.Context, a commandinput.Values, origin *taskorigin.GatewayO
 	}
 	response.RootID, response.TaskID = store.RootID, a.TaskID
 	defer func() {
+		if controlinput.Of(resultErr) != nil {
+			return // An unusable input file says nothing about the task.
+		}
 		// A task retired while its interaction was read is reported as pruned.
 		if classified, changed := tasktarget.Failure(ctx, store, a.TaskID, resultErr); changed {
 			resultErr = classified

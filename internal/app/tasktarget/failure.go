@@ -33,7 +33,7 @@ func Failure(ctx context.Context, store *taskdir.Store, id string, cause error) 
 	}
 	classified, changed := store.ClassifyTaskTargetFailure(ctx, id, cause)
 	if !changed {
-		return unfinished(store, id, cause)
+		return unfinished(ctx, store, id, cause)
 	}
 	if fact, pruned := prunedFact(id, classified); pruned {
 		return fact, true
@@ -43,11 +43,11 @@ func Failure(ctx context.Context, store *taskdir.Store, id string, cause error) 
 
 // unfinished names an absence that only says that the task's creation has not
 // written its records.
-func unfinished(store *taskdir.Store, id string, cause error) (error, bool) {
+func unfinished(ctx context.Context, store *taskdir.Store, id string, cause error) (error, bool) {
 	if !task.RecordAbsent(cause) {
 		return cause, false
 	}
-	found, err := store.CreationUnfinished(id)
+	found, err := store.CreationUnfinished(ctx, id)
 	if err != nil {
 		return errors.Join(cause, err), true
 	}

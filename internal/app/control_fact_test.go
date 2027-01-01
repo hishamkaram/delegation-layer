@@ -9,6 +9,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 
+	"github.com/hishamkaram/delegation-layer/internal/app/controlinput"
 	"github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/tasksettlement/queueproof"
 	"github.com/hishamkaram/delegation-layer/internal/app/tasktarget"
@@ -71,10 +72,18 @@ func TestEveryCommandSaysThatATaskIsNotFullyCreatedYet(t *testing.T) {
 			t.Errorf("%s names %q", command, got)
 		}
 	}
-	// After a submission began, a missing record is damage.
-	settlementcase.Require(t, os.WriteFile(filepath.Join(td.Dir, "submit.json"), []byte("{}"), 0o600))
-	if got := reasonOf("collect"); got == reason {
-		t.Error("a damaged task reads as one that is still being created")
+	reply := commandinput.Values{Command: "reply", Root: store.Root, TaskID: td.TaskID, RequestID: "question", MessageID: strings.Repeat("e", 32), Answers: filepath.Join(t.TempDir(), "missing.json")}
+	if result := runCommandContext(t.Context(), Arguments{Values: reply}, Dependencies{}); result.code != 2 || controlinput.Of(result.err) == nil || response.FactOf(result.err) != nil {
+		t.Errorf("reply without its answer file: exit %d, %v", result.code, result.err)
+	}
+	// Beside anything that a later step writes, a missing record is damage.
+	for _, later := range []string{"submit.json", "provider.started.json", "outcome.json"} {
+		path := filepath.Join(td.Dir, later)
+		settlementcase.Require(t, os.WriteFile(path, []byte("{}"), 0o600))
+		if got := reasonOf("collect"); got == reason {
+			t.Errorf("a damaged task with %s reads as one that is still being created", later)
+		}
+		settlementcase.Require(t, os.Remove(path))
 	}
 }
 
