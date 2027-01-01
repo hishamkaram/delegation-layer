@@ -21,7 +21,7 @@ never cancels a task. It opens the release in use and prints a line if a newer
 one is ready; run `delegate upgrade` when it suits you. The first start after a
 Homebrew or npm installation still installs that release. It lets tasks of an
 earlier installation finish first, or follows the `ask` or `manual`
-[task policy](cli-reference.md#installation-upgrades) if you saved one. A running scheduler or connector keeps
+[task policy](cli-reference.md#installation-upgrades) if you chose one. A running scheduler or connector keeps
 checking for updates by itself: see [updates](installation.md#updates).
 
 Terminal stdin **and** stdout are required. Redirected input/output fails with

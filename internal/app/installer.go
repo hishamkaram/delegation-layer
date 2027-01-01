@@ -148,7 +148,7 @@ func savePolicy(ctx context.Context, state activation.State, u commandinput.Upgr
 
 func installationRequest(ctx context.Context, root string, state activation.State, a commandinput.Values) (installationupgrade.Request, error) {
 	u := a.Upgrade
-	q := installationupgrade.Request{Root: root, Continue: u.Continue, Login: u.Login, Once: policy.Tasks(u.Tasks)}
+	q := installationupgrade.Request{Root: root, Continue: u.Continue, Login: u.Login, Once: policy.Tasks(u.Tasks), KeepTasks: u.KeepTasks}
 	if u.Ask {
 		q.Once = policy.Ask
 	}

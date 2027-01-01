@@ -51,18 +51,10 @@ func TestFirstNPMInvocationRespectsUserIntent(t *testing.T) {
 }
 
 func TestFirstNPMInstallFromTheScreenLetsTasksFinish(t *testing.T) {
-	for _, test := range []struct {
-		command string
-		saved   policy.Tasks
-		waits   bool
-	}{{"tui", "", true}, {"tui", policy.Cancel, true}, {"tui", policy.Manual, false}, {"tui", policy.Ask, false}, {"schedule", "", false}} {
-		state := activation.State{}
-		if test.saved != "" {
-			state.SetPreference("/bin", test.saved)
-		}
-		got := firstInstall(state, []string{"upgrade"}, "/bin", app.Arguments{Values: commandinput.Values{Command: test.command, Root: "/state"}})
-		if slices.Contains(got, "--tasks=wait") != test.waits || !slices.Contains(got, "/state") {
-			t.Errorf("%s with %q saved: %q", test.command, test.saved, got)
+	for command, waits := range map[string]bool{"tui": true, "schedule": false} {
+		got := firstInstall([]string{"upgrade"}, app.Arguments{Values: commandinput.Values{Command: command, Root: "/state"}})
+		if slices.Contains(got, "--keep-tasks") != waits || !slices.Contains(got, "/state") {
+			t.Errorf("%s: %q", command, got)
 		}
 	}
 }

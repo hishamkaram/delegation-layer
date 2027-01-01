@@ -79,14 +79,7 @@ func bootstrapNPM(args []string, stdout, stderr io.Writer) int {
 	if a.Command == "upgrade" {
 		return app.NPMUpgrade(ctx, a, handoff, d, stdout, stderr)
 	}
-	state, err := activation.Read()
-	if err != nil {
-		if _, writeErr := fmt.Fprintln(stderr, diagnostic.Summary(err, diagnostic.StateRead)); writeErr != nil {
-			return 1
-		}
-		return 1
-	}
-	handoff = firstInstall(state, handoff, args[1], a)
+	handoff = firstInstall(handoff, a)
 	d.Input = nil
 	if code := app.RunContext(ctx, handoff, stderr, stderr, d); code != 0 {
 		return code
@@ -106,12 +99,12 @@ func npmHandoff(args []string) []string {
 	return []string{"upgrade", "--install-dir", args[1], "--source", args[2], "--node", args[3], "--archive", args[4], "--archive-sha256", args[5], "--channel", "npm"}
 }
 
-// firstInstall completes the handoff to bin for the command that caused it.
-func firstInstall(state activation.State, handoff []string, bin string, a app.Arguments) []string {
+// firstInstall completes the handoff for the command that caused it.
+func firstInstall(handoff []string, a app.Arguments) []string {
 	if a.Root != "" {
 		handoff = append(handoff, "--root", a.Root)
 	}
-	return append(handoff, entry.FirstInstallOptions(state, bin, entry.KeepsTasks(a.Values))...)
+	return append(handoff, entry.FirstInstallOptions(entry.KeepsTasks(a.Values))...)
 }
 
 func boundHost(args []string, stdout, stderr io.Writer) int {

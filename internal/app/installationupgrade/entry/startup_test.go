@@ -12,7 +12,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
-	"github.com/hishamkaram/delegation-layer/internal/installation/policy"
 	"github.com/hishamkaram/delegation-layer/internal/installation/selector"
 )
 
@@ -197,12 +196,8 @@ func TestOnlyTheReleaseInUseMentionsAReadyUpdate(t *testing.T) {
 }
 
 func TestAFirstInstallFromTheScreenLetsTasksFinish(t *testing.T) {
-	for _, test := range []struct {
-		command string
-		saved   policy.Tasks
-		waits   bool
-	}{{"tui", policy.Cancel, true}, {"tui", policy.Manual, false}, {"tui", policy.Ask, false}, {"dispatch", policy.Cancel, false}} {
-		t.Run(test.command+" "+string(test.saved), func(t *testing.T) {
+	for command, keeps := range map[string]bool{"tui": true, "dispatch": false} {
+		t.Run(command, func(t *testing.T) {
 			home := cleanHome(t)
 			opt := filepath.Join(home, "opt", "delegation-layer")
 			s := Selection{Formula: true, Self: filepath.Join(opt, "bin", "delegate")}
@@ -218,13 +213,12 @@ func TestAFirstInstallFromTheScreenLetsTasksFinish(t *testing.T) {
 			}
 			// The recorder installs nothing, so the handoff itself cannot follow.
 			var state activation.State
-			state.SetPreference(s.Installation.Bin, test.saved)
-			keep := KeepsTasks(commandinput.Values{Command: test.command})
+			keep := KeepsTasks(commandinput.Values{Command: command})
 			if _, err := s.Startup(t.Context(), state, filepath.Join(home, "root"), keep); err == nil {
 				t.Fatal("handed off to a release that was not installed")
 			}
 			got := calls()
-			if !strings.Contains(got, "upgrade --channel homebrew") || strings.Contains(got, "--tasks=wait") != test.waits {
+			if !strings.Contains(got, "upgrade --channel homebrew") || strings.Contains(got, "--keep-tasks") != keeps {
 				t.Fatalf("install call: %q", got)
 			}
 			// Until the person decides, the next start says what it waits for.

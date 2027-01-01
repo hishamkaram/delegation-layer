@@ -20,6 +20,7 @@ func Register(fs *flag.FlagSet, a *commandinput.Values) {
 	fs.BoolVar(&u.Ask, "ask", false, "show task counts and prompt before pausing work")
 	fs.BoolVar(&u.Continue, "continue", false, "continue a pending manual upgrade once work is clear")
 	fs.Func("tasks", "task policy for this upgrade (cancel, wait, manual, ask)", choice(&u.Tasks))
+	fs.BoolVar(&u.KeepTasks, "keep-tasks", false, "installer: let tasks finish where the policy would cancel them")
 	fs.Func("set-default", "save the task policy without starting an upgrade", choice(&u.SetDefault))
 	fs.StringVar(&u.Archive, "archive", "", "installer distribution archive")
 	fs.StringVar(&u.SHA256, "archive-sha256", "", "installer archive SHA-256")
@@ -53,7 +54,7 @@ func Validate(a commandinput.Values, fs *flag.FlagSet) error {
 	}
 	u := a.Upgrade
 	selectors := 0
-	for _, selected := range []bool{u.Status, u.Ask, u.Tasks != "", u.SetDefault != "", u.Continue, u.Login != "", u.DiscardOffer != ""} {
+	for _, selected := range []bool{u.Status, u.Ask, u.Tasks != "", u.KeepTasks, u.SetDefault != "", u.Continue, u.Login != "", u.DiscardOffer != ""} {
 		if selected {
 			selectors++
 		}
@@ -68,6 +69,9 @@ func Validate(a commandinput.Values, fs *flag.FlagSet) error {
 			}
 		}
 	}
+	if u.KeepTasks && u.Archive == "" {
+		return errors.New("--keep-tasks is part of an installer handoff; use --tasks=wait")
+	}
 	return validateInstaller(u)
 }
 
@@ -76,7 +80,7 @@ func explicitFlags(fs *flag.FlagSet) error {
 	var invalid bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "ask", "status", "continue":
+		case "ask", "status", "continue", "keep-tasks":
 			invalid = invalid || f.Value.String() != "true"
 		case "archive", "archive-sha256", "recover-login", "discard-offer", "source", "node", "install-dir", "channel", "root":
 			invalid = invalid || f.Value.String() == ""

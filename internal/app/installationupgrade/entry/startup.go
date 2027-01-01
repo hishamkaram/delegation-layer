@@ -12,7 +12,6 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
 	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/installation/notification/probe"
-	"github.com/hishamkaram/delegation-layer/internal/installation/policy"
 	"github.com/hishamkaram/delegation-layer/internal/installation/selector"
 	"github.com/hishamkaram/delegation-layer/internal/verifiedexec"
 )
@@ -40,14 +39,14 @@ func Active(a commandinput.Values) bool {
 // did not ask for an update there, so it must not stop a task for one.
 func KeepsTasks(a commandinput.Values) bool { return a.Command == "tui" }
 
-// FirstInstallOptions lets tasks of another installation finish before the
-// first managed release takes over, when the start must keep tasks. It replaces
-// only cancellation: a person who chose to wait, be asked or decide keeps that.
-func FirstInstallOptions(state activation.State, bin string, keepTasks bool) []string {
-	if !keepTasks || state.Preference(bin) != policy.Cancel {
+// FirstInstallOptions tells the installer of the first managed release that
+// this start may not cancel tasks of another installation. The installer knows
+// every choice that was made, so it decides what happens instead.
+func FirstInstallOptions(keepTasks bool) []string {
+	if !keepTasks {
 		return nil
 	}
-	return []string{"--tasks=" + string(policy.Wait)}
+	return []string{"--keep-tasks"}
 }
 
 // Startup routes a formula launcher or a managed installation. Skipped
@@ -69,7 +68,7 @@ func (s Selection) Startup(ctx context.Context, state activation.State, root str
 		return "", err
 	}
 	if state.Change == nil && (fresh || !keepTasks) {
-		if err = s.tryUpdate(ctx, state, root, fresh, keepTasks); err != nil {
+		if err = s.tryUpdate(ctx, root, fresh, keepTasks); err != nil {
 			return "", err
 		}
 	}
@@ -123,8 +122,8 @@ func continueWithSelected(cause error) error {
 	return nil
 }
 
-func (s Selection) tryUpdate(ctx context.Context, state activation.State, root string, fresh, keepTasks bool) error {
-	err := s.apply(ctx, state, root, fresh, keepTasks)
+func (s Selection) tryUpdate(ctx context.Context, root string, fresh, keepTasks bool) error {
+	err := s.apply(ctx, root, fresh, keepTasks)
 	if err == nil || fresh || !s.canContinue(root) {
 		return err
 	}
@@ -146,7 +145,7 @@ func (s Selection) canContinue(root string) bool {
 	return err == nil && selected.Previous != "" && len(selected.Loose) == 0
 }
 
-func (s Selection) apply(ctx context.Context, state activation.State, root string, fresh, keepTasks bool) error {
+func (s Selection) apply(ctx context.Context, root string, fresh, keepTasks bool) error {
 	i := s.Installation
 	var argv []string
 	if fresh {
@@ -155,7 +154,7 @@ func (s Selection) apply(ctx context.Context, state activation.State, root strin
 			return err
 		}
 		argv = []string{s.Self, "upgrade", "--channel", "homebrew", "--archive", archive.Path, "--archive-sha256", archive.SHA256, "--source", i.Source, "--install-dir", i.Bin}
-		argv = append(argv, FirstInstallOptions(state, i.Bin, keepTasks)...)
+		argv = append(argv, FirstInstallOptions(keepTasks)...)
 	} else {
 		args, err := probe.Check(ctx, i)
 		if err != nil || len(args) == 0 {
