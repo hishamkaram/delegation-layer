@@ -294,3 +294,34 @@ func TestWhatTheScreenHasSettledDoesNotComeBack(t *testing.T) {
 	}
 	holds(t, folder, guidance("be quick"))
 }
+
+// slowFolder changes what the window wants while the window gets its slot.
+type slowFolder struct {
+	unsent.Folder
+	meanwhile func()
+}
+
+func (f slowFolder) Claim(ctx context.Context) (unsent.Slot, error) {
+	f.meanwhile()
+	return f.Folder.Claim(ctx)
+}
+
+func TestTextThatIsDeletedDuringTheFirstSaveStaysDeleted(t *testing.T) {
+	folder, window := &unsentfolder.Folder{}, &Copy{}
+	window.Open(t.Context(), slowFolder{Folder: folder.Window().Task(task), meanwhile: func() { window.Want(unsent.Written{}) }})
+	save(t, window, guidance("use tabs"))
+	if window.Want(unsent.Written{}) {
+		t.Fatal("the last save would be needed and can be missing")
+	}
+	holds(t, folder, unsent.Written{})
+}
+
+func TestTextThatIsDeletedDuringASaveIsDue(t *testing.T) {
+	folder, window := &unsentfolder.Folder{}, &Copy{}
+	window.Open(t.Context(), folder.Window().Task(task))
+	window.Want(guidance("use tabs"))
+	window.begin()
+	if !window.Want(unsent.Written{}) {
+		t.Fatal("the closing save would not begin")
+	}
+}

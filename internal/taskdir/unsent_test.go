@@ -228,11 +228,11 @@ func TestTextThatCannotBeReadIsReportedAndStays(t *testing.T) {
 	leave(t, td, answered(4, "blue"))
 	path, damaged := filepath.Join(td.Dir, "unsent-1.json"), []byte("{")
 	testassert.Must(t, os.WriteFile(path, damaged, 0o600))
-	if found, err := recoverUnsent(t, store, td.TaskID); found.Slot != nil || err == nil || !strings.Contains(err.Error(), "damaged file: unexpected EOF; it stays in "+path) {
+	if found, err := recoverUnsent(t, store, td.TaskID); found.Slot != nil || err == nil || !strings.Contains(err.Error(), "unsent-1.json: damaged file: unexpected EOF; it stays in "+td.Dir) {
 		t.Fatalf("found %+v, %v", found, err)
 	}
 	leave(t, td, answered(4, "red"))
-	if found, err := recoverUnsent(t, store, td.TaskID); !found.Written.Equal(answered(4, "red")) || err == nil || !strings.Contains(err.Error(), path) {
+	if found, err := recoverUnsent(t, store, td.TaskID); !found.Written.Equal(answered(4, "red")) || err == nil || !strings.Contains(err.Error(), "unsent-1.json") {
 		t.Fatalf("found %+v, %v", found, err)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != string(damaged) {

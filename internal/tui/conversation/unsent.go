@@ -48,16 +48,17 @@ func (p *Pane) opened(msg following.Opening) {
 	left := p.copyOf(p.task.id).Take()
 	var news []string
 	role := ui.RoleNeutral
+	// The name of the file comes first, because a small screen cuts the rest.
+	if left.Unread != nil {
+		role = ui.RoleNegative
+		news = append(news, "Text that was not sent cannot be read: "+left.Unread.Error()+".")
+	}
 	if !left.Written.Empty() {
 		p.takeOver(left.Written)
 		// What is unclear stands on the screen by itself.
 		if !left.Written.Unclear() {
 			news = append(news, "Text that you did not send before is still here. Tab goes to it.")
 		}
-	}
-	if left.Unread != nil {
-		role = ui.RoleNegative
-		news = append(news, "Something that was not sent before cannot be read: "+left.Unread.Error()+".")
 	}
 	if left.More {
 		news = append(news, "There is more that you did not send: it comes when you open the task again after this is sent or deleted, or in a second window.")

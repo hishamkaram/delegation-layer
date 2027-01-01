@@ -119,6 +119,26 @@ func (c *Copy) Want(written unsent.Written) (due bool) {
 func (c *Copy) pending() (mine unsent.Written, due bool) {
 	c.state.Lock()
 	defer c.state.Unlock()
+	return c.compare()
+}
+
+// begin takes what the slot should hold once the slot is there. What the window
+// wants from then on is due again, also if it goes back to what the slot held.
+func (c *Copy) begin() unsent.Written {
+	c.state.Lock()
+	defer c.state.Unlock()
+	mine, _ := c.compare()
+	c.kept, c.uncertain = mine, true
+	return mine
+}
+
+func (c *Copy) saved() {
+	c.state.Lock()
+	defer c.state.Unlock()
+	c.uncertain = false
+}
+
+func (c *Copy) compare() (mine unsent.Written, due bool) {
 	if c.found != nil {
 		return c.found.Written, false
 	}
@@ -134,8 +154,7 @@ func (c *Copy) pending() (mine unsent.Written, due bool) {
 func (c *Copy) Save(ctx context.Context) error {
 	c.using.Lock()
 	defer c.using.Unlock()
-	mine, due := c.pending()
-	if !due {
+	if _, due := c.pending(); !due {
 		return nil
 	}
 	if c.slot == nil {
@@ -148,23 +167,17 @@ func (c *Copy) Save(ctx context.Context) error {
 		}
 		c.slot = slot
 	}
-	c.holds(mine, true)
+	mine := c.begin()
 	if err := c.slot.Keep(ctx, mine); err != nil {
 		return err
 	}
-	c.holds(mine, false)
+	c.saved()
 	if !mine.Empty() {
 		return nil
 	}
 	slot := c.slot
 	c.slot = nil
 	return slot.Release()
-}
-
-func (c *Copy) holds(written unsent.Written, uncertain bool) {
-	c.state.Lock()
-	defer c.state.Unlock()
-	c.kept, c.uncertain = written, uncertain
 }
 
 // Operate runs the message or the start with this ID once the slot holds it. A

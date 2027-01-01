@@ -61,7 +61,7 @@ func (td *TaskDir) readUnsent(ctx context.Context, slot *UnsentSlot) (unsent.Wri
 		written, err = unsent.Decode(td.store.RootID, td.TaskID, data)
 	}
 	if err != nil {
-		return unsent.Written{}, fmt.Errorf("%w; it stays in %s", err, slot.path)
+		return unsent.Written{}, fmt.Errorf("%s: %w; it stays in %s", filepath.Base(slot.path), err, td.Dir)
 	}
 	return written, nil
 }

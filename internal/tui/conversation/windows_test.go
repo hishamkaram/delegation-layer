@@ -56,7 +56,7 @@ func TestAWindowTellsWhatElseWasLeft(t *testing.T) {
 	other.answer(fault("observation_failed"))
 	other.leave()
 	one.leave()
-	shared.Damage(first, errors.New("damaged file: it stays in /home/person/"+strings.Repeat("f/", 9)+"unsent-3.json"))
+	shared.Damage(first, errors.New("unsent-3.json: damaged file; it stays in /home/person/"+strings.Repeat("folder/", 9)))
 
 	next, watch := window(t, shared)
 	next.send(watch, working())
@@ -64,7 +64,7 @@ func TestAWindowTellsWhatElseWasLeft(t *testing.T) {
 	next.shows(unclear, "There is more that you did not send", "unsent-3.json", "Enter send the same again")
 	// Where there is no room for all of it, a part of each is there.
 	next.pane.Resize(38, 8)
-	next.shows("The last message may or may not", "Something that was not sent", "Enter send the same again")
+	next.shows("The last message may or may not", "Text that was not sent", "Enter send the same again")
 }
 
 // Another window must neither see nor end what runs here.
@@ -112,4 +112,14 @@ func TestAStartThatTheTaskRefusesKeepsItsText(t *testing.T) {
 	if kept := shared.Only(first); kept.Start != nil || len(kept.Drafts) != 2 {
 		t.Fatalf("%+v", kept)
 	}
+}
+
+func TestTheSmallestScreenNamesAFileThatCannotBeRead(t *testing.T) {
+	shared := &unsentfolder.Folder{}
+	shared.Leave(first, drafted("use tabs"))
+	shared.Damage(first, errors.New("unsent-3.json: damaged file; it stays in /home/person/"+strings.Repeat("folder/", 9)))
+	f, watch := window(t, shared)
+	f.send(watch, working())
+	f.pane.Resize(38, 11)
+	f.shows("cannot be read", "unsent-3.json")
 }

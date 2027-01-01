@@ -221,7 +221,7 @@ func TestTextThatCannotBeReadIsReported(t *testing.T) {
 	shared := &unsentfolder.Folder{}
 	shared.Fail(errors.New("unsent text is damaged"))
 	f, watch := window(t, shared)
-	f.shows("Something that was not sent before cannot be read: unsent text is damaged")
+	f.shows("Text that was not sent cannot be read: unsent text is damaged")
 	f.send(watch, working())
 	f.press("enter", "use tabs", "enter")
 	f.until(func(message tea.Msg) bool { _, is := message.(saved); return is })
