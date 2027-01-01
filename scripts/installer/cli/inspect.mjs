@@ -1,9 +1,16 @@
-import { access, constants, stat } from "node:fs/promises";
+import { access, constants, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { existingPath } from "../filesystem.mjs";
 import { bundleRoles } from "./roles.mjs";
 import { delegateOnPath } from "./search.mjs";
-import { installationOverride, selectCli } from "./selection.mjs";
+import { installationOverride, pathState, selectCli } from "./selection.mjs";
+
+// Returns the real file behind a path that a shell can run.
+async function runnableFile(path) {
+  if (!(await stat(path)).isFile()) throw new Error("not a regular executable");
+  await access(path, constants.X_OK);
+  return realpath(path);
+}
 
 export async function inspectSetupCli({ installDir, environment, home, cwd }) {
   const explicitDir = installationOverride(installDir, environment);
@@ -16,12 +23,12 @@ export async function inspectSetupCli({ installDir, environment, home, cwd }) {
     // cannot invalidate it, and cannot establish which CLI the shell will use.
     pathSelection = { kind: "unknown" };
   }
-  const { directory, executable, pathAction } = selectCli(explicitDir, pathSelection, home);
+  const { directory, executable } = selectCli(explicitDir, pathSelection, home);
   const existing = await existingPath(executable);
+  let selectedFile = null;
   if (existing) {
     try {
-      if (!(await stat(executable)).isFile()) throw new Error("not a regular executable");
-      await access(executable, constants.X_OK);
+      selectedFile = await runnableFile(executable);
     } catch (cause) {
       throw new Error(`Selected Delegate is unusable: ${executable}; repair it using its original installation method or choose an empty --install-dir`, { cause });
     }
@@ -32,5 +39,6 @@ export async function inspectSetupCli({ installDir, environment, home, cwd }) {
     }
     if (present.length) throw new Error(`Partial CLI installation in ${directory}; existing roles: ${present.join(", ")}. Choose an empty --install-dir; setup never overwrites CLI files.`);
   }
-  return { executable, directory, absent: !existing, pathSelection, pathAction };
+  const foundFile = pathSelection.executable ? await runnableFile(pathSelection.executable).catch(() => null) : null;
+  return { executable, directory, absent: !existing, pathSelection, pathState: pathState(pathSelection, { foundFile, selectedFile }) };
 }

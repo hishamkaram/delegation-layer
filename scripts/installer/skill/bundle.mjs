@@ -10,7 +10,8 @@ export async function inspectSkillBundle(plans, force) {
   }
 }
 
-export async function installSkillBundle(plans, selected, report) {
+// report receives routine progress. notify receives what the person must act on.
+export async function installSkillBundle(plans, selected, { report, notify }) {
   const { force } = selected;
   await inspectSkillBundle(plans, force);
   const completed = [];
@@ -19,7 +20,7 @@ export async function installSkillBundle(plans, selected, report) {
       const fresh = await installSkill({ ...plan, force, report });
       completed.push(plan.target);
       if (selected.scope === "global") {
-        await registerGlobalSkill(plan, { home: selected.home, fresh, force }, report);
+        await registerGlobalSkill(plan, { home: selected.home, fresh, force }, notify);
       }
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : "unknown filesystem failure";

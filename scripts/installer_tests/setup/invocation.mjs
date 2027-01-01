@@ -12,7 +12,7 @@ export async function run(f, args = [], options = {}) {
   };
   const input = options.input ?? { isTTY: false };
   const code = await runInstaller({
-    argumentsList: ["setup", ...(options.defaults ? [] : ["--yes", "--harness", "claude"]), ...args], packageRoot,
+    argumentsList: ["setup", ...(options.defaults ? [] : ["--yes", "--harness", "claude"]), ...args], packageRoot: options.packageRoot ?? packageRoot,
     cwd: f.cwd, home: f.home, environment, platform: process.platform,
     input, output: { isTTY: Boolean(input.isTTY), write: (chunk) => { stdout += chunk; } },
     errorOutput: { write: (chunk) => { stderr += chunk; } },

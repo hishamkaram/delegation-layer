@@ -27,6 +27,7 @@ export async function chooseInstallOptions({
   input,
   output,
   report,
+  supportsRouting,
 }) {
   const detections = await detectHarnesses({ cwd, home, path: environment.PATH ?? "", platform });
   const defaults = defaultHarnessNames(detections);
@@ -65,14 +66,17 @@ export async function chooseInstallOptions({
     if (!harnessNames) return null;
   }
 
-  if (needsPrompt && !routing) {
+  // The flags for scope and agents do not answer whether to add hooks.
+  const hookHarnesses = detections.map(({ harness }) => harness)
+    .filter(({ name }) => (harnessNames ?? defaults).includes(name) && supportsRouting(name, platform));
+  if (canPrompt && !yes && !routing && hookHarnesses.length > 0) {
     routing = await pickOptions({
       initialValues: ["default"],
       options: [
         {
           value: "default",
           label: "Prefer Delegate",
-          description: "Install collaboration context hooks for Claude and Codex; native hook trust still applies",
+          description: `Install collaboration context hooks for ${hookHarnesses.map(({ label }) => label).join(" and ")}; native hook trust still applies`,
         },
         {
           value: "skill-only",

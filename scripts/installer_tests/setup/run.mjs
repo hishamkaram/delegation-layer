@@ -6,6 +6,8 @@ import { testArguments } from "./arguments.mjs";
 import { testInteraction } from "./interaction.mjs";
 import { testReady, testRejected } from "./readiness.mjs";
 import { testRecipe } from "./recipe.mjs";
+import { testCompletion } from "./completion.mjs";
+import { testFailureDetails } from "./failure.mjs";
 import { testCliInstallation } from "./installation.mjs";
 import { testCliSelection } from "./selection.mjs";
 import { testWriteConflicts } from "./conflicts.mjs";
@@ -18,6 +20,8 @@ try {
   await testInteraction(fixture);
   await testReady(fixture);
   await testRecipe(fixture);
+  await testCompletion(fixture, root);
+  await testFailureDetails(fixture, root);
   await testCliInstallation(fixture);
   await testCliSelection(fixture, root);
   await testRejected(fixture, root);

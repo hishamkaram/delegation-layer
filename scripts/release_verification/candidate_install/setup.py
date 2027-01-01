@@ -25,6 +25,10 @@ from scripts.release_verification.searchpath import tool_path
 
 
 STAGE = "candidate-setup"
+# A person copies this exact text, so the packed setup must end with it.
+FIRST_TASK_PROMPT = (
+    "Use Delegate (agent-integration) to run a separate read-only CLI session on this project (10m budget): "
+    "summarize its purpose and the 3 most important files, then return the collected result.")
 
 
 @dataclass(frozen=True)
@@ -86,13 +90,12 @@ class CandidateSetup:
         self._require_output(output)
         require_installed_skill(self.request.skill_digests(), observe_installed_skill(skill),
                                 "candidate_setup_repeat_changed_skill", STAGE)
-        # No provider was selected: the printed lead must require one, never launch it.
+        # No provider was selected: setup must end with the prompt, never launch a task.
         try:
             prompt = output.decode("utf-8")
         except UnicodeError:
             raise VerificationError("candidate_setup_output_invalid", STAGE) from None
-        if ("choose a provider and workspace" not in prompt or "dispatch/status/collect" not in prompt or
-                "First-task example" in prompt):
+        if prompt.splitlines()[-1:] != [FIRST_TASK_PROMPT] or "First-task example" in prompt:
             raise VerificationError("candidate_setup_first_task_missing", STAGE)
         raw = self.ports.run(
             self.receipt, f"candidate-{self.channel}-doctor", [str(delegate), "doctor", "--json"],
@@ -123,11 +126,11 @@ class CandidateSetup:
             raise VerificationError("candidate_setup_doctor_mismatch", STAGE)
         recipe = self.verify_recipe(delegate)
         return {"recipe": recipe, "package_version": self.request.package_version(), "fresh": "completed", "repeat": "completed",
-                "skill_files": len(before.files), "first_task": "provider-choice-required", "doctor": report}
+                "skill_files": len(before.files), "first_task": "prompt-printed", "doctor": report}
 
     def _require_output(self, output: bytes) -> None:
         expected = (f"Package: delegation-layer {self.request.package_version()}", "Setup completed.",
-                    "Skill activation remains unknown")
+                    "No task was launched.", "not verified yet")
         if not all(value.encode() in output for value in expected):
             raise VerificationError("candidate_setup_incomplete", STAGE)
 

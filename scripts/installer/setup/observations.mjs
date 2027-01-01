@@ -13,6 +13,17 @@ function oneOf(value, choices) {
   return choices.includes(value);
 }
 
+function issueList(issues) {
+  return Array.isArray(issues) && issues.length <= 100
+    && issues.every((issue) => object(issue) && string(issue.code) && string(issue.area) && string(issue.next_step));
+}
+
+// Scheduler issues never change the doctor exit status, so a successful setup
+// can carry them. Older releases do not report a scheduler.
+export function doctorIssues(report) {
+  return [...report.issues, ...(report.scheduler?.issues ?? [])];
+}
+
 export function validateDoctorReport(report, providerArguments) {
   const validRoot = object(report?.root) && string(report.root.path)
     && oneOf(report.root.status, ["not_initialized", "present", "observation_incomplete"]);
@@ -33,8 +44,8 @@ export function validateDoctorReport(report, providerArguments) {
     && provider.id === providerArguments[providerIndex + 1] && string(provider.executable)
     && provider.authentication === "unknown" && provider.verification === "static_preflight"
     && oneOf(provider.status, ["static_ready", "blocked", "observation_incomplete"]);
-  const validIssues = Array.isArray(report?.issues) && report.issues.length <= 100
-    && report.issues.every((issue) => object(issue) && string(issue.code) && string(issue.area) && string(issue.next_step));
+  const validIssues = issueList(report?.issues)
+    && (report.scheduler === undefined || (object(report.scheduler) && issueList(report.scheduler.issues)));
   if (!object(report) || report.schema_version !== 1 || report.command !== "doctor"
     || !validRoot || !validInstallation || !validSupervisor || !validProvider || !validIssues) {
     throw new Error(`Unsupported or malformed doctor report. ${upgradeGuidance}`);

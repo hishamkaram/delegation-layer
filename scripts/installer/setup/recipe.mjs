@@ -1,8 +1,12 @@
 import { shellQuote } from "../shell.mjs";
 
+const prompt = "Use Delegate (agent-integration) to run a separate read-only CLI session on this project (10m budget): summarize its purpose and the 3 most important files, then return the collected result.";
+
 export function printFirstTask({ executable, providerArguments, report }) {
   if (providerArguments.length === 0) {
-    report("Next: ask your lead agent to choose a provider and workspace, prepare a finite read-only brief, then use Delegate dispatch/status/collect and inspect terminal evidence. Setup has not launched a task.");
+    report("Then open your project in your agent and paste this prompt:");
+    report("");
+    report(prompt);
     return;
   }
   const command = shellQuote(executable);

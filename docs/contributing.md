@@ -8,6 +8,10 @@ it on `PATH`, with `GOTOOLCHAIN` unset or `local`. Use Python 3.12, Node.js
 22.13+ on the 22.x line or Node.js 24+, and repository-local pinned tools. Node is
 for installer, plugin and lint compatibility checks; Python is for repository
 tooling and black-box tests, not the Go CLI runtime.
+`make skill-package-check` runs the PATH commands that setup prints in the real
+zsh, bash and fish, with a temporary home. It names each shell that is not
+installed as skipped. `DELEGATE_REQUIRE_SHELLS=1` turns a missing shell into a
+failure; the CI skill-package jobs install the shells and set it.
 Linux desktop-portal protocol tests require an installed `dbus-daemon`. They run
 an owned private bus and simulated portal through Native's command owner;
 they do not connect to the user's desktop bus or prove real browser activation.

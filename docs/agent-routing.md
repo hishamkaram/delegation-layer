@@ -69,9 +69,10 @@ historical work.
 
 Existing noninteractive installer commands and the standard `skills add` path
 remain skill-only. `--routing skill-only` does not remove previously configured
-hooks. The installer never installs the CLI as part of skill setup; the plugin's
-separate bootstrap or [CLI installation](installation.md#cli-installation)
-provides it.
+hooks. The `install` command adds only the skill and hooks. Guided
+[setup](installation.md#recommended-standalone-setup) also installs a missing
+CLI, as do the plugin's bootstrap and the separate
+[CLI installation](installation.md#cli-installation).
 
 ## Disable or recover
 

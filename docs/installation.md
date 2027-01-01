@@ -15,8 +15,11 @@ Requires Node.js 18 or later on Linux or macOS:
 npx --yes delegation-layer setup
 ```
 
-Choose global scope for use across projects. Interactive defaults are global
-scope and routing hooks for Claude/Codex. For an explicit noninteractive setup:
+Choose global scope for use across projects. In a terminal, setup asks for the
+scope, the agents, and whether to add routing hooks. The hooks question appears
+when a selected agent supports hooks (Claude Code or Codex), also when you pass
+`--scope` or `--harness`; `--routing` or `--yes` answers it. The `install`
+command asks the same question. For an explicit noninteractive setup:
 
 ```sh
 npx --yes delegation-layer setup --scope global --harness claude,codex --routing default --yes
@@ -43,8 +46,7 @@ already installed before retrying. Keep existing files intact.
 
 CLI selection uses `--install-dir ABS`, then `DELEGATION_LAYER_INSTALL_DIR`, then
 `delegate` on PATH, then `$HOME/.local/bin/delegate`. An explicit directory wins
-even when PATH selects another installation. Follow the printed PATH correction
-and use the printed absolute command meanwhile. Broken selected installations,
+even when PATH selects another installation. Broken selected installations,
 partial bundles, or an unsupported/malformed doctor response stop setup; repair
 or upgrade using the original installation method, or select an empty directory.
 Setup does not replace existing CLI files.
@@ -71,12 +73,48 @@ root; setup does not perform the handoff. Rerun setup after doctor exits 0.
 Other blocked/failed setup exits 1; completed setup exits 0 with manual actions
 still explicit.
 
-Restart or resume the harness and review native hook trust where applicable;
-activation remains unknown. With provider options, setup prints a read-only
-first-task recipe using the selected absolute CLI and workspace, including brief
-preparation, dispatch, status, collect, cancellation and evidence checks. Otherwise
-it prints a lead-agent prompt requiring provider/workspace selection. Review and
-execute it yourself. See [getting started](getting-started.md).
+### After setup completes
+
+A successful setup prints the installed CLI, its PATH state, the skills and
+routing it applied, and numbered steps. Anything that needs your attention, such
+as a scheduler database issue or a skill without automatic updates, is listed
+too. Run the printed `delegate doctor --json` command for all observations. A
+setup that stops prints every observation it made before the error.
+
+- **PATH.** When agents would not find the selected `delegate`, setup prints one
+  command for the open terminal and one that adds the same line to your startup
+  file. It prints them for zsh, bash and fish, and names the directory for other
+  shells. The choice follows `$SHELL`, your login shell, which can differ from
+  the shell that is open. On Linux, the bash command adds the line to `~/.bashrc`
+  and to the file that login shells such as SSH sessions read. Setup never edits
+  a startup file. The directory goes first on PATH, so every program in it takes
+  precedence. Running the second command again only repeats a harmless line.
+- **Another `delegate` first on PATH.** Agents use the one that PATH finds
+  first. Keep it by rerunning setup without `--install-dir` and
+  `DELEGATION_LAYER_INSTALL_DIR`, or put the new directory first.
+- **Check.** Open a new terminal, confirm that `command -v delegate` prints the
+  selected path, and start your agent from there. If it does not, make sure that
+  your shell can read the startup file, and that no later line in it changes
+  PATH. A shell can skip an unreadable file without an error. Setup cannot tell
+  whether an agent started from a desktop launcher sees the same PATH. Codex
+  keeps a background server that can hold the old PATH. If Codex still does not
+  find `delegate`, run `codex app-server daemon restart` in the new terminal.
+  This can interrupt running Codex work.
+- **Hooks.** Codex skips new or changed hooks until you trust them. It asks when
+  it starts, or you can run `/hooks`.
+- **Codex approval.** Depending on your Codex settings, Codex may ask before it
+  runs Delegate. If it blocks the command, follow the
+  [Codex lead guide](../skills/agent-integration/examples/codex-lead.md).
+
+The last line is a prompt to paste into your agent. It names no agent CLI for
+the task, so Delegate takes the first installed one that passes its static
+checks, in provider ID order. Those checks do not cover sign-in. If the task
+stops for authentication, sign in to that CLI, or name another one in the
+prompt. With `--provider` and `--cwd`, setup prints a read-only first-task
+recipe instead. It uses the selected absolute CLI and workspace and covers brief
+preparation, dispatch, status, collect, cancellation and evidence checks. Setup
+launches no task, and it does not verify skill loading, hooks or provider login.
+See [getting started](getting-started.md).
 
 ## Plugin for Codex or Claude Code
 

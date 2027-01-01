@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { getHarness } from "../harness/catalog.mjs";
 import { targetFor } from "../harness/target.mjs";
 import { assertNoSymlinkComponents, existingPath } from "../filesystem.mjs";
-import { routingPath } from "./path.mjs";
+import { routingPath, supportsRouting } from "./path.mjs";
 import { countRoutingEvents } from "./events.mjs";
 import { validateHookConfig } from "./config.mjs";
 import { createRoutingPlan } from "./rules.mjs";
@@ -11,6 +11,10 @@ import { createRoutingPlan } from "./rules.mjs";
 export async function prepareRouting(selected, action, { environment, platform }) {
   const plans = [];
   for (const name of new Set(selected.harnessNames)) {
+    if (!supportsRouting(name, platform)) {
+      plans.push({ name, status: "unsupported-host" });
+      continue;
+    }
     const path = routingPath(name, {
       scope: selected.scope,
       cwd: selected.cwd,
@@ -18,11 +22,6 @@ export async function prepareRouting(selected, action, { environment, platform }
       claudeConfigDir: environment.CLAUDE_CONFIG_DIR,
       codexHome: environment.CODEX_HOME,
     });
-    if (!path || platform === "win32") {
-      plans.push({ name, status: "unsupported-host" });
-      continue;
-    }
-
     await assertNoSymlinkComponents(path);
     const stat = await existingPath(path);
     if (stat && !stat.isFile()) throw new Error(`routing configuration must be a regular file: ${path}`);
