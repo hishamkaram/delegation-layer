@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 
+	admissioncontinuation "github.com/hishamkaram/delegation-layer/internal/admission/continuation"
 	admissionselection "github.com/hishamkaram/delegation-layer/internal/admission/selection"
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	providerrefusal "github.com/hishamkaram/delegation-layer/internal/provider/refusal"
@@ -55,6 +56,10 @@ func explainOperand(err error) (reason, message string) {
 		// The helper that copies the directory keeps its cause to itself.
 		err = config.ErrInvalidCwd
 	}
+	if recorded := recordedProvider(err); recorded != nil {
+		// The earlier task chose it, not this request.
+		return "", ""
+	}
 	var unreachable *config.UnreachableError
 	errors.As(err, &unreachable)
 	for _, refusal := range inputRefusals {
@@ -71,6 +76,12 @@ func explainOperand(err error) (reason, message string) {
 	return "", ""
 }
 
+func recordedProvider(err error) *admissioncontinuation.RecordedProviderError {
+	var recorded *admissioncontinuation.RecordedProviderError
+	errors.As(err, &recorded)
+	return recorded
+}
+
 // explainCause names a cause that its owner established, as a reason code and
 // the public text with one next step. It returns nothing for any other error.
 func explainCause(err error) (reason, message string) {
@@ -82,6 +93,9 @@ func explainCause(err error) (reason, message string) {
 	}
 	if reason, message = explainOperand(err); reason != "" {
 		return reason, message
+	}
+	if recorded := recordedProvider(err); recorded != nil && prooferr.Explains(recorded, err) {
+		return admissioncontinuation.RecordedProviderUnknown, recorded.Error()
 	}
 	if admissionselection.NoReadyProvider(err) {
 		return noReadyProviderReason, noReadyProviderMessage

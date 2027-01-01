@@ -15,6 +15,7 @@ action in [task creation](result-handling.md#task-creation).
 | `state_placement_rejected` | `--root` or `--cwd`: a task must not be able to write Delegate's own records. |
 | `provider_executable_not_found` | Install the provider's CLI or add its directory to `PATH`. |
 | `provider_unknown` | `--provider`: Delegate has no provider with this ID. `delegate providers` lists the valid ones. |
+| `recorded_provider_unknown` | Nothing in this request: the task to continue used a provider that this Delegate does not have. Stop and report; the Delegate version that started the task can continue it. |
 | `no_ready_provider` | `--auto` found no provider that can start. Run `delegate preflight --provider ID` to see why one is refused. |
 
 A dispatch can also carry a `state_root_*` or `*_not_found` value from the next

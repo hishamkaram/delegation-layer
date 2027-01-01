@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
 )
@@ -64,6 +65,8 @@ func TestLatestVerifiesNativeReleaseAndTransfersCleanup(t *testing.T) {
 	name, data := archiveFixture(t)
 	want := fmt.Sprintf("%x", sha256.Sum256(data))
 	transport := testTransport(func(req *http.Request) (*http.Response, error) {
+		// An archive needs minutes on a slow connection; the small files do not.
+		checkTimeAllowed(t, req, req.URL.String() == baseURL+name || req.URL.String() == assetURL)
 		if req.Method != "GET" || req.Header.Get("Authorization") != "" {
 			t.Fatal("unexpected request")
 		}
@@ -96,6 +99,15 @@ func TestLatestVerifiesNativeReleaseAndTransfersCleanup(t *testing.T) {
 	}
 	if _, err = got.Prepare(t.Context(), parent); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// checkTimeAllowed wants minutes for an archive, which a slow connection needs,
+// and less for the small files.
+func checkTimeAllowed(t *testing.T, req *http.Request, archive bool) {
+	t.Helper()
+	if end, limited := req.Context().Deadline(); !limited || (time.Until(end) > 5*time.Minute) != archive {
+		t.Errorf("%s: %v left", req.URL.Path, time.Until(end))
 	}
 }
 

@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/connectorfixture"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/rebootjournal"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/rebootrunner"
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/testfile"
@@ -135,6 +137,15 @@ func TestAPendingCollectSaysWhatTheTaskIsDoing(t *testing.T) {
 		if doing := result.response.Activity; result.code != 3 || result.err != nil || doing == nil || doing.Reason != activity.RunnerGone {
 			t.Errorf("%s: exit %d, %v, activity %+v", caller, result.code, result.err, doing)
 		}
+	}
+}
+
+// The Gateway gets the answer that it got before.
+func TestAPendingGatewayCollectGetsNoActivity(t *testing.T) {
+	f := bindConnectorFixture(connectorfixture.Open(t))
+	arguments := Arguments{Values: commandinput.Values{Command: "collect", Root: f.Store.Root, TaskID: f.Request.TaskID, Connector: commandinput.ConnectorArguments{ExpectedRoot: f.RootToken, ExpectedProject: f.ProjectToken, ControlTimeout: time.Minute}}, connectorOrigin: &f.Origin}
+	if result := runCommandContext(t.Context(), arguments, f.deps); result.code != 3 || result.err != nil || result.response.Activity != nil {
+		t.Fatalf("exit %d, %v, activity %+v", result.code, result.err, result.response.Activity)
 	}
 }
 

@@ -47,7 +47,8 @@ func Explains(part, whole error) bool {
 
 // ExplainsBelowClasses is Explains for a cause that several readers classify on
 // its way up. The classes say how the readers took it, not that more is wrong.
-// A class that stands alone, or carries its own detail, still counts.
+// Only a class that Classify put beside its cause is skipped; one that stands
+// alone still counts.
 func ExplainsBelowClasses(part, whole error) bool {
 	return allCauses(whole, true, func(cause error) bool { return errors.Is(part, cause) })
 }
