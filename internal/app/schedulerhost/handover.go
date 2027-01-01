@@ -30,8 +30,7 @@ func recoverySessionLost(ctx context.Context, root string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	change := state.ForRoot(root)
-	return change != nil && change.Phase != activation.Offered, nil
+	return state.ForRoot(root).Started(), nil
 }
 
 func HandoffOperation(root string) (string, error) {

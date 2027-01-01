@@ -41,9 +41,10 @@ func Active(a commandinput.Values) bool {
 func KeepsTasks(a commandinput.Values) bool { return a.Command == "tui" }
 
 // FirstInstallOptions lets tasks of another installation finish before the
-// first managed release takes over, when the start must keep tasks.
-func FirstInstallOptions(keepTasks bool) []string {
-	if !keepTasks {
+// first managed release takes over, when the start must keep tasks. It replaces
+// only cancellation: a person who chose to wait, be asked or decide keeps that.
+func FirstInstallOptions(state activation.State, bin string, keepTasks bool) []string {
+	if !keepTasks || state.Preference(bin) != policy.Cancel {
 		return nil
 	}
 	return []string{"--tasks=" + string(policy.Wait)}
@@ -73,8 +74,12 @@ func (s Selection) Startup(ctx context.Context, state activation.State, root str
 			return "", diagnostic.Register.Wrap(err)
 		}
 	}
+	if fresh && state.Change != nil {
+		// Nothing is installed yet to run, and the first release waits for a decision.
+		return "", diagnostic.Pending.Wrap(activation.ErrConflict)
+	}
 	if state.Change == nil && (fresh || !keepTasks) {
-		if err = s.tryUpdate(ctx, root, fresh, keepTasks); err != nil {
+		if err = s.tryUpdate(ctx, state, root, fresh, keepTasks); err != nil {
 			return "", err
 		}
 	}
@@ -85,7 +90,7 @@ func (s Selection) Startup(ctx context.Context, state activation.State, root str
 	if actual != s.Self {
 		return actual, nil
 	}
-	if keepTasks && state.Change == nil {
+	if keepTasks && !state.Change.Started() {
 		return "", s.mentionUpdate(ctx)
 	}
 	return "", nil
@@ -111,8 +116,8 @@ func continueWithSelected(cause error) error {
 	return nil
 }
 
-func (s Selection) tryUpdate(ctx context.Context, root string, fresh, keepTasks bool) error {
-	err := s.apply(ctx, root, fresh, keepTasks)
+func (s Selection) tryUpdate(ctx context.Context, state activation.State, root string, fresh, keepTasks bool) error {
+	err := s.apply(ctx, state, root, fresh, keepTasks)
 	if err == nil || fresh || !s.canContinue(root) {
 		return err
 	}
@@ -123,7 +128,7 @@ func (s Selection) tryUpdate(ctx context.Context, root string, fresh, keepTasks 
 // installation offline. A durable pause or incomplete selection still wins.
 func (s Selection) canContinue(root string) bool {
 	state, err := activation.Read()
-	if err != nil || (state.Change != nil && state.Change.Phase != activation.Offered) {
+	if err != nil || state.Change.Started() {
 		return false
 	}
 	b, ok := state.Binding(root)
@@ -134,7 +139,7 @@ func (s Selection) canContinue(root string) bool {
 	return err == nil && selected.Previous != "" && len(selected.Loose) == 0
 }
 
-func (s Selection) apply(ctx context.Context, root string, fresh, keepTasks bool) error {
+func (s Selection) apply(ctx context.Context, state activation.State, root string, fresh, keepTasks bool) error {
 	i := s.Installation
 	var argv []string
 	if fresh {
@@ -143,7 +148,7 @@ func (s Selection) apply(ctx context.Context, root string, fresh, keepTasks bool
 			return err
 		}
 		argv = []string{s.Self, "upgrade", "--channel", "homebrew", "--archive", archive.Path, "--archive-sha256", archive.SHA256, "--source", i.Source, "--install-dir", i.Bin}
-		argv = append(argv, FirstInstallOptions(keepTasks)...)
+		argv = append(argv, FirstInstallOptions(state, i.Bin, keepTasks)...)
 	} else {
 		args, err := probe.Check(ctx, i)
 		if err != nil || len(args) == 0 {

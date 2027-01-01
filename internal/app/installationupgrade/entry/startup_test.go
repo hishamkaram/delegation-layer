@@ -5,11 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/installation/activation"
+	"github.com/hishamkaram/delegation-layer/internal/installation/diagnostic"
+	"github.com/hishamkaram/delegation-layer/internal/installation/policy"
 	"github.com/hishamkaram/delegation-layer/internal/installation/selector"
 )
 
@@ -172,25 +175,34 @@ func printed(t *testing.T, call func()) string {
 func TestOnlyTheReleaseInUseMentionsAReadyUpdate(t *testing.T) {
 	home := cleanHome(t)
 	i, selected := managedNPM(t, home)
+	root := filepath.Join(home, "root")
+	offer := &activation.Change{Phase: activation.Offered, Installation: i, Roots: []string{root}}
 	for self, want := range map[string]string{filepath.Join(home, "launcher"): "", filepath.Join(selected, "delegate"): updateReady + "\n"} {
-		state, err := activation.Read()
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := printed(t, func() {
-			if _, err := (Selection{Self: self, Installation: i}).Startup(t.Context(), state, filepath.Join(home, "root"), true); err != nil {
-				t.Error(err)
+		for _, change := range []*activation.Change{nil, offer} {
+			state, err := activation.Read()
+			if err != nil {
+				t.Fatal(err)
 			}
-		})
-		if got != want {
-			t.Errorf("%s printed %q", self, got)
+			state.Change = change
+			got := printed(t, func() {
+				if _, err := (Selection{Self: self, Installation: i}).Startup(t.Context(), state, root, true); err != nil {
+					t.Error(err)
+				}
+			})
+			if got != want {
+				t.Errorf("%s with offer %v printed %q", self, change != nil, got)
+			}
 		}
 	}
 }
 
 func TestAFirstInstallFromTheScreenLetsTasksFinish(t *testing.T) {
-	for command, waits := range map[string]bool{"tui": true, "dispatch": false} {
-		t.Run(command, func(t *testing.T) {
+	for _, test := range []struct {
+		command string
+		saved   policy.Tasks
+		waits   bool
+	}{{"tui", policy.Cancel, true}, {"tui", policy.Manual, false}, {"tui", policy.Ask, false}, {"dispatch", policy.Cancel, false}} {
+		t.Run(test.command+" "+string(test.saved), func(t *testing.T) {
 			home := cleanHome(t)
 			opt := filepath.Join(home, "opt", "delegation-layer")
 			s := Selection{Formula: true, Self: filepath.Join(opt, "bin", "delegate")}
@@ -205,11 +217,20 @@ func TestAFirstInstallFromTheScreenLetsTasksFinish(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The recorder installs nothing, so the handoff itself cannot follow.
-			if _, err := s.Startup(t.Context(), activation.State{}, filepath.Join(home, "root"), KeepsTasks(commandinput.Values{Command: command})); err == nil {
+			var state activation.State
+			state.SetPreference(s.Installation.Bin, test.saved)
+			keep := KeepsTasks(commandinput.Values{Command: test.command})
+			if _, err := s.Startup(t.Context(), state, filepath.Join(home, "root"), keep); err == nil {
 				t.Fatal("handed off to a release that was not installed")
 			}
-			if got := calls(); !strings.Contains(got, "upgrade --channel homebrew") || strings.Contains(got, "--tasks=wait") != waits {
+			got := calls()
+			if !strings.Contains(got, "upgrade --channel homebrew") || strings.Contains(got, "--tasks=wait") != test.waits {
 				t.Fatalf("install call: %q", got)
+			}
+			// Until the person decides, the next start says what it waits for.
+			state.Change = &activation.Change{Phase: activation.Offered, Installation: s.Installation}
+			if _, err := s.Startup(t.Context(), state, filepath.Join(home, "root"), keep); !slices.Contains(diagnostic.Codes(err), diagnostic.Pending) || calls() != got {
+				t.Fatalf("a start beside a waiting first release: %v", err)
 			}
 		})
 	}
