@@ -424,6 +424,7 @@ def _restart_capacity_task(capacity_proof, case, dispatcher, receipts, task_ids)
             "read-only",
             "--budget",
             TASK_BUDGET,
+            "--interactive=false",
             "--json",
         ],
         receipt=receipts / "dispatch-restarted.json",

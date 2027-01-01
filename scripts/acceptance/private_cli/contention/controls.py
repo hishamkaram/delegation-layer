@@ -472,6 +472,7 @@ def dispatch_modern_task(
             "read-only",
             "--budget",
             MODERN_CONTENTION_TASK_BUDGET,
+            "--interactive=false",
             "--json",
         ],
     )

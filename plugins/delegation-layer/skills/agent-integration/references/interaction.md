@@ -68,9 +68,12 @@ before it creates the task, and the mode never changes afterwards.
 
 Schedules take neither flag, and their tasks are always ordinary.
 
-Every provider currently defaults to ordinary. Pass the mode explicitly when it
-matters, because a default can change. Delegate does not infer the mode from the
-terminal, a script or the calling agent.
+Each provider has its own default. Run `preflight` to see what your installed version
+uses: it names the mode in `interaction_mode`. The
+[provider guide](https://github.com/hishamkaram/delegation-layer/blob/main/docs/providers.md)
+lists the defaults of the newest version. Pass the mode explicitly when it matters,
+because a default can change. Delegate does not infer the mode from the terminal, a
+script or the calling agent.
 
 `dispatch`, `continue` and `preflight` name the mode in `interaction_mode`. After
 a failure the field is either absent or the mode Delegate settled for this
@@ -84,6 +87,34 @@ ordinary task, or choose a supported permission mode. `--auto` skips a provider
 whose interactive default cannot serve the request and gives this refusal only
 when no provider is picked. `dispatch --resume-task` follows the New `dispatch`
 row; use `continue` to keep the predecessor's mode.
+
+### When nobody will answer
+
+A later release can make a provider interactive by default. A task that used to guess
+may then stop and ask, and wait until someone answers or its budget ends. With
+`--budget unlimited` that wait has no end.
+
+Pass `--interactive=false` on every new task whose questions nobody will read and
+answer while it runs, such as one from a CI job, a script, or an agent that detaches
+or cannot send replies:
+
+```sh
+delegate dispatch --provider "$PROVIDER" --brief "$BRIEF" --cwd "$WORKSPACE" \
+  --permission read-only --budget 30m --interactive=false --json
+```
+
+An agent that collects in the foreground and can reply, or ask its user, does answer.
+It does not need the flag.
+
+You can add the flag to new `dispatch` and `preflight` commands now. It already works,
+and it changes nothing while the provider's default is ordinary. Elsewhere:
+
+- `schedule create` refuses the flag. Scheduled tasks are always ordinary.
+- `continue` keeps the predecessor's mode. There the flag makes the follow-up of an
+  interactive task ordinary.
+- A `dispatch` repeated with an existing `--id` must match the saved task, so repeat
+  the original command unchanged.
+- New remote and Gateway tasks are ordinary unless you ask for an interactive one.
 
 ## Respond to questions
 

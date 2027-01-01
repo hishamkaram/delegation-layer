@@ -121,6 +121,10 @@ For work likely to need questions or guidance, read
 [interaction](references/interaction.md) before dispatch and use `--interactive`
 when supported. Check clarification and steering separately; automatic
 interactive selection does not require steering support.
+When nobody will answer a new task's questions while it runs, pass
+`--interactive=false`; read [when nobody will answer](references/interaction.md#when-nobody-will-answer).
+If you collect in the foreground and can reply or ask the user, you are the one
+who answers. Schedules take no mode flag.
 For explicit native Codex review, read
 [review scope](references/command-reference.md#codex-review).
 
@@ -212,6 +216,15 @@ the requested deliverables before claiming completion.
 For several workers, use [passive multi-task wait](references/command-reference.md#wait)
 instead of handwritten polling loops. Readiness is not provider success;
 inspect each summary and collect results through the normal result rules.
+
+You may not be the only one working with a task:
+
+- A person can answer first. If your reply is refused with
+  `request_already_answered`, follow [another answer won](references/interaction.md#when-another-answer-won).
+- Messages carry an [author label](references/interaction.md#name-who-wrote-a-message).
+  It is the sender's claim, not proof or authorization.
+- A finished task may have been continued. Before you treat its result as the
+  latest, check [`continued_by`](references/result-handling.md#task-control-response).
 
 ### 6. Continue a timed out or interrupted turn
 

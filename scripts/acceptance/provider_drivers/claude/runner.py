@@ -300,7 +300,8 @@ class ClaudeAcceptance:
         args: list[object] = [self.delegate, "--root", self.state, "--pueue-config", self.pueue_config,
                               "--runner", self.runner, "dispatch", "--provider", PROVIDER,
                               "--brief", brief, "--cwd", self.workspace, "--id", task,
-                              "--permission", MODE, "--budget", TASK_BUDGET, "--json"]
+                              "--permission", MODE, "--budget", TASK_BUDGET,
+                              "--interactive=false", "--json"]
         if predecessor is not None:
             args.extend(["--resume-task", predecessor])
         no_prompt_argv(args, [brief])

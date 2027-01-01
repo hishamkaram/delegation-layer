@@ -30,7 +30,7 @@ func (f Input) Arguments(t *testing.T, entryPoint, configPath string) []string {
 			t.Fatal(err)
 		}
 		args = append(args, "dispatch", "--provider", f.Case.Provider, "--brief", brief, "--cwd", f.Workspace,
-			"--resume-task", f.PredecessorID, "--permission", f.Case.Mode, "--budget", "1m0s", "--json")
+			"--resume-task", f.PredecessorID, "--permission", f.Case.Mode, "--budget", "1m0s", "--interactive=false", "--json")
 		if f.Case.Model != "" {
 			args = append(args, "--model", f.Case.Model)
 		}

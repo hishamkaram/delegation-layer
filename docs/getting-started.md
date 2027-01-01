@@ -11,7 +11,8 @@
 
 Read [result handling](../skills/agent-integration/references/result-handling.md)
 before observing a response. A returned task ID alone does not prove that a
-task record exists.
+task record exists. To watch a task, answer its questions or guide it while it runs,
+see [live tasks](live-tasks.md).
 
 ## Terminal interface
 

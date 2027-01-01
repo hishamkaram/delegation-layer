@@ -23,7 +23,7 @@ func Invocation(t *testing.T, entryPoint string, fixture successorhistory.State,
 	case "dispatch --resume":
 		args = append(args, "dispatch", "--provider", ccrcontract.Provider, "--brief", briefPath, "--cwd", workspace,
 			"--resume-task", predecessor.TaskID, "--model", testCase.Model, "--permission", config.ModeReadOnly,
-			"--budget", "1m0s", "--json")
+			"--budget", "1m0s", "--interactive=false", "--json")
 		return args, 2, "resolve-predecessor"
 	default:
 		t.Fatalf("unknown CCR continuation entrypoint %q", entryPoint)
