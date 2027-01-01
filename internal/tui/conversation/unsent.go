@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task/unsent"
@@ -23,9 +22,8 @@ type (
 	due struct{ task string }
 	// kept brings the answer to one save of unsent text.
 	kept struct {
-		task      string
-		operation uint64
-		err       error
+		task string
+		err  error
 	}
 )
 
@@ -34,9 +32,6 @@ type copied struct {
 	keeping.Copy
 	// waiting means that a save will begin within a second.
 	waiting bool
-	// newest and failed are operations: the newest save, and the last one that
-	// failed. Saves end beside the screen.
-	newest, failed atomic.Uint64
 }
 
 func (p *Pane) copyOf(task string) *copied {
@@ -60,12 +55,12 @@ func (p *Pane) opened(msg following.Opening) {
 			news = append(news, "Text that you did not send before is still here. Tab goes to it.")
 		}
 	}
-	if left.More {
-		news = append(news, "There is more that you did not send: it comes when you open the task again after this is sent or deleted, or in a second window.")
-	}
 	if left.Unread != nil {
 		role = ui.RoleNegative
-		news = append(news, "Something that was not sent before cannot be read: "+left.Unread.Error())
+		news = append(news, "Something that was not sent before cannot be read: "+left.Unread.Error()+".")
+	}
+	if left.More {
+		news = append(news, "There is more that you did not send: it comes when you open the task again after this is sent or deleted, or in a second window.")
 	}
 	if len(news) > 0 {
 		p.tell(strings.Join(news, " "), role)
@@ -108,29 +103,22 @@ func (p *Pane) keepUp(task string) {
 	held.waiting = err == nil
 }
 
-// keep saves the unsent text of a task beside the screen. A newer save keeps all
-// that an older one could not, so only the newest reports that it failed.
+// keep saves the unsent text of a task beside the screen. Only what is saved while
+// the screen closes reports to the session: it makes up for every save before it that
+// failed or has not ended.
 func (p *Pane) keep(task string) {
-	held := p.copies[task]
+	held, last := p.copies[task], p.closing
 	reference := session.Reference{Description: "keeping the unsent text of task " + task}
-	newest, err := p.options.Tracker.StartEffect(reference, func(ctx context.Context) session.Disposition {
-		return session.Disposition{Err: held.Save(ctx), Routine: true}
-	}, func(operation uint64, err error) {
-		if err != nil {
-			held.failed.Store(operation)
-			if held.newest.Load() > operation {
-				p.options.Tracker.Acknowledge(operation)
-			}
+	var failure error
+	_, err := p.options.Tracker.StartEffect(reference, func(ctx context.Context) session.Disposition {
+		failure = held.Save(ctx)
+		if last {
+			return session.Disposition{Err: failure, Routine: true}
 		}
-		p.options.Publish(kept{task: task, operation: operation, err: err})
-	})
+		return session.Disposition{Routine: true}
+	}, func(uint64, error) { p.options.Publish(kept{task: task, err: failure}) })
 	if err != nil {
 		p.kept(kept{task: task, err: err})
-		return
-	}
-	held.newest.Store(newest)
-	if older := held.failed.Load(); older != 0 && older < newest {
-		p.options.Tracker.Acknowledge(older)
 	}
 }
 
@@ -148,11 +136,7 @@ func (p *Pane) kept(msg kept) {
 	if msg.err == nil {
 		return
 	}
-	// While the screen closes, the session itself reports the failure. Otherwise the
-	// next key or the end of the screen tries again.
-	if !p.closing {
-		p.options.Tracker.Acknowledge(msg.operation)
-	}
+	// The next key or the end of the screen tries again.
 	text := "What you write is not kept after you leave: " + msg.err.Error()
 	p.notices[msg.task] = notice{text: text, role: ui.RoleWarning}
 	p.elsewhere(msg.task, text)

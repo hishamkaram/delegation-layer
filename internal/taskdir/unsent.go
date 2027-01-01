@@ -38,7 +38,11 @@ func (td *TaskDir) openUnsent(ctx context.Context, number int, create bool) (*Un
 		return nil, err
 	}
 	if err = lock.LockEXNonblockingContext(ctx); err != nil {
-		return nil, errors.Join(err, lock.Close())
+		// A lock that does not close says nothing about another window.
+		if closeErr := lock.Close(); closeErr != nil {
+			return nil, closeErr
+		}
+		return nil, err
 	}
 	return &UnsentSlot{
 		path:  filepath.Join(td.Dir, fmt.Sprintf("unsent-%d.json", number)),

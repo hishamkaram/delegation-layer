@@ -64,7 +64,7 @@ func TestAWindowTellsWhatElseWasLeft(t *testing.T) {
 	next.shows(unclear, "There is more that you did not send", "unsent-3.json", "Enter send the same again")
 	// Where there is no room for all of it, a part of each is there.
 	next.pane.Resize(38, 8)
-	next.shows("The last message may or may not", "There is more", "Enter send the same again")
+	next.shows("The last message may or may not", "Something that was not sent", "Enter send the same again")
 }
 
 // Another window must neither see nor end what runs here.
