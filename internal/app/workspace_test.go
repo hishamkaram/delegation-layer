@@ -296,6 +296,10 @@ func TestWorkspaceBusyIsWithheldBesideUncertainResponse(t *testing.T) {
 	})
 }
 
+func TestWorkspaceStatusKeepsWatchingWhileTheSupervisorStarts(t *testing.T) {
+	capturescenario.StatusKeepsWatchingWhileTheSupervisorStarts(t, bindWorkspaceRuntime)
+}
+
 func TestWorkspaceUncertainStatusWithholdsSameCapture(t *testing.T) {
 	capturescenario.UncertainStatusWithholdsSameCapture(t, bindWorkspaceRuntime)
 }
