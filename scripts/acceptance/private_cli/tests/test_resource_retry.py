@@ -311,7 +311,7 @@ class PrivateResourceRetryTests(unittest.TestCase):
         self.assertEqual(retry.argv, (
             "--root", str(self.case.state), "dispatch", "--provider", "pi:json",
             "--brief", str(self.brief), "--cwd", str(self.case.workspace),
-            "--permission", "read-only", "--budget", "30m", "--json",
+            "--permission", "read-only", "--budget", "30m", "--interactive=false", "--json",
         ))
         self.assertGreaterEqual(retry.started - self.first_finished_at, 30)
         self.assertGreaterEqual(sum(self.clock.sleeps), 30)

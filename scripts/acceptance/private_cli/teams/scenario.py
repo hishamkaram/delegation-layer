@@ -71,7 +71,8 @@ def run_teams_scenario(lifetime, fixture, response_directory, run_receipt):
     response = command("team-dispatch", ["--root", str(fixture.state), "dispatch", *context,
                                          "--brief", str(fixture.brief), "--id", task_id,
                                          "--team-scope", "project", "--team", "private-write", "--member", "writer",
-                                         "--permission", "workspace-write", "--budget", TASK_BUDGET, "--json"],
+                                         "--permission", "workspace-write", "--budget", TASK_BUDGET,
+                                         "--interactive=false", "--json"],
                        expected=(0, 1))
     observe_created_admission(delegate, fixture.state, lifetime.env, response,
                              response_directory / "team-admission.json", capture_root=lifetime.capture_token)

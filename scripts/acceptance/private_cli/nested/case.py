@@ -178,7 +178,8 @@ class NestedCase:
         ids.append(task_id)
         response = self.command(state, ["dispatch", "--provider", "pi:json", "--permission", "read-only",
                                 "--cwd", str(self.fixture.workspace), "--brief", str(brief),
-                                "--id", task_id, "--budget", budget, *self._dispatch_guard_arguments(name)],
+                                "--id", task_id, "--budget", budget, "--interactive=false",
+                                *self._dispatch_guard_arguments(name)],
                                 name, expected=(0, 1))
         if response.get("task_id") == task_id and response.get("task_record") == "created":
             self.responses[name] = response

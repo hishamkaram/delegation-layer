@@ -17,8 +17,10 @@ same connection also carries [replies and guidance](#send-messages) to the task.
 works for running and finished tasks, whichever command created them. `remote:ID` is
 refused: run attach on the machine that runs the task, with that machine's task ID.
 
-Questions, replies and guidance need a task that was started with `--interactive`. Any
-other task can only be watched, and continued once it has ended.
+Questions, replies and guidance need an [interactive](interaction.md#how-the-mode-is-chosen)
+task. Any other task can only be watched. Once a task of either kind has ended, attach
+can continue it if its provider and its end allow that; see
+[continuation](continuation.md).
 
 ## In a terminal
 

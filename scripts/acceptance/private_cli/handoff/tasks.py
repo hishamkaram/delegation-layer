@@ -82,6 +82,7 @@ class HandoffTaskCommands:
                 "read-only",
                 "--budget",
                 EXTERNAL_INSPECTION_HANDOFF_TASK_BUDGET,
+                "--interactive=false",
                 "--json",
             ],
             expected=(0, 1),

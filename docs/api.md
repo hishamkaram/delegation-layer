@@ -26,6 +26,9 @@ Gateway created. With `--input` the same connection sends replies and guidance, 
 JSON object per line. Stream text is what the provider printed; `result` records and
 the `end` verdict carry the validated answer.
 
+An app that starts tasks but cannot show their questions should start them as ordinary
+tasks: see [when nobody will answer](../skills/agent-integration/references/interaction.md#when-nobody-will-answer).
+
 ## Verified local answer export
 
 [`result save`](../skills/agent-integration/references/command-reference.md#result-save)

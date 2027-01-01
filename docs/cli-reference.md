@@ -333,8 +333,11 @@ See [capabilities](../skills/agent-integration/references/command-reference.md#p
 
 ## Interactive tasks
 
-See [interaction](../skills/agent-integration/references/interaction.md) and
+[Live tasks](live-tasks.md) is the guide for a person. For the commands, see
+[interaction](../skills/agent-integration/references/interaction.md) and
 [how the mode is chosen](../skills/agent-integration/references/interaction.md#how-the-mode-is-chosen).
+Scripts and other callers that nobody watches should pass `--interactive=false` now:
+see [when nobody will answer](../skills/agent-integration/references/interaction.md#when-nobody-will-answer).
 `delegate alerts` owns the [question alerts](../skills/agent-integration/references/interaction.md#question-alerts).
 
 ## Observation commands
@@ -457,8 +460,10 @@ retirement. The task ID is consumed forever:
 
 - `status` exits `1` with `history: "pruned"`, a `retirement` synopsis
   (`closure_kind`, `publication`, `closed_at`, `retired_at`) and
-  `control_fact.reason_code: task_pruned`, `next_action: none`. The outcome,
-  payload and logs are gone.
+  `control_fact.reason_code: task_pruned`, `next_action: none`. Delegate no longer
+  reads anything of the task: outcome, payload, logs, questions, messages, alert
+  records or text that a person wrote but did not send. This state does not prove that
+  the files are deleted. `refusals` and `cleanup_pending` below report what a run left.
 - `collect`, `logs`, `cancel` and other task commands on that ID report `task_pruned`
   with `next_action: none`; `wait` reports `failure.code: task_pruned` and no
   `wait.tasks` summaries.

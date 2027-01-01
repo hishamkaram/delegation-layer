@@ -221,7 +221,7 @@ class NativeRun:
         argv = [str(self.delegate), "--root", str(self.prepared.state), "--pueue-config", str(config),
                 "--runner", str(self.runner), "dispatch", "--json", "--id", task, "--provider", PROVIDER,
                 "--brief", str(brief), "--cwd", str(self.prepared.workspace), "--permission", MODE,
-                "--budget", TASK_BUDGET]
+                "--budget", TASK_BUDGET, "--interactive=false"]
         if native_timeout is not None:
             argv.extend(["--native-timeout", native_timeout])
         if resume is not None:
@@ -403,7 +403,7 @@ class NativeRun:
         argv = [str(self.delegate), "--root", str(self.prepared.state), "--pueue-config", str(self.pueue_config),
                 "--runner", str(self.runner), "dispatch", "--json", "--id", refused_task, "--provider", PROVIDER,
                 "--brief", str(brief), "--cwd", str(self.prepared.workspace), "--permission", MODE,
-                "--budget", TASK_BUDGET, "--resume-task", self.prepared.ids["L1"]]
+                "--budget", TASK_BUDGET, "--interactive=false", "--resume-task", self.prepared.ids["L1"]]
         self.dispatch_attempts.add(refused_task)
         self.inspection_attempts.add(refused_task)
         process = self.direct("busy-refusal", argv, expected=1, timeout=45)

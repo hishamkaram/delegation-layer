@@ -91,7 +91,7 @@ def dispatch_worker(configuration, capture, role):
                  ["--root", configuration["worker_state"], "dispatch", "--provider", "pi:json",
                   "--permission", "read-only", "--cwd", configuration["workspace"],
                   "--brief", configuration[role + "_brief"], "--id", configuration[role],
-                  "--budget", "10m", "--json", *guard_arguments], expected=(0, 1), timeout=45,
+                  "--budget", "10m", "--interactive=false", "--json", *guard_arguments], expected=(0, 1), timeout=45,
                  receipt=controls / (role + "-dispatch.json"), capture_root=capture,
                  phase="nested-fixture-control", capture_response=True)
     finally:

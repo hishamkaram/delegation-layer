@@ -3,15 +3,22 @@
 Choose a profile for its native behavior and supported options.
 Install and authenticate each provider through its own setup guide.
 
-| Profile | Permission mode | Read-only mechanism | Request options | Native command |
-| --- | --- | --- | --- | --- |
-| `antigravity:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `native-timeout`, `interactive` | `agy` print mode; interactive tasks `agy acp` |
-| `codex:exec` | `read-only`, `workspace-write`, `unrestricted` | `native-sandbox` | `continuation`, `model`, `effort`, `interactive` | `codex exec` |
-| `codex:review` | `read-only` | `native-sandbox` | `review-target`, `model`, `effort` | `codex exec review` |
-| `ccr:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model` (required alias), `effort`, `interactive` | CCR foreground launch |
-| `claude:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `claude` print mode |
-| `pi:json` | `read-only`, `workspace-write` | `tool-allowlist` plus disabled extensions for read-only | `continuation`, `model`, `effort`, `interactive` | `pi --mode json`; interactive tasks `pi --mode rpc` |
-| `opencode:run` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `opencode acp` |
+| Profile | Permission mode | Read-only mechanism | Request options | While it works | Default mode | Native command |
+| --- | --- | --- | --- | --- | --- | --- |
+| `antigravity:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `native-timeout`, `interactive` | `clarification`, `steering` | `ordinary` | `agy` print mode; interactive tasks `agy acp` |
+| `codex:exec` | `read-only`, `workspace-write`, `unrestricted` | `native-sandbox` | `continuation`, `model`, `effort`, `interactive` | `clarification`, `steering` | `ordinary` | `codex exec`; interactive tasks `codex app-server` |
+| `codex:review` | `read-only` | `native-sandbox` | `review-target`, `model`, `effort` | None | `ordinary` | `codex exec review` |
+| `ccr:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model` (required alias), `effort`, `interactive` | `clarification`, `steering` | `ordinary` | CCR foreground launch |
+| `claude:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `clarification`, `steering` | `ordinary` | `claude` print mode |
+| `pi:json` | `read-only`, `workspace-write` | `tool-allowlist` plus disabled extensions for read-only | `continuation`, `model`, `effort`, `interactive` | `steering` | `ordinary` | `pi --mode json`; interactive tasks `pi --mode rpc` |
+| `opencode:run` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `clarification`, `steering` | `ordinary` | `opencode acp` |
+
+**While it works** lists what an interactive task can do: with `clarification` the
+provider can ask you something and wait for your answer, and with `steering` it takes
+guidance. They are the most a profile offers; a task can have less, as the sections
+below say. [Live tasks](live-tasks.md) shows how to use them. **Default mode** is the
+mode of a new local task when you do not
+[choose one](../skills/agent-integration/references/interaction.md#how-the-mode-is-chosen).
 
 For catalog/capability fields and readiness limits, use
 [discovery](../skills/agent-integration/references/command-reference.md#providers-and-capabilities).

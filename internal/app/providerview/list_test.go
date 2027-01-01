@@ -131,6 +131,7 @@ func TestDispatchUnsupportedOptionRefusesBeforeSupervisorBinding(t *testing.T) {
 	// independent of the native adapter gaining additional options.
 	registration.Description.SupportedOptions = []string{providercontract.OptionContinuation}
 	registration.Description.Interaction = taskinteraction.InteractionCapabilities{}
+	registration.Description.DefaultInteractive = false
 	catalog, catalogErr := commonprovider.NewCatalog(registration)
 	if catalogErr != nil {
 		t.Fatal(catalogErr)

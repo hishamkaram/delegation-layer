@@ -227,7 +227,7 @@ def _dispatch(
         "--provider", "pi:json", "--brief", str(brief),
         "--id", task_id, "--permission", "workspace-write",
         "--budget", task_budget, "--workspace-budget", context.workspace_budget,
-        "--json",
+        "--interactive=false", "--json",
     ]
     if fresh:
         args.extend([
