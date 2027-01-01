@@ -2,9 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -50,12 +51,36 @@ func TestFirstNPMInvocationRespectsUserIntent(t *testing.T) {
 	}
 }
 
+// The archive is missing, so the install stops after it has chosen what happens
+// to tasks. Its report names that choice.
 func TestFirstNPMInstallFromTheScreenLetsTasksFinish(t *testing.T) {
-	for command, waits := range map[string]bool{"tui": true, "schedule": false} {
-		got := firstInstall([]string{"upgrade"}, app.Arguments{Values: commandinput.Values{Command: command, Root: "/state"}})
-		if slices.Contains(got, "--keep-tasks") != waits || !slices.Contains(got, "/state") {
-			t.Errorf("%s: %q", command, got)
-		}
+	for command, want := range map[string]policy.Tasks{"tui": policy.Wait, "schedule": policy.Cancel} {
+		t.Run(command, func(t *testing.T) {
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			base, err := activation.Directory()
+			if err != nil {
+				t.Fatal(err)
+			}
+			launcher := filepath.Join(home, "scripts", "installer", "cli", "launch.mjs")
+			archive := filepath.Join(home, "delegation-layer_0.14.2_"+strings.ToUpper(runtime.GOOS[:1])+runtime.GOOS[1:]+"_"+runtime.GOARCH+".tar.gz")
+			handoff := npmHandoff([]string{"--npm-bootstrap", filepath.Join(base, "npm", "bin"), launcher, "/example/node", archive, strings.Repeat("a", 64)})
+			handoff = firstInstall(handoff, app.Arguments{Values: commandinput.Values{Command: command, Root: filepath.Join(home, "state")}})
+			var out, diag bytes.Buffer
+			if code := run(append(handoff, "--json"), &out, &diag); code == 0 {
+				t.Fatal("installed a missing archive")
+			}
+			var report struct {
+				Tasks policy.Tasks `json:"tasks"`
+				Code  string       `json:"reason_code"`
+			}
+			if err = json.Unmarshal(out.Bytes(), &report); err != nil || report.Tasks != want || report.Code != "release_verification_failed" {
+				t.Fatalf("%+v %v: %s %s", report, err, out.String(), diag.String())
+			}
+		})
 	}
 }
 
