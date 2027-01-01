@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { doctorReport, executable, installed } from "./doctor.mjs";
 import { run } from "./invocation.mjs";
@@ -18,17 +18,21 @@ export async function testReady(fixture) {
   const success = await run(matching);
   assert.equal(success.code, 0, success.stderr);
   assert.match(success.stdout, /Setup completed/);
-  assert.match(success.stdout, /Skill-only installation/);
-  assert.match(success.stdout, /choose a provider and workspace/);
+  assert.match(success.stdout, /scheduler: newer_schema; Use a compatible build\./);
   assert.doesNotMatch(success.stdout, / dispatch /);
   assert.equal(success.calls.length, 0);
-  assert.match((await run(matching)).stdout, /Skill already installed/);
+  const skill = join(matching.home, ".claude/skills/agent-integration/SKILL.md");
+  const first = await stat(skill);
+  const repeat = await run(matching);
+  assert.equal(repeat.stdout, success.stdout, "a second run must report the same result");
+  assert.equal((await stat(skill)).ino, first.ino, "a second run must keep the matching skill");
 }
 
 export async function testRejected(fixture, root) {
   for (const [name, payload, code] of [
     ["unsupported", { schema_version: 2 }, 0],
     ["malformed-fields", { ...doctorReport(root), supervisor: {} }, 0],
+    ["malformed-scheduler", { ...doctorReport(root), scheduler: { issues: [{ code: 1 }] } }, 0],
     ["nonzero", doctorReport(root), 1],
     ["blocked", doctorReport(root), 2],
   ]) {

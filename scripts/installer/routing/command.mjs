@@ -2,6 +2,7 @@ import { parseInstallArguments } from "../arguments/install.mjs";
 import { parseResult, printUsage } from "../arguments/usage.mjs";
 import { chooseInstallOptions } from "../harness/choose.mjs";
 import { applyRouting } from "./store.mjs";
+import { routingHarnesses, supportsRouting } from "./path.mjs";
 import { prepareRouting } from "./prepare.mjs";
 import { printRouting } from "./report.mjs";
 
@@ -25,7 +26,7 @@ export async function runRouting({
     const selected = await chooseInstallOptions({
       ...options,
       yes: true,
-      harnessNames: options.harnessNames ?? ["claude", "codex"],
+      harnessNames: options.harnessNames ?? routingHarnesses,
       cwd,
       home: home ?? resolveHome(),
       environment,
@@ -33,6 +34,7 @@ export async function runRouting({
       input,
       output,
       report,
+      supportsRouting,
     });
     const plans = await prepareRouting(selected, action, { environment, platform });
     if (action === "disable") await applyRouting(plans);

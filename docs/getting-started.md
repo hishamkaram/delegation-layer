@@ -1,10 +1,11 @@
 # Getting started
 
 1. Run the [recommended standalone setup](installation.md#recommended-standalone-setup),
-   or install the integrated plugin. Complete printed PATH, restart and native
-   hook-trust steps; passive checks do not prove account readiness or activation.
-2. Review the first-task prompt/example printed by setup, or try the
-   [agent-first prompt](../README.md#ask-naturally). Setup launches no task.
+   or install the integrated plugin. Follow the numbered steps that setup prints
+   for PATH, restart and hook trust. They do not prove provider login or activation.
+2. Open your project in your agent and paste the prompt that setup prints last,
+   or try the [agent-first prompt](../README.md#ask-naturally). Setup launches no
+   task.
 3. For direct CLI use, follow the packaged
    [read-only task example](../skills/agent-integration/examples/read-only-task.md)
    or [authorized write example](../skills/agent-integration/examples/workspace-write-task.md).

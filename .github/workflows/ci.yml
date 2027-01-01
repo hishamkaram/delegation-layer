@@ -75,7 +75,14 @@ jobs:
         with:
           node-version: '18.x'
 
+      - name: Install the shells that setup prints PATH commands for
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends zsh fish
+
       - name: Check the installable skill package on Node 18
+        env:
+          DELEGATE_REQUIRE_SHELLS: '1'
         run: make skill-package-check
 
   skill-package-macos:
@@ -94,7 +101,12 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '18.x'
+      - name: Install the shells that setup prints PATH commands for
+        run: brew install fish
+
       - name: Check the installable skill package on Node 18
+        env:
+          DELEGATE_REQUIRE_SHELLS: '1'
         run: make skill-package-check
 
   checks-linux:

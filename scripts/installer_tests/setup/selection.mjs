@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { chmod, lstat, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { shellQuote } from "./subject.mjs";
 import { doctorReport, executable, installed } from "./doctor.mjs";
 import { run } from "./invocation.mjs";
 import { noSkill } from "./fixture.mjs";
@@ -75,8 +74,8 @@ export async function testCliSelection(fixture, root) {
       });
       assert.equal(result.code, 0, result.stderr);
       assert.ok(result.stdout.includes(`Selected CLI: ${join(advisoryPath.bin, "delegate")}`));
-      assert.match(result.stdout, /Current PATH selection: unknown \(PATH inspection unavailable\)/);
-      assert.ok(result.stdout.includes(`${shellQuote(join(advisoryPath.bin, "delegate"))} doctor --json`));
+      assert.match(result.stdout, /Setup could not check PATH\. Run `command -v delegate`\./);
+      assert.ok(result.stdout.includes(`${join(advisoryPath.bin, "delegate")} doctor --json`));
       assert.doesNotMatch(result.stderr + result.stdout, /ELOOP|ENAMETOOLONG/);
       assert.equal(result.calls.length, 0);
     }
@@ -110,6 +109,6 @@ export async function testCliSelection(fixture, root) {
   await executable(join(shadowed.bin, "delegate"), "throw new Error('wrong CLI selected');");
   const shadow = await run(shadowed, ["--install-dir", selected]);
   assert.equal(shadow.code, 0, shadow.stderr);
-  assert.match(shadow.stdout, /Manual PATH step/);
+  assert.ok(shadow.stdout.includes(`PATH finds ${join(shadowed.bin, "delegate")} first`));
   assert.ok(shadow.stdout.includes(`Selected CLI: ${join(selected, "delegate")}`));
 }

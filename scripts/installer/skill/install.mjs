@@ -3,6 +3,7 @@ import { parseResult } from "../arguments/usage.mjs";
 import { chooseInstallOptions } from "../harness/choose.mjs";
 import { getHarness } from "../harness/catalog.mjs";
 import { installationTargets } from "../harness/target.mjs";
+import { supportsRouting } from "../routing/path.mjs";
 import { applyRouting } from "../routing/store.mjs";
 import { prepareRouting } from "../routing/prepare.mjs";
 import { printInstalledRouting } from "../routing/report.mjs";
@@ -33,6 +34,7 @@ export async function runInstall({
       input,
       output,
       report,
+      supportsRouting,
     });
     if (!selected) {
       report("Installation cancelled.");
@@ -43,7 +45,7 @@ export async function runInstall({
       : [];
     const uniqueTargets = installationTargets(selected, environment, harnessForInstall);
     report(`Installing for ${selected.scope}: ${uniqueTargets.join(", ")}`);
-    await installSkillBundle(skillBundle(packageRoot, uniqueTargets), selected, report);
+    await installSkillBundle(skillBundle(packageRoot, uniqueTargets), selected, { report, notify: report });
     await applyRouting(routingPlans);
     printInstalledRouting(routingPlans, selected, report);
     return 0;

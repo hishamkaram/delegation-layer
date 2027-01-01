@@ -85,7 +85,7 @@ npx --yes delegation-layer setup
 
 Choose global scope for use across projects. Setup installs a missing CLI bundle,
 checks passive readiness, and installs the selected skill and routing integration.
-Review any printed PATH, restart and hook-trust steps yourself. It prints a
+Follow the printed PATH, restart and hook-trust steps yourself. It ends with a
 first-task prompt or example; it does not launch a provider task.
 
 These docs describe current main; published npm and CLI releases can lag.

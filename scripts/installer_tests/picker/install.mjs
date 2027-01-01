@@ -37,4 +37,24 @@ export async function testInteractiveOptions(root) {
   assert.equal(interactiveRouting.hooks.SubagentStart.length, 1);
   assert.deepEqual(interactiveInput.rawModes, [true, false, true, false, true, false]);
   assert.equal(interactiveInput.pauseCount, 3);
+
+  // Naming the scope and agents does not answer whether to add hooks.
+  const flaggedProject = join(root, "flagged-project");
+  await mkdir(flaggedProject);
+  const flaggedInput = new FakeInput([[["", { name: "enter" }]]]);
+  const flaggedExit = await runInteractiveInstaller({
+    argumentsList: ["install", "--scope", "project", "--harness", "claude"],
+    packageRoot: repositoryRoot,
+    cwd: flaggedProject,
+    home: interactiveHome,
+    environment: { PATH: "", DELEGATION_LAYER_HOME: interactiveHome },
+    platform: "linux",
+    input: flaggedInput,
+    output: new FakeOutput(),
+    errorOutput: new FakeOutput(),
+    installCliMain: async () => {},
+  });
+  assert.equal(flaggedExit, 0);
+  assert.deepEqual(flaggedInput.rawModes, [true, false]);
+  assert.equal((await readJSON(join(flaggedProject, ".claude/settings.local.json"))).hooks.SessionStart.length, 1);
 }

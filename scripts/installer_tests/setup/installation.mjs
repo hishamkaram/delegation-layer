@@ -21,7 +21,7 @@ export async function testCliInstallation(fixture) {
   assert.equal(exact.code, 0, exact.stderr);
   assert.equal(exact.calls.length, 1);
   assert.equal(exact.calls[0].context.noReplace, true, "setup must ask the CLI owner for atomic no-replace publication");
-  assert.doesNotMatch(exact.stdout, /Manual PATH step/, "refresh PATH after installing into an existing PATH directory");
+  assert.match(exact.stdout, /Selected CLI: .* \(on PATH\)/, "refresh PATH after installing into an existing PATH directory");
 
   const { main } = await import(pathToFileURL(join(packageRoot, "scripts/installer/cli/run.mjs")));
   for (const event of ["error", "exit"]) {

@@ -71,6 +71,7 @@ class PackedSetupTests(support.PackedCandidateCase):
         self.assertEqual(observed.requests, tuple(RequestRecord("served", url)
                                                for url in release_urls(request, platform_identity()).expected()))
         self.assertEqual(observed.onboarding["recipe"], "validated-absolute-command-provider-workspace-read-only")
+        self.assertEqual(observed.onboarding["first_task"], "prompt-printed")
         calls = [call for call in self.recording.calls if call.name.startswith("candidate-npm-setup")]
         self.assertEqual([call.name for call in calls], ["candidate-npm-setup-fresh", "candidate-npm-setup-repeat",
                                                        "candidate-npm-setup-recipe"])

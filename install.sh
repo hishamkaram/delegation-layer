@@ -190,8 +190,5 @@ done
 rm -rf "$STAGE_DIR"
 STAGE_DIR=""
 
+# Setup reports the PATH step itself, with commands for the person's shell.
 printf 'Installed delegation-layer CLI and bundled supervisor %s in %s\n' "$VERSION" "$INSTALL_DIR"
-case ":${PATH:-}:" in
-  *:"$INSTALL_DIR":*) ;;
-  *) printf 'Add %s to PATH if it is not already there.\n' "$INSTALL_DIR" ;;
-esac

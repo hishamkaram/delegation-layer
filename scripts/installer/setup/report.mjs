@@ -1,4 +1,4 @@
-import { doctorRoles } from "./observations.mjs";
+import { doctorIssues, doctorRoles } from "./observations.mjs";
 
 export function printDoctor(report, output) {
   output(`Doctor: root ${report.root.path} (${report.root.status}); installation ${report.installation.status}; compatibility not_checked.`);
@@ -8,5 +8,5 @@ export function printDoctor(report, output) {
   }
   output(`Supervisor: binding ${report.supervisor.binding}; liveness not_checked; active_work unknown.`);
   if (report.provider) output(`Provider ${report.provider.id}: ${report.provider.status}; authentication unknown.`);
-  for (const issue of report.issues) output(`  ${issue.area}: ${issue.code}; ${issue.next_step}`);
+  for (const issue of doctorIssues(report)) output(`  ${issue.area}: ${issue.code}; ${issue.next_step}`);
 }
