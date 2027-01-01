@@ -51,7 +51,7 @@ func (p *Pane) opened(msg following.Opening) {
 	// The name of the file comes first, because a small screen cuts the rest.
 	if left.Unread != nil {
 		role = ui.RoleNegative
-		news = append(news, "Text that was not sent cannot be read: "+left.Unread.Error()+".")
+		news = append(news, "Cannot read kept text: "+left.Unread.Error()+".")
 	}
 	if !left.Written.Empty() {
 		p.takeOver(left.Written)

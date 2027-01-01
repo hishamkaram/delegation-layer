@@ -63,8 +63,8 @@ func TestAWindowTellsWhatElseWasLeft(t *testing.T) {
 	const unclear = "The last message may or may not be saved"
 	next.shows(unclear, "There is more that you did not send", "unsent-3.json", "Enter send the same again")
 	// Where there is no room for all of it, a part of each is there.
-	next.pane.Resize(38, 8)
-	next.shows("The last message may or may not", "Text that was not sent", "Enter send the same again")
+	next.pane.Resize(38, 11)
+	next.shows("The last message may or may not", "Cannot read kept text: unsent-3.json", "Enter send the same again")
 }
 
 // Another window must neither see nor end what runs here.
@@ -121,5 +121,5 @@ func TestTheSmallestScreenNamesAFileThatCannotBeRead(t *testing.T) {
 	f, watch := window(t, shared)
 	f.send(watch, working())
 	f.pane.Resize(38, 11)
-	f.shows("cannot be read", "unsent-3.json")
+	f.shows("Cannot read kept text: unsent-3.json")
 }
