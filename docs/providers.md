@@ -205,7 +205,8 @@ when the service refuses the login. If your Codex configuration selects a custom
 provider with its own token, renew that token instead; `codex login` does not
 change it.
 
-`codex:review` is native read-only Git review with an explicit target.
+`codex:review` is native read-only Git review with an explicit target. Delegate starts
+it with Codex's read-only sandbox, whatever sandbox your Codex configuration selects.
 See [review scope](../skills/agent-integration/references/command-reference.md#codex-review).
 A linked-worktree sandbox can deny Git staging/committing when metadata lives
 outside the checkout; managed capture can still record file changes. The Lead
