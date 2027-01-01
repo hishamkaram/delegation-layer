@@ -15,8 +15,10 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/restartstate"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/guisession"
 	infrapreparation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/preparation"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/waitcustody"
 	maintenancepolicy "github.com/hishamkaram/delegation-layer/internal/supervisor/maintenance"
+	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -232,5 +234,21 @@ func TestFailureReasonMaintenanceLegacyQueueReasonCannotHideFault(t *testing.T) 
 	}
 	if !errors.Is(mixed, os.ErrPermission) || !errors.Is(mixed, pueue.ErrPrivateSupervisorMigrationBusy) {
 		t.Fatal("legacy reason projection lost joined causes")
+	}
+}
+
+func TestFailureReasonNamesOnlyAPureStartInProgress(t *testing.T) {
+	contention := fmt.Errorf("prepare supervisor: %w", startcontention.InProgress(task.ErrLockBusy))
+	if got := FailureReason(contention); got != string(infrapreparation.PreparationReasonSupervisorStartInProgress) {
+		t.Fatalf("start in progress reason = %q", got)
+	}
+	for name, err := range map[string]error{
+		"another busy lock": task.ErrLockBusy,
+		"cleanup fault":     errors.Join(contention, errors.New("close failed")),
+		"failed proof":      errors.Join(contention, prooferr.ErrUncertainDurability),
+	} {
+		if got := FailureReason(err); got != "" {
+			t.Fatalf("%s reason = %q, want none", name, got)
+		}
 	}
 }

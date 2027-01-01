@@ -8,6 +8,7 @@ import (
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/exitcode"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
@@ -26,5 +27,17 @@ func TestClassifyCodeNamesNoRefusalOverAFailedProof(t *testing.T) {
 		if code := exitcode.Classify(errors.Join(refusal, proofFailure), 1); code != 1 {
 			t.Fatalf("unproven %v = exit %d, want the fallback 1", refusal, code)
 		}
+	}
+}
+
+// A start in progress is an operational refusal wherever it stops the command,
+// even where any other failure means that the request was wrong.
+func TestClassifyCodeKeepsAStartInProgressOperational(t *testing.T) {
+	starting := startcontention.InProgress(task.ErrLockBusy)
+	if code := exitcode.Classify(starting, 2); code != 1 {
+		t.Fatalf("start in progress = exit %d, want 1", code)
+	}
+	if code := exitcode.Classify(errors.Join(starting, errors.New("store read failed")), 2); code != 2 {
+		t.Fatalf("start in progress beside a fault = exit %d, want the fallback 2", code)
 	}
 }

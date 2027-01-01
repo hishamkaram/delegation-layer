@@ -16,7 +16,7 @@ func (r OwnerReply) InitialFailureFor(request OwnerRequest, intent infrastartup.
 	switch r.Code {
 	case OwnerFault, OwnerBusy, OwnerIncompatible, OwnerTimeout:
 		return r.Failure != (infrapreparation.PreparationFailure{})
-	case OwnerOK, OwnerPending, OwnerRefused:
+	case OwnerOK, OwnerPending, OwnerRefused, OwnerStarting:
 		return false
 	}
 	return false

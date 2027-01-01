@@ -323,9 +323,9 @@ func exerciseWarmOwnerPendingContextReplies(t *testing.T, assumed bool) {
 		contact  time.Duration
 	}{
 		{intent.Inputs.Context, ownerframe.OwnerTimeout, time.Second},
-		// A different context must return busy without waiting for B's original
-		// startup deadline. It has no 150ms handshake latency requirement.
-		{c2, ownerframe.OwnerBusy, 5 * time.Second},
+		// A different context can only follow B's other start. A answers that
+		// before its caller's limit, without waiting for B's own deadline.
+		{c2, ownerframe.OwnerStarting, 5 * time.Second},
 	} {
 		request := a.request(t, ownerframe.OwnerEnsureOther)
 		request.Target = infraorigin.Record{Root: intent.Inputs.Root, RootID: intent.Inputs.RootID}

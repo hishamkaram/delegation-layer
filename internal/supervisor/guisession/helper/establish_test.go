@@ -15,6 +15,7 @@ import (
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	"github.com/hishamkaram/delegation-layer/internal/macsession"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/diagnostic"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/guisession"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/guisession/internal/callerfixture"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/guisession/internal/preflight"
@@ -22,7 +23,9 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/guisession/internal/relay"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/guisession/internal/relayfixture"
 	infrapreparation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/preparation"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
+	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
 // exitedProcess is a real, already reaped process identity: a helper that
@@ -200,5 +203,32 @@ func TestHelperFailureCarriesOnlyClosedReason(t *testing.T) {
 			t.Fatalf("reported %q: err %v", reported, err)
 		}
 		fixture.RequireAreaEmpty(t)
+	}
+}
+
+// The caller of a helper that only waited for another command's start gets
+// that answer, through the supervisor's own classification on the way out.
+func TestHelperThatOnlyWaitedReturnsTheStartInProgress(t *testing.T) {
+	contention := startcontention.InProgress(task.ErrLockBusy)
+	for name, test := range map[string]struct {
+		cause   error
+		waiting bool
+	}{
+		"waited":                {contention, true},
+		"waited, then a fault":  {errors.Join(contention, errors.New("target close failed")), false},
+		"another lock was busy": {task.ErrLockBusy, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			launcher := &callerfixture.Launcher{}
+			fixture := callerfixture.New(t, launcher)
+			launcher.OnSubmit = func(dir string) {
+				runClassifiedHelperForTest(t, dir, helperObservation(t, macsession.StatusGUI), test.cause, diagnostic.FailureReason)
+			}
+			_, err := guisession.Establish(t.Context(), fixture.Params)
+			if startcontention.Only(err) != test.waiting || errors.Is(err, guisession.ErrUnresolved) == test.waiting || errors.Is(err, guisession.ErrUnavailable) {
+				t.Fatalf("caller error: %v", err)
+			}
+			fixture.RequireAreaEmpty(t)
+		})
 	}
 }

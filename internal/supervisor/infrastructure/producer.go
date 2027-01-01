@@ -64,13 +64,17 @@ func establishCaptured(ctx context.Context, target *taskdir.Store, request Estab
 		return nil, err
 	}
 	request.Initial = request.Initial.Normalized()
+	return establishContended(ctx, target, request, source, native)
+}
+
+type acquireLease func(ctx context.Context, path string) (*Lease, bool, error)
+
+// establishOnce is one complete try with its own descriptors. A nil attempt
+// accepted nothing durable, started nothing and holds nothing open.
+func establishOnce(ctx context.Context, target *taskdir.Store, request EstablishmentRequest, source capturedEstablishment, native producerNative, acquire acquireLease) (*StartupAttempt, error) {
 	attempt := &StartupAttempt{target: target}
 	if err := attempt.open(ctx, request); err != nil {
 		return finishProducerFailure(attempt, err)
-	}
-	acquire := TryAcquireLease
-	if request.Initial.Kind == infrastartup.InitialUpgradePreflight {
-		acquire = tryAcquireExistingLease
 	}
 	lease, acquired, err := acquire(ctx, filepath.Join(attempt.pin.Root(), instancefile.Name))
 	attempt.lease = lease

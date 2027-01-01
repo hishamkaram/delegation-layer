@@ -21,6 +21,7 @@ import (
 	startupsettlement "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/settlement"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/startupfixture"
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
@@ -235,7 +236,7 @@ func TestProducerMismatchAndCancellationRefuseWithoutPreparation(t *testing.T) {
 				cancel()
 				ctx = canceled
 			}
-			attempt, err := producerInvocation(t).EstablishOutside(ctx, f.journal.store, request, f.host)
+			attempt, err := producerInvocation(t).EstablishOutside(ctx, f.journal.store, briefly(request), f.host)
 			ownProducerAttempt(t, attempt)
 			if err == nil || f.host.calls != 0 {
 				t.Fatalf("invalid join prepared target: %v", err)
@@ -266,9 +267,9 @@ func TestProducerBusyTerminalAttemptRefusesJoin(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			attempt, err := producerInvocation(t).EstablishOutside(t.Context(), f.journal.store, f.request, f.host)
+			attempt, err := producerInvocation(t).EstablishOutside(t.Context(), f.journal.store, briefly(f.request), f.host)
 			ownProducerAttempt(t, attempt)
-			if !errors.Is(err, task.ErrLockBusy) || attempt != nil || f.host.calls != 0 {
+			if !startcontention.Only(err) || attempt != nil || f.host.calls != 0 {
 				t.Fatalf("busy terminal attempt joined: attempt=%t err=%v", attempt != nil, err)
 			}
 		})

@@ -64,6 +64,8 @@ func Detail(reason string) string {
 			"rerunning the same command joins the same owner election instead of starting a second runtime."
 	case "state_unreadable":
 		return "Supervisor state could not be validated; state was preserved."
+	case "supervisor_start_in_progress":
+		return "Another command is still starting the supervisor for this state root. Run the same command again."
 	case "endpoint_owner_unknown":
 		return "The supervisor endpoint refuses connections and its recorded process is unknown; state was preserved."
 	case "endpoint_refused_live":

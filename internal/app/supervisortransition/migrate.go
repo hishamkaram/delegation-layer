@@ -7,6 +7,7 @@ import (
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/configuration"
 	supervisorcontrol "github.com/hishamkaram/delegation-layer/internal/supervisor/control"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	maintenancecore "github.com/hishamkaram/delegation-layer/internal/supervisor/maintenance"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisormigration"
@@ -37,6 +38,11 @@ func Migrate(ctx context.Context, store *taskdir.Store, response controlresponse
 	}
 	runtime := supervisorcontrol.ControlRuntime{Options: options, Lookup: lookup(), Routing: routing()}
 	_, report, err := runtime.MigrateOwn(ctx, store)
+	if startcontention.Only(err) {
+		// Nothing was migrated, and a supervisor that is still starting has
+		// nothing to diagnose.
+		return supervisorview.Cause(response, "Delegate did not migrate the supervisor.", err, 1)
+	}
 	result, code, cause := supervisormigration.Project(response, report, err)
 	if err != nil {
 		diagnostic, _, diagnosticErr := maintenancediagnostic.Diagnostic(ctx, store, lookup, options)

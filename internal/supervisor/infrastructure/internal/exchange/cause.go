@@ -7,6 +7,8 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/ownerframe"
 	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
+	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
 func ReplyCause(code ownerframe.OwnerReplyCode) error {
@@ -17,6 +19,8 @@ func ReplyCause(code ownerframe.OwnerReplyCode) error {
 		return infraprotocol.ErrOwnerPending
 	case ownerframe.OwnerBusy:
 		return infraprotocol.ErrOwnerBusy
+	case ownerframe.OwnerStarting:
+		return startcontention.InProgress(task.ErrLockBusy)
 	case ownerframe.OwnerIncompatible:
 		return infraprotocol.ErrOwnerIncompatible
 	case ownerframe.OwnerTimeout:

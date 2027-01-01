@@ -19,6 +19,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/resourceadmission"
 	supervisordiagnostic "github.com/hishamkaram/delegation-layer/internal/supervisor/diagnostic"
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	continuationselection "github.com/hishamkaram/delegation-layer/internal/supervisor/selection/continuation"
 	taskresourcepressure "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/resourcepressure"
 	workspacedispatch "github.com/hishamkaram/delegation-layer/internal/workspaces/admission/dispatch"
@@ -81,6 +82,10 @@ func Classify(err error, taskRecord string) failureview.Failure {
 	failure = explainRefusal(failure, err)
 	if failure.NextAction == "retry_later" {
 		failure.RetryAfterSeconds = resourceRetryAfterSeconds
+	}
+	if taskRecord == "not_created" && startcontention.Only(err) {
+		// The command already waited for the other start, so it names no delay.
+		failure.NextAction = "retry_later"
 	}
 	if stage == "inspect-provider" {
 		failure.Inspection = inspectionFailureResponse(err)
@@ -306,6 +311,9 @@ func dispatchCauseFailureCode(err error) string {
 }
 
 func privateRuntimeFailureCode(err error) string {
+	if startcontention.Only(err) {
+		return "supervisor_setup_failed"
+	}
 	if prooferr.DecisionIs(err, restartstate.ErrPrivateRuntimeRestartPending) {
 		if prooferr.AllErrorCauses(err, func(cause error) bool {
 			return errors.Is(cause, restartstate.ErrPrivateRuntimeRestartPending)

@@ -5,6 +5,7 @@ import (
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	supervisordiagnostic "github.com/hishamkaram/delegation-layer/internal/supervisor/diagnostic"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	supervisormaintenance "github.com/hishamkaram/delegation-layer/internal/supervisor/maintenance"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 
@@ -37,6 +38,9 @@ func Cause(response controlresponse.Envelope, message string, cause error, code 
 	err := supervisorfailure.Public(message, cause)
 	if response.SupervisorControl != nil {
 		response.SupervisorControl.ReasonCode = supervisordiagnostic.FailureReason(cause)
+		if startcontention.Only(cause) {
+			response.SupervisorControl.NextAction = "retry_later"
+		}
 	}
 	return response, code, err
 }
