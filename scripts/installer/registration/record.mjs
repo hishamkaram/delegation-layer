@@ -7,7 +7,7 @@ import { packageVersion } from "../cli/version.mjs";
 import { assertNoSymlinkComponents, existingPath } from "../filesystem.mjs";
 import { harnesses } from "../harness/catalog.mjs";
 import { skillFiles } from "../skill/source.mjs";
-import { receiptOutcome } from "./decision.mjs";
+import { isDocument, receiptOutcome } from "./decision.mjs";
 import { removeRetiredFiles } from "./retired.mjs";
 
 function identity(stat) {
@@ -28,7 +28,7 @@ async function inventory(sourceDirectory, target, names) {
       // Even an interpreted, non-executable-mode callback is metadata only.
       files[name] = { mode, ...identity(stat), changed: String(stat.ctimeNs) };
     } else {
-      if ((mode & 0o111) || !/\.(?:md|json)$/.test(name)) throw new Error("unexpected executable role");
+      if (!isDocument(name, mode)) throw new Error("unexpected executable role");
       const data = await readFile(join(sourceDirectory, name));
       if (!data.equals(await readFile(path))) throw new Error(`installed skill file changed: ${name}`);
       files[name] = { mode, sha256: createHash("sha256").update(data).digest("hex") };
@@ -48,7 +48,9 @@ async function readReceipt(path) {
 
 // An interruption leaves the previous receipt. Readers ignore the staged name.
 // delegate upgrade commits a receipt after its files and only over the one it
-// read, so an unchanged receipt here means that its files cannot stay.
+// read, so an unchanged receipt here means that its files cannot stay. An upgrade
+// that commits between this check and the rename loses its receipt, not its
+// files: updates then stay pending until the skill is installed again.
 async function replaceReceipt(path, before, receipt) {
   const staged = `${path}.${randomUUID()}.stage`;
   try {

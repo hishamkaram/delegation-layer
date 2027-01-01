@@ -14,10 +14,15 @@ export function receiptOutcome(previous, installed, { fresh, force }) {
   return enrolls || matches(previous, installed, directory) ? "write" : "review";
 }
 
-// A dropped file is the installer's to remove only while the receipt describes
-// its content. sha256 is undefined for anything that is not a regular file.
-export function isRetired(previous, name, sha256) {
-  return sha256 !== undefined && previous?.files?.[name]?.sha256 === sha256;
+// Only documents are read. Anything else in a skill can be a program.
+export function isDocument(name, mode) {
+  return !(mode & 0o111) && /\.(?:md|json)$/.test(name);
+}
+
+// A dropped document is the installer's to remove only while it has the content
+// that the receipt claims for it. A callback has no such claim, so it stays.
+export function claimedContent(previous, name, mode) {
+  return isDocument(name, mode) ? previous?.files?.[name]?.sha256 : undefined;
 }
 
 // An empty directory is the installer's to remove if the receipt has files in it.

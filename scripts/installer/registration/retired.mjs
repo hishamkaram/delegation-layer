@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, rename, rmdir, unlink } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
-import { isRetired, isRetiredDirectory } from "./decision.mjs";
+import { claimedContent, isRetiredDirectory } from "./decision.mjs";
 
 // Every source directory holds a file, so an empty directory is an extra entry.
 async function extraEntries(target, files, relative = "") {
@@ -22,6 +22,10 @@ async function removeEmptyParents(target, name) {
     if ((await readdir(join(target, parent))).length) return;
     await rmdir(join(target, parent));
   }
+}
+
+async function contentHash(path) {
+  return createHash("sha256").update(await readFile(path)).digest("hex");
 }
 
 async function identity(path) {
@@ -48,12 +52,14 @@ async function respell(target, files) {
 export async function removeRetiredFiles(target, files, previous) {
   await respell(target, files);
   const kept = [];
+  // A disk can keep the old spelling, so a name alone never makes an installed file retired.
+  const installed = new Set(await Promise.all(files.map((name) => identity(join(target, name)))));
   for (const { name, file, empty } of await extraEntries(target, files)) {
     const path = join(target, name);
-    const sha256 = file ? createHash("sha256").update(await readFile(path)).digest("hex") : undefined;
+    const claimed = file ? claimedContent(previous, name, (await lstat(path)).mode) : undefined;
     if (empty && isRetiredDirectory(previous, name)) {
       await rmdir(path);
-    } else if (isRetired(previous, name, sha256)) {
+    } else if (claimed && !installed.has(await identity(path)) && await contentHash(path) === claimed) {
       await unlink(path);
     } else {
       kept.push(name);

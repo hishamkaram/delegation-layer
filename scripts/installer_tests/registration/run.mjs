@@ -108,6 +108,17 @@ async function testRetiredFiles(older, newer) {
   await assertDescribesDisk(edited, "0.21.0");
 }
 
+// The installer neither reads nor removes what may be a program or someone else's.
+async function testOnlyClaimedDocumentsAreRead(older, newer) {
+  const home = await enrolledHome("retired-unread", older);
+  await writeFile(join(skill(home), "private"), "unreadable", { mode: 0o000 });
+  await chmod(join(skill(home), "references/retired.md"), 0o755);
+  assert.match(installed(newer, home, ["--force"]), /does not contain private, references\/retired\.md\./);
+  await rm(join(skill(home), "private"));
+  await rm(join(skill(home), "references/retired.md"));
+  await assertDescribesDisk(home, "0.21.0");
+}
+
 // Case does not count on every disk, and the new file is then the old one.
 async function testRespelledFilesGetTheNewSpelling(older) {
   const release = await makeRelease(root, "0.22.0");
@@ -241,6 +252,7 @@ try {
   await testEmptiedDirectoryRenewsReceipt(older, newer);
   await testUnregisteredSkillStaysUnregistered(older, newer);
   await testRetiredFiles(older, newer);
+  await testOnlyClaimedDocumentsAreRead(older, newer);
   await testRespelledFilesGetTheNewSpelling(older);
   await testInterruptedRemovalGoesOn(older, newer);
   await testCheckoutKeepsReceipt(older, checkout);
