@@ -106,10 +106,10 @@ func (host) ForTask(taskspec.TaskRecord, *taskmeta.MetaRecord, []string) (provid
 
 func choose(t *testing.T, permission string, mode interactionmode.Mode, candidates ...candidate) (selection.Choice, error) {
 	t.Helper()
-	return chooseIn(t, "/workspace", permission, mode, candidates...)
+	return chooseFor(t, "/workspace", "brief", permission, mode, candidates...)
 }
 
-func chooseIn(t *testing.T, cwd, permission string, mode interactionmode.Mode, candidates ...candidate) (selection.Choice, error) {
+func chooseFor(t *testing.T, cwd, brief, permission string, mode interactionmode.Mode, candidates ...candidate) (selection.Choice, error) {
 	t.Helper()
 	registrations := make([]provider.Registration, 0, len(candidates))
 	var installed host
@@ -131,7 +131,7 @@ func chooseIn(t *testing.T, cwd, permission string, mode interactionmode.Mode, c
 	return selection.SelectAutoProvider(options, selection.Request{
 		Root: root, RootID: strings.Repeat("a", 32), TaskID: strings.Repeat("b", 32), Cwd: cwd,
 		Config:               taskrequest.TaskConfig{Permission: permission, Budget: "1m", Interactive: mode == interactionmode.Interactive},
-		InteractionUnsettled: mode == "", Brief: []byte("brief"), BudgetIntent: policy.ExplicitBudget,
+		InteractionUnsettled: mode == "", Brief: []byte(brief), BudgetIntent: policy.ExplicitBudget,
 	})
 }
 
@@ -191,13 +191,27 @@ func TestSelectionBlamesTheDefaultOnlyWhenOrdinaryWouldStart(t *testing.T) {
 	}
 }
 
-// An interactive protocol can need a UTF-8 directory that an ordinary task of
-// the same provider does not.
-func TestSelectionBlamesTheDefaultForADirectoryItCannotUse(t *testing.T) {
+// An interactive protocol can need a UTF-8 directory and brief that an ordinary
+// task of the same provider does not.
+func TestSelectionRefusesInteractiveTextItsProtocolCannotSend(t *testing.T) {
 	reads := candidate{id: "beta:run", interactiveModes: []string{readOnly}, defaultInteractive: true}
-	got, err := chooseIn(t, "/work\xff", readOnly, "", reads)
-	var refused *interactionmode.DefaultRefusedError
-	if !errors.As(err, &refused) || !errors.Is(err, providerpermission.ErrUnsupportedCwdEncoding) {
-		t.Fatalf("choice = %+v, %v; want an unsupported directory that names the default", got, err)
+	ordinary := candidate{id: "gamma:run", interactiveModes: []string{readOnly}}
+	for _, tc := range []struct {
+		name, cwd, brief string
+		want             error
+	}{
+		{"directory", "/work\xff", "brief", providerpermission.ErrUnsupportedCwdEncoding},
+		{"brief", "/workspace", "caf\xe9", providerpermission.ErrUnsupportedBriefEncoding},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := chooseFor(t, tc.cwd, tc.brief, readOnly, "", reads)
+			var refused *interactionmode.DefaultRefusedError
+			if !errors.As(err, &refused) || !errors.Is(err, tc.want) {
+				t.Fatalf("choice = %+v, %v; want %v that names the default", got, err, tc.want)
+			}
+			if got, err = chooseFor(t, tc.cwd, tc.brief, readOnly, "", reads, ordinary); err != nil || got != (selection.Choice{Provider: ordinary.id}) {
+				t.Fatalf("choice = %+v, %v; want the provider whose default is ordinary", got, err)
+			}
+		})
 	}
 }

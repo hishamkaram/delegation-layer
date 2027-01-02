@@ -21,6 +21,21 @@ func Boolean(label, hint string, value bool, apply func(*app.Arguments, bool)) u
 	}}
 }
 
+// OptionalBoolean starts blank. Blank makes no choice, so the request keeps
+// what its owner decides.
+func OptionalBoolean(label, hint string, apply func(*app.Arguments, bool)) ui.Field {
+	field := Boolean(label, hint, false, apply)
+	choose := field.Apply
+	field.Value = ""
+	field.Apply = func(a *app.Arguments, text string) error {
+		if text == "" {
+			return nil
+		}
+		return choose(a, text)
+	}
+	return field
+}
+
 func Duration(label string, value time.Duration, apply func(*app.Arguments, time.Duration)) ui.Field {
 	return ui.Field{Label: label, Hint: "finite duration; owner validates supported limits", Value: value.String(), Apply: func(a *app.Arguments, text string) error {
 		parsed, err := time.ParseDuration(text)

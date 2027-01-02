@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/app/attachcommand/watch"
 	"github.com/hishamkaram/delegation-layer/internal/app/teamselection"
 	"github.com/hishamkaram/delegation-layer/internal/attach"
@@ -75,7 +76,10 @@ type DispatchPreview struct {
 	Provider  string
 	Auto      bool
 	Config    taskrequest.TaskConfig
-	Team      *taskteam.TeamContext
+	// InteractionMode is empty while the provider whose default decides it is
+	// still to be picked.
+	InteractionMode interactionmode.Mode
+	Team            *taskteam.TeamContext
 }
 
 func (w *Workbench) previewRegistry() predicate.Registry {
@@ -101,15 +105,30 @@ func (w *Workbench) PreviewDispatch(ctx context.Context, a Arguments) (DispatchP
 	target := teamselection.Resolve(a.Values, a.teamTarget)
 
 	selected, err := dispatchpreview.Select(ctx, a.Values, target, w.previewRegistry, w.deps.teamSource)
-	if err != nil || selected == nil {
+	if err != nil {
 		return preview, err
 	}
+	if selected == nil {
+		preview.InteractionMode = w.previewMode(a, preview)
+		return preview, nil
+	}
 	preview.Provider, preview.Auto, preview.Config, preview.Team = selected.Execution.Provider, selected.Execution.Auto, selected.Execution.Config, selected.Context
+	preview.InteractionMode = w.previewMode(a, preview)
 	pinned := selected.Context.Target.Clone()
 	preview.Arguments.teamTarget = &pinned
 	expected := selected.Clone()
 	preview.Arguments.ExpectedTeamSelection = &expected
 	return preview, nil
+}
+
+// previewMode settles the mode of a new task as its admission will. A remote
+// task takes no default from this device.
+func (w *Workbench) previewMode(a Arguments, resolved DispatchPreview) interactionmode.Mode {
+	if a.InteractionOmitted && resolved.Auto {
+		return ""
+	}
+	fallback := !commandroute.IsRemoteCommand(a.Values) && w.deps.Catalog.DefaultInteractive(resolved.Provider)
+	return interactionmode.Of(interactionmode.Settle(a.Config.Interactive, a.InteractionOmitted, fallback))
 }
 
 func NewWorkbench(deps Dependencies) *Workbench {

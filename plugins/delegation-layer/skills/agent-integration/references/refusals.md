@@ -11,6 +11,7 @@ action in [task creation](result-handling.md#task-creation).
 | `brief_not_found`, `brief_not_regular` | The path given with `--brief`: nothing is there, or it is not a regular file. |
 | `brief_unavailable` | The path given with `--brief` or its permissions: the file, or a folder above it, cannot be opened. |
 | `brief_empty`, `brief_too_large` | The content of the brief: it needs text, and at most 8 MiB. |
+| `default_interactive_unsupported` | The mode, or what `error` names: the provider starts tasks as interactive and this request cannot be. `--interactive=false` starts an ordinary task. |
 | `cwd_unavailable` | The path given with `--cwd`, or the permissions of that directory and of each folder above it: you must be able to enter it. `continue` uses the directory of the earlier task. |
 | `state_placement_rejected` | `--root` or `--cwd`: a task must not be able to write Delegate's own records. |
 | `provider_executable_not_found` | Install the provider's CLI or add its directory to `PATH`. |
@@ -21,6 +22,8 @@ action in [task creation](result-handling.md#task-creation).
 A dispatch can also carry a `state_root_*` or `*_not_found` value from the next
 table. `provider_capability_changed` on `provider_unavailable` is not about a value
 you passed: the installed provider CLI lost a capability that the task's launch needs.
+`failure.code: unsupported_brief_encoding` means that an interactive task needs the brief
+in UTF-8.
 
 A command that reads a JSON file or `-` refuses an unusable one with
 `input_file_not_found`, `input_file_not_regular`, `input_file_access_denied`,

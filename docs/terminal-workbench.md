@@ -93,7 +93,9 @@ the messages sent to it. It is the same screen as
 [`delegate attach`](../skills/agent-integration/references/attach.md) in a
 terminal, with the same keys and rules for answers, guidance and a new task that
 continues it. Only an interactive task asks questions and takes guidance; any other can
-only be watched. Once a task has ended, it can be continued if its provider and its end
+only be watched. The **Interactive** field of a start form is blank for the
+[default mode](providers.md) of the provider, or for an ordinary task on another device.
+`true` and `false` choose a mode, and the confirmation names it. Once a task has ended, it can be continued if its provider and its end
 allow that.
 
 - From 100 columns and 20 rows the list stays on the left with Task ID and State.

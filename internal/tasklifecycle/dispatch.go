@@ -6,7 +6,9 @@ import (
 
 	admissioninspectionlifetime "github.com/hishamkaram/delegation-layer/internal/admission/inspectionlifetime"
 	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
+	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/admissioncleanup"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/creationreport"
@@ -140,6 +142,9 @@ func dispatchPreparedContext(ctx context.Context, request dispatchrequest.Dispat
 		return dispatchresult.Failure(result, dispatchresult.DispatchOpenTask, "open-task-record", openErr)
 	}
 	result.Record = dispatchresult.DispatchRecordLookup(request.TaskID, false, nil)
+	if err = validateNewBrief(base, brief.Bytes(), defaulted); err != nil {
+		return dispatchresult.Failure(result, dispatchresult.DispatchValidate, "validate-request", err)
+	}
 	creation, selection := successorscope.ForCreation(options.Creation, request.Selection, store.Root, predecessorMeta)
 	selection, err = successorscope.ForAdmission(selection, store.Root, predecessorMeta)
 	if err != nil {
@@ -147,4 +152,16 @@ func dispatchPreparedContext(ctx context.Context, request dispatchrequest.Dispat
 	}
 	created := taskcreation.CreateGatedContext(ctx, selection, creation, store, base, brief.Bytes(), request.BriefPath, gate)
 	return creationreport.Project(ctx, request, options, store, base, created, gate, result)
+}
+
+// validateNewBrief refuses a brief that the new task's mode cannot send. A
+// saved task is found before this check, whatever its brief holds.
+func validateNewBrief(request taskspec.TaskRecord, brief []byte, defaulted bool) error {
+	validate := func(r taskspec.TaskRecord) error {
+		return providerpermission.ValidateBrief(brief, r.RequestedConfig.Interactive)
+	}
+	if defaulted {
+		return interactionmode.CheckDefault(request, validate)
+	}
+	return validate(request)
 }

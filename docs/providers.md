@@ -9,7 +9,7 @@ Install and authenticate each provider through its own setup guide.
 | `codex:exec` | `read-only`, `workspace-write`, `unrestricted` | `native-sandbox` | `continuation`, `model`, `effort`, `interactive` | `clarification`, `steering` | `ordinary` | `codex exec`; interactive tasks `codex app-server` |
 | `codex:review` | `read-only` | `native-sandbox` | `review-target`, `model`, `effort` | None | `ordinary` | `codex exec review` |
 | `ccr:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model` (required alias), `effort`, `interactive` | `clarification`, `steering` | `ordinary` | CCR foreground launch |
-| `claude:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `clarification`, `steering` | `ordinary` | `claude` print mode |
+| `claude:print` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `clarification`, `steering` | `interactive` | `claude` print mode |
 | `pi:json` | `read-only`, `workspace-write` | `tool-allowlist` plus disabled extensions for read-only | `continuation`, `model`, `effort`, `interactive` | `steering` | `ordinary` | `pi --mode json`; interactive tasks `pi --mode rpc` |
 | `opencode:run` | `read-only`, `workspace-write` | `native-plan` | `continuation`, `model`, `effort`, `interactive` | `clarification`, `steering` | `ordinary` | `opencode acp` |
 
@@ -233,10 +233,24 @@ Read-only selects native plan mode; workspace-write selects
 `bypassPermissions`. Claude loads its own settings, tools, extensions,
 MCP servers, and login. Permission bypass does not prove that a managed sandbox
 is disabled; this profile currently refuses unrestricted execution rather than
-silently running narrower. Interactive tasks support root clarification questions
-and [guidance](../skills/agent-integration/references/interaction.md#guide-active-work).
-`continue` can switch a conversation between ordinary and interactive in either
-direction.
+silently running narrower.
+
+A new task on this computer is interactive: Claude can ask you a question and wait, and
+take [guidance](../skills/agent-integration/references/interaction.md#guide-active-work).
+A script or job that nobody answers must pass `--interactive=false`: see
+[when nobody will answer](../skills/agent-integration/references/interaction.md#when-nobody-will-answer).
+An interactive task needs a working directory and a brief in UTF-8. `continue` can switch
+a conversation between ordinary and interactive in either direction.
+
+An interactive task has these limits with Claude Code 2.1.358:
+
+- It ends when Claude has answered and no background agent works. Claude can still
+  finish a background command after that, but a question it asks then cannot reach you:
+  Claude is told so and goes on without an answer.
+- A wake-up that Claude sets for itself never comes. Use a Delegate
+  [schedule](../skills/agent-integration/references/command-reference.md#schedules).
+- Claude gets no tools to enter or leave its plan mode, because nobody can approve a plan
+  there. A read-only task still gives its plan in the answer.
 
 A hook of yours that runs on submitted prompts also sees guidance and can block it.
 Claude reports a block only for guidance that starts its own turn; Delegate then marks

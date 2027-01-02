@@ -31,6 +31,15 @@ func Validate(request taskspec.TaskRecord, description providercontract.Descript
 	return validateRequestOptions(request, description)
 }
 
+// ValidateBrief rejects a brief that an interactive protocol cannot send as
+// text. An ordinary task passes the same bytes to its provider unchanged.
+func ValidateBrief(brief []byte, interactive bool) error {
+	if interactive && !utf8.Valid(brief) {
+		return fmt.Errorf("%w: interactive tasks require a UTF-8 brief", ErrUnsupportedBriefEncoding)
+	}
+	return nil
+}
+
 func validateRequestOptions(request taskspec.TaskRecord, description providercontract.Description) error {
 	options := []struct {
 		name    string

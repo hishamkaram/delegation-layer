@@ -35,6 +35,15 @@ class ClaudeGuidanceTests(unittest.TestCase):
             with self.subTest(name), self.assertRaises(AcceptanceFailure):
                 claude.verify_deliveries(state, [MESSAGE], events)
 
+    def test_a_second_answer_must_be_refused_in_favor_of_the_first(self):
+        refused = {"failure": {"reason_code": "request_already_answered", "winner_message_id": "first"}}
+        claude.verify_first_answer_won(refused, "first")
+        for name, response in (("accepted", {"delivery": {"state": "queued"}}), ("other winner", {"failure": {
+                "reason_code": "request_already_answered", "winner_message_id": "second"}}),
+                ("other refusal", {"failure": {"reason_code": "interaction_closed", "winner_message_id": "first"}})):
+            with self.subTest(name), self.assertRaises(AcceptanceFailure):
+                claude.verify_first_answer_won(response, "first")
+
     def test_the_watch_must_show_work_messages_and_the_same_result(self):
         records = [
             {"type": "output", "output": {"kind": "tool", "tool": {"name": "Bash", "status": "running"}}},

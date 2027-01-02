@@ -22,7 +22,17 @@ import (
 
 // PrepareCandidate prepares a fresh CCR task in the caller's selected environment.
 func PrepareCandidate(request taskspec.TaskRecord, environment []string) (providercandidate.ProfileCandidate, error) {
-	return prepare(request, environment, environment, nil, predicateref.PredicateRef{})
+	return prepareFresh(request, environment, predicateref.PredicateRef{})
+}
+
+// prepareFresh prepares a new task, whether it starts or continues a session:
+// the caller's environment alone decides its launch.
+func prepareFresh(request taskspec.TaskRecord, environment []string, reference predicateref.PredicateRef) (providercandidate.ProfileCandidate, error) {
+	launch, roots, err := ccrenv.Native(environment, request.RequestedConfig.Interactive)
+	if err != nil {
+		return providercandidate.ProfileCandidate{}, err
+	}
+	return prepare(request, environment, launch, roots, reference)
 }
 
 // PrepareExistingCandidate reconstructs a task from its recorded environment
@@ -32,23 +42,19 @@ func PrepareExistingCandidate(request taskspec.TaskRecord, meta taskmeta.MetaRec
 	if !meta.EnvironmentRecorded {
 		return providercandidate.ProfileCandidate{}, taskfault.ErrIdentityMismatch
 	}
-	var roots []string
-	if meta.EffectiveConfig.Policy != nil {
-		roots = meta.EffectiveConfig.Policy.WritableRoots
-	}
-	return prepare(request, scope, meta.Environment, roots, meta.Predicate)
-}
-
-// prepare launches with values and resolves the executable through scope, the
-// environment the caller prepares under.
-func prepare(request taskspec.TaskRecord, scope, values, recordedRoots []string, reference predicateref.PredicateRef) (providercandidate.ProfileCandidate, error) {
-	environment, roots, err := ccrenv.Native(values, request.RequestedConfig.Interactive)
+	launch, roots, err := ccrenv.Recorded(meta.Environment, request.RequestedConfig.Interactive)
 	if err != nil {
 		return providercandidate.ProfileCandidate{}, err
 	}
-	if recordedRoots != nil {
-		roots = slices.Clone(recordedRoots)
+	if policy := meta.EffectiveConfig.Policy; policy != nil && policy.WritableRoots != nil {
+		roots = slices.Clone(policy.WritableRoots)
 	}
+	return prepare(request, scope, launch, roots, meta.Predicate)
+}
+
+// prepare launches in environment and resolves the executable through scope, the
+// environment the caller prepares under.
+func prepare(request taskspec.TaskRecord, scope, environment, roots []string, reference predicateref.PredicateRef) (providercandidate.ProfileCandidate, error) {
 	cli, err := providercli.LocateCLI("ccr", scope)
 	if err != nil {
 		return providercandidate.ProfileCandidate{}, err

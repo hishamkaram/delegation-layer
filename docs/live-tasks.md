@@ -8,8 +8,8 @@ should [turn questions off](../skills/agent-integration/references/interaction.m
 ## Start a task that can ask you
 
 A provider can ask questions, take guidance, do both or do neither: see **While it
-works** in the [provider guide](providers.md). Add `--interactive` to use what it
-offers. This brief makes the agent ask one question:
+works** in the [provider guide](providers.md). Claude does so by default; for another
+provider, add `--interactive`. This brief makes the agent ask one question:
 
 ```sh
 PROJECT="$PWD"
@@ -20,7 +20,7 @@ Wait for my answer. Then describe that topic of this project in three sentences.
 Do not edit files.
 EOF
 delegate dispatch --provider claude:print --brief "$BRIEF" --cwd "$PROJECT" \
-  --permission read-only --budget 30m --interactive --json
+  --permission read-only --budget 30m --json
 ```
 
 When the response says `"task_record":"created"`, keep its `task_id`. For any other

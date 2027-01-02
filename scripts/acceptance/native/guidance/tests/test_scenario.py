@@ -20,14 +20,13 @@ from scripts.acceptance.native.selection import _scenario
 
 
 class ScenarioTests(unittest.TestCase):
-    def test_a_provider_is_supported_only_in_its_permission_mode(self):
+    def test_a_provider_is_supported_only_in_its_permission_modes(self):
         for scenario in GUIDANCE_SCENARIOS:
             for provider in ("claude:print", "ccr:print"):
                 self.assertEqual(_scenario(provider, "workspace-write", scenario), scenario)
-        for provider, permission in (("codex:exec", "read-only"), ("pi:json", "workspace-write")):
+        for provider, permission in (("claude:print", "read-only"), ("codex:exec", "read-only"), ("pi:json", "workspace-write")):
             self.assertEqual(_scenario(provider, permission, GUIDANCE_SCENARIO), GUIDANCE_SCENARIO)
         for scenario, provider, permission in (
-                (GUIDANCE_SCENARIO, "claude:print", "read-only"),
                 (GUIDANCE_SCENARIO, "ccr:print", "read-only"),
                 (GUIDANCE_SCENARIO, "codex:exec", "workspace-write"),
                 (GUIDANCE_SCENARIO, "codex:review", "read-only"),
@@ -36,7 +35,7 @@ class ScenarioTests(unittest.TestCase):
                 (GUIDANCE_AGENT_SCENARIO, "claude:print", "read-only"),
                 (GUIDANCE_AGENT_SCENARIO, "codex:exec", "read-only")):
             with self.subTest(scenario=scenario, provider=provider, permission=permission), \
-                    self.assertRaisesRegex(AcceptanceFailure, f"^{scenario} scenario requires .*claude:print with workspace-write"):
+                    self.assertRaisesRegex(AcceptanceFailure, f"^{scenario} scenario requires .*claude:print with (read-only or )?workspace-write"):
                 _scenario(provider, permission, scenario)
 
     def test_the_provider_selects_the_control_for_its_protocol(self):

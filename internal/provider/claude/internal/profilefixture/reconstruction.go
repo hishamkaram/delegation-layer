@@ -17,10 +17,10 @@ func RequireRebuiltHistoricalProfile(t *testing.T, reference predicateref.Predic
 	t.Helper()
 	wantArguments := slices.Clone(current.Plan.Arguments)
 	if at := slices.Index(wantArguments, "--replay-user-messages"); at >= 0 {
-		if !slices.Equal(wantArguments[at+1:at+3], []string{"--append-system-prompt", clguidance.SystemPrompt}) {
+		if !slices.Equal(wantArguments[at+1:at+5], []string{"--append-system-prompt", clguidance.SystemPrompt, "--disallowedTools", "EnterPlanMode,ExitPlanMode"}) {
 			t.Fatalf("guidance arguments changed: %q", wantArguments)
 		}
-		wantArguments = slices.Delete(wantArguments, at, at+3)
+		wantArguments = slices.Delete(wantArguments, at, at+5)
 	}
 	if !rebuilt.Plan.Predicate.Equal(reference) ||
 		!slices.Equal(wantArguments, rebuilt.Plan.Arguments) ||

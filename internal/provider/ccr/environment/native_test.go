@@ -17,14 +17,22 @@ func TestEnvironmentDeclaresCCRRootWithoutCopyingSecrets(t *testing.T) {
 }
 
 func TestOnlyInteractiveTasksAskForSessionState(t *testing.T) {
-	values := []string{"HOME=/home/test", "PATH=/usr/bin", "CLAUDE_CODE_SDK_READS_SESSION_STATE=0"}
-	for _, interactive := range []bool{true, false} {
-		env, _, err := Native(values, interactive)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if slices.Contains(env, "CLAUDE_CODE_SDK_READS_SESSION_STATE=1") != interactive || (interactive && slices.Contains(env, values[2])) {
-			t.Errorf("interactive=%v env=%v", interactive, env)
+	base := []string{"HOME=/home/test", "PATH=/usr/bin"}
+	reads, both := append(slices.Clone(base), "CLAUDE_CODE_SDK_READS_SESSION_STATE=1"), append(slices.Clone(base), "CLAUDE_CODE_SDK_READS_SESSION_STATE=1", "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1")
+	caller := append(slices.Clone(base), "CLAUDE_CODE_SDK_READS_SESSION_STATE=0", "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=0")
+	for name, tc := range map[string]struct {
+		prepare     func([]string, bool) ([]string, []string, error)
+		values      []string
+		interactive bool
+		want        []string
+	}{
+		"fresh interactive":               {Native, caller, true, both},
+		"fresh ordinary":                  {Native, caller, false, base},
+		"saved with both settings":        {Recorded, both, true, both},
+		"saved before the second setting": {Recorded, reads, true, reads},
+	} {
+		if env, _, err := tc.prepare(tc.values, tc.interactive); err != nil || !slices.Equal(env, tc.want) {
+			t.Errorf("%s: env=%q err=%v want %q", name, env, err, tc.want)
 		}
 	}
 }

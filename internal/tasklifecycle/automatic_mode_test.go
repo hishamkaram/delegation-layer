@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
+	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/dispatchrequest"
@@ -65,6 +66,25 @@ func TestAutomaticSelectionSettlesTheMode(t *testing.T) {
 			host, fixture := interruptionfixture.NewHost(t), teamfixture.New(t)
 			result := automaticDispatch(t, host, fixture, automaticRequest(fixture, tc.choice), tc.defaultInteractive)
 			requireSettled(t, fixture, result, tc.want)
+		})
+	}
+}
+
+// No provider can send the brief, so the refusal says what to correct instead of
+// that no provider is ready.
+func TestAutomaticSelectionRefusesABriefNoInteractiveProviderCanSend(t *testing.T) {
+	for _, choice := range []modeChoice{{omitted: true}, {interactive: true}} {
+		t.Run(fmt.Sprintf("%+v", choice), func(t *testing.T) {
+			host, fixture := interruptionfixture.NewHost(t), teamfixture.New(t)
+			request := automaticRequest(fixture, choice)
+			request.BriefBytes = []byte(unreadableBrief)
+			result := automaticDispatch(t, host, fixture, request, true)
+			var refused *interactionmode.DefaultRefusedError
+			if err := result.Err(); !errors.Is(err, providerpermission.ErrUnsupportedBriefEncoding) || errors.As(err, &refused) != choice.omitted {
+				t.Fatalf("refusal = %v, want an unsupported brief that names the default=%t", err, choice.omitted)
+			}
+			request.Root = fixture.Store.Root
+			requireNoRecord(t, request)
 		})
 	}
 }

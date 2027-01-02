@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
@@ -28,16 +29,44 @@ func TestTaskDispatchFormsPreserveExplicitSelectionAndCaptureReferences(t *testi
 	if a.ResourceGuards.DisableCPU || a.ResourceGuards.DisableMemory {
 		t.Fatal("guards were not on by default")
 	}
-	// The form shows the mode, so submitting it untouched is an explicit choice.
-	if a.InteractionOmitted || a.Config.Interactive {
-		t.Fatalf("visible ordinary mode was not explicit: omitted=%t interactive=%t", a.InteractionOmitted, a.Config.Interactive)
-	}
 	if err := recordid.ValidateTaskID(a.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	reconcile := action.Reconciliation(a)
 	if len(reconcile) < 5 || reconcile[1] != "--root" || reconcile[2] != base.Root || reconcile[4] != a.TaskID {
 		t.Fatalf("ambiguous reconciliation context: %v", reconcile)
+	}
+}
+
+func TestBlankModeIsLeftToTheProvider(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		for value, want := range map[string]struct{ interactive, omitted bool }{
+			"": {omitted: true}, "true": {interactive: true}, "false": {},
+		} {
+			action := New(nil, app.Arguments{Values: commandinput.Values{Root: t.TempDir()}}, t.TempDir(), remote)
+			a := formfixture.Prepare(t, action, map[string]string{"Interactive": value})
+			if a.Config.Interactive != want.interactive || a.InteractionOmitted != want.omitted {
+				t.Errorf("remote=%t Interactive=%q gives interactive=%t omitted=%t, want %+v", remote, value, a.Config.Interactive, a.InteractionOmitted, want)
+			}
+		}
+		untouched := formfixture.Prepare(t, New(nil, app.Arguments{}, t.TempDir(), remote), nil)
+		if !untouched.InteractionOmitted {
+			t.Errorf("remote=%t: an untouched form chose a mode", remote)
+		}
+	}
+}
+
+func TestConfirmationNamesTheMode(t *testing.T) {
+	for mode, want := range map[interactionmode.Mode]string{
+		interactionmode.Interactive: "Interaction mode: interactive",
+		interactionmode.Ordinary:    "Interaction mode: ordinary",
+		"":                          "Interaction mode: default of the provider that is picked",
+	} {
+		backend := &previewProbe{mode: mode}
+		preview, err := New(backend, app.Arguments{}, t.TempDir(), false).Preview(t.Context(), app.Arguments{})
+		if err != nil || !strings.Contains(preview.Summary, want) {
+			t.Errorf("mode %q: summary %q does not say %q: %v", mode, preview.Summary, want, err)
+		}
 	}
 }
 
@@ -71,6 +100,7 @@ func TestRemoteDispatchNeverInheritsLocalSelection(t *testing.T) {
 type previewProbe struct {
 	*app.Workbench
 	request app.Arguments
+	mode    interactionmode.Mode
 }
 
 func (p *previewProbe) PreviewDispatch(_ context.Context, a app.Arguments) (app.DispatchPreview, error) {
@@ -78,7 +108,7 @@ func (p *previewProbe) PreviewDispatch(_ context.Context, a app.Arguments) (app.
 	pinned := a
 	pinned.TeamExpectedRevision = 7
 	return app.DispatchPreview{
-		Arguments: pinned, Provider: "codex:exec", Config: taskrequest.TaskConfig{Model: "member-default", Permission: "read-only", Budget: "10m"},
+		Arguments: pinned, Provider: "codex:exec", InteractionMode: p.mode, Config: taskrequest.TaskConfig{Model: "member-default", Permission: "read-only", Budget: "10m"},
 		Team: &taskteam.TeamContext{Target: taskteam.TeamTarget{Team: taskteam.TeamReference{TeamID: "review"}, MemberID: "primary"}, TeamRevision: 7},
 	}, nil
 }

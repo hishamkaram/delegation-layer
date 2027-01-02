@@ -7,13 +7,26 @@ import (
 	clargs "github.com/hishamkaram/delegation-layer/internal/provider/claude/arguments"
 )
 
-const sessionStateKey = "CLAUDE_CODE_SDK_READS_SESSION_STATE="
+// sessionStateSettings each ask Claude to report when a session is running or
+// idle, which every interactive contract reads. Claude 2.1.280 stays silent with
+// the first one alone.
+func sessionStateSettings() []string {
+	return []string{"CLAUDE_CODE_SDK_READS_SESSION_STATE=1", "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1"}
+}
 
-// WithSessionState asks Claude to report when a session is running or idle,
-// which every interactive contract reads.
-func WithSessionState(values []string) []string {
-	values = slices.DeleteFunc(slices.Clone(values), func(value string) bool { return strings.HasPrefix(value, sessionStateKey) })
-	return append(values, sessionStateKey+"1")
+// WithSessionState adds the settings to a launch. A saved task keeps the ones
+// that it recorded, because its launch is rebuilt exactly; recorded is nil for a
+// fresh launch.
+func WithSessionState(values, recorded []string) []string {
+	values = slices.Clone(values)
+	for _, setting := range sessionStateSettings() {
+		key, _, _ := strings.Cut(setting, "=")
+		values = slices.DeleteFunc(values, func(value string) bool { return strings.HasPrefix(value, key+"=") })
+		if recorded == nil || slices.Contains(recorded, setting) {
+			values = append(values, setting)
+		}
+	}
+	return values
 }
 
 // ForLaunch keeps the executable lookup scope separate from recorded launch values.
@@ -31,7 +44,7 @@ func ForLaunch(mode, permission string, interactive bool, scope, recordedEnviron
 		return Profile{}, err
 	}
 	if interactive {
-		environment.Values = WithSessionState(environment.Values)
+		environment.Values = WithSessionState(environment.Values, recordedEnvironment)
 	}
 	if len(recordedRoots) > 0 {
 		environment.WritableRoots = slices.Clone(recordedRoots)

@@ -63,7 +63,8 @@ func TestInteractiveArgumentsAddOnlyTheHostProtocol(t *testing.T) {
 		}
 		expected := slices.Concat(launch, []string{
 			"--print", "--permission-mode", "plan", "--", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-			"--permission-prompts", "host", "--permission-prompt-tool", "stdio", "--replay-user-messages", "--append-system-prompt", guidance.SystemPrompt, "--resume", "session",
+			"--permission-prompts", "host", "--permission-prompt-tool", "stdio", "--replay-user-messages", "--append-system-prompt", guidance.SystemPrompt,
+			"--disallowedTools", "EnterPlanMode,ExitPlanMode", "--resume", "session",
 		})
 		if !slices.Equal(args, expected) {
 			t.Errorf("args=%q want %q", args, expected)

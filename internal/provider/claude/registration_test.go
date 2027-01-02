@@ -77,6 +77,9 @@ func TestInteractionRegistration(t *testing.T) {
 	if !description.Interaction.Clarification || !description.Interaction.Steering {
 		t.Fatalf("wrong interaction capabilities: %+v", description.Interaction)
 	}
+	if !description.DefaultInteractive {
+		t.Fatal("new claude:print tasks do not start interactive by default")
+	}
 }
 
 func TestRetainedClaudeRevisionsAreReplayOnlyWithOneRecoveryTarget(t *testing.T) {

@@ -19,6 +19,7 @@ from scripts.acceptance.native.errors import BlockedFailure
 from scripts.acceptance.native.errors import BlockReason
 from scripts.acceptance.native.failure_diagnostics import authentication_unavailable
 from scripts.acceptance.native.provider_policy import authentication_blocked
+from scripts.acceptance.native.constants import DEFAULT_INTERACTIVE_PROVIDERS
 from scripts.acceptance.native.constants import INTERACTIVE_SCENARIOS
 from scripts.acceptance.native.constants import TASK_BUDGET
 from scripts.acceptance.native.constants import WATCH_SECONDS
@@ -58,7 +59,11 @@ def dispatch_argv(owner, task_id: str, brief: Path,
     scenario = getattr(acceptance, "scenario", None)
     # Nobody answers an ordinary case, so it never relies on the provider's default mode.
     # The first turn of the mode-switch chain is ordinary too.
-    argv.append("--interactive" if scenario in INTERACTIVE_SCENARIOS else "--interactive=false")
+    if scenario not in INTERACTIVE_SCENARIOS:
+        argv.append("--interactive=false")
+    elif acceptance.provider not in DEFAULT_INTERACTIVE_PROVIDERS:
+        # Without the flag, the saved mode proves the provider's own default.
+        argv.append("--interactive")
     if acceptance.provider == "codex:review":
         argv.extend(["--review-target", "uncommitted"])
     if predecessor:
