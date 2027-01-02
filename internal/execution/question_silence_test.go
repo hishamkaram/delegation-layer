@@ -31,6 +31,8 @@ type questionFixture struct {
 	inbox   clockfixture.Manual
 	stopped chan silenceRunStop
 	input   *bufio.Reader
+	// readingStopped is set once the provider no longer reads its input.
+	readingStopped bool
 }
 
 func newQuestionFixture(t *testing.T, encodeFault error) *questionFixture {
@@ -120,9 +122,16 @@ func (f *questionFixture) requireStillPaused() {
 	}
 }
 
+// requireFullWindow requires one full silence limit from now. The engine can
+// notice that the provider stopped reading before it ends the wait for an
+// answer. The limit of a blocked provider is then armed first, and the silence
+// limit must still follow.
 func (f *questionFixture) requireFullWindow() time.Time {
 	f.t.Helper()
 	deadline := awaitSilenceTimer(f.t, f.clock)
+	if f.readingStopped && deadline.Equal(f.clock.Now().Add(documentedLimit)) {
+		deadline = awaitSilenceTimer(f.t, f.clock)
+	}
 	if want := f.clock.Now().Add(questionSilence); !deadline.Equal(want) {
 		f.t.Fatalf("silence deadline=%s, want one full limit at %s", deadline, want)
 	}
@@ -190,6 +199,7 @@ func TestQuestionCannotReviveAnElapsedSilenceLimit(t *testing.T) {
 
 func (f *questionFixture) stopReading() {
 	f.t.Helper()
+	f.readingStopped = true
 	stopReading(f.t, f.run)
 	_, err := f.engine.td.SubmitInteraction(taskinteraction.InteractionMessage{ID: strings.Repeat("b", 32), Kind: "steer", Text: "unread"})
 	runfixture.Require(f.t, err)
