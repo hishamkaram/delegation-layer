@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/testsupport/upgradejournal"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	rootfixture "github.com/hishamkaram/delegation-layer/internal/app/supervisorroot/testsupport"
+	inspectiongroup "github.com/hishamkaram/delegation-layer/internal/inspection/group"
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/generation"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -47,8 +48,8 @@ func publicStatus(t *testing.T, root string) (controlresponse.Envelope, int) {
 	return response, code
 }
 
-// retained writes the upgrade that status finds in a root. The zero value leaves
-// the root without one.
+// retained writes what status finds in a root, such as an unfinished upgrade. The
+// zero value leaves the root without a supervisor.
 type retained func(t *testing.T, store *taskdir.Store)
 
 // drainAs retains a prepared upgrade with another phase than draining.
@@ -76,6 +77,18 @@ func startedMigration(t *testing.T, store *taskdir.Store) {
 	upgradejournal.Pending(t, pin, predecessor, process)
 }
 
+// externalInspections retains inspections that use a supervisor outside the root.
+func externalInspections(t *testing.T, store *taskdir.Store) {
+	t.Helper()
+	journal, err := inspectiongroup.OpenGroup(store, generation.GenerationBinding(filepath.Join(t.TempDir(), "external"), "external"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // unscannedRoot is a state root whose status runs no complete maintenance scan.
 func unscannedRoot(t *testing.T, retain retained) string {
 	t.Helper()
@@ -91,7 +104,7 @@ func unscannedRoot(t *testing.T, retain retained) string {
 		t.Fatal(err)
 	}
 	folder := filepath.Join(root, "workspaces")
-	if err = os.Mkdir(folder, 0o700); err != nil {
+	if err = os.MkdirAll(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err = os.WriteFile(filepath.Join(folder, ".DS_Store"), nil, 0o644); err != nil {
@@ -163,6 +176,7 @@ func TestStatusKeepsANextStepThatWorksBesideAnEntry(t *testing.T) {
 	}{
 		"unfinished withdrawal":              {drainAs(`"phase":"abandoning"`), "repeat_abandon_upgrade"},
 		"started migration":                  {startedMigration, "run_supervisor_ensure_owner"},
+		"inspections still run elsewhere":    {externalInspections, "run_supervisor_migrate"},
 		"managed by an installation upgrade": {drainAs(`"phase":"draining","coordinated":true`), "inspect_installation_upgrade"},
 	} {
 		t.Run(name, func(t *testing.T) {

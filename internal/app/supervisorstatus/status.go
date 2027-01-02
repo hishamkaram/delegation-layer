@@ -5,8 +5,8 @@ import (
 	"errors"
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
-	"github.com/hishamkaram/delegation-layer/internal/app/supervisorfailure"
 	maintenanceguidance "github.com/hishamkaram/delegation-layer/internal/app/supervisormaintenance/guidance"
+	"github.com/hishamkaram/delegation-layer/internal/app/supervisormaintenance/listing"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorstatus/internal/migrationphase"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorview"
 	upgradestatus "github.com/hishamkaram/delegation-layer/internal/app/upgradecommand/status"
@@ -17,12 +17,14 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	supervisorgen "github.com/hishamkaram/delegation-layer/internal/supervisor/generation"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/installation"
-	"github.com/hishamkaram/delegation-layer/internal/supervisor/maintenance"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 )
+
+// stateExternal is a root whose inspections still use a supervisor outside it.
+const stateExternal = "external"
 
 // Observe reports the supervisor of an open state root. Only some replies come
 // from a maintenance scan, which refuses an entry that might be hidden work. A
@@ -34,49 +36,42 @@ func Observe(ctx context.Context, store *taskdir.Store, root string, lookup func
 }
 
 // withListings names an entry that stops supervisor commands, unless the reply
-// already does. It keeps the reply's own facts and failure. A root that another
-// command holds and an observation that ran out of time say nothing about an
-// entry, so they change nothing. Beside a failure, any other listing fault adds
-// no words, but stays in the error, because it can own a lease that the listing
-// could not release.
+// already does. It keeps the reply's own facts and failure.
 func withListings(ctx context.Context, store *taskdir.Store, response controlresponse.Envelope, code int, cause error) (controlresponse.Envelope, int, error) {
 	control := response.SupervisorControl
 	if control.FirstBlocker != nil && control.FirstBlocker.Entry != "" {
 		return response, code, cause
 	}
-	err := store.CheckListingsContext(ctx)
-	if err == nil || maintenance.MaintenanceBusy(err) || prooferr.ContextInterruptionOnly(err) {
+	found := listing.Check(ctx, store)
+	if found == nil {
 		return response, code, cause
 	}
-	named := entryrefusal.Of(err) != nil
-	if cause != nil && !named {
-		return response, code, supervisorfailure.Fixed(cause.Error(), errors.Join(cause, err))
-	}
-	control.MigrationReadiness = "unknown"
-	control.FirstBlocker = maintenance.RuntimeMaintenanceBlocker(err, false)
 	if cause != nil {
-		// The next step answers the failure. It can work beside the entry, and
-		// its command refuses the entry itself if it lists the folders.
-		return response, code, supervisorfailure.AfterDiagnostic(cause.Error(), cause, err)
+		// The next step can work beside the entry, and its command refuses the
+		// entry itself if it lists the folders.
+		return response, code, listing.Beside(control, cause, found)
 	}
-	if named && worksBesideEntry(control) {
+	listing.Name(control, found)
+	if entryrefusal.Of(found) != nil && worksBesideEntry(control) {
 		return response, code, nil
 	}
 	control.NextAction = "stop_and_report"
-	return supervisorview.Maintenance(response, "supervisor maintenance observation failed", err)
+	return supervisorview.Maintenance(response, "supervisor maintenance observation failed", found)
 }
 
 // worksBesideEntry reports whether the next step of a clean reply is still right
-// when an entry stops the listings. A withdrawal and a look at an installation
-// upgrade list nothing. A migration lists for the last time before it stops the
-// old supervisor, and then must finish. Until then its command refuses the entry
-// itself.
+// when an entry stops the listings. A withdrawal, a look at an installation
+// upgrade and the handoff of inspections from an external supervisor list
+// nothing. An upgrade lists before it stops the old supervisor, and then must
+// finish. Until then its command refuses the entry itself.
 func worksBesideEntry(control *controlresponse.SupervisorControl) bool {
 	switch control.NextAction {
 	case "repeat_abandon_upgrade", "inspect_installation_upgrade":
 		return true
 	case "run_supervisor_ensure_owner":
 		return control.MigrationPhase == string(upgradestate.UpgradeMigrating)
+	case "run_supervisor_migrate":
+		return control.State == stateExternal
 	}
 	return false
 }
@@ -118,7 +113,7 @@ func fromStore(ctx context.Context, root string, lookup func() installation.Exec
 		return supervisorview.Cause(response, "supervisor migration journal could not be read", err, 1)
 	}
 	if !supervisorroot.IsPrivateConfig(root, seed.Supervisor.ConfigPath) {
-		response.SupervisorControl.State = "external"
+		response.SupervisorControl.State = stateExternal
 		response.SupervisorControl.LegacyReachability = "not_managed"
 		response.SupervisorControl.ActiveWork = "unknown"
 		response.SupervisorControl.NextAction = "run_supervisor_migrate"

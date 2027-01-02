@@ -29,6 +29,9 @@ func TestUpgradeOwnerFailureFactReachesPublicDiagnostic(t *testing.T) {
 	if response.ControlFact == nil || response.ControlFact.Name != ".operation.lock" || response.ControlFact.ResourceID != taskids.First || response.SupervisorControl.NextAction != "stop_and_report" {
 		t.Fatalf("owner diagnostic was lost: %+v", response)
 	}
+	if blocker := response.SupervisorControl.FirstBlocker; blocker != nil {
+		t.Fatalf("a fact about other evidence became an entry of the root: %+v", blocker)
+	}
 }
 
 // The owner sends a refused entry as plain facts. The reply still names the
@@ -49,7 +52,7 @@ func TestRefusedEntryOfTheOwnerKeepsItsAdvice(t *testing.T) {
 				t.Fatalf("fact = %+v", outcome.FailureFact)
 			}
 			response := publicOutcome(t, outcome)
-			if response.ControlFact == nil || response.ControlFact.Name != outcome.FailureFact.Name {
+			if response.ControlFact == nil || response.ControlFact.Name != outcome.FailureFact.Name || response.ControlFact.ResourceID != outcome.FailureFact.ResourceID || response.ControlFact.ResourceID == "" {
 				t.Fatalf("control fact = %+v", response.ControlFact)
 			}
 			if !strings.Contains(response.Error, outcome.FailureFact.Name) || !strings.Contains(response.Error, fixture.advice) {

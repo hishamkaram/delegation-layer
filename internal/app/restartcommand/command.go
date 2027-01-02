@@ -7,6 +7,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/commandinput"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	"github.com/hishamkaram/delegation-layer/internal/app/storecustody"
+	"github.com/hishamkaram/delegation-layer/internal/app/supervisormaintenance/listing"
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorview"
 	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
@@ -55,7 +56,14 @@ func (runtime Runtime) Restart(a commandinput.Values) (result controlresponse.En
 	response.SupervisorControl.RuntimeRestart = &runtimerestart.Response{FromStartup: a.SupervisorFromStartup}
 	control := supervisorcontrol.ControlRuntime{Options: options, Lookup: runtime.Lookup(), Routing: runtime.Routing()}
 	_, report, cause := control.RestartOwn(ctx, store, from)
-	return Finish(response, from, report, cause)
+	result, exitCode, resultErr = Finish(response, from, report, cause)
+	if resultErr != nil && result.SupervisorControl.NextAction == "stop_and_report" {
+		// The owner's reply cannot carry the name of an entry that it refused.
+		if found := listing.Check(ctx, store); found != nil {
+			resultErr = listing.Beside(result.SupervisorControl, resultErr, found)
+		}
+	}
+	return result, exitCode, resultErr
 }
 
 func Preflight(a commandinput.Values, control func() pueue.Options, registry func() predicate.Registry) (result controlresponse.Envelope, exitCode int, resultErr error) {

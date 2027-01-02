@@ -51,12 +51,14 @@ func Public(message string, err error) error {
 }
 
 // AfterDiagnostic presents a failure whose later diagnostic failed too. An
-// entry that the diagnostic refuses is named even beside the first failure,
-// because the diagnostic fails until the entry is corrected.
+// entry that either of them refuses is named even beside the other failure,
+// because supervisor commands fail until the entry is corrected.
 func AfterDiagnostic(message string, failure, diagnosticErr error) error {
 	err := errors.Join(failure, diagnosticErr)
-	if refused := entryrefusal.Of(diagnosticErr); refused != nil {
-		return &supervisorPublicError{message: explained(message, refused.Error()), cause: err}
+	for _, cause := range []error{diagnosticErr, failure} {
+		if refused := entryrefusal.Of(cause); refused != nil {
+			return &supervisorPublicError{message: explained(message, refused.Error()), cause: err}
+		}
 	}
 	return Public(message, err)
 }

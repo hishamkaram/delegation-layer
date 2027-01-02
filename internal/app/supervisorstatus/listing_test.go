@@ -155,6 +155,14 @@ func TestStatusKeepsAnEarlierFailureBesideTheLease(t *testing.T) {
 	}
 }
 
+// An earlier failure keeps its identity when status also names an entry.
+func TestStatusKeepsTheCauseOfAFailureBesideAnEntry(t *testing.T) {
+	_, got, _ := listedRoot(t, listedFixture{damaged: true, entry: true})
+	if got.code != 1 || !errors.Is(got.err, protocol.ErrBinding) || got.control.FirstBlocker == nil || got.control.FirstBlocker.Entry != "workspaces/odd" {
+		t.Fatalf("exit %d, %+v: %v", got.code, got.control, got.err)
+	}
+}
+
 // The next step of a failed status answers the failure, and it can work beside
 // the entry: a migration replaces an unreachable supervisor without a listing.
 func TestStatusKeepsTheNextStepOfAFailureBesideAnEntry(t *testing.T) {
@@ -204,7 +212,30 @@ func TestStatusKeepsItsReplyWhenOnlyTheListingIsInterrupted(t *testing.T) {
 	if ctx.Err() == nil {
 		t.Fatal("the listing was not interrupted")
 	}
-	if got.code != 0 || got.err != nil || got.control.FirstBlocker != nil || got.control.NextAction != want.control.NextAction || got.control.State != want.control.State {
+	requireSameReply(t, want, got)
+}
+
+// Another command that holds the root hides the folders, not an entry. The
+// listing does not wait for it, and the reply stays as it is.
+func TestStatusKeepsItsReplyWhenAnotherCommandHoldsTheRoot(t *testing.T) {
+	store, want, lock := listedRoot(t, listedFixture{entry: true, withdrawal: true})
+	want.control.FirstBlocker = nil
+	holder, err := os.Open(lock.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := errors.New("the listing did not take the lock")
+	lock.onLock = func() { held = unix.Flock(int(holder.Fd()), unix.LOCK_EX|unix.LOCK_NB) }
+	got := observeListed(t.Context(), store)
+	if err = errors.Join(held, holder.Close()); err != nil {
+		t.Fatal(err)
+	}
+	requireSameReply(t, want, got)
+}
+
+func requireSameReply(t *testing.T, want, got listedStatus) {
+	t.Helper()
+	if got.code != 0 || got.err != nil || got.control.FirstBlocker != want.control.FirstBlocker || got.control.NextAction != want.control.NextAction || got.control.State != want.control.State {
 		t.Fatalf("exit %d, %+v, want %+v: %v", got.code, got.control, want.control, got.err)
 	}
 }

@@ -19,6 +19,17 @@ func AttachDiagnostic(control, diagnostic *controlresponse.SupervisorControl) {
 	}
 	control.ActiveWork = diagnostic.ActiveWork
 	control.MigrationReadiness = diagnostic.MigrationReadiness
-	control.FirstBlocker = diagnostic.FirstBlocker
+	if !keepsEntry(control.FirstBlocker, diagnostic) {
+		control.FirstBlocker = diagnostic.FirstBlocker
+	}
 	control.DiagnosticSnapshotAt = diagnostic.ObservedAt
+}
+
+// keepsEntry reports whether the resident's refusal of an entry stays the first
+// blocker. A diagnostic that reached no decision did not see it corrected.
+func keepsEntry(known *supervisormaintenance.MaintenanceBlocker, diagnostic *controlresponse.SupervisorControl) bool {
+	if known == nil || known.Entry == "" || diagnostic.MigrationReadiness != "unknown" {
+		return false
+	}
+	return diagnostic.FirstBlocker == nil || diagnostic.FirstBlocker.Entry == ""
 }
