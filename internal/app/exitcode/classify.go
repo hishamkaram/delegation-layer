@@ -5,6 +5,7 @@ import (
 	inspectioncontract "github.com/hishamkaram/delegation-layer/internal/inspection/contract"
 	providercontract "github.com/hishamkaram/delegation-layer/internal/provider/contract"
 	queueprotocol "github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
@@ -20,6 +21,9 @@ func Classify(err error, fallback int) int {
 		if prooferr.DecisionIs(err, candidate) {
 			return 2
 		}
+	}
+	if startcontention.Only(err) {
+		return 1
 	}
 	if prooferr.DecisionIs(err, queueprotocol.ErrBinding) || prooferr.DecisionIs(err, inspectioncontract.ErrAdmissionExpired) {
 		return 1

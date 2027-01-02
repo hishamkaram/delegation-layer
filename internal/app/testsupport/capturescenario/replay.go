@@ -90,7 +90,9 @@ func (f *workspaceReplayObserverCancellation) OnFlock(path string, operation int
 	return nil
 }
 
-func Closed(t *testing.T) (*recoveryfixture.RecoveryFixture, workspace.OperationRequest, workspace.OperationRequest, workspacecase.Inputs) {
+// closedUse is a workspace whose verification ended and whose capture has not
+// been requested yet.
+func closedUse(t *testing.T) (*recoveryfixture.RecoveryFixture, workspace.OperationRequest, usecontract.Reservation, workspacecase.Inputs) {
 	t.Helper()
 	fixture := recoveryfixture.NewRecoveryFixture(t)
 	verification, subject, deps := workspaceVerificationRecoveryAuthorization(t, fixture)
@@ -109,14 +111,20 @@ func Closed(t *testing.T) (*recoveryfixture.RecoveryFixture, workspace.Operation
 	if err = operation.Close(); err != nil {
 		t.Fatal(err)
 	}
-	capture := recoveryfixture.OpenRecoveryOperation(t, fixture, strings.Repeat("f", 32), workspace.OperationCapture, subject)
-	if _, err = fixture.Resource.AssociateOperation(t.Context(), obligationrecord.CapturePurpose(reservation.Sequence), capture.Request()); err != nil {
+	return fixture, verification, reservation, deps
+}
+
+func Closed(t *testing.T) (*recoveryfixture.RecoveryFixture, workspace.OperationRequest, workspace.OperationRequest, workspacecase.Inputs) {
+	t.Helper()
+	fixture, verification, reservation, deps := closedUse(t)
+	capture := recoveryfixture.OpenRecoveryOperation(t, fixture, strings.Repeat("f", 32), workspace.OperationCapture, reservation.Subject)
+	if _, err := fixture.Resource.AssociateOperation(t.Context(), obligationrecord.CapturePurpose(reservation.Sequence), capture.Request()); err != nil {
 		t.Fatal(err)
 	}
 	operationlife.SeedRealOperationClosure(t, fixture.Store, capture, workspaceclosure.OperationClosed)
 	capturefixture.RecordRecoveredCaptureCandidate(t, fixture, capture)
 	request := capture.Request()
-	if err = capture.Close(); err != nil {
+	if err := capture.Close(); err != nil {
 		t.Fatal(err)
 	}
 	fixture.Restart(t)

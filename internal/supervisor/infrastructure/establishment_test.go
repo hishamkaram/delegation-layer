@@ -317,21 +317,15 @@ func exerciseWarmOwnerPendingContextReplies(t *testing.T, assumed bool) {
 		return ownerframe.WriteOwnerFrame(connection, reply)
 	}
 	a.start()
-	for _, test := range []struct {
-		selected infralaunch.LaunchContextReference
-		code     ownerframe.OwnerReplyCode
-		contact  time.Duration
-	}{
-		{intent.Inputs.Context, ownerframe.OwnerTimeout, time.Second},
-		// A different context must return busy without waiting for B's original
-		// startup deadline. It has no 150ms handshake latency requirement.
-		{c2, ownerframe.OwnerBusy, 5 * time.Second},
-	} {
+	// A joins B's start for the same context and can only follow it for another
+	// one. It answers both before its caller's limit, without waiting for B's own
+	// deadline, and names no startup, because B's start is not its caller's.
+	for _, selected := range []infralaunch.LaunchContextReference{intent.Inputs.Context, c2} {
 		request := a.request(t, ownerframe.OwnerEnsureOther)
 		request.Target = infraorigin.Record{Root: intent.Inputs.Root, RootID: intent.Inputs.RootID}
-		request.Context = test.selected
-		request.Deadline = time.Now().Add(test.contact).UTC().Format(time.RFC3339Nano)
-		assertWarmPendingContextReply(t, a, request, test.code, writes)
+		request.Context = selected
+		request.Deadline = time.Now().Add(5 * time.Second).UTC().Format(time.RFC3339Nano)
+		assertWarmPendingContextReply(t, a, request, writes)
 	}
 	if !maps.Equal(before, producerBudgetTree(t, filepath.Join(b.journal.pin.Root(), "infrastructure"))) {
 		t.Fatal("pending context requests renewed B's deadline or changed its startup/context evidence")
@@ -345,7 +339,7 @@ func assertEstablishedOnly(t *testing.T, established infrapreparation.Establishe
 	}
 }
 
-func assertWarmPendingContextReply(t *testing.T, a *ownerServerFixture, request ownerframe.OwnerRequest, expected ownerframe.OwnerReplyCode, writes <-chan ownerframe.OwnerReply) {
+func assertWarmPendingContextReply(t *testing.T, a *ownerServerFixture, request ownerframe.OwnerRequest, writes <-chan ownerframe.OwnerReply) {
 	t.Helper()
 
 	connection := a.dial(t)
@@ -353,17 +347,13 @@ func assertWarmPendingContextReply(t *testing.T, a *ownerServerFixture, request 
 		t.Fatal(err)
 	}
 	reply, readErr := ownerframe.ReadOwnerFrame[ownerframe.OwnerReply](bufio.NewReader(connection))
-	if expected == ownerframe.OwnerTimeout {
-		if readErr != nil && !errors.Is(readErr, io.EOF) || readErr == nil && reply.Code != ownerframe.OwnerTimeout {
-			t.Fatalf("pending context did not wait for original deadline: %s", reply.Code)
-		}
-	} else if readErr != nil || reply.Code != expected || reply.Disposition != (infradisposition.Disposition{}) {
-		t.Fatalf("pending context reply=%s want=%s disposition=%v eof=%t expired=%t err=%v", reply.Code, expected, reply.Disposition, errors.Is(readErr, io.EOF), errors.Is(readErr, context.DeadlineExceeded), readErr)
+	if readErr != nil || reply.Code != ownerframe.OwnerStarting || reply.Disposition != (infradisposition.Disposition{}) || reply.Validate() != nil {
+		t.Fatalf("pending context reply=%s disposition=%v startup=%v eof=%t expired=%t err=%v", reply.Code, reply.Disposition, reply.Startup, errors.Is(readErr, io.EOF), errors.Is(readErr, context.DeadlineExceeded), readErr)
 	}
 	select {
 	case written := <-writes:
-		if written.Code != expected {
-			t.Fatalf("A did not retain same-attempt wait until deadline: %s want %s", written.Code, expected)
+		if written.Code != ownerframe.OwnerStarting {
+			t.Fatalf("A wrote another answer: %s", written.Code)
 		}
 	case <-time.After(hanglimit.Duration):
 		t.Fatal("A did not finish bounded observation")

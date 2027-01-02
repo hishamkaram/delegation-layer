@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
+	"github.com/hishamkaram/delegation-layer/internal/lifetime/bootid"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/recordpath"
 	startupsettlement "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/settlement"
@@ -17,38 +18,46 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
-// Busy observers read canonical evidence only; an occupied descriptor never
-// revives a settled or expired unassumed attempt and grants no fresh Start.
-func RequireJoinable(ctx context.Context, store *taskdir.ReadOnlyStore, pin taskdir.RootPin, intent infrastartup.StartupIntent) (startupsettlement.Evidence, error) {
+// RequireJoinable decides whether the latest recorded startup can be the one
+// that occupies the owner lock. Busy observers read canonical evidence only: an
+// occupied descriptor never revives a settled startup, an expired unassumed one
+// or one from an earlier boot, and grants no fresh Start.
+func RequireJoinable(ctx context.Context, store *taskdir.ReadOnlyStore, pin taskdir.RootPin, intent infrastartup.StartupIntent, bootID string) (startupsettlement.Evidence, error) {
+	return requireJoinable(ctx, startupread.Passive(store), store.ReadInfrastructureRecordContext, pin, intent, bootID)
+}
+
+type recordReader func(ctx context.Context, name string) ([]byte, error)
+
+func requireJoinable(ctx context.Context, reader startupread.OwnerReader, settlements recordReader, pin taskdir.RootPin, intent infrastartup.StartupIntent, bootID string) (startupsettlement.Evidence, error) {
+	if err := startupsettlement.ValidateBoot(intent, pin, bootID); err != nil {
+		return startupsettlement.Evidence{}, err
+	}
 	reference, err := infrastartup.ReferenceStartup(intent)
 	if err != nil {
 		return startupsettlement.Evidence{}, err
 	}
-	reader := startupread.Passive(store)
 	listed, err := startupsettlement.ValidateInventory(ctx, reader, pin, reference)
 	if err != nil {
 		return startupsettlement.Evidence{}, err
 	}
+	// The settlement is written last and binds the evidence before it, so it is
+	// read first: evidence read after it can only be as complete or more.
+	settlement, settlementErr := settlements(ctx, recordpath.SettlementName(intent.Sequence))
 	evidence, err := startupsettlement.Load(ctx, reader, pin, reference)
 	if err != nil {
 		return startupsettlement.Evidence{}, err
 	}
-	data, err := store.ReadInfrastructureRecordContext(ctx, recordpath.SettlementName(intent.Sequence))
-	if err == nil {
-		var record startupsettlement.Record
-		if err = controlrecord.DecodeStrict(data, &record); err != nil {
-			return evidence, err
-		}
-		if err = evidence.Validate(record); err != nil {
-			return evidence, err
-		}
-		return evidence, task.ErrLockBusy
+	if settlementErr == nil {
+		return evidence, requireValidSettlement(evidence, settlement)
 	}
-	if !task.RecordAbsent(err) {
-		return evidence, err
+	if !task.RecordAbsent(settlementErr) {
+		return evidence, settlementErr
 	}
 	if listed {
-		return evidence, prooferr.Classify(task.ErrEvidenceFault, err)
+		return evidence, prooferr.Classify(task.ErrEvidenceFault, settlementErr)
+	}
+	if bootid.Compare(intent.Inputs.BootID, bootID) == bootid.Different {
+		return evidence, task.ErrLockBusy
 	}
 	if evidence.Assumption == nil {
 		expired, expireErr := intent.Expired(time.Now())
@@ -60,6 +69,19 @@ func RequireJoinable(ctx context.Context, store *taskdir.ReadOnlyStore, pin task
 		}
 	}
 	return evidence, nil
+}
+
+// requireValidSettlement never returns nil: a settled startup is over, and a
+// settlement that does not fit its evidence is a fault.
+func requireValidSettlement(evidence startupsettlement.Evidence, data []byte) error {
+	var record startupsettlement.Record
+	if err := controlrecord.DecodeStrict(data, &record); err != nil {
+		return err
+	}
+	if err := evidence.Validate(record); err != nil {
+		return err
+	}
+	return task.ErrLockBusy
 }
 
 // MatchPending accepts only the same immutable purpose and selected launch context.

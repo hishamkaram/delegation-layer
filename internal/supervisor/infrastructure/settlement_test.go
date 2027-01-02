@@ -14,6 +14,7 @@ import (
 	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/processwatch"
 	"github.com/hishamkaram/delegation-layer/internal/lifetime/scopeerr"
+	"github.com/hishamkaram/delegation-layer/internal/predicate"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/recordpath"
 	startupsettlement "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/settlement"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/startupfixture"
@@ -376,6 +377,61 @@ func TestStartupSettlementListedEvidenceMissingIsFault(t *testing.T) {
 			})
 		})
 	}
+}
+
+// advancingEvidenceReader models a passive reader beside a healthy start: the
+// owner writes its records right after the reader's first evidence read.
+type advancingEvidenceReader struct {
+	startupread.OwnerReader
+	advance func()
+}
+
+func (r *advancingEvidenceReader) ReadAssumption(ctx context.Context, name string) (infrastartup.StartupAssumption, error) {
+	record, err := r.OwnerReader.ReadAssumption(ctx, name)
+	r.advanceOnce()
+	return record, err
+}
+
+func (r *advancingEvidenceReader) ReadPublication(ctx context.Context, name string) (infrastartup.OwnerPublication, error) {
+	record, err := r.OwnerReader.ReadPublication(ctx, name)
+	r.advanceOnce()
+	return record, err
+}
+
+func (r *advancingEvidenceReader) advanceOnce() {
+	if advance := r.advance; advance != nil {
+		r.advance = nil
+		advance()
+	}
+}
+
+func TestStartupEvidenceReadBesideAdvancingOwnerIsNoFault(t *testing.T) {
+	fixture := ownerJournal(t)
+	reader := &advancingEvidenceReader{OwnerReader: startupread.Passive(passiveJournalStore(t, fixture.journal)), advance: func() {
+		writeOwnerEvidenceFixture(t, fixture.journal, recordpath.AssumptionName(1), fixture.assumption)
+		writeOwnerEvidenceFixture(t, fixture.journal, recordpath.PublicationName(1), fixture.publication)
+	}}
+	if _, err := startupsettlement.Load(t.Context(), reader, fixture.journal.pin, fixture.assumption.Startup); err != nil {
+		t.Fatalf("a healthy start was reported as damaged evidence: %v", err)
+	}
+	evidence, err := startupsettlement.Load(t.Context(), reader, fixture.journal.pin, fixture.assumption.Startup)
+	if err != nil || evidence.Assumption == nil || evidence.Publication == nil {
+		t.Fatalf("settled records were not read back: %+v %v", evidence, err)
+	}
+}
+
+func passiveJournalStore(t *testing.T, journal *intentJournal) *taskdir.ReadOnlyStore {
+	t.Helper()
+	store, err := taskdir.OpenReadOnlyStoreContext(t.Context(), journal.pin.Root(), predicate.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	return store
 }
 
 func TestStartupSettlementMissingIntentAndBadReference(t *testing.T) {

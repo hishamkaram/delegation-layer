@@ -11,6 +11,7 @@ import (
 	infrapreparation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/preparation"
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
 	residentcleanup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/retained"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
@@ -93,7 +94,12 @@ func prepareEstablishedRoot(ctx context.Context, attempt *StartupAttempt, establ
 	if establishErr != nil {
 		return established, establishErr
 	}
-	return established, attempt.WaitForContact(ctx)
+	err := attempt.WaitForContact(ctx)
+	if startcontention.Only(err) {
+		// The unfinished start belongs to another command, so none is named.
+		return infrapreparation.EstablishedOwner{}, err
+	}
+	return established, err
 }
 
 // One accepted other-root operation owns its parent resources. Failure to close

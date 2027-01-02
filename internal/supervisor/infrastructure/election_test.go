@@ -220,7 +220,7 @@ func checkProducerPendingInitialOperation(t *testing.T, free bool, change string
 		releaseProducerFixtureLease(t, f)
 	}
 	request := f.request
-	request.Initial, request.Deadline = initial, time.Now().Add(30*time.Second)
+	request.Initial = initial
 	switch change {
 	case "purpose":
 		request.Initial = infrastartup.InitialOperation{Kind: infrastartup.InitialMigrateOwn}
@@ -228,7 +228,7 @@ func checkProducerPendingInitialOperation(t *testing.T, free bool, change string
 		request.Initial.Source.RecordID = "budget"
 
 	}
-	attempt, err := producerInvocation(t).EstablishOutside(t.Context(), f.journal.store, request, f.host)
+	attempt, err := producerInvocation(t).EstablishOutside(t.Context(), f.journal.store, briefly(request), f.host)
 	ownProducerAttempt(t, attempt)
 	requireProducerPendingOutcome(t, change, attempt, err)
 	if attempt != nil && attempt.intent != intent {
@@ -420,7 +420,7 @@ func exerciseWarmOwnerPendingContexts(t *testing.T, assumed bool) {
 		t.Fatalf("matching pending context changed birth/deadline: %v", err)
 	}
 	f.request.Context.ControlEnvironment = []string{"WARM_OWNER_CONTEXT=C2"}
-	attempt, err := producerInvocation(t).EstablishOutside(t.Context(), f.journal.store, f.request, f.host)
+	attempt, err := producerInvocation(t).EstablishOutside(t.Context(), f.journal.store, briefly(f.request), f.host)
 	ownProducerAttempt(t, attempt)
 	var contact *OwnerContactRequiredError
 	if !errors.Is(err, task.ErrLockBusy) || errors.As(err, &contact) || errors.Is(err, infraprotocol.ErrOwnerIncompatible) || attempt != nil || f.host.calls != 0 {
@@ -441,7 +441,7 @@ func TestWarmOwnerAbsentOwnerNeverContactsOrElects(t *testing.T) {
 			want := task.ErrLockBusy
 			before := producerBudgetTree(t, f.journal.pin.Root())
 			starts := 0
-			attempt, err := producerInvocation(t).establishOutside(t.Context(), f.journal.store, f.request, f.host, producerNative{start: func(*exec.Cmd) error { starts++; return errors.New("unexpected Start") }})
+			attempt, err := producerInvocation(t).establishOutside(t.Context(), f.journal.store, briefly(f.request), f.host, producerNative{start: func(*exec.Cmd) error { starts++; return errors.New("unexpected Start") }})
 			ownProducerAttempt(t, attempt)
 			var contact *OwnerContactRequiredError
 			if !errors.Is(err, want) || errors.As(err, &contact) || attempt != nil || starts != 0 || f.host.calls != 0 {

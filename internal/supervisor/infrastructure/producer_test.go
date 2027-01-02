@@ -21,6 +21,7 @@ import (
 	startupsettlement "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/settlement"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/startupfixture"
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
@@ -90,6 +91,13 @@ func ownProducerAttempt(t *testing.T, attempt *StartupAttempt) {
 
 func seedProducerIntent(t *testing.T, f producerDataFixture, sequence uint64, expired bool) infrastartup.StartupIntent {
 	t.Helper()
+	intent := producerIntent(t, f, sequence, expired)
+	requireJournalPut(t, f.journal, f.lease, intent)
+	return intent
+}
+
+func producerIntent(t *testing.T, f producerDataFixture, sequence uint64, expired bool) infrastartup.StartupIntent {
+	t.Helper()
 	intent := journalIntent(t, f.journal, sequence)
 	intent.Inputs.Artifacts = f.host.artifacts
 	reference, _, err := f.journal.stageContext(t.Context(), f.request.Context)
@@ -104,7 +112,6 @@ func seedProducerIntent(t *testing.T, f producerDataFixture, sequence uint64, ex
 		intent.Deadline = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
 	}
 	startupfixture.RefreshIntentDigest(t, &intent)
-	requireJournalPut(t, f.journal, f.lease, intent)
 	return intent
 }
 
@@ -235,7 +242,7 @@ func TestProducerMismatchAndCancellationRefuseWithoutPreparation(t *testing.T) {
 				cancel()
 				ctx = canceled
 			}
-			attempt, err := producerInvocation(t).EstablishOutside(ctx, f.journal.store, request, f.host)
+			attempt, err := producerInvocation(t).EstablishOutside(ctx, f.journal.store, briefly(request), f.host)
 			ownProducerAttempt(t, attempt)
 			if err == nil || f.host.calls != 0 {
 				t.Fatalf("invalid join prepared target: %v", err)
@@ -266,9 +273,9 @@ func TestProducerBusyTerminalAttemptRefusesJoin(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			attempt, err := producerInvocation(t).EstablishOutside(t.Context(), f.journal.store, f.request, f.host)
+			attempt, err := producerInvocation(t).EstablishOutside(t.Context(), f.journal.store, briefly(f.request), f.host)
 			ownProducerAttempt(t, attempt)
-			if !errors.Is(err, task.ErrLockBusy) || attempt != nil || f.host.calls != 0 {
+			if !startcontention.Only(err) || attempt != nil || f.host.calls != 0 {
 				t.Fatalf("busy terminal attempt joined: attempt=%t err=%v", attempt != nil, err)
 			}
 		})

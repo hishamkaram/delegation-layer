@@ -947,6 +947,41 @@ an explicitly supported service reinstall; do not edit its credential or profile
 to hide that mismatch. Installation handoff does not rewrite task history,
 schedule definitions, provider configuration or native sessions.
 
+### Commands that need the supervisor at the same time
+
+One command at a time starts the private supervisor of a state root. Another
+command that needs it at that moment waits within its own time limit: 85 seconds
+by default, `--control-timeout` for connector commands. It then uses the
+supervisor that the first command started. If the first command fails before it
+recorded a start, a waiting command starts the supervisor itself. Waiting
+creates no task.
+
+A command whose time limit ends first reports
+`reason_code: "supervisor_start_in_progress"` and exits `1`. The same answer is
+given when the start that it waited for ended without a supervisor:
+
+| Command | Where | `next_action` |
+| --- | --- | --- |
+| `dispatch`, `continue` with `task_record: "not_created"` | `failure`, code `supervisor_setup_failed` | `retry_later` |
+| `dispatch` with a task ID that you chose (`task_record: "unknown"`) | `failure`, code `supervisor_setup_failed` | `stop_and_report` |
+| `supervisor ensure-owner`, `supervisor migrate` | `supervisor_control` | `retry_later` |
+
+It started nothing and no other fault was found, so with `retry_later` run the
+same command again. There is no `retry_after_seconds`, because the command has
+already waited. A task ID that you chose for `dispatch` may already exist, so
+check that task before you send it again. When another fault occurred as well,
+the command reports that fault and `stop_and_report` instead.
+
+A scheduled task waits in the same way. When its time ends and no task exists,
+the occurrence saves only the code `supervisor_setup_failed` and
+`next_action: "wait_next_occurrence"`, without the reason.
+
+Two cases do not wait. `supervisor restart` replaces one exact owner, so it
+answers at once with exit `3` and `retry_later`. And when a command was killed
+after it recorded its start but before its supervisor took over, no other
+command can start one until the time limit of that record ends; until then
+commands can still fail with `supervisor_setup_failed` and `stop_and_report`.
+
 ### macOS login session
 
 On macOS, provider tasks run in the security session in which their runtime's
@@ -980,12 +1015,15 @@ itself. If the job's establishment fails, the command fails with
 `next_action: "stop_and_report"` (in `failure` with code
 `supervisor_setup_failed` for `dispatch` and `continue`, in `supervisor_control`
 for `supervisor` commands), carrying the job's own supervisor `reason_code`
-when it classified the failure, such as `state_unreadable`. If the job
+when it classified the failure, such as `state_unreadable`. A job that only
+waited for another command's start is the exception: the command reports it as
+[its own wait](#commands-that-need-the-supervisor-at-the-same-time). If the job
 returns no result before the command's deadline, for example because it never
 started, or its failure is unclassified, the `reason_code` is
-`"gui_session_establishment_unresolved"`. In both cases state is preserved:
-inspect `delegate supervisor status --json` with the same root arguments before
-any new attempt. Rerunning the same command joins the same owner election. If
+`"gui_session_establishment_unresolved"`. In every case state is preserved:
+after `stop_and_report`, inspect `delegate supervisor status --json` with the
+same root arguments before any new attempt. Rerunning the same command joins the
+same owner election. If
 the job repeatedly fails to start, run the command from a Terminal in the GUI
 login session instead, where no relay is used.
 

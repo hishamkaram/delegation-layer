@@ -19,6 +19,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/resourceadmission"
 	supervisordiagnostic "github.com/hishamkaram/delegation-layer/internal/supervisor/diagnostic"
 	infraprotocol "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/protocol"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	continuationselection "github.com/hishamkaram/delegation-layer/internal/supervisor/selection/continuation"
 	taskresourcepressure "github.com/hishamkaram/delegation-layer/internal/tasklifecycle/resourcepressure"
 	workspacedispatch "github.com/hishamkaram/delegation-layer/internal/workspaces/admission/dispatch"
@@ -78,12 +79,21 @@ func Classify(err error, taskRecord string) failureview.Failure {
 	if code == "provider_unavailable" && providerrefusal.NativeCapabilityUnavailable(err) {
 		failure.ReasonCode = providerCapabilityChangedReason
 	}
-	failure = explainRefusal(failure, err)
+	failure = adviseRetry(explainRefusal(failure, err), err, taskRecord)
+	if stage == "inspect-provider" {
+		failure.Inspection = inspectionFailureResponse(err)
+	}
+	return failure
+}
+
+// adviseRetry names the delay before a retry. A command that waited for another
+// command's supervisor start may try again at once.
+func adviseRetry(failure failureview.Failure, err error, taskRecord string) failureview.Failure {
 	if failure.NextAction == "retry_later" {
 		failure.RetryAfterSeconds = resourceRetryAfterSeconds
 	}
-	if stage == "inspect-provider" {
-		failure.Inspection = inspectionFailureResponse(err)
+	if taskRecord == "not_created" && startcontention.Only(err) {
+		failure.NextAction = "retry_later"
 	}
 	return failure
 }
@@ -306,6 +316,9 @@ func dispatchCauseFailureCode(err error) string {
 }
 
 func privateRuntimeFailureCode(err error) string {
+	if startcontention.Only(err) {
+		return "supervisor_setup_failed"
+	}
 	if prooferr.DecisionIs(err, restartstate.ErrPrivateRuntimeRestartPending) {
 		if prooferr.AllErrorCauses(err, func(cause error) bool {
 			return errors.Is(cause, restartstate.ErrPrivateRuntimeRestartPending)
@@ -440,7 +453,7 @@ func PublicError(failure failureview.Failure, err error) error {
 	case failure.Code == "resource_pressure":
 		return publicResourceError(failureview.Message(failure.Code), err)
 	case supervisorFailureCode(failure.Code) && failure.ReasonCode != "":
-		return supervisorfailure.Public(failureview.Message(failure.Code), err)
+		return publicSupervisorRefusal(failure, err)
 	case failure.Code == "supervisor_setup_failed" && failure.Stage == "start-supervisor" && failure.NextAction == "stop_and_report":
 		return failureview.Fixed(failureview.Message(failure.Code)+" Check delegate supervisor status --json with the same root. If an upgrade is pending, keep its operation ID. Check the original task ID before resubmitting.", err)
 	case failure.Code == "invalid_request" && runnerRequestDetail(failure.ReasonCode) != "":
@@ -452,6 +465,16 @@ func PublicError(failure failureview.Failure, err error) error {
 	default:
 		return nil
 	}
+}
+
+// publicSupervisorRefusal states the supervisor's own reason. An explicit task ID
+// can exist already, so a start in progress then advises a check, not a retry.
+func publicSupervisorRefusal(failure failureview.Failure, err error) error {
+	message := failureview.Message(failure.Code)
+	if startcontention.Only(err) && failure.NextAction != "retry_later" {
+		return supervisorfailure.Fixed(message+" "+supervisorfailure.StartInProgress+" Check the original task ID before resubmitting.", err)
+	}
+	return supervisorfailure.Public(message, err)
 }
 
 // resourceRetryAfterSeconds is the advisory delay for retry_later guidance.

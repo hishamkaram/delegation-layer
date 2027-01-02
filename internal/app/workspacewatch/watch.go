@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/targetabsence"
@@ -35,6 +36,10 @@ func Watch(ctx context.Context, store *taskdir.Store, resource *workspaceresourc
 			return err
 		}
 		err := Observe(ctx, store, resource, options, operationID)
+		if startcontention.Only(err) {
+			// The work is still to be submitted once that supervisor is ready.
+			err = errors.Join(workspace.ErrPending, err)
+		}
 		if err == nil || !errors.Is(err, workspace.ErrPending) || !workspacepending.PendingError(err) || watch == 0 {
 			return err
 		}

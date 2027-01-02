@@ -43,6 +43,9 @@ const (
 	OwnerRefused      OwnerReplyCode = "refused"
 	OwnerFault        OwnerReplyCode = "fault"
 	OwnerTimeout      OwnerReplyCode = "timeout"
+	// Another command was still starting the requested other root's owner. An
+	// older peer rejects this code with ErrIdentity.
+	OwnerStarting OwnerReplyCode = "starting"
 )
 
 // Requests name the expected immutable publication, never a new mutable head.
@@ -187,6 +190,8 @@ func (r OwnerReply) Validate() error {
 		return err
 	}
 	switch r.Code {
+	case OwnerStarting:
+		return r.validateStarting()
 	case OwnerOK, OwnerPending, OwnerBusy, OwnerIncompatible, OwnerRefused, OwnerFault, OwnerTimeout:
 	default:
 		return infraorigin.ErrIdentity

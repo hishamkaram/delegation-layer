@@ -15,9 +15,17 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
+// Load reads an attempt's evidence in the reverse of the order its owner writes
+// it. A passive reader can run beside that owner: a record written between two
+// reads then shows an earlier moment, never a publication without assumption.
 func Load(ctx context.Context, reader startupread.OwnerReader, pin taskdir.RootPin, reference infrastartup.StartupReference) (Evidence, error) {
 	intent, err := startupread.ReferencedIntent(ctx, reader, pin, reference)
 	if err != nil {
+		return Evidence{}, err
+	}
+	publication, err := reader.ReadPublication(ctx, recordpath.PublicationName(reference.Sequence))
+	published := err == nil
+	if err != nil && !task.RecordAbsent(err) {
 		return Evidence{}, err
 	}
 	evidence := Evidence{Intent: intent}
@@ -27,12 +35,8 @@ func Load(ctx context.Context, reader startupread.OwnerReader, pin taskdir.RootP
 	} else if !task.RecordAbsent(err) {
 		return Evidence{}, err
 	}
-	publication, err := reader.ReadPublication(ctx, recordpath.PublicationName(reference.Sequence))
-	if task.RecordAbsent(err) {
+	if !published {
 		return evidence, nil
-	}
-	if err != nil {
-		return Evidence{}, err
 	}
 	if evidence.Assumption == nil {
 		return Evidence{}, fmt.Errorf("%w: owner publication has no assumption", task.ErrEvidenceFault)

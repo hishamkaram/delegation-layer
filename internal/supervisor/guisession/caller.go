@@ -128,7 +128,7 @@ func submitAndWait(ctx context.Context, area *os.Root, p Params, nonce string) (
 	if published.StartedNoWork() {
 		return infrapreparation.EstablishedOwner{}, fmt.Errorf("%w: GUI session helper reported %s", ErrUnavailable, published.Failure)
 	}
-	return infrapreparation.EstablishedOwner{}, &EstablishmentFailedError{Reason: published.Reason}
+	return infrapreparation.EstablishedOwner{}, helperFailure(published.Reason)
 }
 
 // withdraw decides a failed submission. Only an exact withdrawal that leaves
