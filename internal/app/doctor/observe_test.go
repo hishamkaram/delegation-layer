@@ -7,17 +7,21 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
 	"github.com/hishamkaram/delegation-layer/internal/app/doctor"
 	doctorfixture "github.com/hishamkaram/delegation-layer/internal/app/doctor/testsupport"
 	"github.com/hishamkaram/delegation-layer/internal/app/nativecatalog"
+	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/rootstatus"
 
 	"github.com/hishamkaram/delegation-layer/internal/config"
 	"github.com/hishamkaram/delegation-layer/internal/scheduler"
 	schedulestorage "github.com/hishamkaram/delegation-layer/internal/scheduler/storage"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestDoctorPassiveObservations(t *testing.T) {
@@ -111,6 +115,86 @@ func TestDoctorReportsARootThatDelegateRefuses(t *testing.T) {
 				t.Fatalf("exit %d, root %+v, issues %+v", code, report.Root, report.Issues)
 			}
 		})
+	}
+}
+
+// usedRoot is an initialized state root, closed again so doctor opens it alone.
+func usedRoot(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "state")
+	store, err := taskdir.InitStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func rootIssues(report doctor.Report) []doctor.Issue {
+	return slices.DeleteFunc(slices.Clone(report.Issues), func(issue doctor.Issue) bool { return issue.Area != "root" })
+}
+
+// Doctor names the entry that stops supervisor commands, whichever listed
+// folder holds it, and ignores a file that cannot be Delegate work. It leaves
+// the state root as it was.
+func TestDoctorNamesAnEntryThatStopsSupervisorCommands(t *testing.T) {
+	for _, folder := range []string{"tasks", "inspections", "workspace-operations", "workspaces"} {
+		t.Run(folder, func(t *testing.T) {
+			root := usedRoot(t)
+			if err := os.MkdirAll(filepath.Join(root, folder), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, folder, ".DS_Store"), []byte("finder"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			report, code := doctor.Observe(root, "", doctorfixture.Bundle(t), nil, nativecatalog.Predicates, nil)
+			if code != 0 || len(report.Issues) != 0 {
+				t.Fatalf("a stray file was reported: exit %d, issues %+v", code, report.Issues)
+			}
+			if err := os.Mkdir(filepath.Join(root, folder, "odd"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			requireNamedEntry(t, root, folder+"/odd")
+		})
+	}
+}
+
+func requireNamedEntry(t *testing.T, root, entry string) {
+	t.Helper()
+	before := rootstatus.Snapshot(t, root)
+	report, code := doctor.Observe(root, "", doctorfixture.Bundle(t), nil, nativecatalog.Predicates, nil)
+	issues := rootIssues(report)
+	if code != 2 || report.Root.Status != "present" || len(issues) != 1 || issues[0].Code != "state_entry_unexpected" {
+		t.Fatalf("exit %d, root %+v, issues %+v", code, report.Root, report.Issues)
+	}
+	if next := issues[0].NextStep; !strings.Contains(next, entry) || strings.Contains(next, root) {
+		t.Fatalf("next step = %q", next)
+	}
+	rootstatus.RequireUnchanged(t, root, before)
+}
+
+// Another command may hold the state root for long. Doctor does not wait for
+// it and does not call the root damaged.
+func TestDoctorDoesNotWaitForABusyStateRoot(t *testing.T) {
+	root := usedRoot(t)
+	holder, err := os.OpenFile(filepath.Join(root, ".maintenance.lock"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := holder.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	if err = unix.Flock(int(holder.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	report, code := doctor.Observe(root, "", doctorfixture.Bundle(t), nil, nativecatalog.Predicates, nil)
+	issues := rootIssues(report)
+	if code != 1 || report.Root.Status != "present" || len(issues) != 1 || issues[0].Code != "observation_incomplete" || !strings.Contains(issues[0].NextStep, "Another Delegate command") {
+		t.Fatalf("exit %d, root %+v, issues %+v", code, report.Root, report.Issues)
 	}
 }
 

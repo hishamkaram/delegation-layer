@@ -52,7 +52,6 @@ import (
 	taskoutcome "github.com/hishamkaram/delegation-layer/internal/task/outcome"
 	taskpayload "github.com/hishamkaram/delegation-layer/internal/task/payload"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
-	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	taskteam "github.com/hishamkaram/delegation-layer/internal/task/team"
 )
 
@@ -253,7 +252,7 @@ func (r *Envelope) SetError(err error) {
 // The owner of a fact says whether it still holds beside another fault.
 func FactOf(err error) *ControlFact {
 	var fact *controlfact.ControlFactError
-	if !errors.As(err, &fact) || fact.OnlyWhole && !prooferr.ExplainsBelowClasses(fact, err) {
+	if !errors.As(err, &fact) || !fact.HoldsFor(err) {
 		return nil
 	}
 	return &ControlFact{ResourceKind: fact.ResourceKind, ResourceID: fact.ResourceID, FactKind: fact.FactKind, Name: fact.Name, ReasonCode: fact.ReasonCode, NextAction: fact.NextAction}

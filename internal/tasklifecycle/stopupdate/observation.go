@@ -30,7 +30,7 @@ func UpdateStatusStops(ctx context.Context, td *taskdir.TaskDir, response *proje
 	}
 	records, err := td.ReadStopRecords()
 	if err != nil {
-		return err
+		return unreadStops(ctx, td, response, queueEnded, err)
 	}
 	if !queueEnded {
 		response.Stops, response.StopsRead = records, true
@@ -67,13 +67,27 @@ func UpdateStatusStops(ctx context.Context, td *taskdir.TaskDir, response *proje
 	if recordErr != nil {
 		return recordErr
 	}
+	response.Liveness = task.LivenessEnded
 	refreshed, err := td.ReadStopRecords()
 	if err != nil {
 		return err
 	}
-	response.Liveness = task.LivenessEnded
 	response.Stops, response.StopsRead = refreshed, true
 	return nil
+}
+
+// unreadStops reports stop records that could not be read. They decide why a
+// task stopped, not whether it ended, so a proven end of an ended row is still
+// reported as one beside the fault.
+func unreadStops(ctx context.Context, td *taskdir.TaskDir, response *projected.Observation, queueEnded bool, stopErr error) error {
+	if !queueEnded || errors.Is(stopErr, prooferr.ErrUncertainDurability) {
+		return stopErr
+	}
+	ready, err := td.StopTerminationReadyContext(ctx)
+	if ready && err == nil {
+		response.Liveness = task.LivenessEnded
+	}
+	return errors.Join(stopErr, err)
 }
 
 // recoverEndedLifetime finishes the lifetime of an ended row. With nothing to

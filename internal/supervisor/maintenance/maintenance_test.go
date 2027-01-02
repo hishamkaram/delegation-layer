@@ -14,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	taskfault "github.com/hishamkaram/delegation-layer/internal/task/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 )
 
 func TestMaintenanceEvidenceFaultKeepsQueueOnlyActivity(t *testing.T) {
@@ -74,5 +75,19 @@ func TestMaintenanceOwnerContentionCannotHideHardFaults(t *testing.T) {
 func TestSupervisorUnknownQueueStateIsNotObservedActivity(t *testing.T) {
 	if got := QueueActivity(queuestatus.QueueSnapshot{Jobs: []queuestatus.Job{{ID: 7, State: queueprotocol.StateUnknown}}}.Jobs); got != "unknown" {
 		t.Fatalf("unknown queue state reported as observed activity: %q", got)
+	}
+}
+
+// A refused entry is its own blocker with its own next step. It names no task
+// or operation, and never stands for another fault beside it.
+func TestRuntimeBlockerNamesARefusedEntry(t *testing.T) {
+	refused := entryrefusal.Entry{RootID: "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", Folder: "workspaces", Kind: "workspace resource", Name: "odd"}.Unexpected(nil)
+	want := MaintenanceBlocker{Kind: "root", Entry: "workspaces/odd", ReasonCode: entryrefusal.Unexpected, NextAction: "check_root"}
+	if got := RuntimeMaintenanceBlocker(refused, false); *got != want {
+		t.Fatalf("blocker = %+v, want %+v", *got, want)
+	}
+	general := MaintenanceBlocker{Kind: "observation", ReasonCode: "runtime_evidence_unreadable", NextAction: "stop_and_report"}
+	if got := RuntimeMaintenanceBlocker(errors.Join(refused, os.ErrPermission), false); *got != general {
+		t.Fatalf("blocker beside another fault = %+v, want %+v", *got, general)
 	}
 }

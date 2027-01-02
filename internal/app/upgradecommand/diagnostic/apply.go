@@ -1,8 +1,6 @@
 package diagnostic
 
 import (
-	"errors"
-
 	"github.com/hishamkaram/delegation-layer/internal/app/upgradecommand/startreview"
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
@@ -17,7 +15,7 @@ func ApplyDiagnostic(control *controlresponse.SupervisorControl, code int, resul
 	maintenanceprojection.AttachDiagnostic(control, diagnostic)
 	if diagnosticErr != nil {
 		code = 1
-		resultErr = supervisorfailure.Public("supervisor upgrade diagnostic failed", errors.Join(resultErr, diagnosticErr))
+		resultErr = supervisorfailure.AfterDiagnostic("supervisor upgrade diagnostic failed", resultErr, diagnosticErr)
 		control.NextAction = "stop_and_report"
 	} else if code == 3 && resultErr == nil && !startreview.StartRequiresReview(control.ReasonCode) {
 		maintenanceguidance.ApplyGuidance(control)

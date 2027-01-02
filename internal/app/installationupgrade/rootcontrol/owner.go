@@ -5,7 +5,6 @@ package rootcontrol
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -25,6 +24,7 @@ import (
 	supervisorcontrol "github.com/hishamkaram/delegation-layer/internal/supervisor/control"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/strayfile"
 )
 
 type Subject struct {
@@ -44,8 +44,9 @@ var (
 	ErrPending     = errors.New("the supervisor has not confirmed the requested upgrade step")
 )
 
-// Precreated, private and completely empty installation directories have no
-// supervisor. A missing root record in a populated directory remains an error.
+// Precreated and private installation directories that hold nothing, or only
+// files of another program, have no supervisor. A missing root record in a
+// populated directory remains an error.
 func (r Runtime) store(ctx context.Context, root string) (*taskdir.Store, bool, error) {
 	s, empty, err := upgradejournal.OpenStore(ctx, root, r.Registry, true)
 	if !task.RecordAbsent(err) {
@@ -55,9 +56,10 @@ func (r Runtime) store(ctx context.Context, root string) (*taskdir.Store, bool, 
 	if openErr != nil {
 		return nil, false, errors.Join(err, openErr)
 	}
-	_, readErr := dir.Readdirnames(1)
+	names, readErr := dir.Readdirnames(-1)
+	unused := readErr == nil && len(strayfile.Drop(dir, names)) == 0
 	closeErr := dir.Close()
-	if errors.Is(readErr, io.EOF) {
+	if unused {
 		return nil, true, closeErr
 	}
 	return nil, false, errors.Join(err, readErr, closeErr)

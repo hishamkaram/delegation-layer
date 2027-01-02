@@ -56,6 +56,7 @@ import (
 	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
 
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 	"github.com/hishamkaram/delegation-layer/internal/testutil/hanglimit"
 )
 
@@ -182,6 +183,56 @@ func TestSupervisorEnsureOwnerDrainingDiagnosticFailureRetainsBothCauses(t *test
 		if !errors.Is(result.err, queueprotocol.ErrUnknown) || cause != nil && !errors.Is(result.err, cause) {
 			t.Fatalf("diagnostic lost original or later observation fault: %v", result.err)
 		}
+	}
+}
+
+// The owner names an entry that it refused. A later diagnostic that fails for
+// another reason did not see the entry corrected, so the reply keeps it. One that
+// completes found no such entry, and reports what blocks now.
+func TestEnsureOwnerKeepsARefusedEntryBesideAFailedDiagnostic(t *testing.T) {
+	fixture := prepareHistoricalObservationPhase(t, queueprotocol.StateRunning)
+	status := testfile.Read(t, fixture.statusPath)
+	refused := entryrefusal.Entry{RootID: fixture.store.RootID, Folder: "workspaces", Kind: "workspace resource", Name: "odd"}.Unexpected(nil)
+	entryBlocker := func(entry string) supervisormaintenance.MaintenanceBlocker {
+		return supervisormaintenance.MaintenanceBlocker{Kind: "root", Entry: entry, ReasonCode: "state_entry_unexpected", NextAction: "check_root"}
+	}
+	for _, scenario := range []struct {
+		name    string
+		found   string
+		queue   []byte
+		named   string
+		blocker supervisormaintenance.MaintenanceBlocker
+		later   error
+	}{
+		{"failed", "", []byte("{"), "workspaces/odd", entryBlocker("workspaces/odd"), queueprotocol.ErrUnknown},
+		{"completed", "", status, "workspaces/odd", supervisormaintenance.MaintenanceBlocker{Kind: "queue", TaskID: fixture.req.TaskID, QueueState: queueprotocol.StateRunning, ReasonCode: "queue_work_present", NextAction: "wait_for_legacy_work"}, nil},
+		// The blocker and the text must name the same entry.
+		{"another entry", "workspaces/other", status, "workspaces/other", entryBlocker("workspaces/other"), nil},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			testfile.Write(t, fixture.statusPath, scenario.queue)
+			if err := os.MkdirAll(filepath.Join(fixture.root, scenario.found), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			deps := fixture.dependencies()
+			deps.ownerRouting = &upgradereply.Routing{
+				Route: componentrouting.New(t, fixture.component, fixture.clientB, fixture.options, openNativeSupervisorStore),
+				Outcome: infraupgrade.UpgradeOutcome{Condition: infraupgrade.UpgradeFault, Preflight: infraupgrade.UpgradePreflight{State: infraupgrade.UpgradePreflightPassed}, FailureFact: infraupgrade.FailureFact(refused), Report: infraupgrade.UpgradeReport{
+					OperationID: infraupgrade.UpgradeOperationID("upgrade-v1:" + strings.Repeat("a", 32)), Mode: infraupgrade.UpgradeReactive, Phase: infraupgrade.UpgradeDraining, Predecessor: fixture.predecessor,
+				}},
+			}
+			result := supervisorEnsureOwner(Arguments{Values: commandinput.Values{Root: fixture.root}}, deps)
+			control := result.response.SupervisorControl
+			if result.code != 1 || control.NextAction != "stop_and_report" || control.FirstBlocker == nil || *control.FirstBlocker != scenario.blocker {
+				t.Fatalf("code=%d control=%+v blocker=%+v", result.code, control, control.FirstBlocker)
+			}
+			if message := result.err.Error(); !strings.Contains(message, scenario.named) || !strings.Contains(message, "move it out of the state root") {
+				t.Fatalf("error lost the entry or its advice: %q", message)
+			}
+			if scenario.later != nil && !errors.Is(result.err, scenario.later) {
+				t.Fatalf("error lost the later fault: %v", result.err)
+			}
+		})
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/strayfile"
 )
 
 const infrastructureDirectory = "infrastructure"
@@ -39,7 +40,7 @@ func (r *ReadOnlyStore) InfrastructureRecordNamesContext(ctx context.Context) (n
 	}
 	defer func() { resultErr = errors.Join(resultErr, directory.Close()) }()
 	names, err = directory.Readdirnames(-1)
-	return names, errors.Join(err, ctx.Err())
+	return strayfile.Drop(directory, names), errors.Join(err, ctx.Err())
 }
 
 // ReadInfrastructureRecordContext returns bounded bytes without mutation

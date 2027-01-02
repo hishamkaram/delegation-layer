@@ -702,6 +702,8 @@ drain. It cannot cancel a grant at `awaiting_installation`, undo migration or
 override an installation decision. `upgrade_abandoned` with `abandoned: true`
 means that preparation was released. Inspect current readiness separately.
 A pending cleanup may request `repeat_abandon_upgrade` with the same ID.
+An [unexpected entry](troubleshooting.md#other-files-in-the-state-root) does not stop
+that cleanup. Status can name one in `first_blocker` and still request the repeat.
 Do not delete records, reset state or start another migration.
 
 Use the same state root throughout. Stop its scheduler and Gateway connector
@@ -1231,8 +1233,13 @@ finish; a refusal with another action is not an instruction to keep waiting.
 
 Read `active_work` and `migration_readiness` separately. An ended queue row can
 still lack native closure, so `active_work: "none"` does not make migration safe.
-`first_blocker` identifies the bounded reason and exact task when known. Follow
-its `next_action`; `human_review_task` requires inspecting that task rather than
+`first_blocker` identifies the bounded reason and exact task when known. When an
+entry of the state root stops the scan, `kind` is `root`, `entry` is its path inside
+the root, such as `tasks/unexpected`, and its `next_action` is `check_root`; see
+[other files in the state root](troubleshooting.md#other-files-in-the-state-root). Status
+keeps its own `next_action` when that step can still work beside the entry, such as
+`repeat_abandon_upgrade` or `inspect_installation_upgrade`. Otherwise follow
+the `next_action` of the blocker; `human_review_task` requires inspecting that task rather than
 waiting for more queue activity or launching replacement work. Unknown queue
 state or unreadable evidence cannot establish a clear maintenance assessment.
 Pure contention on a work owner reports `owner_busy` with

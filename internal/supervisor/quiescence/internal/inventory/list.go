@@ -13,7 +13,9 @@ type List struct {
 }
 
 // Read lists the root's canonical resources. Task identities
-// are listed only for a caller that inspects them.
+// are listed only for a caller that inspects them. That full read also refuses
+// an entry of the workspaces folder that might be hidden work. Its identities
+// are not listed, because a workspace's directory proves no closure.
 func Read(ctx context.Context, store *taskdir.Store, includeTasks bool) (List, error) {
 	var result List
 	err := store.WithExistingReadObservation(ctx, func(readContext context.Context) error {
@@ -29,6 +31,9 @@ func Read(ctx context.Context, store *taskdir.Store, includeTasks bool) (List, e
 			return readErr
 		}
 		result.Workspaces, readErr = store.WorkspaceOperationIDs(readContext)
+		if readErr == nil && includeTasks {
+			_, readErr = store.WorkspaceResourceIDs(readContext)
+		}
 		return readErr
 	})
 	return result, err

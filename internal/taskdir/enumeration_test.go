@@ -3,6 +3,7 @@ package taskdir
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/dirscan"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/storefixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/taskfixture"
@@ -355,6 +357,172 @@ func TestInspectionOperationIDsHonorsCancellationAndClosedRoot(t *testing.T) {
 	testassert.Must(t, store.Close())
 	if ids, err := store.InspectionOperationIDs(t.Context()); ids != nil || err == nil {
 		t.Fatalf("closed root listing = %v, %v", ids, err)
+	}
+}
+
+// identityListing is one of the four listings of private directories.
+type identityListing struct {
+	folder, kind string
+	list         func(*Store, context.Context) ([]string, error)
+}
+
+var identityListings = []identityListing{
+	{"tasks", "task", (*Store).TaskIDs},
+	{"inspections", "inspection operation", (*Store).InspectionOperationIDs},
+	{workspacepath.OperationsDirectory, "workspace operation", (*Store).WorkspaceOperationIDs},
+	{"workspaces", "workspace resource", (*Store).WorkspaceResourceIDs},
+}
+
+// A regular file without an identity for a name cannot be work, whatever its
+// name is. The listing skips it without a change, and still lists every
+// directory, complete or not.
+func TestIdentityListingsSkipStrayFiles(t *testing.T) {
+	for _, listing := range identityListings {
+		t.Run(listing.folder, func(t *testing.T) {
+			store := storefixture.Open(t, InitStore)
+			parent := filepath.Join(store.Root, listing.folder)
+			complete, partial := strings.Repeat("a", 32), strings.Repeat("b", 32)
+			testassert.Must(t, os.MkdirAll(filepath.Join(parent, complete), 0o700))
+			testassert.Must(t, os.WriteFile(filepath.Join(parent, complete, "task.json"), []byte("{}"), 0o600))
+			testassert.Must(t, os.Mkdir(filepath.Join(parent, partial), 0o700))
+			for _, name := range []string{".DS_Store", "._" + complete, ".localized", "notes.txt", "task.json", strings.Repeat("E", 32)} {
+				testassert.Must(t, os.WriteFile(filepath.Join(parent, name), []byte("stray"), 0o644))
+			}
+			testassert.Must(t, os.Chmod(filepath.Join(parent, "notes.txt"), 0))
+			before := strayTree(t, parent)
+			ids, err := listing.list(store, t.Context())
+			if err != nil || !slices.Equal(ids, []string{complete, partial}) {
+				t.Fatalf("listing = %v, %v; want both directories", ids, err)
+			}
+			if after := strayTree(t, parent); !slices.Equal(before, after) {
+				t.Fatalf("listing changed the folder:\nbefore %v\nafter  %v", before, after)
+			}
+			requireMaintenanceReleased(t, store)
+		})
+	}
+}
+
+// strayTree describes the entries of parent, also one that cannot be read.
+func strayTree(t *testing.T, parent string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(parent)
+	testassert.Must(t, err)
+	described := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		info, err := entry.Info()
+		testassert.Must(t, err)
+		described = append(described, fmt.Sprintf("%s %v %d %v", entry.Name(), info.Mode(), info.Size(), info.ModTime()))
+	}
+	return described
+}
+
+// Everything that might hide work refuses the listing with a fact that names
+// the entry inside the state root and says which step helps.
+func TestIdentityListingsRefuseEntriesThatMightHideWork(t *testing.T) {
+	identity := strings.Repeat("c", 32)
+	entries := map[string]struct {
+		name, reason string
+		create       func(path string) error
+	}{
+		"odd directory":     {"not-an-identity", entryrefusal.Unexpected, func(path string) error { return os.Mkdir(path, 0o700) }},
+		"link":              {".DS_Store", entryrefusal.Unexpected, func(path string) error { return os.Symlink("notes.txt", path) }},
+		"link to directory": {identity, entryrefusal.Unexpected, func(path string) error { return os.Symlink("..", path) }},
+		"pipe":              {".DS_Store", entryrefusal.Unexpected, func(path string) error { return unix.Mkfifo(path, 0o600) }},
+		"file for identity": {identity, entryrefusal.Unexpected, func(path string) error { return os.WriteFile(path, nil, 0o600) }},
+		"open directory": {identity, entryrefusal.Unsafe, func(path string) error {
+			return errors.Join(os.Mkdir(path, 0o700), os.Chmod(path, 0o755))
+		}},
+	}
+	for _, listing := range identityListings {
+		for name, entry := range entries {
+			t.Run(listing.folder+"/"+name, func(t *testing.T) {
+				store := storefixture.Open(t, InitStore)
+				parent := filepath.Join(store.Root, listing.folder)
+				testassert.Must(t, os.MkdirAll(parent, 0o700))
+				testassert.Must(t, entry.create(filepath.Join(parent, entry.name)))
+				ids, err := listing.list(store, t.Context())
+				fact := entryrefusal.Of(err)
+				if ids != nil || fact == nil {
+					t.Fatalf("listing = %v, %v; want a named refusal", ids, err)
+				}
+				if fact.Name != listing.folder+"/"+entry.name || fact.ReasonCode != entry.reason || fact.ResourceID != store.RootID {
+					t.Fatalf("fact = %+v, want %s for %s/%s", fact, entry.reason, listing.folder, entry.name)
+				}
+				if message := err.Error(); !strings.Contains(message, listing.kind+` entry "`+entry.name+`"`) || strings.Contains(message, store.Root) {
+					t.Fatalf("message = %q", message)
+				}
+				requireMaintenanceReleased(t, store)
+			})
+		}
+	}
+}
+
+// The refusal blames the folder only for its own state, not for that of the
+// state root, even when both have the same name.
+func TestIdentityListingsNameAnUnusableFolder(t *testing.T) {
+	for _, listing := range identityListings {
+		for reason, create := range map[string]func(path string) error{
+			entryrefusal.Unexpected: func(path string) error { return os.WriteFile(path, nil, 0o600) },
+			entryrefusal.Unsafe:     func(path string) error { return errors.Join(os.Mkdir(path, 0o700), os.Chmod(path, 0o755)) },
+		} {
+			t.Run(listing.folder+"/"+reason, func(t *testing.T) {
+				store := storefixture.Open(t, InitStore)
+				testassert.Must(t, create(filepath.Join(store.Root, listing.folder)))
+				_, err := listing.list(store, t.Context())
+				if fact := entryrefusal.Of(err); fact == nil || fact.Name != listing.folder || fact.ReasonCode != reason || strings.Contains(fact.Message, store.Root) {
+					t.Fatalf("listing = %v, want %s for the folder", err, reason)
+				}
+			})
+		}
+	}
+	t.Run("root", func(t *testing.T) {
+		store := storefixture.Open(t, func(string) (*Store, error) { return InitStore(filepath.Join(t.TempDir(), "tasks")) })
+		testassert.Must(t, os.Mkdir(filepath.Join(store.Root, "tasks"), 0o700))
+		testassert.Must(t, os.Chmod(store.Root, 0o755))
+		t.Cleanup(func() { testassert.Must(t, os.Chmod(store.Root, 0o700)) })
+		ids, err := store.TaskIDs(t.Context())
+		if ids != nil || err == nil || entryrefusal.Of(err) != nil {
+			t.Fatalf("listing below an unsafe root = %v, %v; want a fault that does not blame the folder", ids, err)
+		}
+	})
+}
+
+// An entry whose type cannot be read might be work, also under the name of a
+// well-known stray file.
+func TestIdentityListingRefusesAnEntryThatCannotBeChecked(t *testing.T) {
+	store := storefixture.Open(t, InitStore)
+	testassert.Must(t, os.Mkdir(filepath.Join(store.Root, tasksDirectory), 0o700))
+	dir, err := store.openIdentityFolder(tasksDirectory)
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, dir.Close()) })
+	listed, err := store.checkPrivateDirectoryEntry(dir, tasksDirectory, ".DS_Store")
+	if fact := entryrefusal.Of(err); listed || fact == nil || fact.ReasonCode != entryrefusal.Unreadable || fact.Name != "tasks/.DS_Store" {
+		t.Fatalf("entry that is gone = %t, %v; want a named refusal", listed, err)
+	}
+}
+
+// A folder that cannot be opened is named like an entry, without the path that
+// the operating system reports.
+func TestIdentityListingsNameAFolderThatCannotBeOpened(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a superuser opens an unreadable directory")
+	}
+	for _, listing := range identityListings {
+		t.Run(listing.folder, func(t *testing.T) {
+			store := storefixture.Open(t, InitStore)
+			folder := filepath.Join(store.Root, listing.folder)
+			testassert.Must(t, os.Mkdir(folder, 0o700))
+			testassert.Must(t, os.Chmod(folder, 0o300))
+			t.Cleanup(func() { testassert.Must(t, os.Chmod(folder, 0o700)) })
+			ids, err := listing.list(store, t.Context())
+			fact := entryrefusal.Of(err)
+			if ids != nil || fact == nil || fact.Name != listing.folder || fact.ReasonCode != entryrefusal.Unreadable || strings.Contains(err.Error(), store.Root) {
+				t.Fatalf("listing = %v, %v; want the folder named", ids, err)
+			}
+			if !errors.Is(err, os.ErrPermission) {
+				t.Fatalf("listing = %v, want the cause kept", err)
+			}
+		})
 	}
 }
 

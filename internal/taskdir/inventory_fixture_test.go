@@ -86,7 +86,7 @@ func readInventoryFixture(ctx context.Context, root string, expected inventoryFi
 	if before.RootID() != expected.rootID || before.Device() != expected.device || before.Inode() != expected.inode {
 		return observation, taskfault.ErrIdentityMismatch
 	}
-	ids, err := reader.store.scanPrivateDirectoryIDs(ctx, filepath.Join(reader.Root(), "tasks"), "task")
+	ids, err := reader.store.scanPrivateDirectoryIDs(ctx, tasksDirectory)
 	if err != nil {
 		return observation, err
 	}

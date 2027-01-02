@@ -21,6 +21,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordfault"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/stageoutcome"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/strayfile"
 
 	"golang.org/x/sys/unix"
 )
@@ -380,6 +381,8 @@ func (s *Store) proveControlDirectory(dir string) error {
 	return nil
 }
 
+// recordNamesContext lists the entries of the folder without the files that
+// Delegate can never have written there. The folder's owner judges every name.
 func (d *ControlDir) recordNamesContext(ctx context.Context) (names []string, resultErr error) {
 	if ctx == nil {
 		return nil, context.Canceled
@@ -393,7 +396,7 @@ func (d *ControlDir) recordNamesContext(ctx context.Context) (names []string, re
 	}
 	defer func() { resultErr = errors.Join(resultErr, directory.Close()) }()
 	names, err = directory.Readdirnames(-1)
-	return names, errors.Join(err, ctx.Err())
+	return strayfile.Drop(directory, names), errors.Join(err, ctx.Err())
 }
 
 // ObserveImmutableRecord reads one create-once record for a report. It

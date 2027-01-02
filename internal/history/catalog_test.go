@@ -269,8 +269,10 @@ func TestCatalogEntryFaultsDoNotBlockCompletedEnumeration(t *testing.T) {
 	require(t, err)
 	require(t, os.Remove(requestPath))
 	require(t, os.RemoveAll(filepath.Join(f.store.Root, "tasks", absent)))
-	junk := filepath.Join(f.store.Root, "tasks", ".DS_Store")
-	require(t, os.WriteFile(junk, []byte("entry without task identity"), 0o600))
+	// A stray file is no fault; a directory without task identity is one.
+	require(t, os.WriteFile(filepath.Join(f.store.Root, "tasks", ".DS_Store"), []byte("entry without task identity"), 0o600))
+	junk := filepath.Join(f.store.Root, "tasks", "not-a-task")
+	require(t, os.Mkdir(junk, 0o700))
 	for range 2 {
 		progress, scanErr := c.Scan(t.Context())
 		require(t, scanErr)

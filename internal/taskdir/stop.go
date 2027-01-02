@@ -26,6 +26,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/stopbinding"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/stopinventory"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/submission"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/strayfile"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/taskfacts"
 )
 
@@ -405,6 +406,9 @@ func (td *TaskDir) discoverStopRecordIDs() (ids stopinventory.IDs, resultErr err
 	}
 	// Stop discovery has no caller context; the shared scanner owns Close.
 	resultErr = dirscan.Scan(dirscan.NotCanceled, stopDir, func(name string) error {
+		if strayfile.Foreign(stopDir, name) {
+			return nil
+		}
 		return ids.Add(name)
 	})
 	if resultErr != nil {

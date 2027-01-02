@@ -98,6 +98,8 @@ def run_stop_scenario(lease_nonce, lifetime, response_directory, run_receipt, fi
             "a finite budget expired after the exact fake-provider lease was live before its recorded deadline",
             "all three tasks reached canonical worker Wait and empty native-scope closure",
             "an opt-in output silence deadline preserved the exact native continuation evidence before wall expiry",
+            "files of another program in every state root folder changed no public reply and no upgrade preparation",
+            "an unexpected entry was named by supervisor status, doctor and prune",
             "the private supervisor shutdown was verified after all closures",
         ],
     )

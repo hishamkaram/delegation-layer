@@ -24,8 +24,9 @@ func (kind IndexKind) Directory() (string, error) {
 	}
 }
 
-// IndexCandidate counts one directory entry, including invalid names and
-// unsafe entries. Err is a source fault, never a fabricated task outcome.
+// IndexCandidate counts one directory entry, including unsafe entries and
+// directories with invalid names, but no stray file. Err is a source fault,
+// never a fabricated task outcome.
 type IndexCandidate struct {
 	ID  string
 	Err error

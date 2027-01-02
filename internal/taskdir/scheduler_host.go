@@ -8,6 +8,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
 	"github.com/hishamkaram/delegation-layer/internal/task"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/recordcodec"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/strayfile"
 )
 
 const schedulerHostDirectory = "scheduler-host"
@@ -32,7 +33,7 @@ func (r *ReadOnlyStore) SchedulerHostRecordNamesContext(ctx context.Context) (na
 	}
 	defer func() { resultErr = errors.Join(resultErr, directory.Close()) }()
 	names, err = directory.Readdirnames(-1)
-	return names, errors.Join(err, ctx.Err())
+	return strayfile.Drop(directory, names), errors.Join(err, ctx.Err())
 }
 
 // ReadSchedulerHostRecordContext returns bounded bytes without mutation

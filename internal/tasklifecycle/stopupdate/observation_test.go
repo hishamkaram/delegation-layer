@@ -2,6 +2,7 @@ package stopupdate
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	stopfacts "github.com/hishamkaram/delegation-layer/internal/task/stoprecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/faultfixture"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/internal/testsupport/stopfault"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/projected"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/testsupport"
@@ -48,6 +50,76 @@ func TestStatusStopsReportNoUnprovenObservation(t *testing.T) {
 		if record.Observation == nil || !record.Observation.Terminated {
 			t.Fatalf("stop %+v has no terminated observation after the retry", record)
 		}
+	}
+}
+
+// Stop records say why a task stopped, not whether it ended. A file that
+// Delegate did not write does not hide them, and a damaged one does not turn a
+// proven end back into a running task.
+func TestStatusStopsKeepAProvenEndBesideUnusualFiles(t *testing.T) {
+	store := storefixture.NewStore(t)
+	td, _ := testsupport.NewAppTaskInStore(t, store, strings.Repeat("c", 32), false, nil)
+	budgetfixture.PrepareAppBudgetRecords(t, td)
+	requestAcknowledgedStops(t, td, strings.Repeat("f", 32))
+	ended := queueobservation.Observation{Matched: true, State: queueprotocol.StateEnded, NumericTaskID: 7}
+	plant := func(name string) {
+		if err := os.WriteFile(filepath.Join(td.Dir, "stop", name), []byte("other"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	plant(".DS_Store")
+	var response projected.Observation
+	if err := UpdateStatusStops(t.Context(), td, &response, ended); err != nil || response.Liveness != task.LivenessEnded || len(response.Stops) != 2 {
+		t.Fatalf("status beside a stray file = %+v, %v; want the row ended and both stops", response, err)
+	}
+	plant("unexpected")
+	response = projected.Observation{}
+	if err := UpdateStatusStops(t.Context(), td, &response, ended); !errors.Is(err, task.ErrEvidenceFault) || response.Liveness != task.LivenessEnded || response.StopsRead {
+		t.Fatalf("status beside a damaged record = %+v, %v; want the row ended and the fault", response, err)
+	}
+	response = projected.Observation{}
+	running := queueobservation.Observation{Matched: true, State: queueprotocol.StateRunning, NumericTaskID: 7}
+	if err := UpdateStatusStops(t.Context(), td, &response, running); !errors.Is(err, task.ErrEvidenceFault) || response.Liveness != task.LivenessRunning {
+		t.Fatalf("status of a running row beside a damaged record = %+v, %v; want it running and the fault", response, err)
+	}
+}
+
+// damagedStop adds a damaged record once status has written its last owed
+// observation, so only the read after that fails.
+type damagedStop struct {
+	faultfixture.BaseFaultInjector
+	last    string
+	planted bool
+	err     error
+}
+
+func (d *damagedStop) OnAfterLinkDirBarrier(path string) error {
+	if path == d.last && !d.planted {
+		d.planted = true
+		d.err = os.WriteFile(filepath.Join(filepath.Dir(path), "unexpected"), nil, 0o600)
+	}
+	return nil
+}
+
+// Status has proven the end before it reads the written records again. A
+// failure of that read is reported beside the end.
+func TestStatusStopsKeepAProvenEndWhenTheSecondReadFails(t *testing.T) {
+	store := storefixture.NewStore(t)
+	td, _ := testsupport.NewAppTaskInStore(t, store, strings.Repeat("c", 32), false, nil)
+	budgetfixture.PrepareAppBudgetRecords(t, td)
+	userStop := strings.Repeat("f", 32)
+	requestAcknowledgedStops(t, td, userStop)
+	damage := &damagedStop{last: filepath.Join(td.Dir, "stop", userStop+".observed.json")}
+	store.SetFaultInjector(damage)
+	t.Cleanup(func() { store.SetFaultInjector(nil) })
+	var response projected.Observation
+	err := UpdateStatusStops(t.Context(), td, &response, queueobservation.Observation{Matched: true, State: queueprotocol.StateEnded, NumericTaskID: 7})
+	if !damage.planted || damage.err != nil {
+		t.Fatalf("damage planted %t: %v", damage.planted, damage.err)
+	}
+	if !errors.Is(err, task.ErrEvidenceFault) || response.Liveness != task.LivenessEnded || response.StopsRead {
+		t.Fatalf("status = %+v, %v; want the row ended, no stops and the fault", response, err)
 	}
 }
 

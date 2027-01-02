@@ -1,6 +1,7 @@
 package infrastructurehost
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"maps"
@@ -26,6 +27,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue"
 	pueueenv "github.com/hishamkaram/delegation-layer/internal/pueue/controlenv"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
+	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradeview"
 	infrabinding "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/binding"
 	infradisposition "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/disposition"
 	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
@@ -38,6 +40,7 @@ import (
 	supervisorfixturepair "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/pair"
 	supervisorfixturestore "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/store"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 )
 
 func TestUpgradeOrdinaryCurrentEnsureDoesNotCreateOperationOrStart(t *testing.T) {
@@ -116,6 +119,46 @@ func TestUpgradeAbandonFencesLateCompletion(t *testing.T) {
 	outcome, err := routing.UpgradeOwn(ctx, store, selected, request, false)
 	if err != nil || outcome.Condition != infraupgrade.UpgradeRefused {
 		t.Fatalf("late completion: %+v %v", outcome, err)
+	}
+}
+
+// Status lets a caller repeat an unfinished withdrawal beside an entry that
+// stops every other supervisor command. The repeat must then really finish.
+func TestUpgradeAbandonResumesBesideAnUnexpectedEntry(t *testing.T) {
+	store, original, owner := preparationprobe.New(t)
+	pin, err := store.PinRootContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := pueue.Options{ObservationTimeout: 10 * time.Second, WaitForPendingClose: true, PrivateGenerationGuard: owner, DaemonWaitOwner: owner, DaemonStartGuard: owner}
+	var operation upgradestate.UpgradeOperationID
+	if err = pueue.WithExistingBootstrapLockContext(t.Context(), store.Root, func(ctx context.Context) error {
+		observed, beginErr := pueue.BeginPrivateUpgradeWithLock(ctx, pin, upgradestate.UpgradeOperationRequired, options)
+		operation = observed.OperationID
+		return beginErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The record that an interrupted withdrawal leaves behind.
+	path := filepath.Join(store.Root, ".supervisor", "bootstrap.pending")
+	data := testfile.Read(t, path)
+	if err = os.WriteFile(path, bytes.Replace(data, []byte(`"phase":"draining"`), []byte(`"phase":"abandoning"`), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if active, found, observeErr := upgradeview.Observe(t.Context(), pin, operation); observeErr != nil || !found || active.Phase != upgradestate.UpgradeAbandoning {
+		t.Fatalf("interrupted withdrawal = %+v, %t, %v", active, found, observeErr)
+	}
+	if err = os.MkdirAll(filepath.Join(store.Root, "workspaces", "odd"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.CheckListingsContext(t.Context()); entryrefusal.Of(err) == nil {
+		t.Fatalf("the entry does not stop a listing: %v", err)
+	}
+	preparation := infrastructurePreparationOwner{store: store, options: options}
+	request := infraupgrade.UpgradeRequest{Action: infraupgrade.UpgradeAbandon, OperationID: infraupgrade.UpgradeOperationID(operation)}
+	outcome, err := preparation.performUpgrade(t.Context(), pin, request, infralaunch.LaunchContext{SupervisorExecutable: original.Binding().ClientExecutable})
+	if err != nil || outcome.Condition != infraupgrade.UpgradeOK || !outcome.Report.Abandoned || outcome.Report.OperationID != request.OperationID {
+		t.Fatalf("repeat beside the entry: %+v %v", outcome, err)
 	}
 }
 

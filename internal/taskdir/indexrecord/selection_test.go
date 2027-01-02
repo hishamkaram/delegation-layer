@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,36 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/taskfixture"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/testsupport/testassert"
 )
+
+// A batch that holds only stray files has no candidate, but the tasks after it
+// must still be found.
+func TestIndexScanContinuesPastStrayFiles(t *testing.T) {
+	store := storefixture.Open(t, taskdir.InitStore)
+	td := taskfixture.Prepared(t, store.RootID, store.CreateTask)
+	for _, name := range []string{".DS_Store", "._" + td.TaskID, "a.txt", "b.txt", "notes.txt"} {
+		testassert.Must(t, os.WriteFile(filepath.Join(store.Root, "tasks", name), nil, 0o600))
+	}
+	scan, err := storefixture.ReadOnly(t, store.Root, taskdir.OpenReadOnlyStoreContext).OpenIndexScan(t.Context(), indexrecord.IndexLocal)
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, scan.Close()) })
+	var found []string
+	empty := 0
+	for done := false; !done; {
+		var values []indexrecord.IndexCandidate
+		values, done, err = scan.Next(t.Context(), 1)
+		testassert.Must(t, err)
+		if len(values) == 0 && !done {
+			empty++
+		}
+		for _, value := range values {
+			testassert.Must(t, value.Err)
+			found = append(found, value.ID)
+		}
+	}
+	if !slices.Equal(found, []string{td.TaskID}) || empty != 5 {
+		t.Fatalf("found %v after %d empty batches, want the one task and 5", found, empty)
+	}
+}
 
 func TestIndexScanCountsInvalidEntriesWithinBatchBudget(t *testing.T) {
 	store := storefixture.Open(t, taskdir.InitStore)

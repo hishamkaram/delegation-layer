@@ -315,6 +315,57 @@ func TestPrivateTerminalEventWakePendingDoesNotProvisionEmptyInbox(t *testing.T)
 	}
 }
 
+// A foreign file in the inbox is no event. It neither hides the recorded one
+// nor makes an empty inbox pending.
+func TestPrivateTerminalEventWakePendingIgnoresForeignFile(t *testing.T) {
+	fixture := supervisorfixture.New(t)
+	client := bindPrivateForTest(t, fixture.StateRoot, fixture.ClientPath, fixture.DaemonPath)
+	if err := client.RegisterPrivateOrdinaryTerminalEvent(t.Context(), 42); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordPrivateTerminalEvent(t.Context(), fixture.StateRoot, 42, "0"); err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(fixture.StateRoot, privatepath.SupervisorDirectory, eventstore.RecordDir)
+	if err := os.WriteFile(filepath.Join(directory, ".DS_Store"), []byte("stray"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := privateTerminalEventWakePending(t.Context(), fixture.StateRoot); err != nil || !pending {
+		t.Fatalf("inbox beside a foreign file pending=%t err=%v, want the recorded event", pending, err)
+	}
+	if err := os.Remove(filepath.Join(directory, "42.json")); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := privateTerminalEventWakePending(t.Context(), fixture.StateRoot); err != nil || pending {
+		t.Fatalf("only a foreign file pending=%t err=%v, want nothing", pending, err)
+	}
+}
+
+// The name of a foreign file excuses only an ordinary file.
+func TestPrivateTerminalEventWakePendingRejectsForeignNameOfAnotherType(t *testing.T) {
+	for name, create := range map[string]func(string) error{
+		"directory": func(path string) error { return os.Mkdir(path, 0o700) },
+		"link":      func(path string) error { return os.Symlink("42.json", path) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := supervisorfixture.New(t)
+			client := bindPrivateForTest(t, fixture.StateRoot, fixture.ClientPath, fixture.DaemonPath)
+			if err := client.RegisterPrivateOrdinaryTerminalEvent(t.Context(), 42); err != nil {
+				t.Fatal(err)
+			}
+			if err := RecordPrivateTerminalEvent(t.Context(), fixture.StateRoot, 42, "0"); err != nil {
+				t.Fatal(err)
+			}
+			if err := create(filepath.Join(fixture.StateRoot, privatepath.SupervisorDirectory, eventstore.RecordDir, ".DS_Store")); err != nil {
+				t.Fatal(err)
+			}
+			if pending, err := privateTerminalEventWakePending(t.Context(), fixture.StateRoot); !errors.Is(err, protocol.ErrBinding) || pending {
+				t.Fatalf("pending=%t err=%v, want binding error", pending, err)
+			}
+		})
+	}
+}
+
 func TestPrivateTerminalEventWakePendingRejectsMalformedInbox(t *testing.T) {
 	t.Run("entry", func(t *testing.T) {
 		fixture := supervisorfixture.New(t)

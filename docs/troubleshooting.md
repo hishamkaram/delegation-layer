@@ -39,6 +39,9 @@ change. Common causes:
 | `state_root_invalid` | Check `--root`, or restore the named file from a backup. Keep the directory; do not write a new `root.json`. |
 | `state_root_access_denied` | Check `--root`, and the owner and mode of the directory or file that the message names. For the directory, also check each folder above it. |
 | `brief_unavailable`, `cwd_unavailable` | Check the path given with `--brief` or `--cwd`, and the permissions of each folder in it. You must be able to enter the directory of `--cwd`; listing it is not needed. `continue` uses the directory of the earlier task. |
+| `state_entry_unexpected` | Look at the entry that the message names, such as `tasks/unexpected`. If Delegate did not make it, move it out of the state root. Otherwise keep it and report it. See [other files in the state root](#other-files-in-the-state-root). |
+| `state_entry_unsafe` | Check the owner of the folder that the message names, then run `chmod 700` on it. |
+| `state_entry_unreadable` | Check access to the folder or entry that the message names, and its disk. Then run the command again. |
 | `task_creation_unfinished` | Nothing has started for this task. Ask again in a moment. If it stays, the creation was interrupted: check that the command that creates it no longer runs, then start the work again as a new task. |
 | `task_not_found`, `remote_task_not_found` | Check the task ID and the root. The task can belong to another root. |
 | `task_guardian_lost` | The Delegate process that watched the task is gone. Check the task's directory and running processes yourself. After the next restart of the computer, run the command again. |
@@ -48,6 +51,27 @@ change. Common causes:
 
 `delegate doctor` reports the same reasons for a root without changing it. The full
 list is in [Wrong state root or ID](../skills/agent-integration/references/refusals.md#wrong-state-root-or-id).
+
+### Other files in the state root
+
+macOS Finder writes a `.DS_Store` file into each folder that you open, and other
+programs leave similar files. They do not stop Delegate. You do not need to remove
+them, and Delegate does not read, change or remove them. One exception:
+[`tasks prune --apply`](cli-reference.md#task-history-retention) removes the whole folder
+of a task that it retires, with every file in it.
+
+What Delegate ignores depends on the folder:
+
+- In `tasks`, `inspections`, `workspace-operations` and `workspaces`, work is always a
+  folder. Delegate ignores every ordinary file there whose name is not an ID. Anything else,
+  such as an unknown folder or a link, could hide work, so Delegate stops and names it.
+- In `task-refusals`, in `gateway-origins` and in the `stop` folder of a task, the files are
+  the records. Delegate ignores only ordinary files with a name like `.DS_Store`. Another
+  name, such as `notes.txt`, could be a damaged record, so Delegate stops and names it.
+
+`supervisor status` and `doctor` check the first four folders before an upgrade does, and
+name the entry. Status also gives its path in `first_blocker.entry`. If the `next_action`
+of status is not `stop_and_report`, you can take that step before you correct the entry.
 
 ## Interrupted installation update
 
@@ -270,8 +294,10 @@ conflicts, unreadable state, or unknown endpoint ownership without editing
 records, deleting state, running process searches, or operating Pueue directly.
 
 If status reports `active_work: "none"` but migration is blocked, inspect
-`migration_readiness` and `first_blocker`. Queue completion alone does not prove
-native execution closed. `human_review_task` identifies a task whose evidence
+`migration_readiness` and `first_blocker`. When `first_blocker` has an `entry`, that
+entry of the state root is the blocker; see
+[other files in the state root](#other-files-in-the-state-root). Queue completion
+alone does not prove native execution closed. `human_review_task` identifies a task whose evidence
 needs review; waiting for queue activity cannot supply missing closure proof.
 Keep the exact task ID and reported reason. A later `diagnostic_snapshot_at`
 describes the local diagnostic observation, separately from a resident error.

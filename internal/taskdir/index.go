@@ -9,9 +9,7 @@ import (
 	"sync"
 
 	"github.com/hishamkaram/delegation-layer/internal/controlrecord"
-	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 	"github.com/hishamkaram/delegation-layer/internal/task/recordid"
-	taskretirement "github.com/hishamkaram/delegation-layer/internal/task/retirement"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/indexrecord"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/dirscan"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/internal/prepared"
@@ -23,7 +21,7 @@ type IndexScan struct {
 	mu     sync.Mutex
 	reader *ReadOnlyStore
 	dir    *os.File
-	parent string
+	folder string
 	done   bool
 }
 
@@ -37,17 +35,18 @@ func (r *ReadOnlyStore) OpenIndexScan(ctx context.Context, kind indexrecord.Inde
 	if err != nil {
 		return nil, err
 	}
-	parent := filepath.Join(r.store.Root, family)
-	dir, err := r.store.openDir(parent)
+	dir, err := r.store.openIdentityFolder(family)
 	if dirscan.Absent(err) {
-		return &IndexScan{reader: r, parent: parent, done: true}, nil
+		return &IndexScan{reader: r, folder: family, done: true}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &IndexScan{reader: r, dir: dir, parent: parent}, nil
+	return &IndexScan{reader: r, dir: dir, folder: family}, nil
 }
 
+// Next returns the candidates among the next limit entries. A batch of stray
+// files has no candidate and does not end the scan; only done does.
 func (s *IndexScan) Next(ctx context.Context, limit int) ([]indexrecord.IndexCandidate, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -71,13 +70,10 @@ func (s *IndexScan) Next(ctx context.Context, limit int) ([]indexrecord.IndexCan
 		if cancelErr := ctx.Err(); cancelErr != nil {
 			return values, false, cancelErr
 		}
-		candidateErr := s.reader.store.requirePrivateDirectoryCandidate(s.parent, name, "index")
-		// A task retired after enumeration is no longer a candidate.
-		candidateErr = s.reader.store.classifyScanCandidate(ctx, s.parent, name, candidateErr)
-		if prooferr.DecisionIs(candidateErr, taskretirement.ErrTaskPruned) {
-			continue
+		listed, candidateErr := s.reader.store.scanCandidate(ctx, s.dir, s.folder, name)
+		if listed {
+			values = append(values, indexrecord.IndexCandidate{ID: name, Err: candidateErr})
 		}
-		values = append(values, indexrecord.IndexCandidate{ID: name, Err: candidateErr})
 	}
 	return values, s.done, err
 }

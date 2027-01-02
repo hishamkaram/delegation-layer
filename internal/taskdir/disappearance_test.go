@@ -55,15 +55,17 @@ func TestRetiredTaskEnumeratedBeforeRetirementLeavesScans(t *testing.T) {
 	retained := taskfixture.Prepared(t, s.RootID, s.CreateTask)
 	retired := retiredReaderTask(t, s)
 	vanished := vanishedTask(t, s)
-	parent := filepath.Join(s.Root, "tasks")
+	tasks, err := s.openIdentityFolder("tasks")
+	testassert.Must(t, err)
+	t.Cleanup(func() { testassert.Must(t, tasks.Close()) })
 	// The candidate check is the step after enumeration; a retired entry that
 	// was listed before it moved fails there exactly like this.
-	retiredErr := s.requirePrivateDirectoryCandidate(parent, retired, "task")
-	if !errors.Is(retiredErr, task.ErrEvidenceFault) || !prooferr.DecisionIs(s.classifyScanCandidate(t.Context(), parent, retired, retiredErr), taskretirement.ErrTaskPruned) {
+	_, retiredErr := s.checkPrivateDirectoryEntry(tasks, tasksDirectory, retired)
+	if !errors.Is(retiredErr, task.ErrEvidenceFault) || !prooferr.DecisionIs(s.classifyScanCandidate(t.Context(), "tasks", retired, retiredErr), taskretirement.ErrTaskPruned) {
 		t.Fatalf("retired candidate = %v, want a skipped retirement", retiredErr)
 	}
-	vanishedErr := s.requirePrivateDirectoryCandidate(parent, vanished, "task")
-	classified := s.classifyScanCandidate(t.Context(), parent, vanished, vanishedErr)
+	_, vanishedErr := s.checkPrivateDirectoryEntry(tasks, tasksDirectory, vanished)
+	classified := s.classifyScanCandidate(t.Context(), "tasks", vanished, vanishedErr)
 	if vanishedErr == nil || !errors.Is(classified, vanishedErr) || prooferr.DecisionIs(classified, taskretirement.ErrTaskPruned) {
 		t.Fatalf("unrecorded vanished candidate = %v, want a kept fault", vanishedErr)
 	}

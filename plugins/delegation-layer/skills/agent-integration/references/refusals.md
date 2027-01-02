@@ -44,6 +44,9 @@ refusal.
 | `state_root_invalid` | `check_root` | It, or a folder above it, is not a directory, or its `root.json` or lock is damaged, missing or not a regular file. |
 | `state_root_schema_unsupported` | `check_root` | Another Delegate version wrote it. Use that version or a newer one. |
 | `state_root_access_denied` | `check_root` | The operating system denied access to it, to a folder above it, or to the file in it that the message names. |
+| `state_entry_unexpected` | `check_root` | The state root holds something that Delegate never writes at that place, such as a folder or a link among the tasks. |
+| `state_entry_unsafe` | `check_root` | The named folder does not belong to you, or others can open it. It needs mode 0700. |
+| `state_entry_unreadable` | `check_root` | Delegate could not open or check the named folder or entry. Check access to it and its disk. |
 | `task_creation_unfinished` | `retry_later` | The task's records are not all written yet, and no work has started for it. Ask again in a moment. If it stays, the creation was interrupted: report it. |
 | `task_not_found` | `check_task_id` | This root has no such task. |
 | `remote_task_not_found` | `check_task_id` | This root has no remote task with this ID. `delegate remote list` shows the saved ones. |
@@ -51,8 +54,25 @@ refusal.
 | `workspace_operation_not_found` | `check_operation_id` | This root has no such workspace operation. |
 | `checkpoint_not_found` | `check_checkpoint_id` | This root has no such checkpoint. `delegate checkpoint list` shows the saved ones. |
 
-These codes need proof of absence. A damaged record of a task that exists keeps its
-own evidence fault.
+The `state_entry_*` codes name the entry by its path inside the root, such as
+`tasks/unexpected`: in `control_fact.name`, in `supervisor_control.first_blocker.entry`,
+or in both. In `tasks`, `inspections`, `workspace-operations`
+and `workspaces` it could hide work, so supervisor checks and upgrades stop until it is
+corrected; an entry in `tasks` also stops `tasks prune`. In `task-refusals` and
+`gateway-origins`, which hold records, it stops the commands that read those records.
+Show the entry to the user. Do not move, change or delete it without their approval. Files
+of other programs with a name like `.DS_Store` from macOS are ignored and need no cleanup.
+
+An entry does not block every step. When `supervisor status` names one and its own
+`next_action` is still another step, such as `repeat_abandon_upgrade`, follow that step
+under its usual rules. It works without those folders, or its command refuses the entry
+itself. With `stop_and_report`, the entry must be corrected first.
+
+`delegate doctor` does not wait for a command that holds the root. It then reports the issue
+`observation_incomplete` with exit 1, and `root.status` stays `present`. Run it again later.
+
+`state_root_not_initialized` and the `*_not_found` codes need proof of absence. A damaged
+record of a task that exists keeps its own evidence fault.
 
 ## A task whose guardian is gone
 
