@@ -57,7 +57,7 @@ var dispatchFailureMessages = map[string]string{
 	"unsupported_option":                 "The selected provider does not support one of the requested options.",
 	"unsupported_permission":             "The selected provider cannot honor the requested execution permission. Choose an explicitly supported mode.",
 	"unsupported_cwd_encoding":           "The selected provider protocol cannot preserve the requested cwd bytes. Choose a provider protocol with byte-path support.",
-	"unsupported_brief_encoding":         "An interactive task needs a UTF-8 brief. Save the brief as UTF-8, or pass --interactive=false to start an ordinary task.",
+	"unsupported_brief_encoding":         "An interactive task needs a UTF-8 brief. Save the brief as UTF-8, or pass --interactive=false if the provider accepts other encodings.",
 	"task_request_conflict":              "The dispatch request conflicts with an existing immutable task.",
 	"task_identity_mismatch":             "Delegate could not verify the saved task identity.",
 	"supervisor_migration_blocked":       "Delegate found active work on an older private supervisor and could not migrate it safely.",

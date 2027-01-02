@@ -74,6 +74,9 @@ func DispatchContext(ctx context.Context, request dispatchrequest.DispatchReques
 	if err != nil {
 		return result
 	}
+	if result, err = requireSendableBrief(request, store, brief.Bytes(), defaulted, result); err != nil {
+		return result
+	}
 	managed, managedCwd, workspaceErr := workspaceadmission.PrepareDispatchContext(ctx, dispatchrequest.WorkspaceDispatchRequest(request), options.WorkspaceOptions(), store, id, cwd, brief.Bytes())
 	if managed != nil {
 		defer func() {
@@ -142,9 +145,6 @@ func dispatchPreparedContext(ctx context.Context, request dispatchrequest.Dispat
 		return dispatchresult.Failure(result, dispatchresult.DispatchOpenTask, "open-task-record", openErr)
 	}
 	result.Record = dispatchresult.DispatchRecordLookup(request.TaskID, false, nil)
-	if err = validateNewBrief(base, brief.Bytes(), defaulted); err != nil {
-		return dispatchresult.Failure(result, dispatchresult.DispatchValidate, "validate-request", err)
-	}
 	creation, selection := successorscope.ForCreation(options.Creation, request.Selection, store.Root, predecessorMeta)
 	selection, err = successorscope.ForAdmission(selection, store.Root, predecessorMeta)
 	if err != nil {
@@ -154,14 +154,29 @@ func dispatchPreparedContext(ctx context.Context, request dispatchrequest.Dispat
 	return creationreport.Project(ctx, request, options, store, base, created, gate, result)
 }
 
-// validateNewBrief refuses a brief that the new task's mode cannot send. A
-// saved task is found before this check, whatever its brief holds.
-func validateNewBrief(request taskspec.TaskRecord, brief []byte, defaulted bool) error {
+// requireSendableBrief refuses a brief that the new task's settled mode cannot
+// send, before a managed workspace is made for it. A task already saved under
+// this ID is reused, whatever its brief holds. An automatic request without a
+// mode passes: selection checks the brief against each provider's default.
+func requireSendableBrief(request dispatchrequest.DispatchRequest, store *taskdir.Store, brief []byte, defaulted bool, result dispatchresult.DispatchResult) (dispatchresult.DispatchResult, error) {
 	validate := func(r taskspec.TaskRecord) error {
 		return providerpermission.ValidateBrief(brief, r.RequestedConfig.Interactive)
 	}
+	check := validate
 	if defaulted {
-		return interactionmode.CheckDefault(request, validate)
+		check = func(r taskspec.TaskRecord) error { return interactionmode.CheckDefault(r, validate) }
 	}
-	return validate(request)
+	err := check(taskspec.TaskRecord{RequestedConfig: request.Config})
+	if err == nil {
+		return result, nil
+	}
+	_, exists, lookupErr := store.SavedRequest(result.TaskID)
+	result.Record = dispatchresult.DispatchRecordLookup(request.TaskID, exists, lookupErr)
+	if lookupErr != nil {
+		return dispatchresult.Failure(result, dispatchresult.DispatchOpenTask, "open-task-record", lookupErr), lookupErr
+	}
+	if exists {
+		return result, nil
+	}
+	return dispatchresult.Failure(result, dispatchresult.DispatchValidate, "validate-request", err), err
 }

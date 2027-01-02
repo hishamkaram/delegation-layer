@@ -275,7 +275,7 @@ func (s startedClaudeTask) requireRetryKeepsMode(t *testing.T) {
 	if s.interactive {
 		want = interactionmode.Interactive
 	}
-	if retry.response.TaskID != s.id || retry.response.InteractionMode != want || len(*s.prepared) != 0 {
+	if retry.code != 0 || retry.response.TaskID != s.id || retry.response.InteractionMode != want || len(*s.prepared) != 0 {
 		t.Errorf("retry = %+v: %v; prepared %+v", retry.response, retry.err, *s.prepared)
 	}
 }
@@ -311,8 +311,8 @@ func TestClaudeTaskKeepsItsModeWhenTheDefaultChanges(t *testing.T) {
 		for _, permission := range []string{claudecontract.Mode, claudecontract.WorkspaceWriteMode} {
 			t.Run(started.name+"/"+permission, func(t *testing.T) {
 				task := startClaudeTask(t, permission, started.interactive, started.reference(permission))
-				task.requireReadable(t)
 				task.requireRetryKeepsMode(t)
+				task.requireReadable(t)
 				task.requireOnlyFreshTaskTakesDefault(t)
 			})
 		}

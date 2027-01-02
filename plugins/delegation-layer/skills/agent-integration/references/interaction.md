@@ -83,7 +83,7 @@ An unsupported mode is refused before a task is created; it is never changed for
 you. If the provider's default is interactive but this request cannot be, the
 `dispatch` refusal has `failure.reason_code: default_interactive_unsupported` and
 its error names the default. Repeat the request with `--interactive=false` for an
-ordinary task, or correct what the error names: an unsupported permission mode, or a
+ordinary task, or correct what `failure.code` names: an unsupported permission mode, or a
 working directory or brief that is not UTF-8. `--auto` skips a provider
 whose interactive default cannot serve the request and gives this refusal only
 when no provider is picked. `dispatch --resume-task` follows the New `dispatch`

@@ -82,7 +82,7 @@ func (r Request) candidate(description providercontract.Description) (taskspec.T
 
 // validateCandidate checks the brief only for a provider's own default: another
 // provider can then still take it. A caller's choice holds for every provider,
-// so its brief is refused where the task would be created.
+// so its brief is refused before the selection.
 func validateCandidate(options admissionstatic.StaticOptions, request Request, candidate taskspec.TaskRecord) error {
 	defaulted := request.InteractionUnsettled && candidate.RequestedConfig.Interactive
 	validate := func(record taskspec.TaskRecord) error {

@@ -231,6 +231,27 @@ func requireSuccessorUse(t *testing.T, mode string, source predicateref.Predicat
 	launchfixture.RequireOppositeRouteCapability(t, source.Version, successor, profile, route)
 }
 
+// A saved task launches as it was recorded, also when a later release would ask
+// for more.
+func TestSavedInteractiveTaskKeepsItsRecordedEnvironment(t *testing.T) {
+	mode := config.ModeReadOnly
+	request := successorRequest(t, mode)
+	request.RequestedConfig.Interactive = true
+	saved := successorMeta(request, ccrcontract.CurrentReference(mode, true, ccrcontract.ResumeRoutePreparation))
+	saved.Environment = append(saved.Environment, "CLAUDE_CODE_SDK_READS_SESSION_STATE=1")
+	candidate, err := PrepareExistingCandidate(request, saved, os.Environ())
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := candidate.Finalize(launchfixture.RouteFacts(t, candidate, true), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(profile.Plan.Environment, saved.Environment) {
+		t.Errorf("environment = %q, want the recorded %q", profile.Plan.Environment, saved.Environment)
+	}
+}
+
 func TestRecordedReferenceMustBelongToTheModeOfUse(t *testing.T) {
 	mode := config.ModeReadOnly
 	for _, interactive := range []bool{true, false} {

@@ -30,6 +30,30 @@ func TestSettleUsesTheFallbackOnlyForAnOmittedChoice(t *testing.T) {
 	}
 }
 
+func TestNewTaskTakesOnlyItsOwnProvidersDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		task                     interactionmode.NewTask
+		interactive, fromDefault bool
+		unsettled                bool
+	}{
+		{name: "provider default", task: interactionmode.NewTask{Omitted: true, ProviderDefault: true}, interactive: true, fromDefault: true},
+		{name: "ordinary provider", task: interactionmode.NewTask{Omitted: true}},
+		{name: "explicit interactive is not the default's doing", task: interactionmode.NewTask{Interactive: true, ProviderDefault: true}, interactive: true},
+		{name: "explicit ordinary", task: interactionmode.NewTask{ProviderDefault: true}},
+		{name: "channel without the choice", task: interactionmode.NewTask{Omitted: true, NoDefault: true, ProviderDefault: true}},
+		{name: "provider not picked yet", task: interactionmode.NewTask{Omitted: true, Auto: true}, unsettled: true},
+		{name: "explicit choice needs no provider", task: interactionmode.NewTask{Interactive: true, Auto: true}, interactive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			interactive, fromDefault, settled := tc.task.Settle()
+			if interactive != tc.interactive || fromDefault != tc.fromDefault || settled == tc.unsettled {
+				t.Fatalf("interactive=%t fromDefault=%t settled=%t", interactive, fromDefault, settled)
+			}
+		})
+	}
+}
+
 func TestRetryAcceptsAnOmittedOrMatchingChoice(t *testing.T) {
 	for _, saved := range []bool{false, true} {
 		if !interactionmode.Accepts(false, true, saved) || !interactionmode.Accepts(saved, false, saved) {

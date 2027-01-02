@@ -77,7 +77,7 @@ installations are mutable and user-owned.
   encodes the brief into its prompt request, the core writes every frame, and
   native stdin closes when the protocol reports completion. In an ordinary
   task this machine channel has no user clarification or steering and writes no
-  interaction journal. Explicit interactive tasks use a core-owned
+  interaction journal. Interactive tasks use a core-owned
   pipe carrying one initial brief and bounded native clarification/steering
   frames. Adapters only encode and interpret frames. Brief text is never passed
   in argv; its size limit remains 8 MiB. The original budget includes waiting
