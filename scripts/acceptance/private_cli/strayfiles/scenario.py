@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 
+from scripts.acceptance.directories.operations import DirectoryOwner
 from scripts.acceptance.directories.policy import require
 from scripts.acceptance.evidence.files import read_json
 from scripts.acceptance.private_cli.commands import run_json
@@ -46,11 +47,13 @@ def prove_stray_files_ignored(*, delegate, env, state, task_ids, receipts, captu
 def unexpected_entry(state):
     """Hold one folder that is not a task where only tasks belong."""
     entry = Path(state) / BAD_ENTRY
-    entry.mkdir(mode=0o700)
+    owner = DirectoryOwner()
     try:
+        owner.create("folder that is not a task", entry, entry.parent)
         yield
+        require(not any(entry.iterdir()), "Delegate wrote into a folder that is not a task")
     finally:
-        entry.rmdir()
+        owner.rollback()
 
 
 def plant_stray_files(state):

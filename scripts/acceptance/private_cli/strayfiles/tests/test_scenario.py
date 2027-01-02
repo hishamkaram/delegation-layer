@@ -118,6 +118,13 @@ class StrayFileProofTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(error):
                 self.prove(tamper)
 
+    def test_a_write_into_the_refused_folder_is_refused(self):
+        def write(command, context, reply, code):
+            if context["refused"] and command == ["doctor"]:
+                (self.state / scenario.BAD_ENTRY / "record.json").write_text("{}")
+            return reply, code
+        self.assert_refused("wrote into a folder that is not a task", write)
+
     def test_a_preparation_that_stays_blocked_is_refused(self):
         def draining(command, _context, reply, code):
             if "--prepare-upgrade" in command:
