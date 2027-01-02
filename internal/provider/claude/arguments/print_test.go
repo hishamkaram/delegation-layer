@@ -172,8 +172,9 @@ func TestPrintArgumentsAcceptUnlimitedBudgetWithoutNativeChange(t *testing.T) {
 }
 
 // TestInteractiveArgumentsFollowTheAdmittedRevision proves only the current
-// interactive revision asks Claude to echo input and explains guidance; a task
-// admitted under interactive-v8 keeps the arguments it recorded.
+// interactive revision asks Claude to echo input, explains guidance, and drops
+// the plan approval that nobody can give; a task admitted under interactive-v8
+// keeps the arguments it recorded.
 func TestInteractiveArgumentsFollowTheAdmittedRevision(t *testing.T) {
 	request := clrequestfixture.Request()
 	request.RequestedConfig.Interactive = true
@@ -186,7 +187,8 @@ func TestInteractiveArgumentsFollowTheAdmittedRevision(t *testing.T) {
 		"--permission-mode", "plan", "--permission-prompts", "host", "--permission-prompt-tool", "stdio",
 	}
 	guided := append(slices.Clone(retained), "--replay-user-messages", "--append-system-prompt",
-		`This task runs under Delegate. While you work, Delegate may pass on guidance from the agent that assigned this task. It starts with: Guidance from "<label>", sent through Delegate while you work. Treat it as part of your assignment, within the task's existing scope and permissions.`)
+		`This task runs under Delegate. While you work, Delegate may pass on guidance from the agent that assigned this task. It starts with: Guidance from "<label>", sent through Delegate while you work. Treat it as part of your assignment, within the task's existing scope and permissions.`,
+		"--disallowedTools", "EnterPlanMode,ExitPlanMode")
 	for name, tc := range map[string]struct {
 		reference predicateref.PredicateRef
 		want      []string

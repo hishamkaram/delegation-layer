@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
 	"github.com/hishamkaram/delegation-layer/internal/app/attachcommand/watch"
 	"github.com/hishamkaram/delegation-layer/internal/app/teamselection"
 	"github.com/hishamkaram/delegation-layer/internal/attach"
@@ -75,7 +76,10 @@ type DispatchPreview struct {
 	Provider  string
 	Auto      bool
 	Config    taskrequest.TaskConfig
-	Team      *taskteam.TeamContext
+	// InteractionMode is empty while the provider whose default decides it is
+	// still to be picked.
+	InteractionMode interactionmode.Mode
+	Team            *taskteam.TeamContext
 }
 
 func (w *Workbench) previewRegistry() predicate.Registry {
@@ -101,15 +105,34 @@ func (w *Workbench) PreviewDispatch(ctx context.Context, a Arguments) (DispatchP
 	target := teamselection.Resolve(a.Values, a.teamTarget)
 
 	selected, err := dispatchpreview.Select(ctx, a.Values, target, w.previewRegistry, w.deps.teamSource)
-	if err != nil || selected == nil {
+	if err != nil {
 		return preview, err
 	}
+	if selected == nil {
+		preview.InteractionMode = w.previewMode(a, preview)
+		return preview, nil
+	}
 	preview.Provider, preview.Auto, preview.Config, preview.Team = selected.Execution.Provider, selected.Execution.Auto, selected.Execution.Config, selected.Context
+	preview.InteractionMode = w.previewMode(a, preview)
 	pinned := selected.Context.Target.Clone()
 	preview.Arguments.teamTarget = &pinned
 	expected := selected.Clone()
 	preview.Arguments.ExpectedTeamSelection = &expected
 	return preview, nil
+}
+
+// previewMode names the mode that admission will settle for this new task, or
+// none while automatic selection decides it. A remote request always states a
+// mode, so the task takes no default there.
+func (w *Workbench) previewMode(a Arguments, resolved DispatchPreview) interactionmode.Mode {
+	interactive, _, settled := interactionmode.NewTask{
+		Interactive: a.Config.Interactive, Omitted: a.InteractionOmitted, NoDefault: commandroute.IsRemoteCommand(a.Values),
+		Auto: resolved.Auto, ProviderDefault: w.deps.Catalog.DefaultInteractive(resolved.Provider),
+	}.Settle()
+	if !settled {
+		return ""
+	}
+	return interactionmode.Of(interactive)
 }
 
 func NewWorkbench(deps Dependencies) *Workbench {

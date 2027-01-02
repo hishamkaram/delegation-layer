@@ -16,7 +16,7 @@ question tool, or no guidance when the installed OpenCode does not support it: r
 `interaction.capabilities` of the task. Use the returned capabilities
 for the selected provider and mode rather than assuming the two are paired.
 Add `--interactive` to dispatch when the chosen provider and permission mode
-support the interaction you need. Keep the user's exact provider, model,
+support the interaction you need, also when it is the provider's default. Keep the user's exact provider, model,
 effort, workspace, permission, and budget.
 
 Without a named provider, `dispatch --auto --interactive` selects among
@@ -68,7 +68,7 @@ before it creates the task, and the mode never changes afterwards.
 
 Schedules take neither flag, and their tasks are always ordinary.
 
-Each provider has its own default. Run `preflight` to see what your installed version
+Each provider has its own default; a new `claude:print` task is interactive. Run `preflight` to see what your installed version
 uses: it names the mode in `interaction_mode`. The
 [provider guide](https://github.com/hishamkaram/delegation-layer/blob/main/docs/providers.md)
 lists the defaults of the newest version. Pass the mode explicitly when it matters,
@@ -83,16 +83,17 @@ An unsupported mode is refused before a task is created; it is never changed for
 you. If the provider's default is interactive but this request cannot be, the
 `dispatch` refusal has `failure.reason_code: default_interactive_unsupported` and
 its error names the default. Repeat the request with `--interactive=false` for an
-ordinary task, or choose a supported permission mode. `--auto` skips a provider
+ordinary task, or correct what `failure.code` names: an unsupported permission mode, or a
+working directory or brief that is not UTF-8. `--auto` skips a provider
 whose interactive default cannot serve the request and gives this refusal only
 when no provider is picked. `dispatch --resume-task` follows the New `dispatch`
 row; use `continue` to keep the predecessor's mode.
 
 ### When nobody will answer
 
-A later release can make a provider interactive by default. A task that used to guess
-may then stop and ask, and wait until someone answers or its budget ends. With
-`--budget unlimited` that wait has no end.
+A provider can be interactive by default, as `claude:print` is. Its task may stop, ask,
+and wait until someone answers or its budget ends. With `--budget unlimited` that wait
+has no end.
 
 Pass `--interactive=false` on every new task whose questions nobody will read and
 answer while it runs, such as one from a CI job, a script, or an agent that detaches
@@ -106,8 +107,8 @@ delegate dispatch --provider "$PROVIDER" --brief "$BRIEF" --cwd "$WORKSPACE" \
 An agent that collects in the foreground and can reply, or ask its user, does answer.
 It does not need the flag.
 
-You can add the flag to new `dispatch` and `preflight` commands now. It already works,
-and it changes nothing while the provider's default is ordinary. Elsewhere:
+Pass it for every provider, because a default can change. It changes nothing where the
+default is ordinary. Elsewhere:
 
 - `schedule create` refuses the flag. Scheduled tasks are always ordinary.
 - `continue` keeps the predecessor's mode. There the flag makes the follow-up of an

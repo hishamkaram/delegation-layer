@@ -132,17 +132,28 @@ func requireManagedRetry(t *testing.T, fixture teamfixture.Fixture, retry dispat
 
 // A workspace registered for the refused request would hold this task ID, so
 // the advised retry with --interactive=false could never use it.
-func TestRefusedInteractiveDefaultRegistersNoWorkspace(t *testing.T) {
-	fixture := teamfixture.New(t)
-	request := fixture.Replay()
-	request.TeamTarget, request.Provider, request.TaskID = nil, fixture.Request.Provider, strings.Repeat("d", 32)
-	request.Config = fixture.Request.RequestedConfig
-	request.Config.Permission, request.InteractionOmitted = "workspace-write", true
-	request.Isolation, request.WorkspaceBudget = "git-worktree", "1m"
-	result := retryManaged(t, fixture, request, true)
-	var refused *interactionmode.DefaultRefusedError
-	if err := result.Err(); !errors.As(err, &refused) || result.Workspace != nil || result.Phase != dispatchresult.DispatchValidate {
-		t.Fatalf("refusal = %v at phase %v with workspace %+v", err, result.Phase, result.Workspace)
+func TestRefusedInteractiveStartRegistersNoWorkspace(t *testing.T) {
+	for _, tc := range []struct {
+		name, permission, brief string
+		explicit                bool
+	}{
+		{name: "permission under the default", permission: "workspace-write", brief: "brief"},
+		{name: "brief under the default", permission: "read-only", brief: unreadableBrief},
+		{name: "brief with an explicit choice", permission: "read-only", brief: unreadableBrief, explicit: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := teamfixture.New(t)
+			request := fixture.Replay()
+			request.TeamTarget, request.Provider, request.TaskID = nil, fixture.Request.Provider, strings.Repeat("d", 32)
+			request.Config, request.BriefBytes = fixture.Request.RequestedConfig, []byte(tc.brief)
+			request.Config.Permission, request.Config.Interactive, request.InteractionOmitted = tc.permission, tc.explicit, !tc.explicit
+			request.Isolation, request.WorkspaceBudget = "git-worktree", "1m"
+			result := retryManaged(t, fixture, request, true)
+			var refused *interactionmode.DefaultRefusedError
+			if err := result.Err(); errors.As(err, &refused) == tc.explicit || result.Workspace != nil || result.Phase != dispatchresult.DispatchValidate {
+				t.Fatalf("refusal = %v at phase %v with workspace %+v", err, result.Phase, result.Workspace)
+			}
+		})
 	}
 }
 

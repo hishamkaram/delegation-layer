@@ -25,8 +25,10 @@ func Run(a commandinput.Values, options func() admissionstatic.StaticOptions) (c
 		return commandfailure.Result(response, err, 2)
 	}
 	static := options()
-	defaulted := a.InteractionOmitted && static.Catalog.DefaultInteractive(a.Provider)
-	a.Config.Interactive = interactionmode.Settle(a.Config.Interactive, a.InteractionOmitted, defaulted)
+	interactive, defaulted, _ := interactionmode.NewTask{
+		Interactive: a.Config.Interactive, Omitted: a.InteractionOmitted, ProviderDefault: static.Catalog.DefaultInteractive(a.Provider),
+	}.Settle()
+	a.Config.Interactive = interactive
 	response.InteractionMode = interactionmode.Of(a.Config.Interactive)
 	request, err := requestbuilder.BuildRequest(strings.Repeat("0", 32), strings.Repeat("1", 32), a.Provider, cwd, a.Config, []byte("preflight"), nil)
 	if err != nil {

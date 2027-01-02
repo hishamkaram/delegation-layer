@@ -1,4 +1,4 @@
-"""Live controls: a person answers and guides a task that works over ACP.
+"""Live controls: a person answers, guides or ignores a task.
 
 Each control runs one interactive task. What the provider received and wrote
 comes from its own sealed stream, never from what the model claims.
@@ -20,6 +20,7 @@ from scripts.acceptance.native.constants import WATCH_SECONDS
 from scripts.acceptance.native.errors import BlockedFailure
 from scripts.acceptance.native.guidance.answers import sections
 from scripts.acceptance.native.permissions import sealed_stdout
+from scripts.acceptance.native.question import interactive_request
 from scripts.acceptance.native.workspace import workspace_snapshot
 from scripts.acceptance.paths.operations import write_bytes
 from scripts.acceptance.tasks.publication import read_outcome_payload, verify_collected_outcome
@@ -48,7 +49,7 @@ class Asking:
         return ASK.format(tool=self.tool) + then + UNTOUCHED
 
 
-OPENCODE, ANTIGRAVITY = "opencode:run", "antigravity:print"
+OPENCODE, ANTIGRAVITY, CLAUDE = "opencode:run", "antigravity:print", "claude:print"
 # Antigravity numbers its options, so a reply that sent the label would not choose one.
 ASKING = {OPENCODE: Asking("question", ("Blue", "Green")), ANTIGRAVITY: Asking("ask_question", ("1", "2"))}
 
@@ -259,6 +260,11 @@ def _leave_open(owner, task_id: str) -> None:
     pending_question(owner, task_id)
 
 
+def _leave_claude_open(owner, task_id: str) -> None:
+    pending, _, _ = owner.wait_for_interaction(task_id, pending=True)
+    interactive_request(pending)
+
+
 def _verify_tool(payload: bytes, stream: Stream) -> dict[str, object]:
     if stream.injected and not stream.running_at_injection:
         raise BlockedFailure("OpenCode took the guidance when no command was running; nothing was proved")
@@ -327,20 +333,27 @@ CONTROLS = {
             "question was skipped. Do not ask again. "), _decline, _verify_skipped),
         **_asking_controls(ANTIGRAVITY),
     },
+    # The guidance scenario answers and guides Claude.
+    CLAUDE: {
+        "unanswered-question": Control(
+            "Call your AskUserQuestion tool once, with exactly one single-select question `Choose a color` and exactly "
+            f"two options, `Blue` and `Green`. Then reply with the chosen option. {UNTOUCHED}", _leave_claude_open),
+    },
 }
 SCENARIOS = frozenset(scenario for controls in CONTROLS.values() for scenario in controls)
-PERMISSION = "workspace-write"
+PERMISSIONS = {OPENCODE: ("workspace-write",), ANTIGRAVITY: ("workspace-write",), CLAUDE: ("read-only", "workspace-write")}
 TASK = "dialogue"
 
 
 def supports(scenario: str, provider: str, permission: str) -> bool:
-    return permission == PERMISSION and scenario in CONTROLS.get(provider, {})
+    return permission in PERMISSIONS.get(provider, ()) and scenario in CONTROLS[provider]
 
 
 def requirement(scenario: str) -> str:
     """Name every provider and permission mode that runs the scenario."""
-    providers = " or ".join(provider for provider, controls in CONTROLS.items() if scenario in controls)
-    return f"{scenario} scenario requires {providers} {PERMISSION}"
+    cases = " or ".join(f"{provider} with {' or '.join(PERMISSIONS[provider])}"
+                        for provider, controls in CONTROLS.items() if scenario in controls)
+    return f"{scenario} scenario requires {cases}"
 
 
 def budget(scenario: str) -> CaseTaskBudget:

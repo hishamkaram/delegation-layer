@@ -15,15 +15,16 @@ import (
 // availability and flag compatibility are checked when a task is prepared.
 func Description() providercontract.Description {
 	return providercontract.Description{
-		ByteCwd:          true,
-		ID:               clcontract.Provider,
-		Interaction:      taskinteraction.InteractionCapabilities{SupportedModes: []string{clcontract.Mode, clcontract.WorkspaceWriteMode}, Clarification: true, Steering: true},
-		SupportedModes:   []string{clcontract.Mode, clcontract.WorkspaceWriteMode},
-		SupportedOptions: []string{providercontract.OptionInteractive, providercontract.OptionContinuation, providercontract.OptionEffort, providercontract.OptionModel},
-		Continuation:     providercontract.ContinuationNative,
-		ReadOnly:         providercontract.ReadOnlyCapability{Supported: true, Mechanism: providercontract.ReadOnlyNativePlan, Containment: providercontract.ReadOnlyProviderOwned},
-		Runtime:          clruntime.RuntimeRequirements(),
-		Discoverable:     true,
+		ByteCwd:            true,
+		ID:                 clcontract.Provider,
+		DefaultInteractive: true,
+		Interaction:        taskinteraction.InteractionCapabilities{SupportedModes: []string{clcontract.Mode, clcontract.WorkspaceWriteMode}, Clarification: true, Steering: true},
+		SupportedModes:     []string{clcontract.Mode, clcontract.WorkspaceWriteMode},
+		SupportedOptions:   []string{providercontract.OptionInteractive, providercontract.OptionContinuation, providercontract.OptionEffort, providercontract.OptionModel},
+		Continuation:       providercontract.ContinuationNative,
+		ReadOnly:           providercontract.ReadOnlyCapability{Supported: true, Mechanism: providercontract.ReadOnlyNativePlan, Containment: providercontract.ReadOnlyProviderOwned},
+		Runtime:            clruntime.RuntimeRequirements(),
+		Discoverable:       true,
 	}
 }
 

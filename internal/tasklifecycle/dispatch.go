@@ -6,7 +6,9 @@ import (
 
 	admissioninspectionlifetime "github.com/hishamkaram/delegation-layer/internal/admission/inspectionlifetime"
 	"github.com/hishamkaram/delegation-layer/internal/admission/interactionmode"
+	providerpermission "github.com/hishamkaram/delegation-layer/internal/provider/permission"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/admissioncleanup"
 	"github.com/hishamkaram/delegation-layer/internal/tasklifecycle/creationreport"
@@ -70,6 +72,9 @@ func DispatchContext(ctx context.Context, request dispatchrequest.DispatchReques
 	// settled first: every later retry then presents the same identity.
 	request, result, defaulted, err := dispatchmode.Resolve(request, options, store, result)
 	if err != nil {
+		return result
+	}
+	if result, err = requireSendableBrief(request, store, brief.Bytes(), defaulted, result); err != nil {
 		return result
 	}
 	managed, managedCwd, workspaceErr := workspaceadmission.PrepareDispatchContext(ctx, dispatchrequest.WorkspaceDispatchRequest(request), options.WorkspaceOptions(), store, id, cwd, brief.Bytes())
@@ -147,4 +152,31 @@ func dispatchPreparedContext(ctx context.Context, request dispatchrequest.Dispat
 	}
 	created := taskcreation.CreateGatedContext(ctx, selection, creation, store, base, brief.Bytes(), request.BriefPath, gate)
 	return creationreport.Project(ctx, request, options, store, base, created, gate, result)
+}
+
+// requireSendableBrief refuses a brief that the new task's settled mode cannot
+// send, before a managed workspace is made for it. A task already saved under
+// this ID is reused, whatever its brief holds. An automatic request without a
+// mode passes: selection checks the brief against each provider's default.
+func requireSendableBrief(request dispatchrequest.DispatchRequest, store *taskdir.Store, brief []byte, defaulted bool, result dispatchresult.DispatchResult) (dispatchresult.DispatchResult, error) {
+	validate := func(r taskspec.TaskRecord) error {
+		return providerpermission.ValidateBrief(brief, r.RequestedConfig.Interactive)
+	}
+	check := validate
+	if defaulted {
+		check = func(r taskspec.TaskRecord) error { return interactionmode.CheckDefault(r, validate) }
+	}
+	err := check(taskspec.TaskRecord{RequestedConfig: request.Config})
+	if err == nil {
+		return result, nil
+	}
+	_, exists, lookupErr := store.SavedRequest(result.TaskID)
+	result.Record = dispatchresult.DispatchRecordLookup(request.TaskID, exists, lookupErr)
+	if lookupErr != nil {
+		return dispatchresult.Failure(result, dispatchresult.DispatchOpenTask, "open-task-record", lookupErr), lookupErr
+	}
+	if exists {
+		return result, nil
+	}
+	return dispatchresult.Failure(result, dispatchresult.DispatchValidate, "validate-request", err), err
 }

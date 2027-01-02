@@ -25,5 +25,5 @@ func PrepareSuccessorCandidate(request taskspec.TaskRecord, predecessor taskmeta
 	if !predecessor.EnvironmentRecorded {
 		return providercandidate.ProfileCandidate{}, taskfault.ErrIdentityMismatch
 	}
-	return prepare(request, environment, environment, nil, ccrcontinuation.SuccessorReference(request, predecessor.Predicate))
+	return prepareFresh(request, environment, ccrcontinuation.SuccessorReference(request, predecessor.Predicate))
 }

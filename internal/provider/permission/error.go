@@ -13,8 +13,9 @@ import (
 var ErrUnsupportedOption = errors.New("unsupported provider option")
 
 var (
-	ErrUnsupportedPermission  = errors.New("unsupported_permission")
-	ErrUnsupportedCwdEncoding = errors.New("unsupported_cwd_encoding")
+	ErrUnsupportedPermission    = errors.New("unsupported_permission")
+	ErrUnsupportedCwdEncoding   = errors.New("unsupported_cwd_encoding")
+	ErrUnsupportedBriefEncoding = errors.New("unsupported_brief_encoding")
 )
 
 // UnsupportedPermissionError reports an unsupported request before any provider

@@ -19,26 +19,26 @@ import (
 // interactive. Such a request is refused here when its declared options cannot
 // be interactive. The execution directory is not known yet, so the caller
 // checks that part later.
-func Resolve(request dispatchrequest.DispatchRequest, options dispatchscope.DispatchOptions, store *taskdir.Store, result dispatchresult.DispatchResult) (settled dispatchrequest.DispatchRequest, observed dispatchresult.DispatchResult, fromDefault bool, err error) {
+func Resolve(request dispatchrequest.DispatchRequest, options dispatchscope.DispatchOptions, store *taskdir.Store, result dispatchresult.DispatchResult) (resolved dispatchrequest.DispatchRequest, observed dispatchresult.DispatchResult, fromDefault bool, err error) {
 	if request.InteractionOmitted {
 		saved, exists, lookupErr := store.SavedRequest(result.TaskID)
 		result.Record = dispatchresult.DispatchRecordLookup(request.TaskID, exists, lookupErr)
 		if lookupErr != nil {
 			return request, dispatchresult.Failure(result, dispatchresult.DispatchOpenTask, "open-task-record", lookupErr), false, lookupErr
 		}
-		fallback := false
-		switch {
-		case exists:
-			fallback = saved.RequestedConfig.Interactive
-		case request.Origin != nil:
+		if exists {
+			request.Config.Interactive = saved.RequestedConfig.Interactive
+		} else {
+			var settled bool
 			// The Gateway cannot say that its caller chose no mode.
-		case request.Auto:
-			return request, result, false, nil
-		default:
-			fallback = options.Catalog.DefaultInteractive(request.Provider)
-			fromDefault = fallback
+			request.Config.Interactive, fromDefault, settled = interactionmode.NewTask{
+				Omitted: true, NoDefault: request.Origin != nil, Auto: request.Auto,
+				ProviderDefault: options.Catalog.DefaultInteractive(request.Provider),
+			}.Settle()
+			if !settled {
+				return request, result, false, nil
+			}
 		}
-		request.Config.Interactive = interactionmode.Settle(request.Config.Interactive, true, fallback)
 	}
 	result.InteractionMode = interactionmode.Of(request.Config.Interactive)
 	if fromDefault {

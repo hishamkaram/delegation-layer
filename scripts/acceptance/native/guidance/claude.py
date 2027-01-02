@@ -15,7 +15,8 @@ import secrets
 import time
 from typing import Any
 
-from scripts.acceptance.evidence.files import read_json
+from scripts.acceptance.evidence.files import read_json, write_json
+from scripts.acceptance.evidence.records import parse_json_output
 from scripts.acceptance.evidence.validation import AcceptanceFailure, require
 from scripts.acceptance.native.constants import (
     CANONICAL_TASK_BUDGET, GUIDANCE_AGENT_SCENARIO, TASK_BUDGET, WATCH_SECONDS)
@@ -134,6 +135,23 @@ def random_word() -> str:
     return "WORD" + secrets.token_hex(4).upper()
 
 
+def _answer_too_late(owner, task_id: str, request_id: str, winner: str) -> None:
+    """Answer a question again and require the refusal to name the first answer."""
+    answers = owner.briefs / "late-answer.json"
+    write_json(answers, {"1": ["Green"]})
+    response = parse_json_output(owner.direct(
+        "late-reply", [*owner.task_command_prefix(), "reply", task_id, "--request", request_id,
+                       "--answers", answers, "--id", secrets.token_hex(16), "--json"], expected=2, timeout=45), "late-reply")
+    verify_first_answer_won(response, winner)
+
+
+def verify_first_answer_won(response: Mapping[str, object], winner: str) -> None:
+    failure = response.get("failure")
+    require(response.get("delivery") is None and isinstance(failure, dict) and
+            failure.get("reason_code") == "request_already_answered" and
+            failure.get("winner_message_id") == winner, "a second answer was not refused in favor of the first")
+
+
 def _guide_every_phase(owner, task_id: str, watch: Watch) -> list[Message]:
     """Send guidance beside an open question, during a tool and during the final text."""
     pending, _, _ = owner.wait_for_interaction(task_id, pending=True)
@@ -141,7 +159,8 @@ def _guide_every_phase(owner, task_id: str, watch: Watch) -> list[Message]:
     words = [random_word() for _ in range(3)]
     messages = [_steer(owner, "steer-question", task_id,
                       f"Also include the exact word {words[0]} in your story.", words[0])]
-    owner.reply_interaction(task_id, request_id, turn_id)
+    winner, _ = owner.reply_interaction(task_id, request_id, turn_id)
+    _answer_too_late(owner, task_id, request_id, winner)
     watch.until(is_tool("running"), "a running command")
     messages.append(_steer(owner, "steer-tool", task_id,
                           f"Also include the exact word {words[1]} in your story.", words[1]))

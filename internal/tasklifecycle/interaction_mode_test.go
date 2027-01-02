@@ -16,6 +16,7 @@ import (
 	providerprofile "github.com/hishamkaram/delegation-layer/internal/provider/profile"
 	supervisorfixturepaths "github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/paths"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	taskdigest "github.com/hishamkaram/delegation-layer/internal/task/digest"
 	taskinteraction "github.com/hishamkaram/delegation-layer/internal/task/interaction"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -91,6 +92,18 @@ func savedInteractive(t *testing.T, root, id string) bool {
 	return request.RequestedConfig.Interactive
 }
 
+func requireNoRecord(t *testing.T, request dispatchrequest.DispatchRequest) {
+	t.Helper()
+	store, err := taskdir.OpenStore(request.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, openErr := store.OpenTask(request.TaskID)
+	if closeErr := store.Close(); closeErr != nil || !task.RecordAbsent(openErr) {
+		t.Fatalf("refusal left a task record: open=%v close=%v", openErr, closeErr)
+	}
+}
+
 func TestDispatchSettlesTheModeOnceBeforeCreation(t *testing.T) {
 	for _, tc := range []struct {
 		interactive, omitted, defaultInteractive bool
@@ -128,14 +141,7 @@ func TestDispatchRefusesAnInteractiveDefaultThePermissionCannotUse(t *testing.T)
 	if result.Creation != nil || result.InteractionMode != interactionmode.Interactive {
 		t.Fatalf("refused start was created or downgraded: %+v", result)
 	}
-	store, err := taskdir.OpenStore(request.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, openErr := store.OpenTask(request.TaskID)
-	if closeErr := store.Close(); closeErr != nil || !task.RecordAbsent(openErr) {
-		t.Fatalf("refusal left a task record: open=%v close=%v", openErr, closeErr)
-	}
+	requireNoRecord(t, request)
 
 	_, result = modeDispatch(t, interactionCatalog(t, true), func(r *dispatchrequest.DispatchRequest) {
 		r.Config.Permission, r.Config.Interactive = "workspace-write", false
@@ -166,11 +172,57 @@ func TestInteractiveDefaultIsRefusedForADirectoryItCannotUse(t *testing.T) {
 	}
 }
 
+// An interactive protocol sends the brief as text, so a brief in another
+// encoding can only start an ordinary task.
+func TestInteractiveDispatchRefusesABriefItCannotSend(t *testing.T) {
+	for _, tc := range []struct {
+		name                                  string
+		interactive, omitted, refused, blamed bool
+	}{
+		{name: "default", omitted: true, refused: true, blamed: true},
+		{name: "explicit interactive", interactive: true, refused: true},
+		{name: "explicit ordinary"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request, result := modeDispatch(t, interactionCatalog(t, true), func(r *dispatchrequest.DispatchRequest) {
+				r.Config.Interactive, r.InteractionOmitted = tc.interactive, tc.omitted
+				r.BriefBytes = []byte(unreadableBrief)
+			})
+			if !tc.refused {
+				if savedInteractive(t, request.Root, request.TaskID) {
+					t.Fatal("ordinary start was saved as interactive")
+				}
+				return
+			}
+			var refused *interactionmode.DefaultRefusedError
+			if err := result.Err(); !errors.Is(err, providerpermission.ErrUnsupportedBriefEncoding) || errors.As(err, &refused) != tc.blamed {
+				t.Fatalf("refusal = %v, want an unsupported brief that names the default=%t", err, tc.blamed)
+			}
+			requireNoRecord(t, request)
+		})
+	}
+}
+
+// unreadableBrief is not valid UTF-8.
+const unreadableBrief = "caf\xe9"
+
+// A task saved by an earlier release can hold a brief that is refused today.
+func TestDispatchRetryFindsASavedTaskWithAnUnreadableBrief(t *testing.T) {
+	for _, saved := range []bool{false, true} {
+		fixture, request := modeRetryFixture(t, false, saved, unreadableBrief)
+		for _, omitted := range []bool{false, true} {
+			retry := request
+			retry.Config.Interactive, retry.InteractionOmitted = saved && !omitted, omitted
+			requireModeRetry(t, fixture, retry, saved, false)
+		}
+	}
+}
+
 func TestDispatchRetryFindsTheSavedTaskAfterADefaultChange(t *testing.T) {
 	for _, team := range []bool{false, true} {
 		for _, saved := range []bool{false, true} {
 			t.Run(fmt.Sprintf("team=%t saved=%t", team, saved), func(t *testing.T) {
-				fixture, request := modeRetryFixture(t, team, saved)
+				fixture, request := modeRetryFixture(t, team, saved, "brief")
 				for _, tc := range []struct{ interactive, omitted, conflict bool }{
 					{omitted: true},
 					{interactive: saved},
@@ -207,7 +259,7 @@ func requireModeRetry(t *testing.T, fixture teamfixture.Fixture, retry dispatchr
 	}
 }
 
-func modeRetryFixture(t *testing.T, team, interactive bool) (teamfixture.Fixture, dispatchrequest.DispatchRequest) {
+func modeRetryFixture(t *testing.T, team, interactive bool, brief string) (teamfixture.Fixture, dispatchrequest.DispatchRequest) {
 	t.Helper()
 	fixture := teamfixture.New(t)
 	record, meta := *fixture.Request, *fixture.Meta
@@ -222,7 +274,9 @@ func modeRetryFixture(t *testing.T, team, interactive bool) (teamfixture.Fixture
 	}
 	request.Config.Budget = record.RequestedConfig.Budget
 	request.TaskID, meta.TaskID, meta.RequestedConfig = record.TaskID, record.TaskID, record.RequestedConfig
-	td, err := fixture.Store.CreateTask(record.TaskID, &record, fixture.Brief, &meta)
+	request.BriefBytes = []byte(brief)
+	record.BriefSHA256, record.BriefLength = taskdigest.ComputeSHA256(request.BriefBytes), int64(len(brief))
+	td, err := fixture.Store.CreateTask(record.TaskID, &record, request.BriefBytes, &meta)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +285,7 @@ func modeRetryFixture(t *testing.T, team, interactive bool) (teamfixture.Fixture
 			t.Error(closeErr)
 		}
 	})
-	saved := teamfixture.Fixture{Store: fixture.Store, TaskDir: td, Request: &record, Meta: &meta, Brief: fixture.Brief}
+	saved := teamfixture.Fixture{Store: fixture.Store, TaskDir: td, Request: &record, Meta: &meta, Brief: request.BriefBytes}
 	teamfixture.Seal(t, saved)
 	return saved, request
 }

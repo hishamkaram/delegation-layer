@@ -336,7 +336,7 @@ See [capabilities](../skills/agent-integration/references/command-reference.md#p
 [Live tasks](live-tasks.md) is the guide for a person. For the commands, see
 [interaction](../skills/agent-integration/references/interaction.md) and
 [how the mode is chosen](../skills/agent-integration/references/interaction.md#how-the-mode-is-chosen).
-Scripts and other callers that nobody watches should pass `--interactive=false` now:
+Scripts and other callers that nobody watches must pass `--interactive=false`:
 see [when nobody will answer](../skills/agent-integration/references/interaction.md#when-nobody-will-answer).
 `delegate alerts` owns the [question alerts](../skills/agent-integration/references/interaction.md#question-alerts).
 

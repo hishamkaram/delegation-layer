@@ -21,14 +21,19 @@ import (
 
 // defaultRefusal returns what production validation says about a request that
 // is interactive only because of the provider's default.
-func defaultRefusal(t *testing.T, permission, cwd string) error {
+func defaultRefusal(t *testing.T, permission, cwd, brief string) error {
 	t.Helper()
 	description := providercontract.Description{
 		SupportedModes: []string{"read-only", "workspace-write"}, SupportedOptions: []string{providercontract.OptionInteractive}, ByteCwd: true,
 		Interaction: taskinteraction.InteractionCapabilities{Clarification: true, SupportedModes: []string{"read-only"}},
 	}
 	request := taskspec.TaskRecord{Provider: "fixture:test", Mode: permission, CanonicalCwd: cwd, RequestedConfig: taskrequest.TaskConfig{Permission: permission, Budget: "1m", Interactive: true}}
-	err := interactionmode.CheckDefault(request, func(r taskspec.TaskRecord) error { return providerpermission.Validate(r, description) })
+	err := interactionmode.CheckDefault(request, func(r taskspec.TaskRecord) error {
+		if err := providerpermission.Validate(r, description); err != nil {
+			return err
+		}
+		return providerpermission.ValidateBrief([]byte(brief), r.RequestedConfig.Interactive)
+	})
 	var refused *interactionmode.DefaultRefusedError
 	if !errors.As(err, &refused) {
 		t.Fatalf("production validation did not blame the default: %v", err)
@@ -37,14 +42,15 @@ func defaultRefusal(t *testing.T, permission, cwd string) error {
 }
 
 func TestInteractiveDefaultRefusalNamesItsCorrection(t *testing.T) {
-	for _, tc := range []struct{ name, permission, cwd, code string }{
-		{"permission mode", "workspace-write", "/private/workspace", "unsupported_option"},
-		{"directory encoding", "read-only", "/private/\xff", "unsupported_cwd_encoding"},
+	for _, tc := range []struct{ name, permission, cwd, brief, code string }{
+		{"permission mode", "workspace-write", "/private/workspace", "brief", "unsupported_option"},
+		{"directory encoding", "read-only", "/private/\xff", "brief", "unsupported_cwd_encoding"},
+		{"brief encoding", "read-only", "/private/workspace", "caf\xe9", "unsupported_brief_encoding"},
 	} {
 		for _, record := range []string{"not_created", "unknown"} {
 			for _, command := range []string{"dispatch", "continue"} {
 				t.Run(tc.name+"/"+record+"/"+command, func(t *testing.T) {
-					requireDefaultRefusal(t, command, record, tc.code, defaultRefusal(t, tc.permission, tc.cwd))
+					requireDefaultRefusal(t, command, record, tc.code, defaultRefusal(t, tc.permission, tc.cwd, tc.brief))
 				})
 			}
 		}
@@ -85,9 +91,25 @@ func TestExplicitInteractiveRefusalDoesNotBlameTheDefault(t *testing.T) {
 	}
 }
 
+// A caller that asked for interactive, or continues an interactive task, can
+// save the brief as UTF-8 or choose the ordinary mode.
+func TestInteractiveBriefRefusalNamesBothCorrections(t *testing.T) {
+	err := failure.WithStage("validate-request", providerpermission.ValidateBrief([]byte("caf\xe9"), true))
+	for _, command := range []string{"dispatch", "continue"} {
+		got := dispatchfailure.Classify(err, "not_created")
+		if got.Code != "unsupported_brief_encoding" || got.ReasonCode != "" || got.NextAction != "correct_request" {
+			t.Fatalf("failure = %+v, want a brief its caller corrects", got)
+		}
+		human := dispatchfailure.PresentationError(command, "not_created", err).Error()
+		if !strings.Contains(human, "UTF-8") || !strings.Contains(human, "--interactive=false") {
+			t.Fatalf("guidance = %q, want both corrections", human)
+		}
+	}
+}
+
 // A fault beside the refused default is not corrected by --interactive=false.
 func TestDefaultRefusalDoesNotHideAFaultBesideIt(t *testing.T) {
-	err := errors.Join(defaultRefusal(t, "workspace-write", "/private/workspace"), errors.New("close"))
+	err := errors.Join(defaultRefusal(t, "workspace-write", "/private/workspace", "brief"), errors.New("close"))
 	got := dispatchfailure.Classify(err, "not_created")
 	if got.Code != "unsupported_option" || got.ReasonCode != "" || strings.Contains(dispatchfailure.PresentationError("dispatch", "not_created", err).Error(), "only --interactive=false") {
 		t.Fatalf("a mixed refusal names only the default: %+v", got)

@@ -81,10 +81,15 @@ func PromptArguments(interactive bool) []string {
 	return []string{"--permission-prompts", "host", "--permission-prompt-tool", "stdio"}
 }
 
+// planTools end in an approval that only a person at Claude's own screen can
+// give. Without them Claude writes its plan as the answer.
+const planTools = "EnterPlanMode,ExitPlanMode"
+
 // GuidanceArguments are the options that the guidance contract needs beyond the
-// stream-json host protocol: receipts of read messages, and what guidance is.
+// stream-json host protocol: receipts of read messages, what guidance is, and no
+// plan approval step.
 func GuidanceArguments() []string {
-	return []string{"--replay-user-messages", "--append-system-prompt", guidance.SystemPrompt}
+	return []string{"--replay-user-messages", "--append-system-prompt", guidance.SystemPrompt, "--disallowedTools", planTools}
 }
 
 func NativePermissionAllowed(mode, permissionMode string) bool {

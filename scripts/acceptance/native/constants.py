@@ -84,6 +84,8 @@ GUIDANCE_SCENARIOS = frozenset({GUIDANCE_SCENARIO, GUIDANCE_AGENT_SCENARIO})
 INTERACTIVE_SCENARIOS = GUIDANCE_SCENARIOS | {
     "interactive", "cancel-question", "mcp-interactive", "hooks-interactive",
     "guided-tool", "guided-answer", "answered-question", "declined-question", "unanswered-question"}
+# New tasks of these providers are interactive unless the caller says otherwise.
+DEFAULT_INTERACTIVE_PROVIDERS = frozenset({"claude:print"})
 CANCELLATION_GATE = "acceptance-native-cancellation"
 # Zero is only the derived unlimited projection; the canonical text is the authority.
 UNLIMITED_CANCEL_BUDGET = CaseTaskBudget("unlimited", "unlimited", 0, WATCH_SECONDS)

@@ -107,7 +107,7 @@ const defaultInteractiveReason = "default_interactive_unsupported"
 // already has one.
 func explainRefusal(failure failureview.Failure, err error) failureview.Failure {
 	var refused *interactionmode.DefaultRefusedError
-	unsupported := failure.Code == "unsupported_option" || failure.Code == "unsupported_cwd_encoding"
+	unsupported := failure.Code == "unsupported_option" || failure.Code == "unsupported_cwd_encoding" || failure.Code == "unsupported_brief_encoding"
 	if unsupported && errors.As(err, &refused) && prooferr.Explains(refused, err) {
 		failure.ReasonCode, failure.NextAction = defaultInteractiveReason, "correct_request"
 	}
@@ -336,6 +336,8 @@ func providerRequestFailureCode(err error) string {
 		return "unsupported_permission"
 	case prooferr.DecisionIs(err, providerpermission.ErrUnsupportedCwdEncoding):
 		return "unsupported_cwd_encoding"
+	case prooferr.DecisionIs(err, providerpermission.ErrUnsupportedBriefEncoding):
+		return "unsupported_brief_encoding"
 	default:
 		return ""
 	}
@@ -404,6 +406,8 @@ func dispatchFailureNextAction(code, taskRecord string) string {
 		return "choose_supported_permission"
 	case "unsupported_cwd_encoding":
 		return "choose_provider_with_byte_cwd_support"
+	case "unsupported_brief_encoding":
+		return "correct_request"
 	case "supervisor_owner_incompatible":
 		return "stop_and_report"
 	}
@@ -460,6 +464,8 @@ func PublicError(failure failureview.Failure, err error) error {
 		return failureview.Fixed(failureview.Message(failure.Code)+" "+runnerRequestDetail(failure.ReasonCode), err)
 	case failure.ReasonCode == defaultInteractiveReason:
 		return failureview.Fixed(defaultInteractiveDetail, err)
+	case failure.Code == "unsupported_brief_encoding":
+		return failureview.Fixed(failureview.Message(failure.Code), err)
 	case failure.ReasonCode == providerCapabilityChangedReason:
 		return failureview.Fixed(failureview.Message(failure.Code)+" "+providerCapabilityChangedDetail, err)
 	default:

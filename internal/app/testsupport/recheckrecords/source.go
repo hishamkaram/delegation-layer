@@ -23,6 +23,7 @@ import (
 	taskoutcome "github.com/hishamkaram/delegation-layer/internal/task/outcome"
 	"github.com/hishamkaram/delegation-layer/internal/task/predicateref"
 	taskrequest "github.com/hishamkaram/delegation-layer/internal/task/request"
+	tasksession "github.com/hishamkaram/delegation-layer/internal/task/session"
 	taskspec "github.com/hishamkaram/delegation-layer/internal/task/spec"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
@@ -43,8 +44,11 @@ type Source struct {
 	// refusedPrincipal makes the caller's result a provider refusal, which
 	// every revision rejects.
 	RefusedPrincipal bool
-	Reference        predicateref.PredicateRef
-	Target           predicateref.PredicateRef
+	// Continuable records the launch environment, runner and session, which a
+	// continuation needs.
+	Continuable bool
+	Reference   predicateref.PredicateRef
+	Target      predicateref.PredicateRef
 }
 
 // Scoped reports whether reference is one of the eight frozen
@@ -148,6 +152,11 @@ func Seal(t *testing.T, registry predicate.Registry, source Source) (string, str
 		t.Fatal(err)
 	}
 	writeProviderRecheckEvidence(t, td, source, Stdout(source, session))
+	if source.Continuable {
+		if err = td.RecordProviderIdentity(tasksession.SessionIdentity{Provider: source.Provider, ConversationID: session}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err = td.Seal(exitrecord.InvocationStarted, 0, "", source.Reference); err != nil {
 		t.Fatal(err)
 	}
@@ -197,6 +206,10 @@ func Create(t *testing.T, store *taskdir.Store, taskID string, source Source) *t
 	digest := taskdigest.ComputeSHA256([]byte("provider-recheck"))
 	request := &taskspec.TaskRecord{SchemaVersion: task.SchemaVersion, RootID: store.RootID, TaskID: taskID, Provider: source.Provider, Mode: source.Reference.Mode, CanonicalCwd: cwd, RequestedConfig: requested, BudgetNanos: int64(time.Minute), BriefSHA256: taskdigest.ComputeSHA256(brief), BriefLength: int64(len(brief))}
 	meta := &metarecord.MetaRecord{SchemaVersion: task.SchemaVersion, RootID: store.RootID, TaskID: taskID, RequestedConfig: requested, EffectiveConfig: effectivepolicy.EffectiveConfig{Containment: "provider-owned", Approval: "native", Digest: digest}, Containment: "provider-owned", Approval: "native", ProviderExecutable: "/tmp/provider-recheck", ProviderVersion: "fixture", PublisherBuild: "app-test", PublisherVersion: "app-test", Predicate: source.Reference, SupervisorConfig: supervisorref.SupervisorRef{ClientExecutable: "/tmp/app-pueue", ClientSHA256: digest, ResolvedConfigSHA256: digest, ConfigPath: "/tmp/app-pueue.yml", ConfigDigest: digest, Endpoint: "unix:/tmp/app-pueue.sock", ObservedVersion: pueuefixture.FixtureVersion}, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if source.Continuable {
+		meta.Environment, meta.EnvironmentRecorded = []string{"HOME=" + cwd, "PATH=/usr/bin:/bin"}, true
+		meta.RunnerExecutable, meta.RunnerOwnership = "/tmp/delegate-run", metarecord.RunnerOwnershipManaged
+	}
 	td, err := store.CreateTask(taskID, request, brief, meta)
 	if err != nil {
 		t.Fatal(err)

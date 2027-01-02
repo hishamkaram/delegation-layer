@@ -23,10 +23,10 @@ type Backend interface {
 func New(backend Backend, base app.Arguments, cwd string, remote bool) ui.Action {
 	a := scope.Defaults(base, "dispatch")
 	fields := []ui.Field{uifield.Text("Provider", "exact installed provider; local auto/Team may leave blank", a.Provider, func(a *app.Arguments, s string) { a.Provider = s })}
-	label := "Dispatch local task"
+	label, blankMode := "Dispatch local task", "blank keeps the provider's default"
 	var optional []ui.Field
 	if remote {
-		label = "Dispatch remote task"
+		label, blankMode = "Dispatch remote task", "blank is false on a remote device"
 		fields = append(fields, remoteTargetFields()...)
 		optional = remoteAdvancedFields(base.SSHConfig)
 	} else {
@@ -40,7 +40,7 @@ func New(backend Backend, base app.Arguments, cwd string, remote bool) ui.Action
 		optional = append(optional, teamFields()...)
 	}
 	fields = append(fields, taskfield.Brief()...)
-	fields = append(fields, executionFields(a)...)
+	fields = append(fields, executionFields(a, blankMode)...)
 	fields = append(fields, taskfield.Advanced(optional...)...)
 	return ui.Action{
 		ID: label, Label: label, Description: "Submit exactly one request. Review destination, provider, requested options and permission intent. An uncertain admission is inspected, never automatically retried.",
@@ -75,8 +75,12 @@ func preview(backend Backend, ctx context.Context, a app.Arguments) (ui.Preview,
 	if resolved.Auto {
 		provider = "automatic selection by the existing admission owner"
 	}
-	summary := fmt.Sprintf("Resolved request\nProvider: %s\nModel: %s\nEffort: %s\nPermission: %s\nBudget: %s\nOutput silence timeout: %s\nBlank model/effort values retain the provider default; no value is invented.",
-		provider, resolved.Config.Model, resolved.Config.Effort, resolved.Config.Permission, resolved.Config.Budget, resolved.Config.OutputSilenceTimeout)
+	mode := string(resolved.InteractionMode)
+	if mode == "" {
+		mode = "default of the provider that is picked"
+	}
+	summary := fmt.Sprintf("Resolved request\nProvider: %s\nModel: %s\nEffort: %s\nPermission: %s\nInteraction mode: %s\nBudget: %s\nOutput silence timeout: %s\nBlank model/effort values retain the provider default; no value is invented.",
+		provider, resolved.Config.Model, resolved.Config.Effort, resolved.Config.Permission, mode, resolved.Config.Budget, resolved.Config.OutputSilenceTimeout)
 	if resolved.Team != nil {
 		summary += fmt.Sprintf("\nTeam/member: %s/%s\nTeam revision: %d\nThis selected catalog/revision is pinned; drift requires a new review.",
 			resolved.Team.Target.Team.TeamID, resolved.Team.Target.MemberID, resolved.Team.TeamRevision)
@@ -101,7 +105,7 @@ func remoteAdvancedFields(sshConfig string) []ui.Field {
 	}
 }
 
-func executionFields(defaults app.Arguments) []ui.Field {
+func executionFields(defaults app.Arguments, blankMode string) []ui.Field {
 	primary := []ui.Field{
 		uifield.Text("Permission", "native permission intent, not an independent sandbox", defaults.Config.Permission, func(a *app.Arguments, s string) { a.Config.Permission = s }),
 		uifield.Text("Budget", "required: positive duration or unlimited", defaults.Config.Budget, func(a *app.Arguments, s string) { a.Config.Budget = s }),
@@ -111,7 +115,7 @@ func executionFields(defaults app.Arguments) []ui.Field {
 		uifield.Text("Effort", "exact requested effort; blank keeps owner default", defaults.Config.Effort, func(a *app.Arguments, s string) { a.Config.Effort = s }),
 		uifield.Text("Output silence timeout", "opt-in; blank keeps default disabled", defaults.Config.OutputSilenceTimeout, func(a *app.Arguments, s string) { a.Config.OutputSilenceTimeout = s }),
 		uifield.Text("Native timeout", "optional provider-native timeout", defaults.Config.NativeTimeout, func(a *app.Arguments, s string) { a.Config.NativeTimeout = s }),
-		taskfield.Boolean("Interactive", "true enables supported native clarification", defaults.Config.Interactive, func(a *app.Arguments, b bool) {
+		taskfield.OptionalBoolean("Interactive", "true lets the provider ask and take guidance, false does not; "+blankMode, func(a *app.Arguments, b bool) {
 			a.Config.Interactive, a.InteractionOmitted = b, false
 		}),
 		uifield.Text("Review target", "optional uncommitted, base:BRANCH or commit:SHA", defaults.ReviewTarget, func(a *app.Arguments, s string) { a.ReviewTarget = s }),

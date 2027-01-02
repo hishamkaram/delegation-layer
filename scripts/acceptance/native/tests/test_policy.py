@@ -428,7 +428,7 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         ])
         self.assertEqual(args.scenario, "interactive")
 
-    def test_interactive_dispatch_persists_the_interactive_request_option(self):
+    def test_interactive_dispatch_passes_no_flag_when_the_provider_defaults_to_it(self):
         operation = object.__new__(gate.NativeAcceptance)
         operation.delegate = Path("/delegate")
         operation.state = Path("/state")
@@ -440,8 +440,12 @@ class NativeAcceptanceOracleTests(unittest.TestCase):
         operation.scenario = "interactive"
         self.enterContext(patch.object(operation, "ops", SimpleNamespace(managed_runner=True), create=True))
         operation.args = Namespace(model=None, effort=None)
-        argv = operation.dispatch_argv("a" * 32, Path("/brief"))
-        self.assertIn("--interactive", argv)
+        for provider, scenario, flags in (("claude:print", "interactive", []), ("claude:print", "read-only", ["--interactive=false"]),
+                                          ("ccr:print", "guidance", ["--interactive"])):
+            operation.provider, operation.scenario = provider, scenario
+            argv = operation.dispatch_argv("a" * 32, Path("/brief"))
+            with self.subTest(provider=provider, scenario=scenario):
+                self.assertEqual([item for item in argv if str(item).startswith("--interactive")], flags)
 
     def test_interaction_event_receipts_are_unique_across_wait_phases(self):
         operation = object.__new__(gate.NativeAcceptance)

@@ -248,16 +248,18 @@ class InteractionStateTests(unittest.TestCase):
 class SelectionTests(unittest.TestCase):
     def test_each_control_names_the_providers_that_run_it(self):
         for scenario in dialogue.SCENARIOS:
-            for provider in (dialogue.OPENCODE, dialogue.ANTIGRAVITY, "codex:exec"):
+            for provider in (dialogue.OPENCODE, dialogue.ANTIGRAVITY, dialogue.CLAUDE, "codex:exec"):
                 for mode in ("workspace-write", "read-only"):
                     with self.subTest(scenario=scenario, provider=provider, mode=mode):
-                        if mode == "workspace-write" and scenario in dialogue.CONTROLS.get(provider, {}):
+                        if ((mode == "workspace-write" or provider == dialogue.CLAUDE) and
+                                scenario in dialogue.CONTROLS.get(provider, {})):
                             self.assertEqual(_scenario(provider, mode, scenario), scenario)
                             continue
                         with self.assertRaisesRegex(AcceptanceFailure, "requires opencode:run"):
                             _scenario(provider, mode, scenario)
         self.assertEqual(set(dialogue.CONTROLS[dialogue.OPENCODE]) - set(dialogue.CONTROLS[dialogue.ANTIGRAVITY]),
                          {"guided-tool", "guided-answer"})
+        self.assertEqual(set(dialogue.CONTROLS[dialogue.CLAUDE]), {"unanswered-question"})
 
     def test_every_control_dispatches_an_interactive_task(self):
         for scenario in dialogue.SCENARIOS:

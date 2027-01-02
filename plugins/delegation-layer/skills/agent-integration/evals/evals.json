@@ -125,7 +125,7 @@
     {
       "name": "unattended-new-task",
       "prompt": "A nightly CI job must start one agent task. Nobody reads its output until the job ends. The provider supports clarification.",
-      "expected": ["pass --interactive=false on dispatch", "explain that a later default could make the task stop and ask", "do not add the flag to schedule create"]
+      "expected": ["pass --interactive=false on dispatch", "explain that the provider default could make the task stop and ask", "do not add the flag to schedule create"]
     },
     {
       "name": "attended-by-collecting-lead",

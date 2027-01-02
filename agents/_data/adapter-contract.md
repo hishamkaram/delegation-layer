@@ -11,7 +11,7 @@ This document defines the normative requirements for provider adapters
 | `antigravity:print` | `read-only`, `workspace-write` | native `plan` for read-only; native automatic approval (`always-proceed`) for writes | read-only: `agy --sandbox --mode plan --add-dir <canonical-workspace> ...`; write: `agy --sandbox --mode accept-edits --dangerously-skip-permissions --add-dir <canonical-workspace> ...`; interactive: `agy acp --sandbox --add-dir <canonical-workspace>`, plus the same bypass for writes, with the mode set in the session | extra writable roots |
 | `codex:exec` | `read-only`, `workspace-write`, `unrestricted` | requested native sandbox/full-access contract | `codex exec ... --sandbox read-only|workspace-write|danger-full-access ...` | ephemeral sessions |
 | `codex:review` | `read-only` | native review operation in the read-only sandbox | `codex exec -c sandbox_mode="read-only" ... review --uncommitted|--base <branch>|--commit <sha>` | no continuation or workspace-write |
-| `claude:print` | `read-only`, `workspace-write` | native `plan` for read-only; `bypassPermissions` for unattended writes | `claude --print ... --permission-mode <mode> ...` | independent containment |
+| `claude:print` | `read-only`, `workspace-write` | native `plan` for read-only; `bypassPermissions` for unattended writes | `claude --print ... --permission-mode <mode> ...`; interactive tasks add Claude's stream-json host protocol without its plan approval tools | independent containment |
 | `ccr:print` | `read-only`, `workspace-write` | Claude native `plan` for read-only; `bypassPermissions` for unattended writes | `ccr launch --model <alias> --auth-mode provider-only --print --permission-mode <mode> -- ...`; interactive tasks add Claude's stream-json host protocol after `--` | subscription pools, independent containment |
 | `pi:json` | `read-only`, `workspace-write` | read-only uses read,grep,find,ls with extensions disabled; workspace-write uses Pi's built-in read,bash,edit,write tools and provider-native approval | `pi --mode json ...`, or `pi --mode rpc ...` for an interactive task; read-only adds `--tools read,grep,find,ls --no-extensions`; workspace-write adds `--tools read,bash,edit,write` | independent containment |
 | `opencode:run` | `read-only`, `workspace-write` | native ACP `plan`/`build` mode; native permission requests answered `reject_once` for read-only and `allow_once` for workspace-write | `opencode acp` started in the workspace directory; mode, model, and effort are acknowledged `session/set_config_option` values | independent containment |
@@ -77,7 +77,7 @@ installations are mutable and user-owned.
   encodes the brief into its prompt request, the core writes every frame, and
   native stdin closes when the protocol reports completion. In an ordinary
   task this machine channel has no user clarification or steering and writes no
-  interaction journal. Explicit interactive tasks use a core-owned
+  interaction journal. Interactive tasks use a core-owned
   pipe carrying one initial brief and bounded native clarification/steering
   frames. Adapters only encode and interpret frames. Brief text is never passed
   in argv; its size limit remains 8 MiB. The original budget includes waiting
@@ -265,7 +265,7 @@ chose none. Local dispatch and preflight read it, never the load of a saved
 task, and registration rejects it on a profile without interaction. Automatic
 selection reads it for each candidate and skips one that cannot be interactive
 for the request. Schedules, remote tasks and Gateway dispatches never read it:
-without a choice they are ordinary. Every profile currently leaves it false.
+without a choice they are ordinary. Only `claude:print` sets it.
 The saved `requested_config.interactive` stays the only record of a task's mode.
 A successor may use either mode: `PrepareSuccessorCandidate` selects the output
 rule for the successor's own mode, not the predecessor's. Rebuilding an existing

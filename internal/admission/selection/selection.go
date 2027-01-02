@@ -80,15 +80,29 @@ func (r Request) candidate(description providercontract.Description) (taskspec.T
 	return admissionrequest.BuildRequest(r.RootID, r.TaskID, description.ID, r.Cwd, config, r.Brief, nil)
 }
 
+// validateCandidate checks the brief only for a provider's own default: another
+// provider can then still take it. A caller's choice holds for every provider,
+// so its brief is refused before the selection.
 func validateCandidate(options admissionstatic.StaticOptions, request Request, candidate taskspec.TaskRecord) error {
+	defaulted := request.InteractionUnsettled && candidate.RequestedConfig.Interactive
 	validate := func(record taskspec.TaskRecord) error {
-		return admissionstatic.ValidateStatic(options, request.Root, record)
+		err := admissionstatic.ValidateStatic(options, request.Root, record)
+		if err != nil || !defaulted {
+			return err
+		}
+		return providerpermission.ValidateBrief(request.Brief, record.RequestedConfig.Interactive)
 	}
 	err := validate(candidate)
-	defaulted := request.InteractionUnsettled && candidate.RequestedConfig.Interactive
-	unsupported := errors.Is(err, providerpermission.ErrUnsupportedOption) || errors.Is(err, providerpermission.ErrUnsupportedCwdEncoding)
-	if defaulted && unsupported {
+	if defaulted && unsupported(err) {
 		return interactionmode.CheckDefault(candidate, validate)
 	}
 	return err
+}
+
+// unsupported reports a refusal that names a part of the request, which the
+// ordinary mode might not need.
+func unsupported(err error) bool {
+	return errors.Is(err, providerpermission.ErrUnsupportedOption) ||
+		errors.Is(err, providerpermission.ErrUnsupportedCwdEncoding) ||
+		errors.Is(err, providerpermission.ErrUnsupportedBriefEncoding)
 }
