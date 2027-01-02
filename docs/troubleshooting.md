@@ -70,7 +70,8 @@ What Delegate ignores depends on the folder:
   name, such as `notes.txt`, could be a damaged record, so Delegate stops and names it.
 
 `supervisor status` and `doctor` check the first four folders before an upgrade does, and
-name the entry. Status also gives its path in `first_blocker.entry`.
+name the entry. Status also gives its path in `first_blocker.entry`. If the `next_action`
+of status is not `stop_and_report`, you can take that step before you correct the entry.
 
 ## Interrupted installation update
 

@@ -17,8 +17,10 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/recoverybinding"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/internal/testsupport/fixturefiles"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/protocol"
+	queuestatus "github.com/hishamkaram/delegation-layer/internal/pueue/protocol/status"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradeview"
+	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
@@ -226,8 +228,15 @@ func TestAbandonRecoversInterruptedAliasRetirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The withdrawal is decided. An entry that stops a new listing of the state
+	// root must not stop it half way.
+	options := f.options
+	options.PrivateMigrationAuthorizer = func(context.Context, string, supervisorref.SupervisorRef, []queuestatus.Job) error {
+		t.Error("the repeat listed the state root again")
+		return errors.New("refused entry")
+	}
 	retryErr := WithExistingBootstrapLockContext(t.Context(), root, func(ctx context.Context) error {
-		got, err := AbandonPrivateUpgradeWithLock(ctx, f.pin, op, f.options)
+		got, err := AbandonPrivateUpgradeWithLock(ctx, f.pin, op, options)
 		if err != nil || !got.Abandoned {
 			t.Fatalf("retry after partial removal: %+v err=%v", got, err)
 		}

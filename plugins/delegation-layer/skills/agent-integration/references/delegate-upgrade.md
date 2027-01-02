@@ -215,8 +215,10 @@ ID and request before taking a user-authorized cancellation action.
 A `first_blocker` with `next_action: check_root` names one entry of the state
 root in `entry`, such as `tasks/unexpected`. It could hide work, and waiting does
 not clear it. Show the entry and the message to the user. Do not move, change or
-delete it without their approval. After it is corrected, repeat the same request
-with the same root and OP.
+delete it without their approval. If the status itself still gives another step
+than `stop_and_report`, such as `repeat_abandon_upgrade`, take that step now.
+Otherwise repeat the same request with the same root and OP after the entry is
+corrected.
 
 Complete historical inspections may qualify from their validated journal
 records. Expired unstarted inspections use their supported recovery owner.

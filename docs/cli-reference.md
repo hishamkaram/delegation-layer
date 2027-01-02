@@ -1198,7 +1198,9 @@ still lack native closure, so `active_work: "none"` does not make migration safe
 `first_blocker` identifies the bounded reason and exact task when known. When an
 entry of the state root stops the scan, `kind` is `root`, `entry` is its path inside
 the root, such as `tasks/unexpected`, and its `next_action` is `check_root`; see
-[other files in the state root](troubleshooting.md#other-files-in-the-state-root). Follow
+[other files in the state root](troubleshooting.md#other-files-in-the-state-root). Status
+keeps its own `next_action` when that step can still work beside the entry, such as
+`repeat_abandon_upgrade` or `inspect_installation_upgrade`. Otherwise follow
 the `next_action` of the blocker; `human_review_task` requires inspecting that task rather than
 waiting for more queue activity or launching replacement work. Unknown queue
 state or unreadable evidence cannot establish a clear maintenance assessment.

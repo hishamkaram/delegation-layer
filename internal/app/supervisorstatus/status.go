@@ -54,15 +54,31 @@ func withListings(ctx context.Context, store *taskdir.Store, response controlres
 	}
 	control.MigrationReadiness = "unknown"
 	control.FirstBlocker = maintenance.RuntimeMaintenanceBlocker(err, false)
-	if named && cause == nil && control.NextAction == "repeat_abandon_upgrade" {
-		// Repeating the withdrawal runs no listing, so the entry does not stop it.
+	if cause != nil {
+		// The next step answers the failure. It can work beside the entry, and
+		// its command refuses the entry itself if it lists the folders.
+		return response, code, supervisorfailure.AfterDiagnostic(cause.Error(), cause, err)
+	}
+	if named && worksBesideEntry(control) {
 		return response, code, nil
 	}
 	control.NextAction = "stop_and_report"
-	if cause == nil {
-		return supervisorview.Maintenance(response, "supervisor maintenance observation failed", err)
+	return supervisorview.Maintenance(response, "supervisor maintenance observation failed", err)
+}
+
+// worksBesideEntry reports whether the next step of a clean reply is still right
+// when an entry stops the listings. A withdrawal and a look at an installation
+// upgrade list nothing. A migration lists for the last time before it stops the
+// old supervisor, and then must finish. Until then its command refuses the entry
+// itself.
+func worksBesideEntry(control *controlresponse.SupervisorControl) bool {
+	switch control.NextAction {
+	case "repeat_abandon_upgrade", "inspect_installation_upgrade":
+		return true
+	case "run_supervisor_ensure_owner":
+		return control.MigrationPhase == string(upgradestate.UpgradeMigrating)
 	}
-	return response, code, supervisorfailure.AfterDiagnostic(cause.Error(), cause, err)
+	return false
 }
 
 func observe(ctx context.Context, store *taskdir.Store, root string, lookup func() installation.ExecutableLookup, options pueue.Options, response controlresponse.Envelope) (controlresponse.Envelope, int, error) {

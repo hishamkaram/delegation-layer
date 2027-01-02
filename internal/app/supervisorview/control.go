@@ -5,6 +5,7 @@ import (
 
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	supervisormaintenance "github.com/hishamkaram/delegation-layer/internal/supervisor/maintenance"
+	"github.com/hishamkaram/delegation-layer/internal/taskdir/entryrefusal"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir/rootrefusal"
 
 	"github.com/hishamkaram/delegation-layer/internal/app/supervisorfailure"
@@ -34,8 +35,11 @@ func markFailure(response *controlresponse.Envelope, message string) {
 func Cause(response controlresponse.Envelope, message string, cause error, code int) (controlresponse.Envelope, int, error) {
 	markFailure(&response, message)
 	err := supervisorfailure.Public(message, cause)
-	if response.SupervisorControl != nil {
-		response.SupervisorControl.ReasonCode = supervisorfailure.ReasonCode(cause)
+	if control := response.SupervisorControl; control != nil {
+		control.ReasonCode = supervisorfailure.ReasonCode(cause)
+		if control.FirstBlocker == nil && entryrefusal.Of(cause) != nil {
+			control.FirstBlocker = supervisormaintenance.RuntimeMaintenanceBlocker(cause, false)
+		}
 	}
 	return response, code, err
 }

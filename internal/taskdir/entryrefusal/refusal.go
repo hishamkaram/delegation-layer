@@ -36,6 +36,9 @@ const (
 	// nameLimit bounds the escaped name of one entry. With its folder it stays
 	// below the 256 bytes that an upgrade report can carry.
 	nameLimit = 160
+
+	moveAdvice = " It could hide work, so Delegate did not skip it. If Delegate did not make it, move it out of the state root; otherwise keep it and report it."
+	modeAdvice = " Check its owner, then run chmod 700 on it."
 )
 
 // Entry is one name in a folder of the state root.
@@ -50,7 +53,7 @@ type Entry struct {
 
 // Unexpected refuses an entry that Delegate cannot have created in the folder.
 func (e Entry) Unexpected(cause error) error {
-	return e.refuse(Unexpected, "The state root has an unexpected "+e.title()+" at "+e.path()+". It could hide work, so Delegate did not skip it. If Delegate did not make it, move it out of the state root; otherwise keep it and report it.", cause)
+	return e.refuse(Unexpected, "The state root has an unexpected "+e.title()+" at "+e.path()+"."+moveAdvice, cause)
 }
 
 // Unreadable refuses an entry whose type could not be read.
@@ -62,7 +65,7 @@ func (e Entry) Unreadable(cause error) error {
 func (e Entry) Unopened(err error) error {
 	switch reasonOf(err) {
 	case Unsafe:
-		return e.refuse(Unsafe, "Delegate refuses the "+e.title()+" at "+e.path()+" in the state root: it must be a directory that belongs to you with mode 0700. Check its owner, then run chmod 700 on it.", err)
+		return e.refuse(Unsafe, "Delegate refuses the "+e.title()+" at "+e.path()+" in the state root: it must be a directory that belongs to you with mode 0700."+modeAdvice, err)
 	case Unexpected:
 		return e.Unexpected(err)
 	}
@@ -78,9 +81,9 @@ func Folder(rootID, folder string, err error) error {
 	}
 	switch reasonOf(err) {
 	case Unsafe:
-		return refuse(rootID, folder, Unsafe, "Delegate refuses the state root's "+folder+" folder: it must belong to you with mode 0700. Check its owner, then run chmod 700 on it.", err)
+		return refuse(rootID, folder, Unsafe, "Delegate refuses the state root's "+folder+" folder: it must belong to you with mode 0700."+modeAdvice, err)
 	case Unexpected:
-		return refuse(rootID, folder, Unexpected, "The state root's "+folder+" is not a directory. It could hide work, so Delegate did not skip it. If Delegate did not make it, move it out of the state root; otherwise keep it and report it.", err)
+		return refuse(rootID, folder, Unexpected, "The state root's "+folder+" is not a directory."+moveAdvice, err)
 	}
 	return refuse(rootID, folder, Unreadable, "Delegate could not open the state root's "+folder+" folder. Check access to it and its disk, then run the command again.", err)
 }
@@ -98,6 +101,19 @@ func reasonOf(err error) string {
 		return Unexpected
 	}
 	return Unreadable
+}
+
+// Reported restores a refusal that another process sent as plain facts. They
+// carry no text, so the advice is written again from the reason and the path.
+func Reported(rootID, name, reason string) error {
+	message := "Delegate could not check " + name + " in the state root. Check access to it and its disk, then run the command again."
+	switch reason {
+	case Unexpected:
+		message = "The state root has something unexpected at " + name + "." + moveAdvice
+	case Unsafe:
+		message = "Delegate refuses " + name + " in the state root: it must be a directory that belongs to you with mode 0700." + modeAdvice
+	}
+	return refuse(rootID, name, reason, message, nil)
 }
 
 // IsReason reports whether a public reason code is one of this package's.

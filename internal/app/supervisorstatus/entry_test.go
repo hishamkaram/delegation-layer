@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"github.com/hishamkaram/delegation-layer/internal/app"
+	"github.com/hishamkaram/delegation-layer/internal/app/infrastructurehost/testsupport/upgradejournal"
 	controlresponse "github.com/hishamkaram/delegation-layer/internal/app/response"
 	rootfixture "github.com/hishamkaram/delegation-layer/internal/app/supervisorroot/testsupport"
+	processidentity "github.com/hishamkaram/delegation-layer/internal/lifetime/process"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/testsupport/generation"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
@@ -45,19 +47,45 @@ func publicStatus(t *testing.T, root string) (controlresponse.Envelope, int) {
 	return response, code
 }
 
+// retained writes the upgrade that status finds in a root. The zero value leaves
+// the root without one.
+type retained func(t *testing.T, store *taskdir.Store)
+
+// drainAs retains a prepared upgrade with another phase than draining.
+func drainAs(edit string) retained {
+	return func(t *testing.T, store *taskdir.Store) {
+		t.Helper()
+		predecessor, _ := generation.WriteUpgradeGeneration(t, store)
+		generation.WriteUpgradeDrain(t, store, predecessor)
+		rewriteUpgrade(t, store.Root, `"phase":"draining"`, edit)
+	}
+}
+
+// startedMigration retains an upgrade that has asked the old supervisor to stop.
+func startedMigration(t *testing.T, store *taskdir.Store) {
+	t.Helper()
+	predecessor, _ := generation.WriteUpgradeGeneration(t, store)
+	pin, err := store.PinRootContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	process, err := processidentity.NewProcessRef(1<<22, "fixture-recorded-predecessor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgradejournal.Pending(t, pin, predecessor, process)
+}
+
 // unscannedRoot is a state root whose status runs no complete maintenance scan.
-// edit, if any, sets the retained upgrade record that status finds.
-func unscannedRoot(t *testing.T, retained bool, edit string) string {
+func unscannedRoot(t *testing.T, retain retained) string {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "state")
 	store, err := taskdir.InitStore(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if retained {
-		predecessor, _ := generation.WriteUpgradeGeneration(t, store)
-		generation.WriteUpgradeDrain(t, store, predecessor)
-		rewriteUpgrade(t, root, `"phase":"draining"`, edit)
+	if retain != nil {
+		retain(t, store)
 	}
 	if err = store.Close(); err != nil {
 		t.Fatal(err)
@@ -103,21 +131,18 @@ func requireEntryBesideTheFacts(t *testing.T, was, control *controlresponse.Supe
 	}
 }
 
-// Some replies come without a maintenance scan. The way forward runs one, so
+// Some replies come without a maintenance scan. Where the way forward runs one,
 // status names the entry that will stop it, and keeps what it says about the
 // upgrade.
 func TestStatusNamesAnEntryWithoutAMaintenanceScan(t *testing.T) {
-	for name, fixture := range map[string]struct {
-		retained bool
-		edit     string
-	}{
-		"no supervisor":                      {},
-		"waiting for installation":           {true, `"phase":"awaiting_installation"`},
-		"managed by an installation upgrade": {true, `"phase":"draining","coordinated":true`},
-		"unreachable supervisor in a drain":  {true, `"phase":"draining"`},
+	for name, retain := range map[string]retained{
+		"no supervisor":                     nil,
+		"waiting for installation":          drainAs(`"phase":"awaiting_installation"`),
+		"installed but not migrated":        drainAs(`"phase":"authorized","completion_authorization":{"operation_id":"upgrade-v1:99999999999999999999999999999999"}`),
+		"unreachable supervisor in a drain": drainAs(`"phase":"draining"`),
 	} {
 		t.Run(name, func(t *testing.T) {
-			root := unscannedRoot(t, fixture.retained, fixture.edit)
+			root := unscannedRoot(t, retain)
 			clean, named, code := statusBesideEntry(t, root)
 			if code != 1 || named.SupervisorControl.NextAction != "stop_and_report" {
 				t.Fatalf("exit %d, next action %q", code, named.SupervisorControl.NextAction)
@@ -129,11 +154,22 @@ func TestStatusNamesAnEntryWithoutAMaintenanceScan(t *testing.T) {
 	}
 }
 
-// Repeating an unfinished withdrawal runs no scan. Status names the entry, but
-// must not take away the next step that still works.
-func TestStatusKeepsTheRepeatOfAWithdrawalBesideAnEntry(t *testing.T) {
-	_, named, code := statusBesideEntry(t, unscannedRoot(t, true, `"phase":"abandoning"`))
-	if code != 0 || named.Error != "" || named.SupervisorControl.NextAction != "repeat_abandon_upgrade" {
-		t.Fatalf("exit %d, error %q, next action %q", code, named.Error, named.SupervisorControl.NextAction)
+// Some next steps list nothing, or may have done so for the last time. Status
+// names the entry, but must not take away a step that still works.
+func TestStatusKeepsANextStepThatWorksBesideAnEntry(t *testing.T) {
+	for name, fixture := range map[string]struct {
+		retain retained
+		next   string
+	}{
+		"unfinished withdrawal":              {drainAs(`"phase":"abandoning"`), "repeat_abandon_upgrade"},
+		"started migration":                  {startedMigration, "run_supervisor_ensure_owner"},
+		"managed by an installation upgrade": {drainAs(`"phase":"draining","coordinated":true`), "inspect_installation_upgrade"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, named, code := statusBesideEntry(t, unscannedRoot(t, fixture.retain))
+			if code != 0 || named.Error != "" || named.SupervisorControl.NextAction != fixture.next {
+				t.Fatalf("exit %d, error %q, next action %q", code, named.Error, named.SupervisorControl.NextAction)
+			}
+		})
 	}
 }
