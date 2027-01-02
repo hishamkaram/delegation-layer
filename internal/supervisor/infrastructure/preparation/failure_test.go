@@ -65,7 +65,7 @@ func preparationReasonFixtures() []PreparationReason {
 		PreparationReasonRuntimeRestartPending, PreparationReasonSuccessorOwnerPending,
 		PreparationReasonSuccessorRetirementLimit, PreparationReasonSuccessorBirthUnknown,
 		PreparationReasonSuccessorNotReady, PreparationReasonSuccessorWaitCustodyUnknown,
-		PreparationReasonRuntimeRestartCustodyUnavailable, PreparationReasonHistoricalOwnerPending,
+		PreparationReasonRuntimeRestartCustodyUnavailable, PreparationReasonHistoricalOwnerPending, PreparationReasonSupervisorStartInProgress,
 	}
 }
 

@@ -83,6 +83,10 @@ const (
 	// An accepted restart whose daemon closed waits for released predecessor
 	// residents to exit before any successor Start; retry the same operation.
 	PreparationReasonHistoricalOwnerPending PreparationReason = "historical_owner_pending"
+	// Another command was still starting this root's owner when the caller's
+	// time ran out. The caller started nothing. An older peer rejects this
+	// reason with ErrIdentity.
+	PreparationReasonSupervisorStartInProgress PreparationReason = "supervisor_start_in_progress"
 )
 
 func (r PreparationReason) Validate() error {
@@ -95,7 +99,8 @@ func (r PreparationReason) Validate() error {
 		PreparationReasonRuntimeRestartPending, PreparationReasonSuccessorOwnerPending,
 		PreparationReasonSuccessorRetirementLimit, PreparationReasonSuccessorBirthUnknown,
 		PreparationReasonSuccessorNotReady, PreparationReasonSuccessorWaitCustodyUnknown,
-		PreparationReasonRuntimeRestartCustodyUnavailable, PreparationReasonHistoricalOwnerPending:
+		PreparationReasonRuntimeRestartCustodyUnavailable, PreparationReasonHistoricalOwnerPending,
+		PreparationReasonSupervisorStartInProgress:
 		return nil
 	default:
 		return infraorigin.ErrIdentity

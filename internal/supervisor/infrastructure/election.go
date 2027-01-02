@@ -14,12 +14,24 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/internal/transactionread"
 	infralaunch "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/launch"
 	infraorigin "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/origin"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	infrastartup "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startup"
 	"github.com/hishamkaram/delegation-layer/internal/task"
+	"github.com/hishamkaram/delegation-layer/internal/task/lockcontention"
 	"github.com/hishamkaram/delegation-layer/internal/taskdir"
 )
 
+// joinBusy looks for the startup or owner behind an occupied owner lock. Until
+// one is recorded that this request can use, the start is still in progress.
 func (a *StartupAttempt) joinBusy(ctx context.Context, request EstablishmentRequest) error {
+	err := a.joinRecorded(ctx, request)
+	if lockcontention.Only(err) {
+		return startcontention.InProgress(err)
+	}
+	return err
+}
+
+func (a *StartupAttempt) joinRecorded(ctx context.Context, request EstablishmentRequest) error {
 	latest, found, err := startupread.LatestIntent(ctx, a.reader)
 	if err != nil {
 		return err
@@ -31,10 +43,7 @@ func (a *StartupAttempt) joinBusy(ctx context.Context, request EstablishmentRequ
 	if err != nil {
 		return err
 	}
-	if err = rootidentity.ValidateCurrentIntent(latest, a.pin, boot); err != nil {
-		return err
-	}
-	evidence, err := startupstatus.RequireJoinable(ctx, a.reader, a.pin, latest)
+	evidence, err := startupstatus.RequireJoinable(ctx, a.reader, a.pin, latest, boot)
 	if err != nil {
 		return err
 	}
@@ -51,7 +60,7 @@ func (a *StartupAttempt) joinBusy(ctx context.Context, request EstablishmentRequ
 	if err = a.matchPendingRootOwner(ctx, request, latest); err != nil {
 		return err
 	}
-	a.intent = latest
+	a.intent, a.occupied = latest, true
 	return nil
 }
 

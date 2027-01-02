@@ -12,6 +12,7 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/pueue/restartstate"
 	"github.com/hishamkaram/delegation-layer/internal/supervisor/guisession"
 	infrapreparation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/preparation"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	maintenancepolicy "github.com/hishamkaram/delegation-layer/internal/supervisor/maintenance"
 	"github.com/hishamkaram/delegation-layer/internal/task/prooferr"
 )
@@ -25,6 +26,9 @@ const GUISessionUnresolvedReason = "gui_session_establishment_unresolved"
 // A failed proof decides no queue, recovery or observation reason; it keeps
 // its own class. Reasons another process decided still apply.
 func FailureReason(err error) string {
+	if startcontention.Only(err) {
+		return string(infrapreparation.PreparationReasonSupervisorStartInProgress)
+	}
 	if errors.Is(err, prooferr.ErrUncertainDurability) {
 		return ownerReportedFailureReason(err)
 	}

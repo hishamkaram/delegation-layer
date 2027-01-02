@@ -131,6 +131,7 @@ func NonProtected() []Group {
 				"internal/inspection/contract/group.ErrGroupMigrationUnsupported",
 				"internal/supervisor/infrastructure/protocol.ErrOwnerPending",
 				"internal/supervisor/infrastructure/protocol.ErrOwnerBusy",
+				"internal/supervisor/infrastructure/internal/startupstatus.ErrUnassumedExpired",
 				"internal/supervisor/infrastructure/internal/workslots.ErrBusy",
 				"internal/supervisor/infrastructure/waitcustody.ErrDaemonWaitCustody",
 				symbol.TaskdirPkg + "ErrConnectorDisabled",

@@ -17,7 +17,9 @@ import (
 	"github.com/hishamkaram/delegation-layer/internal/app/testsupport/commandcapture"
 	upgradeoutcome "github.com/hishamkaram/delegation-layer/internal/app/upgradecommand/outcome"
 	"github.com/hishamkaram/delegation-layer/internal/pueue/upgradestate"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
 	infraupgrade "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/upgrade"
+	"github.com/hishamkaram/delegation-layer/internal/task"
 	execidentity "github.com/hishamkaram/delegation-layer/internal/task/executable"
 	"github.com/hishamkaram/delegation-layer/internal/task/supervisorref"
 )
@@ -176,6 +178,28 @@ func TestSupervisorUpgradeFailureDiagnosticsPreserveTypedCondition(t *testing.T)
 			}
 			if result.Response.SupervisorControl.NextAction != "stop_and_report" {
 				t.Fatal("failed upgrade advised continued mutation")
+			}
+		})
+	}
+}
+
+// Only a request that never reached an owner may be repeated.
+func TestSupervisorUpgradeAdvisesRetryOnlyForAStartInProgress(t *testing.T) {
+	starting := startcontention.InProgress(task.ErrLockBusy)
+	cases := map[string]struct {
+		cause error
+		next  string
+	}{
+		"start in progress": {infraupgrade.WrapUpgradeClientFailure(infraupgrade.UpgradeClientPrepare, infraupgrade.UpgradeClientEstablishment, false, starting), "retry_later"},
+		"failed cleanup":    {errors.Join(infraupgrade.WrapUpgradeClientFailure(infraupgrade.UpgradeClientPrepare, infraupgrade.UpgradeClientEstablishment, false, starting), infraupgrade.WrapUpgradeClientFailure(infraupgrade.UpgradeClientPrepare, infraupgrade.UpgradeClientCleanup, false, os.ErrPermission)), "stop_and_report"},
+		"unknown mutation":  {infraupgrade.WrapUpgradeClientFailure(infraupgrade.UpgradeClientMutation, infraupgrade.UpgradeClientReplyRead, true, task.ErrLockBusy), "stop_and_report"},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			result := commandcapture.Of(upgradeoutcome.Finish(commandinput.Values{}, supervisorview.New("ensure-owner"), infraupgrade.UpgradeOutcome{}, test.cause))
+			control := result.Response.SupervisorControl
+			if result.Code != 1 || control.NextAction != test.next || (control.ReasonCode == "supervisor_start_in_progress") != (test.next == "retry_later") {
+				t.Fatalf("code %d control %+v", result.Code, control)
 			}
 		})
 	}

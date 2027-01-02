@@ -631,6 +631,27 @@ generation authoritative; the probe does not start a daemon or rewrite it.
 Private infrastructure starts through a per-root resident outside task lifetime
 scopes. Its authenticated operations use the existing generation and task owners;
 independently admitted tasks retain their own guardians and budgets.
+
+A command becomes the starter of that resident by taking the root's exclusive
+instance lease, which the resident inherits. A command that finds the lease
+occupied joins the recorded start or contacts the recorded owner. While neither
+is usable yet, it repeats its complete establishment every 200 ms until it can
+join, contact or start, or until its time limit is near. Each try closes what it
+opened and carries nothing over, so waiting equals arriving later. Nothing is
+repeated after a command recorded a start of its own. Settled, expired and
+earlier-boot records are never revived, and a runtime restart tries once because
+only its own successor can complete it.
+`internal/supervisor/infrastructure/startcontention` owns the one condition that
+waits: the lease is occupied, no usable owner is recorded and no other fault or
+failed cleanup is present. A command that joined the recorded start behind an
+occupied lease reports the same condition when its wait ends, or the record
+expires, before that start has an owner. The macOS GUI helper (preparation reason
+`supervisor_start_in_progress`) and the resident of another root (owner reply
+`starting`) return that condition to their caller, which projects it as
+[retry advice](cli-reference.md#commands-that-need-the-supervisor-at-the-same-time).
+Peers from releases without these two values reject them as an identity error
+and create nothing.
+
 `delegate supervisor stop-owner` stops only that resident's serving role. It
 refuses while startup, an operation without its result yet or unresolved cleanup
 prevents draining.

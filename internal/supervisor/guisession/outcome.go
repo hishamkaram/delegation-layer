@@ -4,6 +4,8 @@ import (
 	"errors"
 
 	infrapreparation "github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/preparation"
+	"github.com/hishamkaram/delegation-layer/internal/supervisor/infrastructure/startcontention"
+	"github.com/hishamkaram/delegation-layer/internal/task"
 )
 
 var ( // ErrUnavailable means no helper ran owner work for this request, so the
@@ -29,3 +31,13 @@ func (e *EstablishmentFailedError) Error() string {
 }
 
 func (e *EstablishmentFailedError) Unwrap() error { return ErrUnresolved }
+
+// helperFailure is the caller's error for a helper's failed establishment. A
+// helper whose reason is only another command's start did no owner work, so its
+// caller gets the same condition as after a wait of its own.
+func helperFailure(reason infrapreparation.PreparationReason) error {
+	if reason == infrapreparation.PreparationReasonSupervisorStartInProgress {
+		return startcontention.InProgress(task.ErrLockBusy)
+	}
+	return &EstablishmentFailedError{Reason: reason}
+}

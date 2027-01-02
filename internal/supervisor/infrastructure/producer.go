@@ -37,16 +37,20 @@ type EstablishmentRequest struct {
 // with an error, transfers cleanup ownership. Close never stops the resident;
 // its sole native Wait remains registered while this parent process survives.
 type StartupAttempt struct {
-	mu       sync.Mutex
-	target   *taskdir.Store
-	pin      taskdir.RootPin
-	reader   *taskdir.ReadOnlyStore
-	journal  *intentJournal
-	lease    *Lease
-	intent   infrastartup.StartupIntent
-	child    *producerChild
-	closed   bool
-	closeErr error
+	mu      sync.Mutex
+	target  *taskdir.Store
+	pin     taskdir.RootPin
+	reader  *taskdir.ReadOnlyStore
+	journal *intentJournal
+	lease   *Lease
+	intent  infrastartup.StartupIntent
+	child   *producerChild
+	// occupied says that this command joined the start behind an occupied lock.
+	// contendedEnd is when it stops waiting for that start, or zero.
+	occupied     bool
+	contendedEnd time.Time
+	closed       bool
+	closeErr     error
 }
 
 // Both trusted entry paths use the same acceptance, election and native child
@@ -64,13 +68,17 @@ func establishCaptured(ctx context.Context, target *taskdir.Store, request Estab
 		return nil, err
 	}
 	request.Initial = request.Initial.Normalized()
+	return establishContended(ctx, target, request, source, native)
+}
+
+type acquireLease func(ctx context.Context, path string) (*Lease, bool, error)
+
+// establishOnce is one complete try with its own descriptors. A nil attempt
+// accepted nothing durable, started nothing and holds nothing open.
+func establishOnce(ctx context.Context, target *taskdir.Store, request EstablishmentRequest, source capturedEstablishment, native producerNative, acquire acquireLease) (*StartupAttempt, error) {
 	attempt := &StartupAttempt{target: target}
 	if err := attempt.open(ctx, request); err != nil {
 		return finishProducerFailure(attempt, err)
-	}
-	acquire := TryAcquireLease
-	if request.Initial.Kind == infrastartup.InitialUpgradePreflight {
-		acquire = tryAcquireExistingLease
 	}
 	lease, acquired, err := acquire(ctx, filepath.Join(attempt.pin.Root(), instancefile.Name))
 	attempt.lease = lease
